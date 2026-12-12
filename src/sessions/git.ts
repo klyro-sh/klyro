@@ -165,7 +165,7 @@ export function fetchBranches(git: WorktreeGit, owner: string, repo: string, bra
   );
 }
 
-/** The repo's default branch, asked from GitHub; undefined with the reason when it cannot say. */
+/** The repo's default branch, asked from GitHub, or the `problem` that kept it from saying. */
 export async function remoteDefaultBranch(git: WorktreeGit, owner: string, repo: string): Promise<{ branch: string } | { problem: string }> {
   const listed = await git([...GITHUB, "ls-remote", "--symref", githubUrl(owner, repo), "HEAD"], 60_000);
   const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(listed.stdout)?.[1];

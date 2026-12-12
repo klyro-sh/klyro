@@ -9,7 +9,7 @@ import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type FindingsFile, type Fin
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
 import { FILTER_HINT, isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
 import { fetchBranches, Workspaces } from "../sessions/git.js";
-import { NOT_A_WORKTREE, type OpenWorktree, openWorktree, type WorktreeGit } from "../sessions/safe-git.js";
+import { NOT_A_WORKTREE, type OpenWorktree, openWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 import { numberedSteps } from "../tickets/brief.js";
 import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js";
 import { safeText } from "../text.js";
@@ -165,7 +165,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       throw new Error(`the scenario ran on ${file.head.slice(0, 7)} but ${formatIssueRef(at.pull.ref)} is at ${at.head.slice(0, 7)}; run it again on that head with a new helper`);
     }
     // The helper ran the files on disk, and the pass counts for the head: they must be the same, a file never added included.
-    const dirty = await at.git(["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"]);
+    const dirty = await at.git(["status", "--porcelain", "--untracked-files=normal", SUBMODULE_COMMITS]);
     if (dirty.code !== 0) throw new Error(`git status failed in ${dir}: ${dirty.stderr.trim()}`);
     if (dirty.stdout.trim() !== "") {
       const files = dirty.stdout.trimEnd().split("\n");

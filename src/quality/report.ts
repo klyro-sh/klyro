@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { RunResult } from "../exec.js";
+import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
 import { isBlocking, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
 
 export const CHECK_KINDS = ["security", "review", "scenario"] as const;
@@ -163,9 +164,6 @@ export function isTestPath(path: string): boolean {
 
 type Git = (args: readonly string[]) => Promise<RunResult>;
 
-/** A submodule moved to another commit needs review too, whatever `diff.ignoreSubmodules` or .gitmodules says. */
-const SUBMODULES = "--ignore-submodules=dirty";
-
 const splitZ = (text: string) => text.split("\0").filter((f) => f !== "");
 
 /**
@@ -209,9 +207,9 @@ export async function historyProblems(git: Git, file: FindingsFile, head: string
   if ((await git(["merge-base", "--is-ancestor", reviewed, head])).code !== 0) {
     // A rebase: what the PR changes now, or changed then, and whose content moved since the review.
     const lists = await Promise.all([
-      git(["diff", "--name-only", "-z", "--no-renames", SUBMODULES, `${base}...${head}`]),
-      git(["diff", "--name-only", "-z", "--no-renames", SUBMODULES, `${base}...${reviewed}`]),
-      git(["diff", "--name-only", "-z", "--no-renames", SUBMODULES, "--no-ext-diff", "--no-textconv", reviewed, head]),
+      git(["diff", "--name-only", "-z", "--no-renames", SUBMODULE_COMMITS, `${base}...${head}`]),
+      git(["diff", "--name-only", "-z", "--no-renames", SUBMODULE_COMMITS, `${base}...${reviewed}`]),
+      git(["diff", "--name-only", "-z", "--no-renames", SUBMODULE_COMMITS, "--no-ext-diff", "--no-textconv", reviewed, head]),
     ]);
     const failed = lists.find((l) => l.code !== 0);
     if (failed !== undefined) {
@@ -230,7 +228,7 @@ export async function historyProblems(git: Git, file: FindingsFile, head: string
     "--format=%x01%H",
     "--name-status",
     "--no-renames",
-    SUBMODULES,
+    SUBMODULE_COMMITS,
     "--diff-merges=dense-combined",
     `${reviewed}..${head}`,
     "--not",

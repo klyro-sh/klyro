@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Runner, RunResult } from "../exec.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { fetchBranches, remoteDefaultBranch } from "../sessions/git.js";
-import { noRepoEnv, type OpenWorktree, type WorktreeGit } from "../sessions/safe-git.js";
+import { noRepoEnv, type OpenWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 
 /** The deterministic scanners `klyro check scan` runs, when installed. */
 export const SCANNERS = ["gitleaks", "osv-scanner", "semgrep"] as const;
@@ -141,17 +141,17 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   };
   const git = async (args: readonly string[]) => (await gitRaw(args)).trim();
   const repo = repoOfRemote(await git(["remote", "get-url", "origin"]));
-  if (repo === undefined) throw new ScanError("the origin remote is not a GitHub repository");
+  const [owner, name] = repo?.split("/") ?? [];
+  if (repo === undefined || owner === undefined || name === undefined) throw new ScanError("the origin remote is not a GitHub repository");
   // A stale origin only widens the diff; scan anyway when the fetch fails.
-  const [owner = "", name = ""] = repo.split("/");
   await fetchBranches(options.worktree.git, owner, name, "*");
   const base = options.base ?? (await defaultBranch(options.worktree.git, owner, name));
   const head = await git(["rev-parse", "HEAD"]);
   // semgrep and osv-scanner read the files on disk, and the scan is kept for HEAD: they must be the same.
-  const dirty = await git(["status", "--porcelain", "--untracked-files=no", SUBMODULES]);
+  const dirty = await git(["status", "--porcelain", "--untracked-files=no", SUBMODULE_COMMITS]);
   if (dirty !== "") throw new ScanError(`the worktree has changes that are not committed; commit or stash them, so the scan covers exactly HEAD. ${FILTER_HINT}`);
   const mergeBase = await git(["merge-base", base, "HEAD"]);
-  const changed = (await gitRaw(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULES, mergeBase, "HEAD"])).split("\0").filter((f) => f !== "");
+  const changed = (await gitRaw(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULE_COMMITS, mergeBase, "HEAD"])).split("\0").filter((f) => f !== "");
   const diff = await gitRaw(["-c", "core.quotePath=false", "diff", ...PLAIN_DIFF, "-U0", mergeBase, "HEAD"]);
   const tools: ToolRun[] = [suppressions(diff, changed)];
   for (const tool of SCANNERS) {
@@ -196,11 +196,8 @@ interface ToolContext extends ScanOptions {
 export const FILTER_HINT =
   "If `git status` shows no change, the repo uses a git filter such as Git LFS, which Klyro does not run: run `git status` again a few seconds after the last change, then try this again";
 
-/** A submodule at another commit is a change; what is inside it is not looked at, since its own config is the worker's. */
-const SUBMODULES = "--ignore-submodules=dirty";
-
 /** A diff that user config, attributes and external tools cannot reshape. */
-const PLAIN_DIFF = [SUBMODULES, "--submodule=short", "--no-ext-diff", "--no-textconv", "--no-color", "--text", "--src-prefix=a/", "--dst-prefix=b/"];
+const PLAIN_DIFF = [SUBMODULE_COMMITS, "--submodule=short", "--no-ext-diff", "--no-textconv", "--no-color", "--text", "--src-prefix=a/", "--dst-prefix=b/"];
 
 /** Files that change what the scanners report; a PR touching them needs the owner's eye. */
 const SCANNER_CONFIG = new Set([".gitleaks.toml", ".gitleaksignore", ".semgrepignore", ".semgrep.yml", ".semgrep.yaml", "osv-scanner.toml"]);

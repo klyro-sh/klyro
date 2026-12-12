@@ -27,6 +27,13 @@ export const SAFE_GIT_CONFIG: readonly string[] = [
   "-c", "gc.auto=0",
 ];
 
+/**
+ * For a status, diff or log whose result counts: a submodule at another commit
+ * is a change, whatever `diff.ignoreSubmodules` or .gitmodules says. What is
+ * inside it is not looked at, since its own config is the worker's.
+ */
+export const SUBMODULE_COMMITS = "--ignore-submodules=dirty";
+
 /** Network calls reach GitHub over HTTPS only, never `ext::` or `file://` transports a config could name. */
 export const SAFE_GIT_NETWORK: readonly string[] = [
   "-c", "protocol.allow=never",
