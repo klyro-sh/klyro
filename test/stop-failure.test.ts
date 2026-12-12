@@ -8,7 +8,7 @@ import { pluginDir } from "../src/plugin/hooks.js";
 import { InvalidRequest } from "../src/refusal.js";
 import { carryOnLauncher, runStopFailureHook } from "../src/plugin/stop-failure-hook.js";
 import { type ActivityRecord, activityFile, deriveActivity, readActivity, recordActivity, RECORD_TOLERANCE_MS, RETRY_GRACE_MS } from "../src/sessions/activity.js";
-import { clearFailures, failuresFile, readFailures } from "../src/sessions/failures.js";
+import { clearFailures, failuresFile, failuresLock, readFailures } from "../src/sessions/failures.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { activityText } from "../src/web/shared.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -31,7 +31,8 @@ async function heldLock(dir: string, meanwhile: (release: () => Promise<void>) =
     await sleep(ms);
     if (clock.sleeps.length === 1) await meanwhile(() => rm(file));
   };
-  return { clock, waitMs: 2_000, retryMs: 20 };
+  // The hooks' own wait, on a fake clock.
+  return { ...failuresLock, clock };
 }
 
 /** The hook with a fixed time and a launcher that only notes its calls. */
@@ -195,6 +196,29 @@ describe("the stop-failure hook", () => {
     expect(await w.failures()).toEqual([{ at: T0, error: "server_error", retryAt: T0 + MIN }]);
     // Each of the two gave up after its 2 seconds.
     expect(lock.clock.sleeps.reduce((sum, ms) => sum + ms, 0)).toBe(4_000);
+  });
+
+  it("takes a retry back under the lock, and leaves a run deleted meanwhile deleted", async () => {
+    const w = await hookWorld();
+    let lock: Awaited<ReturnType<typeof heldLock>> | undefined;
+    const clock = new FakeClock();
+    // The launch fails while a stop or a /clear holds the lock, which then deletes the run.
+    const launch = async () => {
+      lock = await heldLock(w.dir, async (release) => {
+        await rm(failuresFile(w.dir, S));
+        await release();
+      });
+      clock.sleep = lock.clock.sleep;
+      throw new Error("no such program");
+    };
+    await runStopFailureHook(ENV, JSON.stringify({ error: "server_error" }), w.dir, T0, launch, { ...failuresLock, clock });
+    expect(lock?.clock.sleeps).toHaveLength(1);
+    await expect(access(failuresFile(w.dir, S))).rejects.toThrow();
+    expect((await w.record())?.retryAt).toBeUndefined();
+  });
+
+  it("does not fail to end a run for a name that is not a session's", async () => {
+    await expect(clearFailures(await tempDir(), "../x")).resolves.toBeUndefined();
   });
 
   it("treats a broken failures.json as empty", async () => {

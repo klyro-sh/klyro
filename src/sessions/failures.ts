@@ -34,7 +34,7 @@ export async function readFailures(stateDir: string, session: string): Promise<F
 }
 
 /** Two hooks of one session change the file one after the other; the wait is short, since a hook holds up its session. */
-const failuresLock: LockOptions = { clock: systemClock, waitMs: 2_000, retryMs: 20 };
+export const failuresLock: LockOptions = { clock: systemClock, waitMs: 2_000, retryMs: 20 };
 
 /**
  * Changes the run of failures under its lock: `change` gets the run as it is
@@ -60,8 +60,12 @@ export async function updateFailures(
  * minutes after its last failure.
  */
 export async function clearFailures(stateDir: string, session: string, lock: LockOptions = failuresLock): Promise<void> {
-  const file = failuresFile(stateDir, session);
-  await withLock(`${file}.lock`, lock, () => rm(file, { force: true })).catch(() => undefined);
+  try {
+    const file = failuresFile(stateDir, session);
+    await withLock(`${file}.lock`, lock, () => rm(file, { force: true }));
+  } catch {
+    // The run stays until it is too old to count.
+  }
 }
 
 /** What a session reads when Klyro resumes it after an API error. */
