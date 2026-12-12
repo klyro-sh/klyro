@@ -935,6 +935,7 @@ describe("the playbook text on findings", () => {
       "klyro finding add <owner/repo> --priority low --where '<file:line>' '<what>'",
       "as its own command",
       "Put each value in single quotes, and write a `'` inside it as `'\\''`",
+      "Leave backticks and `$(` out of the text, even in quotes",
       "Medium priority and above goes in your final message as a `FOLLOW-UP:` line",
       "A security problem is always a `FOLLOW-UP:` line",
       "A finding never holds a token or other secret",
