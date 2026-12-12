@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
+import { REMOTE_CONTROL, type RemoteControl } from "./web/shared.js";
 
 const clockTime = z
   .string()
@@ -15,11 +16,8 @@ export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 /** Models a helper agent's frontmatter may be switched to (src/roles.ts). */
 export const AGENT_MODELS = ["haiku", "sonnet", "opus", "fable"] as const;
 
-/** "owner" leaves Claude Code's Remote Control to the owner's own setting. */
-export const REMOTE_CONTROL = ["off", "owner"] as const;
-
 /** One session role's settings; an unset model or effort leaves Claude Code's own default. */
-const roleSettings = (defaults: { autoCompactPercent: number | null; remoteControl: (typeof REMOTE_CONTROL)[number] }) =>
+const roleSettings = (defaults: { autoCompactPercent: number | null; remoteControl: RemoteControl }) =>
   z
     .strictObject({
       model: z.string().min(1).nullable().default(null),

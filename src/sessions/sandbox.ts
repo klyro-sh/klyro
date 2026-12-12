@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { Runner } from "../exec.js";
+import type { RemoteControl } from "../web/shared.js";
 import type { Role } from "./registry.js";
 
 /**
@@ -255,7 +256,7 @@ export interface RoleSettingsInput {
   /** `sessions.<role>.autoCompactPercent`; null leaves Claude Code's own threshold. */
   readonly autoCompactPercent: number | null;
   /** `sessions.<role>.remoteControl`; "owner" leaves the owner's own Claude Code setting. */
-  readonly remoteControl: "off" | "owner";
+  readonly remoteControl: RemoteControl;
 }
 
 /** The role's own Claude Code settings; `{}` when it changes nothing. */

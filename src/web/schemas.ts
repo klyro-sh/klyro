@@ -7,6 +7,7 @@ import {
   FEED_CHANGES,
 
   type NowView,
+  REMOTE_CONTROL,
   ROLE_KEYS,
   type RolesView,
   type SessionsResponse,
@@ -117,9 +118,11 @@ const switches = z
     holdNewDependencies: z.boolean(),
   })
   .meta({ id: "SwitchValues" });
-const remoteControl = z.enum(["off", "owner"]);
+/** The same bounds as the config schema (src/config.ts). */
+const autoCompactPercent = z.number().int().min(1).max(100).nullable();
+const remoteControl = z.enum(REMOTE_CONTROL);
 const role = z
-  .strictObject({ model: z.string().nullable(), effort: z.string().nullable(), autoCompactPercent: z.number().int().nullable(), remoteControl })
+  .strictObject({ model: z.string().nullable(), effort: z.string().nullable(), autoCompactPercent, remoteControl })
   .meta({ id: "RoleValues" });
 export const settingsSchema = z
   .strictObject({
@@ -142,7 +145,7 @@ const roleView = z
     kind: z.enum(["session", "agent"]),
     model: z.string().nullable(),
     effort: z.string().nullable().optional(),
-    autoCompactPercent: z.number().int().nullable().optional(),
+    autoCompactPercent: autoCompactPercent.optional(),
     remoteControl: remoteControl.optional(),
     shippedModel: z.string().optional(),
     tools: z.string().optional(),

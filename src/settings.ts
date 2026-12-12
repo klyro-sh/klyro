@@ -1,13 +1,13 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Clock } from "./clock.js";
-import { getConfigValue, loadConfig, parseConfig, type RawConfig, REMOTE_CONTROL, saveConfig, setConfigValue } from "./config.js";
+import { getConfigValue, loadConfig, parseConfig, type RawConfig, saveConfig, setConfigValue } from "./config.js";
 import { ensurePrivateDir, isNotFound } from "./fsutil.js";
 import { withLock } from "./lock.js";
 import { parseIssueRef, formatIssueRef } from "./tickets/ref.js";
 import { AGENT_MODELS, changeSize, checkAdditions, checkRole, isSessionRole, readAdditions, RoleError, writeAdditions } from "./roles.js";
 import type { TrackRegistry, TrackSwitches } from "./tracks/registry.js";
-import { changeCommand, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
+import { changeCommand, REMOTE_CONTROL, type RemoteControl, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
 
 export interface SettingsDeps {
   readonly configFile: string;
@@ -184,7 +184,7 @@ function autoCompactValue(value: string): number | null | undefined {
 }
 
 /** The value to store, or undefined for the role's default. */
-function remoteControlValue(value: string): (typeof REMOTE_CONTROL)[number] | undefined {
+function remoteControlValue(value: string): RemoteControl | undefined {
   if (value === "default" || value === "") return undefined;
   const known = REMOTE_CONTROL.find((v) => v === value);
   if (known === undefined) throw new RoleError(`remoteControl is ${REMOTE_CONTROL.join(", ")} or default, not "${value}"`);

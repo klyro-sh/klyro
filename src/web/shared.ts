@@ -11,6 +11,9 @@ export type TicketStatusName = (typeof TICKET_STATUSES)[number];
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 /** Models a helper agent can be switched to; "default" keeps its file's. */
 export const AGENT_MODEL_CHOICES = ["haiku", "sonnet", "opus", "fable"] as const;
+/** A session role's `remoteControl`: "owner" leaves Claude Code's Remote Control to the owner's own setting. */
+export const REMOTE_CONTROL = ["off", "owner"] as const;
+export type RemoteControl = (typeof REMOTE_CONTROL)[number];
 
 export interface HealthItem {
   readonly name: string;
@@ -160,7 +163,7 @@ export interface RoleValues {
   /** Compact at this percentage of the window; null: Claude Code's own threshold. */
   readonly autoCompactPercent: number | null;
   /** Claude Code's Remote Control at start; "owner" follows the owner's own setting. */
-  readonly remoteControl: "off" | "owner";
+  readonly remoteControl: RemoteControl;
 }
 
 /** The settings the web page shows and changes. */
@@ -192,7 +195,7 @@ export interface RoleView {
   /** Sessions: null is Claude Code's own threshold, for the triage too. */
   readonly autoCompactPercent?: number | null;
   /** Sessions only. */
-  readonly remoteControl?: "off" | "owner";
+  readonly remoteControl?: RemoteControl;
   /** Agents: the model its shipped file names. */
   readonly shippedModel?: string;
   /** Agents: the tools its file allows, shown and never editable. */
