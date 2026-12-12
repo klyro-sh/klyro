@@ -138,6 +138,16 @@ describe("over Tailscale with a passkey for the Tailscale page", () => {
   });
 });
 
+describe("Header", () => {
+  it("shows the logo as the link to the first view", async () => {
+    at("/decisions");
+    routes["GET /api/decisions"] = { decisions: [], passkey: true };
+    render(<App />);
+    expect(within(screen.getByRole("link", { name: "Klyro" })).getByRole("img").getAttribute("alt")).toBe("Klyro");
+    expect(screen.getByRole("link", { name: "Klyro" }).getAttribute("href")).toBe("/now");
+  });
+});
+
 describe("Decisions", () => {
   it("shows the recommendation first and sends a plain answer with its note and digest", async () => {
     at("/decisions");
@@ -187,8 +197,27 @@ describe("Settings", () => {
     expect(await screen.findByText("Ran: klyro config set timeZone Europe/London")).toBeTruthy();
   });
 
+  it("shows one section at a time, named in the address, and keeps a draft across them", async () => {
+    at("/settings?section=nonsense");
+    routes["GET /api/settings"] = settingsView;
+    render(<App />);
+    const nav = within(await screen.findByRole("navigation", { name: "Settings sections" }));
+    expect(screen.getByRole("heading", { name: "General" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Tracks" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Time zone"), { target: { value: "Europe/London" } });
+
+    fireEvent.click(nav.getByRole("link", { name: "Tracks" }));
+    expect(location.search).toBe("?section=tracks");
+    expect(nav.getByRole("link", { name: "Tracks" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("heading", { name: "Tracks" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "General" })).toBeNull();
+
+    fireEvent.click(nav.getByRole("link", { name: "General" }));
+    expect((screen.getByLabelText("Time zone") as HTMLInputElement).value).toBe("Europe/London");
+  });
+
   it("keeps an unsaved draft when another field is saved or the page polls", async () => {
-    at("/settings");
+    at("/settings?section=general");
     routes["GET /api/settings"] = settingsView;
     routes["POST /api/settings"] = () => ({ command: "klyro config set timeZone Europe/London", settings: structuredClone(settingsView) });
     render(<App />);
@@ -204,7 +233,7 @@ describe("Settings", () => {
   });
 
   it("shows the new saved value in a field once the server changes it", async () => {
-    at("/settings");
+    at("/settings?section=roles");
     routes["GET /api/settings"] = settingsView;
     const saved: SettingsView = { ...settingsView, settings: { ...settingsView.settings, worker: { ...settingsView.settings.worker, model: "claude-sonnet-5-5", effort: "low" } } };
     routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.worker.model claude-sonnet-5-5", settings: saved });
@@ -219,7 +248,7 @@ describe("Settings", () => {
   });
 
   it("shows each session role's auto-compact percentage and Remote Control, and the command a change runs", async () => {
-    at("/settings");
+    at("/settings?section=roles");
     routes["GET /api/settings"] = settingsView;
     routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.manager.autoCompactPercent null", settings: settingsView });
     render(<App />);
@@ -242,7 +271,7 @@ describe("Settings", () => {
   });
 
   it("asks before letting a track merge without asking, and runs it once the owner agrees", async () => {
-    at("/settings");
+    at("/settings?section=tracks");
     routes["GET /api/settings"] = settingsView;
     routes["POST /api/settings"] = () => ({ command: "klyro track set o/r#1 autoMerge true", settings: settingsView });
     const confirm = vi.fn(() => true);
@@ -256,7 +285,7 @@ describe("Settings", () => {
   });
 
   it("asks before turning off the passkey for a track, and changes nothing when the owner declines", async () => {
-    at("/settings");
+    at("/settings?section=tracks");
     routes["GET /api/settings"] = settingsView;
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
@@ -282,7 +311,7 @@ const rolesView: RolesView = {
 
 describe("Settings roles", () => {
   it("shows each role's effective prompt and saves the owner's additions after asking once more", async () => {
-    at("/settings");
+    at("/settings?section=roles");
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/roles"] = rolesView;
     routes["POST /api/roles/prompt"] = (body: unknown) => ({ command: "klyro role prompt worker --file <file>", added: 9, removed: 0, roles: { ...rolesView, roles: rolesView.roles.map((r) => (r.name === "worker" ? { ...r, additions: (body as { text: string }).text } : r)) } });
@@ -304,7 +333,7 @@ describe("Settings roles", () => {
   });
 
   it("changes a helper agent's model, and needs the passkey for a prompt once one is registered", async () => {
-    at("/settings");
+    at("/settings?section=roles");
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/roles"] = { ...rolesView, passkey: true };
     routes["POST /api/roles"] = () => ({ command: "klyro role set klyro-lookup model sonnet", roles: { ...rolesView, passkey: true } });
@@ -551,7 +580,7 @@ describe("Settings admin", () => {
   };
 
   it("shows both addresses, the config paths, and changes any key with the command it runs", async () => {
-    at("/settings");
+    at("/settings?section=advanced");
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/admin/remote"] = remote;
     routes["GET /api/admin/config"] = config;
@@ -569,7 +598,7 @@ describe("Settings admin", () => {
   });
 
   it("needs the passkey to remove a device key once one is registered, and sends nothing without it", async () => {
-    at("/settings");
+    at("/settings?section=access");
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/admin/remote"] = { ...remote, passkey: { registered: true, registeredAt: new Date().toISOString() } };
     routes["GET /api/admin/config"] = config;

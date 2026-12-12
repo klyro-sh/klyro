@@ -42,7 +42,7 @@ export const HEALTH_LABELS: Readonly<Record<HealthAction, string>> = {
  */
 export type CheckFix =
   | { readonly kind: "action"; readonly action: HealthAction; readonly label: string; readonly command: string }
-  | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly label: string; readonly command: string }
+  | { readonly kind: "page"; readonly page: "/updates" | "/settings?section=access"; readonly label: string; readonly command: string }
   | { readonly kind: "command"; readonly command: string; readonly why: string };
 
 export function actionFix(action: HealthAction, label: string = HEALTH_LABELS[action]): CheckFix {

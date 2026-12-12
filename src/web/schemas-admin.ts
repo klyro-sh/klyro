@@ -24,7 +24,7 @@ const webauthnResponse = z.record(z.string(), z.unknown());
 export const checkFixSchema = z
   .discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("action"), action: z.enum(HEALTH_ACTIONS), label: z.string(), command: z.string() }),
-    z.strictObject({ kind: z.literal("page"), page: z.enum(["/updates", "/settings"]), label: z.string(), command: z.string() }),
+    z.strictObject({ kind: z.literal("page"), page: z.enum(["/updates", "/settings?section=access"]), label: z.string(), command: z.string() }),
     z.strictObject({ kind: z.literal("command"), command: z.string(), why: z.string() }),
   ])
   .meta({ id: "CheckFix" });

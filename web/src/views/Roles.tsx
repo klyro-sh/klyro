@@ -68,23 +68,25 @@ export function Roles({ settings, apply }: { settings: WebSettings; apply: Apply
         {result?.text ?? ""}
       </p>
       {error !== undefined && <p className="status error">Could not load the prompts: {error}</p>}
+      <h3>Sessions</h3>
       {(["manager", "worker", "triage"] as const).map((name) => {
         const role = byName.get(name);
         return (
-          <div className="card role" key={name}>
-            <h3>{name}</h3>
+          <details className="card role" key={name}>
+            <RoleSummary name={name} says={[sessionValues[name].model ?? "default model", ...(sessionValues[name].effort !== null ? [`${sessionValues[name].effort} effort`] : [])]} edited={role !== undefined && role.additions !== ""} />
             <div className="form">
               <RoleSettings role={name} values={sessionValues[name]} apply={apply} />
             </div>
             {role !== undefined && view !== undefined && <Prompt role={role} max={view.maxAdditions} save={savePrompt} />}
-          </div>
+          </details>
         );
       })}
+      {byName.size > 0 && <h3>Helper agents</h3>}
       {(view?.roles ?? [])
         .filter((r) => r.kind === "agent")
         .map((role) => (
-          <div className="card role" key={role.name}>
-            <h3>{role.name}</h3>
+          <details className="card role" key={role.name}>
+            <RoleSummary name={role.name} says={[role.model ?? role.shippedModel ?? "default model"]} edited={role.additions !== ""} />
             <div className="form">
               <AgentModel role={role} save={setModel} />
               <div className="row">
@@ -93,9 +95,20 @@ export function Roles({ settings, apply }: { settings: WebSettings; apply: Apply
               </div>
             </div>
             <Prompt role={role} max={view?.maxAdditions ?? 0} save={savePrompt} />
-          </div>
+          </details>
         ))}
     </section>
+  );
+}
+
+/** A role's card while closed: its name, what it runs on, and whether its prompt has the owner's additions. */
+function RoleSummary({ name, says, edited }: { name: string; says: readonly string[]; edited: boolean }) {
+  return (
+    <summary>
+      <strong>{name}</strong>
+      <span className="muted small">{says.join(", ")}</span>
+      {edited && <span className="badge">prompt additions</span>}
+    </summary>
   );
 }
 
@@ -106,9 +119,9 @@ function AgentModel({ role, save }: { role: RoleView; save: (change: Extract<Rol
   const id = `role-${role.name}-model`;
   return (
     <div className="row">
-      <label htmlFor={id}>{`${role.name} model`}</label>
+      <label htmlFor={id}>Model</label>
       <div className="control">
-        <select id={id} value={model} onChange={(e) => setModel(e.target.value)}>
+        <select id={id} aria-label={`${role.name} model`} value={model} onChange={(e) => setModel(e.target.value)}>
           <option value="default">{`As shipped (${role.shippedModel ?? "default"})`}</option>
           {AGENT_MODEL_CHOICES.map((m) => (
             <option key={m} value={m}>
