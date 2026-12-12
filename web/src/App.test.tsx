@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/"}
-import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DecisionViewJson, NowView, RolesView, SettingsView, UpdatesView } from "../../src/web/shared";
 import type { ConfigView, HealthView, RemoteView } from "../../src/web/shared-admin";
@@ -434,7 +434,8 @@ describe("Now", () => {
     const cards = within(column).getAllByRole("link").map((a) => a.textContent ?? "");
     expect(cards).toEqual(["#3 T3waiting for permission 12 min", "#4 T4waiting on manager 5 min: Which cache?", "#2 T2working"]);
     expect(screen.getByRole("cell", { name: "waiting for permission 12 min" })).toBeTruthy();
-    expect(document.title).toBe("(1) Now · Klyro");
+    // Set in an effect, which can run after the column is on the page.
+    await waitFor(() => expect(document.title).toBe("(1) Now · Klyro"));
   });
 });
 
