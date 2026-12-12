@@ -2468,6 +2468,12 @@
                   "/settings"
                 ]
               },
+              "section": {
+                "type": "string",
+                "enum": [
+                  "access"
+                ]
+              },
               "label": {
                 "type": "string"
               },

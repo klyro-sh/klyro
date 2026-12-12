@@ -4,7 +4,7 @@ import { adminCommand, configCommand } from "../../../src/web/shared-admin";
 import { ago, api } from "../api";
 import { createPasskey, signWithPasskey } from "../passkey";
 import { usePoll } from "../usePoll";
-import { useDraft } from "./Settings";
+import { type SectionId, useDraft } from "./Settings";
 
 interface Result {
   readonly text: string;
@@ -38,13 +38,17 @@ export function useRemote(): [RemoteView | undefined, (view: RemoteView) => void
  * remote access. Each change shows the `klyro` command it runs; a change
  * that weakens a safety check is signed with the passkey once one exists.
  */
-export function AdminSections({ remote, setRemote, reload }: { remote: RemoteView | undefined; setRemote: (view: RemoteView) => void; reload: () => Promise<void> }) {
+export function AdminSections({ section, remote, setRemote, reload }: { section: SectionId; remote: RemoteView | undefined; setRemote: (view: RemoteView) => void; reload: () => Promise<void> }) {
   const passkey = remote?.passkey.registered === true;
   return (
     <>
-      <AllSettings passkey={passkey} />
-      <PasskeySection remote={remote} reload={reload} />
-      <RemoteSection remote={remote} setRemote={setRemote} />
+      <div hidden={section !== "advanced"}>
+        <AllSettings passkey={passkey} />
+      </div>
+      <div hidden={section !== "access"}>
+        <PasskeySection remote={remote} reload={reload} />
+        <RemoteSection remote={remote} setRemote={setRemote} />
+      </div>
     </>
   );
 }
