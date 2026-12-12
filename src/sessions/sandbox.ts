@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { Runner } from "../exec.js";
+import type { RemoteControl } from "../web/shared.js";
 import type { Role } from "./registry.js";
 
 /**
@@ -52,6 +53,18 @@ import type { Role } from "./registry.js";
  *   start, or a command name from a variable keeps the call sandboxed.
  *   https://code.claude.com/docs/en/permissions#wildcard-patterns
  *   https://code.claude.com/docs/en/settings-reference#sandbox-excludedcommands
+ *
+ * - `env` sets environment variables for the session, over the same variable
+ *   exported in the shell. `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` is the percentage
+ *   (1-100) of the auto-compact window at which compaction triggers; on a
+ *   native 1M model it makes the window 1M. It applies to subagents too.
+ *   https://code.claude.com/docs/en/settings-reference#env
+ *   https://code.claude.com/docs/en/env-vars
+ *   https://code.claude.com/docs/en/model-config#default-auto-compact-thresholds
+ * - `remoteControlAtStartup: false` makes Claude Code wait for
+ *   `/remote-control` instead of connecting Remote Control at start, whatever
+ *   the user settings say; the owner can still turn it on in one session.
+ *   https://code.claude.com/docs/en/settings-reference#remotecontrolatstartup
  *
  * The sandbox leaves `gh`'s and git-over-HTTPS credentials readable by
  * default, and the macOS Keychain is not covered at all. Klyro denies
@@ -241,7 +254,23 @@ export const WORKER_DENY: readonly string[] = [
   "Bash(klyro janitor*)",
 ];
 
-export interface SessionSettingsInput {
+/** The settings a role has whether or not the sandbox and deny rules are on. */
+export interface RoleSettingsInput {
+  /** `sessions.<role>.autoCompactPercent`; null leaves Claude Code's own threshold. */
+  readonly autoCompactPercent: number | null;
+  /** `sessions.<role>.remoteControl`; "owner" leaves the owner's own Claude Code setting. */
+  readonly remoteControl: RemoteControl;
+}
+
+/** The role's own Claude Code settings; `{}` when it changes nothing. */
+export function buildRoleSettings({ autoCompactPercent, remoteControl }: RoleSettingsInput): Record<string, unknown> {
+  return {
+    ...(autoCompactPercent !== null ? { env: { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(autoCompactPercent) } } : {}),
+    ...(remoteControl === "off" ? { remoteControlAtStartup: false } : {}),
+  };
+}
+
+export interface SessionSettingsInput extends RoleSettingsInput {
   readonly role: Role;
   readonly stateDir: string;
   readonly configDir: string;
@@ -278,8 +307,10 @@ export function buildSessionSettings(input: SessionSettingsInput): Record<string
     ...(input.role === "worker" ? WORKER_DENY : []),
     ...(input.role === "worker" ? states.flatMap((d) => CLONE_PROTECTED.map((p) => `Edit(//${d}/repos/*/*/.git/${p})`)) : []),
   ];
-  if (!input.sandbox) return { permissions: { deny } };
+  const roleSettings = buildRoleSettings(input);
+  if (!input.sandbox) return { permissions: { deny }, ...roleSettings };
   return {
+    ...roleSettings,
     permissions: { deny, blockWritesOutsideWorkingDirectories: true },
     sandbox: {
       enabled: true,

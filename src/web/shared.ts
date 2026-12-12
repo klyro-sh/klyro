@@ -11,6 +11,9 @@ export type TicketStatusName = (typeof TICKET_STATUSES)[number];
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 /** Models a helper agent can be switched to; "default" keeps its file's. */
 export const AGENT_MODEL_CHOICES = ["haiku", "sonnet", "opus", "fable"] as const;
+/** A session role's `remoteControl`: "owner" leaves Claude Code's Remote Control to the owner's own setting. */
+export const REMOTE_CONTROL = ["off", "owner"] as const;
+export type RemoteControl = (typeof REMOTE_CONTROL)[number];
 
 export interface HealthItem {
   readonly name: string;
@@ -157,6 +160,10 @@ export interface SwitchValues {
 export interface RoleValues {
   readonly model: string | null;
   readonly effort: string | null;
+  /** Compact at this percentage of the window; null: Claude Code's own threshold. */
+  readonly autoCompactPercent: number | null;
+  /** Claude Code's Remote Control at start; "owner" follows the owner's own setting. */
+  readonly remoteControl: RemoteControl;
 }
 
 /** The settings the web page shows and changes. */
@@ -166,7 +173,7 @@ export interface WebSettings {
   readonly awayHours: { readonly start: string; readonly end: string } | null;
   readonly manager: RoleValues;
   readonly worker: RoleValues;
-  /** Unset fields use the manager's. */
+  /** An unset model or effort uses the manager's; the other fields never do. */
   readonly triage: RoleValues;
 }
 
@@ -182,9 +189,13 @@ export interface SettingsLogEntry {
 export interface RoleView {
   readonly name: string;
   readonly kind: "session" | "agent";
-  /** Sessions: model and effort (null: Claude Code's default; the triage's falls back to the manager's). */
+  /** Sessions: model and effort (null: Claude Code's default; for these two the triage falls back to the manager's). */
   readonly model: string | null;
   readonly effort?: string | null;
+  /** Sessions: null is Claude Code's own threshold, for the triage too. */
+  readonly autoCompactPercent?: number | null;
+  /** Sessions only. */
+  readonly remoteControl?: RemoteControl;
   /** Agents: the model its shipped file names. */
   readonly shippedModel?: string;
   /** Agents: the tools its file allows, shown and never editable. */
@@ -201,8 +212,12 @@ export interface RolesView {
   readonly passkey: boolean;
 }
 
+/** What `klyro role set` changes; a helper agent has only a model. */
+export const ROLE_KEYS = ["model", "effort", "autoCompactPercent", "remoteControl"] as const;
+export type RoleKey = (typeof ROLE_KEYS)[number];
+
 export type RoleChange =
-  | { readonly kind: "set"; readonly role: string; readonly key: "model" | "effort"; readonly value: string }
+  | { readonly kind: "set"; readonly role: string; readonly key: RoleKey; readonly value: string }
   | { readonly kind: "prompt"; readonly role: string; readonly clear: boolean };
 
 /** The block a role's additions are delivered in, after everything Klyro ships. */
@@ -243,10 +258,16 @@ export const WEB_CONFIG_KEYS = [
   "awayHours",
   "sessions.manager.model",
   "sessions.manager.effort",
+  "sessions.manager.autoCompactPercent",
+  "sessions.manager.remoteControl",
   "sessions.worker.model",
   "sessions.worker.effort",
+  "sessions.worker.autoCompactPercent",
+  "sessions.worker.remoteControl",
   "sessions.triage.model",
   "sessions.triage.effort",
+  "sessions.triage.autoCompactPercent",
+  "sessions.triage.remoteControl",
 ] as const;
 export type WebConfigKey = (typeof WEB_CONFIG_KEYS)[number];
 

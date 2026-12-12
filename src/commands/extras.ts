@@ -4,10 +4,10 @@ import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, settingsService, trackRegistry, updatesService } from "../context.js";
-import { FRICTION_STATUSES, type FrictionStatus, FrictionLog, OUTCOMES, type Outcome } from "../friction.js";
+import { FRICTION_STATUSES, type FrictionEntry, type FrictionStatus, FrictionLog, OUTCOMES, type Outcome } from "../friction.js";
 import { writeScorecard } from "../scorecard.js";
 import { TRIAGE_SESSION } from "../sessions/service.js";
-import { claudeProjectsDir, readResumedAt, readTriageRuns, recordTriageStart, resumeTriage, triagePause } from "../triage-cost.js";
+import { claudeProjectsDir, forcedStartsToday, newestTriageStart, readResumedAt, readTriageRuns, recordTriageStart, resumeTriage, triagePause } from "../triage-cost.js";
 import { localDate, takeSnapshot } from "../snapshot.js";
 import { pluginDir } from "../plugin/hooks.js";
 import type { CommandIo } from "./tracks.js";
@@ -47,10 +47,29 @@ export async function triageState(deps: ContextDeps, stopAfter: number, options:
   });
   const sessions = await createSessionService(deps);
   const inFlight = (await sessions.list()).some((v) => v.record.name === TRIAGE_SESSION && v.state !== "exited" && v.state !== "gone");
-  return { runs, ...triagePause(runs, stopAfter, await readResumedAt(deps.paths.stateDir), inFlight) };
+  return { runs, inFlight, ...triagePause(runs, stopAfter, await readResumedAt(deps.paths.stateDir), inFlight) };
 }
 
-/** Starts the triage session when entries wait, it has not run today, and its stop rule has not paused it. */
+/** Starts an owner-reported entry may force in one day, after the ordinary one. */
+const MAX_FORCED_STARTS = 3;
+
+/**
+ * Whether an owner-reported entry may start the triage again on a day it
+ * already ran: it is newer than the newest start, and the daily cap is not
+ * reached. Any session can claim the marker, so these limits are its bound.
+ */
+async function ownerForcesStart(stateDir: string, pending: readonly FrictionEntry[], now: number, timeZone: string): Promise<boolean> {
+  const newest = await newestTriageStart(stateDir);
+  // `at` is UTC with no zone suffix, cut to the second, so an entry from a start's own second is never newer.
+  const newer = pending.some((e) => e.byOwner === true && Date.parse(`${e.at.replace(" ", "T")}Z`) > newest);
+  return newer && (await forcedStartsToday(stateDir, now, timeZone)) < MAX_FORCED_STARTS;
+}
+
+/**
+ * Starts the triage session when entries wait, it has not run today, and its
+ * stop rule has not paused it. An owner-reported entry skips only the
+ * "not today" check, within `ownerForcesStart`'s limits.
+ */
 export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<string> {
   const { config } = await loadConfig(deps.paths.configFile);
   if (!config.selfImprovement.enabled) return "triage: selfImprovement.enabled is off";
@@ -59,7 +78,9 @@ export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<st
   const clock = deps.clock ?? systemClock;
   const today = localDate(clock.now(), config.timeZone);
   const stamp = join(deps.paths.stateDir, "triage.last");
-  if (ifDue && (await readFile(stamp, "utf8").catch(() => "")).trim() === today) return "triage: already ran today";
+  const ranToday = ifDue && (await readFile(stamp, "utf8").catch(() => "")).trim() === today;
+  const forced = ranToday && (await ownerForcesStart(deps.paths.stateDir, pending, clock.now(), config.timeZone));
+  if (ranToday && !forced) return "triage: already ran today";
   const sessions = await createSessionService(deps);
   const running = (await sessions.list()).find((v) => v.record.name === TRIAGE_SESSION && v.state !== "exited" && v.state !== "gone");
   if (running !== undefined) return `triage: ${TRIAGE_SESSION} is still ${running.state}`;
@@ -69,8 +90,16 @@ export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<st
     `You are the Klyro triage session. Load the klyro:triage skill and follow it. ${pending.length} friction entr${pending.length === 1 ? "y waits" : "ies wait"}. Fixes to Klyro itself go to ${config.selfImprovement.repo}.`,
   );
   await writeFile(stamp, `${today}\n`, { mode: 0o600 });
-  await recordTriageStart(deps.paths.stateDir, clock.now(), pending.length);
-  return `triage: started ${started.record.name} for ${pending.length} entr${pending.length === 1 ? "y" : "ies"}`;
+  await recordTriageStart(deps.paths.stateDir, clock.now(), pending.length, forced);
+  return `triage: started ${started.record.name} for ${pending.length} entr${pending.length === 1 ? "y" : "ies"}${forced ? ", owner-reported" : ""}`;
+}
+
+/** After an owner-reported entry: how to resume the triage when only its stop rule holds it back. */
+async function pausedHint(deps: ContextDeps): Promise<string | undefined> {
+  const { config } = await loadConfig(deps.paths.configFile);
+  if (!config.selfImprovement.enabled) return undefined;
+  const state = await triageState(deps, config.selfImprovement.triageStopAfter);
+  return state.paused && !state.inFlight ? "the triage is paused; run `klyro triage --resume` to start it" : undefined;
 }
 
 /** `klyro triage [--resume]`, for the CLI and the Health page: resumes the stop rule when asked, then starts the triage if entries wait. */
@@ -148,7 +177,10 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
     .option("--cause <text>", "the root cause, when known")
     .option("--status <status>", `one of ${FRICTION_STATUSES.join(", ")}`, "open")
     .option("--detail <text>", "a link, an error line, or the fix")
-    .action(async (options: { what: string; workaround?: string; cause?: string; status: string; detail?: string }) => {
+    .option("--by-owner", "the owner asked for this entry; the triage may start again today for it")
+    .action(async (options: { what: string; workaround?: string; cause?: string; status: string; detail?: string; byOwner?: boolean }) => {
+      const byOwner = options.byOwner === true;
+      if (byOwner && options.status !== "open") throw new Error("--by-owner entries are open");
       if (!(FRICTION_STATUSES as readonly string[]).includes(options.status)) throw new Error(`--status must be one of ${FRICTION_STATUSES.join(", ")}`);
       const id = await friction(deps).add({
         session: deps.env.KLYRO_SESSION ?? "owner",
@@ -157,8 +189,13 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
         ...(options.workaround !== undefined ? { workaround: options.workaround } : {}),
         ...(options.cause !== undefined ? { cause: options.cause } : {}),
         ...(options.detail !== undefined ? { detail: options.detail } : {}),
+        byOwner,
       });
       print(id);
+      if (!byOwner) return;
+      // The entry is written: a failed hint must not look like a failed add, or the session adds it twice.
+      const hint = await pausedHint(deps).catch(() => undefined);
+      if (hint !== undefined) print(hint);
     });
   log
     .command("list")
@@ -167,7 +204,7 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
     .action(async (options: { pending?: boolean }) => {
       const entries = options.pending === true ? await friction(deps).pending() : await friction(deps).read();
       if (entries.length === 0) return print(options.pending === true ? "Nothing waits for triage." : "The friction log is empty.");
-      for (const e of entries) print(`${e.id}  ${e.at}  ${e.session}  ${e.what}  [${e.status}${e.detail !== "" && e.detail !== "-" ? `: ${e.detail}` : ""}]`);
+      for (const e of entries) print(`${e.id}  ${e.at}  ${e.session}${e.byOwner === true ? " (owner)" : ""}  ${e.what}  [${e.status}${e.detail !== "" && e.detail !== "-" ? `: ${e.detail}` : ""}]`);
     });
   log
     .command("handle <id>")
@@ -182,7 +219,7 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
   program
     .command("triage")
     .description("Start the triage session for the friction log entries that wait")
-    .option("--if-due", "only once a day")
+    .option("--if-due", "at most once a day, or sooner for a new owner-reported entry")
     .option("--resume", "turn the triage back on after its stop rule paused it, then start it now (with --if-due, only if it has not run today)")
     .action(async (options: { ifDue?: boolean; resume?: boolean }) => {
       for (const line of await triageNow(deps, { resume: options.resume === true, ifDue: options.ifDue === true })) print(line);

@@ -30,7 +30,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
 });
 
-async function serve(options: { ui?: boolean; updates?: UpdatesService; feed?: boolean } = {}) {
+async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   if (options.ui !== false) {
@@ -69,6 +69,7 @@ async function serve(options: { ui?: boolean; updates?: UpdatesService; feed?: b
     },
     sessions: async () => ({ list: async () => [] }),
     store: inbox.store,
+    settled: async () => false,
     events,
     doctor: async () => [{ name: "config", status: "ok", detail: "valid" }],
     config: async () => (await loadConfig(configFile)).config,
@@ -85,6 +86,7 @@ async function serve(options: { ui?: boolean; updates?: UpdatesService; feed?: b
     settings,
     roles,
     uiDir,
+    onAnswered: (d) => options.onAnswered?.(d.posted.id),
     ...(options.updates !== undefined ? { updates: options.updates } : {}),
     ...(feed !== undefined ? { feed } : {}),
   });
@@ -151,7 +153,8 @@ describe("inbox server", () => {
   });
 
   it("registers a passkey, signs an ask-first answer, and tells the track's manager", async () => {
-    const { api, origin, inbox, events } = await serve();
+    const recorded: string[] = [];
+    const { api, origin, inbox, events } = await serve({ onAnswered: (id) => recorded.push(id) });
     const key = new SoftAuthenticator(origin);
     const options = await api("/api/passkey/options", {});
     expect((await api("/api/passkey/register", { response: key.register(options.body as { challenge: string }) })).body).toEqual({ registered: true });
@@ -185,6 +188,8 @@ describe("inbox server", () => {
     expect(mismatched.status).toBe(403);
     expect((await api("/api/decisions/deploy/answer", { chosen: "disk", note: "", digest: "stale" })).status).toBe(409);
     expect((await api("/api/passkey/options", {})).status).toBe(403);
+    // Only the answer that was recorded is passed on (it starts the clerk for a merge).
+    expect(recorded).toEqual(["deploy"]);
   });
 });
 
@@ -231,6 +236,31 @@ describe("web app API", () => {
     expect((await api("/api/settings", { kind: "switch", track: "o/r#7", name: "paused", value: "true" })).status).toBe(400);
     expect((await api("/api/settings", { kind: "switch", track: "not a ref", name: "paused", value: "true" })).status).toBe(400);
     expect((await api("/api/settings", { kind: "config", key: "timeZone", value: "UTC" }, { Origin: "http://evil.example" })).status).toBe(403);
+  });
+
+  it("shows and changes each session role's auto-compact percentage and Remote Control", async () => {
+    const { api, configFile } = await serve();
+    expect((await api("/api/settings")).body).toMatchObject({
+      settings: {
+        manager: { autoCompactPercent: 50, remoteControl: "owner" },
+        worker: { autoCompactPercent: null, remoteControl: "off" },
+        triage: { autoCompactPercent: null, remoteControl: "off" },
+      },
+    });
+    const set = (key: string, value: string) => api("/api/settings", { kind: "config", key, value });
+    const changed = await set("sessions.worker.remoteControl", "owner");
+    expect(changed).toMatchObject({ status: 200, body: { command: "klyro config set sessions.worker.remoteControl owner", settings: { settings: { worker: { remoteControl: "owner" } } } } });
+    expect((await set("sessions.triage.autoCompactPercent", "null")).status).toBe(200);
+    expect(JSON.parse(await readFile(configFile, "utf8")).sessions).toEqual({ worker: { remoteControl: "owner" }, triage: { autoCompactPercent: null } });
+    const role = await api("/api/roles", { kind: "set", role: "worker", key: "remoteControl", value: "owner" });
+    expect(role.body.command).toBe("klyro role set worker remoteControl owner");
+
+    const before = await readFile(configFile, "utf8");
+    expect((await set("sessions.worker.remoteControl", "on")).status).toBe(400);
+    expect((await set("sessions.manager.autoCompactPercent", "0")).status).toBe(400);
+    expect((await set("sessions.claude", "/tmp/x")).status).toBe(400);
+    expect((await api("/api/roles", { kind: "set", role: "worker", key: "remoteControl", value: "on" })).status).toBe(400);
+    expect(await readFile(configFile, "utf8")).toBe(before);
   });
 });
 

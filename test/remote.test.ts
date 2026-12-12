@@ -52,7 +52,8 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
   const configFile = join(dir, "config.json");
   await writeFile(configFile, JSON.stringify({ timeZone: "UTC" }));
   const settings = new SettingsService({ configFile, registry, logFile: join(dir, "settings.log"), clock });
-  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: { model: null, effort: null }, worker: { model: null, effort: null }, triage: { model: null, effort: null } }, tracks: [], log: await settings.recent() });
+  const ROLE = { model: null, effort: null, autoCompactPercent: null, remoteControl: "off" } as const;
+  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: ROLE, triage: ROLE }, tracks: [], log: await settings.recent() });
   const updatesStarted: string[] = [];
   const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [] };
   const whois: string[] = [];

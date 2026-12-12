@@ -425,7 +425,7 @@
     "/roles": {
       "get": {
         "operationId": "getRoles",
-        "summary": "Each role's model, effort, shipped prompt and the owner's additions",
+        "summary": "Each role's settings, shipped prompt and the owner's additions",
         "description": "Refused over Tailscale.",
         "x-klyro-remote": "local-only",
         "responses": {
@@ -453,7 +453,7 @@
       },
       "post": {
         "operationId": "postRoleSet",
-        "summary": "Set a role's model or effort",
+        "summary": "Set a role's model, effort, auto-compact percentage or Remote Control",
         "description": "Refused over Tailscale.",
         "x-klyro-remote": "local-only",
         "requestBody": {
@@ -3021,6 +3021,7 @@
                 "enum": [
                   "posted",
                   "answered",
+                  "acted",
                   "withdrawn"
                 ]
               },
@@ -3818,7 +3819,9 @@
             "type": "string",
             "enum": [
               "model",
-              "effort"
+              "effort",
+              "autoCompactPercent",
+              "remoteControl"
             ]
           },
           "value": {
@@ -3864,11 +3867,32 @@
               "string",
               "null"
             ]
+          },
+          "autoCompactPercent": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remoteControl": {
+            "type": "string",
+            "enum": [
+              "off",
+              "owner"
+            ]
           }
         },
         "required": [
           "model",
-          "effort"
+          "effort",
+          "autoCompactPercent",
+          "remoteControl"
         ],
         "additionalProperties": false
       },
@@ -3895,6 +3919,25 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "autoCompactPercent": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remoteControl": {
+            "type": "string",
+            "enum": [
+              "off",
+              "owner"
             ]
           },
           "shippedModel": {
@@ -4162,10 +4205,16 @@
                   "awayHours",
                   "sessions.manager.model",
                   "sessions.manager.effort",
+                  "sessions.manager.autoCompactPercent",
+                  "sessions.manager.remoteControl",
                   "sessions.worker.model",
                   "sessions.worker.effort",
+                  "sessions.worker.autoCompactPercent",
+                  "sessions.worker.remoteControl",
                   "sessions.triage.model",
-                  "sessions.triage.effort"
+                  "sessions.triage.effort",
+                  "sessions.triage.autoCompactPercent",
+                  "sessions.triage.remoteControl"
                 ]
               },
               "value": {
@@ -4236,10 +4285,16 @@
                   "awayHours",
                   "sessions.manager.model",
                   "sessions.manager.effort",
+                  "sessions.manager.autoCompactPercent",
+                  "sessions.manager.remoteControl",
                   "sessions.worker.model",
                   "sessions.worker.effort",
+                  "sessions.worker.autoCompactPercent",
+                  "sessions.worker.remoteControl",
                   "sessions.triage.model",
-                  "sessions.triage.effort"
+                  "sessions.triage.effort",
+                  "sessions.triage.autoCompactPercent",
+                  "sessions.triage.remoteControl"
                 ]
               },
               "value": {

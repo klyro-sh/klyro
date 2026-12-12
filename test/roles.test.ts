@@ -6,7 +6,7 @@ import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { pluginDir } from "../src/plugin/hooks.js";
-import { buildRolePlugin, changeSize, checkAdditions, MAX_ADDITIONS, readAgents, rolePluginRoot, sessionParams } from "../src/roles.js";
+import { buildRolePlugin, changeSize, checkAdditions, MAX_ADDITIONS, readAgents, RoleError, rolePluginRoot, sessionParams } from "../src/roles.js";
 import { MAX_ISSUED, PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { buildSessionSettings, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
@@ -23,7 +23,7 @@ const BIN = "/opt/klyro clone/dist/bin.js";
 describe("role config", () => {
   it("keeps today's behaviour by default: the triage uses the manager's model and effort, and no agent is overridden", () => {
     const config = parseConfig({});
-    expect(config.sessions.triage).toEqual({ model: null, effort: null });
+    expect(config.sessions.triage).toMatchObject({ model: null, effort: null });
     expect(config.sessions.agents).toEqual({});
     const managed = parseConfig({ sessions: { manager: { model: "opus", effort: "high" } } });
     expect(sessionParams(managed, "triage")).toEqual({ model: "opus", effort: "high" });
@@ -31,6 +31,23 @@ describe("role config", () => {
     expect(sessionParams(own, "triage")).toEqual({ model: "sonnet", effort: null });
     expect(() => parseConfig({ sessions: { agents: { "klyro-lookup": "gpt-5" } } })).toThrow();
     expect(() => parseConfig({ sessions: { agents: { "../x": "opus" } } })).toThrow();
+  });
+
+  it("gives each session role its own auto-compact and Remote Control defaults, which the triage never takes from the manager", () => {
+    const defaults = parseConfig({}).sessions;
+    expect(defaults.manager).toMatchObject({ autoCompactPercent: 50, remoteControl: "owner" });
+    expect(defaults.worker).toMatchObject({ autoCompactPercent: null, remoteControl: "off" });
+    expect(defaults.triage).toMatchObject({ autoCompactPercent: null, remoteControl: "off" });
+    const managed = parseConfig({ sessions: { manager: { autoCompactPercent: 70, remoteControl: "owner" } } });
+    expect(managed.sessions.triage).toMatchObject({ autoCompactPercent: null, remoteControl: "off" });
+    expect(sessionParams(managed, "manager")).toEqual({ model: null, effort: null });
+  });
+
+  it("refuses an auto-compact percentage that is not a whole number from 1 to 100, and an unknown Remote Control value", () => {
+    for (const autoCompactPercent of [0, 101, 50.5, "50"]) {
+      expect(() => parseConfig({ sessions: { manager: { autoCompactPercent } } }), String(autoCompactPercent)).toThrow("autoCompactPercent");
+    }
+    expect(() => parseConfig({ sessions: { worker: { remoteControl: "on" } } })).toThrow("remoteControl");
   });
 });
 
@@ -273,6 +290,48 @@ describe("SettingsService role changes", () => {
     expect((await readFile(logFile, "utf8")).trim().split("\n")).toHaveLength(3);
   });
 
+  it("sets auto-compact and Remote Control, where `default` removes the key and `claude` stores Claude Code's own threshold", async () => {
+    const { svc, configDir, logFile } = await settings();
+    const file = join(configDir, "config.json");
+    const raw = async () => JSON.parse(await readFile(file, "utf8"));
+    const steps = [
+      ["manager", "autoCompactPercent", "70", "70", { manager: { autoCompactPercent: 70 } }],
+      ["manager", "autoCompactPercent", "claude", "claude", { manager: { autoCompactPercent: null } }],
+      ["manager", "autoCompactPercent", "null", "claude", { manager: { autoCompactPercent: null } }],
+      ["manager", "autoCompactPercent", "default", "default", { manager: {} }],
+      ["worker", "remoteControl", "owner", "owner", { manager: {}, worker: { remoteControl: "owner" } }],
+    ] as const;
+    for (const [i, [role, key, value, logged, sessions]] of steps.entries()) {
+      const command = `klyro role set ${role} ${key} ${logged}`;
+      expect((await svc.setRole(role, key, value, "cli")).command).toBe(command);
+      expect(await raw()).toEqual({ sessions });
+      expect((await readFile(logFile, "utf8")).trim().split("\n")).toHaveLength(i + 1);
+      expect((await svc.recent())[0]?.command).toBe(command);
+    }
+    expect(parseConfig(await raw()).sessions.manager.autoCompactPercent).toBe(50);
+
+    const before = await readFile(file, "utf8");
+    for (const [role, key, value, message] of [
+      ["worker", "autoCompactPercent", "0", "1 to 100"],
+      ["worker", "autoCompactPercent", "101", "1 to 100"],
+      ["worker", "autoCompactPercent", "50.5", "1 to 100"],
+      ["worker", "remoteControl", "on", "off, owner or default"],
+      ["worker", "remoteControl", "null", "off, owner or default"],
+      ["klyro-lookup", "remoteControl", "off", "a helper agent has only a model"],
+      ["klyro-lookup", "autoCompactPercent", "50", "a helper agent has only a model"],
+      ["worker", "tools", "all", "model, effort, autoCompactPercent, remoteControl"],
+    ] as const) {
+      const error = await svc.setRole(role, key, value, "cli").catch((e: unknown) => e);
+      expect(error, `${role} ${key} ${value}`).toBeInstanceOf(RoleError);
+      expect((error as Error).message).toContain(message);
+    }
+    expect(await readFile(file, "utf8")).toBe(before);
+    expect((await readFile(logFile, "utf8")).trim().split("\n")).toHaveLength(steps.length);
+
+    await svc.setRole("worker", "remoteControl", "", "cli");
+    expect(await raw()).toEqual({ sessions: { manager: {}, worker: {} } });
+  });
+
   it("writes additions owner-only and logs only their size", async () => {
     const { svc, configDir } = await settings();
     const result = await svc.setPrompt("manager", "Answer in Bulgarian.\r\n", "cli");
@@ -307,14 +366,20 @@ describe("the CLI", () => {
     expect(shown.trimEnd().endsWith("Keep PRs under 300 lines.")).toBe(true);
     out.length = 0;
     await program(["role", "list"]);
-    expect(out.join("")).toContain("klyro-lookup  agent  model haiku (shipped)");
+    const listed = out.join("");
+    expect(listed).toContain("klyro-lookup  agent  model haiku (shipped)");
+    const line = (role: string) => listed.split("\n").find((l) => l.startsWith(`${role}  `)) ?? "";
+    expect(line("manager")).toContain("effort default  auto-compact 50%  remote-control owner  no additions");
+    expect(line("worker")).toContain("auto-compact claude-default  remote-control off");
+    expect(line("triage")).toContain("auto-compact claude-default  remote-control off");
+    expect(line("klyro-lookup")).not.toMatch(/auto-compact|remote-control/);
   });
 });
 
 describe("workers cannot change roles", () => {
   it("denies every `klyro role` command to a worker, and `role set` and `role prompt` to every session's guard", () => {
     expect(WORKER_DENY).toContain("Bash(klyro role *)");
-    const deny = (buildSessionSettings({ role: "worker", stateDir: "/s", configDir: "/c", sandbox: false, failIfUnavailable: false, allowDomains: [], writable: [] }).permissions as { deny: string[] }).deny;
+    const deny = (buildSessionSettings({ role: "worker", stateDir: "/s", configDir: "/c", sandbox: false, failIfUnavailable: false, allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "off" }).permissions as { deny: string[] }).deny;
     expect(deny).toContain("Bash(klyro role *)");
     // Nobody's file tools may change the generated plugin copies or the additions in the config folder.
     expect(deny).toContain("Edit(//s/role-plugin/**)");

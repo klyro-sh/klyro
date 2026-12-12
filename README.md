@@ -22,6 +22,8 @@
 
 Klyro runs Claude Code sessions on your Mac or Linux box and takes GitHub issues from a brief to a merged pull request. Scheduled scripts do the routine work without model calls: claiming tickets, following CI, merging what is green and approved. A manager session per track writes the briefs, and a worker session per ticket delivers one PR. When a session needs you, it posts a decision to a local inbox instead of waiting in a chat, and keeps working on what it can.
 
+**Klyro is built with Klyro.** Its own features run as a track in this repository: a Klyro manager writes the briefs, and Klyro workers open the pull requests. [The track](https://github.com/totollygeek/klyro/issues/14) shows what it is working on.
+
 <p align="center">
   <img src="docs/assets/mascot.png" alt="The Klyro bee, arms crossed, wearing a tool pack" width="180">
 </p>
@@ -83,9 +85,9 @@ flowchart LR
 - **Per-track switches.** Merge on green or ask first, require a passkey signature, require brief review, pause a track, set its ready floor: `klyro track set`, or the Settings page.
 - **Decisions, not chat.** Each decision brings its evidence, two or three concrete options and a recommendation. For important ones, a fresh model that never saw the recommendation picks too, and you see both picks.
 - **Away mode.** While you are away, sessions never ask in chat: everything waits in the inbox.
-- **Per-role tuning.** Set the model and effort of the manager, the worker, the triage session and each helper agent, and add your own prompt text, from the Settings page or `klyro role`.
+- **Per-role tuning.** Set the model, effort, auto-compact threshold and Claude Code Remote Control of the manager, the worker and the triage session, and the model of each helper agent, and add your own prompt text, from the Settings page or `klyro role`.
 - **A janitor.** No more hundreds of gigabytes of abandoned worktrees and `node_modules`. Anything with unpushed work is kept and listed instead.
-- **Self-improvement.** Sessions log what slowed them down. Once a day, a triage session groups the entries by cause and opens fixes against Klyro itself.
+- **Self-improvement.** Sessions log what slowed them down. Once a day, a triage session groups the entries by cause and opens fixes against Klyro itself. Type `/klyro:gripe <what went wrong>` in any session to report a problem yourself; the triage then starts within the hour.
 - **Snapshots and a weekly scorecard.** Throughput, time per stage, decisions, and fixes that did not hold.
 - **Remote control.** Read every view and answer decisions from your phone over Tailscale, with its own passkey.
 
@@ -188,7 +190,7 @@ Then watch the Now page. Questions wait under Decisions, and each PR merges once
 | **Now** | What needs you, each track's tickets by status with what each worker is doing, sessions and their activity, and health checks. |
 | **Decisions** | The inbox. Answer, and sign with your passkey when the decision needs it. |
 | **Shipped** | Tickets merged in the last 7 days, by day. |
-| **Settings** | Track switches, away hours, time zone, session limits, and each role's model, effort and prompt additions. Each change shows the CLI command it runs. |
+| **Settings** | Track switches, away hours, time zone, session limits, and each role's model, effort, auto-compact threshold, Remote Control and prompt additions. Each change shows the CLI command it runs. |
 | **Updates** | What an update would bring, from each PR's changelog entry, and a button that updates Klyro. |
 
 The same server exposes a versioned JSON API (`/api/v1`) with an OpenAPI document in [`api/openapi.json`](api/openapi.json) and a live event stream, for clients such as a mobile app.

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  buildRoleSettings,
   buildSessionSettings,
   DEFAULT_ALLOWED_DOMAINS,
   EXCLUDED_COMMANDS,
@@ -13,7 +14,7 @@ import {
 } from "../src/sessions/sandbox.js";
 import { fakeRunner } from "./helpers.js";
 
-const base = { stateDir: "/Users/me/.local/state/klyro", configDir: "/Users/me/.config/klyro", allowDomains: [], writable: [] };
+const base = { stateDir: "/Users/me/.local/state/klyro", configDir: "/Users/me/.config/klyro", allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "owner" } as const;
 
 describe("buildSessionSettings", () => {
   it("denies credentials and Klyro's secrets to the file tools, with absolute and home-relative patterns only", () => {
@@ -121,23 +122,44 @@ describe("buildSessionSettings", () => {
     }
   });
 
-  it("runs every klyro command the worker skill names outside the sandbox, which closes Klyro's config and state", () => {
+  it("runs the klyro commands of the worker playbook outside the sandbox, which closes Klyro's config and state", () => {
+    // Listed here, not read from the skill's text: its wording must never decide
+    // what leaves the sandbox. Adding a command needs a security review.
+    const commands = ["klyro track list", "klyro brief show", "klyro worker push", "klyro worker fetch", "klyro worker ask", "klyro check scan", "klyro check report"];
     const skill = readFileSync(join(import.meta.dirname, "..", "plugin", "skills", "worker", "SKILL.md"), "utf8");
-    // A failure here is a question for a security review, not a reason to add
-    // an exclusion: a command the skill only warns about belongs in the rules.
-    const named = [...skill.matchAll(/`(klyro [a-z][^`]*)`/g)].map((m) => m[1] ?? "");
-    expect(named).toContain("klyro track list");
-    for (const command of named) {
+    for (const command of commands) {
+      expect(skill).toContain(command);
       const outside = EXCLUDED_COMMANDS.some((pattern) => (pattern.endsWith(" *") ? `${command} `.startsWith(pattern.slice(0, -1)) : command === pattern));
       expect(outside, command).toBe(true);
     }
   });
 
-  it("gives a manager or the triage the deny rules alone", () => {
-    for (const role of ["manager", "triage"] as const) {
-      const settings = buildSessionSettings({ ...base, role, sandbox: false, failIfUnavailable: false });
-      expect(Object.keys(settings)).toEqual(["permissions"]);
+  it("gives a manager or the triage the deny rules and their role settings, without a sandbox", () => {
+    const manager = buildSessionSettings({ ...base, role: "manager", sandbox: false, failIfUnavailable: false, autoCompactPercent: 50, remoteControl: "owner" });
+    expect(Object.keys(manager).sort()).toEqual(["env", "permissions"]);
+    expect(manager.env).toEqual({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "50" });
+    const triage = buildSessionSettings({ ...base, role: "triage", sandbox: false, failIfUnavailable: false, autoCompactPercent: null, remoteControl: "off" });
+    expect(Object.keys(triage).sort()).toEqual(["permissions", "remoteControlAtStartup"]);
+    expect(triage.remoteControlAtStartup).toBe(false);
+  });
+
+  it("adds a worker's role settings beside its deny rules, with the sandbox on or off", () => {
+    const worker = { ...base, role: "worker", failIfUnavailable: true, remoteControl: "off" } as const;
+    const plain = buildSessionSettings({ ...worker, sandbox: true });
+    expect(plain.remoteControlAtStartup).toBe(false);
+    expect(plain).not.toHaveProperty("env");
+    for (const sandbox of [true, false]) {
+      const settings = buildSessionSettings({ ...worker, sandbox, autoCompactPercent: 80 });
+      expect((settings.permissions as { deny: string[] }).deny.length).toBeGreaterThan(0);
+      expect(settings.remoteControlAtStartup).toBe(false);
+      expect(settings.env).toEqual({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80" });
+      if (sandbox) expect(settings.sandbox).toMatchObject({ enabled: true });
+      else expect(settings).not.toHaveProperty("sandbox");
     }
+  });
+
+  it("builds no role settings when the role changes nothing", () => {
+    expect(buildRoleSettings({ autoCompactPercent: null, remoteControl: "owner" })).toEqual({});
   });
 });
 

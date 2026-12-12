@@ -6,23 +6,25 @@ import { pluginDir } from "../plugin/hooks.js";
 import { checkRole, effectivePrompt, readAdditions, RoleError, rolesView, shippedPrompt } from "../roles.js";
 import type { CommandIo } from "./tracks.js";
 
-/** `klyro role …`: each role's model, effort and the owner's prompt additions (SPEC "Roles"). */
+/** `klyro role …`: each role's settings and the owner's prompt additions (SPEC "Roles"). */
 export function registerRoleCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
   const plugin = deps.pluginDir ?? pluginDir();
-  const role = program.command("role").description("Tune each role: its model, effort and your prompt additions; changes apply to sessions started after them");
+  const role = program.command("role").description("Tune each role: its model, effort, auto-compact, Remote Control and your prompt additions; changes apply to sessions started after them");
 
   role
     .command("list")
-    .description("List the roles with their model, effort and how long your additions are")
+    .description("List the roles with their settings and how long your additions are")
     .action(async () => {
       const { config } = await loadConfig(deps.paths.configFile);
       const view = await rolesView({ pluginDir: plugin, configDir: deps.paths.configDir, config, passkey: false });
       for (const r of view.roles) {
         const model = r.model ?? (r.kind === "agent" ? `${r.shippedModel ?? "default"} (shipped)` : "default");
         const effort = r.kind === "session" ? `  effort ${r.effort ?? "default"}` : "";
+        const compact = r.autoCompactPercent === undefined ? "" : `  auto-compact ${r.autoCompactPercent === null ? "claude-default" : `${r.autoCompactPercent}%`}`;
+        const remote = r.remoteControl === undefined ? "" : `  remote-control ${r.remoteControl}`;
         const additions = r.additions === "" ? "no additions" : `additions ${r.additions.length} characters`;
-        print(`${r.name}  ${r.kind}  model ${model}${effort}  ${additions}`);
+        print(`${r.name}  ${r.kind}  model ${model}${effort}${compact}${remote}  ${additions}`);
       }
     });
 
@@ -36,7 +38,7 @@ export function registerRoleCommands(program: Command, deps: ContextDeps, io: Co
 
   role
     .command("set <role> <key> <value>")
-    .description("Set a role's model or effort (sessions), or a helper agent's model (haiku, sonnet, opus, fable); `default` unsets it")
+    .description("Set a session role's model, effort, autoCompactPercent (1-100, or `claude` for Claude Code's own threshold) or remoteControl (off, owner), or a helper agent's model (haiku, sonnet, opus, fable); `default` or an empty value unsets it, which for autoCompactPercent and remoteControl brings back the role's own default")
     .action(async (name: string, key: string, value: string) => {
       const result = await settingsService({ ...deps, pluginDir: plugin }).setRole(name, key, value, "cli");
       print(`Ran: ${result.command}. It applies to sessions started from now on.`);

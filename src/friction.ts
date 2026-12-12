@@ -10,6 +10,9 @@ import { ensurePrivateDir, isNotFound } from "./fsutil.js";
  * line that names it.
  *
  *   F-1a2b3c | 2026-12-10 14:05 | klyro-worker-… | what failed | workaround | cause | open: detail
+ *
+ * An entry filed with `--by-owner` has an 8th field, `owner`. It is a claim any
+ * session can make, so it may only move the next triage start earlier.
  */
 export const FRICTION_STATUSES = ["open", "worked-around", "fixed", "expected"] as const;
 export type FrictionStatus = (typeof FRICTION_STATUSES)[number];
@@ -27,6 +30,8 @@ export interface FrictionEntry {
   readonly detail: string;
   /** Set on a line that marks another entry handled. */
   readonly handles?: string;
+  /** The session said the owner reported it; a claim, not proof. */
+  readonly byOwner?: true;
 }
 
 export interface NewFriction {
@@ -36,8 +41,11 @@ export interface NewFriction {
   readonly cause?: string;
   readonly status: FrictionStatus;
   readonly detail?: string;
+  readonly byOwner?: boolean;
 }
 
+/** The 8th field of an owner-reported entry. */
+const BY_OWNER = "owner";
 const HANDLES = /^handles (F-[0-9a-f]{6})$/;
 
 export function frictionFile(stateDir: string): string {
@@ -59,7 +67,7 @@ export class FrictionLog {
 
   async add(entry: NewFriction): Promise<string> {
     if (entry.what.trim() === "") throw new Error("say what failed");
-    return this.append(entry.session, entry.what, entry.workaround, entry.cause, `${entry.status}: ${field(entry.detail)}`);
+    return this.append(entry.session, entry.what, entry.workaround, entry.cause, `${entry.status}: ${field(entry.detail)}${entry.byOwner === true ? ` | ${BY_OWNER}` : ""}`);
   }
 
   /** Marks an entry handled: fixed here, sent as a PR or an issue, a duplicate, or declined with a reason. */
@@ -81,12 +89,13 @@ export class FrictionLog {
     const entries: FrictionEntry[] = [];
     for (const line of text.split("\n")) {
       const parts = line.split(" | ");
-      if (parts.length !== 7 || !/^F-[0-9a-f]{6}$/.test(parts[0] ?? "")) continue;
+      const byOwner = parts.length === 8 && parts[7] === BY_OWNER;
+      if ((parts.length !== 7 && !byOwner) || !/^F-[0-9a-f]{6}$/.test(parts[0] ?? "")) continue;
       const [id, at, session, what, workaround, cause, last] = parts as [string, string, string, string, string, string, string];
       const colon = last.indexOf(": ");
       const status = colon === -1 ? last : last.slice(0, colon);
       const handles = HANDLES.exec(what)?.[1];
-      entries.push({ id, at, session, what, workaround, cause, status, detail: colon === -1 ? "" : last.slice(colon + 2), ...(handles !== undefined ? { handles } : {}) });
+      entries.push({ id, at, session, what, workaround, cause, status, detail: colon === -1 ? "" : last.slice(colon + 2), ...(handles !== undefined ? { handles } : {}), ...(byOwner ? { byOwner } : {}) });
     }
     return entries;
   }

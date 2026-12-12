@@ -150,7 +150,7 @@ export function feedWatch(deps: ContextDeps): Array<{ readonly what: FeedChange;
 }
 
 /** What the web app's Now, Shipped and Settings views read. GitHub is signed in to on first use. */
-export function createWebViews(deps: ContextDeps, store: DecisionStore): WebViews {
+export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
   let tracks: Promise<TrackService> | undefined;
   let sessions: Promise<SessionService> | undefined;
   return new WebViews({
@@ -170,7 +170,8 @@ export function createWebViews(deps: ContextDeps, store: DecisionStore): WebView
         throw error;
       });
     },
-    store,
+    store: inbox.store,
+    settled: async (decision) => (await inbox.viewOf(decision)).settled,
     events: eventBus(deps),
     doctor: () => runDoctor({ env: deps.env, paths: deps.paths, run: deps.run, platform: process.platform, nodeVersion: process.version }),
     config: async () => (await loadConfig(deps.paths.configFile)).config,

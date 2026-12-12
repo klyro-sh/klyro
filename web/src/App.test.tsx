@@ -154,6 +154,29 @@ describe("Decisions", () => {
     expect(await screen.findByText("Answered cache.")).toBeTruthy();
   });
 
+  it("shows an answered decision as answered, apart from the open ones, and lets its answer change", async () => {
+    at("/decisions");
+    const answered = (id: string, extra: Partial<DecisionViewJson>): DecisionViewJson => {
+      const view = decision(id, { askFirst: "merge", needsSignature: true });
+      return { ...view, decision: { ...view.decision, status: "answered", answer: { chosen: "disk", note: "", at: "2026-12-10T10:05:00Z", by: "page" } }, ...extra };
+    };
+    const signed = answered("deploy", { signature: { state: "signed" }, settled: true });
+    routes["GET /api/decisions"] = { decisions: [signed, answered("unsigned", {})], passkey: true };
+    render(<App />);
+    const card = await screen.findByRole("article", { name: "Question deploy?" });
+    expect(screen.getByRole("heading", { name: "Answered, not acted on yet" })).toBeTruthy();
+    expect(within(card).getByText("Cache on disk")).toBeTruthy();
+    expect(within(card).getByText("signed")).toBeTruthy();
+    expect(within(card).getByText("klyro-manager-o-r-1 acts on it when it next looks.")).toBeTruthy();
+    expect(within(card).queryByRole("button", { name: /^Sign:/ })).toBeNull();
+    // Without its signature nobody may act on the answer, so the question stays open.
+    expect(within(screen.getByRole("article", { name: "Question unsigned?" })).getByRole("button", { name: "Sign: Cache on disk" })).toBeTruthy();
+    expect(screen.queryByText("Nothing waits for you.")).toBeNull();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Show details or change answer" }));
+    expect(within(screen.getByRole("article", { name: "Question deploy?" })).getByRole("button", { name: "Sign: No cache" })).toBeTruthy();
+  });
+
   it("asks for a passkey on an ask-first question, and says so when the browser has none", async () => {
     at("/decisions");
     routes["GET /api/decisions"] = { decisions: [decision("deploy", { askFirst: "production", needsSignature: true })], passkey: false };
@@ -168,7 +191,7 @@ describe("Decisions", () => {
 });
 
 const settingsView: SettingsView = {
-  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: { model: null, effort: null }, worker: { model: null, effort: "high" }, triage: { model: null, effort: null } },
+  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: { model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner" }, worker: { model: null, effort: "high", autoCompactPercent: null, remoteControl: "off" }, triage: { model: null, effort: null, autoCompactPercent: null, remoteControl: "off" } },
   tracks: [{ ref: "o/r#1", switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true } }],
   log: [],
 };
@@ -206,7 +229,7 @@ describe("Settings", () => {
   it("shows the new saved value in a field once the server changes it", async () => {
     at("/settings");
     routes["GET /api/settings"] = settingsView;
-    const saved: SettingsView = { ...settingsView, settings: { ...settingsView.settings, worker: { model: "claude-sonnet-5-5", effort: "low" } } };
+    const saved: SettingsView = { ...settingsView, settings: { ...settingsView.settings, worker: { ...settingsView.settings.worker, model: "claude-sonnet-5-5", effort: "low" } } };
     routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.worker.model claude-sonnet-5-5", settings: saved });
     render(<App />);
     const model = (await screen.findByLabelText("Worker model")) as HTMLInputElement;
@@ -216,6 +239,29 @@ describe("Settings", () => {
     expect(await screen.findByText(/^Ran:/)).toBeTruthy();
     expect(model.value).toBe("claude-sonnet-5-5");
     expect((screen.getByLabelText("Worker effort") as HTMLSelectElement).value).toBe("low");
+  });
+
+  it("shows each session role's auto-compact percentage and Remote Control, and the command a change runs", async () => {
+    at("/settings");
+    routes["GET /api/settings"] = settingsView;
+    routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.manager.autoCompactPercent null", settings: settingsView });
+    render(<App />);
+    const compact = (await screen.findByLabelText("Manager auto-compact at (%)")) as HTMLInputElement;
+    expect(compact.value).toBe("50");
+    const remote = screen.getByLabelText("Worker Remote Control") as HTMLSelectElement;
+    expect(remote.selectedOptions[0]?.textContent).toBe("Off");
+    const triage = screen.getByLabelText("Triage auto-compact at (%)") as HTMLInputElement;
+    expect(triage.value).toBe("");
+    expect(triage.placeholder).toBe("Claude Code's default");
+    fireEvent.change(remote, { target: { value: "owner" } });
+    expect(screen.getByText("klyro config set sessions.worker.remoteControl owner")).toBeTruthy();
+    fireEvent.change(compact, { target: { value: "60" } });
+    expect(screen.getByText("klyro config set sessions.manager.autoCompactPercent 60")).toBeTruthy();
+    // Empty is Claude Code's own threshold, not Klyro's default.
+    fireEvent.change(compact, { target: { value: "" } });
+    const row = compact.closest(".row") as HTMLElement;
+    await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
+    expect(calls.find((c) => c.path === "/api/settings" && c.body !== undefined)?.body).toEqual({ kind: "config", key: "sessions.manager.autoCompactPercent", value: "null" });
   });
 
   it("asks before letting a track merge without asking, and runs it once the owner agrees", async () => {

@@ -7,6 +7,8 @@ import {
   FEED_CHANGES,
 
   type NowView,
+  REMOTE_CONTROL,
+  ROLE_KEYS,
   type RolesView,
   type SessionsResponse,
   type SettingsView,
@@ -116,7 +118,12 @@ const switches = z
     holdNewDependencies: z.boolean(),
   })
   .meta({ id: "SwitchValues" });
-const role = z.strictObject({ model: z.string().nullable(), effort: z.string().nullable() }).meta({ id: "RoleValues" });
+/** The same bounds as the config schema (src/config.ts). */
+const autoCompactPercent = z.number().int().min(1).max(100).nullable();
+const remoteControl = z.enum(REMOTE_CONTROL);
+const role = z
+  .strictObject({ model: z.string().nullable(), effort: z.string().nullable(), autoCompactPercent, remoteControl })
+  .meta({ id: "RoleValues" });
 export const settingsSchema = z
   .strictObject({
     settings: z.strictObject({
@@ -138,6 +145,8 @@ const roleView = z
     kind: z.enum(["session", "agent"]),
     model: z.string().nullable(),
     effort: z.string().nullable().optional(),
+    autoCompactPercent: autoCompactPercent.optional(),
+    remoteControl: remoteControl.optional(),
     shippedModel: z.string().optional(),
     tools: z.string().optional(),
     shipped: z.string(),
@@ -287,9 +296,9 @@ export const passkeyOptionsBody = z.strictObject({ code: z.string().max(40).opti
 export const registerBody = z
   .strictObject({ response: webauthnResponse, label: z.string().max(80).optional() })
   .meta({ id: "PasskeyRegisterRequest" });
-/** A role's model or effort; "default" returns to Klyro's default. */
+/** One of a role's settings; "default" returns to Klyro's default. */
 export const roleSetBody = z
-  .strictObject({ kind: z.literal("set"), role: z.string().max(80), key: z.enum(["model", "effort"]), value: z.string().max(200) })
+  .strictObject({ kind: z.literal("set"), role: z.string().max(80), key: z.enum(ROLE_KEYS), value: z.string().max(200) })
   .meta({ id: "RoleSetRequest" });
 export const roleSetResult = z.strictObject({ command: z.string(), roles: rolesSchema }).meta({ id: "RoleSetResult" });
 /** A role's prompt additions to sign ("" clears them). */
@@ -325,8 +334,8 @@ export const feedEventSchema = z
   .discriminatedUnion("type", [
     z.strictObject({
       type: z.literal("decision"),
-      /** "posted" for a new open decision; "answered" or "withdrawn" when it changes. */
-      change: z.enum(["posted", "answered", "withdrawn"]),
+      /** "posted" for a new open decision; "answered", "acted" (the asker acted on the answer) or "withdrawn" when it changes. */
+      change: z.enum(["posted", "answered", "acted", "withdrawn"]),
       id: z.string(),
       track: z.string(),
       question: z.string(),

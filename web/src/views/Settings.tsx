@@ -206,6 +206,12 @@ export function RoleSettings({ role, values, apply }: { role: "manager" | "worke
     model.trim() !== (values.model ?? "") ? { kind: "config", key: `sessions.${role}.model`, value: model.trim() === "" ? "null" : model.trim() } : undefined;
   const effortChange: SettingsChange | undefined =
     effort !== (values.effort ?? "") ? { kind: "config", key: `sessions.${role}.effort`, value: effort === "" ? "null" : effort } : undefined;
+  const savedCompact = values.autoCompactPercent === null ? "" : String(values.autoCompactPercent);
+  const [compact, setCompact] = useDraft(savedCompact);
+  const [remote, setRemote] = useDraft(values.remoteControl);
+  const compactChange: SettingsChange | undefined =
+    compact.trim() !== savedCompact ? { kind: "config", key: `sessions.${role}.autoCompactPercent`, value: compact.trim() === "" ? "null" : compact.trim() } : undefined;
+  const remoteChange: SettingsChange | undefined = remote !== values.remoteControl ? { kind: "config", key: `sessions.${role}.remoteControl`, value: remote } : undefined;
   const title = role === "manager" ? "Manager" : role === "worker" ? "Worker" : "Triage";
   const fallback = role === "triage" ? "The manager's" : "Claude Code's default";
   return (
@@ -221,6 +227,15 @@ export function RoleSettings({ role, values, apply }: { role: "manager" | "worke
               {level}
             </option>
           ))}
+        </select>
+      </Row>
+      <Row label={`${title} auto-compact at (%)`} htmlFor={`setting-${role}-compact`} {...(compactChange ? { change: compactChange } : {})} onSave={() => compactChange && void apply(compactChange)}>
+        <input id={`setting-${role}-compact`} type="number" min={1} max={100} placeholder="Claude Code's default" value={compact} onChange={(e) => setCompact(e.target.value)} />
+      </Row>
+      <Row label={`${title} Remote Control`} htmlFor={`setting-${role}-remote`} {...(remoteChange ? { change: remoteChange } : {})} onSave={() => remoteChange && void apply(remoteChange)}>
+        <select id={`setting-${role}-remote`} value={remote} onChange={(e) => setRemote(e.target.value)}>
+          <option value="off">Off</option>
+          <option value="owner">Your Claude Code setting</option>
         </select>
       </Row>
     </>

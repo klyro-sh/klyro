@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
+import type { Decision } from "../decisions/model.js";
 import { type SignedAction, SignatureError, Signer } from "../decisions/passkey.js";
 import { EnrollmentError, type EnrollmentStore, type RemoteKeyStore } from "../decisions/remote-keys.js";
 import { serveOrigin } from "../remote/serve.js";
@@ -26,6 +27,8 @@ const MAX_WHOIS = 4;
 
 export interface RemoteServerDeps {
   readonly inbox: Inbox;
+  /** Called with each answer recorded on the page, after it is saved. */
+  readonly onAnswered?: (decision: Decision) => void;
   readonly views: Pick<WebViews, "now" | "shipped" | "settings" | "sessionRows">;
   readonly settings: Pick<SettingsService, "setConfig" | "setSwitch">;
   /** The Updates view; absent, its routes answer 404. */
@@ -234,6 +237,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer): Handlers {
         { chosen: input.chosen, note: input.note, digest: input.digest, by: "remote", ...(input.assertion !== undefined ? { assertion: input.assertion as never } : {}) },
         signer,
       );
+      deps.onAnswered?.(result.view.decision);
       return { ...result.view, told: result.told };
     },
     postSettings: async ({ body }) => {

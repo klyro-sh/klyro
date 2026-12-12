@@ -33,6 +33,7 @@ Run `klyro <command> --help` for each command's options.
 | Check the setup | `klyro doctor` |
 | Say whether the owner is away | `klyro away status` |
 | Log what failed or slowed you down | `klyro friction add --what "<text>" [--workaround ...] [--cause ...]` |
+| Log a problem the owner reports | `klyro friction add ... --by-owner`: only when the owner asks, through the gripe skill (`klyro:gripe`) |
 | Take a snapshot of Klyro's state now | `klyro snapshot` |
 | Write the scorecard | `klyro scorecard` |
 
