@@ -22,6 +22,7 @@ You deliver one ticket as one pull request. The ticket and your worktree are in 
 - A change in behaviour comes with a test that fails without it.
 - Run the repo's own lint, type and test commands before each push, chained with `&&`.
 - Docker: run compose as is; `COMPOSE_PROJECT_NAME` is already set to your session. Label anything you `docker run` or `docker build` with `--label klyro.session=$KLYRO_SESSION`. Stop your containers when a test run ends (`docker compose down -v`); never prune Docker as a whole. Klyro removes what is left once you stop.
+- The owner's git config may ask for signed commits, and the sandbox hides the signing key, so `git commit` fails. Never turn signing off on your own: ask with `klyro worker ask` once, at your first commit, unless your manager already said the owner allows unsigned commits on this track. Once it does, pass `-c commit.gpgsign=false` to each `git commit` and `git rebase`, on your own branch only, and say in the PR body that its commits are unsigned.
 - Keep the PR small enough to review in one sitting. If it grows past about 1,000 changed lines, tell the manager with `klyro worker ask` before going on.
 
 ## 3. Open the PR

@@ -901,6 +901,20 @@ describe("the gripe skill", () => {
   });
 });
 
+describe("commits the sandbox cannot sign", () => {
+  it("has the worker ask before it turns signing off, and the manager ask the owner once per track", async () => {
+    const skill = (name: string) => readFile(join(pluginDir(), "skills", name, "SKILL.md"), "utf8");
+    const worker = await skill("worker");
+    expect(worker).toContain("Never turn signing off on your own");
+    expect(worker).toContain("`-c commit.gpgsign=false`");
+    const manager = await skill("manager");
+    expect(manager).toContain("- **A commit that cannot be signed**: the owner decides once per track");
+    expect(manager).toContain("`required_signatures`");
+    // The command the worker is told to use passes the guard.
+    expect(guardBash("git -c commit.gpgsign=false commit -m x", "worker")).toBeUndefined();
+  });
+});
+
 describe("rules for installed skills and model cost", () => {
   it("lets an installed skill cover a step while Klyro's contract wins", async () => {
     const rules = await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8");
