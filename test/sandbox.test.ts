@@ -111,7 +111,9 @@ describe("buildSessionSettings", () => {
     }
     // `klyro track list` reads the switches the worker skill needs, from the config folder the sandbox closes.
     expect(deny("worker")).not.toContain("Bash(klyro track *)");
-    expect(EXCLUDED_COMMANDS).toContain("klyro track list *");
+    expect(EXCLUDED_COMMANDS).toContain("klyro track list");
+    // With any argument it stays sandboxed.
+    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro track"))).toEqual(["klyro track list"]);
     // Excluded commands name a subcommand, never a whole program, and none of them is denied.
     for (const pattern of EXCLUDED_COMMANDS) {
       expect(pattern.split(" ").length).toBeGreaterThanOrEqual(3);
@@ -121,10 +123,13 @@ describe("buildSessionSettings", () => {
 
   it("runs every klyro command the worker skill names outside the sandbox, which closes Klyro's config and state", () => {
     const skill = readFileSync(join(import.meta.dirname, "..", "plugin", "skills", "worker", "SKILL.md"), "utf8");
+    // A failure here is a question for a security review, not a reason to add
+    // an exclusion: a command the skill only warns about belongs in the rules.
     const named = [...skill.matchAll(/`(klyro [a-z][^`]*)`/g)].map((m) => m[1] ?? "");
     expect(named).toContain("klyro track list");
     for (const command of named) {
-      expect(EXCLUDED_COMMANDS.some((pattern) => `${command} `.startsWith(pattern.slice(0, -1))), command).toBe(true);
+      const outside = EXCLUDED_COMMANDS.some((pattern) => (pattern.endsWith(" *") ? `${command} `.startsWith(pattern.slice(0, -1)) : command === pattern));
+      expect(outside, command).toBe(true);
     }
   });
 

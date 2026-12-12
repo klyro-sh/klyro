@@ -169,10 +169,9 @@ export const DEFAULT_WRITABLE: readonly string[] = [
 /**
  * Commands that run outside the sandbox: they need credentials the sandbox
  * hides (gh's sign-in, the Keychain), read Klyro's config, or write its state.
- * Claude Code
- * matches the whole call, so they leave the sandbox only as their own command.
- * Each names its subcommand: what a worker's playbook runs, and nothing that
- * runs git hooks, installs code or reaches another host.
+ * Claude Code matches the whole call, so they leave the sandbox only as their
+ * own command. Each names its subcommand: what a worker's playbook runs, and
+ * nothing that runs git hooks, installs code or reaches another host.
  */
 export const EXCLUDED_COMMANDS: readonly string[] = [
   "gh pr view *",
@@ -199,8 +198,8 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   "klyro events *",
   "klyro friction *",
   // The track's switches are in Klyro's config folder, which the sandbox closes.
-  // It only reads: `klyro track add|remove|set` stay denied.
-  "klyro track list *",
+  // No `*`: it needs no arguments, and `klyro track add|remove|set` stay denied.
+  "klyro track list",
   // The quality gate: the scanners read the worktree, and the reports set
   // commit statuses with the owner's GitHub token from the Keychain.
   "klyro check *",

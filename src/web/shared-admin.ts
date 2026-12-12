@@ -158,6 +158,7 @@ export const SIGNED_CONFIG_PREFIXES = [
   "sessions.claude",
   "janitor.disposableIgnored",
   "selfImprovement.repo",
+  "github.acceptedBypass",
 ] as const;
 
 /** A key is signed when it is a signed key, lies under one, or holds one (setting `sessions` whole replaces `sessions.sandbox`). */

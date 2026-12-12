@@ -214,7 +214,7 @@ Klyro assumes your machine and every session on it are yours. What it guards aga
 - **Credentials stay out of reach.** Deny rules cover SSH, cloud and GitHub credentials, Klyro's config, decisions and passkeys. A few named commands, such as `klyro worker push`, run outside the sandbox with their own sign-in, so the model never sees a token.
 - **A guard on every session.** Hooks refuse merges, approvals, force-pushes, pushes to the default branch, hand-set commit statuses, downloads piped into a shell, and printing the GitHub token.
 - **Only the clerk merges,** and only what is green, approved by someone other than its author, and settled. With `requireSignature` on, a merge needs your passkey-signed answer.
-- **`klyro doctor` checks your branch protection.** It names each repo whose default branch does not require a pull request, an approval and a status check, or lets admins bypass them.
+- **`klyro doctor` checks your branch protection.** It names each repo whose default branch does not require a pull request, an approval and a status check, or lets admins bypass them. To keep a bypass on purpose, add the repo to `github.acceptedBypass` in Settings, or run `klyro config set github.acceptedBypass '["owner/repo"]'`.
 
 The full threat model is in [SPEC.md](SPEC.md#threat-model).
 
