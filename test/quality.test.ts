@@ -621,7 +621,9 @@ describe("klyro check report", () => {
   it("takes a security or review report only from a worktree of Klyro's clone, and fetches the base from GitHub's own URL", async () => {
     const w = await world();
     for (const kind of ["security", "review"]) {
-      await expect(w.report(kind, await w.file([]), await tempDir())).rejects.toThrow(/only in a worktree of Klyro's own clone/);
+      const refused = w.report(kind, await w.file([]), await tempDir());
+      await expect(refused).rejects.toThrow(/only in a worktree of Klyro's own clone/);
+      await expect(refused).rejects.toThrow(`${w.paths.stateDir}/worktrees/<owner>/<repo>/<issue number>`);
     }
     expect(w.gh.statuses).toEqual([]);
     expect(w.calls.filter((c) => c.args[0] !== "config")).toEqual([]);

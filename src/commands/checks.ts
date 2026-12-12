@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
@@ -27,7 +28,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
   const openAt = async (repoDir: string | undefined, dir: string): Promise<OpenWorktree> => {
     const opened = repoDir === undefined ? { problem: NOT_A_WORKTREE } : await openWorktree(deps.run, repoDir, dir);
     if ("problem" in opened) {
-      throw new Error(`\`klyro check\` works only in a worktree of Klyro's own clone of the repo, and ${dir} cannot be used: ${opened.problem}; run this in the ticket's worktree or name it with --dir`);
+      throw new Error(`\`klyro check\` works only in a worktree of Klyro's own clone of the repo, and ${dir} cannot be used: ${opened.problem}; use the ticket's worktree, ${join(deps.paths.stateDir, "worktrees")}/<owner>/<repo>/<issue number>, as the current folder or with --dir`);
     }
     return opened;
   };
