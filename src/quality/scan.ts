@@ -149,7 +149,7 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   const head = await git(["rev-parse", "HEAD"]);
   // semgrep and osv-scanner read the files on disk, and the scan is kept for HEAD: they must be the same.
   const dirty = await git(["status", "--porcelain", "--untracked-files=no", SUBMODULE_COMMITS]);
-  if (dirty !== "") throw new ScanError(`the worktree has changes that are not committed; commit or stash them, so the scan covers exactly HEAD. ${FILTER_HINT}`);
+  if (dirty !== "") throw new ScanError(`the worktree has changes that are not committed; commit or stash them, so the scan covers exactly HEAD${await filterHint(options.worktree.git)}`);
   const mergeBase = await git(["merge-base", base, "HEAD"]);
   const changed = (await gitRaw(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULE_COMMITS, mergeBase, "HEAD"])).split("\0").filter((f) => f !== "");
   const diff = await gitRaw(["-c", "core.quotePath=false", "diff", ...PLAIN_DIFF, "-U0", mergeBase, "HEAD"]);
@@ -192,9 +192,19 @@ interface ToolContext extends ScanOptions {
   readonly diff: string;
 }
 
-/** Klyro's git runs no filter, so it can take a filtered file for a changed one until a later `git status` records the file as unchanged. */
-export const FILTER_HINT =
-  "If `git status` shows no change, the repo uses a git filter such as Git LFS, which Klyro does not run: run `git status` again a few seconds after the last change, then try this again";
+/**
+ * What to add to a "not committed" error when a changed file has a git filter;
+ * empty otherwise. Klyro's git runs no filter, so it can take such a file for
+ * a changed one until a later `git status` records it as unchanged.
+ */
+export async function filterHint(git: WorktreeGit): Promise<string> {
+  const changed = (await git(["diff", "--name-only", "-z", SUBMODULE_COMMITS, "HEAD"])).stdout.split("\0").filter((f) => f !== "");
+  if (changed.length === 0) return "";
+  // Reading attributes starts no program. Output: path, attribute and value, each ended by a NUL.
+  const fields = (await git(["check-attr", "-z", "filter", "--", ...changed.slice(0, 200)])).stdout.split("\0");
+  if (!fields.some((value, i) => i % 3 === 2 && value !== "unspecified" && value !== "unset")) return "";
+  return ". If `git status` shows no change, a git filter such as Git LFS is why: run `git status` again a few seconds after the last change, then retry";
+}
 
 /** A diff that user config, attributes and external tools cannot reshape. */
 const PLAIN_DIFF = [SUBMODULE_COMMITS, "--submodule=short", "--no-ext-diff", "--no-textconv", "--no-color", "--text", "--src-prefix=a/", "--dst-prefix=b/"];

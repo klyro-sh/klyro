@@ -8,7 +8,7 @@ import { fetchViewer, type GitHubClient } from "../github/client.js";
 import { fetchLinkedPulls, type LinkedPull, readPull, setCommitStatus, setPullBody } from "../github/pulls.js";
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
-import { FILTER_HINT, isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
+import { filterHint, isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
 import { fetchBranches, Workspaces } from "../sessions/git.js";
 import { NOT_A_WORKTREE, type OpenWorktree, openWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 import { numberedSteps } from "../tickets/brief.js";
@@ -172,7 +172,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       const files = dirty.stdout.trimEnd().split("\n");
       throw new Error(
         `the worktree has changes or files that are not committed (${safeText(files.slice(0, 5).map((f) => f.slice(3)).join(", "))}${files.length > 5 ? ` and ${files.length - 5} more` : ""}); ` +
-          `commit and push what belongs in the PR and run the scenario again on the new head, or delete what the run left behind. ${FILTER_HINT}`,
+          `commit and push what belongs in the PR and run the scenario again on the new head, or delete what the run left behind${await filterHint(at.git)}`,
       );
     }
     const { brief, problem, review } = await (await createTrackService(deps)).readBrief(ticket);
