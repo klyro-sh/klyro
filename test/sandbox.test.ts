@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -30,6 +31,13 @@ describe("buildSessionSettings", () => {
     expect(deny).toContain("Edit(~/.npmrc)");
     // A single leading slash would anchor at the settings file's folder.
     expect(deny.filter((rule) => !rule.startsWith("Bash(")).every((rule) => /^(?:Read|Edit)\((?:~\/|\/\/)/.test(rule))).toBe(true);
+  });
+
+  it("leaves local ports closed, since opening them would also let a worker reach Klyro's own page", async () => {
+    const settings = buildSessionSettings({ ...base, role: "worker", sandbox: true, failIfUnavailable: true });
+    expect((settings.sandbox as { network: object }).network).not.toHaveProperty("allowLocalBinding");
+    const worker = await readFile(new URL("../plugin/skills/worker/SKILL.md", import.meta.url), "utf8");
+    expect(worker).toContain("fails with `listen EPERM`");
   });
 
   it("keeps a worker from writing the config, attributes and hooks of Klyro's clones, but not their objects, refs or index", () => {
