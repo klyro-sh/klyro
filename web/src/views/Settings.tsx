@@ -288,9 +288,10 @@ export function RoleSettings({ role, values, apply }: { role: "manager" | "worke
 type Toggle = Exclude<SwitchKey, "readyFloor">;
 
 /** A track's switches, in the order work goes: taking tickets, then merging. */
-const TOGGLES: ReadonlyArray<{ title: string; items: ReadonlyArray<{ name: Toggle; label: string; says: string }> }> = [
+const TOGGLES: ReadonlyArray<{ title: string; readyFloor?: true; items: ReadonlyArray<{ name: Toggle; label: string; says: string }> }> = [
   {
     title: "Taking tickets",
+    readyFloor: true,
     items: [
       { name: "paused", label: "Paused", says: "No new worker starts on this track." },
       { name: "requireBriefReview", label: "Brief review before claim", says: "A worker starts only on a ticket whose brief was checked and reviewed." },
@@ -342,7 +343,7 @@ function TrackCard({ track, switches, open, apply }: { track: string; switches: 
               </span>
             </label>
           ))}
-          {group === TOGGLES[0] && (
+          {group.readyFloor && (
             <div className="switch-row">
               <input type="number" min={0} max={50} className="narrow" aria-label={`${track} ready floor`} value={floor} onChange={(e) => setFloor(e.target.value)} />
               <span>
