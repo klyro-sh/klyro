@@ -131,6 +131,8 @@ describe("the live event stream", () => {
     await w.store.answer("old", { chosen: "disk", note: "", by: "cli" });
     await w.feed.poll();
     await w.feed.poll();
+    await w.store.acted("old", "disk");
+    await w.feed.poll();
     const shown = (d: FeedEvent) => (d.type === "decision" ? `${d.change} ${d.id}` : d.type === "session" ? d.change : d.type === "merged" ? d.pr : d.what);
     expect(s.events().map((e) => [e.id, e.event, shown(e.data)])).toEqual([
       [1, "decision", "posted deploy"],
@@ -139,6 +141,7 @@ describe("the live event stream", () => {
       // The claim has no event of its own: it changes the track's board.
       [4, "changed", "tracks"],
       [5, "decision", "answered old"],
+      [6, "decision", "acted old"],
     ]);
 
     s.close();

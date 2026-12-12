@@ -895,7 +895,8 @@ export function qualityGateGaps(pull: Pick<LinkedPull, "statuses">, viewer: stri
 }
 
 
-function isClerkMergeQuestion(decision: Decision): boolean {
+/** Whether the clerk asked this decision: may a PR merge? */
+export function isClerkMergeQuestion(decision: Decision): boolean {
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.startsWith("merge-");
 }
 

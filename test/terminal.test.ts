@@ -300,6 +300,7 @@ async function setup(options: { maxBuffered?: number; log?: (line: string) => vo
     },
     sessions: async () => ({ list: async () => [] }),
     store: inbox.store,
+    settled: async () => false,
     events: new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} }),
     doctor: async () => [],
     config: async () => ({}) as never,

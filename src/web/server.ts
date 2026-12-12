@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
+import type { Decision } from "../decisions/model.js";
 import { type PasskeyStore, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
@@ -76,6 +77,8 @@ export const SECURITY_HEADERS: Record<string, string> = {
 
 export interface InboxServerDeps {
   readonly inbox: Inbox;
+  /** Called with each answer recorded on the page, after it is saved. */
+  readonly onAnswered?: (decision: Decision) => void;
   readonly passkeys: PasskeyStore;
   readonly clock: Clock;
   readonly views: WebViews;
@@ -307,6 +310,7 @@ function localHandlers(deps: Handling): Handlers {
         { chosen: input.chosen, note: input.note, digest: input.digest, by: "page", ...(input.assertion !== undefined ? { assertion: input.assertion as never } : {}) },
         deps.signer,
       );
+      deps.onAnswered?.(result.view.decision);
       return { ...result.view, told: result.told };
     },
     postSettings: async ({ body }) => {

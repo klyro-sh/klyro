@@ -3021,6 +3021,7 @@
                 "enum": [
                   "posted",
                   "answered",
+                  "acted",
                   "withdrawn"
                 ]
               },

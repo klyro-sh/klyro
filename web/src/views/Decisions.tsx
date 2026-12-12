@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import type { DecisionsResponse, DecisionViewJson } from "../../../src/web/shared";
 import { useActions } from "../action-dialog";
 import { api } from "../api";
@@ -58,6 +58,12 @@ export function Decisions() {
   };
 
   const data = polled.data;
+  const views = data?.decisions ?? [];
+  const groups = [
+    { title: undefined, views: views.filter((v) => groupOf(v) === "open") },
+    { title: "Answered, not acted on yet", views: views.filter((v) => groupOf(v) === "answered") },
+    { title: "Past decisions", views: views.filter((v) => groupOf(v) === "past") },
+  ];
   return (
     <section className="view">
       <div className="view-head">
@@ -88,18 +94,60 @@ export function Decisions() {
       )}
       {polled.error !== undefined && <p className="status error">Could not load decisions: {polled.error}</p>}
       {data === undefined && polled.error === undefined && <p className="muted">Loading…</p>}
-      {data !== undefined && data.decisions.length === 0 && <p className="empty">Nothing waits for you.</p>}
-      {data?.decisions.map((view) => (
-        <DecisionCard
-          key={view.decision.posted.id}
-          view={view}
-          busy={busy}
-          remote={data.remote === true}
-          passkey={data.passkey}
-          onAnswer={(chosen, note) => void answer(view, chosen, note)}
-        />
-      ))}
+      {data !== undefined && groups[0]?.views.length === 0 && <p className="empty">Nothing waits for you.</p>}
+      {data !== undefined &&
+        groups.map(
+          (group) =>
+            group.views.length > 0 && (
+              <Fragment key={group.title ?? "open"}>
+                {group.title !== undefined && <h2>{group.title}</h2>}
+                {group.views.map((view) => (
+                  <DecisionCard
+                    key={view.decision.posted.id}
+                    view={view}
+                    busy={busy}
+                    remote={data.remote === true}
+                    passkey={data.passkey}
+                    onAnswer={(chosen, note) => void answer(view, chosen, note)}
+                  />
+                ))}
+              </Fragment>
+            ),
+        )}
     </section>
+  );
+}
+
+/**
+ * Where a decision is listed. An answer that still needs its signature leaves
+ * the decision open: nobody may act on it until the owner signs.
+ */
+function groupOf(view: DecisionViewJson): "open" | "answered" | "past" {
+  const d = view.decision;
+  if (d.status === "withdrawn" || d.acted !== undefined) return "past";
+  return view.settled ? "answered" : "open";
+}
+
+/** An answered decision: what was chosen and who acts on it next. */
+function AnsweredCard({ view, onExpand }: { view: DecisionViewJson; onExpand: () => void }) {
+  const d = view.decision;
+  const p = d.posted;
+  const label = p.options.find((o) => o.id === d.answer?.chosen)?.label ?? d.answer?.chosen;
+  return (
+    <article className="card done" aria-label={p.question}>
+      <h2>{p.question}</h2>
+      <p>
+        You answered: <strong>{label}</strong>{" "}
+        {view.signature.state === "signed" && <span className="badge agree">signed</span>}
+      </p>
+      {d.answer?.note && <p className="meta">Note: {d.answer.note}</p>}
+      <p className="meta">
+        {p.session === "clerk" ? "The clerk acts on it now, or on its next run, within about 10 minutes." : `${p.session} acts on it when it next looks.`}
+      </p>
+      <button type="button" className="secondary small-button" onClick={onExpand}>
+        Show details or change answer
+      </button>
+    </article>
   );
 }
 
@@ -130,6 +178,8 @@ function DecisionCard({
   const blind = d.blindPick;
   const ordered = [...p.options].sort((a, b) => (a.id === p.recommended ? -1 : b.id === p.recommended ? 1 : 0));
   const signed = view.signature.state === "signed";
+  const [expanded, setExpanded] = useState(false);
+  if (groupOf(view) === "answered" && !expanded) return <AnsweredCard view={view} onExpand={() => setExpanded(true)} />;
 
   return (
     <article className={open ? "card" : "card done"} aria-label={p.question}>
@@ -189,7 +239,11 @@ function DecisionCard({
           <p>{o.effect}</p>
           <p className="example">Example: {o.example}</p>
           {open && !localhostOnly && (
-            <button type="button" className={o.id === p.recommended ? "" : "secondary"} disabled={busy} onClick={() => onAnswer(o.id, note)}>
+            <button type="button" className={o.id === p.recommended ? "" : "secondary"} disabled={busy} onClick={() => {
+                setExpanded(false);
+                onAnswer(o.id, note);
+              }}
+            >
               {view.needsSignature ? "Sign: " : "Choose: "}
               {o.label}
             </button>
