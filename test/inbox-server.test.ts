@@ -232,6 +232,31 @@ describe("web app API", () => {
     expect((await api("/api/settings", { kind: "switch", track: "not a ref", name: "paused", value: "true" })).status).toBe(400);
     expect((await api("/api/settings", { kind: "config", key: "timeZone", value: "UTC" }, { Origin: "http://evil.example" })).status).toBe(403);
   });
+
+  it("shows and changes each session role's auto-compact percentage and Remote Control", async () => {
+    const { api, configFile } = await serve();
+    expect((await api("/api/settings")).body).toMatchObject({
+      settings: {
+        manager: { autoCompactPercent: 50, remoteControl: "owner" },
+        worker: { autoCompactPercent: null, remoteControl: "off" },
+        triage: { autoCompactPercent: null, remoteControl: "off" },
+      },
+    });
+    const set = (key: string, value: string) => api("/api/settings", { kind: "config", key, value });
+    const changed = await set("sessions.worker.remoteControl", "owner");
+    expect(changed).toMatchObject({ status: 200, body: { command: "klyro config set sessions.worker.remoteControl owner", settings: { settings: { worker: { remoteControl: "owner" } } } } });
+    expect((await set("sessions.triage.autoCompactPercent", "null")).status).toBe(200);
+    expect(JSON.parse(await readFile(configFile, "utf8")).sessions).toEqual({ worker: { remoteControl: "owner" }, triage: { autoCompactPercent: null } });
+    const role = await api("/api/roles", { kind: "set", role: "worker", key: "remoteControl", value: "owner" });
+    expect(role.body.command).toBe("klyro role set worker remoteControl owner");
+
+    const before = await readFile(configFile, "utf8");
+    expect((await set("sessions.worker.remoteControl", "on")).status).toBe(400);
+    expect((await set("sessions.manager.autoCompactPercent", "0")).status).toBe(400);
+    expect((await set("sessions.claude", "/tmp/x")).status).toBe(400);
+    expect((await api("/api/roles", { kind: "set", role: "worker", key: "remoteControl", value: "on" })).status).toBe(400);
+    expect(await readFile(configFile, "utf8")).toBe(before);
+  });
 });
 
 describe("blind pick", () => {

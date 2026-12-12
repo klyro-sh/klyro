@@ -137,10 +137,10 @@ export async function shippedPrompt(pluginDir: string, role: string): Promise<st
   return agent.text.trim();
 }
 
-/** The model and effort a session role starts with; the triage falls back to the manager's. */
+/** The model and effort a session role starts with; the triage falls back to the manager's for these two only. */
 export function sessionParams(config: KlyroConfig, role: SessionRole): { model: string | null; effort: string | null } {
   const own = config.sessions[role];
-  if (role !== "triage") return own;
+  if (role !== "triage") return { model: own.model, effort: own.effort };
   return { model: own.model ?? config.sessions.manager.model, effort: own.effort ?? config.sessions.manager.effort };
 }
 
@@ -348,6 +348,8 @@ export async function rolesView(input: { pluginDir: string; configDir: string; c
       kind: "session",
       model: own.model,
       effort: own.effort,
+      autoCompactPercent: own.autoCompactPercent,
+      remoteControl: own.remoteControl,
       shipped: await shippedPrompt(input.pluginDir, role),
       additions: await readAdditions(input.configDir, role),
     });

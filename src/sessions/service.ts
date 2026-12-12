@@ -19,7 +19,7 @@ import {
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
-import { buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
+import { buildRoleSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
 
 /** The one triage session's tmux name. */
@@ -473,13 +473,18 @@ function screenState(screen: string): SessionState {
 
 /**
  * Writes the session's settings file and returns its path, or undefined when
- * Klyro adds no settings. A worker where the sandbox cannot run is refused,
+ * Klyro adds no settings. With the sandbox off, the file holds only the
+ * role's own settings. A worker where the sandbox cannot run is refused,
  * unless `sessions.sandbox.whenUnavailable` is "guard-only".
  */
 async function sessionSettings(deps: SessionServiceDeps, name: string, role: Role): Promise<string | undefined> {
   const { sandbox: host, config, stateDir } = deps;
   const options = config.sessions.sandbox;
-  if (host === undefined || !options.enabled) return undefined;
+  const { autoCompactPercent, remoteControl } = config.sessions[role];
+  if (host === undefined || !options.enabled) {
+    const roleSettings = buildRoleSettings({ autoCompactPercent, remoteControl });
+    return Object.keys(roleSettings).length > 0 ? writeSettingsFile(stateDir, name, roleSettings) : undefined;
+  }
   let sandbox = false;
   let failIfUnavailable = false;
   if (role === "worker") {
@@ -507,7 +512,13 @@ async function sessionSettings(deps: SessionServiceDeps, name: string, role: Rol
     failIfUnavailable,
     allowDomains: config.sessions.network.allow,
     writable: options.writable,
+    autoCompactPercent,
+    remoteControl,
   });
+  return writeSettingsFile(stateDir, name, settings);
+}
+
+async function writeSettingsFile(stateDir: string, name: string, settings: Record<string, unknown>): Promise<string> {
   const file = settingsFile(stateDir, name);
   await ensurePrivateDir(dirname(file));
   await writeFileAtomic(file, `${JSON.stringify(settings, null, 2)}\n`);

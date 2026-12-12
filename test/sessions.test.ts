@@ -173,13 +173,13 @@ describe("SessionService", () => {
     const { svc, tmux, stateDir } = await service({ sessions: { manager: { model: "opus" } } });
     const started = await svc.startTriage("triage now");
     expect(started.record).toMatchObject({ name: TRIAGE_SESSION, role: "triage", ref: "friction", cwd: join(stateDir, "triage") });
-    expect(tmux.sessions.get(TRIAGE_SESSION)?.options.command).toEqual(["claude", "--name", TRIAGE_SESSION, "--model", "opus", "--", "triage now"]);
+    expect(tmux.sessions.get(TRIAGE_SESSION)?.options.command).toEqual(["claude", "--name", TRIAGE_SESSION, "--model", "opus", "--settings", join(stateDir, "sessions", TRIAGE_SESSION, "settings.json"), "--", "triage now"]);
     await expect(svc.startTriage("again")).rejects.toThrow("already running");
     await expect(svc.find("o/r#1")).rejects.toThrow("no Klyro session");
   });
 
   it("starts a worker in its worktree with the configured model, effort and permission mode", async () => {
-    const { svc, tmux } = await service({
+    const { svc, tmux, stateDir } = await service({
       sessions: { permissionMode: "acceptEdits", worker: { model: "opus", effort: "high" } },
     });
     const started = await svc.startWorker(ticket, { prompt: "-starts with a dash" });
@@ -187,7 +187,7 @@ describe("SessionService", () => {
     const options = tmux.sessions.get(W)?.options;
     expect(options?.command).toEqual([
       "claude", "--name", W, "--model", "opus", "--effort", "high",
-      "--permission-mode", "acceptEdits", "--", "-starts with a dash",
+      "--permission-mode", "acceptEdits", "--settings", join(stateDir, "sessions", W, "settings.json"), "--", "-starts with a dash",
     ]);
     // The compose project is named for the session, so the janitor can find what its Docker work made.
     expect(options?.env).toEqual({ KLYRO_SESSION: W, KLYRO_ROLE: "worker", KLYRO_REF: "Octo/App#12", KLYRO_ROOT: "/wt/App/12", COMPOSE_PROJECT_NAME: W });
@@ -253,19 +253,61 @@ describe("SessionService", () => {
     expect(settings.permissions.deny).toContain("Read(~/.ssh/**)");
   });
 
-  it("adds no settings when sessions.sandbox.enabled is off", async () => {
+  it("writes only the role settings when sessions.sandbox.enabled is off, and no file when they add nothing", async () => {
     const sandbox = { configDir: "/cfg", support: async () => ({ ok: true, detail: "ok" }) };
-    const { svc, tmux } = await service({ sessions: { sandbox: { enabled: false } } }, { sandbox });
-    await svc.startWorker(ticket, { prompt: "go" });
-    expect(tmux.sessions.get(W)?.options.command).not.toContain("--settings");
+    const off = await service({ sessions: { sandbox: { enabled: false } } }, { sandbox });
+    await off.svc.startWorker(ticket, { prompt: "go" });
+    const file = join(off.stateDir, "sessions", W, "settings.json");
+    expect(off.tmux.sessions.get(W)?.options.command.slice(-4)).toEqual(["--settings", file, "--", "go"]);
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ remoteControlAtStartup: false });
+
+    const nothing = await service({ sessions: { sandbox: { enabled: false }, worker: { autoCompactPercent: null, remoteControl: "owner" } } }, { sandbox });
+    await nothing.svc.startWorker(ticket, { prompt: "go" });
+    expect(nothing.tmux.sessions.get(W)?.options.command).not.toContain("--settings");
+    await expect(readFile(join(nothing.stateDir, "sessions", W, "settings.json"), "utf8")).rejects.toThrow();
   });
 
-  it("leaves Claude Code's own defaults when nothing is configured", async () => {
-    const { svc, tmux } = await service();
+  describe("role settings", () => {
+    /** Starts one session of each role and returns their settings files. */
+    async function started(sessions: Record<string, unknown>) {
+      const sandbox = { configDir: "/cfg", support: async () => ({ ok: true, detail: "ok" }) };
+      const { svc, stateDir } = await service({ sessions }, { sandbox });
+      await svc.startManager(parseIssueRef("o/r#1"));
+      await svc.startWorker(ticket);
+      await svc.startTriage("go");
+      const read = async (name: string) => JSON.parse(await readFile(join(stateDir, "sessions", name, "settings.json"), "utf8")) as Record<string, unknown>;
+      return { manager: await read(M1), worker: await read(W), triage: await read(TRIAGE_SESSION) };
+    }
+
+    it("compacts a manager at 50% and starts workers and the triage with Remote Control off by default", async () => {
+      const { manager, worker, triage } = await started({});
+      expect(manager.env).toEqual({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "50" });
+      expect(manager).not.toHaveProperty("remoteControlAtStartup");
+      for (const settings of [worker, triage]) {
+        expect(settings.remoteControlAtStartup).toBe(false);
+        expect(settings).not.toHaveProperty("env");
+      }
+    });
+
+    it("never gives the triage the manager's values", async () => {
+      const { triage } = await started({ manager: { autoCompactPercent: 70, remoteControl: "owner" } });
+      expect(triage.remoteControlAtStartup).toBe(false);
+      expect(triage).not.toHaveProperty("env");
+    });
+
+    it("writes each role's own percentage, and none for null", async () => {
+      const { manager, worker } = await started({ manager: { autoCompactPercent: null }, worker: { autoCompactPercent: 80 } });
+      expect(manager).not.toHaveProperty("env");
+      expect(worker.env).toEqual({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80" });
+    });
+  });
+
+  it("passes no model, effort or permission mode when nothing is configured", async () => {
+    const { svc, tmux, stateDir } = await service();
     await svc.startManager(parseIssueRef("o/r#1"));
     const command = tmux.sessions.get(M1)?.options.command ?? [];
-    expect(command.slice(0, 4)).toEqual(["claude", "--name", M1, "--"]);
-    expect(command[4]).toMatch(/Klyro manager for the track o\/r#1/);
+    expect(command.slice(0, 6)).toEqual(["claude", "--name", M1, "--settings", join(stateDir, "sessions", M1, "settings.json"), "--"]);
+    expect(command[6]).toMatch(/Klyro manager for the track o\/r#1/);
   });
 
   it("refuses a second session for the same ticket, and replaces an exited one", async () => {

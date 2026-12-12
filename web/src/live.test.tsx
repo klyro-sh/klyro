@@ -16,8 +16,9 @@ let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
 let hidden = false;
 let nextId = 1;
 
+const ROLE = { model: null, effort: null, autoCompactPercent: null, remoteControl: "off" } as const;
 const settingsView: SettingsView = {
-  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: { model: null, effort: null }, worker: { model: null, effort: null }, triage: { model: null, effort: null } },
+  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: ROLE, worker: ROLE, triage: ROLE },
   tracks: [],
   log: [],
 };

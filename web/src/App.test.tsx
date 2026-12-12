@@ -168,7 +168,7 @@ describe("Decisions", () => {
 });
 
 const settingsView: SettingsView = {
-  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: { model: null, effort: null }, worker: { model: null, effort: "high" }, triage: { model: null, effort: null } },
+  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: { model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner" }, worker: { model: null, effort: "high", autoCompactPercent: null, remoteControl: "off" }, triage: { model: null, effort: null, autoCompactPercent: null, remoteControl: "off" } },
   tracks: [{ ref: "o/r#1", switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true } }],
   log: [],
 };
@@ -206,7 +206,7 @@ describe("Settings", () => {
   it("shows the new saved value in a field once the server changes it", async () => {
     at("/settings");
     routes["GET /api/settings"] = settingsView;
-    const saved: SettingsView = { ...settingsView, settings: { ...settingsView.settings, worker: { model: "claude-sonnet-5-5", effort: "low" } } };
+    const saved: SettingsView = { ...settingsView, settings: { ...settingsView.settings, worker: { ...settingsView.settings.worker, model: "claude-sonnet-5-5", effort: "low" } } };
     routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.worker.model claude-sonnet-5-5", settings: saved });
     render(<App />);
     const model = (await screen.findByLabelText("Worker model")) as HTMLInputElement;
@@ -216,6 +216,29 @@ describe("Settings", () => {
     expect(await screen.findByText(/^Ran:/)).toBeTruthy();
     expect(model.value).toBe("claude-sonnet-5-5");
     expect((screen.getByLabelText("Worker effort") as HTMLSelectElement).value).toBe("low");
+  });
+
+  it("shows each session role's auto-compact percentage and Remote Control, and the command a change runs", async () => {
+    at("/settings");
+    routes["GET /api/settings"] = settingsView;
+    routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.manager.autoCompactPercent null", settings: settingsView });
+    render(<App />);
+    const compact = (await screen.findByLabelText("Manager auto-compact at (%)")) as HTMLInputElement;
+    expect(compact.value).toBe("50");
+    const remote = screen.getByLabelText("Worker Remote Control") as HTMLSelectElement;
+    expect(remote.selectedOptions[0]?.textContent).toBe("Off");
+    const triage = screen.getByLabelText("Triage auto-compact at (%)") as HTMLInputElement;
+    expect(triage.value).toBe("");
+    expect(triage.placeholder).toBe("Claude Code's default");
+    fireEvent.change(remote, { target: { value: "owner" } });
+    expect(screen.getByText("klyro config set sessions.worker.remoteControl owner")).toBeTruthy();
+    fireEvent.change(compact, { target: { value: "60" } });
+    expect(screen.getByText("klyro config set sessions.manager.autoCompactPercent 60")).toBeTruthy();
+    // Empty is Claude Code's own threshold, not Klyro's default.
+    fireEvent.change(compact, { target: { value: "" } });
+    const row = compact.closest(".row") as HTMLElement;
+    await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
+    expect(calls.find((c) => c.path === "/api/settings" && c.body !== undefined)?.body).toEqual({ kind: "config", key: "sessions.manager.autoCompactPercent", value: "null" });
   });
 
   it("asks before letting a track merge without asking, and runs it once the owner agrees", async () => {

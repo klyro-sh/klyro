@@ -1,13 +1,13 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Clock } from "./clock.js";
-import { getConfigValue, loadConfig, parseConfig, type RawConfig, saveConfig, setConfigValue } from "./config.js";
+import { getConfigValue, loadConfig, parseConfig, type RawConfig, REMOTE_CONTROL, saveConfig, setConfigValue } from "./config.js";
 import { ensurePrivateDir, isNotFound } from "./fsutil.js";
 import { withLock } from "./lock.js";
 import { parseIssueRef, formatIssueRef } from "./tickets/ref.js";
 import { AGENT_MODELS, changeSize, checkAdditions, checkRole, isSessionRole, readAdditions, RoleError, writeAdditions } from "./roles.js";
 import type { TrackRegistry, TrackSwitches } from "./tracks/registry.js";
-import { changeCommand, roleCommand, type SettingsLogEntry } from "./web/shared.js";
+import { changeCommand, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
 
 export interface SettingsDeps {
   readonly configFile: string;
@@ -55,14 +55,16 @@ export class SettingsService {
   }
 
   /**
-   * Sets a role's model or effort: `sessions.<role>.<key>` for a session,
+   * Sets one of a role's settings: `sessions.<role>.<key>` for a session,
    * `sessions.agents.<role>` (model only) for a helper agent. "default"
-   * returns to Klyro's default.
+   * returns to Klyro's default; for autoCompactPercent, "claude" (or "null")
+   * stores null, Claude Code's own threshold.
    */
   async setRole(role: string, key: string, value: string, by: ChangeSource): Promise<{ command: string }> {
     const { pluginDir } = this.roleDeps();
     await checkRole(pluginDir, role);
-    if (key !== "model" && key !== "effort") throw new RoleError(`a role has a model and an effort, not "${key}"`);
+    if (!isRoleKey(key)) throw new RoleError(`a role has ${ROLE_KEYS.join(", ")}, not "${key}"`);
+    if (key === "autoCompactPercent" || key === "remoteControl") return this.setSessionKey(role, key, value, by);
     const unset = value === "default" || value === "null" || value === "";
     await this.withConfigLock(async () => {
       const { raw } = await loadConfig(this.deps.configFile);
@@ -81,6 +83,30 @@ export class SettingsService {
       await saveConfig(this.deps.configFile, changed);
     });
     const command = roleCommand({ kind: "set", role, key, value: unset ? "default" : value });
+    await this.log(by, command);
+    return { command };
+  }
+
+  /**
+   * autoCompactPercent and remoteControl have a default per role, so "default"
+   * removes the key from the config instead of storing null.
+   */
+  private async setSessionKey(role: string, key: "autoCompactPercent" | "remoteControl", value: string, by: ChangeSource): Promise<{ command: string }> {
+    if (!isSessionRole(role)) throw new RoleError(`a helper agent has only a model; ${key} is a setting of the manager, worker and triage`);
+    const next = key === "autoCompactPercent" ? autoCompactValue(value) : remoteControlValue(value);
+    await this.withConfigLock(async () => {
+      const { raw } = await loadConfig(this.deps.configFile);
+      let changed: RawConfig;
+      if (next === undefined) {
+        changed = structuredClone(raw);
+        const own = isRecord(changed.sessions) ? changed.sessions[role] : undefined;
+        if (isRecord(own)) delete own[key];
+      } else {
+        changed = setConfigValue(raw, `sessions.${role}.${key}`, String(next));
+      }
+      await saveConfig(this.deps.configFile, changed);
+    });
+    const command = roleCommand({ kind: "set", role, key, value: next === undefined ? "default" : next === null ? "claude" : String(next) });
     await this.log(by, command);
     return { command };
   }
@@ -143,6 +169,26 @@ export class SettingsService {
     const entry: SettingsLogEntry = { at: new Date(this.deps.clock.now()).toISOString(), by, command, ...(note !== undefined ? { note } : {}) };
     await appendFile(this.deps.logFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
   }
+}
+
+function isRoleKey(key: string): key is RoleKey {
+  return (ROLE_KEYS as readonly string[]).includes(key);
+}
+
+/** The percentage to store, null for Claude Code's own threshold, or undefined for the role's default. */
+function autoCompactValue(value: string): number | null | undefined {
+  if (value === "default" || value === "") return undefined;
+  if (value === "claude" || value === "null") return null;
+  if (!/^[1-9]\d?$|^100$/.test(value)) throw new RoleError(`autoCompactPercent is a whole number from 1 to 100, claude (Claude Code's own threshold) or default, not "${value}"`);
+  return Number(value);
+}
+
+/** The value to store, or undefined for the role's default. */
+function remoteControlValue(value: string): (typeof REMOTE_CONTROL)[number] | undefined {
+  if (value === "default" || value === "") return undefined;
+  const known = REMOTE_CONTROL.find((v) => v === value);
+  if (known === undefined) throw new RoleError(`remoteControl is ${REMOTE_CONTROL.join(", ")} or default, not "${value}"`);
+  return known;
 }
 
 function isRecord(value: unknown): value is RawConfig {
