@@ -253,7 +253,7 @@ describe("SessionService", () => {
     expect(settings.permissions.deny).toContain("Read(~/.ssh/**)");
   });
 
-  it("writes only the role settings when sessions.sandbox.enabled is off", async () => {
+  it("writes only the base settings when sessions.sandbox.enabled is off", async () => {
     const sandbox = { configDir: "/cfg", support: async () => ({ ok: true, detail: "ok" }) };
     const off = await service({ sessions: { sandbox: { enabled: false } } }, { sandbox });
     await off.svc.startWorker(ticket, { prompt: "go" });

@@ -256,7 +256,7 @@ export const WORKER_DENY: readonly string[] = [
 ];
 
 /** The settings a role has whether or not the sandbox and deny rules are on. */
-export interface RoleSettingsInput {
+export interface BaseSettingsInput {
   /** `sessions.<role>.autoCompactPercent`; null leaves Claude Code's own threshold. */
   readonly autoCompactPercent: number | null;
   /** `sessions.<role>.remoteControl`; "owner" leaves the owner's own Claude Code setting. */
@@ -269,7 +269,7 @@ export interface RoleSettingsInput {
  * moved to Claude Code's background daemon works on while Klyro sees it
  * exited, and a second one then starts for the same track or ticket.
  */
-export function buildBaseSettings({ autoCompactPercent, remoteControl }: RoleSettingsInput): Record<string, unknown> {
+export function buildBaseSettings({ autoCompactPercent, remoteControl }: BaseSettingsInput): Record<string, unknown> {
   return {
     disableAgentView: true,
     ...(autoCompactPercent !== null ? { env: { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(autoCompactPercent) } } : {}),
@@ -277,7 +277,7 @@ export function buildBaseSettings({ autoCompactPercent, remoteControl }: RoleSet
   };
 }
 
-export interface SessionSettingsInput extends RoleSettingsInput {
+export interface SessionSettingsInput extends BaseSettingsInput {
   readonly role: Role;
   readonly stateDir: string;
   readonly configDir: string;
@@ -314,10 +314,10 @@ export function buildSessionSettings(input: SessionSettingsInput): Record<string
     ...(input.role === "worker" ? WORKER_DENY : []),
     ...(input.role === "worker" ? states.flatMap((d) => CLONE_PROTECTED.map((p) => `Edit(//${d}/repos/*/*/.git/${p})`)) : []),
   ];
-  const roleSettings = buildBaseSettings(input);
-  if (!input.sandbox) return { permissions: { deny }, ...roleSettings };
+  const baseSettings = buildBaseSettings(input);
+  if (!input.sandbox) return { permissions: { deny }, ...baseSettings };
   return {
-    ...roleSettings,
+    ...baseSettings,
     permissions: { deny, blockWritesOutsideWorkingDirectories: true },
     sandbox: {
       enabled: true,
