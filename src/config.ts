@@ -138,6 +138,12 @@ export const configSchema = z.strictObject({
     .strictObject({
       /** Pause between two GitHub searches, so bursts stay under the search limit. */
       searchSpacingMs: z.number().int().min(0).max(60_000).default(2_000),
+      /**
+       * Repos, as owner/repo, whose default branch someone may bypass because
+       * the owner chose so: `klyro doctor` names the bypass without a warning.
+       * Every other gap in the branch's rules still warns.
+       */
+      acceptedBypass: z.array(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "must be owner/repo")).default([]),
     })
     .prefault({}),
   janitor: z

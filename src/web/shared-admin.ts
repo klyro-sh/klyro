@@ -36,13 +36,14 @@ export const HEALTH_LABELS: Readonly<Record<HealthAction, string>> = {
 /**
  * How to fix a check that is not ok:
  * - action: a button on the Health page that runs the command;
- * - page: a link to the page that does it (Updates, Settings);
+ * - page: a link to the page that does it (Updates, Settings), and the
+ *   section of it to open;
  * - command: something only the operating system or another tool can do,
  *   shown as a command to copy, with why the page cannot run it.
  */
 export type CheckFix =
   | { readonly kind: "action"; readonly action: HealthAction; readonly label: string; readonly command: string }
-  | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly label: string; readonly command: string }
+  | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly section?: "access" | undefined; readonly label: string; readonly command: string }
   | { readonly kind: "command"; readonly command: string; readonly why: string };
 
 export function actionFix(action: HealthAction, label: string = HEALTH_LABELS[action]): CheckFix {
@@ -158,6 +159,7 @@ export const SIGNED_CONFIG_PREFIXES = [
   "sessions.claude",
   "janitor.disposableIgnored",
   "selfImprovement.repo",
+  "github.acceptedBypass",
 ] as const;
 
 /** A key is signed when it is a signed key, lies under one, or holds one (setting `sessions` whole replaces `sessions.sandbox`). */
