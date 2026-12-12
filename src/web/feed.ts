@@ -131,12 +131,13 @@ export class LiveFeed {
     const decisions = await this.deps.store.list();
     const seen = new Map<string, string>();
     for (const d of decisions) {
-      const state = d.status;
+      // An answer changed before it was acted on is a change too.
+      const state = [d.status, d.answer?.at, d.acted?.at].join(" ");
       seen.set(d.posted.id, state);
       const before = this.seen?.get(d.posted.id);
       if (first || before === state) continue;
-      if (before === undefined && state !== "open") continue;
-      out.push(decisionEvent(d, before === undefined ? "posted" : state === "open" ? "posted" : state));
+      if (before === undefined && d.status !== "open") continue;
+      out.push(decisionEvent(d, d.status === "open" ? "posted" : d.acted !== undefined ? "acted" : d.status));
     }
     this.seen = seen;
 
@@ -188,7 +189,7 @@ export class LiveFeed {
   }
 }
 
-function decisionEvent(d: Decision, change: "posted" | "answered" | "withdrawn"): FeedEvent {
+function decisionEvent(d: Decision, change: "posted" | "answered" | "acted" | "withdrawn"): FeedEvent {
   return {
     type: "decision",
     change,
@@ -196,7 +197,7 @@ function decisionEvent(d: Decision, change: "posted" | "answered" | "withdrawn")
     track: d.posted.track,
     question: d.posted.question,
     ...(d.posted.askFirst !== undefined ? { askFirst: d.posted.askFirst } : {}),
-    at: change === "answered" ? (d.answer?.at ?? d.postedAt) : change === "withdrawn" ? (d.withdrawn?.at ?? d.postedAt) : d.postedAt,
+    at: { posted: d.postedAt, answered: d.answer?.at, acted: d.acted?.at, withdrawn: d.withdrawn?.at }[change] ?? d.postedAt,
   };
 }
 
