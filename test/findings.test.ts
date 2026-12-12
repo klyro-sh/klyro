@@ -1,0 +1,329 @@
+import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { buildProgram } from "../src/cli.js";
+import { FindingStore, findingsFile, type LoggedFinding, type NewFinding } from "../src/findings.js";
+import { LockTimeoutError } from "../src/lock.js";
+import { sharesWords } from "../src/text.js";
+import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+
+const MINUTE = 60_000;
+const ESC = "\u001b";
+const BASE: NewFinding = { repo: "o/r", priority: "low", file: "src/a.ts", line: 12, what: "the comment about retries is stale", session: "w1" };
+
+async function store() {
+  const stateDir = await tempDir();
+  const clock = new FakeClock();
+  const findings = new FindingStore({ stateDir, clock });
+  const stored = async () => JSON.parse(await readFile(findingsFile(stateDir), "utf8")) as { version: number; findings: LoggedFinding[] };
+  return { stateDir, clock, findings, stored };
+}
+
+describe("sharesWords", () => {
+  it("matches at 3 shared words and 40% of the words, and at neither below", () => {
+    // 3 of 7 words is 43%, 3 of 8 is 38%; 4 of 10 is exactly 40%.
+    expect(sharesWords("one two three", "one two three aaa bbb ccc ddd")).toBe(true);
+    expect(sharesWords("one two three", "one two three aaa bbb ccc ddd eee")).toBe(false);
+    expect(sharesWords("one two three four", "one two three four aaa bbb ccc ddd eee fff")).toBe(true);
+    expect(sharesWords("one two", "one two")).toBe(false);
+  });
+});
+
+describe("FindingStore", () => {
+  it("writes a first finding owner-only, without the fields that do not apply", async () => {
+    const s = await store();
+    const { finding, repeat } = await s.findings.add({ ...BASE, ticket: "o/r#12" });
+    expect(repeat).toBe(false);
+    expect(finding.id).toMatch(/^N-[0-9a-f]{6}$/);
+    expect(await s.stored()).toEqual({
+      version: 1,
+      findings: [
+        {
+          id: finding.id,
+          repo: "o/r",
+          priority: "low",
+          file: "src/a.ts",
+          line: 12,
+          what: BASE.what,
+          seen: [{ at: "2026-12-10T12:00:00.000Z", session: "w1", ticket: "o/r#12" }],
+        },
+      ],
+    });
+    expect((await stat(findingsFile(s.stateDir))).mode & 0o777).toBe(0o600);
+    const { line: _, ...noLine } = BASE;
+    await s.findings.add({ ...noLine, file: "src/b.ts" });
+    expect(Object.keys((await s.stored()).findings[1] ?? {})).toEqual(["id", "repo", "priority", "file", "what", "seen"]);
+  });
+
+  it("joins a similar text for the same file, keeping the first text and taking the new line", async () => {
+    const s = await store();
+    const first = await s.findings.add(BASE);
+    s.clock.advance(MINUTE);
+    const second = await s.findings.add({ ...BASE, line: 40, what: "stale comment about the retries here", session: "w2" });
+    expect(second.repeat).toBe(true);
+    const { findings } = await s.stored();
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ id: first.finding.id, line: 40, what: BASE.what });
+    expect(findings[0]?.seen).toEqual([
+      { at: "2026-12-10T12:00:00.000Z", session: "w1" },
+      { at: "2026-12-10T12:01:00.000Z", session: "w2" },
+    ]);
+  });
+
+  it("keeps the known line when a repeat names none, and joins short texts equal but for case", async () => {
+    const s = await store();
+    await s.findings.add({ ...BASE, what: "Dead code" });
+    const { line: _, ...noLine } = BASE;
+    expect((await s.findings.add({ ...noLine, what: "dead CODE", session: "w2" })).finding).toMatchObject({ line: 12, what: "Dead code" });
+  });
+
+  it("makes a second finding for another file, another repo or a text that shares 2 words", async () => {
+    for (const other of [{ file: "src/A.ts" }, { repo: "o/other" }, { what: "stale retries" }]) {
+      const s = await store();
+      await s.findings.add(BASE);
+      expect((await s.findings.add({ ...BASE, ...other, session: "w2" })).repeat, JSON.stringify(other)).toBe(false);
+      expect((await s.stored()).findings).toHaveLength(2);
+    }
+  });
+
+  it("raises the priority and never lowers it", async () => {
+    for (const [first, then, result] of [
+      ["unrated", "low", "low"],
+      ["unrated", "lowest", "lowest"],
+      ["lowest", "low", "low"],
+      ["low", "lowest", "low"],
+      ["lowest", "unrated", "lowest"],
+    ] as const) {
+      const s = await store();
+      await s.findings.add({ ...BASE, priority: first });
+      expect((await s.findings.add({ ...BASE, priority: then, session: "w2" })).finding.priority, `${first} then ${then}`).toBe(result);
+    }
+  });
+
+  it("gives a repeat to the oldest open match, before an older dismissed one, and else to the oldest dismissed", async () => {
+    const s = await store();
+    const item = (id: string, at: string, dismissed: boolean) => ({
+      id,
+      repo: "o/r",
+      priority: "low",
+      file: "src/a.ts",
+      what: BASE.what,
+      seen: [{ at, session: "w0" }],
+      ...(dismissed ? { dismissed: { at, by: "owner", reason: "fine" } } : {}),
+    });
+    const old = item("N-000001", "2026-12-01T00:00:00.000Z", true);
+    const write = (findings: object[]) => writeFile(findingsFile(s.stateDir), JSON.stringify({ version: 1, findings }));
+    await write([item("N-000004", "2026-12-04T00:00:00.000Z", false), item("N-000003", "2026-12-03T00:00:00.000Z", false), old]);
+    expect((await s.findings.add(BASE)).finding.id).toBe("N-000003");
+    await write([item("N-000002", "2026-12-02T00:00:00.000Z", true), old]);
+    expect((await s.findings.add(BASE)).finding.id).toBe("N-000001");
+  });
+
+  it("keeps both of two adds started at the same time", async () => {
+    const stateDir = await tempDir();
+    // A wait lets the other add go on, and time never runs out.
+    const clock = { now: () => Date.UTC(2026, 11, 10), sleep: () => new Promise<void>((resolve) => setImmediate(resolve)) };
+    const add = (file: string) => new FindingStore({ stateDir, clock }).add({ ...BASE, file });
+    await Promise.all([add("src/a.ts"), add("src/b.ts")]);
+    const files = (await new FindingStore({ stateDir, clock }).list()).map((f) => f.file);
+    expect(files.sort()).toEqual(["src/a.ts", "src/b.ts"]);
+  });
+
+  it("gives up after 60 seconds while another process holds the lock", async () => {
+    const s = await store();
+    await writeFile(join(s.stateDir, "findings.lock"), `${process.pid}\n`);
+    const start = s.clock.now();
+    await expect(s.findings.add(BASE)).rejects.toBeInstanceOf(LockTimeoutError);
+    expect(s.clock.now() - start).toBe(MINUTE);
+  });
+});
+
+async function cli(env: Record<string, string> = { KLYRO_SESSION: "w1" }) {
+  const paths = await tempPaths();
+  const clock = new FakeClock();
+  const file = findingsFile(paths.stateDir);
+  const as = (sessionEnv: Record<string, string>) => async (...args: string[]) => {
+    let out = "";
+    const program = buildProgram({
+      env: sessionEnv,
+      paths,
+      clock,
+      run: fakeRunner(() => undefined).run,
+      out: (text) => {
+        out += text;
+      },
+      fail: () => {},
+      interactive: async () => 0,
+    });
+    await program.parseAsync(["node", "klyro", "finding", ...args]);
+    return out;
+  };
+  const add = (fields: { repo?: string; priority?: string; where?: string; what?: string } = {}, sessionEnv = env) =>
+    as(sessionEnv)("add", fields.repo ?? "o/r", "--priority", fields.priority ?? "low", "--where", fields.where ?? "src/a.ts:12", fields.what ?? BASE.what);
+  const stored = async () => (JSON.parse(await readFile(file, "utf8")) as { findings: LoggedFinding[] }).findings;
+  const write = async (text: string) => {
+    await mkdir(paths.stateDir, { recursive: true });
+    await writeFile(file, text);
+  };
+  return { file, clock, run: as(env), add, stored, write };
+}
+
+const idOf = (out: string) => /N-[0-9a-f]{6}/.exec(out)?.[0] ?? "";
+
+describe("klyro finding add", () => {
+  it("counts sessions, not reports: the same session updates the line and priority only", async () => {
+    const k = await cli();
+    const id = idOf(await k.add({ priority: "unrated" }));
+    expect(await k.add({ where: "./src/a.ts:30" })).toBe(`Already recorded as ${id}, seen once.\n`);
+    const [finding] = await k.stored();
+    expect(finding).toMatchObject({ line: 30, priority: "low" });
+    expect(finding?.seen).toHaveLength(1);
+    expect(await k.add({}, { KLYRO_SESSION: "w2" })).toBe(`Already recorded as ${id}, seen 2 times.\n`);
+  });
+
+  it("prints the id of a new finding, and cleans its text and repo", async () => {
+    const k = await cli();
+    expect(await k.add({ repo: "O/R", what: "  a\n stale\t comment " })).toMatch(/^Recorded N-[0-9a-f]{6}\.\n$/);
+    expect((await k.stored())[0]).toMatchObject({ repo: "o/r", what: "a stale comment" });
+    expect(await k.add({ repo: "o/r", what: "a stale comment" })).toContain("Already recorded");
+  });
+
+  it("counts a repeat of a dismissed finding, leaves it dismissed and says why, escaped", async () => {
+    const k = await cli();
+    const id = idOf(await k.add());
+    await k.run("dismiss", id, "--reason", `meant${ESC}[2J so`);
+    expect(await k.add({}, { KLYRO_SESSION: "w2" })).toBe(`Already recorded as ${id}, seen 2 times (dismissed: meant\\u001b[2J so).\n`);
+    const [finding] = await k.stored();
+    expect(finding?.seen).toHaveLength(2);
+    expect(finding?.dismissed?.reason).toBe(`meant${ESC}[2J so`);
+  });
+
+  it("refuses bad values and stores nothing", async () => {
+    const k = await cli();
+    await expect(k.add({ priority: "medium" })).rejects.toThrow("FOLLOW-UP");
+    for (const where of ["/etc/x", "~/x", "../x", "a//b", ".//etc/x", "src/a.ts:0", "src/a.ts:", "src/a.ts:abc", "src/a.ts:12-20", "src/a.ts:3:4", "", "x".repeat(301), `src/${ESC}.ts`]) {
+      const error = await k.add({ where }).then(() => undefined, (e: Error) => e);
+      expect(error?.message, where).toContain("--where");
+      expect(error?.message).not.toContain(ESC);
+    }
+    await expect(k.add({ what: " \n " })).rejects.toThrow("empty");
+    await expect(k.add({ what: "x".repeat(501) })).rejects.toThrow("501 characters");
+    for (const repo of ["o", "o/r/x", "o/-r", "o/.."]) await expect(k.add({ repo }), repo).rejects.toThrow("owner/repo");
+    await expect(access(k.file)).rejects.toThrow("ENOENT");
+    // The limits themselves pass.
+    await k.add({ where: "x".repeat(300), what: "y".repeat(500) });
+    expect(await k.stored()).toHaveLength(1);
+  });
+
+  it("escapes given text in commander's own errors too", async () => {
+    const k = await cli();
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      // vitest turns commander's process.exit into an error.
+      await expect(k.run("list", `--x${ESC}`)).rejects.toThrow("process.exit");
+      expect(stderr.mock.calls.join("")).toContain("unknown option '--x\\u001b'");
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+
+  it("stores the ticket of a worker only, and `owner` outside a session", async () => {
+    for (const [env, seen] of [
+      [{ KLYRO_SESSION: "w1", KLYRO_ROLE: "worker", KLYRO_REF: "o/r#12" }, { session: "w1", ticket: "o/r#12" }],
+      [{ KLYRO_SESSION: "w1", KLYRO_ROLE: "worker", KLYRO_REF: "(unknown)" }, { session: "w1" }],
+      [{ KLYRO_SESSION: "m1", KLYRO_ROLE: "manager", KLYRO_REF: "o/r#12" }, { session: "m1" }],
+      [{ KLYRO_SESSION: "" }, { session: "owner" }],
+      [{}, { session: "owner" }],
+    ] as Array<[Record<string, string>, object]>) {
+      const k = await cli(env);
+      await k.add();
+      expect((await k.stored())[0]?.seen).toEqual([{ at: "2026-12-10T12:00:00.000Z", ...seen }]);
+    }
+  });
+});
+
+describe("klyro finding list", () => {
+  it("prints open findings by priority, then count, then age, and dismissed ones with --all", async () => {
+    const k = await cli();
+    const add = async (where: string, priority: string, extra: { repo?: string } = {}) => {
+      k.clock.advance(MINUTE);
+      return idOf(await k.add({ where, priority, ...extra }));
+    };
+    const lowest = await add("a.ts", "lowest");
+    const unrated = await add("b.ts", "unrated");
+    const older = await add("c.ts:3", "low");
+    const newer = await add("d.ts", "low", { repo: "o/two" });
+    const often = await add("e.ts", "low");
+    await k.add({ where: "e.ts" }, { KLYRO_SESSION: "w2" });
+    const closed = await add("f.ts", "low");
+    await k.run("dismiss", closed, "--reason", "on purpose");
+    const lines = [
+      `${often}  low  o/r  e.ts  seen 2 times  ${BASE.what}`,
+      `${older}  low  o/r  c.ts:3  seen once  ${BASE.what}`,
+      `${newer}  low  o/two  d.ts  seen once  ${BASE.what}`,
+      `${unrated}  unrated  o/r  b.ts  seen once  ${BASE.what}`,
+      `${lowest}  lowest  o/r  a.ts  seen once  ${BASE.what}`,
+    ];
+    expect((await k.run("list")).trimEnd().split("\n")).toEqual(lines);
+    expect(await k.run("list", "O/Two")).toBe(`${lines[2]}\n`);
+    expect(await k.run("list", "--all")).toContain(`${closed}  low  o/r  f.ts  seen once  ${BASE.what}  [dismissed: on purpose]\n`);
+    const json = JSON.parse(await k.run("list", "o/r", "--json")) as LoggedFinding[];
+    expect(json.map((f) => f.id)).toEqual([often, older, unrated, lowest]);
+    expect(json[1]).toEqual((await k.stored()).find((f) => f.id === older));
+  });
+
+  it("says when there is nothing, and refuses a malformed repo", async () => {
+    const k = await cli();
+    expect(await k.run("list")).toBe("No findings.\n");
+    expect(await k.run("list", "--json")).toBe("[]\n");
+    await expect(k.run("list", "o/r/x")).rejects.toThrow("owner/repo");
+  });
+
+  it("prints unsafe characters escaped, and as JSON escapes that parse back", async () => {
+    const k = await cli();
+    const what = `back\\slash ${ESC}[31m \u009b ‮ end`;
+    await k.add({ what });
+    expect(await k.run("list")).toContain("back\\slash \\u001b[31m \\u009b \\u202e end\n");
+    const json = await k.run("list", "--json");
+    for (const char of [ESC, "\u009b", "‮"]) expect(json).not.toContain(char);
+    expect((JSON.parse(json) as LoggedFinding[])[0]?.what).toBe(what);
+  });
+});
+
+describe("klyro finding dismiss", () => {
+  it("stores when, who and why, and hides the finding", async () => {
+    const k = await cli();
+    const id = idOf(await k.add());
+    k.clock.advance(MINUTE);
+    expect(await k.run("dismiss", id, "--reason", " not  worth it ")).toBe(`Dismissed ${id}.\n`);
+    expect((await k.stored())[0]?.dismissed).toEqual({ at: "2026-12-10T12:01:00.000Z", by: "w1", reason: "not worth it" });
+    expect(await k.run("list")).toBe("No findings.\n");
+  });
+
+  it("refuses an unknown id, a second dismiss and an empty reason, and changes nothing", async () => {
+    const k = await cli();
+    const open = idOf(await k.add());
+    const closed = idOf(await k.add({ where: "b.ts" }));
+    await k.run("dismiss", closed, "--reason", "fine");
+    const before = await readFile(k.file, "utf8");
+    await expect(k.run("dismiss", `N-${ESC}`, "--reason", "x")).rejects.toThrow("N-\\u001b is not a finding");
+    await expect(k.run("dismiss", closed, "--reason", "x")).rejects.toThrow("already dismissed");
+    await expect(k.run("dismiss", open, "--reason", "  ")).rejects.toThrow("empty");
+    expect(await readFile(k.file, "utf8")).toBe(before);
+  });
+});
+
+describe("a findings.json that cannot be read", () => {
+  it("stops every command, names the file and leaves its bytes alone", async () => {
+    for (const text of [`{"version":1,${ESC}`, "", '{"version":1,"findings":[{"id":"x"}]}', '{"version":2,"findings":[]}']) {
+      const k = await cli();
+      await k.write(text);
+      for (const command of [() => k.add(), () => k.run("list"), () => k.run("dismiss", "N-1a2b3c", "--reason", "x")]) {
+        const error = await command().then(() => undefined, (e: Error) => e);
+        expect(error?.message).toContain(k.file);
+        expect(error?.message).not.toContain(ESC);
+      }
+      expect(await readFile(k.file, "utf8")).toBe(text);
+    }
+  });
+});

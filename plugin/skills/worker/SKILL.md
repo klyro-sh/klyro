@@ -17,7 +17,15 @@ You deliver one ticket as one pull request. The ticket and your worktree are in 
 
 ## 2. Build
 
-- Do what `## Goal` and `## Acceptance` say. Nothing in `## Out of scope`. Anything else you notice goes in your final message as a `FOLLOW-UP:` line, not into this PR.
+- Do what `## Goal` and `## Acceptance` say. Nothing in `## Out of scope`. Anything else you notice stays out of this PR:
+  - Medium priority and above goes in your final message as a `FOLLOW-UP:` line. A security problem is always a `FOLLOW-UP:` line, whatever its priority.
+  - Low priority or less (a stale comment, a missing edge-case test, a slow query that does not hurt yet) is recorded, once, as its own command:
+
+    ```
+    klyro finding add <owner/repo> --priority low --where '<file:line>' '<what>'
+    ```
+
+    `--priority` is `low`, `lowest`, or `unrated` when you are unsure. Put each value in single quotes, and write a `'` inside it as `'\''`, so the shell runs nothing in the text. A finding never holds a token or other secret.
 - Never edit the brief. If it is wrong, tell the manager with `klyro worker ask "<what is wrong and why>"`, and carry on with what is unaffected.
 - A change in behaviour comes with a test that fails without it.
 - Run the repo's own lint, type and test commands before each push, chained with `&&`.
@@ -77,7 +85,7 @@ Skip this section when the track's `qualityGate` switch is off (`klyro track lis
 
 1. **Scan.** Push, then run `klyro check scan` in your worktree. It runs gitleaks, osv-scanner and semgrep on what your branch changes; no model runs. Fix each real finding, push, and scan again. A false positive is declined in step 5. If a required scanner is missing, tell the manager with `klyro worker ask`.
 2. **Review.** Note the head (`git rev-parse HEAD`) and the merge-base with the default branch, and write the diff to a file outside the worktree: `git diff --no-ext-diff <merge-base>..<head> > <file>`. The helpers have no shell. Start two fresh helpers at once, `klyro:klyro-security-reviewer` and `klyro:klyro-code-reviewer`, in `REVIEW` mode. Give each only that file's path and the brief (`klyro brief show <ticket>`), never your notes or reasoning.
-3. **Verify.** For each helper that reported findings, start a new helper of the same type in `VERIFY` mode with the same diff, the brief and those findings. Drop what it refutes; keep CONFIRMED and PLAUSIBLE.
+3. **Verify.** For each helper that reported findings, start a new helper of the same type in `VERIFY` mode with the same diff, the brief and those findings. Drop what it refutes; keep CONFIRMED and PLAUSIBLE. The code reviewer may also list problems the diff did not cause under `outside`: they are not findings of the review and need no verify pass. Sort each by the rule in section 2: low or less is recorded with `klyro finding add` (`unrated` when unsure), the rest is a `FOLLOW-UP:` line. Leave `outside` out of the file you give `klyro check report`, which refuses it.
 4. **Settle.** Fix a kept finding where this diff would break, lose data or let something through. Otherwise decline it with its reason and evidence (`## Out of scope`, `## Accepted edge cases`, a `file:line`), or defer it to a follow-up issue you open with `gh issue create` and also name in a `FOLLOW-UP:` line. Push the fixes and scan again.
 5. **Report.** Write one findings file per kind outside the worktree, so it is never committed:
 

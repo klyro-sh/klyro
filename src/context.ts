@@ -37,6 +37,7 @@ import { SessionTerminals } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
 import { triageResumedFile, triageRunsFile } from "./triage-cost.js";
+import { FindingStore } from "./findings.js";
 import { frictionFile } from "./friction.js";
 import { CLONE_ROOT } from "./root.js";
 import { cleanEndedSession, Janitor } from "./janitor/janitor.js";
@@ -80,6 +81,11 @@ export function sessionTerminals(deps: ContextDeps, log?: (line: string) => void
 
 export function trackRegistry(paths: KlyroPaths): TrackRegistry {
   return new TrackRegistry(klyroFiles.tracks(paths.configDir));
+}
+
+/** The small problems sessions noticed outside their ticket. */
+export function findingStore(deps: Pick<ContextDeps, "paths" | "clock">): FindingStore {
+  return new FindingStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
 }
 
 /** Away mode, read from the state directory and the config. */

@@ -6,6 +6,7 @@ import type { EventBus, KlyroEvent } from "./events/bus.js";
 import type { FrictionEntry, FrictionLog } from "./friction.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { localDate } from "./snapshot.js";
+import { sharesWords } from "./text.js";
 import type { TrackRegistry } from "./tracks/registry.js";
 import { describeRun, type TriageRun } from "./triage-cost.js";
 
@@ -29,15 +30,10 @@ export interface Recurrence {
   readonly verdict: "recurred" | "possibly recurred";
 }
 
-function words(text: string): Set<string> {
-  return new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2));
-}
-
 /**
  * Fixes that did not hold: an entry the triage marked fixed (or sent as a PR)
  * that came back later. "Recurred" when the later entry names it or repeats
- * its text; "possibly recurred" when they share at least three words and 40%
- * of the words. A "reopens <id>" entry the triage wrote is bookkeeping, not a
+ * its text; "possibly recurred" when they share enough words (`sharesWords`). A "reopens <id>" entry the triage wrote is bookkeeping, not a
  * new sighting, so it never counts.
  */
 export function recurrences(entries: readonly FrictionEntry[]): Recurrence[] {
@@ -47,7 +43,6 @@ export function recurrences(entries: readonly FrictionEntry[]): Recurrence[] {
     if (mark.handles === undefined || (mark.status !== "fixed" && mark.status !== "pr")) continue;
     const fixed = byId.get(mark.handles);
     if (fixed === undefined) continue;
-    const fixedWords = words(fixed.what);
     for (const later of entries) {
       if (later.handles !== undefined || later.at <= mark.at || later.status === "expected" || isReopen(later)) continue;
       const text = `${later.what} ${later.cause} ${later.detail}`;
@@ -55,9 +50,7 @@ export function recurrences(entries: readonly FrictionEntry[]): Recurrence[] {
         out.push({ fixed, later, verdict: "recurred" });
         continue;
       }
-      const laterWords = words(later.what);
-      const shared = [...fixedWords].filter((w) => laterWords.has(w)).length;
-      if (shared >= 3 && shared / Math.max(fixedWords.size, laterWords.size) >= 0.4) out.push({ fixed, later, verdict: "possibly recurred" });
+      if (sharesWords(fixed.what, later.what)) out.push({ fixed, later, verdict: "possibly recurred" });
     }
   }
   return out;

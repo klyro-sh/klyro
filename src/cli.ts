@@ -14,6 +14,7 @@ import { registerSessionCommands, registerWorkerCommands } from "./commands/sess
 import { registerTrackCommands } from "./commands/tracks.js";
 import { type ContextDeps, settingsService } from "./context.js";
 import { registerExtraCommands } from "./commands/extras.js";
+import { registerFindingCommands } from "./commands/findings.js";
 import { registerJanitorCommands } from "./commands/janitor.js";
 import { registerRoleCommands } from "./commands/roles.js";
 import { registerRemoteCommands } from "./commands/remote.js";
@@ -189,6 +190,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
     });
   registerBriefCommands(program, deps, { out: deps.out, fail: deps.fail, stdin: deps.stdin ?? readStdin });
   registerExtraCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerFindingCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerRemoteCommands(program, deps, { out: deps.out, fail: deps.fail });
   program
     .command("api")
