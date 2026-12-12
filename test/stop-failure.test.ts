@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { awayFile } from "../src/away.js";
 import { buildProgram } from "../src/cli.js";
 import { pluginDir } from "../src/plugin/hooks.js";
+import { InvalidRequest } from "../src/refusal.js";
 import { carryOnLauncher, runStopFailureHook } from "../src/plugin/stop-failure-hook.js";
 import { type ActivityRecord, activityFile, deriveActivity, readActivity, recordActivity, RECORD_TOLERANCE_MS, RETRY_GRACE_MS } from "../src/sessions/activity.js";
 import { failuresFile, readFailures } from "../src/sessions/failures.js";
@@ -280,7 +281,11 @@ describe("klyro session carry-on", () => {
 
   it("refuses a time that is not a whole number", async () => {
     const k = await cli();
-    for (const at of ["soon", "1.5", "1e3", ""]) await expect(k.run(["session", "carry-on", S, at])).rejects.toThrow(/whole milliseconds/);
+    for (const at of ["soon", "1.5", "1e3", ""]) {
+      const refused = await k.run(["session", "carry-on", S, at]).then(() => undefined, (error: unknown) => error);
+      expect(refused).toBeInstanceOf(InvalidRequest);
+      expect((refused as Error).message).toMatch(/whole milliseconds/);
+    }
   });
 
   it("does not count as the owner being back", async () => {

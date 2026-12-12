@@ -94,7 +94,7 @@ export class WebViews {
     for (const s of sessions.rows) {
       // The triage waiting, quiet or stalled; a manager's shows through its health check below.
       if (s.role !== "triage" || s.activity === undefined || !OWNER_NOW.has(s.activity.state)) continue;
-      needsYou.push({ kind: "session", text: `${s.name} is ${activityText(s.activity, now)}. ${s.activity.state === "stalled" ? ESCALATION_ACTION.stalled?.text : "Answer it."}`, actions: sessionActions(s, ["open-terminal", "peek", "send"]) });
+      needsYou.push({ kind: "session", text: `${s.name} is ${activityText(s.activity, now)}. ${s.activity.state === "stalled" ? STALLED_TEXT : "Answer it."}`, actions: sessionActions(s, ["open-terminal", "peek", "send"]) });
     }
     for (const board of boards) {
       if (board.error !== undefined) needsYou.push({ kind: "health", text: `${board.ref} could not be read: ${board.error}`, link: board.url });
@@ -290,12 +290,15 @@ export class WebViews {
 /** Activity states of a manager or the triage that only the owner can clear. */
 const OWNER_NOW: ReadonlySet<string> = new Set(["waiting-permission", "waiting-input", "quiet", "stalled"]);
 
+/** What to do about a session that stalled on an API error. */
+const STALLED_TEXT = "Open its terminal, fix the login if it asks for one, and tell it to carry on.";
+
 /** What to do about each raised worker state, and the buttons that do it. */
 const ESCALATION_ACTION: Readonly<Record<string, { readonly text: string; readonly actions: readonly SessionActionId[] }>> = {
   "waiting-permission": { text: "Pick an option, or tell the manager what to allow.", actions: ["peek", "choose", "open-terminal"] },
   "waiting-input": { text: "Answer it.", actions: ["send", "peek", "open-terminal"] },
   "waiting-manager": { text: "Answer it, or check the track's manager.", actions: ["send", "peek"] },
-  stalled: { text: "Open its terminal, fix the login if it asks for one, and tell it to carry on.", actions: ["open-terminal", "peek", "send"] },
+  stalled: { text: STALLED_TEXT, actions: ["open-terminal", "peek", "send"] },
   idle: { text: "Read its last lines and tell it what to do next.", actions: ["peek", "send"] },
   quiet: { text: "Check the command it runs; stop it if it hangs.", actions: ["peek", "open-terminal", "stop"] },
 };

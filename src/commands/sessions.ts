@@ -3,6 +3,7 @@ import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { type ContextDeps, createSessionService, eventBus, trackRegistry } from "../context.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
+import { InvalidRequest } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
 import { type Role, SessionRegistry } from "../sessions/registry.js";
 import { SessionError, type SessionView } from "../sessions/service.js";
@@ -75,7 +76,7 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
     .command("carry-on <session> <at>")
     .description("Resume a session whose turn ended on an API error at <at> (epoch ms) once its retry is due; the stop-failure hook starts this")
     .action(async (name: string, at: string) => {
-      if (!/^\d+$/.test(at)) throw new Error("<at> must be the failure's time in whole milliseconds");
+      if (!/^\d+$/.test(at)) throw new InvalidRequest("<at> must be the failure's time in whole milliseconds");
       await carryOn(deps, name, Number(at));
     });
 
