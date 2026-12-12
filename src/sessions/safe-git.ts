@@ -1,6 +1,6 @@
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { Runner } from "../exec.js";
+import type { Runner, RunResult } from "../exec.js";
 
 /**
  * Config for every git call Klyro runs outside the sandbox on a repo a worker
@@ -195,4 +195,30 @@ export async function trustWorktree(run: Runner, repoDir: string, path: string):
   const head = await readPlain(join(admin, "HEAD"));
   const branch = head?.startsWith("ref: refs/heads/") === true ? head.slice("ref: refs/heads/".length) : undefined;
   return { admin, ...(branch !== undefined ? { branch } : {}) };
+}
+
+/**
+ * `git status` of a checkout a worker can write to and that need not be a
+ * worktree of Klyro's clone (`klyro check report --dir`), so its config is
+ * neutralised rather than refused: `SAFE_GIT_CONFIG`, no `GIT_*` variables,
+ * no fetch of missing objects, and every filter, diff or merge driver that
+ * any config git reads here names is turned off. Git never looks inside a
+ * submodule, whose own config could name a program; only a submodule at
+ * another commit than the head records shows as a change.
+ */
+export async function safeStatus(run: Runner, dir: string): Promise<RunResult> {
+  const env = { ...safeGitEnv(), GIT_NO_LAZY_FETCH: "1" };
+  const git = (args: readonly string[]) => run("git", ["-C", dir, ...SAFE_GIT_CONFIG, ...args], { env, timeoutMs: 30_000 });
+  // Reading config starts no program; git exits 1 when no key matches, higher when it cannot read it.
+  const listed = await git(["config", "--includes", "--null", "--name-only", "--get-regexp", "^(filter|diff|merge)\\."]);
+  if (listed.code > 1) return listed;
+  const off = new Map<string, string[]>();
+  for (const key of listed.stdout.split("\0")) {
+    const [, section = "", name = ""] = /^(filter|diff|merge)\.(.+)\.[^.]+$/is.exec(key) ?? [];
+    if (name === "") continue;
+    // `-c` ends the key at the first "=", so such a driver cannot be turned off.
+    if (name.includes("=")) return { code: 1, stdout: "", stderr: `the git config names a ${section} driver "${name}", which Klyro cannot turn off` };
+    off.set(`${section}.${name}`, driverOff(section, name));
+  }
+  return git([...[...off.values()].flat(), "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"]);
 }

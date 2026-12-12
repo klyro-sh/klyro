@@ -8,6 +8,7 @@ import { fetchLinkedPulls, type LinkedPull, readPull, setCommitStatus, setPullBo
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
 import { isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
+import { safeStatus } from "../sessions/safe-git.js";
 import { numberedSteps } from "../tickets/brief.js";
 import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js";
 import { safeText } from "../text.js";
@@ -150,7 +151,8 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       throw new Error(`the scenario ran on ${file.head.slice(0, 7)} but ${formatIssueRef(at.pull.ref)} is at ${at.head.slice(0, 7)}; run it again on that head with a new helper`);
     }
     // The helper ran the files on disk, and the pass counts for the head: they must be the same, a file never added included.
-    const dirty = await gitIn(dir)(["status", "--porcelain", "--untracked-files=normal"]);
+    // This command runs outside the sandbox and the worker writes the worktree, so its config must not start a program.
+    const dirty = await safeStatus(deps.run, dir);
     if (dirty.code !== 0) throw new Error(`git status failed in ${dir}: ${dirty.stderr.trim()}`);
     if (dirty.stdout.trim() !== "") {
       const files = dirty.stdout.trimEnd().split("\n");

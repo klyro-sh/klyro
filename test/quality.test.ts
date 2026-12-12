@@ -1,8 +1,8 @@
-import { writeFile } from "node:fs/promises";
+import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import type { RunResult } from "../src/exec.js";
+import { type RunResult, runProcess } from "../src/exec.js";
 import {
   type FindingsFile,
   historyProblems,
@@ -28,6 +28,7 @@ import {
   severityOfScore,
   suppressions,
 } from "../src/quality/scan.js";
+import { safeGitEnv, safeStatus } from "../src/sessions/safe-git.js";
 import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -508,7 +509,7 @@ describe("klyro check report", () => {
       if (program !== "git") return undefined;
       if (args[2] === "rev-parse") return { stdout: `${options.localHead ?? HEAD}\n` };
       if (args[2] === "merge-base") return {};
-      if (args[2] === "status") return { stdout: options.dirty ?? "" };
+      if (args.includes("status")) return { stdout: options.dirty ?? "" };
       return { code: 1 };
     });
     let output = "";
@@ -635,6 +636,39 @@ describe("klyro check report", () => {
     expect((await report()).failed).toBe(false);
     expect(w.gh.statuses.map((s) => [s.state, s.description]).at(-1)).toEqual(["success", "The brief has no scenario"]);
     expect(w.gh.pulls[0]?.body).toContain("### Scenario: none");
+  });
+});
+
+describe("the git status behind a scenario report", () => {
+  it("starts no program the checkout's config names, and still sees changed and new files", async () => {
+    const dir = await tempDir();
+    const ran = join(await tempDir(), "ran");
+    const env = { ...safeGitEnv(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+    const git = async (...args: string[]) => {
+      const result = await runProcess("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { env });
+      expect(result.code, result.stderr).toBe(0);
+    };
+    await git("init", "-q");
+    await writeFile(join(dir, "a.txt"), "one\n");
+    await writeFile(join(dir, ".gitattributes"), "*.txt filter=Evil.x\n");
+    await git("add", ".");
+    await git("commit", "-qm", "one");
+    expect(await safeStatus(runProcess, dir)).toMatchObject({ code: 0, stdout: "" });
+
+    const script = `touch '${ran}'; cat`;
+    await git("config", "filter.Evil.x.clean", script);
+    await git("config", "filter.Evil.x.required", "true");
+    await git("config", "core.fsmonitor", `touch '${ran}'; false`);
+    await writeFile(join(dir, "a.txt"), "two\n");
+    await writeFile(join(dir, "b.txt"), "new\n");
+    expect(await safeStatus(runProcess, dir)).toMatchObject({ code: 0, stdout: " M a.txt\n?? b.txt\n" });
+    await expect(access(ran)).rejects.toThrow();
+    // The same status without the hardening runs them, so the check above proves something.
+    await runProcess("git", ["-C", dir, "status", "--porcelain"], { env });
+    await access(ran);
+
+    await git("config", "filter.a=b.clean", script);
+    expect(await safeStatus(runProcess, dir)).toMatchObject({ code: 1, stderr: expect.stringContaining('driver "a=b"') });
   });
 });
 
