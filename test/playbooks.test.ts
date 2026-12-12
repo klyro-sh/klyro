@@ -782,7 +782,7 @@ describe("plugin files", () => {
 
   it("gives every skill a description, and ships an executable klyro shim", async () => {
     const skills = await readdir(join(root, "skills"));
-    expect(skills.sort()).toEqual(["brief", "decision-brief", "klyro", "manager", "triage", "worker"]);
+    expect(skills.sort()).toEqual(["brief", "decision-brief", "gripe", "klyro", "manager", "triage", "worker"]);
     for (const skill of skills) {
       const text = await readFile(join(root, "skills", skill, "SKILL.md"), "utf8");
       expect(text).toMatch(new RegExp(`^---\\nname: ${skill}\\ndescription: .+\\n`));
@@ -882,6 +882,22 @@ describe("quality gate reviewer agents", () => {
     }
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
     expect(manager).toContain("| `quality-gate-missing` |");
+  });
+});
+
+describe("the gripe skill", () => {
+  it("files one owner-reported entry, only when the owner asked, with nothing secret in it", async () => {
+    const read = (...path: string[]) => readFile(join(pluginDir(), ...path), "utf8");
+    const gripe = await read("skills", "gripe", "SKILL.md");
+    expect(gripe).toContain('argument-hint: "<what went wrong>"');
+    for (const phrase of ["klyro friction add --by-owner --what", "add the entry without `--by-owner`", "Never put a token", "600 characters", "with the entry id"]) {
+      expect(gripe).toContain(phrase);
+    }
+    expect(await read("rules", "KLYRO-RULES.md")).toContain("Never pass `--by-owner` on your own");
+    expect(await read("skills", "klyro", "SKILL.md")).toContain("only when the owner asks, through the gripe skill");
+    const triage = await read("skills", "triage", "SKILL.md");
+    expect(triage).toContain("Handle owner-reported entries first");
+    expect(triage).not.toContain("the next run starts tomorrow");
   });
 });
 

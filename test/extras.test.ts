@@ -13,6 +13,7 @@ import { type Runner, runProcess } from "../src/exec.js";
 import { sessionStartContext } from "../src/plugin/hooks.js";
 import { recurrences, stageTimes, writeScorecard } from "../src/scorecard.js";
 import { localDate, snapshotDir, takeSnapshot } from "../src/snapshot.js";
+import { recordTriageStart } from "../src/triage-cost.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const HOUR = 60 * 60_000;
@@ -354,5 +355,210 @@ describe("klyro daily", () => {
     expect(out).toContain("snapshot: today's snapshot exists");
     expect(out).toContain("triage: already ran today");
     expect(out).toContain("scorecard: a scorecard from the last 7 days exists");
+  });
+});
+
+describe("owner-reported friction", () => {
+  const HINT = "the triage is paused; run `klyro triage --resume` to start it";
+  const MINUTE = 60_000;
+
+  /** A CLI over one state folder, with a tmux whose only session is the triage, running while `tmux.live` is true. */
+  async function setup(options: { selfImprovement?: Record<string, unknown>; env?: Record<string, string>; timeZone?: string } = {}) {
+    const paths = await tempPaths();
+    const snapshots = await tempDir();
+    const configure = async (selfImprovement: Record<string, unknown>) =>
+      writeFile(paths.configFile, JSON.stringify({ timeZone: options.timeZone ?? "UTC", snapshots: { dir: snapshots }, selfImprovement }));
+    await mkdir(paths.configDir, { recursive: true });
+    await mkdir(paths.stateDir, { recursive: true });
+    await configure(options.selfImprovement ?? {});
+    const clock = new FakeClock();
+    const tmux = { live: false, starts: 0 };
+    const runner = fakeRunner((program, args) => {
+      if (program !== "tmux") return undefined;
+      if (args.includes("new-session")) {
+        tmux.live = true;
+        tmux.starts += 1;
+      }
+      if (args.includes("list-panes")) return tmux.live ? { stdout: "klyro-triage|0||1\n" } : { code: 1, stderr: "no server running" };
+      return { code: 0 };
+    });
+    const run = async (...args: string[]) => {
+      let out = "";
+      await buildProgram({
+        env: { CLAUDE_CONFIG_DIR: paths.stateDir, ...options.env },
+        paths,
+        clock,
+        run: runner.run,
+        out: (t) => {
+          out += t;
+        },
+        fail: () => {},
+        interactive: async () => 0,
+      } satisfies BuildDeps).parseAsync(["node", "klyro", ...args]);
+      return out;
+    };
+    const lines = async (file: string) =>
+      (await readFile(join(paths.stateDir, file), "utf8").catch(() => "")).split("\n").filter(Boolean);
+    const starts = async () => (await lines("triage-runs.jsonl")).map((l) => JSON.parse(l) as Record<string, unknown>);
+    /** The triage line of one `klyro daily`. */
+    const daily = async () => (await run("daily")).split("\n").find((l) => l.startsWith("triage: "));
+    const log = new FrictionLog({ stateDir: paths.stateDir, clock });
+    /** The day's ordinary start, its entry handled and its session ended, a minute ago. */
+    const ranToday = async () => {
+      const id = await log.add({ session: "w", what: "first", status: "open" });
+      expect(await daily()).toBe("triage: started klyro-triage for 1 entry");
+      tmux.live = false;
+      await log.handle(id, "fixed", "done", "klyro-triage");
+      clock.advance(MINUTE);
+    };
+    return { paths, clock, tmux, run, lines, starts, daily, log, ranToday, configure };
+  }
+
+  it("marks the entry in the log and the list, as the owner or as the session that filed it", async () => {
+    const owner = await setup();
+    const id = (await owner.run("friction", "add", "--what", "x", "--by-owner")).trim();
+    expect(await owner.lines("friction.log")).toEqual([`${id} | 2026-12-10 12:00:00 | owner | x | - | - | open: - | owner`]);
+    expect(await owner.run("friction", "list")).toContain("owner (owner)  x  [open]");
+
+    const worker = await setup({ env: { KLYRO_SESSION: "klyro-worker-a" } });
+    await worker.run("friction", "add", "--what", "x", "--by-owner", "--detail", "a | owner");
+    const fields = (await worker.lines("friction.log"))[0]?.split(" | ");
+    expect(fields?.[2]).toBe("klyro-worker-a");
+    expect(fields?.slice(6)).toEqual(["open: a ¦ owner", "owner"]);
+    expect(await worker.log.read()).toMatchObject([{ session: "klyro-worker-a", status: "open", detail: "a ¦ owner", byOwner: true }]);
+  });
+
+  it("reads 7-field lines as before, and skips an 8th field other than owner", async () => {
+    const k = await setup();
+    const plain = "F-aaaaaa | 2026-12-10 12:00:00 | w | hung | waited | no timeout | open: see log";
+    await writeFile(
+      join(k.paths.stateDir, "friction.log"),
+      [plain, "F-bbbbbb | 2026-12-10 12:00:00 | w | b | - | - | open: - | admin", "F-cccccc | 2026-12-10 12:00:00 | w | c | - | - | open: - | owner | owner", ""].join("\n"),
+    );
+    const expected = { id: "F-aaaaaa", at: "2026-12-10 12:00:00", session: "w", what: "hung", workaround: "waited", cause: "no timeout", status: "open", detail: "see log" };
+    expect(await k.log.read()).toStrictEqual([expected]);
+    expect(await k.log.pending()).toStrictEqual([expected]);
+  });
+
+  it("refuses --by-owner with a status other than open, and writes nothing", async () => {
+    const k = await setup();
+    await k.run("friction", "add", "--what", "before");
+    const before = await k.lines("friction.log");
+    for (const status of ["handled", "fixed"]) {
+      await expect(k.run("friction", "add", "--what", "x", "--by-owner", "--status", status)).rejects.toThrow("--by-owner entries are open");
+    }
+    expect(await k.lines("friction.log")).toEqual(before);
+  });
+
+  it("starts an ordinary triage when none ran today", async () => {
+    const k = await setup();
+    await k.run("friction", "add", "--what", "x", "--by-owner");
+    expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry");
+    expect(await k.starts()).toEqual([{ at: k.clock.now(), pending: 1 }]);
+  });
+
+  it.each([undefined, "Asia/Tokyo"])("forces a start only for an owner entry newer than the last one (TZ %s)", async (tz) => {
+    const before = process.env.TZ;
+    if (tz !== undefined) process.env.TZ = tz;
+    try {
+      const k = await setup();
+      await k.log.add({ session: "w", what: "older", status: "open", byOwner: true });
+      k.clock.advance(MINUTE + 400);
+      expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry");
+      k.tmux.live = false;
+      expect(await k.daily()).toBe("triage: already ran today");
+      // Later than the start, but within its second.
+      k.clock.advance(300);
+      await k.run("friction", "add", "--what", "same second", "--by-owner");
+      expect(await k.daily()).toBe("triage: already ran today");
+      for (const e of await k.log.pending()) await k.log.handle(e.id, "fixed", "done", "klyro-triage");
+
+      k.clock.advance(1000);
+      await k.run("friction", "add", "--what", "newer", "--by-owner");
+      expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry, owner-reported");
+      expect(await k.starts()).toEqual([expect.not.objectContaining({ forced: true }), { at: k.clock.now(), pending: 1, forced: true }]);
+      expect((await k.lines("triage-runs.jsonl")).at(-1)).toContain('"forced":true');
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+
+  it("keeps a plain entry waiting until tomorrow", async () => {
+    const k = await setup();
+    await k.ranToday();
+    await k.run("friction", "add", "--what", "x");
+    expect(await k.daily()).toBe("triage: already ran today");
+  });
+
+  it("forces at most 3 starts a day, and never caps or marks `klyro triage`", async () => {
+    const k = await setup({ selfImprovement: { triageStopAfter: 0 } });
+    await k.ranToday();
+    for (let i = 1; i <= 3; i++) {
+      await k.run("friction", "add", "--what", `gripe ${i}`, "--by-owner");
+      expect(await k.daily()).toContain("owner-reported");
+      k.tmux.live = false;
+      k.clock.advance(MINUTE);
+    }
+    await k.run("friction", "add", "--what", "gripe 4", "--by-owner");
+    expect(await k.daily()).toBe("triage: already ran today");
+    expect(k.tmux.starts).toBe(4);
+
+    expect(await k.run("triage")).toBe("triage: started klyro-triage for 4 entries\n");
+    expect((await k.starts()).map((s) => s.forced)).toEqual([undefined, true, true, true, undefined]);
+  });
+
+  it("forces a start when today's was never recorded", async () => {
+    const k = await setup();
+    await writeFile(join(k.paths.stateDir, "triage.last"), "2026-12-10\n");
+    await writeFile(join(k.paths.stateDir, "triage-runs.jsonl"), "");
+    await k.run("friction", "add", "--what", "x", "--by-owner");
+    expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry, owner-reported");
+  });
+
+  it("stays paused by the stop rule, and says how to resume", async () => {
+    const k = await setup({ selfImprovement: { triageStopAfter: 1 } });
+    await k.log.add({ session: "w", what: "never handled", status: "open" });
+    await k.daily();
+    k.tmux.live = false;
+    k.clock.advance(MINUTE);
+    expect(await k.run("friction", "add", "--what", "x", "--by-owner")).toMatch(new RegExp(`^F-[0-9a-f]{6}\\n${HINT}\\n$`));
+    expect(await k.run("friction", "add", "--what", "plain")).toMatch(/^F-[0-9a-f]{6}\n$/);
+    expect(await k.daily()).toMatch(/^triage: paused: /);
+    expect(k.tmux.starts).toBe(1);
+  });
+
+  it("starts nothing and prints only the id while self-improvement is off", async () => {
+    const k = await setup();
+    await k.ranToday();
+    // Paused too, were it on.
+    await k.configure({ enabled: false, triageStopAfter: 1 });
+    expect(await k.run("friction", "add", "--what", "x", "--by-owner")).toMatch(/^F-[0-9a-f]{6}\n$/);
+    expect(await k.daily()).toBe("triage: selfImprovement.enabled is off");
+    expect(k.tmux.starts).toBe(1);
+  });
+
+  it("starts nothing and prints only the id while a triage runs, even when the stop rule pauses it", async () => {
+    const k = await setup();
+    await k.ranToday();
+    k.tmux.live = true;
+    const add = () => k.run("friction", "add", "--what", "x", "--by-owner");
+    expect(await add()).toMatch(/^F-[0-9a-f]{6}\n$/);
+    expect(await k.daily()).toBe("triage: klyro-triage is still running");
+    expect(await k.starts()).toHaveLength(1);
+
+    // Two later idle runs, the newest still working: the stop rule counts the one before it.
+    await k.configure({ triageStopAfter: 1 });
+    for (const at of [1, 2]) await recordTriageStart(k.paths.stateDir, k.clock.now() + at, 1);
+    expect(await add()).toMatch(/^F-[0-9a-f]{6}\n$/);
+    k.tmux.live = false;
+    expect(await add()).toContain(HINT);
+  });
+
+  it("still reports the entry when the hint cannot be worked out", async () => {
+    const k = await setup();
+    await writeFile(k.paths.configFile, "not json");
+    expect(await k.run("friction", "add", "--what", "x", "--by-owner")).toMatch(/^F-[0-9a-f]{6}\n$/);
+    expect(await k.lines("friction.log")).toHaveLength(1);
   });
 });

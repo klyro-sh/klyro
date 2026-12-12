@@ -85,7 +85,7 @@ flowchart LR
 - **Away mode.** While you are away, sessions never ask in chat: everything waits in the inbox.
 - **Per-role tuning.** Set the model and effort of the manager, the worker, the triage session and each helper agent, and add your own prompt text, from the Settings page or `klyro role`.
 - **A janitor.** No more hundreds of gigabytes of abandoned worktrees and `node_modules`. Anything with unpushed work is kept and listed instead.
-- **Self-improvement.** Sessions log what slowed them down. Once a day, a triage session groups the entries by cause and opens fixes against Klyro itself.
+- **Self-improvement.** Sessions log what slowed them down. Once a day, a triage session groups the entries by cause and opens fixes against Klyro itself. Type `/klyro:gripe <what went wrong>` in any session to report a problem yourself; the triage then starts within the hour.
 - **Snapshots and a weekly scorecard.** Throughput, time per stage, decisions, and fixes that did not hold.
 - **Remote control.** Read every view and answer decisions from your phone over Tailscale, with its own passkey.
 

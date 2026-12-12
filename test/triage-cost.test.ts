@@ -6,7 +6,7 @@ import { runDoctor } from "../src/doctor.js";
 import { FrictionLog } from "../src/friction.js";
 import { writeScorecard } from "../src/scorecard.js";
 import { TRIAGE_SESSION } from "../src/sessions/service.js";
-import { readTriageRuns, recordTriageStart, triagePause, type TriageRun } from "../src/triage-cost.js";
+import { forcedStartsToday, readTriageRuns, recordTriageStart, triagePause, type TriageRun } from "../src/triage-cost.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const HOUR = 60 * 60_000;
@@ -72,6 +72,30 @@ describe("triage runs", () => {
     expect(runs[0]?.handled).toMatchObject({ pr: 1, duplicate: 1, fixed: 0 });
     expect(runs[1]).toMatchObject({ startedAt: second, acted: 0, handled: { declined: 1 } });
     expect(runs[1]?.usage).toBeUndefined();
+  });
+
+  it("counts only today's forced starts toward the cap, in the owner's time zone, and reads lines without the field", async () => {
+    const stateDir = await tempDir();
+    // 23:30 in Sofia on 11 December.
+    const now = Date.parse("2026-12-11T21:30:00Z");
+    const line = (at: string, rest: object) => JSON.stringify({ at: Date.parse(at), pending: 1, ...rest });
+    await writeFile(
+      join(stateDir, "triage-runs.jsonl"),
+      [
+        // Still 10 December in Sofia, then 11 December there but not in UTC.
+        line("2026-12-10T21:30:00Z", { forced: true }),
+        line("2026-12-10T22:30:00Z", { forced: true }),
+        line("2026-12-11T10:00:00Z", {}),
+        line("2026-12-11T11:00:00Z", { forced: false }),
+        line("2026-12-11T12:00:00Z", { forced: "true" }),
+        line("2026-12-11T13:00:00Z", { forced: true }),
+        "",
+      ].join("\n"),
+    );
+    expect(await forcedStartsToday(stateDir, now, "Europe/Sofia")).toBe(2);
+    expect(await forcedStartsToday(stateDir, now, "UTC")).toBe(1);
+    expect(await forcedStartsToday(await tempDir(), now, "UTC")).toBe(0);
+    expect(await readTriageRuns({ stateDir, friction: [], projectsDir: await tempDir() })).toHaveLength(6);
   });
 
   it("reads a transcript again only when it changed", async () => {

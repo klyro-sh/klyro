@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { type FrictionEntry, OUTCOMES, type Outcome } from "./friction.js";
 import { ensurePrivateDir } from "./fsutil.js";
 import type { Env } from "./paths.js";
+import { localDate } from "./snapshot.js";
 
 /** The triage session's name, as tmux and `klyro friction handle` know it. */
 export const TRIAGE_SESSION = "klyro-triage";
@@ -38,9 +39,21 @@ export interface TriageRun {
   readonly usage?: TriageUsage;
 }
 
-export async function recordTriageStart(stateDir: string, at: number, pending: number): Promise<void> {
+/** `forced`: an owner-reported entry started it after the triage had already run that day. */
+export async function recordTriageStart(stateDir: string, at: number, pending: number, forced = false): Promise<void> {
   await ensurePrivateDir(stateDir);
-  await appendFile(triageRunsFile(stateDir), `${JSON.stringify({ at, pending })}\n`, { mode: 0o600 });
+  await appendFile(triageRunsFile(stateDir), `${JSON.stringify({ at, pending, ...(forced ? { forced } : {}) })}\n`, { mode: 0o600 });
+}
+
+/** When the newest recorded run started; -Infinity when none is recorded. */
+export async function newestTriageStart(stateDir: string): Promise<number> {
+  return (await readStarts(stateDir)).at(-1)?.at ?? Number.NEGATIVE_INFINITY;
+}
+
+/** Forced starts on the local date of `now`, for the daily cap. */
+export async function forcedStartsToday(stateDir: string, now: number, timeZone: string): Promise<number> {
+  const today = localDate(now, timeZone);
+  return (await readStarts(stateDir)).filter((s) => s.forced && localDate(s.at, timeZone) === today).length;
 }
 
 /** Where Claude Code keeps its transcripts. */
@@ -148,14 +161,20 @@ function thousands(n: number): string {
   return n >= 10_000 ? `${Math.round(n / 1000)}k` : String(n);
 }
 
-async function readStarts(stateDir: string): Promise<Array<{ at: number; pending: number }>> {
+interface TriageStart {
+  readonly at: number;
+  readonly pending: number;
+  readonly forced: boolean;
+}
+
+async function readStarts(stateDir: string): Promise<TriageStart[]> {
   const text = await readFile(triageRunsFile(stateDir), "utf8").catch(() => "");
-  const starts: Array<{ at: number; pending: number }> = [];
+  const starts: TriageStart[] = [];
   for (const line of text.split("\n")) {
     if (line.trim() === "") continue;
     try {
-      const value = JSON.parse(line) as { at?: unknown; pending?: unknown };
-      if (typeof value.at === "number" && typeof value.pending === "number") starts.push({ at: value.at, pending: value.pending });
+      const value = JSON.parse(line) as { at?: unknown; pending?: unknown; forced?: unknown };
+      if (typeof value.at === "number" && typeof value.pending === "number") starts.push({ at: value.at, pending: value.pending, forced: value.forced === true });
     } catch {
       // A torn last line from a crash: skip it.
     }
