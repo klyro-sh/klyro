@@ -15,6 +15,7 @@ import { SoftAuthenticator } from "./soft-authenticator.js";
 import { BLOCKED_REPORT_MS, Clerk, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { QUIET_MS } from "../src/sessions/activity.js";
 import { PipelineRunner } from "../src/pipeline/runner.js";
+import { settleScenario } from "../src/quality/scenario.js";
 import { ClerkStateStore } from "../src/pipeline/state.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
@@ -435,7 +436,7 @@ describe("clerk", () => {
         w.clock.advance(SETTLE_MS);
       }
       expect(w.gh.merges).toEqual([]);
-      expect(qualityGateGaps({ statuses: [{ context: "klyro/security", state: "success", creator: "" }] }, "")).toEqual([
+      expect(qualityGateGaps({ statuses: [{ context: "klyro/security", state: "success", creator: "", description: "" }] }, "")).toEqual([
         "klyro/security cannot be checked: the GitHub login is unknown",
         "klyro/review cannot be checked: the GitHub login is unknown",
       ]);
@@ -474,6 +475,193 @@ describe("clerk", () => {
       await w.clerk().run();
       expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
       expect((await w.log()).map((e) => e.type)).toEqual(["merged"]);
+    });
+  });
+
+  describe("scenario before merge", () => {
+    const SCENARIO = "1. Run `klyro x`.\n2. It prints y.";
+    const EDITED = "1. Run `klyro x --json`.\n2. It prints y.";
+    const bodyWith = (scenario: string) => {
+      const brief = { ...BRIEF, sections: { ...BRIEF.sections, Scenario: scenario } };
+      return withBrief("", brief, briefHash(brief, parseIssueRef("o/r#2")));
+    };
+    const status = (sha: string, scenario = SCENARIO, over: { creator?: string; result?: "passed" | "failed" | "not-run" } = {}) => {
+      const outcome = settleScenario({ version: 1, head: sha, steps: [{ step: "Run it", result: over.result ?? "passed", observed: "y" }] }, scenario);
+      return { repo: "o/r", sha, context: "klyro/scenario", state: outcome.state, description: outcome.description, creator: over.creator ?? "owner" };
+    };
+    const setup = async (switches: Record<string, string> = {}, body = bodyWith(SCENARIO)) => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0", scenarioBeforeMerge: "true", ...switches });
+      w.gh.issue("o/r#2").body = body;
+      const pull = w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      const settle = async () => {
+        for (let i = 0; i < 3; i++) {
+          await w.clerk().run();
+          w.clock.advance(SETTLE_MS);
+        }
+      };
+      const told = async () => (await w.log()).filter((e) => e.type === "scenario-missing").map((e) => e.detail);
+      return { ...w, pull, settle, told };
+    };
+    const MERGED = [{ pull: "o/r#10", merge_method: "squash", sha: HEAD }];
+
+    it("holds back a green, approved PR until its scenario passed on that exact head, and tells the manager once per head", async () => {
+      const w = await setup();
+      await w.settle();
+      expect(w.gh.merges).toEqual([]);
+      expect(await w.told()).toEqual([
+        "o/r#10: the scenario has not passed on aaaaaaa: klyro/scenario not reported; the worker has a fresh helper run the brief's scenario on this head, then runs `klyro check report --kind scenario`",
+      ]);
+
+      // A pass on the old head says nothing about the new one.
+      w.gh.statuses.push(status(HEAD));
+      w.pull.headRefOid = NEW_HEAD;
+      w.pull.reviews = [{ state: "APPROVED", oid: NEW_HEAD }];
+      await w.settle();
+      expect(w.gh.merges).toEqual([]);
+      expect(await w.told()).toHaveLength(2);
+
+      w.gh.statuses.push(status(NEW_HEAD));
+      await w.settle();
+      expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: NEW_HEAD }]);
+    });
+
+    it("counts no failed or not-run scenario, and no status someone else set", async () => {
+      for (const result of ["failed", "not-run"] as const) {
+        const w = await setup();
+        w.gh.statuses.push(status(HEAD, SCENARIO, { result }));
+        // Even if GitHub's rollup did not count the failed status, nothing merges.
+        await w.settle();
+        expect(w.gh.merges, result).toEqual([]);
+        expect((await w.told())[0]).toContain("klyro/scenario is failure");
+        // GitHub counts it as a failed check, so the manager hears ci-failed.
+        const red = await setup();
+        red.gh.statuses.push(status(HEAD, SCENARIO, { result }));
+        red.pull.checks = "FAILURE";
+        await red.settle();
+        expect(red.gh.merges, result).toEqual([]);
+        expect((await red.log()).map((e) => e.type)).toEqual(["ci-failed"]);
+      }
+      const w = await setup();
+      w.gh.statuses.push(status(HEAD, SCENARIO, { creator: "mallory" }));
+      await w.settle();
+      expect(w.gh.merges).toEqual([]);
+      expect((await w.told())[0]).toContain("klyro/scenario was set by mallory, not owner");
+    });
+
+    it("gives a busy worker 20 minutes for the scenario, counted from when the quality gate passed", async () => {
+      const w = await setup();
+      w.pull.gate = "none";
+      w.sessions.push({
+        record: { name: "w-2", role: "worker", ref: "o/r#2", cwd: "/w", startedAt: new Date(0).toISOString() },
+        state: "running",
+        activity: { state: "working", since: 0 } as NonNullable<SessionView["activity"]>,
+      });
+      await w.clerk().run();
+      w.clock.advance(GATE_REPORT_MS);
+      await w.clerk().run();
+      expect((await w.log()).map((e) => e.type)).toEqual(["quality-gate-missing"]);
+      w.pull.gate = "pass";
+      await w.clerk().run();
+      w.clock.advance(GATE_REPORT_MS - 1);
+      await w.clerk().run();
+      expect(await w.told()).toEqual([]);
+      w.clock.advance(1);
+      await w.clerk().run();
+      expect(await w.told()).toHaveLength(1);
+    });
+
+    it("tells the manager again when a cause that went away comes back on the same head", async () => {
+      const w = await setup();
+      const run = async (editor: string | null) => {
+        w.gh.issue("o/r#2").lastEditedBy = editor;
+        await w.clerk().run();
+      };
+      w.gh.statuses.push(status(HEAD));
+      await run("mallory");
+      await run("mallory");
+      expect(await w.told()).toHaveLength(1);
+      await run("owner");
+      await run("mallory");
+      expect(await w.told()).toHaveLength(2);
+    });
+
+    it("asks for a new run when the scenario was edited after it passed", async () => {
+      const w = await setup();
+      w.gh.statuses.push(status(HEAD));
+      w.gh.issue("o/r#2").body = bodyWith(EDITED);
+      await w.settle();
+      expect(w.gh.merges).toEqual([]);
+      expect((await w.told())[0]).toContain("the brief's scenario changed after it was run");
+      w.gh.statuses.push(status(HEAD, EDITED));
+      await w.settle();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("merges a PR whose brief has no scenario as usual", async () => {
+      const w = await setup({}, briefed("o/r#2"));
+      await w.settle();
+      expect(w.gh.merges).toEqual(MERGED);
+      expect(await w.told()).toEqual([]);
+    });
+
+    it("waits when the ticket has no readable brief, or someone else last edited it", async () => {
+      const none = await setup({}, "Just an issue.");
+      await none.settle();
+      expect(none.gh.merges).toEqual([]);
+      expect((await none.told())[0]).toContain("o/r#2 has no brief, so whether it has a scenario is unknown");
+
+      const broken = await setup({}, "<!-- klyro:brief -->\n## Goal\n\nG\n<!-- /klyro:brief -->");
+      await broken.settle();
+      expect(broken.gh.merges).toEqual([]);
+      expect((await broken.told())[0]).toContain("o/r#2's brief cannot be read");
+
+      // A brief without a scenario, as someone would leave it after taking the scenario out.
+      const edited = await setup({}, briefed("o/r#2"));
+      edited.gh.issue("o/r#2").lastEditedBy = "mallory";
+      await edited.settle();
+      expect(edited.gh.merges).toEqual([]);
+      expect((await edited.told())[0]).toContain("someone other than the owner last edited o/r#2");
+    });
+
+    it("merges nothing while the brief cannot be fetched, and goes on once it can", async () => {
+      const w = await setup();
+      w.gh.statuses.push(status(HEAD));
+      w.gh.failIssueBrief = true;
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      const report = await w.clerk().run();
+      expect(report.notes.join("\n")).toContain("could not read o/r#2's brief to check its scenario");
+      expect(w.gh.merges).toEqual([]);
+      expect(await w.told()).toEqual([]);
+      w.gh.failIssueBrief = false;
+      await w.settle();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("works with the quality gate off, and names the passed scenario in the merge question", async () => {
+      const off = await setup({ qualityGate: "false" });
+      off.pull.gate = "none";
+      await off.settle();
+      expect(off.gh.merges).toEqual([]);
+      expect((await off.log()).map((e) => e.type)).toEqual(["scenario-missing"]);
+
+      const ask = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0", scenarioBeforeMerge: "true" }, { inbox: true });
+      ask.gh.issue("o/r#2").body = bodyWith(SCENARIO);
+      ask.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      ask.gh.statuses.push(status(HEAD));
+      await ask.clerk().run();
+      ask.clock.advance(SETTLE_MS);
+      await ask.clerk().run();
+      const [question] = await ask.inbox.store.list({ pr: "o/r#10" });
+      expect(question?.posted.evidence?.map((e) => e.fact)).toContain("The brief's scenario passed on this head (klyro/scenario)");
+    });
+
+    it("changes nothing with the switch off: the clerk merges and never reads the brief", async () => {
+      const w = await setup({ scenarioBeforeMerge: "false" });
+      await w.settle();
+      expect(w.gh.merges).toEqual(MERGED);
+      expect((await w.log()).map((e) => e.type)).toEqual(["merged"]);
+      expect(w.gh.requests.filter((r) => r.operation === "KlyroIssueBrief")).toEqual([]);
     });
   });
 

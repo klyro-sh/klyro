@@ -35,6 +35,8 @@ export const EVENT_TYPES = [
   "worker-quiet",
   /** A ready, green PR lacks a success klyro/security or klyro/review status on its head (the quality gate). */
   "quality-gate-missing",
+  /** On a track with scenarioBeforeMerge on: a ready, green PR whose brief's scenario has not passed on its head, or whose brief the clerk cannot trust or read. */
+  "scenario-missing",
   /** The janitor kept a worktree with uncommitted or unpushed work that nothing touched for days. */
   "worktree-kept",
 ] as const;

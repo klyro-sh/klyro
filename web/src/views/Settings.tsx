@@ -16,6 +16,7 @@ interface Result {
 const CONFIRM: Partial<Record<SwitchKey, { value: string; text: string }>> = {
   requireSignature: { value: "false", text: "Answers to ask-first decisions on this track, merges included, will no longer need your passkey. Turn it off?" },
   autoMerge: { value: "true", text: "The clerk will merge this track's approved PRs without asking you. Turn it on?" },
+  scenarioBeforeMerge: { value: "false", text: "The clerk will merge this track's PRs without their brief's scenario having passed. Turn it off?" },
   requireBriefReview: { value: "false", text: "The runner will start workers on ready tickets whose brief was never checked and reviewed, or changed after its review. Turn it off?" },
   qualityGate: { value: "false", text: "The clerk will merge this track's PRs without Klyro's security and code review statuses. Turn the quality gate off?" },
   holdNewDependencies: { value: "false", text: "PRs that add or change a dependency will merge without asking you. Turn it off?" },

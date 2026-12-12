@@ -54,7 +54,22 @@ Run `gh` and `klyro` as their own commands, not after `cd` or `&&` and with no `
 
 ## 5. Scenario (before marking the PR ready)
 
-If the brief has a `## Scenario` and the track's `scenarioBeforeMerge` switch is on (`klyro track list`), start a fresh helper agent that has not seen your work. Give it only the scenario and the branch, and have it run the steps and report each result. Fix what fails, then run it again with a new helper.
+If the brief has a `## Scenario` and the track's `scenarioBeforeMerge` switch is on (`klyro track list`), the clerk merges only once the `klyro/scenario` status passes on the PR's exact head. Run it last, after the quality gate's fixes, because every push needs a new run.
+
+1. Commit and push, and note the head (`git rev-parse HEAD`).
+2. Start a fresh helper agent that has not seen your work. Give it only the scenario and the branch, and have it run every step in your worktree without changing the code, and report what it saw for each.
+3. Write its results to a file outside the worktree, as it reported them, one entry per step of the scenario:
+
+   ```json
+   {"version": 1, "head": "<full sha it ran on>", "steps": [
+     {"step": "Run `klyro x`", "result": "passed", "observed": "printed y"}
+   ]}
+   ```
+
+   `result` is `passed`, `failed` or `not-run`; a step the helper could not run is `not-run`, never `passed`.
+4. Run `klyro check report --kind scenario --file <file>`. It writes the results into the PR body's `## Security and review` section and sets the status: passed only when every step passed.
+
+Fix what fails, push, and run it again with a new helper. If a step cannot be run here, or the scenario itself is wrong, tell the manager with `klyro worker ask`. A brief without a `## Scenario` needs nothing; if the manager took it out after a failed run, run step 4 again with the old file to clear the failed status. A scenario edited after the run needs a new run.
 
 ## 6. Quality gate (before marking the PR ready)
 
@@ -75,11 +90,11 @@ Skip this section when the track's `qualityGate` switch is off (`klyro track lis
 
    A disposition is `{"kind": "fixed", "commit": "<sha>"}`, `{"kind": "declined", "reason": "..."}` or `{"kind": "deferred", "reason": "...", "issue": <n>}`. A scanner finding you settle without a fix goes in the security file with `"source": "scanner"` and its `tool`, `rule`, `file` and `line` as the scan printed them. A gitleaks finding is a secret already on GitHub: settle it only as `{"kind": "rotated", "reason": "<where it was revoked>"}`, after you ask the manager to have it revoked. A `klyro` finding means the diff changes a scanner's config or adds an inline suppression; keep it only with a reason. Then run `klyro check report --kind security --file <file>` and `klyro check report --kind review --file <file>`. Each writes its findings into the PR body's `## Security and review` section and sets its status on the head. It refuses a file with an unsettled finding, and fails while a required scanner is missing or a high or critical scanner finding is not recorded.
 
-After any new push the statuses belong to the old head. Run `klyro check scan` again, then both reports with the same files and the same `reviewedHead`. A report passes without new helpers when every commit since `reviewedHead` (merges from the base branch aside) adds or changes only tests, or, for a fix the file names, only the files of the findings it fixes. Otherwise it names the commit that needs review: run steps 2 to 4 on `git diff <reviewedHead>..<head>` only, add what they keep to the files, and set `reviewedHead` to the new head.
+After any new push the statuses belong to the old head. Run `klyro check scan` again, then both reports with the same files and the same `reviewedHead`, then the scenario again with a new helper (section 5). A report passes without new helpers when every commit since `reviewedHead` (merges from the base branch aside) adds or changes only tests, or, for a fix the file names, only the files of the findings it fixes. Otherwise it names the commit that needs review: run steps 2 to 4 on `git diff <reviewedHead>..<head>` only, add what they keep to the files, and set `reviewedHead` to the new head.
 
 ## 7. Ready
 
-When checks are green, both quality gate statuses passed and the review has no open finding, write:
+When checks are green, both quality gate statuses (and `klyro/scenario`, where section 5 applies) passed on the head, and the review has no open finding, write:
 
 ```
 READY FOR MERGE: <PR link>

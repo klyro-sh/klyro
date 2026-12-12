@@ -28,6 +28,7 @@ import {
   severityOfScore,
   suppressions,
 } from "../src/quality/scan.js";
+import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -497,9 +498,9 @@ describe("the PR body section", () => {
 });
 
 describe("klyro check report", () => {
-  async function world(options: { localHead?: string } = {}) {
+  async function world(options: { localHead?: string; issue?: string; dirty?: string } = {}) {
     const gh = new FakeGitHub();
-    gh.addIssue("o/r#2");
+    gh.addIssue("o/r#2", { body: options.issue ?? "" });
     gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none", body: "Adds X.\n\nCloses o/r#2\n\n## What existing users lose\n\nNothing." });
     const paths = await tempPaths();
     const dir = await tempDir();
@@ -507,6 +508,7 @@ describe("klyro check report", () => {
       if (program !== "git") return undefined;
       if (args[2] === "rev-parse") return { stdout: `${options.localHead ?? HEAD}\n` };
       if (args[2] === "merge-base") return {};
+      if (args[2] === "status") return { stdout: options.dirty ?? "" };
       return { code: 1 };
     });
     let output = "";
@@ -537,7 +539,12 @@ describe("klyro check report", () => {
       await writeFile(path, JSON.stringify({ version: 1, reviewedHead: HEAD, findings: list }));
       return path;
     };
-    return { gh, paths, klyro, file };
+    const scenarioFile = async (steps: unknown[], head = HEAD) => {
+      const path = join(dir, `s-${Math.random().toString(16).slice(2)}.json`);
+      await writeFile(path, JSON.stringify({ version: 1, head, steps }));
+      return path;
+    };
+    return { gh, paths, klyro, file, scenarioFile };
   }
 
   it("records settled findings in the PR body and sets the status on the head", async () => {
@@ -572,5 +579,84 @@ describe("klyro check report", () => {
     const behind = await world({ localHead: "b".repeat(40) });
     await expect(behind.klyro("check", "report", "--kind", "review", "--file", await behind.file([]))).rejects.toThrow(/push or pull first/);
     expect(behind.gh.statuses).toEqual([]);
+  });
+
+  const SCENARIO = "1. Run `klyro x`. It prints y.";
+  const briefWith = (scenario?: string) =>
+    `<!-- klyro:brief -->\n## Goal\n\nG\n\n## Acceptance\n\n- a\n\n${scenario !== undefined ? `## Scenario\n\n${scenario}\n\n` : ""}## Out of scope\n\nNone.\n\n## Accepted edge cases\n\nNone.\n<!-- /klyro:brief -->`;
+  const PASSED = { step: "Run `klyro x`", result: "passed", observed: "printed y" };
+
+  it("records a scenario's steps and passes only when every step did", async () => {
+    const w = await world({ issue: briefWith(SCENARIO) });
+    const report = async (steps: unknown[]) => w.klyro("check", "report", "--kind", "scenario", "--file", await w.scenarioFile(steps));
+    const failed = await report([PASSED, { step: "Stop it", result: "not-run", observed: "no docker here" }]);
+    expect(failed.failed).toBe(true);
+    expect(failed.output).toContain("open: not run: Stop it (no docker here)");
+    expect((await report([PASSED])).failed).toBe(false);
+    expect(w.gh.statuses.map((s) => [s.sha, s.context, s.state, s.description])).toEqual([
+      [HEAD, "klyro/scenario", "failure", `1 of 2 steps passed; scenario ${scenarioDigest(SCENARIO)}`],
+      [HEAD, "klyro/scenario", "success", `1 of 1 steps passed; scenario ${scenarioDigest(SCENARIO)}`],
+    ]);
+    const body = w.gh.pulls[0]?.body ?? "";
+    expect(body).toContain("### Scenario: passed on aaaaaaa\n\n- Passed: `Run 'klyro x'` Saw: `printed y`");
+    expect(body).not.toContain("Stop it");
+  });
+
+  it("sets no scenario status for another head, a dirty worktree, an invalid file, or a brief without a scenario or edited by someone else", async () => {
+    const refused = async (options: Parameters<typeof world>[0], why: RegExp, head = HEAD, editor?: string) => {
+      const w = await world(options);
+      if (editor !== undefined) w.gh.issue("o/r#2").lastEditedBy = editor;
+      await expect(w.klyro("check", "report", "--kind", "scenario", "--file", await w.scenarioFile([PASSED], head))).rejects.toThrow(why);
+      expect(w.gh.statuses).toEqual([]);
+    };
+    const issue = briefWith(SCENARIO);
+    await refused({ issue }, /the scenario ran on bbbbbbb but o\/r#10 is at aaaaaaa/, "b".repeat(40));
+    await refused({ issue, localHead: "b".repeat(40) }, /push or pull first/);
+    await refused({ issue, dirty: " M src/a.ts\n" }, /not committed \(src\/a\.ts\)/);
+    await refused({ issue, dirty: "?? src/new.ts\n" }, /not committed \(src\/new\.ts\)/);
+    await refused({ issue: briefWith("1. Run it.\n2. Stop it.\n\n```\n3. not a step\n```") }, /has 2 numbered steps but the result lists 1/);
+    await refused({ issue: briefWith() }, /has no "## Scenario"/);
+    await refused({ issue: "text" }, /has no brief/);
+    await refused({ issue }, /someone other than the owner last edited/, HEAD, "mallory");
+
+    const w = await world({ issue });
+    const empty = await w.klyro("check", "report", "--kind", "scenario", "--file", await w.scenarioFile([]));
+    expect(empty).toEqual({ output: expect.stringContaining("is not a valid scenario result file; nothing was reported"), failed: true });
+    expect(w.gh.statuses).toEqual([]);
+  });
+
+  it("clears a failed scenario status once the brief has no scenario any more", async () => {
+    const w = await world({ issue: briefWith(SCENARIO) });
+    const path = await w.scenarioFile([{ ...PASSED, result: "failed" }]);
+    const report = () => w.klyro("check", "report", "--kind", "scenario", "--file", path);
+    expect((await report()).failed).toBe(true);
+    w.gh.issue("o/r#2").body = briefWith();
+    expect((await report()).failed).toBe(false);
+    expect(w.gh.statuses.map((s) => [s.state, s.description]).at(-1)).toEqual(["success", "The brief has no scenario"]);
+    expect(w.gh.pulls[0]?.body).toContain("### Scenario: none");
+  });
+});
+
+describe("scenario results", () => {
+  it("names every problem, hashes the text whatever its line ends, and defuses what a step quotes", () => {
+    expect(parseScenarioFile("{").problems[0]).toContain("not valid JSON");
+    const { problems } = parseScenarioFile(JSON.stringify({ version: 1, head: "abc", steps: [{ step: "x", result: "ok", observed: "" }] }));
+    for (const part of ["full 40-character", "steps[0].result", "say what the helper saw"]) expect(problems.join("\n")).toContain(part);
+    expect(scenarioDigest("a\r\nb\n")).toBe(scenarioDigest("a\nb"));
+    expect(scenarioDigest("a")).not.toBe(scenarioDigest("b"));
+    const file = { version: 1 as const, head: HEAD, steps: [{ step: "Run <!-- /klyro:scenario -->", result: "failed" as const, observed: "a\nb @owner" }] };
+    const block = renderScenarioBlock(file, settleScenario(file, "s"));
+    expect(block).toContain("### Scenario: not passed on aaaaaaa");
+    expect(block).not.toContain("<!--");
+    expect(block).not.toContain("@owner");
+  });
+
+  it("goes after the security and review blocks, whichever is reported first", () => {
+    let body = upsertQualitySection("", "scenario", "SCENARIO");
+    body = upsertQualitySection(body, "review", "REVIEW");
+    body = upsertQualitySection(body, "security", "SECURITY");
+    expect(body.indexOf("SECURITY")).toBeLessThan(body.indexOf("REVIEW"));
+    expect(body.indexOf("REVIEW")).toBeLessThan(body.indexOf("SCENARIO"));
+    expect(body.split("## Security and review").length).toBe(2);
   });
 });

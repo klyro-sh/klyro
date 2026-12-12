@@ -882,6 +882,8 @@ describe("quality gate reviewer agents", () => {
     }
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
     expect(manager).toContain("| `quality-gate-missing` |");
+    expect(manager).toContain("| `scenario-missing` |");
+    expect(worker).toContain("klyro check report --kind scenario");
   });
 });
 

@@ -86,6 +86,8 @@ export class FakeGitHub {
   }
   /** When set, every request answers with this rate-limit error. */
   rateLimitedUntilEpochSeconds: number | undefined;
+  /** When true, reading an issue's brief fails, without the retries an outage gets. */
+  failIssueBrief = false;
 
   addIssue(ref: string, fields: Partial<Omit<FakeIssue, "owner" | "repo" | "number">> = {}): FakeIssue {
     const [owner = "", rest = ""] = ref.split("/");
@@ -190,6 +192,7 @@ export class FakeGitHub {
       });
     }
     if (operation === "KlyroIssueBrief") {
+      if (this.failIssueBrief) return json(200, { errors: [{ type: "FORBIDDEN", message: "Resource not accessible" }] });
       // Answer only fields real GitHub has, so a wrong field fails here as it would live.
       const unknown = graphqlNames(body.query).filter((name) => !ISSUE_BRIEF_NAMES.has(name));
       if (unknown.length > 0) {
@@ -283,14 +286,14 @@ export class FakeGitHub {
   private contextsOf(p: FakePull) {
     const all = [
       ...(p.gate === "pass"
-        ? ["klyro/security", "klyro/review"].map((context) => ({ context, state: "SUCCESS", creator: this.login }))
+        ? ["klyro/security", "klyro/review"].map((context) => ({ context, state: "SUCCESS", creator: this.login, description: "" }))
         : []),
       ...this.statuses
         .filter((st) => st.repo.toLowerCase() === `${p.owner}/${p.repo}`.toLowerCase() && st.sha === p.headRefOid)
-        .map((st) => ({ context: st.context, state: st.state.toUpperCase(), creator: st.creator })),
+        .map((st) => ({ context: st.context, state: st.state.toUpperCase(), creator: st.creator, description: st.description ?? "" })),
     ];
     const newest = new Map(all.map((c) => [c.context, c]));
-    return [...newest.values()].map((c) => ({ context: c.context, state: c.state, creator: { login: c.creator } }));
+    return [...newest.values()].map((c) => ({ context: c.context, state: c.state, description: c.description, creator: { login: c.creator } }));
   }
 
   private issueFields(issue: FakeIssue) {

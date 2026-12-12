@@ -2,11 +2,13 @@ import { z } from "zod";
 import type { RunResult } from "../exec.js";
 import { isBlocking, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
 
-export const CHECK_KINDS = ["security", "review"] as const;
+export const CHECK_KINDS = ["security", "review", "scenario"] as const;
 export type CheckKind = (typeof CHECK_KINDS)[number];
+/** The kinds reported from a findings file; a scenario has its own file (scenario.ts). */
+export type FindingsKind = Exclude<CheckKind, "scenario">;
 
-/** The commit status each kind sets on the PR's head; the clerk's quality gate reads them. */
-export const CHECK_CONTEXT: Readonly<Record<CheckKind, string>> = { security: "klyro/security", review: "klyro/review" };
+/** The commit status each kind sets on the PR's head; the clerk's quality gate and scenario gate read them. */
+export const CHECK_CONTEXT: Readonly<Record<CheckKind, string>> = { security: "klyro/security", review: "klyro/review", scenario: "klyro/scenario" };
 
 const sha = z.string().regex(/^[0-9a-f]{40}$/, "must be a full 40-character commit sha");
 const reason = z.string().trim().min(10, "give the reason and its evidence").max(1000);
@@ -102,7 +104,7 @@ export interface Settlement {
  * disposition (the schema makes sure); this adds what only the scan knows.
  */
 export function settle(input: {
-  kind: CheckKind;
+  kind: FindingsKind;
   file: FindingsFile;
   scan?: ScanRecord;
   requiredScanners: readonly ScannerName[];
@@ -268,9 +270,9 @@ export function upsertQualitySection(body: string, kind: CheckKind, block: strin
   const qStart = body.indexOf(QUALITY_START);
   const qEnd = qStart === -1 ? -1 : body.indexOf(QUALITY_END, qStart);
   if (qEnd !== -1) {
-    // Security first, then review, whichever is reported first.
-    const reviewAt = body.indexOf(kindStart("review"), qStart);
-    const at = kind === "security" && reviewAt !== -1 && reviewAt < qEnd ? reviewAt : qEnd;
+    // In CHECK_KINDS order, whichever is reported first.
+    const later = CHECK_KINDS.slice(CHECK_KINDS.indexOf(kind) + 1).map((k) => body.indexOf(kindStart(k), qStart));
+    const at = Math.min(qEnd, ...later.filter((i) => i !== -1));
     return `${body.slice(0, at)}${wrapped}\n${body.slice(at)}`;
   }
   const before = body.trimEnd();
@@ -278,7 +280,7 @@ export function upsertQualitySection(body: string, kind: CheckKind, block: strin
 }
 
 /** The block a report writes for its kind: the outcome, the scanners, and each finding with its disposition. */
-export function renderBlock(input: { kind: CheckKind; file: FindingsFile; settlement: Settlement; head: string; scan?: ScanRecord }): string {
+export function renderBlock(input: { kind: FindingsKind; file: FindingsFile; settlement: Settlement; head: string; scan?: ScanRecord }): string {
   const { kind, file, settlement, head } = input;
   const title = kind === "security" ? "Security" : "Code review";
   const lines = [`### ${title}: ${settlement.state === "success" ? "passed" : "not passed"} on ${head.slice(0, 7)}`, ""];
