@@ -531,9 +531,14 @@ describe("owner-reported friction", () => {
   it("starts nothing and prints only the id while self-improvement is off", async () => {
     const k = await setup();
     await k.ranToday();
-    // Paused too, were it on.
+    const add = () => k.run("friction", "add", "--what", "x", "--by-owner");
+    // An idle run: the stop rule pauses the triage, so only the switch keeps the hint back.
+    await recordTriageStart(k.paths.stateDir, k.clock.now(), 1);
+    k.clock.advance(MINUTE);
+    await k.configure({ triageStopAfter: 1 });
+    expect(await add()).toContain(HINT);
     await k.configure({ enabled: false, triageStopAfter: 1 });
-    expect(await k.run("friction", "add", "--what", "x", "--by-owner")).toMatch(/^F-[0-9a-f]{6}\n$/);
+    expect(await add()).toMatch(/^F-[0-9a-f]{6}\n$/);
     expect(await k.daily()).toBe("triage: selfImprovement.enabled is off");
     expect(k.tmux.starts).toBe(1);
   });

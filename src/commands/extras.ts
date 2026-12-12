@@ -78,8 +78,9 @@ export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<st
   const clock = deps.clock ?? systemClock;
   const today = localDate(clock.now(), config.timeZone);
   const stamp = join(deps.paths.stateDir, "triage.last");
-  const forced = ifDue && (await readFile(stamp, "utf8").catch(() => "")).trim() === today;
-  if (forced && !(await ownerForcesStart(deps.paths.stateDir, pending, clock.now(), config.timeZone))) return "triage: already ran today";
+  const ranToday = ifDue && (await readFile(stamp, "utf8").catch(() => "")).trim() === today;
+  const forced = ranToday && (await ownerForcesStart(deps.paths.stateDir, pending, clock.now(), config.timeZone));
+  if (ranToday && !forced) return "triage: already ran today";
   const sessions = await createSessionService(deps);
   const running = (await sessions.list()).find((v) => v.record.name === TRIAGE_SESSION && v.state !== "exited" && v.state !== "gone");
   if (running !== undefined) return `triage: ${TRIAGE_SESSION} is still ${running.state}`;
