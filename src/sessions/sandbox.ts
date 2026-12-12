@@ -264,11 +264,12 @@ export interface RoleSettingsInput {
 }
 
 /**
- * The role's own Claude Code settings. Every session stays in its tmux window:
- * one moved to Claude Code's background daemon works on while Klyro sees it
- * exited, and a second session then starts for the same track or ticket.
+ * The Claude Code settings every session gets, sandbox or not: what its role
+ * sets, and `disableAgentView`, which keeps it in its tmux window. A session
+ * moved to Claude Code's background daemon works on while Klyro sees it
+ * exited, and a second one then starts for the same track or ticket.
  */
-export function buildRoleSettings({ autoCompactPercent, remoteControl }: RoleSettingsInput): Record<string, unknown> {
+export function buildBaseSettings({ autoCompactPercent, remoteControl }: RoleSettingsInput): Record<string, unknown> {
   return {
     disableAgentView: true,
     ...(autoCompactPercent !== null ? { env: { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(autoCompactPercent) } } : {}),
@@ -313,7 +314,7 @@ export function buildSessionSettings(input: SessionSettingsInput): Record<string
     ...(input.role === "worker" ? WORKER_DENY : []),
     ...(input.role === "worker" ? states.flatMap((d) => CLONE_PROTECTED.map((p) => `Edit(//${d}/repos/*/*/.git/${p})`)) : []),
   ];
-  const roleSettings = buildRoleSettings(input);
+  const roleSettings = buildBaseSettings(input);
   if (!input.sandbox) return { permissions: { deny }, ...roleSettings };
   return {
     ...roleSettings,

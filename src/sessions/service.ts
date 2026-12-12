@@ -19,7 +19,7 @@ import {
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
-import { buildRoleSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
+import { buildBaseSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
 
 /** The one triage session's tmux name. */
@@ -474,7 +474,8 @@ function screenState(screen: string): SessionState {
 
 /**
  * Writes the session's settings file and returns its path. With the sandbox
- * off, the file holds only the role's own settings. A worker where the sandbox cannot run is refused,
+ * off, the file holds only the base settings: the role's own and
+ * `disableAgentView`. A worker where the sandbox cannot run is refused,
  * unless `sessions.sandbox.whenUnavailable` is "guard-only".
  */
 async function sessionSettings(deps: SessionServiceDeps, name: string, role: Role): Promise<string> {
@@ -482,7 +483,7 @@ async function sessionSettings(deps: SessionServiceDeps, name: string, role: Rol
   const options = config.sessions.sandbox;
   const { autoCompactPercent, remoteControl } = config.sessions[role];
   if (host === undefined || !options.enabled) {
-    return writeSettingsFile(stateDir, name, buildRoleSettings({ autoCompactPercent, remoteControl }));
+    return writeSettingsFile(stateDir, name, buildBaseSettings({ autoCompactPercent, remoteControl }));
   }
   let sandbox = false;
   let failIfUnavailable = false;

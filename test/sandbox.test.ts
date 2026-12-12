@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  buildRoleSettings,
+  buildBaseSettings,
   buildSessionSettings,
   DEFAULT_ALLOWED_DOMAINS,
   EXCLUDED_COMMANDS,
@@ -144,7 +144,7 @@ describe("buildSessionSettings", () => {
   });
 
   it("keeps every session out of Claude Code's background daemon, whatever the role sets", () => {
-    expect(buildRoleSettings({ autoCompactPercent: null, remoteControl: "owner" })).toEqual({ disableAgentView: true });
+    expect(buildBaseSettings({ autoCompactPercent: null, remoteControl: "owner" })).toEqual({ disableAgentView: true });
     for (const role of ["manager", "worker", "triage"] as const) {
       expect(buildSessionSettings({ ...base, role, sandbox: role === "worker", failIfUnavailable: true }).disableAgentView).toBe(true);
     }
