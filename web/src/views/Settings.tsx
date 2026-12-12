@@ -302,7 +302,7 @@ const TOGGLES: ReadonlyArray<{ title: string; items: ReadonlyArray<{ name: Toggl
       { name: "autoMerge", label: "Merge without asking", says: "The clerk merges approved PRs without your word." },
       { name: "requireSignature", label: "Passkey for ask-first", says: "Your answers to risky questions, merges included, need your passkey." },
       { name: "qualityGate", label: "Quality gate", says: "A PR merges only with Klyro's security and code review statuses." },
-      { name: "scenarioBeforeMerge", label: "Scenario before merge", says: "Not in use yet: nothing reads this switch." },
+      { name: "scenarioBeforeMerge", label: "Scenario before merge", says: "The worker is asked to run the brief's scenario before its PR counts as ready. The clerk does not check it yet." },
       { name: "holdNewDependencies", label: "Ask before new dependencies", says: "A PR that adds or changes a dependency waits for your word." },
     ],
   },

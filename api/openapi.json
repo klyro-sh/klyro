@@ -2465,7 +2465,13 @@
                 "type": "string",
                 "enum": [
                   "/updates",
-                  "/settings?section=access"
+                  "/settings"
+                ]
+              },
+              "section": {
+                "type": "string",
+                "enum": [
+                  "access"
                 ]
               },
               "label": {

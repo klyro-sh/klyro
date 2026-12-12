@@ -105,7 +105,7 @@ Stored on the track and editable in the Settings view.
 | --- | --- | --- |
 | `auto_merge` | `false` | Merge green and approved PRs without asking. |
 | `require_signature` | `true` | An "ask me first" answer needs a passkey signature. |
-| `scenario_before_merge` | `false` | Run the brief's scenario before the PR counts as ready. |
+| `scenario_before_merge` | `false` | Run the brief's scenario before the PR counts as ready. Not enforced yet: only the worker's playbook asks for it, and the clerk does not check that it ran. |
 | `require_brief_review` | `true` | The runner claims a ready ticket only when its brief passes the write checks and its review marker matches the brief as it stands. Turn it off for a track whose tickets were readied before brief review existed. |
 | `paused` | `false` | The runner claims nothing on this track. |
 | `ready_floor` | `2` | The clerk wakes the manager when fewer startable tickets remain. |

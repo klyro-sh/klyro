@@ -534,9 +534,17 @@ describe("Health", () => {
     checks: [
       { name: "config", status: "ok", detail: "valid" },
       { name: "jobs", status: "warn", detail: "runner not scheduled", fixes: [{ kind: "action", action: "install", label: "Install the scheduled jobs", command: "klyro install" }] },
+      { name: "remote", status: "warn", detail: "route missing", fixes: [{ kind: "page", page: "/settings", section: "access", label: "Set up remote access again in Settings", command: "klyro remote setup" }] },
       { name: "github", status: "fail", detail: "no token", fixes: [{ kind: "command", command: "gh auth login", why: "signs you in to GitHub in a browser; only you can do that" }] },
     ],
   };
+
+  it("links a check's fix to the section of Settings that does it", async () => {
+    at("/health");
+    routes["GET /api/health"] = health;
+    render(<App />);
+    expect((await screen.findByRole("link", { name: "Set up remote access again in Settings" })).getAttribute("href")).toBe("/settings?section=access");
+  });
 
   it("shows every check, runs a fix with a button and shows the command it ran", async () => {
     at("/health");

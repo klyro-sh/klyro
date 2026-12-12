@@ -81,7 +81,7 @@ export function Roles({ settings, apply }: { settings: WebSettings; apply: Apply
           </details>
         );
       })}
-      {byName.size > 0 && <h3>Helper agents</h3>}
+      {view?.roles.some((r) => r.kind === "agent") && <h3>Helper agents</h3>}
       {(view?.roles ?? [])
         .filter((r) => r.kind === "agent")
         .map((role) => (

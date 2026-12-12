@@ -178,7 +178,7 @@ async function checkRemote(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
   const signers = keys.length === 0 ? "no remote passkeys" : `remote passkeys: ${keys.map((k) => k.label).join(", ")}`;
   return health.ok
     ? { status: "ok", detail: `on for ${remote.login}: ${health.detail}; ${signers}` }
-    : { status: "warn", detail: `${health.detail}; ${signers}`, fixes: [{ kind: "page", page: "/settings?section=access", label: "Set up remote access again in Settings", command: "klyro remote setup" }] };
+    : { status: "warn", detail: `${health.detail}; ${signers}`, fixes: [{ kind: "page", page: "/settings", section: "access", label: "Set up remote access again in Settings", command: "klyro remote setup" }] };
 }
 
 /**
