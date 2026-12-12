@@ -49,7 +49,9 @@ export const GH_CREDENTIALS: readonly string[] = ["-c", "credential.helper=", "-
 /**
  * The environment for such a call: the caller's without any `GIT_*`
  * variable (GIT_SSH_COMMAND, GIT_DIR, GIT_CONFIG_* and friends run programs
- * or point git elsewhere), no system attributes and no prompt.
+ * or point git elsewhere), no system attributes and no prompt. A commit is
+ * read as it is: a worker can write `refs/replace/*` in the clone, which
+ * would show other content under the same sha.
  */
 export function safeGitEnv(base: Readonly<Record<string, string | undefined>> = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -57,6 +59,7 @@ export function safeGitEnv(base: Readonly<Record<string, string | undefined>> = 
   delete env.SSH_ASKPASS;
   env.GIT_TERMINAL_PROMPT = "0";
   env.GIT_ATTR_NOSYSTEM = "1";
+  env.GIT_NO_REPLACE_OBJECTS = "1";
   return env;
 }
 

@@ -632,7 +632,7 @@ describe("klyro worker push and fetch", () => {
     expect(await workerPush({ env: worker, run, paths }, {})).toMatch(/^Pushed klyro\/2 to https:\/\/github\.com\/o\/r\.git/);
     const push = calls.find((c) => c.args[0] === "push");
     expect(push?.args).toEqual(["push", "--no-verify", "https://github.com/o/r.git", "refs/heads/klyro/2:refs/heads/klyro/2"]);
-    for (const call of calls) expect(Object.keys(call.env ?? {}).filter((k) => k.startsWith("GIT_")).sort()).toEqual(["GIT_ATTR_NOSYSTEM", "GIT_TERMINAL_PROMPT"]);
+    for (const call of calls) expect(Object.keys(call.env ?? {}).filter((k) => k.startsWith("GIT_")).sort()).toEqual(["GIT_ATTR_NOSYSTEM", "GIT_NO_REPLACE_OBJECTS", "GIT_TERMINAL_PROMPT"]);
     expect(calls.at(-1)?.args).toEqual(["update-ref", "refs/remotes/origin/klyro/2", "refs/heads/klyro/2"]);
   });
 
