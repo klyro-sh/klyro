@@ -87,6 +87,7 @@ export function guardBash(command: string, role: string | undefined, context: Gu
   // Each part of a chain or pipe is checked on its own, after heredoc bodies
   // are removed and quoted text is made one word (see withoutQuoted).
   for (const part of stripped.split(/&&|\|\||;|\||\n/)) {
+    if (role === "worker" && FINDING_ADD.test(part.trim()) && SHELL_EXPANSION.test(command)) return EXPANSION_REASON;
     const reason = guardOne(part.trim(), role) ?? guardPaths(part, context) ?? (role === "worker" ? ghFileReason(part.trim(), context) : undefined);
     if (reason !== undefined) return reason;
   }
@@ -180,6 +181,11 @@ export function withoutQuoted(command: string): string {
 
 /** Leading `VAR=value` assignments, then the program. */
 const START = String.raw`^(?:\S+=\S*\s+)*`;
+/** Runs outside a worker's sandbox with text taken from a repo or GitHub, so nothing in the call may be a command the shell runs. */
+const FINDING_ADD = new RegExp(`${START}klyro\\s+finding\\s+add\\b`);
+/** Command and process substitution, read from the whole call with its quotes: inside quotes too, as double quotes do not stop them. */
+const SHELL_EXPANSION = /`|\$\(|<\(|>\(/;
+const EXPANSION_REASON = "Leave backticks, `$(` and `<(` out of `klyro finding add`, even in quotes, and put each value in single quotes: the shell must run nothing in the text.";
 const GIT = String.raw`${START}git(?:\s+-C\s+\S+|\s+-c\s+\S+)*\s+`;
 
 const RULES: ReadonlyArray<readonly [RegExp, string]> = [
