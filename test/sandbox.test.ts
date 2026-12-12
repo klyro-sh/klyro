@@ -109,12 +109,22 @@ describe("buildSessionSettings", () => {
       expect(deny("worker")).toContain(rule);
       expect(deny("manager")).not.toContain(rule);
     }
-    // `klyro track list` reads the switches the worker skill needs; it runs sandboxed.
+    // `klyro track list` reads the switches the worker skill needs, from the config folder the sandbox closes.
     expect(deny("worker")).not.toContain("Bash(klyro track *)");
+    expect(EXCLUDED_COMMANDS).toContain("klyro track list *");
     // Excluded commands name a subcommand, never a whole program, and none of them is denied.
     for (const pattern of EXCLUDED_COMMANDS) {
       expect(pattern.split(" ").length).toBeGreaterThanOrEqual(3);
       expect(WORKER_DENY).not.toContain(`Bash(${pattern})`);
+    }
+  });
+
+  it("runs every klyro command the worker skill names outside the sandbox, which closes Klyro's config and state", () => {
+    const skill = readFileSync(join(import.meta.dirname, "..", "plugin", "skills", "worker", "SKILL.md"), "utf8");
+    const named = [...skill.matchAll(/`(klyro [a-z][^`]*)`/g)].map((m) => m[1] ?? "");
+    expect(named).toContain("klyro track list");
+    for (const command of named) {
+      expect(EXCLUDED_COMMANDS.some((pattern) => `${command} `.startsWith(pattern.slice(0, -1))), command).toBe(true);
     }
   });
 
