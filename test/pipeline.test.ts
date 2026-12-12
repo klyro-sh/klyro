@@ -1175,6 +1175,102 @@ describe("clerk", () => {
       expect(await escalated(w.dir)).toEqual([]);
     });
 
+    describe("a worker that stalled on an API error", () => {
+      type Failure = NonNullable<NonNullable<SessionView["activity"]>["failure"]>;
+      const stalled = (since: number, failure: Partial<Failure> = {}, detail = "a server error or overload") =>
+        view("w-2", "worker", "o/r#2", { state: "stalled", since, detail, failure: { retries: 3, runAt: since, ownerOnly: false, ...failure } });
+      const stalls = async (w: Awaited<ReturnType<typeof world>>) => (await w.log()).filter((e) => e.type.startsWith("worker-"));
+
+      it("is reported once, whatever its ticket's status, with how many retries ran", async () => {
+        for (const status of ["klyro:working", "klyro:review"]) {
+          const w = await world({ "o/r#2": [status] }, { readyFloor: "0" });
+          w.sessions.push(manager(), stalled(w.clock.now() - REPORT_AFTER_MS));
+          await w.clerk().run();
+          await w.clerk().run();
+          const events = await stalls(w);
+          expect(events.map((e) => [e.type, e.ticket, e.session])).toEqual([["worker-stalled", "o/r#2", "w-2"]]);
+          expect(events[0]?.detail).toContain("a server error or overload (after 3 automatic retries)");
+          expect(events[0]?.detail).toContain("klyro session send w-2");
+        }
+      });
+
+      it("wakes no one while it retries", async () => {
+        const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
+        const since = w.clock.now() - 5 * REPORT_AFTER_MS;
+        w.sessions.push(manager(), view("w-2", "worker", "o/r#2", { state: "retrying", since, failure: { retries: 2, runAt: since, ownerOnly: false } }));
+        await w.clerk().run();
+        expect(await stalls(w)).toEqual([]);
+        expect(await escalated(w.dir)).toEqual([]);
+      });
+
+      it("goes to the owner with the event when only they can fix it", async () => {
+        const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
+        // No manager listens either: the first reason is the one shown.
+        w.sessions.push(stalled(w.clock.now() - REPORT_AFTER_MS, { retries: 0, ownerOnly: true }, "a login problem"));
+        await w.clerk().run();
+        const [event] = await stalls(w);
+        expect(event?.detail).toContain("a login problem (not retried); only the owner can fix it");
+        expect(await escalated(w.dir)).toEqual([expect.objectContaining({ state: "stalled", text: "o/r#2: worker stalled 2 min: a login problem; only you can fix it" })]);
+      });
+
+      it("goes to the owner at once when only they can fix it, also while a manager listens", async () => {
+        const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
+        w.sessions.push(manager(), stalled(w.clock.now() - REPORT_AFTER_MS, { retries: 0, ownerOnly: true }, "a login problem"));
+        await w.clerk().run();
+        expect(await stalls(w)).toHaveLength(1);
+        expect(await escalated(w.dir)).toEqual([expect.objectContaining({ text: expect.stringContaining("only you can fix it") })]);
+      });
+
+      it("goes to the owner 20 minutes after the event otherwise", async () => {
+        const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
+        w.sessions.push(manager(), stalled(w.clock.now() - REPORT_AFTER_MS, { retries: 1 }));
+        await w.clerk().run();
+        expect((await stalls(w))[0]?.detail).toContain("(after 1 automatic retry)");
+        w.clock.advance(ESCALATE_MS / 2);
+        await w.clerk().run();
+        expect(await escalated(w.dir)).toEqual([]);
+        w.clock.advance(ESCALATE_MS / 2);
+        await w.clerk().run();
+        expect(await escalated(w.dir)).toEqual([expect.objectContaining({ text: expect.stringContaining("the manager has not cleared it in 20 min") })]);
+      });
+
+      it("goes to the owner when it stalls again in a run the manager was told about, with no second event", async () => {
+        const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
+        const runAt = w.clock.now() - REPORT_AFTER_MS;
+        w.sessions.push(manager(), stalled(runAt));
+        await w.clerk().run();
+        w.sessions[1] = view("w-2", "worker", "o/r#2", { state: "working", since: w.clock.now() });
+        await w.clerk().run();
+        w.clock.advance(60_000);
+        w.sessions[1] = stalled(w.clock.now(), { runAt });
+        w.clock.advance(REPORT_AFTER_MS);
+        await w.clerk().run();
+        expect(await stalls(w)).toHaveLength(1);
+        expect(await escalated(w.dir)).toEqual([expect.objectContaining({ text: expect.stringContaining("it stalled again after the manager was told") })]);
+      });
+
+      it("does not count a stalled manager as listening, and does a retrying one", async () => {
+        for (const [state, raised] of [["stalled", 1], ["retrying", 0]] as const) {
+          const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
+          const since = w.clock.now();
+          w.sessions.push(manager({ state, since, failure: { retries: 0, runAt: since, ownerOnly: false } }), view("w-2", "worker", "o/r#2", { state: "waiting-input", since: since - REPORT_AFTER_MS }));
+          await w.clerk().run();
+          expect(await escalated(w.dir)).toHaveLength(raised);
+        }
+      });
+
+      it("does not count as busy with the quality gate", async () => {
+        for (const [state, types] of [["stalled", ["quality-gate-missing"]], ["working", []]] as const) {
+          const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
+          w.gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none" });
+          const since = w.clock.now();
+          w.sessions.push(manager(), view("w-2", "worker", "o/r#2", { state, since }));
+          await w.clerk().run();
+          expect((await w.log()).map((e) => e.type).filter((type) => type === "quality-gate-missing")).toEqual(types);
+        }
+      });
+    });
+
     it("raises a worker question left unanswered, without sending it again", async () => {
       const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
       w.sessions.push(manager(), view("w-2", "worker", "o/r#2", { state: "waiting-manager", since: w.clock.now() - ESCALATE_MS + 60_000, detail: "Which cache?" }));

@@ -215,6 +215,21 @@ describe("Now view", () => {
     expect(now.needsYou.some((n) => n.text.startsWith("manager o/r#1: klyro-manager-o-r-1 is waiting for an answer"))).toBe(true);
   });
 
+  it("shows a manager and a triage session that stalled on an API error at once", async () => {
+    const w = await world();
+    const activity = { state: "stalled" as const, since: w.clock.now() - 60_000, detail: "a login problem", failure: { retries: 0, runAt: w.clock.now() - 60_000, ownerOnly: true } };
+    w.setSessions([
+      { ...session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), activity },
+      { record: { name: "klyro-triage", role: "triage", ref: "friction", cwd: "/tmp", startedAt: new Date(0).toISOString() }, state: "running", activity },
+    ]);
+    const now = await w.views.now();
+    expect(now.health.at(-1)).toMatchObject({ status: "warn", detail: "klyro-manager-o-r-1 is stalled 1 min: a login problem; it handles no events until this clears" });
+    const triage = now.needsYou.find((n) => n.text.startsWith("klyro-triage"));
+    expect(triage?.text).toBe("klyro-triage is stalled 1 min: a login problem. Open its terminal, fix the login if it asks for one, and tell it to carry on.");
+    // The page's JSON keeps to the API's activity fields.
+    expect(now.sessions[0]?.activity).toEqual({ state: "stalled", since: new Date(activity.since).toISOString(), detail: "a login problem" });
+  });
+
   it("offers to approve a held ticket's merge on a track that does not require signatures", async () => {
     const w = await world();
     await w.registry.setSwitch(parseIssueRef("o/r#1"), "requireSignature", "false");

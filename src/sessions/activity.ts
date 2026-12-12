@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import type { ActivityJson } from "../web/shared.js";
+import { API_ERROR_WORDS, API_ERRORS, type ApiErrorWord } from "./api-errors.js";
 
 /**
  * What a session last told Klyro through its hooks. Claude Code's hooks write
@@ -24,6 +25,8 @@ export const ACTIVITY_EVENTS = [
   "worker-ask",
   /** Stop: the turn ended. */
   "stop",
+  /** StopFailure: the turn ended on an API error; says whether Klyro retries it. */
+  "stop-failure",
   /** SessionEnd: Claude Code ended (or cleared) the session. */
   "session-end",
 ] as const;
@@ -38,6 +41,12 @@ const recordSchema = z.object({
   /** A worker's open question: when it was asked, carried on later records until a typed message answers it. */
   askedAt: z.iso.datetime().optional(),
   question: z.string().optional(),
+  /** A stop-failure's: the API error, the retries already scheduled in its run of failures, and when that run began. */
+  error: z.enum(API_ERROR_WORDS).optional(),
+  retries: z.number().int().min(0).optional(),
+  runAt: z.iso.datetime().optional(),
+  /** When Klyro sends the carry-on prompt; missing when it sends none. */
+  retryAt: z.iso.datetime().optional(),
 });
 export type ActivityRecord = z.infer<typeof recordSchema>;
 
@@ -49,6 +58,8 @@ export const QUIET_MS = 10 * 60_000;
  * own lines just after the hook ran.
  */
 export const RECORD_TOLERANCE_MS = 15_000;
+/** A retry that has not resumed the session this long after it was due is not coming: the session is stalled. */
+export const RETRY_GRACE_MS = 2 * 60_000;
 
 /** Notification types that mean a permission dialog waits for a choice. */
 const PERMISSION_TYPES: ReadonlySet<string> = new Set(["permission_prompt"]);
@@ -61,6 +72,8 @@ export const ACTIVITY_STATES = [
   "waiting-input",
   "waiting-manager",
   "idle",
+  "retrying",
+  "stalled",
   "quiet",
   "needs-trust",
   "exited",
@@ -74,12 +87,22 @@ export interface SessionActivity {
   readonly since: number;
   /** The prompt's text or the question, when there is one. */
   readonly detail?: string;
+  /** For `retrying` and `stalled`: the run of API errors it is in. */
+  readonly failure?: {
+    /** Automatic retries scheduled before this failure. */
+    readonly retries: number;
+    /** When the run's first failure happened, as epoch milliseconds. */
+    readonly runAt: number;
+    /** A login, account or billing problem: no retry or message helps. */
+    readonly ownerOnly: boolean;
+  };
 }
 
 /** Session names are tmux-safe (`[A-Za-z0-9_-]`); anything else is never used as a path. */
 const SAFE_NAME = /^[A-Za-z0-9_-]{1,200}$/;
 
-function sessionDir(stateDir: string, session: string): string {
+/** `sessions/<session>/` under the state directory; throws on a name that is not a session's. */
+export function sessionDir(stateDir: string, session: string): string {
   if (!SAFE_NAME.test(session)) throw new Error(`not a Klyro session name: ${session}`);
   return join(stateDir, "sessions", session);
 }
@@ -109,16 +132,20 @@ export interface ActivityInput {
   readonly transcriptPath?: string;
   readonly message?: string;
   readonly notificationType?: string;
+  /** Set for a `stop-failure`; times as epoch milliseconds. */
+  readonly failure?: { readonly error: ApiErrorWord; readonly retries: number; readonly runAt: number; readonly retryAt?: number };
 }
 
 /**
  * Records what a session just did, keeping the transcript path an earlier hook
- * gave. Three rules keep a wait from being lost:
+ * gave. Four rules keep a wait from being lost:
  * - a worker's open question (`askedAt`, `question`) is carried on every
  *   record until a typed message (the answer) or a new start replaces it;
- * - a Stop while a question is open records the worker as waiting on its
- *   manager again, from when it asked, with the time of the Stop;
- * - an idle-prompt notification does not replace a wait or a Stop already recorded.
+ * - a Stop or an API error while a question is open records the worker as waiting
+ *   on its manager again, from when it asked, with the time of the Stop;
+ * - an idle-prompt notification does not replace a wait or a Stop already recorded;
+ * - only a notification that asks for something replaces an API error, so the
+ *   scheduled retry still finds its record.
  */
 export async function recordActivity(stateDir: string, session: string, input: ActivityInput, now: number): Promise<ActivityRecord> {
   const previous = await readActivity(stateDir, session).catch(() => undefined);
@@ -132,16 +159,28 @@ export async function recordActivity(stateDir: string, session: string, input: A
     asking = { askedAt: previous.askedAt, ...(previous.question !== undefined ? { question: previous.question } : {}) };
   }
   let record: ActivityRecord;
-  if (input.event === "stop" && asking.askedAt !== undefined) {
+  if ((input.event === "stop" || input.event === "stop-failure") && asking.askedAt !== undefined) {
     record = { event: "worker-ask", at, ...path, ...asking, ...(asking.question !== undefined ? { message: asking.question } : {}) };
   } else if (
     previous !== undefined &&
     input.event === "notification" &&
-    input.notificationType === "idle_prompt" &&
-    previous.event !== "start" &&
-    previous.event !== "prompt"
+    (previous.event === "stop-failure"
+      ? !asksForSomething(input.notificationType)
+      : input.notificationType === "idle_prompt" && previous.event !== "start" && previous.event !== "prompt")
   ) {
     record = { ...previous, ...path };
+  } else if (input.event === "stop-failure" && input.failure !== undefined) {
+    const { error, retries, runAt, retryAt } = input.failure;
+    record = {
+      event: "stop-failure",
+      at,
+      ...path,
+      message: API_ERRORS[error].what,
+      error,
+      retries,
+      runAt: new Date(runAt).toISOString(),
+      ...(retryAt !== undefined ? { retryAt: new Date(retryAt).toISOString() } : {}),
+    };
   } else {
     record = {
       event: input.event,
@@ -154,6 +193,10 @@ export async function recordActivity(stateDir: string, session: string, input: A
   }
   await writeFileAtomic(activityFile(stateDir, session), `${JSON.stringify(record)}\n`);
   return record;
+}
+
+function asksForSomething(notificationType: string | undefined): boolean {
+  return notificationType !== undefined && (PERMISSION_TYPES.has(notificationType) || INPUT_TYPES.has(notificationType));
 }
 
 /**
@@ -297,6 +340,15 @@ export function deriveActivity(input: DeriveInput): SessionActivity {
       case "stop":
       case "session-end":
         return { state: "idle", since: recordAt };
+      case "stop-failure": {
+        const failure = {
+          retries: record.retries ?? 0,
+          runAt: record.runAt !== undefined ? Date.parse(record.runAt) : recordAt,
+          ownerOnly: record.error !== undefined && API_ERRORS[record.error].group === "owner",
+        };
+        const retrying = record.retryAt !== undefined && now < Date.parse(record.retryAt) + RETRY_GRACE_MS;
+        return { state: retrying ? "retrying" : "stalled", since: recordAt, ...detail, failure };
+      }
       default:
         break;
     }

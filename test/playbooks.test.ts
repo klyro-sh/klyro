@@ -805,7 +805,7 @@ describe("plugin files", () => {
     const commands: string[] = Object.values(hooks.hooks as Record<string, Array<{ hooks: Array<{ command: string }> }>>)
       .flat()
       .flatMap((entry) => entry.hooks.map((h) => h.command));
-    expect(commands.length).toBe(8);
+    expect(commands.length).toBe(9);
     const program = buildProgram({ env: {}, paths: await tempPaths(), run: fakeRunner(() => undefined).run, out: () => {}, fail: () => {}, interactive: async () => 0 });
     const hookCommands = program.commands.find((c) => c.name() === "hook")?.commands.map((c) => c.name()) ?? [];
     for (const command of commands) {

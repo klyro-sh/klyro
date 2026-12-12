@@ -4,7 +4,7 @@ import type { Clock } from "../clock.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import type { LinkedPull } from "../github/pulls.js";
 import { LockTimeoutError, withLock } from "../lock.js";
-import { activityJson } from "../sessions/activity.js";
+import { activityJson, type SessionActivity } from "../sessions/activity.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
@@ -43,8 +43,9 @@ export const ESCALATE_MS = 20 * 60_000;
 /**
  * Activity states in which a manager will act on events. A quiet one may be in
  * a long step and reads its events after; its own health check tells the owner.
+ * A retrying one resumes by itself; a stalled one does not.
  */
-const MANAGER_LISTENING: ReadonlySet<string> = new Set(["working", "idle", "quiet"]);
+const MANAGER_LISTENING: ReadonlySet<string> = new Set(["working", "idle", "quiet", "retrying"]);
 
 /** The GitHub calls the clerk makes for PRs; tests pass a fake. */
 export interface PullHost {
@@ -197,11 +198,13 @@ export class Clerk {
    * Watches each worker by what its session does (its hooks, transcript and
    * screen; no model call), with each ticket's last-known status, so it runs
    * even when GitHub cannot be read. A worker that waits on a prompt, ended
-   * its turn while its ticket is still being built, or went quiet is reported
-   * to its track's manager once per cause. When it is still stuck ESCALATE_MS
-   * later, or no manager is listening, it is raised to the owner. A worker
-   * question is already an event (`klyro worker ask`); it is raised when left
-   * unanswered.
+   * its turn while its ticket is still being built, went quiet, or stalled on
+   * an API error is reported to its track's manager once per cause. When it is
+   * still stuck ESCALATE_MS later, or no manager is listening, it is raised to
+   * the owner. A stall only the owner can fix, or one that came back after the
+   * manager was told, is raised at once, so an outage never loops between the
+   * manager and the worker. A worker question is already an event
+   * (`klyro worker ask`); it is raised when left unanswered.
    */
   private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[]): Promise<void> {
     const now = this.deps.clock.now();
@@ -219,11 +222,12 @@ export class Clerk {
       const cause = causeOf(activity.state, building);
       if (cause === undefined || now - activity.since < REPORT_AFTER_MS) continue;
       const name = worker.record.name;
-      const key = `${cause}:${name.toLowerCase()}:${activity.since}`;
+      // A run of API errors is one cause, however often the worker fails in it.
+      const key = `${cause}:${name.toLowerCase()}:${activity.failure?.runAt ?? activity.since}`;
       const text = activityText(activityJson(activity), now);
       if (cause !== "worker-question" && state.sent[key] === undefined) {
         const list = pending.get(track) ?? [];
-        list.push({ key, event: { type: cause, ticket: t, session: name, detail: managerHint(cause, name, t, text) } });
+        list.push({ key, event: { type: cause, ticket: t, session: name, detail: managerHint(cause, name, t, text, activity.failure) } });
         pending.set(track, list);
       }
       // A question was sent when it was asked; another cause when this clerk first reported it.
@@ -232,10 +236,13 @@ export class Clerk {
       // A quiet manager may be in a long step; its events wait for it, and its own health check warns the owner.
       const listening =
         manager !== undefined && manager.state === "running" && (manager.activity === undefined || MANAGER_LISTENING.has(manager.activity.state));
-      if (listening && now - told < ESCALATE_MS) continue;
-      const why = listening
+      let atOnce: string | undefined;
+      if (activity.failure?.ownerOnly === true) atOnce = "only you can fix it";
+      else if (activity.failure !== undefined && activity.since > told) atOnce = "it stalled again after the manager was told";
+      if (atOnce === undefined && listening && now - told < ESCALATE_MS) continue;
+      const why = atOnce ?? (listening
         ? `the manager has not cleared it in ${duration(now - told)}`
-        : `no manager is listening on ${track}${manager === undefined ? "" : ` (${manager.record.name} is ${manager.activity !== undefined ? activityText(activityJson(manager.activity), now) : manager.state})`}`;
+        : `no manager is listening on ${track}${manager === undefined ? "" : ` (${manager.record.name} is ${manager.activity !== undefined ? activityText(activityJson(manager.activity), now) : manager.state})`}`);
       state.escalated[key] = { track, ticket: t, session: name, state: activity.state, since: activity.since, at: now, text: `${t}: worker ${text}; ${why}` };
     }
     for (const [track, items] of pending) {
@@ -388,7 +395,7 @@ class TrackRun {
     }
     // Keyed by PR, so a run that failed to write it tries again.
     this.emit(`pr-opened:${pr.toLowerCase()}`, { type: "pr-opened", ticket: t, pr, detail: `${pr} is open for ${t}` });
-    await this.assess(ticket, open, workerLive && workerActivity !== "idle");
+    await this.assess(ticket, open, workerLive && workerActivity !== "idle" && workerActivity !== "stalled");
   }
 
   /** `workerBusy`: a live worker that has not ended its turn, so it may still be running the quality gate. */
@@ -893,7 +900,7 @@ function letsMerge(scenario: ScenarioCheck): boolean {
   return scenario.state === "passed" || scenario.state === "not-needed";
 }
 
-type WorkerCause = "worker-question" | "worker-waiting" | "worker-idle" | "worker-quiet";
+type WorkerCause = "worker-question" | "worker-waiting" | "worker-idle" | "worker-quiet" | "worker-stalled";
 
 /** Which event a worker's activity calls for; a turn end matters only while the ticket is still being built. */
 function causeOf(state: string, building: boolean): WorkerCause | undefined {
@@ -907,13 +914,16 @@ function causeOf(state: string, building: boolean): WorkerCause | undefined {
       return building ? "worker-idle" : undefined;
     case "quiet":
       return "worker-quiet";
+    // A retrying one resumes by itself, so it is no cause.
+    case "stalled":
+      return "worker-stalled";
     default:
       return undefined;
   }
 }
 
 /** What the manager reads in the event: what is wrong and the commands that look and act. */
-function managerHint(cause: Exclude<WorkerCause, "worker-question">, name: string, ticket: string, text: string): string {
+function managerHint(cause: Exclude<WorkerCause, "worker-question">, name: string, ticket: string, text: string, failure?: SessionActivity["failure"]): string {
   const peek = `read it with \`klyro session peek ${name}\``;
   switch (cause) {
     case "worker-waiting":
@@ -922,6 +932,14 @@ function managerHint(cause: Exclude<WorkerCause, "worker-question">, name: strin
       return `${name} (${ticket}) ${text} and ${ticket} has no ready PR; ${peek} and tell it what to do next with \`klyro session send ${name} "<text>"\``;
     case "worker-quiet":
       return `${name} (${ticket}) is ${text} without ending its turn, so it may hang on a command; ${peek}`;
+    case "worker-stalled": {
+      const retries = failure?.retries ?? 0;
+      const tried = retries === 0 ? "not retried" : `after ${retries} automatic ${retries === 1 ? "retry" : "retries"}`;
+      const next = failure?.ownerOnly === true
+        ? "only the owner can fix it, and Klyro has told them"
+        : `${peek}, then send it its next step with \`klyro session send ${name} "<text>"\``;
+      return `${name} (${ticket}) is ${text} (${tried}); ${next}`;
+    }
   }
 }
 

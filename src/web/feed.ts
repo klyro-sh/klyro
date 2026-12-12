@@ -18,7 +18,7 @@ const KEEP = 200;
 /** Open streams per server; a phone and a laptop need a handful. */
 export const MAX_LISTENERS = 8;
 
-const SESSION_EVENTS = new Set(["worker-question", "worker-waiting", "worker-idle", "worker-quiet"]);
+const SESSION_EVENTS = new Set(["worker-question", "worker-waiting", "worker-idle", "worker-quiet", "worker-stalled"]);
 
 export interface LiveFeedDeps {
   readonly store: Pick<DecisionStore, "list">;
@@ -45,8 +45,8 @@ interface Listener {
 
 /**
  * Live updates for the API's /events stream (SPEC "API"): a new or changed
- * decision, a worker the session watch reported as asking, waiting, idle or
- * quiet, a merge, and a change to a file a view shows (`changed`). It reads
+ * decision, a worker the session watch reported as asking, waiting, idle,
+ * quiet or stalled, a merge, and a change to a file a view shows (`changed`). It reads
  * the decision files and the tracks' event logs the clerk and the inbox
  * already write, and stats the watched files, only while a client listens, so
  * an app needs no polling and an idle server reads nothing.

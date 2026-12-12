@@ -62,6 +62,8 @@ export interface ContextDeps {
   readonly pluginDir?: string;
   /** Lets tests reach a fake GitHub. */
   readonly github?: Pick<GitHubClientOptions, "fetch" | "throttle">;
+  /** Starts a process that outlives this one; tests pass a fake. Defaults to the platform's. */
+  readonly detach?: Platform["detach"];
   /** Whether the owner types in a terminal; tests stand in for it. */
   readonly isTerminal?: () => boolean;
 }
