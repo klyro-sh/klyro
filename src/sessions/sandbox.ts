@@ -65,6 +65,10 @@ import type { Role } from "./registry.js";
  *   `/remote-control` instead of connecting Remote Control at start, whatever
  *   the user settings say; the owner can still turn it on in one session.
  *   https://code.claude.com/docs/en/settings-reference#remotecontrolatstartup
+ * - `disableAgentView: true` turns off `/background` and the `←` shortcut,
+ *   which move a running session into Claude Code's own daemon and end the
+ *   process in its terminal.
+ *   https://code.claude.com/docs/en/agent-view
  *
  * The sandbox leaves `gh`'s and git-over-HTTPS credentials readable by
  * default, and the macOS Keychain is not covered at all. Klyro denies
@@ -259,9 +263,14 @@ export interface RoleSettingsInput {
   readonly remoteControl: RemoteControl;
 }
 
-/** The role's own Claude Code settings; `{}` when it changes nothing. */
+/**
+ * The role's own Claude Code settings. Every session stays in its tmux window:
+ * one moved to Claude Code's background daemon works on while Klyro sees it
+ * exited, and a second session then starts for the same track or ticket.
+ */
 export function buildRoleSettings({ autoCompactPercent, remoteControl }: RoleSettingsInput): Record<string, unknown> {
   return {
+    disableAgentView: true,
     ...(autoCompactPercent !== null ? { env: { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(autoCompactPercent) } } : {}),
     ...(remoteControl === "off" ? { remoteControlAtStartup: false } : {}),
   };
