@@ -11,7 +11,8 @@ export const LABEL_PREFIX = "dev.klyro.";
 /** How long a stopped job may take to leave launchd, which kills one that ignores its stop signal after 5 seconds. */
 const UNLOAD_TIMEOUT_MS = 15_000;
 const UNLOAD_POLL_MS = 200;
-/** A start launchd refuses is tried again: it may still be busy with the stop. */
+/** bootstrap's "Input/output error", which it gives while launchd is still busy with the stop; only that is tried again. */
+const BOOTSTRAP_BUSY = 5;
 const BOOTSTRAP_TRIES = 5;
 const BOOTSTRAP_RETRY_MS = 1_000;
 
@@ -95,12 +96,12 @@ export function createLaunchdScheduler(options: LaunchdOptions): Scheduler {
       // Reload so a changed plist takes effect.
       await unload(`${domain}/${labelFor(job.name)}`);
       let result = await options.run("launchctl", ["bootstrap", domain, path]);
-      for (let tries = 1; result.code !== 0 && tries < BOOTSTRAP_TRIES; tries++) {
+      for (let tries = 1; result.code === BOOTSTRAP_BUSY && tries < BOOTSTRAP_TRIES; tries++) {
         await clock.sleep(BOOTSTRAP_RETRY_MS);
         result = await options.run("launchctl", ["bootstrap", domain, path]);
       }
       if (result.code !== 0) {
-        throw new Error(`launchctl bootstrap ${labelFor(job.name)} failed (${result.code}): ${result.stderr.trim()}`);
+        throw new Error(`launchctl bootstrap ${labelFor(job.name)} failed (${result.code}): ${result.stderr.trim().split("\n")[0]}`);
       }
     },
 
