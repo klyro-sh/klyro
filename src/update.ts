@@ -117,6 +117,7 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
     }
     deps.out("waiting for any runner or clerk run to finish");
     await deps.quiet(async () => {
+      deps.out("switching to the new version and restarting the jobs");
       await swapIn(deps, staging, head, target);
       await reinstall(deps);
     });
