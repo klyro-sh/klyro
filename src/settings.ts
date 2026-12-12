@@ -57,8 +57,11 @@ export class SettingsService {
   /**
    * Sets one of a role's settings: `sessions.<role>.<key>` for a session,
    * `sessions.agents.<role>` (model only) for a helper agent. "default"
-   * returns to Klyro's default; for autoCompactPercent, "claude" (or "null")
-   * stores null, Claude Code's own threshold.
+   * returns to Klyro's default, and an empty value means "default" for every
+   * key. For model and effort that default is null, as "null" is; for
+   * autoCompactPercent it is the role's percentage, and "claude" (or "null")
+   * stores null, Claude Code's own threshold. The Settings page's emptied
+   * auto-compact field saves null through setConfig instead, as it says there.
    */
   async setRole(role: string, key: string, value: string, by: ChangeSource): Promise<{ command: string }> {
     const { pluginDir } = this.roleDeps();
