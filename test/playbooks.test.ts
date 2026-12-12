@@ -507,6 +507,10 @@ describe("klyro brief", () => {
     );
     expect(gh.issue("o/r#2").body).toContain("Make the other thing.");
     expect(gh.issue("o/r#2").labels).toEqual(["klyro:ready"]);
+    // The same text again only affirms the brief, and the error says so.
+    await expect(klyro("brief", "write", "o/r#2", "--file", "-", "--note", "n", "--reviewed", record)).rejects.toThrow(
+      /was affirmed, unchanged, but the comment with your note failed .*add it by hand\./,
+    );
   });
 
   it("refuses an incomplete brief and changes nothing", async () => {

@@ -217,12 +217,13 @@ export class TrackService {
     const again = await fetchIssueText(this.deps.client, ref);
     if (again.body !== issue.body) throw new Error(`${name}'s body changed while the brief was being written; run the command again`);
     await updateIssueBody(this.deps.client, ref, body);
+    const noteComment = affirmed ? "the comment with your note" : "the comment saying what changed";
     let readied = false;
     if (options.ready === true) {
       try {
         await setTicketStatus(this.deps.client, ref, "ready", { from: ["new", "ready"] });
       } catch (error) {
-        const comment = revised ? ` The comment saying what changed was not posted; add it by hand.` : "";
+        const comment = revised ? ` Also, ${noteComment} was not posted; add it by hand.` : "";
         throw new Error(
           `the brief of ${name} was written, but the ticket could not be made ready (${(error as Error).message}); run \`klyro ticket status ${name} ready\`.${comment}`,
         );
@@ -234,7 +235,7 @@ export class TrackService {
         await commentOnIssue(this.deps.client, ref, `Klyro: the brief was ${affirmed ? "checked again and stands unchanged" : "revised"}. ${note}`);
       } catch (error) {
         const state = readied ? " The ticket is ready." : "";
-        throw new Error(`the brief of ${name} was revised, but the comment saying what changed failed (${(error as Error).message}); add it by hand.${state}`);
+        throw new Error(`the brief of ${name} was ${affirmed ? "affirmed, unchanged" : "revised"}, but ${noteComment} failed (${(error as Error).message}); add it by hand.${state}`);
       }
     }
     return { revised, readied, affirmed };
