@@ -344,8 +344,8 @@ export const feedEventSchema = z
     }),
     z.strictObject({
       type: z.literal("session"),
-      /** The clerk's session-watch event: a worker that asks, waits on a prompt, ended its turn, or went quiet. */
-      change: z.enum(["worker-question", "worker-waiting", "worker-idle", "worker-quiet"]),
+      /** The clerk's session-watch event: a worker that asks, waits on a prompt, ended its turn, went quiet, or stalled on an API error. */
+      change: z.enum(["worker-question", "worker-waiting", "worker-idle", "worker-quiet", "worker-stalled"]),
       track: z.string(),
       ticket: z.string().optional(),
       session: z.string().optional(),

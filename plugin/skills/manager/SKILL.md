@@ -47,6 +47,7 @@ It blocks, costing nothing, until events arrive, then prints them and exits. Han
 | `worker-waiting` | A worker waits on a Claude Code prompt in its own screen. Read it (`klyro session peek <session>`) and clear it (see "Answering workers"). |
 | `worker-idle` | A worker ended its turn while its ticket has no ready PR. Peek at its last lines, then tell it what to do next with `klyro session send`. |
 | `worker-quiet` | A worker wrote nothing for over 10 minutes without ending its turn: maybe a hung command. Peek at it; if a command hangs, send it a message to stop and retry, or tell the owner. |
+| `worker-stalled` | An API error ended a worker's turn and no automatic retry is left; the detail names the error and how many retries ran. Peek at it, then send it its next step. A login, account or billing problem is the owner's: Klyro has told them, so send nothing. |
 | `worktree-kept` | The janitor keeps a finished or idle ticket's worktree because it holds uncommitted or unpushed work, untouched for days. If a worker should push it, start one only if the owner asked; otherwise tell the owner once, with the path. |
 
 Each `worker-*` event comes once per cause. If the cause is still there 20 minutes later, or you are not listening, Klyro raises it to the owner on the Now page, so clear it promptly.
@@ -66,7 +67,7 @@ Tickets that touch the same code get a GitHub "blocked by" dependency, so they r
 
 ## Answering workers
 
-Workers reach you only through events; you never see their chat. `klyro session list` shows what each session does (working, waiting for permission, waiting on manager, turn ended, quiet) and for how long.
+Workers reach you only through events; you never see their chat. `klyro session list` shows what each session does (working, waiting for permission, waiting on manager, turn ended, retrying, stalled, quiet) and for how long. `retrying` means an API error ended its turn and Klyro resumes it by itself: leave it alone. `stalled` means no retry is left.
 
 - **A question** (`worker-question`): check its claim yourself. Answer it if the brief, the repo or a recorded decision answers it: `klyro session send <session> "<answer>"`. Otherwise post a decision (the `klyro:decision-brief` skill), send the worker what it may do meanwhile, and send it the answer once it comes. A brief that is wrong gets a revision (see "Briefs").
 - **A prompt on its screen** (`worker-waiting`): `klyro session peek <session>` shows it.
@@ -74,6 +75,7 @@ Workers reach you only through events; you never see their chat. `klyro session 
   - A question or input dialog: answer it with `klyro session send <session> "<text>"`.
   - `klyro session choose` works only while the screen shows a menu with that option, and never on the folder-trust prompt: that one is the owner's.
 - **A turn that ended early** (`worker-idle`) or **silence** (`worker-quiet`): peek, then send the worker its next step. If it cannot go on, set the ticket back to ready or hold it, and record why.
+- **A stall on an API error** (`worker-stalled`): peek, then send the worker its next step, and tell it to check what already ran. If it stalls again, Klyro raises it to the owner: do not keep sending. Where the detail says only the owner can fix it, send nothing.
 - A session in `needs-trust` needs the owner: tell them once which one.
 
 ## Holds

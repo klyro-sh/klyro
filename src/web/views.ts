@@ -92,9 +92,9 @@ export class WebViews {
     for (const d of open) needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions" });
     for (const item of await this.stillStuck(sessions.rows)) needsYou.push(item);
     for (const s of sessions.rows) {
-      // The triage waiting or quiet; a manager's shows through its health check below.
+      // The triage waiting, quiet or stalled; a manager's shows through its health check below.
       if (s.role !== "triage" || s.activity === undefined || !OWNER_NOW.has(s.activity.state)) continue;
-      needsYou.push({ kind: "session", text: `${s.name} is ${activityText(s.activity, now)}. Answer it.`, actions: sessionActions(s, ["open-terminal", "peek", "send"]) });
+      needsYou.push({ kind: "session", text: `${s.name} is ${activityText(s.activity, now)}. ${s.activity.state === "stalled" ? ESCALATION_ACTION.stalled?.text : "Answer it."}`, actions: sessionActions(s, ["open-terminal", "peek", "send"]) });
     }
     for (const board of boards) {
       if (board.error !== undefined) needsYou.push({ kind: "health", text: `${board.ref} could not be read: ${board.error}`, link: board.url });
@@ -273,7 +273,7 @@ export class WebViews {
     }
     const [events, cursor] = await Promise.all([this.deps.events.read(entry.ref), this.deps.events.cursor(entry.ref)]);
     const waiting = events.filter((e) => e.id > cursor).length;
-    // A manager that waits on a prompt or went quiet handles no events: only the owner can clear it.
+    // A manager that waits on a prompt, went quiet or stalled on an API error handles no events: only the owner can clear it.
     if (manager.activity !== undefined && OWNER_NOW.has(manager.activity.state)) {
       return {
         name,
@@ -288,13 +288,14 @@ export class WebViews {
 }
 
 /** Activity states of a manager or the triage that only the owner can clear. */
-const OWNER_NOW: ReadonlySet<string> = new Set(["waiting-permission", "waiting-input", "quiet"]);
+const OWNER_NOW: ReadonlySet<string> = new Set(["waiting-permission", "waiting-input", "quiet", "stalled"]);
 
 /** What to do about each raised worker state, and the buttons that do it. */
 const ESCALATION_ACTION: Readonly<Record<string, { readonly text: string; readonly actions: readonly SessionActionId[] }>> = {
   "waiting-permission": { text: "Pick an option, or tell the manager what to allow.", actions: ["peek", "choose", "open-terminal"] },
   "waiting-input": { text: "Answer it.", actions: ["send", "peek", "open-terminal"] },
   "waiting-manager": { text: "Answer it, or check the track's manager.", actions: ["send", "peek"] },
+  stalled: { text: "Open its terminal, fix the login if it asks for one, and tell it to carry on.", actions: ["open-terminal", "peek", "send"] },
   idle: { text: "Read its last lines and tell it what to do next.", actions: ["peek", "send"] },
   quiet: { text: "Check the command it runs; stop it if it hangs.", actions: ["peek", "open-terminal", "stop"] },
 };

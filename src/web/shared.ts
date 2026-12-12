@@ -62,7 +62,7 @@ export interface TrackBoard {
 
 /**
  * What a session is doing (src/sessions/activity.ts): working,
- * waiting-permission, waiting-input, waiting-manager, idle, quiet,
+ * waiting-permission, waiting-input, waiting-manager, idle, retrying, stalled, quiet,
  * needs-trust, exited or gone. Only "working" means it is working.
  */
 export interface ActivityJson {
@@ -97,6 +97,10 @@ export function activityText(activity: ActivityJson, now: number): string {
       return `waiting on manager${howLong}${detail}`;
     case "idle":
       return `turn ended${howLong ? `${howLong} ago` : ""}`;
+    case "retrying":
+      return `retrying after an API error${detail}`;
+    case "stalled":
+      return `stalled${howLong}${detail}`;
     case "quiet":
       return `quiet for${howLong || " a while"}`;
     case "needs-trust":

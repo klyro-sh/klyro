@@ -3,7 +3,9 @@ import type { Command } from "commander";
 import { AWAY_ASK_REASON, wasSentByKlyro } from "../away.js";
 import { systemClock } from "../clock.js";
 import { runActivityHook } from "../plugin/activity-hook.js";
+import { carryOnLauncher, runStopFailureHook } from "../plugin/stop-failure-hook.js";
 import { type ActivityEvent, recordActivity } from "../sessions/activity.js";
+import { clearFailures } from "../sessions/failures.js";
 import { awayMode, type ContextDeps, createTrackService } from "../context.js";
 import { type SessionStartInput, sessionStartContext } from "../plugin/hooks.js";
 import { GUARD_HOOKS, runGuardHook } from "../plugin/guard-hook.js";
@@ -155,6 +157,10 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .action(async () => {
       const input = parseJson<SessionStartInput & HookInput>(await io.stdin());
       await note(input, "start");
+      // Started or cleared, the session no longer has the work its run of API errors was about.
+      if ((input.source === "startup" || input.source === "clear") && deps.env.KLYRO_SESSION) {
+        await clearFailures(deps.paths.stateDir, deps.env.KLYRO_SESSION).catch(() => undefined);
+      }
       const away = await awayMode(deps)
         .state()
         .catch(() => ({ away: false }));
@@ -200,7 +206,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       await note(input, "ask", { message: firstQuestion(input.tool_input?.questions) });
     });
 
-  // bin.ts runs these three without loading the CLI; registered here too so `klyro hook --help` lists them.
+  // bin.ts runs these four without loading the CLI; registered here too so `klyro hook --help` lists them.
   const activityHooks: ReadonlyArray<readonly [string, string]> = [
     ["notification", "Notification: record that the session shows a prompt or waits for input"],
     ["stop", "Stop: record that the session ended its turn"],
@@ -214,6 +220,13 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
         await runActivityHook(name, deps.env, await io.stdin(), deps.paths.stateDir, (deps.clock ?? systemClock).now());
       });
   }
+
+  hook
+    .command("stop-failure")
+    .description("StopFailure: record that an API error ended the turn, and schedule a retry when one may help")
+    .action(async () => {
+      await runStopFailureHook(deps.env, await io.stdin(), deps.paths.stateDir, (deps.clock ?? systemClock).now(), carryOnLauncher(deps));
+    });
 
   for (const name of GUARD_HOOKS) {
     hook

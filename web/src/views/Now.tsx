@@ -16,7 +16,7 @@ const DONE_SHOWN = 5;
 const ACTIVE_SHOWN = 5;
 const CAPPED: ReadonlySet<string> = new Set(["working", "review"]);
 
-/** A card whose worker is anything but working: waiting, idle, quiet or missing. */
+/** A card whose worker is anything but working: waiting, idle, retrying, stalled, quiet or missing. */
 function stuck(card: TicketCard): boolean {
   return card.activity !== undefined && card.activity.state !== "working";
 }
