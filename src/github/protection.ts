@@ -30,6 +30,20 @@ export function bypassGaps(p: BranchProtection): string[] {
   return (p.bypass ?? []).map((who) => `${who} can bypass it`);
 }
 
+interface BypassActor {
+  readonly actor_type?: string;
+  readonly actor_id?: number | null;
+}
+
+/** GitHub's id for the built-in admin role in a ruleset's bypass list. */
+const ADMIN_ROLE_ID = 5;
+
+function actorName(actor: BypassActor): string {
+  if (actor.actor_type === "RepositoryRole") return actor.actor_id === ADMIN_ROLE_ID ? "repository admins" : "a repository role";
+  if (actor.actor_type === "OrganizationAdmin") return "organization admins";
+  return actor.actor_type ?? "someone";
+}
+
 interface Rule {
   readonly type?: string;
   readonly ruleset_id?: number;
@@ -71,9 +85,9 @@ export async function readBranchProtection(client: GitHubClient, owner: string, 
   for (const id of new Set(rules.map((r) => r.ruleset_id).filter((id): id is number => typeof id === "number"))) {
     const ruleset = await client
       .request("GET /repos/{owner}/{repo}/rulesets/{ruleset_id}", { owner, repo, ruleset_id: id })
-      .then((r) => r.data as { name?: string; bypass_actors?: ReadonlyArray<{ actor_type?: string }> })
+      .then((r) => r.data as { name?: string; bypass_actors?: ReadonlyArray<BypassActor> })
       .catch(() => undefined);
-    const actors = [...new Set((ruleset?.bypass_actors ?? []).map((a) => a.actor_type ?? "someone"))];
+    const actors = [...new Set((ruleset?.bypass_actors ?? []).map(actorName))];
     if (actors.length > 0) bypass.push(`${actors.join(" and ")} (ruleset "${ruleset?.name ?? id}")`);
   }
   for (const rule of rules) {

@@ -151,6 +151,16 @@ describe("runDoctor", () => {
     expect(formatReport(results)).not.toContain("test-token");
   });
 
+  it("does not say you are signed out when gh was only slow to answer", async () => {
+    const slow = fakeRunner((program, args) => (program === "gh" && args[0] === "auth" ? { code: 124 } : allToolsWork(program))).run;
+    const github = (await runDoctor(await deps({ env: {}, run: slow }))).find((r) => r.name === "github");
+    expect(github).toEqual({
+      name: "github",
+      status: "warn",
+      detail: "not checked: `gh auth token` did not answer within 30 seconds. The machine may be busy; run the checks again",
+    });
+  });
+
   it("fails the sandbox where workers cannot get it or Claude Code is too old, and warns where they run guard-only", async () => {
     const noBwrap = fakeRunner((program) => (program === "bwrap" ? undefined : allToolsWork(program))).run;
     const d = await deps({ platform: "linux", run: noBwrap });
@@ -212,8 +222,9 @@ describe("runDoctor", () => {
     expect(await check()).toEqual({
       name: "branch protection",
       status: "warn",
+      fixes: [expect.objectContaining({ kind: "setting", value: '["o/lib"]' })],
       detail:
-        "o/lib trunk: pull requests need no approval, no status check is required, admins (classic protection does not include administrators) can bypass it. Add a branch ruleset that requires a pull request with at least one approval and your CI checks. Remove the bypass on GitHub, or keep it and add o/lib to github.acceptedBypass in Settings",
+        "o/lib trunk: pull requests need no approval, no status check is required, admins (classic protection does not include administrators) can bypass it. Add a branch ruleset that requires a pull request with at least one approval and your CI checks. Remove the bypass on GitHub, or keep it and stop this warning",
     });
     const restCalls = requests.filter((p) => p !== "/graphql").length;
     expect(restCalls).toBe(7);
@@ -235,11 +246,13 @@ describe("runDoctor", () => {
     const checkLater = async () => (await runDoctor(later)).find((r) => r.name === "branch protection");
     answers["/repos/o/lib/rules/branches/trunk"] = { status: 200, body: protectedRules.map((r) => ({ ...r, ruleset_id: 8 })) };
     answers["/repos/o/lib/branches/trunk/protection"] = { status: 404, body: { message: "Branch not protected" } };
-    answers["/repos/o/lib/rulesets/8"] = { status: 200, body: { name: "main", bypass_actors: [{ actor_type: "RepositoryRole" }] } };
-    await accept([]);
+    answers["/repos/o/lib/rulesets/8"] = { status: 200, body: { name: "main", bypass_actors: [{ actor_type: "RepositoryRole", actor_id: 5 }, { actor_type: "OrganizationAdmin" }] } };
+    await accept(["o/other"]);
     expect(await checkLater()).toMatchObject({
       status: "warn",
-      detail: 'o/lib trunk: RepositoryRole (ruleset "main") can bypass it. Remove the bypass on GitHub, or keep it and add o/lib to github.acceptedBypass in Settings',
+      detail: 'o/lib trunk: repository admins and organization admins (ruleset "main") can bypass it. Remove the bypass on GitHub, or keep it and stop this warning',
+      // Repos accepted before stay accepted.
+      fixes: [{ kind: "setting", key: "github.acceptedBypass", value: '["o/other","o/lib"]', command: `klyro config set github.acceptedBypass '["o/other","o/lib"]'` }],
     });
     await accept(["o/lib"]);
     expect(await checkLater()).toMatchObject({

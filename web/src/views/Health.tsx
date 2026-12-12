@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import type { ActionResult, CheckFix, HealthAction, HealthCheck, HealthView, JobsRun } from "../../../src/web/shared-admin";
-import { HEALTH_COMMANDS, HEALTH_LABELS } from "../../../src/web/shared-admin";
+import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS } from "../../../src/web/shared-admin";
 import { ago, api } from "../api";
 import { usePoll } from "../usePoll";
-import { signChange } from "./Admin";
+import { saveConfig, signChange } from "./Admin";
 
 /** Actions that ask once more: they stop things. */
 const CONFIRM: Partial<Record<HealthAction, string>> = {
@@ -22,7 +22,7 @@ export function Health() {
   const polled = usePoll(() => api<HealthView>("/api/health"), 60_000, { on: [], always: true });
   const [view, setView] = useState<HealthView>();
   const [result, setResult] = useState<ActionResult>();
-  const [busy, setBusy] = useState<HealthAction | "refresh">();
+  const [busy, setBusy] = useState<HealthAction | "refresh" | "setting">();
   const [jobs, setJobs] = useState<JobsRun>();
   useEffect(() => setView(polled.data), [polled.data]);
 
@@ -72,6 +72,19 @@ export function Health() {
     }
   };
 
+  const set = async (fix: SettingFix) => {
+    setBusy("setting");
+    try {
+      const answer = await saveConfig({ key: fix.key, signed: configChangeSigned(fix.key) }, fix.value, view?.passkey === true);
+      setResult({ command: answer.command, ok: true, lines: [] });
+      setView(await api<HealthView>("/api/health?refresh=1").catch(() => view));
+    } catch (e) {
+      setResult({ command: fix.command, ok: false, lines: [(e as Error).message] });
+    } finally {
+      setBusy(undefined);
+    }
+  };
+
   const problems = view?.checks.filter((c) => c.status !== "ok").length ?? 0;
   return (
     <section className="view">
@@ -95,7 +108,7 @@ export function Health() {
           <h2 id="checks">Checks {problems > 0 && <span className="badge disagree">{problems} need a look</span>}</h2>
           <ul className="health">
             {view.checks.map((c) => (
-              <Check key={c.name} check={c} busy={busy !== undefined} run={run} />
+              <Check key={c.name} check={c} busy={busy !== undefined} run={run} set={set} />
             ))}
           </ul>
         </section>
@@ -130,7 +143,15 @@ export function Health() {
   );
 }
 
-function Check({ check, busy, run }: { check: HealthCheck; busy: boolean; run: (action: HealthAction) => Promise<void> }) {
+type SettingFix = Extract<CheckFix, { kind: "setting" }>;
+
+interface Does {
+  readonly busy: boolean;
+  readonly run: (action: HealthAction) => Promise<void>;
+  readonly set: (fix: SettingFix) => Promise<void>;
+}
+
+function Check({ check, ...does }: Does & { check: HealthCheck }) {
   return (
     <li className={`check check-${check.status}`}>
       <span className="dot" aria-hidden="true" />
@@ -139,14 +160,25 @@ function Check({ check, busy, run }: { check: HealthCheck; busy: boolean; run: (
         {check.detail}
         <span className="sr-only"> ({check.status})</span>
         {(check.fixes ?? []).map((fix, i) => (
-          <Fix key={i} fix={fix} busy={busy} run={run} />
+          <Fix key={i} fix={fix} {...does} />
         ))}
       </span>
     </li>
   );
 }
 
-function Fix({ fix, busy, run }: { fix: CheckFix; busy: boolean; run: (action: HealthAction) => Promise<void> }) {
+function Fix({ fix, busy, run, set }: Does & { fix: CheckFix }) {
+  if (fix.kind === "setting") {
+    return (
+      <span className="pending">
+        <button type="button" disabled={busy} onClick={() => void set(fix)}>
+          {fix.label}
+        </button>
+        <code>{fix.command}</code>
+        <span className="muted small">{fix.why}</span>
+      </span>
+    );
+  }
   if (fix.kind === "action") {
     return (
       <span className="pending">

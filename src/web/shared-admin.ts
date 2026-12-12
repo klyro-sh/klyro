@@ -41,7 +41,9 @@ export const HEALTH_LABELS: Readonly<Record<HealthAction, string>> = {
  * - command: something only the operating system or another tool can do,
  *   shown as a command to copy, with why the page cannot run it.
  */
+/** How a check is fixed. `setting` changes one config key, signed where that key needs it. */
 export type CheckFix =
+  | { readonly kind: "setting"; readonly key: string; readonly value: string; readonly label: string; readonly command: string; readonly why: string }
   | { readonly kind: "action"; readonly action: HealthAction; readonly label: string; readonly command: string }
   | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly section?: "access" | undefined; readonly label: string; readonly command: string }
   | { readonly kind: "command"; readonly command: string; readonly why: string };
