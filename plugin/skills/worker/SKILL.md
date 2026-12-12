@@ -25,7 +25,7 @@ You deliver one ticket as one pull request. The ticket and your worktree are in 
     klyro finding add <owner/repo> --priority low --where '<file:line>' '<what>'
     ```
 
-    `--priority` is `low`, `lowest`, or `unrated` when you are unsure. Put each value in single quotes, and write a `'` inside it as `'\''`, so the shell runs nothing in the text. Leave backticks and `$(` out of the text, even in quotes: Claude Code keeps a command that holds one inside the sandbox, where it cannot write Klyro's state and fails. A finding never holds a token or other secret.
+    `--priority` is `low`, `lowest`, or `unrated` when you are unsure. Put each value in single quotes, and write a `'` inside it as `'\''`, so the shell runs nothing in the text. Leave backticks, `$(` and `<(` out of the text, even in quotes: Claude Code keeps a command that holds one inside the sandbox, where it cannot write Klyro's state and fails. A finding never holds a token or other secret.
 - Never edit the brief. If it is wrong, tell the manager with `klyro worker ask "<what is wrong and why>"`, and carry on with what is unaffected.
 - A change in behaviour comes with a test that fails without it.
 - Run the repo's own lint, type and test commands before each push, chained with `&&`.

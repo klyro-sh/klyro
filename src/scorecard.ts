@@ -33,8 +33,9 @@ export interface Recurrence {
 /**
  * Fixes that did not hold: an entry the triage marked fixed (or sent as a PR)
  * that came back later. "Recurred" when the later entry names it or repeats
- * its text; "possibly recurred" when they share enough words (`sharesWords`). A "reopens <id>" entry the triage wrote is bookkeeping, not a
- * new sighting, so it never counts.
+ * its text; "possibly recurred" when they share enough words (`sharesWords`).
+ * A "reopens <id>" entry the triage wrote is bookkeeping, not a new sighting,
+ * so it never counts.
  */
 export function recurrences(entries: readonly FrictionEntry[]): Recurrence[] {
   const byId = new Map(entries.map((e) => [e.id, e]));
