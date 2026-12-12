@@ -183,7 +183,7 @@ export class Clerk {
       for (const worker of workers) {
         const ref = parseIssueRef(worker.record.ref);
         const ticket = view.track.tickets.find((t) => sameIssue(t.ref, ref));
-        if (ticket === undefined || !(run.finished.has(formatIssueRef(ticket.ref)) || (ticket.closed && hasLabel(ticket, "done")))) continue;
+        if (ticket === undefined || !(run.finished.has(formatIssueRef(ticket.ref)) || isFinished(ticket))) continue;
         if (await this.stopFinished(worker, formatIssueRef(ticket.ref), report)) stopped.add(worker.record.name);
       }
       if (!entry.switches.paused && !view.track.closed) {
@@ -294,9 +294,9 @@ export class Clerk {
 
 const ACTIVE = ["working", "review", "held"].map((s) => `klyro:${s}`);
 
-/** Whether the ticket carries `klyro:<status>`; a closed ticket reads as done whatever its labels say. */
-function hasLabel(ticket: Ticket, status: string): boolean {
-  return ticket.labels.some((label) => label.toLowerCase() === `klyro:${status}`);
+/** Closed and labelled `klyro:done`. The status alone does not tell: every closed ticket reads as done. */
+function isFinished(ticket: Ticket): boolean {
+  return ticket.closed && ticket.labels.some((label) => label.toLowerCase() === "klyro:done");
 }
 
 /**

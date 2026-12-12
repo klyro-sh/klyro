@@ -77,8 +77,9 @@ async function world(
     stop: async (name: string, options: { keepWorktree?: boolean } = {}) => {
       if (stopError) throw stopError;
       const at = sessions.findIndex((s) => s.record.name === name);
-      const [view] = sessions.splice(at, 1);
-      if (at === -1 || view === undefined) throw new Error(`no session ${name}`);
+      const view = sessions[at];
+      if (view === undefined) throw new Error(`no session ${name}`);
+      sessions.splice(at, 1);
       stops.push({ name, keepWorktree: options.keepWorktree === true });
       return view;
     },
