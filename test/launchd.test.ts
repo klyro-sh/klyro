@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { detectPlatform, UnsupportedPlatformError } from "../src/platform/index.js";
 import { createLaunchdScheduler, parseLaunchctlPrint, renderPlist } from "../src/platform/launchd.js";
-import { fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 describe("renderPlist", () => {
   it("renders an interval job with escaped arguments and logs", () => {
@@ -34,11 +34,11 @@ describe("renderPlist", () => {
 });
 
 describe("launchd scheduler", () => {
-  async function setup(handler: Parameters<typeof fakeRunner>[0] = () => ({ code: 0 })) {
+  async function setup(handler: Parameters<typeof fakeRunner>[0] = (_, args) => ({ code: args[0] === "print" ? 113 : 0 })) {
     const agentsDir = await tempDir();
     const logsDir = join(await tempDir(), "state", "logs");
     const { run, calls } = fakeRunner(handler);
-    const scheduler = createLaunchdScheduler({ run, agentsDir, logsDir, uid: 501 });
+    const scheduler = createLaunchdScheduler({ run, agentsDir, logsDir, uid: 501, clock: new FakeClock() });
     return { scheduler, calls, agentsDir, logsDir };
   }
 
@@ -51,8 +51,27 @@ describe("launchd scheduler", () => {
     expect((await stat(logsDir)).mode & 0o777).toBe(0o700);
     expect(calls).toEqual([
       { program: "launchctl", args: ["bootout", "gui/501/dev.klyro.clerk"] },
+      { program: "launchctl", args: ["print", "gui/501/dev.klyro.clerk"] },
       { program: "launchctl", args: ["bootstrap", "gui/501", file] },
     ]);
+  });
+
+  it("starts a job again only once the running one has stopped", async () => {
+    let looks = 0;
+    const { scheduler, calls } = await setup((_, args) => {
+      if (args[0] === "print") return { code: ++looks < 4 ? 0 : 113 };
+      if (args[0] === "bootstrap") return { code: looks < 4 ? 5 : 0 };
+      return { code: 0 };
+    });
+    await scheduler.install({ name: "inbox", program: ["/bin/true"] });
+    expect(calls.map((c) => c.args[0])).toEqual(["bootout", "print", "print", "print", "print", "bootstrap"]);
+  });
+
+  it("tries a refused start again", async () => {
+    let starts = 0;
+    const { scheduler } = await setup((_, args) => (args[0] === "bootstrap" ? { code: ++starts < 3 ? 5 : 0 } : { code: 3 }));
+    await scheduler.install({ name: "inbox", program: ["/bin/true"] });
+    expect(starts).toBe(3);
   });
 
   it("reports a failed bootstrap", async () => {

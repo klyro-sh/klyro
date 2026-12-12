@@ -1,11 +1,19 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { type Clock, systemClock } from "../clock.js";
 import type { Runner } from "../exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { exists, validateJob } from "./common.js";
 import { assertJobName, type JobSpec, type JobStatus, type Scheduler } from "./types.js";
 
 export const LABEL_PREFIX = "dev.klyro.";
+
+/** How long a stopped job may take to leave launchd, which kills one that ignores its stop signal after 5 seconds. */
+const UNLOAD_TIMEOUT_MS = 15_000;
+const UNLOAD_POLL_MS = 200;
+/** A start launchd refuses is tried again: it may still be busy with the stop. */
+const BOOTSTRAP_TRIES = 5;
+const BOOTSTRAP_RETRY_MS = 1_000;
 
 export interface LaunchdOptions {
   readonly run: Runner;
@@ -14,6 +22,7 @@ export interface LaunchdOptions {
   /** Where each job's stdout and stderr go. */
   readonly logsDir: string;
   readonly uid: number;
+  readonly clock?: Pick<Clock, "now" | "sleep">;
 }
 
 export function labelFor(name: string): string {
@@ -62,6 +71,15 @@ export function renderPlist(job: JobSpec, logsDir: string): string {
 
 export function createLaunchdScheduler(options: LaunchdOptions): Scheduler {
   const domain = `gui/${options.uid}`;
+  const clock = options.clock ?? systemClock;
+
+  /** bootout returns before a running job has stopped, and bootstrap fails (5, "Input/output error") until it has. */
+  async function unload(target: string): Promise<void> {
+    if ((await options.run("launchctl", ["bootout", target])).code === 3) return; // 3: not loaded
+    const until = clock.now() + UNLOAD_TIMEOUT_MS;
+    while ((await options.run("launchctl", ["print", target])).code === 0 && clock.now() < until) await clock.sleep(UNLOAD_POLL_MS);
+  }
+
   const plistPath = (name: string) => join(options.agentsDir, `${labelFor(name)}.plist`);
 
   return {
@@ -74,10 +92,13 @@ export function createLaunchdScheduler(options: LaunchdOptions): Scheduler {
       await ensurePrivateDir(options.logsDir);
       // Agent plists are read by launchd as the user; 0644 is launchd's norm.
       await writeFileAtomic(path, plist, 0o644);
-      // Reload so a changed plist takes effect. bootout fails when the job is
-      // not loaded, which is fine.
-      await options.run("launchctl", ["bootout", `${domain}/${labelFor(job.name)}`]);
-      const result = await options.run("launchctl", ["bootstrap", domain, path]);
+      // Reload so a changed plist takes effect.
+      await unload(`${domain}/${labelFor(job.name)}`);
+      let result = await options.run("launchctl", ["bootstrap", domain, path]);
+      for (let tries = 1; result.code !== 0 && tries < BOOTSTRAP_TRIES; tries++) {
+        await clock.sleep(BOOTSTRAP_RETRY_MS);
+        result = await options.run("launchctl", ["bootstrap", domain, path]);
+      }
       if (result.code !== 0) {
         throw new Error(`launchctl bootstrap ${labelFor(job.name)} failed (${result.code}): ${result.stderr.trim()}`);
       }
