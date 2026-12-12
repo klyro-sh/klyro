@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ConfigError, loadConfig } from "./config.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
-import { type BranchProtection, protectionGaps, readBranchProtection } from "./github/protection.js";
+import { type BranchProtection, bypassGaps, readBranchProtection, ruleGaps } from "./github/protection.js";
 import { SearchCache } from "./github/search-cache.js";
 import { type SandboxSupport, sandboxReadiness } from "./sessions/sandbox.js";
 import type { Track } from "./tickets/model.js";
@@ -178,7 +178,7 @@ async function checkRemote(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
   const signers = keys.length === 0 ? "no remote passkeys" : `remote passkeys: ${keys.map((k) => k.label).join(", ")}`;
   return health.ok
     ? { status: "ok", detail: `on for ${remote.login}: ${health.detail}; ${signers}` }
-    : { status: "warn", detail: `${health.detail}; ${signers}`, fixes: [{ kind: "page", page: "/settings", label: "Set up remote access again in Settings", command: "klyro remote setup" }] };
+    : { status: "warn", detail: `${health.detail}; ${signers}`, fixes: [{ kind: "page", page: "/settings", section: "access", label: "Set up remote access again in Settings", command: "klyro remote setup" }] };
 }
 
 /**
@@ -398,7 +398,8 @@ interface ProtectionCache {
  * Checks that the default branch of every repo a track works in requires a
  * PR, an approval and a status check. The repos are the tracks' own and those
  * of their tickets as last read (no extra GitHub call for them). Results are
- * kept for PROTECTION_CACHE_MS in the cache directory.
+ * kept for PROTECTION_CACHE_MS in the cache directory. A bypass the owner
+ * accepted (`github.acceptedBypass`) is named but is no problem.
  */
 async function checkBranchProtection(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   const repos = await trackRepos(deps);
@@ -429,27 +430,48 @@ async function checkBranchProtection(deps: DoctorDeps): Promise<Omit<CheckResult
     await ensurePrivateDir(deps.paths.cacheDir);
     await writeFileAtomic(file, JSON.stringify(cache));
   }
+  const accepted = await acceptedBypass(deps);
   const problems: string[] = [];
   const good: string[] = [];
+  const keptBypasses: string[] = [];
+  const bypassed: string[] = [];
+  let rulesMissing = false;
   for (const repo of repos) {
     const kept = cache.repos[repo];
     if (kept?.result === undefined) {
       problems.push(`${repo}: could not read its protection (${kept?.error ?? "unknown"})`);
       continue;
     }
-    const gaps = protectionGaps(kept.result);
+    const missing = ruleGaps(kept.result);
+    const bypass = bypassGaps(kept.result);
+    const accepts = accepted.some((r) => r.toLowerCase() === repo);
+    if (missing.length > 0) rulesMissing = true;
+    if (bypass.length > 0) (accepts ? keptBypasses : bypassed).push(repo);
+    const gaps = accepts ? missing : [...missing, ...bypass];
     if (gaps.length > 0) {
       const unread = kept.result.classicUnreadable !== undefined ? ` (${kept.result.classicUnreadable}; rulesets only)` : "";
       problems.push(`${repo} ${kept.result.branch}: ${gaps.join(", ")}${unread}`);
     } else good.push(repo);
   }
   if (problems.length > 0) {
-    return {
-      status: "warn",
-      detail: `${problems.join("; ")}. Add a branch ruleset that requires a pull request with at least one approval and your CI checks`,
-    };
+    const advice = [
+      ...(rulesMissing ? ["Add a branch ruleset that requires a pull request with at least one approval and your CI checks"] : []),
+      ...(bypassed.length > 0 ? [`Remove the bypass on GitHub, or keep it and add ${bypassed.join(" and ")} to github.acceptedBypass in Settings`] : []),
+    ];
+    return { status: "warn", detail: [problems.join("; "), ...advice].join(". ") };
   }
-  return { status: "ok", detail: `${good.join(", ")}: default branch requires a PR, an approval and status checks` };
+  const bypassNote = keptBypasses.length > 0 ? `; bypass accepted for ${keptBypasses.join(", ")}` : "";
+  return { status: "ok", detail: `${good.join(", ")}: default branch requires a PR, an approval and status checks${bypassNote}` };
+}
+
+/** `github.acceptedBypass`; none while the config cannot be read, which its own check reports. */
+async function acceptedBypass(deps: DoctorDeps): Promise<readonly string[]> {
+  try {
+    return (await loadConfig(deps.paths.configFile)).config.github.acceptedBypass;
+  } catch (error) {
+    if (error instanceof ConfigError) return [];
+    throw error;
+  }
 }
 
 /** Every repo the registered tracks work in: each track's repo, and its tickets' repos from the last read kept. */

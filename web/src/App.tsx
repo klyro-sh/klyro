@@ -1,4 +1,6 @@
 import { type MouseEvent, useEffect, useState, useSyncExternalStore } from "react";
+import logoDark from "../../docs/assets/logo-dark.png";
+import logo from "../../docs/assets/logo.png";
 import type { AwayView } from "../../src/web/shared-actions";
 import { ActionHost, useActions } from "./action-dialog";
 import { api } from "./api";
@@ -45,6 +47,7 @@ export function viewFor(pathname: string, remote = false): ViewPath {
 
 export function App({ remote = isRemote(location.hostname) }: { remote?: boolean }) {
   const views: ReadonlyArray<{ path: ViewPath; label: string }> = remote ? REMOTE_VIEWS : VIEWS;
+  const home = viewFor("/", remote);
   const [path, setPath] = useState<ViewPath>(() => viewFor(location.pathname, remote));
 
   useEffect(() => {
@@ -71,7 +74,12 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
     <ActionHost remote={remote}>
       <div className="shell">
         <header className="top">
-          <span className="brand">Klyro</span>
+          <a className="brand" href={home} onClick={(e) => go(e, home)}>
+            <picture>
+              <source srcSet={logoDark} media="(prefers-color-scheme: dark)" />
+              <img src={logo} alt="Klyro" width={94} height={30} />
+            </picture>
+          </a>
           <nav aria-label="Views">
             {views.map((v) => (
               <a key={v.path} href={v.path} aria-current={v.path === path ? "page" : undefined} onClick={(e) => go(e, v.path)}>

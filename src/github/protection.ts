@@ -16,14 +16,18 @@ export interface BranchProtection {
   readonly bypass?: readonly string[];
 }
 
-/** The gaps against Klyro's bar: a PR, at least one approval, and at least one required check. */
-export function protectionGaps(p: BranchProtection): string[] {
+/** The rules missing from Klyro's bar: a PR, at least one approval, and at least one required check. */
+export function ruleGaps(p: BranchProtection): string[] {
   const gaps: string[] = [];
   if (!p.requiresPullRequest) gaps.push("no rule requires a pull request");
   else if (p.approvals < 1) gaps.push("pull requests need no approval");
   if (p.statusChecks < 1) gaps.push("no status check is required");
-  for (const who of p.bypass ?? []) gaps.push(`${who} can bypass it`);
   return gaps;
+}
+
+/** Who can skip the rules, each as a gap. */
+export function bypassGaps(p: BranchProtection): string[] {
+  return (p.bypass ?? []).map((who) => `${who} can bypass it`);
 }
 
 interface Rule {

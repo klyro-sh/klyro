@@ -160,7 +160,7 @@ function Fix({ fix, busy, run }: { fix: CheckFix; busy: boolean; run: (action: H
   if (fix.kind === "page") {
     return (
       <span className="pending">
-        <a href={fix.page}>{fix.label}</a>
+        <a href={fix.section === undefined ? fix.page : `${fix.page}?section=${fix.section}`}>{fix.label}</a>
         <code>{fix.command}</code>
       </span>
     );

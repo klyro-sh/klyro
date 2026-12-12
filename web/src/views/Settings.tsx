@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import type { SettingsChange, SettingsView, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
 import { EFFORTS, changeCommand } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
@@ -21,7 +21,39 @@ const CONFIRM: Partial<Record<SwitchKey, { value: string; text: string }>> = {
   holdNewDependencies: { value: "false", text: "PRs that add or change a dependency will merge without asking you. Turn it off?" },
 };
 
+/** The page shows one section at a time, named in its address (`?section=`). */
+export const SECTIONS = [
+  { id: "general", label: "General" },
+  { id: "tracks", label: "Tracks" },
+  { id: "roles", label: "Roles" },
+  { id: "access", label: "Access" },
+  { id: "advanced", label: "All settings" },
+  { id: "history", label: "Recent changes" },
+] as const;
+export type SectionId = (typeof SECTIONS)[number]["id"];
+
+function useSection(): [SectionId, (event: MouseEvent<HTMLAnchorElement>, to: SectionId) => void] {
+  const read = (): SectionId => {
+    const asked = new URLSearchParams(location.search).get("section");
+    return SECTIONS.find((s) => s.id === asked)?.id ?? "general";
+  };
+  const [section, setSection] = useState(read);
+  useEffect(() => {
+    const onPop = () => setSection(read());
+    addEventListener("popstate", onPop);
+    return () => removeEventListener("popstate", onPop);
+  }, []);
+  const go = (event: MouseEvent<HTMLAnchorElement>, to: SectionId) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    if (to !== section) history.pushState(null, "", `/settings?section=${to}`);
+    setSection(to);
+  };
+  return [section, go];
+}
+
 export function Settings() {
+  const [section, go] = useSection();
   const polled = usePoll(() => api<SettingsView>("/api/settings"), 60_000, { on: ["config", "switches", "away"] });
   const [result, setResult] = useState<Result>();
   const [view, setView] = useState<SettingsView>();
@@ -52,56 +84,67 @@ export function Settings() {
       {polled.error !== undefined && <p className="status error">Could not load: {polled.error}</p>}
       {view === undefined && polled.error === undefined && <p className="muted">Loading…</p>}
       {view !== undefined && (
-        <>
-          <General settings={view.settings} apply={apply} />
-          <Roles settings={view.settings} apply={apply} />
-          <section aria-labelledby="track-switches">
-            <h2 id="track-switches">Track switches</h2>
-            {view.tracks.length === 0 ? (
-              <p className="empty">No tracks yet.</p>
-            ) : (
-              <table className="table switches">
-                <thead>
-                  <tr>
-                    <th>Track</th>
-                    <th>Paused</th>
-                    <th>Merge without asking</th>
-                    <th>Passkey for ask-first</th>
-                    <th>Scenario before merge</th>
-                    <th>Brief review before claim</th>
-                    <th>Quality gate</th>
-                    <th>Ask before new dependencies</th>
-                    <th>Ready floor</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {view.tracks.map((t) => (
-                    <TrackRow key={t.ref} track={t.ref} switches={t.switches} apply={apply} />
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
-          <AdminSections remote={remote} setRemote={setRemote} reload={reloadRemote} />
-          <section aria-labelledby="changes">
-            <h2 id="changes">Recent changes</h2>
-            {view.log.length === 0 ? (
-              <p className="empty">No changes yet.</p>
-            ) : (
-              <ul className="log">
-                {view.log.map((entry, i) => (
-                  <li key={i}>
-                    <code>{entry.command}</code>
-                    {entry.note !== undefined && <span className="small">{entry.note}</span>}
-                    <span className="muted small">
-                      {entry.by === "page" ? "from this page" : entry.by === "remote" ? "over Tailscale" : "from the terminal"}, {ago(entry.at)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </>
+        <div className="settings-layout">
+          <nav className="settings-nav" aria-label="Settings sections">
+            {SECTIONS.map((s) => (
+              <a key={s.id} href={`/settings?section=${s.id}`} aria-current={s.id === section ? "page" : undefined} onClick={(e) => go(e, s.id)}>
+                {s.label}
+              </a>
+            ))}
+          </nav>
+          {/* Every section stays mounted, so a draft survives a look at another section. */}
+          <div className="settings-body">
+            <div hidden={section !== "general"}>
+              <General settings={view.settings} apply={apply} />
+            </div>
+            <div hidden={section !== "tracks"}>
+              <Tracks tracks={view.tracks} apply={apply} />
+            </div>
+            <div hidden={section !== "roles"}>
+              <Roles settings={view.settings} apply={apply} />
+            </div>
+            <AdminSections section={section} remote={remote} setRemote={setRemote} reload={reloadRemote} />
+            <div hidden={section !== "history"}>
+              <History log={view.log} />
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Tracks({ tracks, apply }: { tracks: SettingsView["tracks"]; apply: Apply }) {
+  return (
+    <section aria-labelledby="track-switches">
+      <h2 id="track-switches">Tracks</h2>
+      <p className="muted small">A switch takes effect as soon as you click it. One that loosens a safety check asks once more.</p>
+      {tracks.length === 0 && <p className="empty">No tracks yet. Add one on Now.</p>}
+      {tracks.map((t, i) => (
+        <TrackCard key={t.ref} track={t.ref} switches={t.switches} open={i === 0} apply={apply} />
+      ))}
+    </section>
+  );
+}
+
+function History({ log }: { log: SettingsView["log"] }) {
+  return (
+    <section aria-labelledby="changes">
+      <h2 id="changes">Recent changes</h2>
+      {log.length === 0 ? (
+        <p className="empty">No changes yet.</p>
+      ) : (
+        <ul className="log">
+          {log.map((entry, i) => (
+            <li key={i}>
+              <code>{entry.command}</code>
+              {entry.note !== undefined && <span className="small">{entry.note}</span>}
+              <span className="muted small">
+                {entry.by === "page" ? "from this page" : entry.by === "remote" ? "over Tailscale" : "from the terminal"}, {ago(entry.at)}
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   );
@@ -216,11 +259,11 @@ export function RoleSettings({ role, values, apply }: { role: "manager" | "worke
   const fallback = role === "triage" ? "The manager's" : "Claude Code's default";
   return (
     <>
-      <Row label={`${title} model`} htmlFor={`setting-${role}-model`} {...(modelChange ? { change: modelChange } : {})} onSave={() => modelChange && void apply(modelChange)}>
-        <input id={`setting-${role}-model`} type="text" placeholder={fallback} value={model} onChange={(e) => setModel(e.target.value)} />
+      <Row label="Model" htmlFor={`setting-${role}-model`} {...(modelChange ? { change: modelChange } : {})} onSave={() => modelChange && void apply(modelChange)}>
+        <input id={`setting-${role}-model`} aria-label={`${title} model`} type="text" placeholder={fallback} value={model} onChange={(e) => setModel(e.target.value)} />
       </Row>
-      <Row label={`${title} effort`} htmlFor={`setting-${role}-effort`} {...(effortChange ? { change: effortChange } : {})} onSave={() => effortChange && void apply(effortChange)}>
-        <select id={`setting-${role}-effort`} value={effort} onChange={(e) => setEffort(e.target.value)}>
+      <Row label="Effort" htmlFor={`setting-${role}-effort`} {...(effortChange ? { change: effortChange } : {})} onSave={() => effortChange && void apply(effortChange)}>
+        <select id={`setting-${role}-effort`} aria-label={`${title} effort`} value={effort} onChange={(e) => setEffort(e.target.value)}>
           <option value="">{fallback}</option>
           {EFFORTS.map((level) => (
             <option key={level} value={level}>
@@ -229,11 +272,11 @@ export function RoleSettings({ role, values, apply }: { role: "manager" | "worke
           ))}
         </select>
       </Row>
-      <Row label={`${title} auto-compact at (%)`} htmlFor={`setting-${role}-compact`} {...(compactChange ? { change: compactChange } : {})} onSave={() => compactChange && void apply(compactChange)}>
-        <input id={`setting-${role}-compact`} type="number" min={1} max={100} placeholder="Claude Code's default" value={compact} onChange={(e) => setCompact(e.target.value)} />
+      <Row label="Auto-compact at (%)" htmlFor={`setting-${role}-compact`} {...(compactChange ? { change: compactChange } : {})} onSave={() => compactChange && void apply(compactChange)}>
+        <input id={`setting-${role}-compact`} aria-label={`${title} auto-compact at (%)`} type="number" min={1} max={100} placeholder="Claude Code's default" value={compact} onChange={(e) => setCompact(e.target.value)} />
       </Row>
-      <Row label={`${title} Remote Control`} htmlFor={`setting-${role}-remote`} {...(remoteChange ? { change: remoteChange } : {})} onSave={() => remoteChange && void apply(remoteChange)}>
-        <select id={`setting-${role}-remote`} value={remote} onChange={(e) => setRemote(e.target.value)}>
+      <Row label="Remote Control" htmlFor={`setting-${role}-remote`} {...(remoteChange ? { change: remoteChange } : {})} onSave={() => remoteChange && void apply(remoteChange)}>
+        <select id={`setting-${role}-remote`} aria-label={`${title} Remote Control`} value={remote} onChange={(e) => setRemote(e.target.value)}>
           <option value="off">Off</option>
           <option value="owner">Your Claude Code setting</option>
         </select>
@@ -242,40 +285,83 @@ export function RoleSettings({ role, values, apply }: { role: "manager" | "worke
   );
 }
 
-function TrackRow({ track, switches, apply }: { track: string; switches: SwitchValues; apply: Apply }) {
+type Toggle = Exclude<SwitchKey, "readyFloor">;
+
+/** A track's switches, in the order work goes: taking tickets, then merging. */
+const TOGGLES: ReadonlyArray<{ title: string; readyFloor?: true; items: ReadonlyArray<{ name: Toggle; label: string; says: string }> }> = [
+  {
+    title: "Taking tickets",
+    readyFloor: true,
+    items: [
+      { name: "paused", label: "Paused", says: "No new worker starts on this track." },
+      { name: "requireBriefReview", label: "Brief review before claim", says: "A worker starts only on a ticket whose brief was checked and reviewed." },
+    ],
+  },
+  {
+    title: "Merging",
+    items: [
+      { name: "autoMerge", label: "Merge without asking", says: "The clerk merges approved PRs without your word." },
+      { name: "requireSignature", label: "Passkey for ask-first", says: "Your answers to risky questions, merges included, need your passkey." },
+      { name: "qualityGate", label: "Quality gate", says: "A PR merges only with Klyro's security and code review statuses." },
+      { name: "scenarioBeforeMerge", label: "Scenario before merge", says: "The worker is asked to run the brief's scenario before its PR counts as ready. The clerk does not check it yet." },
+      { name: "holdNewDependencies", label: "Ask before new dependencies", says: "A PR that adds or changes a dependency waits for your word." },
+    ],
+  },
+];
+
+function TrackCard({ track, switches, open, apply }: { track: string; switches: SwitchValues; open: boolean; apply: Apply }) {
   const [floor, setFloor] = useDraft(String(switches.readyFloor));
-  const toggle = (name: Exclude<SwitchKey, "readyFloor">, checked: boolean) => {
+  const toggle = (name: Toggle, checked: boolean) => {
     const value = String(checked);
     const ask = CONFIRM[name];
     if (ask?.value === value && !confirm(`${track}: ${ask.text}`)) return;
     void apply({ kind: "switch", track, name, value });
   };
   const floorChange: SettingsChange | undefined = floor !== String(switches.readyFloor) ? { kind: "switch", track, name: "readyFloor", value: floor } : undefined;
-  const box = (name: Exclude<SwitchKey, "readyFloor">, label: string) => (
-    <td>
-      <input type="checkbox" aria-label={`${track} ${label}`} title={changeCommand({ kind: "switch", track, name, value: String(!switches[name]) })} checked={switches[name]} onChange={(e) => toggle(name, e.target.checked)} />
-    </td>
-  );
   return (
-    <tr>
-      <th scope="row">{track}</th>
-      {box("paused", "paused")}
-      {box("autoMerge", "merge without asking")}
-      {box("requireSignature", "passkey for ask-first")}
-      {box("scenarioBeforeMerge", "scenario before merge")}
-      {box("requireBriefReview", "brief review before claim")}
-      {box("qualityGate", "quality gate")}
-      {box("holdNewDependencies", "ask before new dependencies")}
-      <td>
-        <span className="inline">
-          <input type="number" min={0} max={50} className="narrow" aria-label={`${track} ready floor`} value={floor} onChange={(e) => setFloor(e.target.value)} />
-          {floorChange !== undefined && (
-            <button type="button" title={changeCommand(floorChange)} onClick={() => void apply(floorChange)}>
-              Save
-            </button>
+    <details className="card track-card" open={open}>
+      <summary>
+        <strong>{track}</strong>
+        {switches.paused && <span className="badge ask">paused</span>}
+      </summary>
+      {TOGGLES.map((group) => (
+        <div key={group.title}>
+          <h3>{group.title}</h3>
+          {group.items.map(({ name, label, says }) => (
+            <label className="switch-row" key={name}>
+              <input
+                type="checkbox"
+                className="switch"
+                aria-label={`${track} ${label.charAt(0).toLowerCase()}${label.slice(1)}`}
+                title={changeCommand({ kind: "switch", track, name, value: String(!switches[name]) })}
+                checked={switches[name]}
+                onChange={(e) => toggle(name, e.target.checked)}
+              />
+              <span>
+                {label}
+                <span className="muted small">{says}</span>
+              </span>
+            </label>
+          ))}
+          {group.readyFloor && (
+            <div className="switch-row">
+              <input type="number" min={0} max={50} className="narrow" aria-label={`${track} ready floor`} value={floor} onChange={(e) => setFloor(e.target.value)} />
+              <span>
+                Ready floor
+                <span className="muted small">The manager is told to brief more tickets when fewer than this many can start.</span>
+                {floorChange !== undefined && (
+                  <span className="pending">
+                    <code>{changeCommand(floorChange)}</code>
+                    <button type="button" onClick={() => void apply(floorChange)}>
+                      Save
+                    </button>
+                  </span>
+                )}
+              </span>
+            </div>
           )}
-        </span>
-      </td>
-    </tr>
+        </div>
+      ))}
+    </details>
   );
 }

@@ -1,7 +1,7 @@
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { protectionGaps } from "../src/github/protection.js";
+import { bypassGaps, ruleGaps } from "../src/github/protection.js";
 import { fixText, formatReport, PROTECTION_CACHE_MS, runDoctor, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
@@ -213,7 +213,7 @@ describe("runDoctor", () => {
       name: "branch protection",
       status: "warn",
       detail:
-        "o/lib trunk: pull requests need no approval, no status check is required, admins (classic protection does not include administrators) can bypass it. Add a branch ruleset that requires a pull request with at least one approval and your CI checks",
+        "o/lib trunk: pull requests need no approval, no status check is required, admins (classic protection does not include administrators) can bypass it. Add a branch ruleset that requires a pull request with at least one approval and your CI checks. Remove the bypass on GitHub, or keep it and add o/lib to github.acceptedBypass in Settings",
     });
     const restCalls = requests.filter((p) => p !== "/graphql").length;
     expect(restCalls).toBe(7);
@@ -223,6 +223,29 @@ describe("runDoctor", () => {
     // Hours later the repos are read again.
     expect((await runDoctor({ ...d, now: (d.now ?? 0) + PROTECTION_CACHE_MS + 1 })).find((r) => r.name === "branch protection")?.status).toBe("warn");
     expect(requests.filter((p) => p !== "/graphql").length).toBe(restCalls * 2);
+
+    // An accepted bypass is left out; the missing rules still warn.
+    const accept = (repos: string[]) => writeFile(d.paths.configFile, JSON.stringify({ github: { acceptedBypass: repos } }));
+    await accept(["O/Lib"]);
+    expect((await check())?.detail).toBe(
+      "o/lib trunk: pull requests need no approval, no status check is required. Add a branch ruleset that requires a pull request with at least one approval and your CI checks",
+    );
+    // A bypass on top of full rules gets advice about the bypass alone.
+    const later = { ...d, now: (d.now ?? 0) + 3 * PROTECTION_CACHE_MS };
+    const checkLater = async () => (await runDoctor(later)).find((r) => r.name === "branch protection");
+    answers["/repos/o/lib/rules/branches/trunk"] = { status: 200, body: protectedRules.map((r) => ({ ...r, ruleset_id: 8 })) };
+    answers["/repos/o/lib/branches/trunk/protection"] = { status: 404, body: { message: "Branch not protected" } };
+    answers["/repos/o/lib/rulesets/8"] = { status: 200, body: { name: "main", bypass_actors: [{ actor_type: "RepositoryRole" }] } };
+    await accept([]);
+    expect(await checkLater()).toMatchObject({
+      status: "warn",
+      detail: 'o/lib trunk: RepositoryRole (ruleset "main") can bypass it. Remove the bypass on GitHub, or keep it and add o/lib to github.acceptedBypass in Settings',
+    });
+    await accept(["o/lib"]);
+    expect(await checkLater()).toMatchObject({
+      status: "ok",
+      detail: "o/lib, o/r: default branch requires a PR, an approval and status checks; bypass accepted for o/lib",
+    });
   });
 
   it("fails GitHub on bad credentials", async () => {
@@ -319,10 +342,11 @@ describe("doctor's klyro check", () => {
   });
 });
 
-describe("protectionGaps", () => {
-  it("names who can bypass the rules", () => {
+describe("ruleGaps and bypassGaps", () => {
+  it("names who can bypass the rules apart from the rules that are missing", () => {
     const base = { repo: "o/r", branch: "main", requiresPullRequest: true, approvals: 1, statusChecks: 1 };
-    expect(protectionGaps(base)).toEqual([]);
-    expect(protectionGaps({ ...base, bypass: ['OrganizationAdmin (ruleset "main")'] })).toEqual(['OrganizationAdmin (ruleset "main") can bypass it']);
+    const bypassed = { ...base, bypass: ['OrganizationAdmin (ruleset "main")'] };
+    expect([ruleGaps(base), bypassGaps(base)]).toEqual([[], []]);
+    expect([ruleGaps(bypassed), bypassGaps(bypassed)]).toEqual([[], ['OrganizationAdmin (ruleset "main") can bypass it']]);
   });
 });
