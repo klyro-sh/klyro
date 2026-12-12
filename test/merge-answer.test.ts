@@ -19,6 +19,13 @@ describe("clerkAfterMergeAnswer", () => {
     expect(runs).toBe(1);
   });
 
+  it("logs what a run threw, also when it is no Error", async () => {
+    const lines: string[] = [];
+    clerkAfterMergeAnswer(() => Promise.reject("no token"), (line) => lines.push(line))(merge);
+    await settle();
+    expect(lines).toEqual(["The clerk run after a merge answer failed: no token"]);
+  });
+
   it("runs once more for answers given during a run, and goes on after a failed one", async () => {
     const ends: Array<(error?: Error) => void> = [];
     const lines: string[] = [];

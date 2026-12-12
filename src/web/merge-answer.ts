@@ -17,7 +17,7 @@ export function clerkAfterMergeAnswer(run: () => Promise<unknown>, log: (line: s
     try {
       do {
         again = false;
-        await run().catch((error: unknown) => log(`The clerk run after a merge answer failed: ${(error as Error).message}`));
+        await run().catch((error: unknown) => log(`The clerk run after a merge answer failed: ${error instanceof Error ? error.message : String(error)}`));
       } while (again);
     } finally {
       running = false;

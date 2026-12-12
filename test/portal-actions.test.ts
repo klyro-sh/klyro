@@ -103,6 +103,7 @@ async function base() {
     },
     sessions: async () => ({ list: async () => [] }),
     store: inbox.store,
+    settled: async () => false,
     events,
     doctor: async () => [],
     config: async () => (await loadConfig(configFile)).config,

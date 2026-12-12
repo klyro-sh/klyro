@@ -62,6 +62,7 @@ async function world() {
   let reads = 0;
   let doctorRuns = 0;
   let escalated: Escalation[] = [];
+  let settled = false;
   let next: () => TrackView = () =>
     trackView([ticket(2, "ready", { blockedBy: [{ ref: parseIssueRef("o/r#3"), closed: false }] }), ticket(4, "held"), ticket(5, "review", { statusProblem: "two status labels" }), ticket(6, "done")]);
   let sessions: SessionView[] = [session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), session("klyro-worker-o-r-7", "worker", "o/r#7", "needs-trust")];
@@ -75,6 +76,7 @@ async function world() {
     }),
     sessions: async () => ({ list: async () => sessions }),
     store,
+    settled: async () => settled,
     events,
     doctor: async () => {
       doctorRuns += 1;
@@ -89,6 +91,7 @@ async function world() {
     escalations: async () => escalated,
   });
   return {
+    setSettled: (value: boolean) => (settled = value),
     setEscalations: (e: Escalation[]) => (escalated = e),
     views,
     clock,
@@ -103,14 +106,15 @@ async function world() {
 }
 
 describe("Now view", () => {
-  it("drops a held ticket once its merge question has a signed answer", async () => {
+  it("drops a held ticket once its merge question is settled, not merely answered", async () => {
     const w = await world();
     const held = async () => (await w.views.now()).needsYou.filter((n) => n.kind === "held").length;
     await w.store.post(sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", askFirst: "merge" }));
     expect(await held()).toBe(1);
-    await w.store.answer("merge-4", { chosen: "disk", by: "page" });
-    expect(await held()).toBe(1);
+    // A signature that does not verify leaves the question open, here as on Decisions.
     await w.store.answer("merge-4", { chosen: "disk", by: "page", signature: { credentialId: "k", nonce: "n", assertion: {} } });
+    expect(await held()).toBe(1);
+    w.setSettled(true);
     expect(await held()).toBe(0);
   });
 

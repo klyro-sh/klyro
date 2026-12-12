@@ -69,6 +69,7 @@ async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean;
     },
     sessions: async () => ({ list: async () => [] }),
     store: inbox.store,
+    settled: async () => false,
     events,
     doctor: async () => [{ name: "config", status: "ok", detail: "valid" }],
     config: async () => (await loadConfig(configFile)).config,

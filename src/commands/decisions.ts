@@ -141,7 +141,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const port = options.port !== undefined ? Number(options.port) : config.inbox.port;
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("--port must be a port number");
       const clock = deps.clock ?? systemClock;
-      const views = createWebViews(deps, box.store);
+      const views = createWebViews(deps, box);
       const updates = updatesService(deps);
       const settings = settingsService(deps);
       // One feed for both pages: it reads the files only while a client listens.

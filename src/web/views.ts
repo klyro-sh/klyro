@@ -1,5 +1,6 @@
 import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
+import type { Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { isClerkMergeQuestion } from "../pipeline/clerk.js";
 import type { EventBus } from "../events/bus.js";
@@ -40,6 +41,8 @@ export interface WebViewDeps {
   readonly tracks: () => Promise<Pick<TrackService, "read">>;
   readonly sessions: () => Promise<Pick<SessionService, "list">>;
   readonly store: Pick<DecisionStore, "list">;
+  /** Whether a decision's asker may act on its answer: the inbox's own check, its signature included. */
+  readonly settled: (decision: Decision) => Promise<boolean>;
   readonly events: Pick<EventBus, "read" | "cursor">;
   /** The setup checks with their fixes; the Now view shows them without the fixes, the Health view with them. */
   readonly doctor: () => Promise<readonly HealthCheck[]>;
@@ -71,7 +74,10 @@ export class WebViews {
       this.deps.store.list(),
     ]);
     const open = decisions.filter((d) => d.status === "open");
-    const answered = decisions.filter((d) => d.status === "answered" && d.acted === undefined && isClerkMergeQuestion(d));
+    const answered: Decision[] = [];
+    for (const d of decisions) {
+      if (d.status === "answered" && d.acted === undefined && isClerkMergeQuestion(d) && (await this.deps.settled(d))) answered.push(d);
+    }
     const managers = await Promise.all(
       entries.map((entry) =>
         this.managerCheck(entry, sessions.rows).catch(
@@ -93,8 +99,8 @@ export class WebViews {
     for (const board of boards) {
       if (board.error !== undefined) needsYou.push({ kind: "health", text: `${board.ref} could not be read: ${board.error}`, link: board.url });
       for (const t of board.columns.held) {
-        // The owner answered; the clerk has yet to act on it. An unsigned answer counts only where the track asks for no signature.
-        if (answered.some((d) => d.posted.ticket?.toLowerCase() === t.ref.toLowerCase() && (!board.requireSignature || d.answer?.signature !== undefined))) continue;
+        // The owner answered; the clerk has yet to act on it.
+        if (answered.some((d) => d.posted.ticket?.toLowerCase() === t.ref.toLowerCase())) continue;
         needsYou.push({
           kind: "held",
           text: `${t.ref} waits for your merge approval: ${t.title}`,
