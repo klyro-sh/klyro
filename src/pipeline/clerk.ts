@@ -482,8 +482,8 @@ class TrackRun {
       this.notReady(key);
       return false;
     };
-    // A held ticket was asked about already: its brief is read again only once the answer lets it merge.
-    const waiting = ticket.status === "held";
+    // A held ticket whose head was asked about already: its brief is read again only once the answer lets it merge.
+    const waiting = ticket.status === "held" && this.state.sent[`merge-needs-approval:${key}:${pull.headSha}`] !== undefined;
     if (!waiting && !(await scenarioStands())) return;
     if (!this.switches.autoMerge || ticket.askBeforeMerge || dependencies.length > 0) {
       // `klyro ticket approve-merge` is an unsigned go-ahead: it counts only where the track does not require signatures.

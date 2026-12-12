@@ -704,6 +704,25 @@ describe("clerk", () => {
       expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
     });
 
+    it("asks nothing about a held ticket's new head when its scenario was edited while that head settled", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0", scenarioBeforeMerge: "true" }, { inbox: true });
+      w.gh.issue("o/r#2").body = bodyWith(SCENARIO);
+      const pull = w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      w.gh.statuses.push(status(HEAD), status(NEW_HEAD));
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.labels("o/r#2")).toEqual(["klyro:held"]);
+      pull.headRefOid = NEW_HEAD;
+      pull.reviews = [{ state: "APPROVED", oid: NEW_HEAD }];
+      await w.clerk().run();
+      w.gh.issue("o/r#2").body = bodyWith(EDITED);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect((await w.inbox.store.list({ pr: "o/r#10" })).map((d) => d.status)).toEqual(["withdrawn"]);
+      expect((await w.log()).filter((e) => e.type === "scenario-missing")).toHaveLength(1);
+    });
+
     it("changes nothing with the switch off: the clerk merges and never reads the brief", async () => {
       const w = await setup({ scenarioBeforeMerge: "false" });
       await w.settle();
