@@ -159,7 +159,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       await note(input, "start");
       // Started or cleared, the session no longer has the work its run of API errors was about.
       if ((input.source === "startup" || input.source === "clear") && deps.env.KLYRO_SESSION) {
-        await clearFailures(deps.paths.stateDir, deps.env.KLYRO_SESSION).catch(() => undefined);
+        await clearFailures(deps.paths.stateDir, deps.env.KLYRO_SESSION);
       }
       const away = await awayMode(deps)
         .state()

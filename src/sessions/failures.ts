@@ -1,7 +1,9 @@
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { systemClock } from "../clock.js";
 import { writeFileAtomic } from "../fsutil.js";
+import { type LockOptions, withLock } from "../lock.js";
 import { sessionDir } from "./activity.js";
 import { API_ERROR_WORDS, API_ERRORS, type ApiErrorWord } from "./api-errors.js";
 
@@ -31,14 +33,35 @@ export async function readFailures(stateDir: string, session: string): Promise<F
   }
 }
 
-/** Replaces the run of failures. */
-export async function writeFailures(stateDir: string, session: string, failures: readonly Failure[]): Promise<void> {
-  await writeFileAtomic(failuresFile(stateDir, session), `${JSON.stringify({ failures })}\n`);
+/** Two hooks of one session change the file one after the other; the wait is short, since a hook holds up its session. */
+const failuresLock: LockOptions = { clock: systemClock, waitMs: 2_000, retryMs: 20 };
+
+/**
+ * Changes the run of failures under its lock: `change` gets the run as it is
+ * and returns the new one, or undefined to leave it. Throws when the lock
+ * cannot be taken in time, with nothing changed.
+ */
+export async function updateFailures(
+  stateDir: string,
+  session: string,
+  change: (failures: readonly Failure[]) => readonly Failure[] | undefined,
+  lock: LockOptions = failuresLock,
+): Promise<void> {
+  const file = failuresFile(stateDir, session);
+  await withLock(`${file}.lock`, lock, async () => {
+    const next = change(await readFailures(stateDir, session));
+    if (next !== undefined) await writeFileAtomic(file, `${JSON.stringify({ failures: next })}\n`);
+  });
 }
 
-/** Ends the run of failures: a turn ended normally, or the session starts without its old work. */
-export async function clearFailures(stateDir: string, session: string): Promise<void> {
-  await rm(failuresFile(stateDir, session), { force: true });
+/**
+ * Ends the run of failures: a turn ended normally, or the session starts
+ * without its old work. Never fails: a run that could not be ended is over 30
+ * minutes after its last failure.
+ */
+export async function clearFailures(stateDir: string, session: string, lock: LockOptions = failuresLock): Promise<void> {
+  const file = failuresFile(stateDir, session);
+  await withLock(`${file}.lock`, lock, () => rm(file, { force: true })).catch(() => undefined);
 }
 
 /** What a session reads when Klyro resumes it after an API error. */

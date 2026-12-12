@@ -1213,6 +1213,14 @@ describe("clerk", () => {
         expect(await escalated(w.dir)).toEqual([expect.objectContaining({ state: "stalled", text: "o/r#2: worker stalled 2 min: a login problem; only you can fix it" })]);
       });
 
+      it("goes to the owner at once when only they can fix it, also while a manager listens", async () => {
+        const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
+        w.sessions.push(manager(), stalled(w.clock.now() - REPORT_AFTER_MS, { retries: 0, ownerOnly: true }, "a login problem"));
+        await w.clerk().run();
+        expect(await stalls(w)).toHaveLength(1);
+        expect(await escalated(w.dir)).toEqual([expect.objectContaining({ text: expect.stringContaining("only you can fix it") })]);
+      });
+
       it("goes to the owner 20 minutes after the event otherwise", async () => {
         const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
         w.sessions.push(manager(), stalled(w.clock.now() - REPORT_AFTER_MS, { retries: 1 }));

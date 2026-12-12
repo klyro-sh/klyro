@@ -1,13 +1,14 @@
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { awayFile } from "../src/away.js";
 import { buildProgram } from "../src/cli.js";
+import { FAST_HOOKS, runFastHook } from "../src/plugin/fast-hooks.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { InvalidRequest } from "../src/refusal.js";
 import { carryOnLauncher, runStopFailureHook } from "../src/plugin/stop-failure-hook.js";
 import { type ActivityRecord, activityFile, deriveActivity, readActivity, recordActivity, RECORD_TOLERANCE_MS, RETRY_GRACE_MS } from "../src/sessions/activity.js";
-import { failuresFile, readFailures } from "../src/sessions/failures.js";
+import { clearFailures, failuresFile, readFailures } from "../src/sessions/failures.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { activityText } from "../src/web/shared.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -18,6 +19,20 @@ const MIN = 60 * SEC;
 const S = "klyro-worker-a";
 const ENV = { KLYRO_SESSION: S, KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2" };
 const iso = (at: number) => new Date(at).toISOString();
+
+/** failures.json's lock, held by another hook; `meanwhile` runs once, when someone first waits for it. */
+async function heldLock(dir: string, meanwhile: (release: () => Promise<void>) => Promise<void> = async () => {}) {
+  const file = `${failuresFile(dir, S)}.lock`;
+  await mkdir(join(dir, "sessions", S), { recursive: true });
+  await writeFile(file, `${process.pid}\n`);
+  const clock = new FakeClock();
+  const sleep = clock.sleep.bind(clock);
+  clock.sleep = async (ms) => {
+    await sleep(ms);
+    if (clock.sleeps.length === 1) await meanwhile(() => rm(file));
+  };
+  return { clock, waitMs: 2_000, retryMs: 20 };
+}
 
 /** The hook with a fixed time and a launcher that only notes its calls. */
 async function hookWorld() {
@@ -139,6 +154,47 @@ describe("the stop-failure hook", () => {
     });
     expect((await readActivity(dir, S))?.event).toBe("prompt");
     expect(await readFailures(dir, S)).toEqual([{ at: T0, error: "unknown" }]);
+  });
+
+  it("does not undo a delete that lands while it runs", async () => {
+    const w = await hookWorld();
+    await w.fail(T0);
+    // A stop or a /clear deletes the run while this failure waits for its turn.
+    const lock = await heldLock(w.dir, async (release) => {
+      await rm(failuresFile(w.dir, S));
+      await release();
+    });
+    await runStopFailureHook(ENV, JSON.stringify({ error: "server_error" }), w.dir, T0 + MIN, async () => {}, lock);
+    expect(lock.clock.sleeps).toHaveLength(1);
+    expect(await w.failures()).toEqual([{ at: T0 + MIN, error: "server_error", retryAt: T0 + 2 * MIN }]);
+    expect(await w.record()).toMatchObject({ retries: 0, runAt: iso(T0 + MIN) });
+  });
+
+  it("deletes the run only after a failure that is being written", async () => {
+    const w = await hookWorld();
+    const lock = await heldLock(w.dir, async (release) => {
+      await writeFile(failuresFile(w.dir, S), JSON.stringify({ failures: [{ at: T0, error: "server_error" }] }));
+      await release();
+    });
+    await clearFailures(w.dir, S, lock);
+    expect(lock.clock.sleeps).toHaveLength(1);
+    await expect(access(failuresFile(w.dir, S))).rejects.toThrow();
+  });
+
+  it("does not fail or hang when the lock is never free: the failure is recorded, and not retried uncounted", async () => {
+    const w = await hookWorld();
+    await w.fail(T0);
+    const lock = await heldLock(w.dir);
+    const launched: number[] = [];
+    await runStopFailureHook(ENV, JSON.stringify({ error: "server_error" }), w.dir, T0 + MIN, async (_, at) => void launched.push(at), lock);
+    await clearFailures(w.dir, S, lock);
+    expect(launched).toEqual([]);
+    const record = await w.record();
+    expect(record).toMatchObject({ event: "stop-failure", at: iso(T0 + MIN), retries: 1, runAt: iso(T0) });
+    expect(record?.retryAt).toBeUndefined();
+    expect(await w.failures()).toEqual([{ at: T0, error: "server_error", retryAt: T0 + MIN }]);
+    // Each of the two gave up after its 2 seconds.
+    expect(lock.clock.sleeps.reduce((sum, ms) => sum + ms, 0)).toBe(4_000);
   });
 
   it("treats a broken failures.json as empty", async () => {
@@ -331,9 +387,26 @@ describe("how the hook is started", () => {
     await carryOnLauncher({ run: fakeRunner(() => undefined).run, paths: k.paths, env: {}, detach: async (a) => void direct.push([...a]) })(S, T0);
     expect(direct).toEqual([argv]);
 
-    const bin = await readFile(new URL("../src/bin.ts", import.meta.url), "utf8");
-    expect(/const FAST_HOOKS = \[(.*)\]/.exec(bin)?.[1]).toContain('"stop-failure"');
-    expect(bin).toContain("carryOnLauncher({ run: runProcess, paths, env: process.env })");
+    // What bin.ts runs for the plugin's hook command, with only the detached start replaced.
+    const fast: string[][] = [];
+    const paths = await tempPaths();
+    const stdin = async () => JSON.stringify({ error: "server_error" });
+    expect(FAST_HOOKS.has("stop-failure")).toBe(true);
+    expect(await runFastHook("stop-failure", { env: ENV, stdin, paths, now: () => T0, detach: async (a) => void fast.push([...a]) })).toBe(true);
+    expect(fast).toEqual([argv]);
+    expect(await readActivity(paths.stateDir, S)).toMatchObject({ event: "stop-failure", retryAt: iso(T0 + MIN) });
+    expect(await readFailures(paths.stateDir, S)).toEqual([{ at: T0, error: "server_error", retryAt: T0 + MIN }]);
+  });
+
+  it("leaves the other hooks on their own paths", async () => {
+    const paths = await tempPaths();
+    const deps = { env: ENV, stdin: async () => "{}", paths, now: () => T0 };
+    expect(await runFastHook("stop", deps)).toBe(true);
+    expect((await readActivity(paths.stateDir, S))?.event).toBe("stop");
+    const unread = async () => {
+      throw new Error("must not read stdin");
+    };
+    for (const hook of ["guard-bash", "session-start", "nonsense"]) expect(await runFastHook(hook, { ...deps, stdin: unread })).toBe(false);
   });
 
   it("is listed by `klyro hook --help`", () => {
