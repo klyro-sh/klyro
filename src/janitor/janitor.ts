@@ -10,7 +10,7 @@ import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import type { ClerkState } from "../pipeline/state.js";
 import type { SessionRecord, SessionRegistry } from "../sessions/registry.js";
-import { cloneProblem, driverOff, GH_CREDENTIALS, guardRepo, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type TrustedWorktree, trustWorktree } from "../sessions/safe-git.js";
+import { cloneProblem, driverOff, GH_CREDENTIALS, guardRepo, NOT_A_WORKTREE, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type TrustedWorktree, trustWorktree } from "../sessions/safe-git.js";
 import { SessionService, type SessionState, type SessionView } from "../sessions/service.js";
 import { parseIssueRef } from "../tickets/ref.js";
 import { safeText } from "../text.js";
@@ -323,7 +323,8 @@ export class Janitor {
     const repoDir = this.repoDir(c.owner, c.repo);
     const problem = await this.cloneProblem(repoDir);
     if (problem !== undefined) return `Klyro's clone cannot be trusted: ${problem}`;
-    return trustWorktree(this.deps.run, repoDir, c.path);
+    const trusted = await trustWorktree(this.deps.run, repoDir, c.path);
+    return trusted === NOT_A_WORKTREE ? `${NOT_A_WORKTREE}; look at it and delete it by hand` : trusted;
   }
 
   private async cloneProblem(repoDir: string): Promise<string | undefined> {

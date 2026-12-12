@@ -13,7 +13,7 @@ import type { TrackRegistry, TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
 import type { Decision } from "../decisions/model.js";
-import { approvalKey, type ClerkState, type ClerkStateStore } from "./state.js";
+import { approvalKey, type ClerkState, type ClerkStateStore, mergeQuestionKey } from "./state.js";
 import { dependencyChanges, type PullFile } from "./dependencies.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 
@@ -442,8 +442,10 @@ class TrackRun {
     const mergeable = pull.mergeState === "clean" || pull.mergeState === "has_hooks";
     const gateGaps = this.switches.qualityGate ? qualityGateGaps(pull, this.viewer) : [];
     // The brief is read only where the answer matters: the switch is on and the head is green.
-    let scenario: ScenarioCheck = this.switches.scenarioBeforeMerge && green ? await this.scenario(ticket, pull, false) : { state: "not-needed" };
-    this.watchGates(t, pr, pull, gateGaps, scenario, green, workerBusy);
+    const scenario: ScenarioCheck = this.switches.scenarioBeforeMerge && green ? await this.scenario(ticket, pull, false) : { state: "not-needed" };
+    this.watchGate(t, pr, pull, gateGaps, green, workerBusy);
+    // The worker runs the scenario after the quality gate, so its wait starts there.
+    this.watchScenario(t, pr, pull, scenario, green && gateGaps.length === 0, workerBusy);
 
     if (!(approved && green && mergeable)) {
       // Blocked while green, or blocked with checks pending: a required check
@@ -472,29 +474,21 @@ class TrackRun {
 
     const dependencies = await this.newDependencies(pull);
     if (dependencies === undefined) return;
-    // Reads the brief again, for an edit since it was last read; true when the PR may go on.
-    const scenarioStands = async (): Promise<boolean> => {
-      if (!this.switches.scenarioBeforeMerge) return true;
-      scenario = await this.scenario(ticket, pull, true);
-      if (scenario.state === "unread") return false;
-      if (scenario.state !== "missing") return true;
-      this.watchGates(t, pr, pull, gateGaps, scenario, green, workerBusy);
-      this.notReady(key);
-      return false;
-    };
-    // A held ticket whose head was asked about already: its brief is read again only once the answer lets it merge.
-    const waiting = ticket.status === "held" && this.state.sent[`merge-needs-approval:${key}:${pull.headSha}`] !== undefined;
-    if (!waiting && !(await scenarioStands())) return;
+    // The brief is read again right before the question, or, for a held ticket
+    // whose head was asked about already, only once the answer lets it merge.
+    const asked = ticket.status === "held" && this.state.sent[mergeQuestionKey(pr, pull.headSha)] !== undefined;
+    const beforeQuestion = asked ? scenario : await this.recheckScenario(ticket, pull, workerBusy);
+    if (!letsMerge(beforeQuestion)) return;
     if (!this.switches.autoMerge || ticket.askBeforeMerge || dependencies.length > 0) {
       // `klyro ticket approve-merge` is an unsigned go-ahead: it counts only where the track does not require signatures.
       const cliApproved =
         this.state.approvals[approvalKey(pr, pull.headSha)] !== undefined && (this.deps.inbox === undefined || !this.switches.requireSignature);
       if (!cliApproved) {
         if (this.deps.inbox === undefined) return this.askOwner(ticket, pull, undefined, dependencies);
-        if (!(await this.askInbox(ticket, pull, dependencies, scenario.state === "passed"))) return;
+        if (!(await this.askInbox(ticket, pull, dependencies, beforeQuestion.state === "passed"))) return;
       }
     }
-    if (waiting && !(await scenarioStands())) return;
+    if (asked && !letsMerge(await this.recheckScenario(ticket, pull, workerBusy))) return;
     await this.merge(ticket, pull);
   }
 
@@ -558,6 +552,22 @@ class TrackRun {
     const digest = text === "" ? "" : scenarioDigest(text);
     this.state.scenarios[key] = { head: pull.headSha, at: this.now, digest };
     return this.scenarioResult(pull, digest);
+  }
+
+  /**
+   * The scenario of a PR that is otherwise ready to merge, with its brief read
+   * again for an edit since the last read. One that went missing is reported,
+   * and the PR starts its settle window over.
+   */
+  private async recheckScenario(ticket: Ticket, pull: LinkedPull, workerBusy: boolean): Promise<ScenarioCheck> {
+    if (!this.switches.scenarioBeforeMerge) return { state: "not-needed" };
+    const scenario = await this.scenario(ticket, pull, true);
+    if (scenario.state === "missing") {
+      const pr = formatIssueRef(pull.ref);
+      this.watchScenario(formatIssueRef(ticket.ref), pr, pull, scenario, true, workerBusy);
+      this.notReady(pr.toLowerCase());
+    }
+    return scenario;
   }
 
   private scenarioResult(pull: LinkedPull, digest: string): ScenarioCheck {
@@ -681,38 +691,42 @@ class TrackRun {
   }
 
   /**
-   * Tells the manager once per head that the quality gate has not passed, and
-   * after it the brief's scenario (once per cause), but
+   * Tells the manager once per head that the quality gate has not passed, but
    * only when the worker cannot be on it: once CI is green, and either no live
    * worker is busy or the head has waited GATE_REPORT_MS. A push the worker is
    * still scanning and reviewing wakes no one.
    */
-  private watchGates(t: string, pr: string, pull: LinkedPull, gaps: readonly string[], scenario: ScenarioCheck, green: boolean, workerBusy: boolean): void {
+  private watchGate(t: string, pr: string, pull: LinkedPull, gaps: readonly string[], green: boolean, workerBusy: boolean): void {
     const key = pr.toLowerCase();
-    if (this.gateOverdue(key, pull, green && gaps.length > 0, workerBusy)) {
-      this.emit(`quality-gate-missing:${key}:${pull.headSha}`, {
-        type: "quality-gate-missing",
-        ticket: t,
-        pr,
-        detail: `${pr}: the quality gate has not passed on ${pull.headSha.slice(0, 7)} (${gaps.join("; ")}); the worker runs \`klyro check scan\`, the security and code reviews, and \`klyro check report\` for this head`,
-      });
-    }
+    if (!this.gateOverdue(key, pull, green && gaps.length > 0, workerBusy)) return;
+    this.emit(`quality-gate-missing:${key}:${pull.headSha}`, {
+      type: "quality-gate-missing",
+      ticket: t,
+      pr,
+      detail: `${pr}: the quality gate has not passed on ${pull.headSha.slice(0, 7)} (${gaps.join("; ")}); the worker runs \`klyro check scan\`, the security and code reviews, and \`klyro check report\` for this head`,
+    });
+  }
+
+  /** The same for the brief's scenario, once per head and cause, and only while it is `due`: the head is green and past the quality gate. */
+  private watchScenario(t: string, pr: string, pull: LinkedPull, scenario: ScenarioCheck, due: boolean, workerBusy: boolean): void {
     // An unread brief says nothing about the scenario: keep its wait as it is.
     if (scenario.state === "unread") return;
-    const prefix = `scenario-missing:${key}:${pull.headSha}:`;
-    const current = scenario.state === "missing" ? `${prefix}${scenario.cause}` : undefined;
+    const key = pr.toLowerCase();
+    const sentKey = (cause: string) => `scenario-missing:${key}:${pull.headSha}:${cause}`;
     // A cause that went away is told again if it comes back.
-    if (green) for (const sent of Object.keys(this.state.sent)) if (sent.startsWith(prefix) && sent !== current) delete this.state.sent[sent];
-    // The worker runs the scenario after the quality gate, so its wait starts there.
-    const missing = green && gaps.length === 0 && scenario.state === "missing";
-    if (this.gateOverdue(`${key}#scenario`, pull, missing, workerBusy) && scenario.state === "missing") {
-      this.emit(`${prefix}${scenario.cause}`, {
-        type: "scenario-missing",
-        ticket: t,
-        pr,
-        detail: `${pr}: the scenario has not passed on ${pull.headSha.slice(0, 7)}: ${scenario.why}`,
-      });
+    const told = this.state.scenarioTold[key];
+    if (due && told !== undefined && told.head === pull.headSha && !(scenario.state === "missing" && scenario.cause === told.cause)) {
+      delete this.state.sent[sentKey(told.cause)];
+      delete this.state.scenarioTold[key];
     }
+    if (!this.gateOverdue(`${key}#scenario`, pull, due && scenario.state === "missing", workerBusy) || scenario.state !== "missing") return;
+    this.state.scenarioTold[key] = { head: pull.headSha, at: this.now, cause: scenario.cause };
+    this.emit(sentKey(scenario.cause), {
+      type: "scenario-missing",
+      ticket: t,
+      pr,
+      detail: `${pr}: the scenario has not passed on ${pull.headSha.slice(0, 7)}: ${scenario.why}`,
+    });
   }
 
   /** Whether a gate that is `missing` on this head is due a report: its worker is not busy, or it has waited GATE_REPORT_MS. */
@@ -773,7 +787,7 @@ class TrackRun {
       }
     }
     const why = this.holdReason(ticket, dependencies);
-    this.emit(`merge-needs-approval:${pr.toLowerCase()}:${pull.headSha}`, {
+    this.emit(mergeQuestionKey(pr, pull.headSha), {
       type: "merge-needs-approval",
       ticket: t,
       pr,
@@ -824,6 +838,7 @@ class TrackRun {
       delete this.state.gateMissingSince[`${pr.toLowerCase()}#scenario`];
       delete this.state.dependencies[pr.toLowerCase()];
       delete this.state.scenarios[pr.toLowerCase()];
+      delete this.state.scenarioTold[pr.toLowerCase()];
     }
     this.emit(`merged:${pr.toLowerCase()}`, { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` });
   }
@@ -873,6 +888,10 @@ class TrackRun {
 type ScenarioCheck =
   | { readonly state: "not-needed" | "passed" | "unread" }
   | { readonly state: "missing"; readonly cause: string; readonly why: string };
+
+function letsMerge(scenario: ScenarioCheck): boolean {
+  return scenario.state === "passed" || scenario.state === "not-needed";
+}
 
 type WorkerCause = "worker-question" | "worker-waiting" | "worker-idle" | "worker-quiet";
 

@@ -1,5 +1,6 @@
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { userInfo } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import type { Runner, RunResult } from "../exec.js";
 
 /**
@@ -44,6 +45,18 @@ export function safeGitEnv(base: Readonly<Record<string, string | undefined>> = 
   for (const [key, value] of Object.entries(base)) if (!key.startsWith("GIT_") && value !== undefined) env[key] = value;
   env.GIT_TERMINAL_PROMPT = "0";
   env.GIT_ATTR_NOSYSTEM = "1";
+  return env;
+}
+
+/**
+ * `safeGitEnv` for a command a worker starts: its HOME and XDG_CONFIG_HOME
+ * would name the "global" git config this unsandboxed git reads, so the
+ * owner's real home comes from the system.
+ */
+export function ownerGitEnv(base: Readonly<Record<string, string | undefined>> = process.env): NodeJS.ProcessEnv {
+  const env = safeGitEnv(base);
+  env.HOME = userInfo().homedir;
+  delete env.XDG_CONFIG_HOME;
   return env;
 }
 
@@ -154,6 +167,9 @@ export function driverOff(section: string, name: string): string[] {
   return keys.flatMap((k) => ["-c", `${section}.${name}.${k}`]);
 }
 
+/** Why `trustWorktree` refuses a folder that Klyro's clone has no record of, such as a checkout of the owner's. */
+export const NOT_A_WORKTREE = "it is not a worktree of Klyro's clone";
+
 /** Where git keeps a linked worktree's own files in Klyro's clone, once its pointers check out. */
 export interface TrustedWorktree {
   readonly admin: string;
@@ -179,7 +195,7 @@ export async function trustWorktree(run: Runner, repoDir: string, path: string):
     const gitdir = await readPlain(join(admin, "gitdir"));
     if (gitdir !== undefined && pointers.has(gitdir)) admins.push(admin);
   }
-  if (admins.length === 0) return "it is not a worktree of Klyro's clone; look at it and delete it by hand";
+  if (admins.length === 0) return NOT_A_WORKTREE;
   const [admin] = admins;
   if (admins.length > 1 || admin === undefined) return "git pointer altered: several worktree records name it";
   const realAdmin = await realpath(admin).catch(() => admin);
@@ -197,28 +213,61 @@ export async function trustWorktree(run: Runner, repoDir: string, path: string):
   return { admin, ...(branch !== undefined ? { branch } : {}) };
 }
 
+/** Runs git in one worktree of Klyro's clone; see `openWorktree`. */
+export type WorktreeGit = (args: readonly string[], timeoutMs?: number) => Promise<RunResult>;
+
 /**
- * `git status` of a checkout a worker can write to and that need not be a
- * worktree of Klyro's clone (`klyro check report --dir`), so its config is
- * neutralised rather than refused: `SAFE_GIT_CONFIG`, no `GIT_*` variables,
- * no fetch of missing objects, and every filter, diff or merge driver that
- * any config git reads here names is turned off. Git never looks inside a
- * submodule, whose own config could name a program; only a submodule at
- * another commit than the head records shows as a change.
+ * Git for a command that runs outside the sandbox in a folder the caller
+ * names (`--dir`). Returns a function that runs git there, or the reason no
+ * git may run there.
+ *
+ * The folder must lie in a worktree of Klyro's clone `repoDir`; any other
+ * checkout is refused, because a worker could write its git config while git
+ * runs. What can name a program for these calls is then only what a worker
+ * cannot write:
+ * - the clone's config, attributes and hooks (`CLONE_PROTECTED` in sandbox.ts
+ *   denies them to workers), checked again before every call;
+ * - the owner's own git config, read from the owner's real home whatever HOME
+ *   the caller set. Its filter, diff and merge drivers are turned off, since
+ *   the worktree's `.gitattributes` could name one.
+ *
+ * Every call names the git folder and the worktree, so the worktree's `.git`
+ * file is compared and never followed, and runs from the worktree's top with
+ * no `GIT_*` variables and no fetch of missing objects. For the network, add
+ * `SAFE_GIT_NETWORK` and `GH_CREDENTIALS` and pin the URL, as `klyro worker
+ * fetch` does. A submodule's own config is the worker's: keep git out of it
+ * (`--ignore-submodules=dirty` for status).
  */
-export async function safeStatus(run: Runner, dir: string): Promise<RunResult> {
-  const env = { ...safeGitEnv(), GIT_NO_LAZY_FETCH: "1" };
-  const git = (args: readonly string[]) => run("git", ["-C", dir, ...SAFE_GIT_CONFIG, ...args], { env, timeoutMs: 30_000 });
+export async function openWorktree(run: Runner, repoDir: string, dir: string): Promise<{ problem: string } | { git: WorktreeGit }> {
+  const top = await checkoutTop(dir);
+  if (top === undefined) return { problem: "it is not in a git worktree" };
+  const trusted = await trustWorktree(run, repoDir, top);
+  if (typeof trusted === "string") return { problem: trusted };
+  const env = { ...ownerGitEnv(), GIT_NO_LAZY_FETCH: "1" };
+  const guarded = async (options: readonly string[], args: readonly string[], timeoutMs = 30_000): Promise<RunResult> => {
+    const guard = await guardRepo(run, repoDir, trusted.admin);
+    if ("problem" in guard) return { code: 1, stdout: "", stderr: `Klyro's clone cannot be trusted: ${guard.problem}` };
+    return run("git", [`--git-dir=${trusted.admin}`, `--work-tree=${top}`, ...SAFE_GIT_CONFIG, ...options, ...guard.args, ...args], { cwd: top, env, timeoutMs });
+  };
   // Reading config starts no program; git exits 1 when no key matches, higher when it cannot read it.
-  const listed = await git(["config", "--includes", "--null", "--name-only", "--get-regexp", "^(filter|diff|merge)\\."]);
-  if (listed.code > 1) return listed;
+  const listed = await guarded([], ["config", "--includes", "--null", "--name-only", "--get-regexp", "^(filter|diff|merge)\\."]);
+  if (listed.code > 1) return { problem: `its git config cannot be read: ${listed.stderr.trim()}` };
   const off = new Map<string, string[]>();
   for (const key of listed.stdout.split("\0")) {
     const [, section = "", name = ""] = /^(filter|diff|merge)\.(.+)\.[^.]+$/is.exec(key) ?? [];
     if (name === "") continue;
     // `-c` ends the key at the first "=", so such a driver cannot be turned off.
-    if (name.includes("=")) return { code: 1, stdout: "", stderr: `the git config names a ${section} driver "${name}", which Klyro cannot turn off` };
+    if (name.includes("=")) return { problem: `your git config names a ${section} driver "${name}", which Klyro cannot turn off` };
     off.set(`${section}.${name}`, driverOff(section, name));
   }
-  return git([...[...off.values()].flat(), "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"]);
+  const drivers = [...off.values()].flat();
+  return { git: (args, timeoutMs) => guarded(drivers, args, timeoutMs) };
+}
+
+/** The nearest folder from `dir` up that holds a `.git`, as git would find it. */
+async function checkoutTop(dir: string): Promise<string | undefined> {
+  for (let at = resolve(dir); ; at = dirname(at)) {
+    if (await lstat(join(at, ".git")).then(() => true, () => false)) return at;
+    if (dirname(at) === at) return undefined;
+  }
 }
