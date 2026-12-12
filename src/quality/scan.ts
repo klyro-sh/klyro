@@ -151,8 +151,14 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   const base = options.base ?? (await defaultBranch(options.worktree.git, owner, name));
   const head = await git(["rev-parse", "HEAD"]);
   // semgrep and osv-scanner read the files on disk, and the scan is kept for HEAD: they must be the same.
-  const uncommitted = () => git(["status", "--porcelain", "--untracked-files=no", SUBMODULE_COMMITS]);
-  if ((await uncommitted()) !== "") throw new ScanError(`the worktree has changes that are not committed; commit or stash them, so the scan covers exactly HEAD${await filterHint(options.worktree.git)}`);
+  const changedFiles = async () => {
+    // The files first: a HEAD that moves after that check is then still seen.
+    const status = await git(["status", "--porcelain", "--untracked-files=no", SUBMODULE_COMMITS]);
+    const now = await git(["rev-parse", "HEAD"]);
+    if (now !== head) throw new ScanError(`the worktree moved from ${head.slice(0, 7)} to ${now.slice(0, 7)} during the scan, so nothing was recorded; scan again`);
+    return status !== "";
+  };
+  if (await changedFiles()) throw new ScanError(`the worktree has changes that are not committed; commit or stash them, so the scan covers exactly HEAD${await filterHint(options.worktree.git)}`);
   const mergeBase = await git(["merge-base", base, head]);
   const changed = (await gitRaw(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULE_COMMITS, mergeBase, head])).split("\0").filter((f) => f !== "");
   const diff = await gitRaw(["-c", "core.quotePath=false", "diff", ...PLAIN_DIFF, "-U0", mergeBase, head]);
@@ -165,11 +171,7 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
     }
     tools.push(await runTool(tool, { ...options, head, mergeBase, changed, diff }));
   }
-  // The files first: a HEAD that moves after that check is then still seen.
-  const changedMeanwhile = (await uncommitted()) !== "";
-  const now = await git(["rev-parse", "HEAD"]);
-  if (now !== head) throw new ScanError(`the worktree moved from ${head.slice(0, 7)} to ${now.slice(0, 7)} during the scan, so nothing was recorded; scan again`);
-  if (changedMeanwhile) throw new ScanError("files in the worktree changed during the scan, so nothing was recorded; commit or undo the changes and scan again");
+  if (await changedFiles()) throw new ScanError("files in the worktree changed during the scan, so nothing was recorded; commit or undo the changes and scan again");
   return { version: 1, repo, head, base, mergeBase, at: new Date(options.now).toISOString(), tools };
 }
 
@@ -192,9 +194,14 @@ async function runScanner(options: ScanOptions, tool: ScannerName, args: readonl
  */
 const SCANNER_SETTING = /^(GITLEAKS|OSV|SEMGREP)_/;
 
-/** The environment without those variables, but with the owner's semgrep sign-in, which `semgrepConfig` may need. */
+/**
+ * The environment without those variables, but with the owner's semgrep
+ * sign-in, which `semgrepConfig` may need. A sign-in for another server goes
+ * too: without that server's address, semgrep would send it to semgrep.dev.
+ */
 function withoutScannerSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([key]) => key === "SEMGREP_APP_TOKEN" || !SCANNER_SETTING.test(key)));
+  const ownServer = Boolean(env.SEMGREP_URL) || Boolean(env.SEMGREP_APP_URL);
+  return Object.fromEntries(Object.entries(env).filter(([key]) => (key === "SEMGREP_APP_TOKEN" && !ownServer) || !SCANNER_SETTING.test(key)));
 }
 
 /** origin's default branch, such as origin/main; asks GitHub when the clone never recorded it. */

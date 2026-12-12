@@ -815,21 +815,30 @@ describe("klyro check scan on a real repo", () => {
     const c = await checkout();
     await c.git(c.wt, "branch", "other");
     await writeFile(join(c.wt, ".gitleaksignore"), "recorded\n");
-    await c.git(c.wt, "add", ".gitleaksignore");
+    await writeFile(join(c.wt, "b.ts"), "x // gitleaks:allow\n");
+    await c.git(c.wt, "add", ".gitleaksignore", "b.ts");
     await c.git(c.wt, "commit", "-qm", "recorded");
     const head = await revOf(c.wt);
-    // HEAD leaves once the scan has read it, and is back before the scan's last check.
+    // HEAD leaves right after the scan's first check, and is back before its last.
     let statuses = 0;
+    let left = false;
     const run: Runner = async (program, args, options) => {
       const command = gitCommand(args);
       if (command[0] === "status" && ++statuses === 2) await c.git(c.wt, "checkout", "-q", "klyro/2");
       const result = await c.run(program, args, options);
-      if (command[0] === "rev-parse" && statuses === 0) await c.git(c.wt, "checkout", "-q", "other");
+      if (command[0] === "rev-parse" && statuses === 1 && !left) {
+        left = true;
+        await c.git(c.wt, "checkout", "-q", "other");
+      }
       return result;
     };
     const { record, logs } = await scanOf(c.wt, join(c.root, "state"), run);
     expect(record.head).toBe(head);
-    expect(record.tools[0]?.findings).toEqual([expect.objectContaining({ rule: "scanner-config", file: ".gitleaksignore" })]);
+    // The first comes from the list of changed files, the second from the diff.
+    expect(record.tools[0]?.findings).toEqual([
+      expect.objectContaining({ rule: "scanner-config", file: ".gitleaksignore" }),
+      expect.objectContaining({ rule: "inline-suppression", file: "b.ts" }),
+    ]);
     expect(logs).toEqual([{ code: 0, stdout: expect.stringContaining("+recorded"), stderr: "" }]);
   });
 
@@ -841,8 +850,21 @@ describe("klyro check scan on a real repo", () => {
       `the worktree moved from ${head.slice(0, 7)} to `,
     );
     await expect(scanOf(c.wt, state, c.run, () => writeFile(join(c.wt, "src", "a.txt"), "late\n"))).rejects.toThrow(/files in the worktree changed during the scan/);
-    await expect(access(join(state, "checks"))).rejects.toThrow();
     await c.git(c.wt, "checkout", "-q", "--", ".");
+    // Also between reading HEAD and the first look at the files.
+    let read = false;
+    const early: Runner = async (program, args, options) => {
+      const result = await c.run(program, args, options);
+      if (!read && gitCommand(args)[0] === "rev-parse") {
+        read = true;
+        await c.git(c.wt, "commit", "-q", "--allow-empty", "-m", "early");
+      }
+      return result;
+    };
+    const scanned = { gitleaks: false };
+    await expect(scanOf(c.wt, state, early, async () => void (scanned.gitleaks = true))).rejects.toThrow(/the worktree moved from/);
+    expect(scanned.gitleaks).toBe(false);
+    await expect(access(join(state, "checks"))).rejects.toThrow();
     await scanOf(c.wt, state, c.run);
     await access(join(state, "checks"));
   });
@@ -886,6 +908,9 @@ describe("klyro check scan on a real repo", () => {
         expect(Object.keys(env).filter((key) => /^(GITLEAKS|OSV|SEMGREP)_/.test(key))).toEqual(["SEMGREP_APP_TOKEN"]);
         expect(env.PATH).toBe(process.env.PATH);
       }
+      // A sign-in for another server must not go to semgrep.dev.
+      vi.stubEnv("SEMGREP_URL", "https://semgrep.example.com");
+      for (const env of (await scanOf(c.wt, join(c.root, "state"), c.run)).envs) expect(Object.keys(env).filter((key) => key.startsWith("SEMGREP_"))).toEqual([]);
     } finally {
       vi.unstubAllEnvs();
     }
