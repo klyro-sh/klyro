@@ -48,11 +48,6 @@ export function scenarioDigest(scenario: string): string {
   return createHash("sha256").update(scenario.replace(/\r\n/g, "\n").trim()).digest("hex").slice(0, 12);
 }
 
-/** The scenario's numbered steps at the left margin, code blocks aside; 0 when it is written as prose or bullets. */
-export function numberedSteps(scenario: string): number {
-  return scenario.replace(/^(`{3,}|~{3,})[\s\S]*?^\1/gm, "").match(/^\d+[.)]\s/gm)?.length ?? 0;
-}
-
 /** For a brief whose scenario was taken out after a failed run: clears the red status that run left on the head. */
 export const NO_SCENARIO: ScenarioOutcome = { state: "success", description: "The brief has no scenario", problems: [] };
 
@@ -91,16 +86,16 @@ export function renderScenarioBlock(file: ScenarioFile, outcome: ScenarioOutcome
 }
 
 /**
- * Why a PR's head has not passed this scenario, or undefined when it has.
+ * Why a PR's head has not passed the scenario with this digest, or undefined when it has.
  * Only a status the owner's login set counts, as for the quality gate.
  */
-export function scenarioGap(statuses: readonly CommitStatus[], viewer: string, scenario: string): string | undefined {
+export function scenarioGap(statuses: readonly CommitStatus[], viewer: string, digest: string): string | undefined {
   const context = CHECK_CONTEXT.scenario;
   if (viewer.trim() === "") return `${context} cannot be checked: the GitHub login is unknown`;
   const status = statuses.find((s) => s.context === context);
   if (status === undefined) return `${context} not reported`;
   if (status.creator.toLowerCase() !== viewer.toLowerCase()) return `${context} was set by ${status.creator || "an unknown account"}, not ${viewer}`;
   if (status.state !== "success") return `${context} is ${status.state}`;
-  if (!status.description.endsWith(`; scenario ${scenarioDigest(scenario)}`)) return "the brief's scenario changed after it was run";
+  if (!status.description.endsWith(`; scenario ${digest}`)) return "the brief's scenario changed after it was run";
   return undefined;
 }

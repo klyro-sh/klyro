@@ -615,6 +615,7 @@ describe("klyro check report", () => {
     await refused({ issue, dirty: " M src/a.ts\n" }, /not committed \(src\/a\.ts\)/);
     await refused({ issue, dirty: "?? src/new.ts\n" }, /not committed \(src\/new\.ts\)/);
     await refused({ issue: briefWith("1. Run it.\n2. Stop it.\n\n```\n3. not a step\n```") }, /has 2 numbered steps but the result lists 1/);
+    await refused({ issue: briefWith("- Run it.\n- Stop it.") }, /has no numbered steps/);
     await refused({ issue: briefWith() }, /has no "## Scenario"/);
     await refused({ issue: "text" }, /has no brief/);
     await refused({ issue }, /someone other than the owner last edited/, HEAD, "mallory");

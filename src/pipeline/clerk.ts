@@ -442,7 +442,7 @@ class TrackRun {
     const mergeable = pull.mergeState === "clean" || pull.mergeState === "has_hooks";
     const gateGaps = this.switches.qualityGate ? qualityGateGaps(pull, this.viewer) : [];
     // The brief is read only where the answer matters: the switch is on and the head is green.
-    const scenario: ScenarioCheck = this.switches.scenarioBeforeMerge && green ? await this.scenario(ticket, pull) : { state: "not-needed" };
+    let scenario: ScenarioCheck = this.switches.scenarioBeforeMerge && green ? await this.scenario(ticket, pull, false) : { state: "not-needed" };
     this.watchGates(t, pr, pull, gateGaps, scenario, green, workerBusy);
 
     if (!(approved && green && mergeable)) {
@@ -472,6 +472,19 @@ class TrackRun {
 
     const dependencies = await this.newDependencies(pull);
     if (dependencies === undefined) return;
+    // Reads the brief again, for an edit since it was last read; true when the PR may go on.
+    const scenarioStands = async (): Promise<boolean> => {
+      if (!this.switches.scenarioBeforeMerge) return true;
+      scenario = await this.scenario(ticket, pull, true);
+      if (scenario.state === "unread") return false;
+      if (scenario.state !== "missing") return true;
+      this.watchGates(t, pr, pull, gateGaps, scenario, green, workerBusy);
+      this.notReady(key);
+      return false;
+    };
+    // A held ticket was asked about already: its brief is read again only once the answer lets it merge.
+    const waiting = ticket.status === "held";
+    if (!waiting && !(await scenarioStands())) return;
     if (!this.switches.autoMerge || ticket.askBeforeMerge || dependencies.length > 0) {
       // `klyro ticket approve-merge` is an unsigned go-ahead: it counts only where the track does not require signatures.
       const cliApproved =
@@ -481,6 +494,7 @@ class TrackRun {
         if (!(await this.askInbox(ticket, pull, dependencies, scenario.state === "passed"))) return;
       }
     }
+    if (waiting && !(await scenarioStands())) return;
     await this.merge(ticket, pull);
   }
 
@@ -511,9 +525,21 @@ class TrackRun {
    * `scenarioBeforeMerge` on. The brief comes from the issue, not from the
    * worker, and counts only while the owner was its last editor: anyone who
    * could edit the issue could otherwise take the scenario out.
+   *
+   * Once nothing is missing on a head, later runs use what was read then.
+   * `fresh` reads the brief whatever is known: the clerk does so right before
+   * it asks for a merge and before it merges, so a later edit is still seen.
    */
-  private async scenario(ticket: Ticket, pull: LinkedPull): Promise<ScenarioCheck> {
+  private async scenario(ticket: Ticket, pull: LinkedPull, fresh: boolean): Promise<ScenarioCheck> {
     const t = formatIssueRef(ticket.ref);
+    const key = formatIssueRef(pull.ref).toLowerCase();
+    const kept = this.state.scenarios[key];
+    if (!fresh && kept !== undefined && kept.head === pull.headSha) {
+      const result = this.scenarioResult(pull, kept.digest);
+      if (result.state !== "missing") return result;
+    }
+    // Only a brief read and trusted below is kept.
+    delete this.state.scenarios[key];
     let read;
     try {
       read = await this.deps.tracks.readBrief(ticket.ref);
@@ -526,15 +552,21 @@ class TrackRun {
       return { state: "missing", cause: "brief", why: `${why}, so whether it has a scenario is unknown; write the brief with \`klyro brief write\`` };
     }
     if (read.review === "untrusted") {
-      return { state: "missing", cause: "untrusted", why: `someone other than the owner last edited ${t}, so its scenario cannot be trusted; check the brief and write it again with \`klyro brief write\`, changing a word if it is right as it stands, since an unchanged text may not count as an edit` };
+      return { state: "missing", cause: "untrusted", why: `someone other than the owner last edited ${t}, so its scenario cannot be trusted; check the brief and write it again with \`klyro brief write\`, the same text if it is right as it stands` };
     }
     const text = read.brief.sections.Scenario;
-    if (text === "") return { state: "not-needed" };
-    const gap = scenarioGap(pull.statuses, this.viewer, text);
+    const digest = text === "" ? "" : scenarioDigest(text);
+    this.state.scenarios[key] = { head: pull.headSha, at: this.now, digest };
+    return this.scenarioResult(pull, digest);
+  }
+
+  private scenarioResult(pull: LinkedPull, digest: string): ScenarioCheck {
+    if (digest === "") return { state: "not-needed" };
+    const gap = scenarioGap(pull.statuses, this.viewer, digest);
     if (gap === undefined) return { state: "passed" };
     return {
       state: "missing",
-      cause: scenarioDigest(text),
+      cause: digest,
       why: `${gap}; the worker has a fresh helper run the brief's scenario on this head, then runs \`klyro check report --kind scenario\``,
     };
   }
@@ -791,6 +823,7 @@ class TrackRun {
       delete this.state.gateMissingSince[pr.toLowerCase()];
       delete this.state.gateMissingSince[`${pr.toLowerCase()}#scenario`];
       delete this.state.dependencies[pr.toLowerCase()];
+      delete this.state.scenarios[pr.toLowerCase()];
     }
     this.emit(`merged:${pr.toLowerCase()}`, { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` });
   }

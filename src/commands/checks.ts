@@ -6,8 +6,9 @@ import { type ContextDeps, createTrackService, signIn } from "../context.js";
 import { fetchViewer, type GitHubClient } from "../github/client.js";
 import { fetchLinkedPulls, type LinkedPull, readPull, setCommitStatus, setPullBody } from "../github/pulls.js";
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
-import { NO_SCENARIO, numberedSteps, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
+import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
 import { isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
+import { numberedSteps } from "../tickets/brief.js";
 import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
@@ -168,6 +169,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       return publish(at, "scenario", "### Scenario: none\n\nThe brief has no scenario any more.", NO_SCENARIO);
     }
     const steps = numberedSteps(scenario);
+    if (steps === 0) throw new Error(`${formatIssueRef(ticket)}'s "## Scenario" has no numbered steps, so a run cannot be checked for every step; ask your manager with \`klyro worker ask\` to number them ("1. ", "2. ")`);
     if (file.steps.length < steps) throw new Error(`the scenario has ${steps} numbered steps but the result lists ${file.steps.length}; list every step, with \`not-run\` for one the helper did not run`);
     const outcome = settleScenario(file, scenario);
     await publish(at, "scenario", renderScenarioBlock(file, outcome), outcome);

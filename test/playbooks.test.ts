@@ -7,7 +7,7 @@ import { guardBash, guardFile, pluginDir, sessionStartContext } from "../src/plu
 import { GUARD_HOOKS, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService } from "../src/sessions/service.js";
-import { BRIEF_END, BRIEF_START, BriefError, BriefMarkerError, briefHash, extractBrief, parseBrief, renderBrief, SECURITY_TEMPLATE, withBrief } from "../src/tickets/brief.js";
+import { BRIEF_END, BRIEF_START, BriefError, BriefMarkerError, briefHash, extractBrief, numberedSteps, parseBrief, renderBrief, SECURITY_TEMPLATE, withBrief } from "../src/tickets/brief.js";
 import { parseReviewRecord, ReviewRecordError } from "../src/tickets/review.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
 import { FakeGitHub } from "./fake-github.js";
@@ -232,6 +232,17 @@ describe("parseBrief", () => {
   });
 });
 
+describe("a brief's scenario", () => {
+  it("must number its steps to be written, outside code blocks; an older one stays readable", () => {
+    const withScenario = (text: string) => `${WRITABLE}\n## Scenario\n\n${text}\n`;
+    for (const text of ["- Run it.\n- Stop it.", "Run it, then stop it.", "```\n1. Run it.\n```", "- Run it.\n  1. nested"]) {
+      expect(() => parseBrief(withScenario(text), "write"), text).toThrow(/must number its steps/);
+      expect(parseBrief(withScenario(text)).sections.Scenario).toBe(text);
+    }
+    expect(numberedSteps(parseBrief(withScenario("Setup first.\n\n1. Run it.\n   1. nested\n2) Stop it."), "write").sections.Scenario)).toBe(2);
+  });
+});
+
 describe("parseReviewRecord", () => {
   it("accepts a complete record and lists every problem of a bad one", () => {
     expect(parseReviewRecord(reviewRecord(WRITABLE)).findings[0]?.disposition).toBe("declined");
@@ -380,6 +391,27 @@ describe("klyro brief", () => {
     await expect(klyro("brief", "write", "o/r#2", "--file", "-", "--note", "n")).rejects.toThrow(/is ready; a revised brief needs a new review/);
     await writeFile(record, reviewRecord(revised));
     expect(await klyro("brief", "write", "o/r#2", "--file", "-", "--note", "n", "--reviewed", record)).toBe("Revised the brief of o/r#2.\n");
+    expect(await klyro("brief", "check", "o/r#2")).toBe("o/r#2: the brief is complete; reviewed.\n");
+  });
+
+  it("affirms an unchanged brief after someone else edited the issue: the owner is its last editor again", async () => {
+    const gh = briefWorld();
+    const { klyro, setInput, paths } = await cli(gh);
+    const record = join(paths.stateDir, "..", "review.json");
+    await writeFile(record, reviewRecord(WRITABLE));
+    setInput(WRITABLE);
+    await klyro("brief", "write", "o/r#2", "--file", "-", "--reviewed", record, "--ready");
+    gh.issue("o/r#2").body += "\nMe too!\n";
+    gh.issue("o/r#2").lastEditedBy = "mallory";
+    expect(await klyro("brief", "check", "o/r#2")).toContain("last edited by someone other than the owner");
+
+    const write = ["brief", "write", "o/r#2", "--file", "-", "--reviewed", record];
+    await expect(klyro(...write)).rejects.toThrow(/say what changed with --note/);
+    expect(await klyro(...write, "--note", "mallory added a comment below it")).toBe("Affirmed, unchanged: the brief of o/r#2.\n");
+    expect(gh.issue("o/r#2").lastEditedBy).toBe("owner");
+    expect(gh.issue("o/r#2").body).toMatch(/<!-- klyro:affirmed at=\S+ -->/);
+    expect(gh.issue("o/r#2").body).toContain("Me too!");
+    expect(gh.issue("o/r#2").comments.at(-1)).toContain("checked again and stands unchanged. mallory added");
     expect(await klyro("brief", "check", "o/r#2")).toBe("o/r#2: the brief is complete; reviewed.\n");
   });
 

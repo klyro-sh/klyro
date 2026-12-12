@@ -28,7 +28,7 @@ What changes for whom, and why.
 
 ## Scenario
 
-(Optional; delete this section if there is none.) Steps a fresh helper runs, and what it must see.
+(Optional; delete this section if there is none. Number the steps a fresh helper runs, as "1. <step>, and what it must see".)
 
 ## Security
 
@@ -114,7 +114,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
 
   brief
     .command("write <ticket>")
-    .description("Put a brief into the ticket's issue body, replacing the old one")
+    .description("Put a brief into the ticket's issue body, replacing the old one; the same text again affirms it after someone else edited the issue")
     .requiredOption("--file <path>", "the brief in markdown; - reads standard input")
     .option("--note <text>", "what changed and why; required when revising a brief")
     .option("--ready", "then move the ticket from new to ready; needs --reviewed")
@@ -128,7 +128,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
         ...(options.ready ? { ready: true } : {}),
         ...(review !== undefined ? { review } : {}),
       });
-      print(`${result.revised ? "Revised" : "Wrote"} the brief of ${formatIssueRef(ref)}${result.readied ? "; it is ready" : ""}.`);
+      print(`${result.affirmed ? "Affirmed, unchanged:" : result.revised ? "Revised" : "Wrote"} the brief of ${formatIssueRef(ref)}${result.readied ? "; it is ready" : ""}.`);
     });
 
   const hook = program.command("hook").description("Claude Code hooks for Klyro sessions; the plugin runs these");

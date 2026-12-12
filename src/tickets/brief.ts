@@ -17,6 +17,13 @@ export const BRIEF_END = "<!-- /klyro:brief -->";
  */
 const REVIEWED = /^<!-- klyro:reviewed sha256=([0-9a-f]{64}) -->$/;
 const REVIEWED_PREFIX = "<!-- klyro:reviewed";
+/**
+ * The line `klyro brief write` adds when it writes a brief that is already in
+ * the body word for word: the time makes the body differ, so GitHub records
+ * the owner as its last editor.
+ */
+const AFFIRMED = /^<!-- klyro:affirmed at=\S+ -->$/;
+const AFFIRMED_PREFIX = "<!-- klyro:affirmed";
 
 export const SECTIONS = ["Goal", "Acceptance", "Scenario", "Security", "Out of scope", "Accepted edge cases"] as const;
 export type SectionName = (typeof SECTIONS)[number];
@@ -126,6 +133,8 @@ export function extractBrief(body: string): ExtractedBrief {
   if (block === undefined) return { kind: "none" };
   if (block.end === undefined) return { kind: "unterminated" };
   const inner = lines.slice(block.start + 1, block.end);
+  const affirmed = inner.findIndex((line) => line.trim() !== "");
+  if (affirmed !== -1 && AFFIRMED.test((inner[affirmed] ?? "").trim())) inner.splice(affirmed, 1);
   const first = inner.findIndex((line) => line.trim() !== "");
   const reviewed = first === -1 ? undefined : REVIEWED.exec((inner[first] ?? "").trim())?.[1];
   if (reviewed === undefined) return { kind: "found", text: inner.join("\n").trim() };
@@ -149,7 +158,7 @@ export function briefHash(brief: Brief, ref: IssueRef): string {
 export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
   const sections = new Map<SectionName, string>();
   const problems: string[] = [];
-  if (text.includes(BRIEF_START) || text.includes(BRIEF_END) || text.includes(REVIEWED_PREFIX)) {
+  if (text.includes(BRIEF_START) || text.includes(BRIEF_END) || text.includes(REVIEWED_PREFIX) || text.includes(AFFIRMED_PREFIX)) {
     problems.push("the brief must not contain Klyro's markers; write them as `klyro:brief` without the comment");
   }
   let current: SectionName | undefined;
@@ -188,6 +197,10 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
   if (mode === "write") {
     problems.push(...securityProblems(sections.get("Security") ?? ""));
     problems.push(...acceptanceProblems(acceptance));
+    const scenario = sections.get("Scenario") ?? "";
+    if (scenario !== "" && numberedSteps(scenario) === 0) {
+      problems.push(`"## Scenario" must number its steps ("1. ", "2. ") at the start of the line, so a run can be checked for every step; or leave the section out`);
+    }
   }
   if (problems.length > 0) throw new BriefError(problems);
   const all = Object.fromEntries(SECTIONS.map((name) => [name, sections.get(name) ?? ""])) as Record<SectionName, string>;
@@ -289,10 +302,11 @@ export class BriefMarkerError extends Error {
  * one after the issue's own text. Text outside the markers is kept as it is.
  * Refuses a body with a start marker but no end marker. `reviewed`, the
  * brief's hash from a matching review record, is kept as a marker line; a
- * write without one drops any old marker.
+ * write without one drops any old marker. `affirmedAt` adds the line that
+ * makes an unchanged brief an edit (see AFFIRMED).
  */
-export function withBrief(body: string, brief: Brief, reviewed?: string): string {
-  const blockLines = [BRIEF_START, ...(reviewed !== undefined ? [`${REVIEWED_PREFIX} sha256=${reviewed} -->`] : []), renderBrief(brief), BRIEF_END];
+export function withBrief(body: string, brief: Brief, reviewed?: string, affirmedAt?: string): string {
+  const blockLines = [BRIEF_START, ...(affirmedAt !== undefined ? [`${AFFIRMED_PREFIX} at=${affirmedAt} -->`] : []), ...(reviewed !== undefined ? [`${REVIEWED_PREFIX} sha256=${reviewed} -->`] : []), renderBrief(brief), BRIEF_END];
   const lines = body.split(/\r?\n/);
   const block = findBlock(lines);
   if (block === undefined) {
@@ -309,6 +323,12 @@ function checked(body: string): string {
     throw new Error("the brief would not be readable in this issue body: the issue's own text has an unclosed code fence; close it on GitHub first");
   }
   return body;
+}
+
+/** The scenario's numbered steps at the left margin, code blocks aside. */
+export function numberedSteps(scenario: string): number {
+  const fences = new Fences();
+  return scenario.split(/\r?\n/).filter((line) => !fences.step(line) && /^\d+[.)]\s+\S/.test(line)).length;
 }
 
 function listItems(text: string): string[] {

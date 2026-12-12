@@ -370,8 +370,9 @@ export class FakeGitHub {
       if (issue === undefined) return json(404, { message: "Not Found" });
       if (body?.state === "closed") issue.state = "CLOSED";
       if (typeof body?.body === "string") {
+        // The stricter reading of GitHub: the same body again is no edit, so its editor stays.
+        if (issue.body !== body.body) issue.lastEditedBy = this.viewer;
         issue.body = body.body;
-        issue.lastEditedBy = this.viewer;
       }
       return json(200, { number: issue.number, state: issue.state.toLowerCase() });
     }

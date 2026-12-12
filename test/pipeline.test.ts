@@ -581,7 +581,10 @@ describe("clerk", () => {
       await run("mallory");
       expect(await w.told()).toHaveLength(1);
       await run("owner");
+      // Read again once it has settled and would merge.
+      w.clock.advance(SETTLE_MS);
       await run("mallory");
+      expect(w.gh.merges).toEqual([]);
       expect(await w.told()).toHaveLength(2);
     });
 
@@ -654,6 +657,51 @@ describe("clerk", () => {
       await ask.clerk().run();
       const [question] = await ask.inbox.store.list({ pr: "o/r#10" });
       expect(question?.posted.evidence?.map((e) => e.fact)).toContain("The brief's scenario passed on this head (klyro/scenario)");
+    });
+
+    it("reads the brief once for a waiting PR whose scenario passed, and again before it merges", async () => {
+      const w = await setup();
+      const reads = () => w.gh.requests.filter((r) => r.operation === "KlyroIssueBrief").length;
+      w.gh.statuses.push(status(HEAD));
+      w.pull.reviews = [];
+      await w.settle();
+      expect(reads()).toBe(1);
+      // Edited while it waited for a review: seen before the merge, though the status still says passed.
+      w.gh.issue("o/r#2").body = bodyWith(EDITED);
+      w.pull.reviews = [{ state: "APPROVED", oid: HEAD }];
+      await w.settle();
+      expect(w.gh.merges).toEqual([]);
+      expect((await w.told())[0]).toContain("the brief's scenario changed after it was run");
+      w.gh.statuses.push(status(HEAD, EDITED));
+      await w.settle();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("sees a scenario edited while the merge question waited, before the owner's answer merges it", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0", scenarioBeforeMerge: "true", requireSignature: "false" }, { inbox: true });
+      w.gh.issue("o/r#2").body = bodyWith(SCENARIO);
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      w.gh.statuses.push(status(HEAD));
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.labels("o/r#2")).toEqual(["klyro:held"]);
+      const reads = () => w.gh.requests.filter((r) => r.operation === "KlyroIssueBrief").length;
+      const before = reads();
+      await w.clerk().run();
+      expect(reads()).toBe(before);
+
+      w.gh.issue("o/r#2").body = bodyWith(EDITED);
+      await w.clerk().approveMerge(parseIssueRef("o/r#2"));
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      expect((await w.log()).filter((e) => e.type === "scenario-missing")).toHaveLength(1);
+
+      w.gh.statuses.push(status(HEAD, EDITED));
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
     });
 
     it("changes nothing with the switch off: the clerk merges and never reads the brief", async () => {
