@@ -103,6 +103,17 @@ async function world() {
 }
 
 describe("Now view", () => {
+  it("drops a held ticket once its merge question has a signed answer", async () => {
+    const w = await world();
+    const held = async () => (await w.views.now()).needsYou.filter((n) => n.kind === "held").length;
+    await w.store.post(sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", askFirst: "merge" }));
+    expect(await held()).toBe(1);
+    await w.store.answer("merge-4", { chosen: "disk", by: "page" });
+    expect(await held()).toBe(1);
+    await w.store.answer("merge-4", { chosen: "disk", by: "page", signature: { credentialId: "k", nonce: "n", assertion: {} } });
+    expect(await held()).toBe(0);
+  });
+
   it("lists what needs the owner, the board in status columns, sessions and health", async () => {
     const w = await world();
     await w.store.post(sampleDecision({ id: "cache" }));

@@ -11,6 +11,8 @@ import type { DecisionView } from "../decisions/inbox.js";
 import { optionLabel } from "../decisions/model.js";
 import { startInboxServer } from "../web/server.js";
 import { awayControl, portalActions } from "../web/actions.js";
+import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
+import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
 import { createAdminService } from "./admin.js";
 
@@ -147,7 +149,8 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const terminal = sessionTerminals(deps, print);
       const away = awayControl(deps);
       const admin = createAdminService(deps, views, passkeys);
-      const running = await startInboxServer({ inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, terminal, admin });
+      const onAnswered = clerkAfterMergeAnswer(() => clerkOnce(deps, { dryRun: false }), print);
+      const running = await startInboxServer({ inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, terminal, admin, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
       // The remote settings and the serve record are read again on every tick, so
       // `klyro remote setup` and `klyro remote off` take effect within REBIND_EVERY_MS, with no restart.
@@ -160,6 +163,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
         start: (record, login) =>
           startRemoteServer({
             inbox: box,
+            onAnswered,
             views,
             settings,
             updates,

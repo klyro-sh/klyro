@@ -30,7 +30,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
 });
 
-async function serve(options: { ui?: boolean; updates?: UpdatesService; feed?: boolean } = {}) {
+async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   if (options.ui !== false) {
@@ -85,6 +85,7 @@ async function serve(options: { ui?: boolean; updates?: UpdatesService; feed?: b
     settings,
     roles,
     uiDir,
+    onAnswered: (d) => options.onAnswered?.(d.posted.id),
     ...(options.updates !== undefined ? { updates: options.updates } : {}),
     ...(feed !== undefined ? { feed } : {}),
   });
@@ -151,7 +152,8 @@ describe("inbox server", () => {
   });
 
   it("registers a passkey, signs an ask-first answer, and tells the track's manager", async () => {
-    const { api, origin, inbox, events } = await serve();
+    const recorded: string[] = [];
+    const { api, origin, inbox, events } = await serve({ onAnswered: (id) => recorded.push(id) });
     const key = new SoftAuthenticator(origin);
     const options = await api("/api/passkey/options", {});
     expect((await api("/api/passkey/register", { response: key.register(options.body as { challenge: string }) })).body).toEqual({ registered: true });
@@ -185,6 +187,8 @@ describe("inbox server", () => {
     expect(mismatched.status).toBe(403);
     expect((await api("/api/decisions/deploy/answer", { chosen: "disk", note: "", digest: "stale" })).status).toBe(409);
     expect((await api("/api/passkey/options", {})).status).toBe(403);
+    // Only the answer that was recorded is passed on (it starts the clerk for a merge).
+    expect(recorded).toEqual(["deploy"]);
   });
 });
 

@@ -1,0 +1,31 @@
+import type { Decision } from "../decisions/model.js";
+import { isClerkMergeQuestion } from "../pipeline/clerk.js";
+
+/**
+ * Starts a clerk run when the owner answers the clerk's merge question on the
+ * page, so the merge does not wait for the next scheduled run. The clerk
+ * checks the answer, its signature and the PR itself, as on every run. One run
+ * at a time: an answer given during a run gets one more run after it. A
+ * failed run, or one that finds the scheduled clerk busy, leaves the answer to
+ * the next scheduled run.
+ */
+export function clerkAfterMergeAnswer(run: () => Promise<unknown>, log: (line: string) => void): (decision: Decision) => void {
+  let running = false;
+  let again = false;
+  const start = async (): Promise<void> => {
+    running = true;
+    try {
+      do {
+        again = false;
+        await run().catch((error: unknown) => log(`The clerk run after a merge answer failed: ${(error as Error).message}`));
+      } while (again);
+    } finally {
+      running = false;
+    }
+  };
+  return (decision) => {
+    if (!isClerkMergeQuestion(decision)) return;
+    if (running) again = true;
+    else void start();
+  };
+}

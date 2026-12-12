@@ -334,8 +334,8 @@ export const feedEventSchema = z
   .discriminatedUnion("type", [
     z.strictObject({
       type: z.literal("decision"),
-      /** "posted" for a new open decision; "answered" or "withdrawn" when it changes. */
-      change: z.enum(["posted", "answered", "withdrawn"]),
+      /** "posted" for a new open decision; "answered", "acted" (the asker acted on the answer) or "withdrawn" when it changes. */
+      change: z.enum(["posted", "answered", "acted", "withdrawn"]),
       id: z.string(),
       track: z.string(),
       question: z.string(),

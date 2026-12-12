@@ -1,6 +1,7 @@
 import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
 import type { DecisionStore } from "../decisions/store.js";
+import { isClerkMergeQuestion } from "../pipeline/clerk.js";
 import type { EventBus } from "../events/bus.js";
 import type { Escalation } from "../pipeline/state.js";
 import { activityJson } from "../sessions/activity.js";
@@ -67,8 +68,10 @@ export class WebViews {
       Promise.all(entries.map((entry) => this.board(entry, options.refresh === true))),
       this.sessionRows(),
       this.checks(options.refresh === true).then((checks) => checks.map(({ name, status, detail }): HealthItem => ({ name, status, detail }))),
-      this.deps.store.list({ status: "open" }),
+      this.deps.store.list(),
     ]);
+    const open = decisions.filter((d) => d.status === "open");
+    const answered = decisions.filter((d) => d.status === "answered" && d.acted === undefined && isClerkMergeQuestion(d));
     const managers = await Promise.all(
       entries.map((entry) =>
         this.managerCheck(entry, sessions.rows).catch(
@@ -80,7 +83,7 @@ export class WebViews {
     const now = this.deps.clock.now();
 
     const needsYou: NeedItem[] = [];
-    for (const d of decisions) needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions" });
+    for (const d of open) needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions" });
     for (const item of await this.stillStuck(sessions.rows)) needsYou.push(item);
     for (const s of sessions.rows) {
       // The triage waiting or quiet; a manager's shows through its health check below.
@@ -90,6 +93,8 @@ export class WebViews {
     for (const board of boards) {
       if (board.error !== undefined) needsYou.push({ kind: "health", text: `${board.ref} could not be read: ${board.error}`, link: board.url });
       for (const t of board.columns.held) {
+        // The owner answered; the clerk has yet to act on it. An unsigned answer counts only where the track asks for no signature.
+        if (answered.some((d) => d.posted.ticket?.toLowerCase() === t.ref.toLowerCase() && (!board.requireSignature || d.answer?.signature !== undefined))) continue;
         needsYou.push({
           kind: "held",
           text: `${t.ref} waits for your merge approval: ${t.title}`,
