@@ -25,9 +25,10 @@ describe("renderPlist", () => {
     expect(plist).not.toContain("StartInterval");
   });
 
-  it("never runs a job at background priority, and gives the one that serves the page the most", () => {
+  it("never runs a job at background priority, and gives interactive priority only to a job that asks for it", () => {
     const type = (plist: string) => /<key>ProcessType<\/key>\s*<string>(\w+)<\/string>/.exec(plist)?.[1];
-    expect(type(renderPlist({ name: "inbox", program: ["/bin/x"] }, "/logs"))).toBe("Interactive");
+    expect(type(renderPlist({ name: "inbox", program: ["/bin/x"], priority: "interactive" }, "/logs"))).toBe("Interactive");
+    expect(type(renderPlist({ name: "web", program: ["/bin/x"] }, "/logs"))).toBe("Standard");
     expect(type(renderPlist({ name: "runner", program: ["/bin/x"], intervalSeconds: 900 }, "/logs"))).toBe("Standard");
   });
 

@@ -63,8 +63,8 @@ export function renderPlist(job: JobSpec, logsDir: string): string {
     key("StandardOutPath", str(join(logsDir, `${job.name}.out.log`))),
     key("StandardErrorPath", str(join(logsDir, `${job.name}.err.log`))),
     // Never Background: on a busy Mac it starves the job and all it starts, a tmux server and its sessions included,
-    // and a command that takes milliseconds takes seconds. The job kept running serves the owner's page.
-    key("ProcessType", str(job.intervalSeconds === undefined ? "Interactive" : "Standard")),
+    // and a command that takes milliseconds takes seconds.
+    key("ProcessType", str(job.priority === "interactive" ? "Interactive" : "Standard")),
     `</dict>`,
     `</plist>`,
     ``,

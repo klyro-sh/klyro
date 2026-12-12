@@ -1364,6 +1364,8 @@ describe("install", () => {
       node: "/usr/local/bin/node",
       bin: "/k/dist/bin.js",
     });
+    // Only the portal: the owner waits on its page.
+    expect(specs.filter((s) => s.priority === "interactive").map((s) => s.name)).toEqual(["inbox"]);
     expect(specs).toEqual([
       { name: "runner", program: ["/usr/local/bin/node", "/k/dist/bin.js", "runner"], intervalSeconds: 900, env: { PATH: "/opt/homebrew/bin:/usr/bin", KLYRO_STATE_DIR: "/s" } },
       { name: "clerk", program: ["/usr/local/bin/node", "/k/dist/bin.js", "clerk"], intervalSeconds: 600, env: { PATH: "/opt/homebrew/bin:/usr/bin", KLYRO_STATE_DIR: "/s" } },

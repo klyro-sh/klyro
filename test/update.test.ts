@@ -103,6 +103,23 @@ describe("klyro update", () => {
     expect(lines).toContain(`updated ${before.slice(0, 7)} to ${target.slice(0, 7)}`);
   });
 
+  it("says it waits until the runner and clerk are done, then that it switches versions", async () => {
+    await pushNewCommit();
+    let whileWaiting: string[] = [];
+    await runUpdate(
+      deps({
+        quiet: async (fn) => {
+          whileWaiting = [...lines];
+          return fn();
+        },
+      }),
+    );
+    const switching = "switching to the new version and restarting the jobs";
+    expect(whileWaiting.at(-1)).toBe("waiting for any runner or clerk run to finish");
+    expect(whileWaiting).not.toContain(switching);
+    expect(lines[whileWaiting.length]).toBe(switching);
+  });
+
   it("does nothing when the clone and its build are current", async () => {
     const result = await runUpdate(deps());
     expect(result.updated).toBe(false);

@@ -12,10 +12,10 @@ export interface InstallDeps {
 }
 
 /** Scheduled jobs, with how often they run (SPEC "Components"); one without an interval is kept running. */
-export const JOBS: ReadonlyArray<{ readonly name: string; readonly args: readonly string[]; readonly intervalSeconds?: number }> = [
+export const JOBS: ReadonlyArray<{ readonly name: string; readonly args: readonly string[] } & Pick<JobSpec, "intervalSeconds" | "priority">> = [
   { name: "runner", args: ["runner"], intervalSeconds: 15 * 60 },
   { name: "clerk", args: ["clerk"], intervalSeconds: 10 * 60 },
-  { name: "inbox", args: ["inbox", "serve"] },
+  { name: "inbox", args: ["inbox", "serve"], priority: "interactive" },
   // Each step does its work only once a day (the scorecard once a week).
   { name: "daily", args: ["daily"], intervalSeconds: 60 * 60 },
 ];
@@ -39,6 +39,7 @@ export function jobSpecs(deps: Pick<InstallDeps, "env" | "node" | "bin">): JobSp
     name: job.name,
     program: [deps.node, deps.bin, ...job.args],
     ...(job.intervalSeconds !== undefined ? { intervalSeconds: job.intervalSeconds } : {}),
+    ...(job.priority !== undefined ? { priority: job.priority } : {}),
     env,
   }));
 }
