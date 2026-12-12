@@ -163,6 +163,9 @@ export function isTestPath(path: string): boolean {
 
 type Git = (args: readonly string[]) => Promise<RunResult>;
 
+/** A submodule moved to another commit needs review too, whatever `diff.ignoreSubmodules` or .gitmodules says. */
+const SUBMODULES = "--ignore-submodules=dirty";
+
 const splitZ = (text: string) => text.split("\0").filter((f) => f !== "");
 
 /**
@@ -206,9 +209,9 @@ export async function historyProblems(git: Git, file: FindingsFile, head: string
   if ((await git(["merge-base", "--is-ancestor", reviewed, head])).code !== 0) {
     // A rebase: what the PR changes now, or changed then, and whose content moved since the review.
     const lists = await Promise.all([
-      git(["diff", "--name-only", "-z", "--no-renames", `${base}...${head}`]),
-      git(["diff", "--name-only", "-z", "--no-renames", `${base}...${reviewed}`]),
-      git(["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", reviewed, head]),
+      git(["diff", "--name-only", "-z", "--no-renames", SUBMODULES, `${base}...${head}`]),
+      git(["diff", "--name-only", "-z", "--no-renames", SUBMODULES, `${base}...${reviewed}`]),
+      git(["diff", "--name-only", "-z", "--no-renames", SUBMODULES, "--no-ext-diff", "--no-textconv", reviewed, head]),
     ]);
     const failed = lists.find((l) => l.code !== 0);
     if (failed !== undefined) {
@@ -227,6 +230,7 @@ export async function historyProblems(git: Git, file: FindingsFile, head: string
     "--format=%x01%H",
     "--name-status",
     "--no-renames",
+    SUBMODULES,
     "--diff-merges=dense-combined",
     `${reviewed}..${head}`,
     "--not",

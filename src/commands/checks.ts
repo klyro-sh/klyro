@@ -7,9 +7,9 @@ import { fetchViewer, type GitHubClient } from "../github/client.js";
 import { fetchLinkedPulls, type LinkedPull, readPull, setCommitStatus, setPullBody } from "../github/pulls.js";
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
-import { isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
-import { Workspaces } from "../sessions/git.js";
-import { openWorktree } from "../sessions/safe-git.js";
+import { FILTER_HINT, isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
+import { fetchBranches, Workspaces } from "../sessions/git.js";
+import { NOT_A_WORKTREE, type OpenWorktree, openWorktree, type WorktreeGit } from "../sessions/safe-git.js";
 import { numberedSteps } from "../tickets/brief.js";
 import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js";
 import { safeText } from "../text.js";
@@ -18,19 +18,34 @@ import type { CommandIo } from "./tracks.js";
 /** `klyro check scan` and `klyro check report`: the quality gate and the scenario result a worker records before its PR is ready. */
 export function registerCheckCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
+  const workspaces = new Workspaces(deps.run, deps.paths.stateDir);
+
+  /**
+   * These commands run outside the sandbox, so they run git only in a worktree
+   * of Klyro's clone: a worker can write any other checkout's git config.
+   */
+  const openAt = async (repoDir: string | undefined, dir: string): Promise<OpenWorktree> => {
+    const opened = repoDir === undefined ? { problem: NOT_A_WORKTREE } : await openWorktree(deps.run, repoDir, dir);
+    if ("problem" in opened) {
+      throw new Error(`\`klyro check\` works only in a worktree of Klyro's own clone of the repo, and ${dir} cannot be used: ${opened.problem}; run this in the ticket's worktree or name it with --dir`);
+    }
+    return opened;
+  };
+
   const check = program.command("check").description("The quality gate: scan a PR's diff, and record its security and code review, and its scenario, on the PR");
 
   check
     .command("scan")
     .description("Run the installed scanners (gitleaks, osv-scanner, semgrep) on what this branch changes since its base; no model runs")
-    .option("--dir <path>", "the worktree to scan; the current folder when omitted")
+    .option("--dir <path>", "the ticket's worktree, made by Klyro; the current folder when omitted")
     .option("--base <ref>", "the branch the PR goes into, such as origin/main; the remote's default branch when omitted")
     .option("--json", "print the scan as JSON")
     .action(async (options: { dir?: string; base?: string; json?: boolean }) => {
       const { config } = await loadConfig(deps.paths.configFile);
+      const dir = options.dir ?? process.cwd();
       const record = await runScan({
         run: deps.run,
-        dir: options.dir ?? process.cwd(),
+        worktree: await openAt(await workspaces.repoDirOf(dir), dir),
         ...(options.base !== undefined ? { base: options.base } : {}),
         semgrepConfig: config.qualityGate.semgrepConfig,
         now: (deps.clock ?? systemClock).now(),
@@ -61,7 +76,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     .requiredOption("--kind <kind>", `one of ${CHECK_KINDS.join(", ")}`)
     .requiredOption("--file <path>", "the findings or scenario result file (JSON; see the klyro:worker playbook)")
     .option("--ticket <issue>", "the ticket the PR closes; KLYRO_REF when omitted")
-    .option("--dir <path>", "the worktree; the current folder when omitted")
+    .option("--dir <path>", "the ticket's worktree, made by Klyro; the current folder when omitted")
     .action(async (options: { kind: string; file: string; ticket?: string; dir?: string }) => {
       if (!(CHECK_KINDS as readonly string[]).includes(options.kind)) throw new Error(`--kind must be one of ${CHECK_KINDS.join(", ")}, not "${options.kind}"`);
       const kind = options.kind as CheckKind;
@@ -82,20 +97,19 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       await reportFindings(kind, parsed.file, ticket(), dir);
     });
 
-  const gitIn = (dir: string) => (args: readonly string[]) => deps.run("git", ["-C", dir, ...args], { timeoutMs: 30_000 });
-
   /** The ticket's open PR by the owner, whose head this worktree must be at. */
-  const pullAtHead = async (ticket: IssueRef, dir: string): Promise<{ client: GitHubClient; pull: LinkedPull; head: string }> => {
+  const pullAtHead = async (ticket: IssueRef, dir: string): Promise<{ client: GitHubClient; pull: LinkedPull; head: string; git: WorktreeGit }> => {
     const client = await signIn(deps);
     const viewer = (await fetchViewer(client)).login;
     const pull = (await fetchLinkedPulls(client, ticket)).find((p) => p.state === "open" && p.author.toLowerCase() === viewer.toLowerCase());
     if (pull === undefined) throw new Error(`${formatIssueRef(ticket)} has no open pull request of yours that closes it`);
-    const local = await gitIn(dir)(["rev-parse", "HEAD"]);
+    const { git } = await openAt(workspaces.repoDir(pull.ref.owner, pull.ref.repo), dir);
+    const local = await git(["rev-parse", "HEAD"]);
     const head = local.stdout.trim();
     if (local.code !== 0 || head !== pull.headSha) {
       throw new Error(`this worktree is at ${head.slice(0, 7) || "an unknown commit"} but ${formatIssueRef(pull.ref)} is at ${pull.headSha.slice(0, 7)}; push or pull first, so the report covers the PR's head`);
     }
-    return { client, pull, head };
+    return { client, pull, head, git };
   };
 
   /** Writes the block into the PR body, then sets the status: a passed gate always has its record written down. */
@@ -121,14 +135,13 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
   };
 
   const reportFindings = async (kind: FindingsKind, findings: FindingsFile, ticket: IssueRef, dir: string): Promise<void> => {
-    const git = gitIn(dir);
     const at = await pullAtHead(ticket, dir);
-    const { pull, head } = at;
+    const { pull, head, git } = at;
     const { config } = await loadConfig(deps.paths.configFile);
     const scan = kind === "security" ? await loadScan(deps.paths.stateDir, `${pull.ref.owner}/${pull.ref.repo}`, head) : undefined;
     // The PR's own base, fresh: what the scan must cover and what review history is measured against.
     const base = `origin/${pull.baseRef}`;
-    await deps.run("git", ["-C", dir, "fetch", "--quiet", "origin", pull.baseRef], { timeoutMs: 120_000 });
+    await fetchBranches(git, pull.ref.owner, pull.ref.repo, pull.baseRef);
     const settlement = settle({
       kind,
       file: findings,
@@ -152,18 +165,13 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       throw new Error(`the scenario ran on ${file.head.slice(0, 7)} but ${formatIssueRef(at.pull.ref)} is at ${at.head.slice(0, 7)}; run it again on that head with a new helper`);
     }
     // The helper ran the files on disk, and the pass counts for the head: they must be the same, a file never added included.
-    const { owner, repo } = at.pull.ref;
-    const worktree = await openWorktree(deps.run, new Workspaces(deps.run, deps.paths.stateDir).repoDir(owner, repo), dir);
-    if ("problem" in worktree) {
-      throw new Error(`a scenario is reported only from a worktree of Klyro's clone of ${owner}/${repo}, and ${dir} cannot be used: ${worktree.problem}; run this in the ticket's worktree or name it with --dir`);
-    }
-    const dirty = await worktree.git(["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"]);
+    const dirty = await at.git(["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"]);
     if (dirty.code !== 0) throw new Error(`git status failed in ${dir}: ${dirty.stderr.trim()}`);
     if (dirty.stdout.trim() !== "") {
       const files = dirty.stdout.trimEnd().split("\n");
       throw new Error(
         `the worktree has changes or files that are not committed (${safeText(files.slice(0, 5).map((f) => f.slice(3)).join(", "))}${files.length > 5 ? ` and ${files.length - 5} more` : ""}); ` +
-          "commit and push what belongs in the PR and run the scenario again on the new head, or delete what the run left behind",
+          `commit and push what belongs in the PR and run the scenario again on the new head, or delete what the run left behind. ${FILTER_HINT}`,
       );
     }
     const { brief, problem, review } = await (await createTrackService(deps)).readBrief(ticket);

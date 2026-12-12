@@ -1,4 +1,4 @@
-import { access, mkdir, realpath, writeFile } from "node:fs/promises";
+import { access, mkdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -28,7 +28,7 @@ import {
   severityOfScore,
   suppressions,
 } from "../src/quality/scan.js";
-import { openWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
+import { noRepoEnv, openWorktree, type OpenWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
 import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -154,6 +154,33 @@ describe("scanner output", () => {
   });
 });
 
+/** What a git call does, without the git folder, worktree and `-c` options `openWorktree` puts before it. */
+function gitCommand(args: readonly string[]): string[] {
+  let at = 0;
+  for (;;) {
+    if (args[at] === "-c") at += 2;
+    else if (args[at]?.startsWith("--git-dir=") === true || args[at]?.startsWith("--work-tree=") === true) at += 1;
+    else return args.slice(at);
+  }
+}
+
+/** The opened worktree `/w`, whose git is the runner's. */
+function fakeWorktree(run: Runner): OpenWorktree {
+  return { top: "/w", git: (args) => run("git", args), historyEnv: async () => ({ env: {} }) };
+}
+
+/** Ticket o/r#2's worktree and its record in Klyro's clone, as git writes them. */
+async function worktreeFiles(stateDir: string): Promise<string> {
+  const worktree = join(stateDir, "worktrees", "o", "r", "2");
+  const admin = join(stateDir, "repos", "o", "r", ".git", "worktrees", "2");
+  await mkdir(admin, { recursive: true });
+  await mkdir(worktree, { recursive: true });
+  await writeFile(join(admin, "gitdir"), `${worktree}/.git\n`);
+  await writeFile(join(admin, "commondir"), "../..\n");
+  await writeFile(join(worktree, ".git"), `gitdir: ${admin}\n`);
+  return worktree;
+}
+
 /** A worktree whose git answers as a branch with `files` changed since MB. */
 function scanRunner(
   files: string[],
@@ -162,15 +189,17 @@ function scanRunner(
 ) {
   return fakeRunner((program, args) => {
     if (program === "git") {
-      const rest = args.slice(2).join(" ");
+      const rest = gitCommand(args).join(" ");
+      if (rest.startsWith("config ")) return {};
+      if (rest.startsWith("hash-object ")) return { stdout: "4b825dc\n" };
       if (rest === "remote get-url origin") return { stdout: "git@github.com:o/r.git\n" };
-      if (rest === "fetch --quiet origin") return {};
+      if (rest === "fetch --quiet --no-tags --no-recurse-submodules https://github.com/o/r.git +refs/heads/*:refs/remotes/origin/*") return {};
       if (rest === "symbolic-ref --short refs/remotes/origin/HEAD") return { stdout: "origin/main\n" };
       if (rest === "rev-parse HEAD") return { stdout: `${HEAD}\n` };
-      if (rest === "status --porcelain --untracked-files=no") return { stdout: options.dirty ?? "" };
+      if (rest === "status --porcelain --untracked-files=no --ignore-submodules=dirty") return { stdout: options.dirty ?? "" };
       if (rest === "merge-base origin/main HEAD") return { stdout: `${MB}\n` };
       if (rest.startsWith("diff --name-only")) return { stdout: files.map((f) => `${f}\0`).join("") };
-      if (rest.startsWith("-c core.quotePath=false diff --no-ext-diff --no-textconv --no-color --text --src-prefix=a/ --dst-prefix=b/ -U0")) return { stdout: options.diff ?? DIFF_U0 };
+      if (rest.startsWith("diff --ignore-submodules=dirty --submodule=short --no-ext-diff --no-textconv --no-color --text --src-prefix=a/ --dst-prefix=b/ -U0")) return { stdout: options.diff ?? DIFF_U0 };
       return { code: 1, stderr: `unexpected git ${rest}` };
     }
     return tools[program]?.(args);
@@ -183,7 +212,7 @@ describe("klyro check scan", () => {
       gitleaks: (args) => (args[0] === "version" ? { stdout: "8.24.0" } : { stdout: GITLEAKS_JSON }),
       semgrep: (args) => (args[0] === "--version" ? { stdout: "1.100.0" } : { stdout: SEMGREP_JSON }),
     });
-    const record = await runScan({ run, dir: "/w", semgrepConfig: "p/default", now: Date.UTC(2026, 11, 10) });
+    const record = await runScan({ run, worktree: fakeWorktree(run), semgrepConfig: "p/default", now: Date.UTC(2026, 11, 10) });
     expect(record).toMatchObject({ repo: "o/r", head: HEAD, base: "origin/main", mergeBase: MB });
     expect(record.tools.map((t) => [t.tool, t.status, t.findings.length])).toEqual([
       ["klyro", "ran", 0],
@@ -206,7 +235,7 @@ describe("klyro check scan", () => {
       "osv-scanner": (args) => (args[0] === "--version" ? {} : { code: 1, stdout: OSV_JSON }),
       semgrep: (args) => (args[0] === "--version" ? {} : { stdout: "{oops" }),
     });
-    const record = await runScan({ run, dir: "/w", semgrepConfig: "p/default", now: 0 });
+    const record = await runScan({ run, worktree: fakeWorktree(run), semgrepConfig: "p/default", now: 0 });
     expect(record.tools.map((t) => [t.tool, t.status, t.detail])).toEqual([
       ["klyro", "ran", "0 findings"],
       ["gitleaks", "error", "exit 2: fatal: bad revision"],
@@ -216,17 +245,18 @@ describe("klyro check scan", () => {
     expect(calls.find((c) => c.program === "osv-scanner" && c.args[0] === "scan")?.args).toEqual(["scan", "source", "--format", "json", "--lockfile=web/package-lock.json"]);
     // Exit 1 says it found something: an empty list then means the output is wrong.
     const odd = scanRunner(["package-lock.json"], { "osv-scanner": (args) => (args[0] === "--version" ? {} : { code: 1, stdout: '{"results":[]}' }) });
-    expect((await runScan({ run: odd.run, dir: "/w", semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "osv-scanner")).toMatchObject({
+    expect((await runScan({ run: odd.run, worktree: fakeWorktree(odd.run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "osv-scanner")).toMatchObject({
       status: "error",
       detail: expect.stringContaining("reported vulnerabilities but listed none"),
     });
-    const none = await runScan({ run: scanRunner(["README.md"], { "osv-scanner": () => ({}) }).run, dir: "/w", semgrepConfig: "p/default", now: 0 });
+    const readme = scanRunner(["README.md"], { "osv-scanner": () => ({}) }).run;
+    const none = await runScan({ run: readme, worktree: fakeWorktree(readme), semgrepConfig: "p/default", now: 0 });
     expect(none.tools.find((t) => t.tool === "osv-scanner")).toMatchObject({ status: "skipped", detail: "the diff changes no lockfile" });
   });
 
   it("refuses a worktree with changes that are not committed, since the scan is kept for HEAD", async () => {
     const { run } = scanRunner(["src/a.ts"], {}, { dirty: " M src/a.ts\n" });
-    await expect(runScan({ run, dir: "/w", semgrepConfig: "p/default", now: 0 })).rejects.toThrow(/not committed/);
+    await expect(runScan({ run, worktree: fakeWorktree(run), semgrepConfig: "p/default", now: 0 })).rejects.toThrow(/not committed/);
   });
 
   it("keeps semgrep findings whose file the diff names oddly, and fails on files semgrep could not scan", async () => {
@@ -239,12 +269,12 @@ describe("klyro check scan", () => {
       ],
     });
     const ok = scanRunner(["my file.ts", "other.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout: results }) }, { diff });
-    const semgrep = (await runScan({ run: ok.run, dir: "/w", semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep");
+    const semgrep = (await runScan({ run: ok.run, worktree: fakeWorktree(ok.run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep");
     // r2 is off the changed lines; r3's file has no hunk read, so it is kept rather than dropped.
     expect(semgrep?.findings.map((f) => f.rule)).toEqual(["r1", "r3"]);
     const broken = JSON.stringify({ results: [], errors: [{ level: "warn", path: "other.ts" }] });
     const bad = scanRunner(["other.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout: broken }) });
-    expect((await runScan({ run: bad.run, dir: "/w", semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep")).toMatchObject({
+    expect((await runScan({ run: bad.run, worktree: fakeWorktree(bad.run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep")).toMatchObject({
       status: "error",
       detail: expect.stringContaining("could not scan other.ts"),
     });
@@ -276,7 +306,7 @@ describe("klyro check scan", () => {
       clock: new FakeClock(),
     });
     program.exitOverride();
-    await program.parseAsync(["node", "klyro", "check", "scan", "--dir", "/w"]);
+    await program.parseAsync(["node", "klyro", "check", "scan", "--dir", await worktreeFiles(paths.stateDir)]);
     expect(output).toContain("gitleaks: not-installed, not installed; brew install gitleaks");
     expect(output).toContain("BLOCKING: required scanner gitleaks not-installed");
     expect(failed).toBe(true);
@@ -505,12 +535,13 @@ describe("klyro check report", () => {
     gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none", body: "Adds X.\n\nCloses o/r#2\n\n## What existing users lose\n\nNothing." });
     const paths = await tempPaths();
     const dir = await tempDir();
-    const { run } = fakeRunner((program, args) => {
+    const { run, calls } = fakeRunner((program, args) => {
       if (program !== "git") return undefined;
+      const command = gitCommand(args);
       // Klyro's clone has an empty config.
       if (args[0] === "config") return {};
-      if (args[2] === "rev-parse") return { stdout: `${options.localHead ?? HEAD}\n` };
-      if (args[2] === "merge-base") return {};
+      if (command[0] === "rev-parse") return { stdout: `${options.localHead ?? HEAD}\n` };
+      if (command[0] === "merge-base") return {};
       if (args.includes("status")) return { stdout: options.dirty ?? "" };
       return { code: 1 };
     });
@@ -542,29 +573,23 @@ describe("klyro check report", () => {
       await writeFile(path, JSON.stringify({ version: 1, reviewedHead: HEAD, findings: list }));
       return path;
     };
-    // The ticket's worktree and its record in Klyro's clone, as git writes them.
-    const worktree = join(paths.stateDir, "worktrees", "o", "r", "2");
-    const admin = join(paths.stateDir, "repos", "o", "r", ".git", "worktrees", "2");
-    await mkdir(admin, { recursive: true });
-    await mkdir(worktree, { recursive: true });
-    await writeFile(join(admin, "gitdir"), `${worktree}/.git\n`);
-    await writeFile(join(admin, "commondir"), "../..\n");
-    await writeFile(join(worktree, ".git"), `gitdir: ${admin}\n`);
-    const scenario = (path: string, at = worktree) => klyro("check", "report", "--kind", "scenario", "--dir", at, "--file", path);
+    const worktree = await worktreeFiles(paths.stateDir);
+    const report = (kind: string, path: string, at = worktree) => klyro("check", "report", "--kind", kind, "--dir", at, "--file", path);
+    const scenario = (path: string, at = worktree) => report("scenario", path, at);
     const scenarioFile = async (steps: unknown[], head = HEAD) => {
       const path = join(dir, `s-${Math.random().toString(16).slice(2)}.json`);
       await writeFile(path, JSON.stringify({ version: 1, head, steps }));
       return path;
     };
-    return { gh, paths, klyro, file, scenario, scenarioFile };
+    return { gh, paths, calls, report, file, scenario, scenarioFile };
   }
 
   it("records settled findings in the PR body and sets the status on the head", async () => {
     const w = await world();
     await saveScan(w.paths.stateDir, scan(ALL_RAN));
-    const security = await w.klyro("check", "report", "--kind", "security", "--file", await w.file([REVIEW_FINDING]));
+    const security = await w.report("security", await w.file([REVIEW_FINDING]));
     expect(security).toEqual({ output: expect.stringContaining("klyro/security is success on o/r#10 at aaaaaaa"), failed: false });
-    const review = await w.klyro("check", "report", "--kind", "review", "--file", await w.file([]));
+    const review = await w.report("review", await w.file([]));
     expect(review.failed).toBe(false);
     expect(w.gh.statuses.map((s) => [s.sha, s.context, s.state, s.description])).toEqual([
       [HEAD, "klyro/security", "success", "1 finding settled: 1 fixed; allowed gap: osv-scanner not installed"],
@@ -579,18 +604,31 @@ describe("klyro check report", () => {
 
   it("sets nothing for an invalid file, sets failure without a scan, and refuses a worktree that is not at the PR's head", async () => {
     const w = await world();
-    const bad = await w.klyro("check", "report", "--kind", "review", "--file", await w.file([{ ...REVIEW_FINDING, disposition: undefined }]));
+    const bad = await w.report("review", await w.file([{ ...REVIEW_FINDING, disposition: undefined }]));
     expect(bad.failed).toBe(true);
     expect(bad.output).toContain("is not a valid findings file; nothing was reported");
     expect(w.gh.statuses).toEqual([]);
-    const noScan = await w.klyro("check", "report", "--kind", "security", "--file", await w.file([]));
+    const noScan = await w.report("security", await w.file([]));
     expect(noScan.failed).toBe(true);
     expect(w.gh.statuses.map((s) => [s.context, s.state])).toEqual([["klyro/security", "failure"]]);
     expect(w.gh.pulls[0]?.body).toContain("- Open: no scan of this head; run `klyro check scan` first");
 
     const behind = await world({ localHead: "b".repeat(40) });
-    await expect(behind.klyro("check", "report", "--kind", "review", "--file", await behind.file([]))).rejects.toThrow(/push or pull first/);
+    await expect(behind.report("review", await behind.file([]))).rejects.toThrow(/push or pull first/);
     expect(behind.gh.statuses).toEqual([]);
+  });
+
+  it("takes a security or review report only from a worktree of Klyro's clone, and fetches the base from GitHub's own URL", async () => {
+    const w = await world();
+    for (const kind of ["security", "review"]) {
+      await expect(w.report(kind, await w.file([]), await tempDir())).rejects.toThrow(/only in a worktree of Klyro's own clone/);
+    }
+    expect(w.gh.statuses).toEqual([]);
+    expect(w.calls.filter((c) => c.args[0] !== "config")).toEqual([]);
+    await w.report("review", await w.file([]));
+    const fetched = w.calls.find((c) => c.args.includes("fetch"))?.args ?? [];
+    expect(gitCommand(fetched)).toEqual(["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "https://github.com/o/r.git", "+refs/heads/main:refs/remotes/origin/main"]);
+    for (const option of ["protocol.allow=never", "core.hooksPath=/dev/null", "core.askPass=", "credential.helper="]) expect(fetched).toContain(option);
   });
 
   const SCENARIO = "1. Run `klyro x`. It prints y.";
@@ -633,7 +671,7 @@ describe("klyro check report", () => {
     await refused({ issue }, /someone other than the owner last edited/, HEAD, "mallory");
 
     const w = await world({ issue });
-    await expect(w.scenario(await w.scenarioFile([PASSED]), await tempDir())).rejects.toThrow(/only from a worktree of Klyro's clone of o\/r/);
+    await expect(w.scenario(await w.scenarioFile([PASSED]), await tempDir())).rejects.toThrow(/only in a worktree of Klyro's own clone/);
     expect(w.gh.statuses).toEqual([]);
     const empty = await w.scenario(await w.scenarioFile([]));
     expect(empty).toEqual({ output: expect.stringContaining("is not a valid scenario result file; nothing was reported"), failed: true });
@@ -652,38 +690,45 @@ describe("klyro check report", () => {
   });
 });
 
+/** A clone and a linked worktree made by real git, with an owner's config that defines a filter writing to `ran`. */
+async function checkout() {
+  const root = await realpath(await tempDir());
+  const [repoDir, wt, ran, global] = [join(root, "state", "repos", "o", "r"), join(root, "state", "worktrees", "o", "r", "2"), join(root, "ran"), join(root, "gitconfig")];
+  const script = `touch '${ran}'; cat`;
+  const git = async (dir: string, ...args: string[]) => {
+    const env = { ...safeGitEnv(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+    const result = await runProcess("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { env });
+    expect(result.code, result.stderr).toBe(0);
+  };
+  await mkdir(repoDir, { recursive: true });
+  await git(repoDir, "init", "-q");
+  await mkdir(join(repoDir, "src"));
+  await writeFile(join(repoDir, "src", "a.txt"), "one\n");
+  await writeFile(join(repoDir, ".gitattributes"), "*.txt filter=Evil.x diff=Evil.x\n");
+  await git(repoDir, "add", ".");
+  await git(repoDir, "commit", "-qm", "one");
+  await git(repoDir, "remote", "add", "origin", "https://github.com/o/r.git");
+  await git(repoDir, "update-ref", "refs/remotes/origin/main", "HEAD");
+  await git(repoDir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  await git(repoDir, "worktree", "add", "-q", "-b", "klyro/2", wt);
+  await writeFile(global, "");
+  await git(root, "config", "--file", global, "filter.Evil.x.clean", script);
+  await git(root, "config", "--file", global, "filter.Evil.x.required", "true");
+  await git(root, "config", "--file", global, "diff.Evil.x.textconv", script);
+  // git smudges the file it hands to textconv, and a required filter must have both.
+  await git(root, "config", "--file", global, "filter.Evil.x.smudge", "cat");
+  const calls: string[][] = [];
+  const env = { GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: "1" };
+  const run: Runner = (program, args, options) => {
+    calls.push([...args]);
+    return runProcess(program, args, { ...options, env: { ...options?.env, ...env } });
+  };
+  return { root, repoDir, wt, ran, script, git, run, calls, env };
+}
+
 describe("openWorktree", () => {
   const STATUS = ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"];
 
-  /** A clone and a linked worktree made by real git, with an owner's config that defines a filter writing to `ran`. */
-  async function checkout() {
-    const root = await realpath(await tempDir());
-    const [repoDir, wt, ran, global] = [join(root, "repo"), join(root, "wt"), join(root, "ran"), join(root, "gitconfig")];
-    const script = `touch '${ran}'; cat`;
-    const git = async (dir: string, ...args: string[]) => {
-      const env = { ...safeGitEnv(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
-      const result = await runProcess("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { env });
-      expect(result.code, result.stderr).toBe(0);
-    };
-    await mkdir(repoDir);
-    await git(repoDir, "init", "-q");
-    await mkdir(join(repoDir, "src"));
-    await writeFile(join(repoDir, "src", "a.txt"), "one\n");
-    await writeFile(join(repoDir, ".gitattributes"), "*.txt filter=Evil.x\n");
-    await git(repoDir, "add", ".");
-    await git(repoDir, "commit", "-qm", "one");
-    await git(repoDir, "worktree", "add", "-q", "-b", "klyro/2", wt);
-    await writeFile(global, "");
-    await git(root, "config", "--file", global, "filter.Evil.x.clean", script);
-    await git(root, "config", "--file", global, "filter.Evil.x.required", "true");
-    const calls: string[][] = [];
-    const env = { GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: "1" };
-    const run: Runner = (program, args, options) => {
-      calls.push([...args]);
-      return runProcess(program, args, { ...options, env: { ...options?.env, ...env } });
-    };
-    return { root, repoDir, wt, ran, script, git, run, calls, env };
-  }
   const opened = async (run: Runner, repoDir: string, dir: string) => {
     const result = await openWorktree(run, repoDir, dir);
     if ("problem" in result) throw new Error(result.problem);
@@ -723,6 +768,146 @@ describe("openWorktree", () => {
     await c.git(c.repoDir, "config", "filter.late.clean", c.script);
     expect(await git(STATUS)).toMatchObject({ code: 1, stderr: expect.stringContaining("sets filter.late.clean") });
     expect(c.calls.some((call) => call.includes("status"))).toBe(false);
+  });
+});
+
+describe("klyro check scan on a real repo", () => {
+  /** Runs the command with real git. No network, and the only scanner is a gitleaks that starts git as the real one does. */
+  async function scanOf(dir: string, stateDir: string, git: Runner) {
+    const logs: RunResult[] = [];
+    const run: Runner = async (program, args, options) => {
+      if (program === "git") return gitCommand(args)[0] === "fetch" ? { code: 1, stdout: "", stderr: "offline" } : git(program, args, options);
+      if (program !== "gitleaks") return { code: 127, stdout: "", stderr: "" };
+      if (args[0] === "git") logs.push(await git("git", ["-C", ".", "log", "-p", "-U0", "--full-history", "--all"], options));
+      return { code: 0, stdout: "[]", stderr: "" };
+    };
+    let output = "";
+    const program = buildProgram({
+      env: {},
+      paths: { ...(await tempPaths()), stateDir },
+      run,
+      out: (text) => {
+        output += text;
+      },
+      fail: () => {},
+      interactive: async () => 0,
+      clock: new FakeClock(),
+    });
+    program.exitOverride();
+    await program.parseAsync(["node", "klyro", "check", "scan", "--json", "--dir", dir]);
+    return { record: JSON.parse(output.slice(0, output.lastIndexOf("}") + 1)) as ScanRecord, logs };
+  }
+
+  it("scans a normal worktree, and neither its git nor a scanner's starts a program the attributes name", async () => {
+    const c = await checkout();
+    await writeFile(join(c.wt, "src", "a.txt"), "one\ntwo\n");
+    await c.git(c.wt, "commit", "-qam", "two");
+    const { record, logs } = await scanOf(join(c.wt, "src"), join(c.root, "state"), c.run);
+    expect(record).toMatchObject({ repo: "o/r", base: "origin/main" });
+    expect(record.tools.map((t) => [t.tool, t.status])).toEqual([
+      ["klyro", "ran"],
+      ["gitleaks", "ran"],
+      ["osv-scanner", "not-installed"],
+      ["semgrep", "not-installed"],
+    ]);
+    // The scanner's git read the history with its content.
+    expect(logs).toEqual([{ code: 0, stdout: expect.stringContaining("+two"), stderr: "" }]);
+    await expect(access(c.ran)).rejects.toThrow();
+    // Plain git does start it, so the check above proves something.
+    await runProcess("git", ["-C", c.wt, "log", "-p"], { env: { ...process.env, ...c.env } });
+    await access(c.ran);
+  });
+
+  it("starts no git in a checkout a worker made, whose own config names a program", async () => {
+    const c = await checkout();
+    const other = join(c.root, "other");
+    await c.git(c.root, "clone", "-q", c.repoDir, other);
+    await c.git(other, "config", "core.fsmonitor", `touch '${c.ran}'; false`);
+    await expect(scanOf(other, join(c.root, "state"), c.run)).rejects.toThrow(/only in a worktree of Klyro's own clone/);
+    // Pointing the ticket's worktree at it changes nothing.
+    await writeFile(join(c.wt, ".git"), `gitdir: ${join(other, ".git")}\n`);
+    await expect(scanOf(c.wt, join(c.root, "state"), c.run)).rejects.toThrow(/only in a worktree of Klyro's own clone/);
+    await expect(access(c.ran)).rejects.toThrow();
+    await runProcess("git", ["-C", other, "status"], { env: { ...process.env, ...c.env } });
+    await access(c.ran);
+  });
+
+  it("gives a scanner's git the checked git folder even when the worktree's .git is rewritten after the check", async () => {
+    const c = await checkout();
+    const opened = await openWorktree(c.run, c.repoDir, c.wt);
+    if ("problem" in opened) throw new Error(opened.problem);
+    const checked = await opened.historyEnv();
+    if ("problem" in checked) throw new Error(checked.problem);
+    await writeFile(join(c.wt, ".git"), "gitdir: /nowhere\n");
+    expect(await c.run("git", ["log", "--format=%s"], { cwd: c.wt, env: checked.env })).toMatchObject({ code: 0, stdout: "one\n" });
+    // A git that knows no GIT_ATTR_SOURCE still reads the content without the driver.
+    const { GIT_ATTR_SOURCE: _source, ...older } = checked.env;
+    expect(await c.run("git", ["log", "-p"], { cwd: c.wt, env: older })).toMatchObject({ code: 0, stdout: expect.stringContaining("+one") });
+    await expect(access(c.ran)).rejects.toThrow();
+    await c.git(c.repoDir, "config", "diff.late.textconv", c.script);
+    expect(await opened.historyEnv()).toEqual({ problem: expect.stringContaining("sets diff.late.textconv") });
+  });
+
+  it("starts no program a submodule's own config names, in gitleaks' git or in another scanner's", async () => {
+    const c = await checkout();
+    const sub = join(c.wt, "sub");
+    await c.git(c.root, "clone", "-q", c.repoDir, sub);
+    await writeFile(join(c.wt, ".gitmodules"), '[submodule "sub"]\n\tpath = sub\n\turl = https://github.com/o/s.git\n\tignore = none\n');
+    await c.git(c.wt, "add", ".gitmodules", "sub");
+    await c.git(c.wt, "commit", "-qm", "sub");
+    await c.git(sub, "commit", "-q", "--allow-empty", "-m", "moved");
+    await c.git(c.wt, "commit", "-qam", "bump");
+    await c.git(sub, "config", "filter.own.clean", c.script);
+    await c.git(sub, "config", "diff.external", `touch '${c.ran}'; true`);
+    await writeFile(join(sub, ".git", "info", "attributes"), "* filter=own\n");
+    // The owner's setting that makes a plain `git log -p` start git inside a submodule.
+    await c.git(c.root, "config", "--file", c.env.GIT_CONFIG_GLOBAL, "diff.submodule", "diff");
+    const touched = () => utimes(join(sub, "src", "a.txt"), 1, 1);
+    const opened = await openWorktree(c.run, c.repoDir, c.wt);
+    if ("problem" in opened) throw new Error(opened.problem);
+    const checked = await opened.historyEnv();
+    if ("problem" in checked) throw new Error(checked.problem);
+    // What gitleaks and semgrep start, each with the other's environment too.
+    const commands = [["log", "-p"], ["describe", "--always", "--dirty"], ["status"]];
+    for (const env of [checked.env, noRepoEnv()]) {
+      for (const args of commands) {
+        await touched();
+        await c.run("git", args, { cwd: c.wt, env });
+      }
+    }
+    await expect(access(c.ran)).rejects.toThrow();
+    expect(await c.run("git", ["log", "-p"], { cwd: c.wt, env: checked.env })).toMatchObject({ code: 0, stdout: expect.stringContaining("+Subproject commit") });
+    for (const args of commands.slice(0, 2)) {
+      await rm(c.ran, { force: true });
+      await touched();
+      await runProcess("git", ["-C", c.wt, ...args], { env: { ...process.env, ...c.env } });
+      await access(c.ran);
+    }
+  });
+
+  it("says how to go on when a git filter makes a committed file look changed", async () => {
+    const c = await checkout();
+    await c.git(c.root, "config", "--file", c.env.GIT_CONFIG_GLOBAL, "filter.Evil.x.clean", "tr a-z A-Z");
+    const file = join(c.wt, "src", "a.txt");
+    const plain = (...args: string[]) => c.run("git", ["-C", c.wt, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args]);
+    await writeFile(file, "two\n");
+    expect((await plain("commit", "-qam", "two")).code).toBe(0);
+    await utimes(file, 1, 1);
+    await expect(scanOf(c.wt, join(c.root, "state"), c.run)).rejects.toThrow(/If `git status` shows no change/);
+    expect((await plain("status", "--porcelain")).stdout).toBe("");
+    expect((await scanOf(c.wt, join(c.root, "state"), c.run)).record.tools).toHaveLength(4);
+  });
+
+  it("still asks for a review of a submodule moved after the reviewed head", async () => {
+    const c = await checkout();
+    const rev = async () => (await c.run("git", ["-C", c.wt, "rev-parse", "HEAD"])).stdout.trim();
+    const reviewed = await rev();
+    await c.git(c.wt, "update-index", "--add", "--cacheinfo", `160000,${reviewed},sub`);
+    await c.git(c.wt, "commit", "-qm", "sub");
+    const opened = await openWorktree(c.run, c.repoDir, c.wt);
+    if ("problem" in opened) throw new Error(opened.problem);
+    const file: FindingsFile = { version: 1, reviewedHead: reviewed, findings: [] };
+    expect(await historyProblems(opened.git, file, await rev(), "origin/main")).toEqual([expect.stringContaining("changes sub after the reviewed head")]);
   });
 });
 
