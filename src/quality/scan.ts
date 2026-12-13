@@ -201,8 +201,8 @@ const SCANNER_SETTING = /^(GITLEAKS|OSV|SEMGREP)_/;
  * too: without that server's address, semgrep would send it to semgrep.dev.
  */
 function withoutScannerSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const ownServer = Boolean(env.SEMGREP_URL) || Boolean(env.SEMGREP_APP_URL);
-  return Object.fromEntries(Object.entries(env).filter(([key]) => (key === "SEMGREP_APP_TOKEN" && !ownServer) || !SCANNER_SETTING.test(key)));
+  const otherSemgrepServer = Boolean(env.SEMGREP_URL) || Boolean(env.SEMGREP_APP_URL);
+  return Object.fromEntries(Object.entries(env).filter(([key]) => (key === "SEMGREP_APP_TOKEN" && !otherSemgrepServer) || !SCANNER_SETTING.test(key)));
 }
 
 /** origin's default branch, such as origin/main; asks GitHub when the clone never recorded it. */
