@@ -125,6 +125,9 @@ describe("buildSessionSettings", () => {
     // A worker records findings and never dismisses one.
     expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro finding"))).toEqual(["klyro finding add *"]);
     expect(WORKER_DENY).toContain("Bash(klyro finding dismiss*)");
+    // Nor promotes one: that writes the finding's text to GitHub.
+    expect(WORKER_DENY).toContain("Bash(klyro finding promote*)");
+    expect(EXCLUDED_COMMANDS.some((c) => c.includes("finding promote"))).toBe(false);
     // The whole overlaps command: options before `accept` would slip past a narrower rule.
     expect(WORKER_DENY).toContain("Bash(klyro overlaps*)");
     expect(EXCLUDED_COMMANDS.filter((c) => c.includes("overlaps"))).toEqual([]);

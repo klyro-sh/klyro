@@ -281,8 +281,11 @@ describe("klyro finding list", () => {
 
   it("prints unsafe characters escaped, and as JSON escapes that parse back", async () => {
     const k = await cli();
+    // `finding add` refuses these now; a findings.json written before can still hold them.
     const what = `back\\slash ${ESC}[31m \u009b ‮ end`;
-    await k.add({ what });
+    await k.add();
+    const [stored] = await k.stored();
+    await k.write(JSON.stringify({ version: 1, findings: [{ ...stored, what }] }));
     expect(await k.run("list")).toContain("back\\slash \\u001b[31m \\u009b \\u202e end\n");
     const json = await k.run("list", "--json");
     for (const char of [ESC, "\u009b", "‮"]) expect(json).not.toContain(char);

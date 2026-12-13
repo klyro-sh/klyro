@@ -6,6 +6,16 @@
  */
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 
+/** Whether the text holds a character `safeText` escapes. `UNSAFE` has the g flag, so its own `test` would keep state between calls. */
+export function hasUnsafeChar(text: string): boolean {
+  return text.search(UNSAFE) !== -1;
+}
+
+/** The text without the characters `safeText` escapes. */
+export function dropUnsafe(text: string): string {
+  return text.replace(UNSAFE, "");
+}
+
 export function safeText(text: string): string {
   return text.replace(UNSAFE, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }

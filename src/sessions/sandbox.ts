@@ -217,7 +217,7 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   "klyro brief show *",
   "klyro events *",
   "klyro friction *",
-  // Only `add`: `list` needs no credentials, and a worker never dismisses a finding.
+  // Only `add`: `list` needs no credentials, and a worker never dismisses or promotes a finding.
   "klyro finding add *",
   // The track's switches are in Klyro's config folder, which the sandbox closes.
   // No `*`: it needs no arguments, and `klyro track add|remove|set` stay denied.
@@ -255,6 +255,7 @@ export const WORKER_DENY: readonly string[] = [
   "Bash(klyro update*)",
   "Bash(klyro decision *)",
   "Bash(klyro finding dismiss*)",
+  "Bash(klyro finding promote*)",
   "Bash(klyro passkey *)",
   "Bash(klyro ticket *)",
   "Bash(klyro session *)",

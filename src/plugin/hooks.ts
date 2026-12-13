@@ -348,8 +348,8 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${START}klyro\\s+decision\\s+(?:post|withdraw)\\b`), "A worker asks through its manager: `klyro worker ask '<question>'`."],
   [new RegExp(`${START}klyro\\s+session\\s+(?:choose|send)\\b`), "A worker never answers another session's prompts; its manager does."],
   [
-    new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set)|finding\\s+dismiss|overlaps|config|away|remote|install|uninstall|update|decision|passkey|ticket|session|runner|clerk|role|janitor)\\b`),
-    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro check` and `klyro track list`; switches, away mode, remote access, the jobs, decisions and dismissing a finding are the owner's and the manager's.",
+    new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set)|finding\\s+(?:dismiss|promote)|overlaps|config|away|remote|install|uninstall|update|decision|passkey|ticket|session|runner|clerk|role|janitor)\\b`),
+    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro check` and `klyro track list`; switches, away mode, remote access, the jobs, decisions and dismissing or promoting a finding are the owner's and the manager's.",
   ],
 ];
 

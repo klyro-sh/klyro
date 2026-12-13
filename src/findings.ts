@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import { isNotFound, writeFileAtomic } from "./fsutil.js";
 import { withLock } from "./lock.js";
-import { cleanText, safeText, sharesWords } from "./text.js";
+import { cleanText, hasUnsafeChar, safeText, sharesWords } from "./text.js";
 
 /**
  * findings.json: small problems a session noticed outside its ticket, too
@@ -31,6 +31,25 @@ const findingSchema = z.strictObject({
   /** One item per session that reported it, the first one first. */
   seen: z.array(z.strictObject({ at: z.iso.datetime(), session: z.string().min(1), ticket: z.string().optional() })).min(1),
   dismissed: z.strictObject({ at: z.iso.datetime(), by: z.string().min(1), reason: z.string().min(1) }).optional(),
+  /**
+   * A promotion to a ticket (`klyro finding promote`). `at` is set only once
+   * the issue is linked to the track, so a record without it is unfinished.
+   */
+  promoted: z
+    .strictObject({
+      /** owner/repo#n */
+      track: z.string().min(1),
+      by: z.string().min(1),
+      startedAt: z.iso.datetime(),
+      /** The issue body as computed when the record was written, and its sha256 in hex. */
+      body: z.string().min(1),
+      bodyHash: z.string().regex(/^[0-9a-f]{64}$/),
+      /** owner/repo#n */
+      issue: z.string().min(1).optional(),
+      url: z.string().min(1).optional(),
+      at: z.iso.datetime().optional(),
+    })
+    .optional(),
 });
 const fileSchema = z.strictObject({ version: z.literal(1), findings: z.array(findingSchema) });
 
@@ -50,6 +69,23 @@ export function findingsFile(stateDir: string): string {
   return join(stateDir, "findings.json");
 }
 
+/** The lock options of `findings.lock`, shared by the per-finding promote lock. */
+export const FINDINGS_LOCK = { waitMs: 60_000, retryMs: 100 } as const;
+
+/** A finding id; it names a lock file, so nothing else passes. */
+export const FINDING_ID = /^N-[0-9a-f]{6}$/;
+
+/** The lock a promotion holds for its whole run, and a dismiss of an unfinished one waits for. */
+export function promoteLockFile(stateDir: string, id: string): string {
+  if (!FINDING_ID.test(id)) throw new Error(`${safeText(id)} is not a finding; see klyro finding list`);
+  return join(stateDir, `findings-promote-${id}.lock`);
+}
+
+/** Dismissed, or promoted with the issue linked. */
+export function isClosed(finding: LoggedFinding): boolean {
+  return finding.dismissed !== undefined || finding.promoted?.at !== undefined;
+}
+
 /** Reads `--priority`. */
 export function parsePriority(text: string): FindingPriority {
   const priority = FINDING_PRIORITIES.find((p) => p === text);
@@ -64,7 +100,7 @@ export function parseWhere(text: string): { file: string; line?: number } {
   const refuse = (why: string) => new Error(`--where "${safeText(text)}" ${why}: use a path from the repo's root, such as src/a.ts or src/a.ts:12`);
   const where = text.startsWith("./") ? text.slice(2) : text;
   if ([...where].length > MAX_WHERE) throw refuse(`is longer than ${MAX_WHERE} characters`);
-  if (/\p{Cc}/u.test(where)) throw refuse("holds a control character");
+  if (hasUnsafeChar(where)) throw refuse("holds a control or hidden character");
   const colon = where.lastIndexOf(":");
   const file = colon === -1 ? where : where.slice(0, colon);
   if (file.includes(":")) throw refuse("holds more than one `:`");
@@ -93,6 +129,7 @@ export class FindingStore {
   /** Records a finding, or counts it on the one it repeats. */
   async add(input: NewFinding): Promise<{ finding: LoggedFinding; repeat: boolean }> {
     const what = cleanText(input.what, "the finding's text");
+    if (hasUnsafeChar(what)) throw new Error("the finding's text holds a control or hidden character");
     return this.change((findings) => {
       const sighting = { at: this.now(), session: input.session, ...(input.ticket !== undefined ? { ticket: input.ticket } : {}) };
       const known = findRepeated(findings, input.repo, input.file, what);
@@ -116,21 +153,35 @@ export class FindingStore {
     });
   }
 
-  /** Open findings, the ones most worth a look first; with `all`, dismissed ones too. */
+  /** Open findings, the ones most worth a look first; with `all`, dismissed and promoted ones too. */
   async list(options: { repo?: string; all?: boolean } = {}): Promise<LoggedFinding[]> {
     const findings = await this.read();
-    return findings.filter((f) => (options.all === true || f.dismissed === undefined) && (options.repo === undefined || f.repo === options.repo)).sort(listOrder);
+    return findings.filter((f) => (options.all === true || !isClosed(f)) && (options.repo === undefined || f.repo === options.repo)).sort(listOrder);
   }
 
+  /**
+   * Dismisses a finding. One with an unfinished promotion waits for a running
+   * promote first, and keeps its record, issue included.
+   */
   async dismiss(id: string, reason: string, by: string): Promise<LoggedFinding> {
     const why = cleanText(reason, "--reason");
-    return this.change((findings) => {
-      const finding = findings.find((f) => f.id === id);
-      if (finding === undefined) throw new Error(`${safeText(id)} is not a finding; see \`klyro finding list\``);
-      if (finding.dismissed !== undefined) throw new Error(`${id} is already dismissed: ${safeText(finding.dismissed.reason)}`);
-      finding.dismissed = { at: this.now(), by, reason: why };
-      return finding;
-    });
+    const dismiss = () =>
+      this.change((findings) => {
+        const finding = findings.find((f) => f.id === id);
+        if (finding === undefined) throw new Error(`${safeText(id)} is not a finding; see \`klyro finding list\``);
+        if (finding.dismissed !== undefined) throw new Error(`${id} is already dismissed: ${safeText(finding.dismissed.reason)}`);
+        if (finding.promoted?.at !== undefined) throw new Error(`${id} is already promoted to ${finding.promoted.issue ?? finding.promoted.track}`);
+        finding.dismissed = { at: this.now(), by, reason: why };
+        return finding;
+      });
+    const known = await this.get(id);
+    if (known?.promoted === undefined || known.promoted.at !== undefined) return dismiss();
+    return withLock(promoteLockFile(this.deps.stateDir, id), { clock: this.deps.clock, ...FINDINGS_LOCK }, dismiss);
+  }
+
+  /** One finding as stored, read without the lock. */
+  async get(id: string): Promise<LoggedFinding | undefined> {
+    return (await this.read()).find((f) => f.id === id);
   }
 
   private now(): string {
@@ -138,8 +189,8 @@ export class FindingStore {
   }
 
   /** Changes the list under the lock; when `fn` throws, nothing is written. */
-  private async change<T>(fn: (findings: LoggedFinding[]) => T): Promise<T> {
-    return withLock(join(this.deps.stateDir, "findings.lock"), { clock: this.deps.clock, waitMs: 60_000, retryMs: 100 }, async () => {
+  async change<T>(fn: (findings: LoggedFinding[]) => T): Promise<T> {
+    return withLock(join(this.deps.stateDir, "findings.lock"), { clock: this.deps.clock, ...FINDINGS_LOCK }, async () => {
       const findings = await this.read();
       const result = fn(findings);
       await writeFileAtomic(findingsFile(this.deps.stateDir), `${JSON.stringify({ version: 1, findings }, null, 2)}\n`);
@@ -169,12 +220,12 @@ export class FindingStore {
   }
 }
 
-/** The finding a new report repeats: the oldest open one, else the oldest dismissed one. */
+/** The finding a new report repeats: the oldest open one, else the oldest closed (dismissed or promoted) one. */
 function findRepeated(findings: readonly LoggedFinding[], repo: string, file: string, what: string): LoggedFinding | undefined {
   const matches = findings
     .filter((f) => f.repo === repo && f.file === file && (f.what.toLowerCase() === what.toLowerCase() || sharesWords(f.what, what)))
     .sort((a, b) => firstSeen(a) - firstSeen(b));
-  return matches.find((f) => f.dismissed === undefined) ?? matches[0];
+  return matches.find((f) => !isClosed(f)) ?? matches[0];
 }
 
 function newId(findings: readonly LoggedFinding[]): string {

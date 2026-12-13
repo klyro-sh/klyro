@@ -21,6 +21,8 @@ export interface FakeIssue {
   author: string;
   /** Who last edited the body; null until someone does. Klyro's own writes edit it as the viewer. */
   lastEditedBy: string | null;
+  /** ISO time GitHub gives as `created_at`. */
+  createdAt: string;
 }
 
 /** A pull request as the fake keeps it; `closes` lists the tickets it closes on merge. */
@@ -90,6 +92,12 @@ export class FakeGitHub {
   rateLimitedUntilEpochSeconds: number | undefined;
   /** When true, making an issue a sub-issue fails. */
   failSubIssue = false;
+  /** When true, making an issue a sub-issue fails as GitHub does at its limit of sub-issues per parent. */
+  subIssueLimit = false;
+  /** The time the fake stamps on issues it creates. */
+  now = "2026-12-10T12:00:00Z";
+  /** How many issues `POST /repos/{o}/{r}/issues` created. */
+  created = 0;
 
   /** An issue's database id, as REST gives it: stable and unlike its number. */
   static idOf(issue: FakeIssue): number {
@@ -118,6 +126,7 @@ export class FakeGitHub {
       hiddenBlockers: fields.hiddenBlockers ?? 0,
       author: fields.author ?? "owner",
       lastEditedBy: fields.lastEditedBy ?? null,
+      createdAt: fields.createdAt ?? this.now,
     };
     this.issues.set(ref.toLowerCase(), issue);
     return issue;
@@ -171,7 +180,7 @@ export class FakeGitHub {
     }
     if (url.pathname === "/graphql") return this.graphql(body);
     this.requests.push({ method, path: decodeURIComponent(url.pathname) });
-    return this.rest(method, decodeURIComponent(url.pathname), body);
+    return this.rest(method, decodeURIComponent(url.pathname), body, url.search);
   }) as typeof fetch;
 
   private graphql(body: { query: string; variables: Record<string, unknown> }): Response {
@@ -336,7 +345,7 @@ export class FakeGitHub {
     };
   }
 
-  private rest(method: string, path: string, body: Record<string, unknown> | undefined): Response {
+  private rest(method: string, path: string, body: Record<string, unknown> | undefined, search = ""): Response {
     let m = /^\/repos\/([^/]+)\/([^/]+)\/labels$/.exec(path);
     if (m) {
       const labels = this.labelsOf(`${m[1]}/${m[2]}`);
@@ -389,7 +398,36 @@ export class FakeGitHub {
       for (const name of (body?.labels as string[]) ?? []) if (!this.labelsOf(repo).has(name)) return json(422, { message: `label ${name} does not exist` });
       const number = Math.max(0, ...[...this.issues.values()].filter((i) => `${i.owner}/${i.repo}`.toLowerCase() === repo.toLowerCase()).map((i) => i.number)) + 1;
       const issue = this.addIssue(`${repo}#${number}`, { title: String(body?.title), body: String(body?.body ?? ""), labels: [...((body?.labels as string[]) ?? [])], author: this.viewer });
-      return json(201, { id: FakeGitHub.idOf(issue), number });
+      this.created += 1;
+      return json(201, { id: FakeGitHub.idOf(issue), number, html_url: htmlUrl(issue) });
+    }
+    if (m && method === "GET") {
+      // Pull requests are issues too in this list, as on GitHub, with `pull_request` set.
+      const repo = `${m[1]}/${m[2]}`.toLowerCase();
+      const query = new URLSearchParams(search);
+      const creator = query.get("creator");
+      const state = query.get("state") ?? "open";
+      const since = query.get("since");
+      const keep = (item: { repo: string; author: string; open: boolean; createdAt: string }) =>
+        item.repo.toLowerCase() === repo &&
+        (creator === null || item.author.toLowerCase() === creator.toLowerCase()) &&
+        (state === "all" || (state === "open") === item.open) &&
+        (since === null || Date.parse(item.createdAt) >= Date.parse(since));
+      const issues = [...this.issues.values()]
+        .filter((i) => keep({ repo: `${i.owner}/${i.repo}`, author: i.author, open: i.state === "OPEN", createdAt: i.createdAt }))
+        .map((i) => ({ id: FakeGitHub.idOf(i), number: i.number, body: i.body, user: { login: i.author }, created_at: i.createdAt, html_url: htmlUrl(i) }));
+      const pulls = this.pulls
+        .filter((p) => keep({ repo: `${p.owner}/${p.repo}`, author: p.author, open: p.state === "OPEN", createdAt: this.now }))
+        .map((p) => ({
+          id: p.number + 900_000,
+          number: p.number,
+          body: p.body,
+          user: { login: p.author },
+          created_at: this.now,
+          html_url: `https://github.com/${p.owner}/${p.repo}/pull/${p.number}`,
+          pull_request: { url: `https://api.github.com/repos/${p.owner}/${p.repo}/pulls/${p.number}` },
+        }));
+      return json(200, [...issues, ...pulls]);
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/sub_issues$/.exec(path);
     if (m && method === "POST") {
@@ -397,6 +435,9 @@ export class FakeGitHub {
       const child = [...this.issues.values()].find((i) => FakeGitHub.idOf(i) === body?.sub_issue_id);
       if (parent === undefined || child === undefined) return json(404, { message: "Not Found" });
       if (this.failSubIssue) return json(422, { message: "Validation Failed" });
+      if (this.subIssueLimit) {
+        return json(422, { message: "Validation Failed", errors: [{ resource: "Issue", code: "custom", message: "Parent issue has reached the maximum number of sub-issues" }] });
+      }
       parent.subIssues.push(`${child.owner}/${child.repo}#${child.number}`);
       return json(201, { number: parent.number });
     }
@@ -417,6 +458,8 @@ export class FakeGitHub {
       const issue = this.issues.get(`${m[1]}/${m[2]}#${m[3]}`.toLowerCase());
       if (issue === undefined) return json(404, { message: "Not Found" });
       return json(200, {
+        id: FakeGitHub.idOf(issue),
+        html_url: htmlUrl(issue),
         number: issue.number,
         title: issue.title,
         body: issue.body,
@@ -463,6 +506,10 @@ export class FakeGitHub {
     }
     return labels;
   }
+}
+
+function htmlUrl(issue: FakeIssue): string {
+  return `https://github.com/${issue.owner}/${issue.repo}/issues/${issue.number}`;
 }
 
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {

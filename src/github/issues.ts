@@ -409,6 +409,38 @@ export async function createTicket(client: GitHubClient, track: IssueRef, repo: 
   return ref;
 }
 
+export interface ListedIssue {
+  readonly number: number;
+  readonly body: string;
+  readonly createdAt: string;
+  readonly url: string;
+}
+
+/**
+ * The repo's open issues `creator` opened, updated since `since`, pull
+ * requests left out. A list, not search: GitHub's search index lags behind a
+ * create.
+ */
+export async function listOpenIssuesBy(client: GitHubClient, repo: { owner: string; repo: string }, creator: string, since: string): Promise<ListedIssue[]> {
+  const items = await client.paginate(client.rest.issues.listForRepo, { owner: repo.owner, repo: repo.repo, creator, state: "open", since, per_page: 100 });
+  return items
+    .filter((item) => item.pull_request === undefined || item.pull_request === null)
+    .map((item) => ({ number: item.number, body: item.body ?? "", createdAt: item.created_at, url: item.html_url }));
+}
+
+/** Opens an issue as a new ticket (`klyro:new`), without linking it to a track. */
+export async function createNewIssue(client: GitHubClient, repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: IssueRef; url: string }> {
+  await ensureKlyroLabels(client, repo.owner, repo.repo);
+  const { data } = await client.rest.issues.create({ owner: repo.owner, repo: repo.repo, title, body, labels: [statusLabel("new")] });
+  return { ref: { owner: repo.owner, repo: repo.repo, number: data.number }, url: data.html_url };
+}
+
+/** Makes an issue a sub-issue of the track. The REST `id` it needs is not the issue number, so it is read first. */
+export async function linkSubIssue(client: GitHubClient, track: IssueRef, issue: IssueRef): Promise<void> {
+  const { data } = await client.rest.issues.get({ owner: issue.owner, repo: issue.repo, issue_number: issue.number });
+  await client.rest.issues.addSubIssue({ owner: track.owner, repo: track.repo, issue_number: track.number, sub_issue_id: Number(data.id) });
+}
+
 export async function updateIssueBody(client: GitHubClient, ref: IssueRef, body: string): Promise<void> {
   await client.rest.issues.update({ owner: ref.owner, repo: ref.repo, issue_number: ref.number, body });
 }
