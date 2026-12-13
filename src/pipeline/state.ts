@@ -27,7 +27,7 @@ const stateSchema = z.strictObject({
   readySince: z.record(z.string(), headSince).default({}),
   /** Per PR: since when GitHub has blocked an approved, green PR on this head. */
   blockedSince: z.record(z.string(), headSince).default({}),
-  /** Per PR: since when its head has been green without passing the quality gate. */
+  /** Per PR: since when its head has been green without passing the quality gate or, under `<pr>#scenario`, the scenario. */
   gateMissingSince: z.record(z.string(), headSince).default({}),
   /** Tickets the clerk moved to held to ask the owner about a merge. */
   heldForMerge: z.record(z.string(), z.number()).default({}),
@@ -60,6 +60,14 @@ const stateSchema = z.strictObject({
   /** Per PR: the dependencies its head adds or changes, read once per push. */
   dependencies: z.record(z.string(), z.strictObject({ head: z.string(), at: z.number(), changes: z.array(z.string()) })).default({}),
   /**
+   * Per PR: the digest of its brief's scenario ("" for none) as last read
+   * while the owner was the brief's last editor, so a waiting PR does not
+   * read it again on every run. It is always read again before a merge.
+   */
+  scenarios: z.record(z.string(), z.strictObject({ head: z.string(), at: z.number(), digest: z.string() })).default({}),
+  /** Per PR: the last cause sent as `scenario-missing` on this head, so one that goes away is told again if it comes back. */
+  scenarioTold: z.record(z.string(), z.strictObject({ head: z.string(), at: z.number(), cause: z.string() })).default({}),
+  /**
    * Per ticket, keyed by its lowercased ref: the head commits of the owner's
    * PRs for it as last read. The janitor counts a branch as pushed when its
    * tip is one of them, after GitHub deleted the merged branch.
@@ -73,7 +81,7 @@ export type ClerkState = z.infer<typeof stateSchema>;
 const SENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export function emptyState(): ClerkState {
-  return { version: 1, sent: {}, readySince: {}, blockedSince: {}, gateMissingSince: {}, heldForMerge: {}, workerMissing: {}, outbox: [], approvals: {}, escalated: {}, tickets: {}, dependencies: {}, pullHeads: {} };
+  return { version: 1, sent: {}, readySince: {}, blockedSince: {}, gateMissingSince: {}, heldForMerge: {}, workerMissing: {}, outbox: [], approvals: {}, escalated: {}, tickets: {}, dependencies: {}, scenarios: {}, scenarioTold: {}, pullHeads: {} };
 }
 
 /**
@@ -114,6 +122,9 @@ export class ClerkStateStore {
       for (const [key, entry] of Object.entries(map)) if (now - entry.since > SENT_RETENTION_MS) delete map[key];
     }
     for (const [key, entry] of Object.entries(state.dependencies)) if (now - entry.at > SENT_RETENTION_MS) delete state.dependencies[key];
+    for (const map of [state.scenarios, state.scenarioTold]) {
+      for (const [key, entry] of Object.entries(map)) if (now - entry.at > SENT_RETENTION_MS) delete map[key];
+    }
     for (const [key, entry] of Object.entries(state.pullHeads)) if (now - entry.at > SENT_RETENTION_MS) delete state.pullHeads[key];
     await writeFileAtomic(this.file, `${JSON.stringify(state, null, 2)}\n`);
   }
@@ -121,4 +132,9 @@ export class ClerkStateStore {
 
 export function approvalKey(pull: string, headSha: string): string {
   return `${pull.toLowerCase()}@${headSha}`;
+}
+
+/** The sent key of the question whether to merge this PR at this head: the owner was asked once it is there. */
+export function mergeQuestionKey(pull: string, headSha: string): string {
+  return `merge-needs-approval:${pull.toLowerCase()}:${headSha}`;
 }

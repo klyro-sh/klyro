@@ -1,10 +1,11 @@
-import { appendFile, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { appendFile, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type FrictionEntry, OUTCOMES, type Outcome } from "./friction.js";
 import { ensurePrivateDir } from "./fsutil.js";
 import type { Env } from "./paths.js";
 import { localDate } from "./snapshot.js";
+import { listTranscripts, parseTranscriptLine, projectFolderName } from "./transcripts.js";
 
 /** The triage session's name, as tmux and `klyro friction handle` know it. */
 export const TRIAGE_SESSION = "klyro-triage";
@@ -205,34 +206,20 @@ async function transcriptUsage(file: string, since: number): Promise<TranscriptU
 }
 
 /**
- * Sums the usage in Claude Code's transcripts for the triage folder. Claude
- * Code names a project's folder after its path with every other character
- * than a letter or digit turned into `-`. One response can span several lines
- * with the same request id; each request counts once.
+ * Sums the usage in Claude Code's transcripts for the triage folder. One
+ * response can span several lines with the same request id; each request
+ * counts once.
  */
 async function readTranscripts(projectsDir: string, cwd: string, since: number): Promise<TranscriptUsage[]> {
-  const names = new Set([cwd, await realpath(cwd).catch(() => cwd)].map((p) => p.replace(/[^A-Za-z0-9]/g, "-")));
+  const names = new Set([cwd, await realpath(cwd).catch(() => cwd)].map(projectFolderName));
   const found: TranscriptUsage[] = [];
   for (const name of names) {
-    for (const file of await transcriptFiles(join(projectsDir, name))) {
+    for (const { file } of await listTranscripts(join(projectsDir, name))) {
       const usage = await transcriptUsage(file, since);
       if (usage !== undefined) found.push(usage);
     }
   }
   return found;
-}
-
-/** A session's transcript, and those of the subagents it started (`<session>/subagents/*.jsonl`). */
-async function transcriptFiles(dir: string): Promise<string[]> {
-  const files: string[] = [];
-  for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-    if (entry.isFile() && entry.name.endsWith(".jsonl")) files.push(join(dir, entry.name));
-    if (entry.isDirectory()) {
-      const sub = join(dir, entry.name, "subagents");
-      for (const name of await readdir(sub).catch(() => [] as string[])) if (name.endsWith(".jsonl")) files.push(join(sub, name));
-    }
-  }
-  return files;
 }
 
 function summarise(text: string): TranscriptUsage | undefined {
@@ -242,12 +229,8 @@ function summarise(text: string): TranscriptUsage | undefined {
   let inputTokens = 0;
   let outputTokens = 0;
   for (const line of text.split("\n")) {
-    let record: TranscriptLine;
-    try {
-      record = JSON.parse(line) as TranscriptLine;
-    } catch {
-      continue;
-    }
+    const record = parseTranscriptLine(line);
+    if (record === undefined) continue;
     const at = Date.parse(record.timestamp ?? "");
     if (Number.isFinite(at)) firstAt = Math.min(firstAt, at);
     const usage = record.message?.usage;
@@ -260,19 +243,4 @@ function summarise(text: string): TranscriptUsage | undefined {
     outputTokens += usage.output_tokens ?? 0;
   }
   return Number.isFinite(firstAt) ? { firstAt, requests, inputTokens, outputTokens } : undefined;
-}
-
-interface TranscriptLine {
-  readonly type?: string;
-  readonly timestamp?: string;
-  readonly requestId?: string;
-  readonly message?: {
-    readonly id?: string;
-    readonly usage?: {
-      readonly input_tokens?: number;
-      readonly cache_creation_input_tokens?: number;
-      readonly cache_read_input_tokens?: number;
-      readonly output_tokens?: number;
-    };
-  };
 }

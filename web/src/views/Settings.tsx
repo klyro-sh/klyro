@@ -16,6 +16,7 @@ interface Result {
 const CONFIRM: Partial<Record<SwitchKey, { value: string; text: string }>> = {
   requireSignature: { value: "false", text: "Answers to ask-first decisions on this track, merges included, will no longer need your passkey. Turn it off?" },
   autoMerge: { value: "true", text: "The clerk will merge this track's approved PRs without asking you. Turn it on?" },
+  scenarioBeforeMerge: { value: "false", text: "The clerk will merge this track's PRs without their brief's scenario having passed. Turn it off?" },
   requireBriefReview: { value: "false", text: "The runner will start workers on ready tickets whose brief was never checked and reviewed, or changed after its review. Turn it off?" },
   qualityGate: { value: "false", text: "The clerk will merge this track's PRs without Klyro's security and code review statuses. Turn the quality gate off?" },
   holdNewDependencies: { value: "false", text: "PRs that add or change a dependency will merge without asking you. Turn it off?" },
@@ -303,7 +304,7 @@ const TOGGLES: ReadonlyArray<{ title: string; readyFloor?: true; items: Readonly
       { name: "autoMerge", label: "Merge without asking", says: "The clerk merges approved PRs without your word." },
       { name: "requireSignature", label: "Passkey for ask-first", says: "Your answers to risky questions, merges included, need your passkey." },
       { name: "qualityGate", label: "Quality gate", says: "A PR merges only with Klyro's security and code review statuses." },
-      { name: "scenarioBeforeMerge", label: "Scenario before merge", says: "The worker is asked to run the brief's scenario before its PR counts as ready. The clerk does not check it yet." },
+      { name: "scenarioBeforeMerge", label: "Scenario before merge", says: "A PR whose brief has a scenario merges only once it passed on the PR's latest commit." },
       { name: "holdNewDependencies", label: "Ask before new dependencies", says: "A PR that adds or changes a dependency waits for your word." },
     ],
   },

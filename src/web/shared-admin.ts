@@ -174,6 +174,7 @@ export function configChangeSigned(key: string): boolean {
 export const SIGNED_SWITCHES: Readonly<Record<string, unknown>> = {
   requireSignature: false,
   autoMerge: true,
+  scenarioBeforeMerge: false,
   requireBriefReview: false,
   qualityGate: false,
   holdNewDependencies: false,

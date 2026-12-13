@@ -120,6 +120,9 @@ describe("buildSessionSettings", () => {
     expect(EXCLUDED_COMMANDS).toContain("klyro track list");
     // With any argument it stays sandboxed.
     expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro track"))).toEqual(["klyro track list"]);
+    // A worker records findings and never dismisses one.
+    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro finding"))).toEqual(["klyro finding add *"]);
+    expect(WORKER_DENY).toContain("Bash(klyro finding dismiss*)");
     // Excluded commands name a subcommand, never a whole program, and none of them is denied.
     for (const pattern of EXCLUDED_COMMANDS) {
       expect(pattern.split(" ").length).toBeGreaterThanOrEqual(3);
@@ -130,7 +133,7 @@ describe("buildSessionSettings", () => {
   it("runs the klyro commands of the worker playbook outside the sandbox, which closes Klyro's config and state", () => {
     // Listed here, not read from the skill's text: its wording must never decide
     // what leaves the sandbox. Adding a command needs a security review.
-    const commands = ["klyro track list", "klyro brief show", "klyro worker push", "klyro worker fetch", "klyro worker ask", "klyro check scan", "klyro check report"];
+    const commands = ["klyro track list", "klyro brief show", "klyro worker push", "klyro worker fetch", "klyro worker ask", "klyro finding add", "klyro check scan", "klyro check report"];
     const skill = readFileSync(join(import.meta.dirname, "..", "plugin", "skills", "worker", "SKILL.md"), "utf8");
     for (const command of commands) {
       expect(skill).toContain(command);

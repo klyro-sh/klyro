@@ -6,6 +6,11 @@ export interface JobSpec {
   readonly program: readonly [string, ...string[]];
   /** Run every this many seconds. Omit for a job that is kept running. */
   readonly intervalSeconds?: number;
+  /**
+   * `interactive` for a job the owner waits on, such as the one that serves the portal: macOS then never holds it
+   * back, nor what it starts. `standard` when omitted. systemd makes no difference between them.
+   */
+  readonly priority?: "interactive" | "standard";
   readonly env?: Readonly<Record<string, string>>;
   readonly workingDir?: string;
 }

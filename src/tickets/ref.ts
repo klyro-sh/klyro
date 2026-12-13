@@ -1,3 +1,5 @@
+import { safeText } from "../text.js";
+
 /** A GitHub issue, keyed `owner/repo#number`. Tracks and tickets are both issues. */
 export interface IssueRef {
   readonly owner: string;
@@ -8,6 +10,7 @@ export interface IssueRef {
 // GitHub names never start with "-", and refusing one keeps it from reading as a flag.
 const NAME = "[A-Za-z0-9_.][A-Za-z0-9_.-]*";
 const SHORT = new RegExp(`^(${NAME})/(${NAME})#(\\d+)$`);
+const REPO = new RegExp(`^${NAME}/${NAME}$`);
 const URL_FORM = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/issues/(\\d+)/?(?:[?#].*)?$`);
 
 export class IssueRefError extends Error {
@@ -41,6 +44,14 @@ export function sameIssue(a: IssueRef, b: IssueRef): boolean {
     a.owner.toLowerCase() === b.owner.toLowerCase() &&
     a.repo.toLowerCase() === b.repo.toLowerCase()
   );
+}
+
+/** Reads `owner/repo`, by the same name rules as an issue, in lower case: GitHub's names ignore case. */
+export function parseRepoName(text: string): string {
+  if (!REPO.test(text) || text.split("/").some((name) => name === "." || name === "..")) {
+    throw new Error(`"${safeText(text)}" is not a repository: use owner/repo`);
+  }
+  return text.toLowerCase();
 }
 
 /** Splits `owner/repo` as GitHub's `nameWithOwner` gives it. */

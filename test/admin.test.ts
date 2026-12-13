@@ -383,7 +383,7 @@ describe("All settings", () => {
     const key = await s.register();
     const off = { kind: "switch", track: "o/r#1", name: "requireSignature", value: "false" };
     expect((await s.api("/api/settings", off)).status).toBe(403);
-    for (const name of ["qualityGate", "requireBriefReview", "holdNewDependencies"]) {
+    for (const name of ["qualityGate", "scenarioBeforeMerge", "requireBriefReview", "holdNewDependencies"]) {
       expect((await s.api("/api/settings", { ...off, name })).status, name).toBe(403);
       expect((await s.api("/api/settings", { ...off, name, value: "true" })).status, name).toBe(200);
     }

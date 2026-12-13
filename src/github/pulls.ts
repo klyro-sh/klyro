@@ -16,6 +16,8 @@ export interface CommitStatus {
   readonly state: "success" | "pending" | "failure" | "error";
   /** GitHub login of whoever set it; Klyro trusts its own statuses only when the owner's login set them. */
   readonly creator: string;
+  /** What its reporter wrote; empty when GitHub has none. */
+  readonly description: string;
 }
 
 /** A pull request that closes a ticket when it merges. */
@@ -59,7 +61,7 @@ query KlyroLinkedPulls($owner: String!, $repo: String!, $number: Int!) {
           number url state isDraft mergedAt headRefName headRefOid baseRefName mergeable mergeStateStatus reviewDecision
           author { login }
           repository { nameWithOwner defaultBranchRef { name } }
-          commits(last: 1) { nodes { commit { oid statusCheckRollup { state } status { contexts { context state creator { login } } } } } }
+          commits(last: 1) { nodes { commit { oid statusCheckRollup { state } status { contexts { context state description creator { login } } } } } }
           closingIssuesReferences(first: 1) { totalCount }
           latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { state author { login } commit { oid } } }
         }
@@ -87,7 +89,7 @@ interface GqlPull {
       commit: {
         oid: string;
         statusCheckRollup: { state: string } | null;
-        status?: { contexts: Array<{ context: string; state: string; creator: { login: string } | null }> } | null;
+        status?: { contexts: Array<{ context: string; state: string; description?: string | null; creator: { login: string } | null }> } | null;
       };
     } | null> | null;
   };
@@ -144,6 +146,7 @@ function toPull(node: GqlPull): LinkedPull {
             context: c.context,
             state: oneOf(STATUS_STATES, c.state.toLowerCase(), "pending"),
             creator: c.creator?.login ?? "",
+            description: c.description ?? "",
           }))
         : [],
   };

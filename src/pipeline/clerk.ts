@@ -4,7 +4,7 @@ import type { Clock } from "../clock.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import type { LinkedPull } from "../github/pulls.js";
 import { LockTimeoutError, withLock } from "../lock.js";
-import { activityJson } from "../sessions/activity.js";
+import { activityJson, type SessionActivity } from "../sessions/activity.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
@@ -13,8 +13,9 @@ import type { TrackRegistry, TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
 import type { Decision } from "../decisions/model.js";
-import { approvalKey, type ClerkState, type ClerkStateStore } from "./state.js";
+import { approvalKey, type ClerkState, type ClerkStateStore, mergeQuestionKey } from "./state.js";
 import { dependencyChanges, type PullFile } from "./dependencies.js";
+import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 
 /** A PR must stay ready on the same head this long before it merges, so a quick follow-up push is not raced. */
 export const SETTLE_MS = 120_000;
@@ -42,8 +43,9 @@ export const ESCALATE_MS = 20 * 60_000;
 /**
  * Activity states in which a manager will act on events. A quiet one may be in
  * a long step and reads its events after; its own health check tells the owner.
+ * A retrying one resumes by itself; a stalled one does not.
  */
-const MANAGER_LISTENING: ReadonlySet<string> = new Set(["working", "idle", "quiet"]);
+const MANAGER_LISTENING: ReadonlySet<string> = new Set(["working", "idle", "quiet", "retrying"]);
 
 /** The GitHub calls the clerk makes for PRs; tests pass a fake. */
 export interface PullHost {
@@ -57,7 +59,7 @@ export interface PullHost {
 }
 
 export interface ClerkDeps {
-  readonly tracks: Pick<TrackService, "read" | "setStatus">;
+  readonly tracks: Pick<TrackService, "read" | "setStatus" | "readBrief">;
   readonly registry: Pick<TrackRegistry, "list">;
   readonly sessions: Pick<SessionService, "list">;
   readonly events: Pick<EventBus, "append">;
@@ -196,11 +198,13 @@ export class Clerk {
    * Watches each worker by what its session does (its hooks, transcript and
    * screen; no model call), with each ticket's last-known status, so it runs
    * even when GitHub cannot be read. A worker that waits on a prompt, ended
-   * its turn while its ticket is still being built, or went quiet is reported
-   * to its track's manager once per cause. When it is still stuck ESCALATE_MS
-   * later, or no manager is listening, it is raised to the owner. A worker
-   * question is already an event (`klyro worker ask`); it is raised when left
-   * unanswered.
+   * its turn while its ticket is still being built, went quiet, or stalled on
+   * an API error is reported to its track's manager once per cause. When it is
+   * still stuck ESCALATE_MS later, or no manager is listening, it is raised to
+   * the owner. A stall only the owner can fix, or one that came back after the
+   * manager was told, is raised at once, so an outage never loops between the
+   * manager and the worker. A worker question is already an event
+   * (`klyro worker ask`); it is raised when left unanswered.
    */
   private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[]): Promise<void> {
     const now = this.deps.clock.now();
@@ -218,11 +222,12 @@ export class Clerk {
       const cause = causeOf(activity.state, building);
       if (cause === undefined || now - activity.since < REPORT_AFTER_MS) continue;
       const name = worker.record.name;
-      const key = `${cause}:${name.toLowerCase()}:${activity.since}`;
+      // A run of API errors is one cause, however often the worker fails in it.
+      const key = `${cause}:${name.toLowerCase()}:${activity.failure?.runAt ?? activity.since}`;
       const text = activityText(activityJson(activity), now);
       if (cause !== "worker-question" && state.sent[key] === undefined) {
         const list = pending.get(track) ?? [];
-        list.push({ key, event: { type: cause, ticket: t, session: name, detail: managerHint(cause, name, t, text) } });
+        list.push({ key, event: { type: cause, ticket: t, session: name, detail: managerHint(cause, name, t, text, activity.failure) } });
         pending.set(track, list);
       }
       // A question was sent when it was asked; another cause when this clerk first reported it.
@@ -231,10 +236,13 @@ export class Clerk {
       // A quiet manager may be in a long step; its events wait for it, and its own health check warns the owner.
       const listening =
         manager !== undefined && manager.state === "running" && (manager.activity === undefined || MANAGER_LISTENING.has(manager.activity.state));
-      if (listening && now - told < ESCALATE_MS) continue;
-      const why = listening
+      let atOnce: string | undefined;
+      if (activity.failure?.ownerOnly === true) atOnce = "only you can fix it";
+      else if (activity.failure !== undefined && activity.since > told) atOnce = "it stalled again after the manager was told";
+      if (atOnce === undefined && listening && now - told < ESCALATE_MS) continue;
+      const why = atOnce ?? (listening
         ? `the manager has not cleared it in ${duration(now - told)}`
-        : `no manager is listening on ${track}${manager === undefined ? "" : ` (${manager.record.name} is ${manager.activity !== undefined ? activityText(activityJson(manager.activity), now) : manager.state})`}`;
+        : `no manager is listening on ${track}${manager === undefined ? "" : ` (${manager.record.name} is ${manager.activity !== undefined ? activityText(activityJson(manager.activity), now) : manager.state})`}`);
       state.escalated[key] = { track, ticket: t, session: name, state: activity.state, since: activity.since, at: now, text: `${t}: worker ${text}; ${why}` };
     }
     for (const [track, items] of pending) {
@@ -387,7 +395,7 @@ class TrackRun {
     }
     // Keyed by PR, so a run that failed to write it tries again.
     this.emit(`pr-opened:${pr.toLowerCase()}`, { type: "pr-opened", ticket: t, pr, detail: `${pr} is open for ${t}` });
-    await this.assess(ticket, open, workerLive && workerActivity !== "idle");
+    await this.assess(ticket, open, workerLive && workerActivity !== "idle" && workerActivity !== "stalled");
   }
 
   /** `workerBusy`: a live worker that has not ended its turn, so it may still be running the quality gate. */
@@ -440,7 +448,11 @@ class TrackRun {
     const green = pull.checks === "success";
     const mergeable = pull.mergeState === "clean" || pull.mergeState === "has_hooks";
     const gateGaps = this.switches.qualityGate ? qualityGateGaps(pull, this.viewer) : [];
+    // The brief is read only where the answer matters: the switch is on and the head is green.
+    const scenario: ScenarioCheck = this.switches.scenarioBeforeMerge && green ? await this.scenario(ticket, pull, false) : { state: "not-needed" };
     this.watchGate(t, pr, pull, gateGaps, green, workerBusy);
+    // The worker runs the scenario after the quality gate, so its wait starts there.
+    this.watchScenario(t, pr, pull, scenario, green && gateGaps.length === 0, workerBusy);
 
     if (!(approved && green && mergeable)) {
       // Blocked while green, or blocked with checks pending: a required check
@@ -451,7 +463,9 @@ class TrackRun {
       return this.notReady(key, stuck);
     }
     delete this.state.blockedSince[key];
-    if (gateGaps.length > 0) return this.notReady(key);
+    if (gateGaps.length > 0 || scenario.state === "missing") return this.notReady(key);
+    // Not read this run, so nothing is known: wait for the next one.
+    if (scenario.state === "unread") return;
 
     // Settle: ready on this head for SETTLE_MS before anything merges.
     const since = this.state.readySince[key];
@@ -467,23 +481,24 @@ class TrackRun {
 
     const dependencies = await this.newDependencies(pull);
     if (dependencies === undefined) return;
+    // The brief is read again right before the question, or, for a held ticket
+    // whose head was asked about already, only once the answer lets it merge.
+    const asked = ticket.status === "held" && this.state.sent[mergeQuestionKey(pr, pull.headSha)] !== undefined;
+    const beforeQuestion = asked ? scenario : await this.recheckScenario(ticket, pull, workerBusy);
+    if (!letsMerge(beforeQuestion)) return;
     if (!this.switches.autoMerge || ticket.askBeforeMerge || dependencies.length > 0) {
       // `klyro ticket approve-merge` is an unsigned go-ahead: it counts only where the track does not require signatures.
       const cliApproved =
         this.state.approvals[approvalKey(pr, pull.headSha)] !== undefined && (this.deps.inbox === undefined || !this.switches.requireSignature);
       if (!cliApproved) {
         if (this.deps.inbox === undefined) return this.askOwner(ticket, pull, undefined, dependencies);
-        if (!(await this.askInbox(ticket, pull, dependencies))) return;
+        if (!(await this.askInbox(ticket, pull, dependencies, beforeQuestion.state === "passed"))) return;
       }
     }
+    if (asked && !letsMerge(await this.recheckScenario(ticket, pull, workerBusy))) return;
     await this.merge(ticket, pull);
   }
 
-  /**
-   * Asks the owner in the inbox whether to merge this PR at this head, and
-   * reads the answer. Returns true when a settled answer says merge (signed,
-   * where the track requires it); otherwise the ticket is held and waits.
-   */
   /**
    * The dependencies this PR adds or changes, read once per head from its
    * files and kept in the clerk's state. Undefined when they could not be
@@ -506,7 +521,79 @@ class TrackRun {
     return changes;
   }
 
-  private async askInbox(ticket: Ticket, pull: LinkedPull, dependencies: readonly string[] = []): Promise<boolean> {
+  /**
+   * Whether the brief's scenario passed on this head, for a track with
+   * `scenarioBeforeMerge` on. The brief comes from the issue, not from the
+   * worker, and counts only while the owner was its last editor: anyone who
+   * could edit the issue could otherwise take the scenario out.
+   *
+   * Once nothing is missing on a head, later runs use what was read then.
+   * `fresh` reads the brief whatever is known: the clerk does so right before
+   * it asks for a merge and before it merges, so a later edit is still seen.
+   */
+  private async scenario(ticket: Ticket, pull: LinkedPull, fresh: boolean): Promise<ScenarioCheck> {
+    const t = formatIssueRef(ticket.ref);
+    const key = formatIssueRef(pull.ref).toLowerCase();
+    const kept = this.state.scenarios[key];
+    if (!fresh && kept !== undefined && kept.head === pull.headSha) {
+      const result = this.scenarioResult(pull, kept.digest);
+      if (result.state !== "missing") return result;
+    }
+    // Only a brief read and trusted below is kept.
+    delete this.state.scenarios[key];
+    let read;
+    try {
+      read = await this.deps.tracks.readBrief(ticket.ref);
+    } catch (error) {
+      this.report.notes.push(`${formatIssueRef(pull.ref)}: could not read ${t}'s brief to check its scenario (${(error as Error).message}); not merged this run`);
+      return { state: "unread" };
+    }
+    if (read.brief === undefined) {
+      const why = read.problem === undefined ? `${t} has no brief` : `${t}'s brief cannot be read`;
+      return { state: "missing", cause: "brief", why: `${why}, so whether it has a scenario is unknown; write the brief with \`klyro brief write\`` };
+    }
+    if (read.review === "untrusted") {
+      return { state: "missing", cause: "untrusted", why: `someone other than the owner last edited ${t}, so its scenario cannot be trusted; check the brief and write it again with \`klyro brief write\`, the same text if it is right as it stands` };
+    }
+    const text = read.brief.sections.Scenario;
+    const digest = text === "" ? "" : scenarioDigest(text);
+    this.state.scenarios[key] = { head: pull.headSha, at: this.now, digest };
+    return this.scenarioResult(pull, digest);
+  }
+
+  /**
+   * The scenario of a PR that is otherwise ready to merge, with its brief read
+   * again for an edit since the last read. One that went missing is reported,
+   * and the PR starts its settle window over.
+   */
+  private async recheckScenario(ticket: Ticket, pull: LinkedPull, workerBusy: boolean): Promise<ScenarioCheck> {
+    if (!this.switches.scenarioBeforeMerge) return { state: "not-needed" };
+    const scenario = await this.scenario(ticket, pull, true);
+    if (scenario.state === "missing") {
+      const pr = formatIssueRef(pull.ref);
+      this.watchScenario(formatIssueRef(ticket.ref), pr, pull, scenario, true, workerBusy);
+      this.notReady(pr.toLowerCase());
+    }
+    return scenario;
+  }
+
+  private scenarioResult(pull: LinkedPull, digest: string): ScenarioCheck {
+    if (digest === "") return { state: "not-needed" };
+    const gap = scenarioGap(pull.statuses, this.viewer, digest);
+    if (gap === undefined) return { state: "passed" };
+    return {
+      state: "missing",
+      cause: digest,
+      why: `${gap}; the worker has a fresh helper run the brief's scenario on this head, then runs \`klyro check report --kind scenario\``,
+    };
+  }
+
+  /**
+   * Asks the owner in the inbox whether to merge this PR at this head, and
+   * reads the answer. Returns true when a settled answer says merge (signed,
+   * where the track requires it); otherwise the ticket is held and waits.
+   */
+  private async askInbox(ticket: Ticket, pull: LinkedPull, dependencies: readonly string[], scenarioPassed: boolean): Promise<boolean> {
     const inbox = this.deps.inbox;
     if (inbox === undefined) return false;
     const t = formatIssueRef(ticket.ref);
@@ -540,7 +627,7 @@ class TrackRun {
 
     if (decision === undefined || askAgain) {
       this.act(`ask in the inbox whether to merge ${pr}`);
-      if (!this.dry) decision = (await inbox.post(this.mergeQuestion(ticket, pull, base, dependencies), { fresh: askAgain })).decision;
+      if (!this.dry) decision = (await inbox.post(this.mergeQuestion(ticket, pull, base, dependencies, scenarioPassed), { fresh: askAgain })).decision;
     }
     await this.askOwner(ticket, pull, decision?.posted.id, dependencies);
     return false;
@@ -553,7 +640,7 @@ class TrackRun {
     return `it adds or changes ${dependencies.length === 1 ? "a dependency" : `${dependencies.length} dependencies`} (hold_new_dependencies is on)`;
   }
 
-  private mergeQuestion(ticket: Ticket, pull: LinkedPull, id: string, dependencies: readonly string[] = []): Record<string, unknown> {
+  private mergeQuestion(ticket: Ticket, pull: LinkedPull, id: string, dependencies: readonly string[], scenarioPassed: boolean): Record<string, unknown> {
     const t = formatIssueRef(ticket.ref);
     const pr = formatIssueRef(pull.ref);
     const why = this.holdReason(ticket, dependencies);
@@ -573,6 +660,7 @@ class TrackRun {
         ...(this.switches.qualityGate
           ? [{ fact: "Klyro's security gate and code review passed on this head (klyro/security, klyro/review)", source: `${pull.url}#security-and-review` }]
           : []),
+        ...(scenarioPassed ? [{ fact: "The brief's scenario passed on this head (klyro/scenario)", source: `${pull.url}#security-and-review` }] : []),
         ...dependencies.map((change) => ({ fact: `Dependency: ${change}`, source: `${pull.url}/files` })),
       ],
       options: [
@@ -617,20 +705,46 @@ class TrackRun {
    */
   private watchGate(t: string, pr: string, pull: LinkedPull, gaps: readonly string[], green: boolean, workerBusy: boolean): void {
     const key = pr.toLowerCase();
-    if (gaps.length === 0 || !green) {
-      delete this.state.gateMissingSince[key];
-      return;
-    }
-    const since = this.state.gateMissingSince[key];
-    if (since === undefined || since.head !== pull.headSha) this.state.gateMissingSince[key] = { head: pull.headSha, since: this.now };
-    const waited = this.now - (this.state.gateMissingSince[key]?.since ?? this.now);
-    if (workerBusy && waited < GATE_REPORT_MS) return;
+    if (!this.gateOverdue(key, pull, green && gaps.length > 0, workerBusy)) return;
     this.emit(`quality-gate-missing:${key}:${pull.headSha}`, {
       type: "quality-gate-missing",
       ticket: t,
       pr,
       detail: `${pr}: the quality gate has not passed on ${pull.headSha.slice(0, 7)} (${gaps.join("; ")}); the worker runs \`klyro check scan\`, the security and code reviews, and \`klyro check report\` for this head`,
     });
+  }
+
+  /** The same for the brief's scenario, once per head and cause, and only while it is `due`: the head is green and past the quality gate. */
+  private watchScenario(t: string, pr: string, pull: LinkedPull, scenario: ScenarioCheck, due: boolean, workerBusy: boolean): void {
+    // An unread brief says nothing about the scenario: keep its wait as it is.
+    if (scenario.state === "unread") return;
+    const key = pr.toLowerCase();
+    const sentKey = (cause: string) => `scenario-missing:${key}:${pull.headSha}:${cause}`;
+    // A cause that went away is told again if it comes back.
+    const told = this.state.scenarioTold[key];
+    if (due && told !== undefined && told.head === pull.headSha && !(scenario.state === "missing" && scenario.cause === told.cause)) {
+      delete this.state.sent[sentKey(told.cause)];
+      delete this.state.scenarioTold[key];
+    }
+    if (!this.gateOverdue(`${key}#scenario`, pull, due && scenario.state === "missing", workerBusy) || scenario.state !== "missing") return;
+    this.state.scenarioTold[key] = { head: pull.headSha, at: this.now, cause: scenario.cause };
+    this.emit(sentKey(scenario.cause), {
+      type: "scenario-missing",
+      ticket: t,
+      pr,
+      detail: `${pr}: the scenario has not passed on ${pull.headSha.slice(0, 7)}: ${scenario.why}`,
+    });
+  }
+
+  /** Whether a gate that is `missing` on this head is due a report: its worker is not busy, or it has waited GATE_REPORT_MS. */
+  private gateOverdue(key: string, pull: LinkedPull, missing: boolean, workerBusy: boolean): boolean {
+    if (!missing) {
+      delete this.state.gateMissingSince[key];
+      return false;
+    }
+    let since = this.state.gateMissingSince[key];
+    if (since === undefined || since.head !== pull.headSha) since = this.state.gateMissingSince[key] = { head: pull.headSha, since: this.now };
+    return !workerBusy || this.now - since.since >= GATE_REPORT_MS;
   }
 
   private notReady(key: string, keepBlocked = false): void {
@@ -680,7 +794,7 @@ class TrackRun {
       }
     }
     const why = this.holdReason(ticket, dependencies);
-    this.emit(`merge-needs-approval:${pr.toLowerCase()}:${pull.headSha}`, {
+    this.emit(mergeQuestionKey(pr, pull.headSha), {
       type: "merge-needs-approval",
       ticket: t,
       pr,
@@ -728,7 +842,10 @@ class TrackRun {
       delete this.state.readySince[pr.toLowerCase()];
       delete this.state.blockedSince[pr.toLowerCase()];
       delete this.state.gateMissingSince[pr.toLowerCase()];
+      delete this.state.gateMissingSince[`${pr.toLowerCase()}#scenario`];
       delete this.state.dependencies[pr.toLowerCase()];
+      delete this.state.scenarios[pr.toLowerCase()];
+      delete this.state.scenarioTold[pr.toLowerCase()];
     }
     this.emit(`merged:${pr.toLowerCase()}`, { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` });
   }
@@ -771,7 +888,19 @@ class TrackRun {
   }
 }
 
-type WorkerCause = "worker-question" | "worker-waiting" | "worker-idle" | "worker-quiet";
+/**
+ * What the clerk knows about a PR's scenario. `cause` keys the event, so a
+ * changed scenario is told again; "unread" is a failed read, tried next run.
+ */
+type ScenarioCheck =
+  | { readonly state: "not-needed" | "passed" | "unread" }
+  | { readonly state: "missing"; readonly cause: string; readonly why: string };
+
+function letsMerge(scenario: ScenarioCheck): boolean {
+  return scenario.state === "passed" || scenario.state === "not-needed";
+}
+
+type WorkerCause = "worker-question" | "worker-waiting" | "worker-idle" | "worker-quiet" | "worker-stalled";
 
 /** Which event a worker's activity calls for; a turn end matters only while the ticket is still being built. */
 function causeOf(state: string, building: boolean): WorkerCause | undefined {
@@ -785,13 +914,16 @@ function causeOf(state: string, building: boolean): WorkerCause | undefined {
       return building ? "worker-idle" : undefined;
     case "quiet":
       return "worker-quiet";
+    // A retrying one resumes by itself, so it is no cause.
+    case "stalled":
+      return "worker-stalled";
     default:
       return undefined;
   }
 }
 
 /** What the manager reads in the event: what is wrong and the commands that look and act. */
-function managerHint(cause: Exclude<WorkerCause, "worker-question">, name: string, ticket: string, text: string): string {
+function managerHint(cause: Exclude<WorkerCause, "worker-question">, name: string, ticket: string, text: string, failure?: SessionActivity["failure"]): string {
   const peek = `read it with \`klyro session peek ${name}\``;
   switch (cause) {
     case "worker-waiting":
@@ -800,6 +932,14 @@ function managerHint(cause: Exclude<WorkerCause, "worker-question">, name: strin
       return `${name} (${ticket}) ${text} and ${ticket} has no ready PR; ${peek} and tell it what to do next with \`klyro session send ${name} "<text>"\``;
     case "worker-quiet":
       return `${name} (${ticket}) is ${text} without ending its turn, so it may hang on a command; ${peek}`;
+    case "worker-stalled": {
+      const retries = failure?.retries ?? 0;
+      const tried = retries === 0 ? "not retried" : `after ${retries} automatic ${retries === 1 ? "retry" : "retries"}`;
+      const next = failure?.ownerOnly === true
+        ? "only the owner can fix it, and Klyro has told them"
+        : `${peek}, then send it its next step with \`klyro session send ${name} "<text>"\``;
+      return `${name} (${ticket}) is ${text} (${tried}); ${next}`;
+    }
   }
 }
 

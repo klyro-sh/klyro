@@ -314,6 +314,7 @@ describe("klyro daily", () => {
     const snapshots = await tempDir();
     await mkdir(paths.configDir, { recursive: true });
     await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC", snapshots: { dir: snapshots } }));
+    const claude = await tempDir();
     const tmux: string[][] = [];
     const runner = fakeRunner((program, args) => {
       if (program === "tmux") {
@@ -326,7 +327,7 @@ describe("klyro daily", () => {
     let failed = false;
     const program = () =>
       buildProgram({
-        env: {},
+        env: { CLAUDE_CONFIG_DIR: claude },
         paths,
         clock: new FakeClock(),
         run: (async (p, a, o) => (p === "tar" ? runProcess(p, a, o) : runner.run(p, a, o))) satisfies Runner,

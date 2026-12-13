@@ -3071,7 +3071,8 @@
                   "worker-question",
                   "worker-waiting",
                   "worker-idle",
-                  "worker-quiet"
+                  "worker-quiet",
+                  "worker-stalled"
                 ]
               },
               "track": {

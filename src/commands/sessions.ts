@@ -1,14 +1,15 @@
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { type ContextDeps, createSessionService, eventBus, trackRegistry } from "../context.js";
-import { activityJson, recordActivity } from "../sessions/activity.js";
+import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
+import { InvalidRequest } from "../refusal.js";
+import { carryOnPrompt } from "../sessions/failures.js";
 import { type Role, SessionRegistry } from "../sessions/registry.js";
-import type { SessionView } from "../sessions/service.js";
+import { SessionError, type SessionView } from "../sessions/service.js";
 import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js";
 import { activityText } from "../web/shared.js";
-import { GH_CREDENTIALS, guardRepo, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, trustWorktree } from "../sessions/safe-git.js";
+import { GH_CREDENTIALS, guardRepo, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import type { CommandIo } from "./tracks.js";
 
 export interface SessionCommandIo extends CommandIo {
@@ -72,6 +73,14 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
     });
 
   session
+    .command("carry-on <session> <at>")
+    .description("Resume a session whose turn ended on an API error at <at> (epoch ms) once its retry is due; the stop-failure hook starts this")
+    .action(async (name: string, at: string) => {
+      if (!/^\d+$/.test(at)) throw new InvalidRequest("<at> must be the failure's time in whole milliseconds");
+      await carryOn(deps, name, Number(at));
+    });
+
+  session
     .command("peek <session>")
     .description("Print the last lines of a session's screen")
     .option("--lines <n>", "how many lines", "40")
@@ -105,6 +114,33 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
       const kept = stopped.record.worktree !== undefined && options.keepWorktree === true;
       print(`Stopped ${stopped.record.name}.${kept ? ` Its worktree stays at ${stopped.record.worktree?.path}.` : ""}`);
     });
+}
+
+/**
+ * Waits until the retry of the failure at `at` is due, then sends the carry-on
+ * prompt. It sends nothing once the session did anything else meanwhile, or
+ * when it cannot take a message now (a menu, a trust prompt, gone).
+ */
+async function carryOn(deps: ContextDeps, name: string, at: number): Promise<void> {
+  const clock = deps.clock ?? systemClock;
+  const current = async () => {
+    const record = await readActivity(deps.paths.stateDir, name);
+    if (record?.event !== "stop-failure" || Date.parse(record.at) !== at || record.retryAt === undefined || record.error === undefined) return undefined;
+    return { error: record.error, retries: record.retries ?? 0, retryAt: Date.parse(record.retryAt) };
+  };
+  const scheduled = await current();
+  if (scheduled === undefined) return;
+  await clock.sleep(Math.max(0, scheduled.retryAt - clock.now()));
+  const service = await createSessionService(deps);
+  // Read last, right before sending: the owner or the manager may have resumed it.
+  const due = await current();
+  if (due === undefined) return;
+  try {
+    await service.send(name, carryOnPrompt(due.error, due.retries));
+  } catch (error) {
+    // Refused: the session then shows as stalled, and the clerk reports it.
+    if (!(error instanceof SessionError)) throw error;
+  }
 }
 
 function formatView(v: SessionView, now: number): string {
@@ -186,11 +222,7 @@ async function workerGit(deps: WorkerGitDeps) {
   if (worktree === undefined) throw new Error(`Klyro has no worktree on record for ${session}`);
   const trusted = await trustWorktree(deps.run, worktree.repoDir, worktree.path);
   if (typeof trusted === "string") throw new Error(`Klyro runs no git in ${worktree.path}: ${trusted}`);
-  // The caller's HOME and XDG_CONFIG_HOME would name the "global" git config
-  // this unsandboxed git reads; take the owner's real home from the system.
-  const env = safeGitEnv({ ...process.env, ...deps.env });
-  env.HOME = userInfo().homedir;
-  delete env.XDG_CONFIG_HOME;
+  const env = ownerGitEnv({ ...process.env, ...deps.env });
   const raw = async (args: readonly string[], timeoutMs = 30_000) => {
     const guard = await guardRepo(deps.run, worktree.repoDir, trusted.admin);
     if ("problem" in guard) throw new Error(`Klyro's clone cannot be trusted: ${guard.problem}`);

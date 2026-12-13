@@ -1,8 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import type { Runner } from "../exec.js";
+import type { Runner, RunResult } from "../exec.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
+import { fetchBranches, remoteDefaultBranch } from "../sessions/git.js";
+import { noRepoEnv, type OpenWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 
 /** The deterministic scanners `klyro check scan` runs, when installed. */
 export const SCANNERS = ["gitleaks", "osv-scanner", "semgrep"] as const;
@@ -111,8 +113,8 @@ export class ScanError extends Error {
 
 export interface ScanOptions {
   readonly run: Runner;
-  /** The worktree to scan. */
-  readonly dir: string;
+  /** The worktree to scan, opened with `openWorktree`: the scan runs outside the sandbox, on a folder a worker writes. */
+  readonly worktree: OpenWorktree;
   /** The branch the PR goes into, such as origin/main; the remote's default branch when omitted. */
   readonly base?: string;
   /** Passed to semgrep as --config. */
@@ -125,30 +127,35 @@ export interface ScanOptions {
  * branch (gitleaks), the lockfiles it touches (osv-scanner), and the lines it
  * adds or changes (semgrep). Code only; no model runs. A scanner that is not
  * installed is recorded as such, never as a pass.
+ *
+ * Klyro's git calls and gitleaks' go through the opened worktree; the other
+ * scanners' git finds no repo. So nothing the worktree holds can name a
+ * program for git to start.
  */
 export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   /** stdout as git wrote it: `-z` lists and diffs keep every byte. */
-  const gitRaw = async (args: readonly string[], timeoutMs = 60_000) => {
-    const result = await options.run("git", ["-C", options.dir, ...args], { timeoutMs });
+  const gitRaw = async (args: readonly string[]) => {
+    const result = await options.worktree.git(args, 60_000);
     if (result.code !== 0) throw new ScanError(`git ${args.join(" ")} failed: ${result.stderr.trim() || `exit ${result.code}`}`);
     return result.stdout;
   };
   const git = async (args: readonly string[]) => (await gitRaw(args)).trim();
   const repo = repoOfRemote(await git(["remote", "get-url", "origin"]));
-  if (repo === undefined) throw new ScanError("the origin remote is not a GitHub repository");
+  const [owner, name] = repo?.split("/") ?? [];
+  if (repo === undefined || owner === undefined || name === undefined) throw new ScanError("the origin remote is not a GitHub repository");
   // A stale origin only widens the diff; scan anyway when the fetch fails.
-  await options.run("git", ["-C", options.dir, "fetch", "--quiet", "origin"], { timeoutMs: 120_000 });
-  const base = options.base ?? (await defaultBranch(options.run, options.dir));
+  await fetchBranches(options.worktree.git, owner, name, "*");
+  const base = options.base ?? (await defaultBranch(options.worktree.git, owner, name));
   const head = await git(["rev-parse", "HEAD"]);
   // semgrep and osv-scanner read the files on disk, and the scan is kept for HEAD: they must be the same.
-  const dirty = await git(["status", "--porcelain", "--untracked-files=no"]);
-  if (dirty !== "") throw new ScanError("the worktree has changes that are not committed; commit or stash them, so the scan covers exactly HEAD");
+  const dirty = await git(["status", "--porcelain", "--untracked-files=no", SUBMODULE_COMMITS]);
+  if (dirty !== "") throw new ScanError(`the worktree has changes that are not committed; commit or stash them, so the scan covers exactly HEAD${await filterHint(options.worktree.git)}`);
   const mergeBase = await git(["merge-base", base, "HEAD"]);
-  const changed = (await gitRaw(["diff", "--name-only", "--diff-filter=d", "-z", mergeBase, "HEAD"])).split("\0").filter((f) => f !== "");
+  const changed = (await gitRaw(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULE_COMMITS, mergeBase, "HEAD"])).split("\0").filter((f) => f !== "");
   const diff = await gitRaw(["-c", "core.quotePath=false", "diff", ...PLAIN_DIFF, "-U0", mergeBase, "HEAD"]);
   const tools: ToolRun[] = [suppressions(diff, changed)];
   for (const tool of SCANNERS) {
-    const probe = await options.run(tool, VERSION_ARGS[tool], { timeoutMs: 15_000, cwd: options.dir });
+    const probe = await runScanner(options, tool, VERSION_ARGS[tool], 15_000);
     if (probe.code === 127) {
       tools.push({ tool, status: "not-installed", detail: `not installed; ${INSTALL_HINTS[tool]}`, findings: [] });
       continue;
@@ -158,16 +165,24 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   return { version: 1, repo, head, base, mergeBase, at: new Date(options.now).toISOString(), tools };
 }
 
-/** origin's default branch, such as origin/main; asks the remote once when the clone never recorded it. */
-async function defaultBranch(run: Runner, dir: string): Promise<string> {
-  const read = () => run("git", ["-C", dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { timeoutMs: 30_000 });
-  let head = await read();
-  if (head.code !== 0) {
-    await run("git", ["-C", dir, "remote", "set-head", "origin", "--auto"], { timeoutMs: 60_000 });
-    head = await read();
-  }
-  if (head.code !== 0) throw new ScanError(`could not find origin's default branch (${head.stderr.trim()}); pass --base origin/<branch>`);
-  return head.stdout.trim();
+/**
+ * Runs a scanner at the worktree's top. Scanners start git themselves (semgrep
+ * even for its version): gitleaks' scan gets the worktree's checked history,
+ * and every other call, which reads only files, gets no repo at all.
+ */
+async function runScanner(options: ScanOptions, tool: ScannerName, args: readonly string[], timeoutMs: number): Promise<RunResult> {
+  const checked = tool === "gitleaks" && args[0] === "git" ? await options.worktree.historyEnv() : { env: noRepoEnv() };
+  if ("problem" in checked) throw new ScanError(`${tool} was not started: ${checked.problem}`);
+  return options.run(tool, args, { timeoutMs, cwd: options.worktree.top, env: checked.env });
+}
+
+/** origin's default branch, such as origin/main; asks GitHub when the clone never recorded it. */
+async function defaultBranch(git: WorktreeGit, owner: string, repo: string): Promise<string> {
+  const head = await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+  if (head.code === 0) return head.stdout.trim();
+  const asked = await remoteDefaultBranch(git, owner, repo);
+  if ("problem" in asked) throw new ScanError(`could not find origin's default branch (${asked.problem}); pass --base origin/<branch>`);
+  return `origin/${asked.branch}`;
 }
 
 interface ToolContext extends ScanOptions {
@@ -177,8 +192,22 @@ interface ToolContext extends ScanOptions {
   readonly diff: string;
 }
 
+/**
+ * What to add to a "not committed" error when a changed file has a git filter;
+ * empty otherwise. Klyro's git runs no filter, so it can take such a file for
+ * a changed one until a later `git status` records it as unchanged.
+ */
+export async function filterHint(git: WorktreeGit): Promise<string> {
+  const changed = (await git(["diff", "--name-only", "-z", SUBMODULE_COMMITS, "HEAD"])).stdout.split("\0").filter((f) => f !== "");
+  if (changed.length === 0) return "";
+  // Reading attributes starts no program. Output: path, attribute and value, each ended by a NUL.
+  const fields = (await git(["check-attr", "-z", "filter", "--", ...changed.slice(0, 200)])).stdout.split("\0");
+  if (!fields.some((value, i) => i % 3 === 2 && value !== "unspecified" && value !== "unset")) return "";
+  return ". If `git status` shows no change, a git filter such as Git LFS is why: run `git status` again a few seconds after the last change, then retry";
+}
+
 /** A diff that user config, attributes and external tools cannot reshape. */
-const PLAIN_DIFF = ["--no-ext-diff", "--no-textconv", "--no-color", "--text", "--src-prefix=a/", "--dst-prefix=b/"];
+const PLAIN_DIFF = [SUBMODULE_COMMITS, "--submodule=short", "--no-ext-diff", "--no-textconv", "--no-color", "--text", "--src-prefix=a/", "--dst-prefix=b/"];
 
 /** Files that change what the scanners report; a PR touching them needs the owner's eye. */
 const SCANNER_CONFIG = new Set([".gitleaks.toml", ".gitleaksignore", ".semgrepignore", ".semgrep.yml", ".semgrep.yaml", "osv-scanner.toml"]);
@@ -220,7 +249,7 @@ export function suppressions(diff: string, changed: readonly string[]): ToolRun 
 }
 
 async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
-  const opts = { timeoutMs: TIMEOUT_MS[tool], cwd: ctx.dir };
+  const run = (args: readonly string[]) => runScanner(ctx, tool, args, TIMEOUT_MS[tool]);
   const failed = (code: number, stderr: string): ToolRun => ({
     tool,
     status: "error",
@@ -231,7 +260,7 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
     case "gitleaks": {
       // --redact keeps secret values out of its output; the parser drops them too.
       const args = ["git", "--no-banner", "--redact", "--exit-code", "0", "--report-format", "json", "--report-path", "-", `--log-opts=${ctx.mergeBase}..HEAD`, "."];
-      const result = await ctx.run("gitleaks", args, opts);
+      const result = await run(args);
       if (result.code !== 0) return failed(result.code, result.stderr);
       return parsed(tool, () => parseGitleaks(result.stdout));
     }
@@ -239,11 +268,11 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
       const lockfiles = ctx.changed.filter((f) => LOCKFILES.has(f.split("/").at(-1) ?? ""));
       if (lockfiles.length === 0) return { tool, status: "skipped", detail: "the diff changes no lockfile", findings: [] };
       const args = ["scan", "source", "--format", "json", ...lockfiles.map((f) => `--lockfile=${f}`)];
-      const result = await ctx.run("osv-scanner", args, opts);
+      const result = await run(args);
       // 0: nothing known; 1: vulnerabilities found. Anything else did not scan.
       if (result.code !== 0 && result.code !== 1) return failed(result.code, result.stderr);
       return parsed(tool, () => {
-        const findings = parseOsv(result.stdout, ctx.dir);
+        const findings = parseOsv(result.stdout, ctx.worktree.top);
         if (result.code === 1 && findings.length === 0) throw new Error("it reported vulnerabilities but listed none");
         return findings;
       });
@@ -254,7 +283,7 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
         return { tool, status: "error", detail: `the diff changes ${ctx.changed.length} files, over ${SEMGREP_MAX_FILES}; scan it by hand`, findings: [] };
       }
       const args = ["scan", "--config", ctx.semgrepConfig, "--json", "--quiet", "--metrics", "off", "--", ...ctx.changed];
-      const result = await ctx.run("semgrep", args, opts);
+      const result = await run(args);
       if (result.code !== 0 && result.code !== 1) return failed(result.code, result.stderr);
       const lines = changedLines(ctx.diff);
       const known = new Set(ctx.changed);

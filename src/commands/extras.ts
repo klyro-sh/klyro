@@ -7,6 +7,7 @@ import { awayMode, type ContextDeps, createSessionService, decisionStore, eventB
 import { FRICTION_STATUSES, type FrictionEntry, type FrictionStatus, FrictionLog, OUTCOMES, type Outcome } from "../friction.js";
 import { writeScorecard } from "../scorecard.js";
 import { TRIAGE_SESSION } from "../sessions/service.js";
+import { readTokenCost, tokenCostLines } from "../token-cost.js";
 import { claudeProjectsDir, forcedStartsToday, newestTriageStart, readResumedAt, readTriageRuns, recordTriageStart, resumeTriage, triagePause } from "../triage-cost.js";
 import { localDate, takeSnapshot } from "../snapshot.js";
 import { pluginDir } from "../plugin/hooks.js";
@@ -119,23 +120,44 @@ export const PAUSED = (runs: number) =>
 export async function scorecardIfDue(deps: ContextDeps, ifDue: boolean, days = 7): Promise<{ line: string; text?: string }> {
   const { config } = await loadConfig(deps.paths.configFile);
   if (ifDue && !config.selfImprovement.enabled) return { line: "scorecard: selfImprovement.enabled is off" };
+  const clock = deps.clock ?? systemClock;
   const result = await writeScorecard(
     {
       registry: trackRegistry(deps.paths),
       events: eventBus(deps),
       decisions: decisionStore(deps),
       friction: friction(deps),
-      clock: deps.clock ?? systemClock,
+      clock,
       stateDir: deps.paths.stateDir,
       timeZone: config.timeZone,
-      triage: await triageState(deps, config.selfImprovement.triageStopAfter, { usageSince: (deps.clock ?? systemClock).now() - days * 24 * 60 * 60_000 }),
+      triage: () => triageState(deps, config.selfImprovement.triageStopAfter, { usageSince: clock.now() - days * 24 * 60 * 60_000 }),
+      projectsDir: claudeProjectsDir(deps.env),
     },
     { days, ifDue },
   );
   return { line: result.file !== undefined ? `scorecard: wrote ${result.file}` : `scorecard: ${result.skipped ?? "skipped"}`, ...(result.text !== undefined ? { text: result.text } : {}) };
 }
 
-/** Away mode, snapshots, the friction log, triage and the scorecard. */
+/** The `--days` of a report. */
+function reportDays(text: string): number {
+  const days = Number(text);
+  if (!Number.isInteger(days) || days < 1 || days > 90) throw new Error("--days must be a whole number from 1 to 90");
+  return days;
+}
+
+/** `klyro stats --cost`: the scorecard's token cost section for now. It writes no file. */
+async function tokenCostReport(deps: ContextDeps, days: number): Promise<string[]> {
+  const registry = trackRegistry(deps.paths);
+  const bus = eventBus(deps);
+  const events = [];
+  // A log that cannot be read fails the command: without its events the ticket numbers would be wrong.
+  for (const entry of await registry.list()) events.push(...(await bus.read(entry.ref)));
+  const cost = await readTokenCost({ projectsDir: claudeProjectsDir(deps.env), stateDir: deps.paths.stateDir, events, now: (deps.clock ?? systemClock).now(), days });
+  if ("unavailable" in cost) throw new Error(`the token cost is not available: ${cost.unavailable}`);
+  return [`The last ${days} days, against the ${days} days before.`, "", ...tokenCostLines(cost)];
+}
+
+/** Away mode, snapshots, the friction log, triage, the scorecard and the token cost. */
 export function registerExtraCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
 
@@ -231,11 +253,19 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
     .option("--days <n>", "the period, in days", "7")
     .option("--if-due", "only when no scorecard from the last 7 days exists")
     .action(async (options: { days: string; ifDue?: boolean }) => {
-      const days = Number(options.days);
-      if (!Number.isInteger(days) || days < 1 || days > 90) throw new Error("--days must be a whole number from 1 to 90");
-      const result = await scorecardIfDue(deps, options.ifDue === true, days);
+      const result = await scorecardIfDue(deps, options.ifDue === true, reportDays(options.days));
       print(result.text ?? result.line);
       if (result.text !== undefined) print(result.line);
+    });
+
+  program
+    .command("stats")
+    .description("Print what Klyro's sessions spent: model requests and tokens per role and helper agent")
+    .option("--cost", "the token cost report, the only one there is")
+    .option("--days <n>", "the period, in days", "7")
+    .action(async (options: { cost?: boolean; days: string }) => {
+      if (options.cost !== true) throw new Error("--cost is the only report; run `klyro stats --cost`");
+      for (const line of await tokenCostReport(deps, reportDays(options.days))) print(line);
     });
 
   program
