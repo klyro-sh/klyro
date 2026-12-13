@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Clock, systemClock } from "./clock.js";
@@ -36,7 +37,7 @@ import { WebViews } from "./web/views.js";
 import { SessionTerminals } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
-import { triageResumedFile, triageRunsFile } from "./triage-cost.js";
+import { claudeProjectsDir, triageResumedFile, triageRunsFile } from "./triage-cost.js";
 import { FindingStore } from "./findings.js";
 import { OverlapChecker, OverlapStore } from "./pipeline/overlaps.js";
 import { frictionFile } from "./friction.js";
@@ -249,6 +250,7 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
   const clock = deps.clock ?? systemClock;
   const { config } = await loadConfig(deps.paths.configFile);
   let support: Promise<SandboxSupport> | undefined;
+  const home = deps.env.HOME ?? homedir();
   return new SessionService({
     tmux: new Tmux(deps.run, clock, deps.env),
     workspaces: new Workspaces(deps.run, deps.paths.stateDir),
@@ -256,6 +258,8 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
     config,
     stateDir: deps.paths.stateDir,
     clock,
+    home,
+    claudeProjectsDir: claudeProjectsDir(deps.env, home),
     pluginDir: deps.pluginDir ?? pluginDir(),
     node: process.execPath,
     roles: { configDir: deps.paths.configDir, bin: fileURLToPath(new URL("./bin.js", import.meta.url)) },

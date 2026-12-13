@@ -475,7 +475,7 @@ export class SessionService {
     const found: string[] = [];
     if (record.leftTrustAt !== undefined) found.push(`Klyro saw ${record.name} past the trust prompt at ${record.leftTrustAt}`);
     const started = Date.parse(record.startedAt);
-    const projects = this.deps.claudeProjectsDir ?? claudeProjectsDir(process.env);
+    const projects = this.deps.claudeProjectsDir ?? claudeProjectsDir({}, this.deps.home ?? homedir());
     const folders = new Set([record.cwd, ...(realCwd !== undefined ? [realCwd] : [])].map((p) => join(projects, projectFolderName(p))));
     let written = false;
     for (const dir of folders) {

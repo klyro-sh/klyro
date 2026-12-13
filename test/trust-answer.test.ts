@@ -2,6 +2,8 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
+import { createSessionService } from "../src/context.js";
+import { resolvePaths } from "../src/paths.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { CURSOR_MOVED, SessionError, SessionService, type TmuxHost, type TrustTarget } from "../src/sessions/service.js";
@@ -260,5 +262,16 @@ describe("Tmux.sendNamedKey", () => {
       ["send-keys", "-t", "=s:", "Down"],
       ["send-keys", "-t", "=s:", "Enter"],
     ]);
+  });
+});
+
+describe("the session service the context builds", () => {
+  it("takes home and Claude Code's projects folder from the context's env, not the process", async () => {
+    const root = await tempDir();
+    const env = { HOME: join(root, "home"), CLAUDE_CONFIG_DIR: join(root, "claude-config") };
+    const svc = await createSessionService({ paths: resolvePaths(env, env.HOME), run: fakeRunner(() => undefined).run, env });
+    const deps = (svc as unknown as { deps: { home?: string; claudeProjectsDir?: string } }).deps;
+    expect(deps.home).toBe(env.HOME);
+    expect(deps.claudeProjectsDir).toBe(join(root, "claude-config", "projects"));
   });
 });
