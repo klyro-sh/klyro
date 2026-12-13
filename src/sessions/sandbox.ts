@@ -35,6 +35,9 @@ import type { Role } from "./registry.js";
  *   sandbox cannot run. `network.allowedDomains` takes hosts and `*.` wildcards;
  *   `network.strictAllowlist: true` (honoured from `--settings`) refuses every
  *   other host instead of prompting, in every permission mode.
+ *   `network.allowLocalBinding` stays unset: on macOS it lets a command listen
+ *   on a local port, but also connect to every port on localhost, Klyro's own
+ *   page among them.
  *   `excludedCommands` run outside the sandbox, only when every command of the
  *   call matches, and go through the normal permission flow. Subagents use
  *   the same sandbox. Hooks run outside it.
@@ -65,6 +68,10 @@ import type { Role } from "./registry.js";
  *   `/remote-control` instead of connecting Remote Control at start, whatever
  *   the user settings say; the owner can still turn it on in one session.
  *   https://code.claude.com/docs/en/settings-reference#remotecontrolatstartup
+ * - `disableAgentView: true` turns off `/background` and the `←` shortcut,
+ *   which move a running session into Claude Code's own daemon and end the
+ *   process in its terminal.
+ *   https://code.claude.com/docs/en/agent-view
  *
  * The sandbox leaves `gh`'s and git-over-HTTPS credentials readable by
  * default, and the macOS Keychain is not covered at all. Klyro denies
@@ -258,22 +265,28 @@ export const WORKER_DENY: readonly string[] = [
 ];
 
 /** The settings a role has whether or not the sandbox and deny rules are on. */
-export interface RoleSettingsInput {
+export interface BaseSettingsInput {
   /** `sessions.<role>.autoCompactPercent`; null leaves Claude Code's own threshold. */
   readonly autoCompactPercent: number | null;
   /** `sessions.<role>.remoteControl`; "owner" leaves the owner's own Claude Code setting. */
   readonly remoteControl: RemoteControl;
 }
 
-/** The role's own Claude Code settings; `{}` when it changes nothing. */
-export function buildRoleSettings({ autoCompactPercent, remoteControl }: RoleSettingsInput): Record<string, unknown> {
+/**
+ * The Claude Code settings every session gets, sandbox or not: what its role
+ * sets, and `disableAgentView`, which keeps it in its tmux window. A session
+ * moved to Claude Code's background daemon works on while Klyro sees it
+ * exited, and a second one then starts for the same track or ticket.
+ */
+export function buildBaseSettings({ autoCompactPercent, remoteControl }: BaseSettingsInput): Record<string, unknown> {
   return {
+    disableAgentView: true,
     ...(autoCompactPercent !== null ? { env: { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(autoCompactPercent) } } : {}),
     ...(remoteControl === "off" ? { remoteControlAtStartup: false } : {}),
   };
 }
 
-export interface SessionSettingsInput extends RoleSettingsInput {
+export interface SessionSettingsInput extends BaseSettingsInput {
   readonly role: Role;
   readonly stateDir: string;
   readonly configDir: string;
@@ -310,10 +323,10 @@ export function buildSessionSettings(input: SessionSettingsInput): Record<string
     ...(input.role === "worker" ? WORKER_DENY : []),
     ...(input.role === "worker" ? states.flatMap((d) => CLONE_PROTECTED.map((p) => `Edit(//${d}/repos/*/*/.git/${p})`)) : []),
   ];
-  const roleSettings = buildRoleSettings(input);
-  if (!input.sandbox) return { permissions: { deny }, ...roleSettings };
+  const baseSettings = buildBaseSettings(input);
+  if (!input.sandbox) return { permissions: { deny }, ...baseSettings };
   return {
-    ...roleSettings,
+    ...baseSettings,
     permissions: { deny, blockWritesOutsideWorkingDirectories: true },
     sandbox: {
       enabled: true,

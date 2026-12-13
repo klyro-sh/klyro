@@ -25,6 +25,7 @@ export const checkFixSchema = z
   .discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("action"), action: z.enum(HEALTH_ACTIONS), label: z.string(), command: z.string() }),
     z.strictObject({ kind: z.literal("page"), page: z.enum(["/updates", "/settings"]), section: z.enum(["access"]).optional(), label: z.string(), command: z.string() }),
+    z.strictObject({ kind: z.literal("setting"), key: z.string(), value: z.string(), add: z.boolean().optional(), label: z.string(), command: z.string(), why: z.string() }),
     z.strictObject({ kind: z.literal("command"), command: z.string(), why: z.string() }),
   ])
   .meta({ id: "CheckFix" });

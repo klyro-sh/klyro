@@ -19,7 +19,7 @@ import {
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
-import { buildRoleSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
+import { buildBaseSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
 
 /** The one triage session's tmux name. */
@@ -354,7 +354,7 @@ export class SessionService {
     return this.deps.tmux.attachCommand(name);
   }
 
-  private writeSettings(name: string, role: Role): Promise<string | undefined> {
+  private writeSettings(name: string, role: Role): Promise<string> {
     return sessionSettings(this.deps, name, role);
   }
 
@@ -397,13 +397,13 @@ export class SessionService {
     worktree?: SessionRecord["worktree"];
     prompt: string;
     track?: string;
-    /** Set when the caller wrote the settings already (a worker, before its worktree); undefined there means none. */
-    settings?: string | undefined;
+    /** Set when the caller wrote the settings already (a worker, before its worktree). */
+    settings?: string;
   }): Promise<SessionView> {
     const { sessions } = this.deps.config;
     // The triage session uses the manager's model and effort for what it leaves unset.
     const role = sessionParams(this.deps.config, input.role);
-    const settings = "settings" in input ? input.settings : await this.writeSettings(input.name, input.role);
+    const settings = input.settings ?? await this.writeSettings(input.name, input.role);
     const additions = await this.additions(input.role);
     const plugin = sessions.plugin ? await this.plugin() : undefined;
     const claude = [
@@ -414,7 +414,8 @@ export class SessionService {
       ...(role.effort !== null ? ["--effort", role.effort] : []),
       ...(sessions.permissionMode !== null ? ["--permission-mode", sessions.permissionMode] : []),
       ...(plugin !== undefined ? ["--plugin-dir", plugin] : []),
-      ...(settings !== undefined ? ["--settings", settings] : []),
+      "--settings",
+      settings,
       ...(additions !== "" ? ["--append-system-prompt", additionsBlock(input.role, additions)] : []),
       // `--` ends the options, so a prompt that starts with `-` stays a prompt.
       "--",
@@ -472,18 +473,17 @@ function screenState(screen: string): SessionState {
 }
 
 /**
- * Writes the session's settings file and returns its path, or undefined when
- * Klyro adds no settings. With the sandbox off, the file holds only the
- * role's own settings. A worker where the sandbox cannot run is refused,
+ * Writes the session's settings file and returns its path. With the sandbox
+ * off, the file holds only the base settings: the role's own and
+ * `disableAgentView`. A worker where the sandbox cannot run is refused,
  * unless `sessions.sandbox.whenUnavailable` is "guard-only".
  */
-async function sessionSettings(deps: SessionServiceDeps, name: string, role: Role): Promise<string | undefined> {
+async function sessionSettings(deps: SessionServiceDeps, name: string, role: Role): Promise<string> {
   const { sandbox: host, config, stateDir } = deps;
   const options = config.sessions.sandbox;
   const { autoCompactPercent, remoteControl } = config.sessions[role];
   if (host === undefined || !options.enabled) {
-    const roleSettings = buildRoleSettings({ autoCompactPercent, remoteControl });
-    return Object.keys(roleSettings).length > 0 ? writeSettingsFile(stateDir, name, roleSettings) : undefined;
+    return writeSettingsFile(stateDir, name, buildBaseSettings({ autoCompactPercent, remoteControl }));
   }
   let sandbox = false;
   let failIfUnavailable = false;

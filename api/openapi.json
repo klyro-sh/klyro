@@ -2494,6 +2494,42 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "setting"
+              },
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              },
+              "add": {
+                "type": "boolean"
+              },
+              "label": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "key",
+              "value",
+              "label",
+              "command",
+              "why"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "command"
               },
               "command": {

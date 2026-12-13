@@ -253,18 +253,17 @@ describe("SessionService", () => {
     expect(settings.permissions.deny).toContain("Read(~/.ssh/**)");
   });
 
-  it("writes only the role settings when sessions.sandbox.enabled is off, and no file when they add nothing", async () => {
+  it("writes only the base settings when sessions.sandbox.enabled is off", async () => {
     const sandbox = { configDir: "/cfg", support: async () => ({ ok: true, detail: "ok" }) };
     const off = await service({ sessions: { sandbox: { enabled: false } } }, { sandbox });
     await off.svc.startWorker(ticket, { prompt: "go" });
     const file = join(off.stateDir, "sessions", W, "settings.json");
     expect(off.tmux.sessions.get(W)?.options.command.slice(-4)).toEqual(["--settings", file, "--", "go"]);
-    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ remoteControlAtStartup: false });
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ disableAgentView: true, remoteControlAtStartup: false });
 
-    const nothing = await service({ sessions: { sandbox: { enabled: false }, worker: { autoCompactPercent: null, remoteControl: "owner" } } }, { sandbox });
-    await nothing.svc.startWorker(ticket, { prompt: "go" });
-    expect(nothing.tmux.sessions.get(W)?.options.command).not.toContain("--settings");
-    await expect(readFile(join(nothing.stateDir, "sessions", W, "settings.json"), "utf8")).rejects.toThrow();
+    const least = await service({ sessions: { sandbox: { enabled: false }, worker: { autoCompactPercent: null, remoteControl: "owner" } } }, { sandbox });
+    await least.svc.startWorker(ticket, { prompt: "go" });
+    expect(JSON.parse(await readFile(join(least.stateDir, "sessions", W, "settings.json"), "utf8"))).toEqual({ disableAgentView: true });
   });
 
   describe("role settings", () => {

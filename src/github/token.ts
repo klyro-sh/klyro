@@ -15,6 +15,17 @@ export class NoTokenError extends Error {
   }
 }
 
+/** `gh` takes a fraction of a second, but many times that on a busy machine. */
+const GH_TIMEOUT_MS = 30_000;
+
+/** `gh` was asked and did not answer in time: the owner may well be signed in. */
+export class TokenTimeoutError extends Error {
+  constructor() {
+    super(`\`gh auth token\` did not answer within ${GH_TIMEOUT_MS / 1000} seconds`);
+    this.name = "TokenTimeoutError";
+  }
+}
+
 /**
  * Finds a GitHub token: GITHUB_TOKEN, then GH_TOKEN, then the GitHub CLI's
  * stored login. The token itself is never logged or printed; callers show
@@ -25,8 +36,9 @@ export async function resolveToken(env: Env, run: Runner): Promise<ResolvedToken
     const value = env[name]?.trim();
     if (value) return { token: value, source: name };
   }
-  const result = await run("gh", ["auth", "token"], { timeoutMs: 10_000 });
+  const result = await run("gh", ["auth", "token"], { timeoutMs: GH_TIMEOUT_MS });
   const token = result.stdout.trim();
   if (result.code === 0 && token !== "") return { token, source: "gh auth token" };
+  if (result.code === 124) throw new TokenTimeoutError();
   throw new NoTokenError();
 }

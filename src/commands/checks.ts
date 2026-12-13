@@ -7,6 +7,7 @@ import { type ContextDeps, createTrackService, signIn } from "../context.js";
 import { fetchViewer, type GitHubClient } from "../github/client.js";
 import { fetchLinkedPulls, type LinkedPull, readPull, setCommitStatus, setPullBody } from "../github/pulls.js";
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
+import { prove } from "../quality/proof.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
 import { filterHint, isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
@@ -35,6 +36,28 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     }
     return opened;
   };
+
+  // Not `klyro check prove`: `klyro check *` runs outside the worker's sandbox, and the test command is the PR's code.
+  program
+    .command("prove")
+    .description("Show the PR's tests depend on its change: run the repo's test command at the head (it must pass), then with the non-test files put back to the merge base (it must fail); runs in the sandbox, no model")
+    .option("--base <ref>", "the PR's base branch as origin/<branch>, fetched first with `klyro worker fetch`")
+    .option("--out <file>", "where to write the result (JSON), outside the worktree")
+    .option("--dir <path>", "the worktree; the current folder when omitted")
+    .option("--restore", "only put back the files of an interrupted klyro prove")
+    .action(async (options: { base?: string; out?: string; dir?: string; restore?: boolean }) => {
+      const end = await prove(
+        {
+          dir: options.dir ?? process.cwd(),
+          ...(options.base !== undefined ? { base: options.base } : {}),
+          ...(options.out !== undefined ? { out: options.out } : {}),
+          ...(options.restore === true ? { restore: true } : {}),
+        },
+        { run: deps.run, env: { ...deps.env }, ...(deps.clock !== undefined ? { clock: deps.clock } : {}), out: print },
+      );
+      if (end.code === 1) io.fail();
+      else if (end.code !== 0) process.exitCode = end.code;
+    });
 
   const check = program.command("check").description("The quality gate: scan a PR's diff, and record its security and code review, and its scenario, on the PR");
 

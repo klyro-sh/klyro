@@ -53,6 +53,17 @@ export function AdminSections({ section, remote, setRemote, reload }: { section:
   );
 }
 
+/** Changes one config key as `klyro config set` does. */
+export async function saveConfig(field: Pick<ConfigField, "key" | "signed">, value: string, passkey: boolean): Promise<{ command: string; config: ConfigView }> {
+  // The server refuses a signed key until a passkey exists, so nothing on this machine changes it unasked.
+  if (field.signed && !passkey) {
+    throw new Error(`${field.key} needs your passkey; register one under Passkey in Settings first, or run ${configCommand(field.key, value)} in a terminal.`);
+  }
+  // Once a passkey exists every change is signed, so a local process cannot change settings unasked.
+  const assertion = passkey ? await signChange({ kind: "config", key: field.key, value }) : undefined;
+  return api("/api/admin/config", { key: field.key, value, ...(assertion !== undefined ? { assertion } : {}) });
+}
+
 function AllSettings({ passkey }: { passkey: boolean }) {
   const polled = usePoll(() => api<ConfigView>("/api/admin/config"), 60_000, { key: String(passkey), on: ["config"] });
   const [view, setView] = useState<ConfigView>();
@@ -63,16 +74,8 @@ function AllSettings({ passkey }: { passkey: boolean }) {
   }, [polled.data]);
 
   const save = async (field: ConfigField, value: string) => {
-    const command = configCommand(field.key, value);
-    // The server refuses a signed key until a passkey exists, so nothing on this machine changes it unasked.
-    if (field.signed && !(view?.passkey ?? passkey)) {
-      setResult({ text: `Not changed: ${field.key} needs your passkey; register one under Passkey in Settings first, or run ${command} in a terminal.`, error: true });
-      return;
-    }
     try {
-      // Once a passkey exists every change is signed, so a local process cannot change settings unasked.
-      const assertion = (view?.passkey ?? passkey) ? await signChange({ kind: "config", key: field.key, value }) : undefined;
-      const answer = await api<{ command: string; config: ConfigView }>("/api/admin/config", { key: field.key, value, ...(assertion !== undefined ? { assertion } : {}) });
+      const answer = await saveConfig(field, value, view?.passkey ?? passkey);
       setView(answer.config);
       setResult({ text: `Ran: ${answer.command}`, error: false });
     } catch (e) {

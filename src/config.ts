@@ -108,6 +108,16 @@ export const configSchema = z.strictObject({
        * `klyro triage --resume`. 0 never stops.
        */
       triageStopAfter: z.number().int().min(0).max(30).default(3),
+      /**
+       * A track, as owner/repo#n, that the triage files its fixes to Klyro on
+       * as tickets, so they go through briefs, workers and the clerk under
+       * that track's switches. Null: the triage opens its own PRs.
+       */
+      track: z
+        .string()
+        .regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9][0-9]*$/, "must be owner/repo#number")
+        .nullable()
+        .default(null),
     })
     .prefault({}),
   remote: z

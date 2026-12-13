@@ -38,7 +38,7 @@ It blocks, costing nothing, until events arrive, then prints them and exits. Han
 | `quality-gate-missing` | The PR is green but `klyro/security` or `klyro/review` has not passed on its head. If the worker is running, send it the detail: it runs its playbook's quality gate. A failed report lists what is open in the PR's `## Security and review` section; a missing required scanner is the owner's to install (`klyro doctor` names it): tell them once. |
 | `scenario-missing` | The PR is green but its brief's `## Scenario` has not passed on its head (the track's `scenarioBeforeMerge` switch is on). If the worker is running, send it the detail: it runs the scenario with a fresh helper and reports it. When the detail names the brief itself (none, not readable, or last edited by someone else), check it against your own file and write it again (see "Briefs"); the same text affirms it, with `--note` saying who edited the issue. When the worker says the scenario has no numbered steps, number them and write it again. A scenario that ran and failed arrives as `ci-failed`, because its status is one of the PR's checks. |
 | `merge-failed` | Read the PR fresh. A new push or a conflict is the worker's to fix. |
-| `merged` | Update `current-state.md`. Check whether this unblocks other tickets. |
+| `merged` | Update `current-state.md`. Check whether this unblocks other tickets. The clerk stops the ticket's worker by itself: do not stop it, and do not ask the owner about it. |
 | `pr-closed` | Find out why (the PR's last comments). Either the worker opens a new one, or the ticket goes back to `ready` or is closed. |
 | `worker-gone` | Check `klyro session list`. Start a new worker with `klyro session start worker <ticket>` only if the owner asked you to; otherwise set the ticket back to ready (`klyro ticket status <ticket> ready`) so the runner picks it up. |
 | `ready-low` | Brief more tickets (next section). |
@@ -62,6 +62,8 @@ Keep at least the track's `readyFloor` tickets startable (`klyro track list` sho
 2. Check its facts with the `klyro:klyro-premise-checker` agent and review it with the `klyro:klyro-brief-reviewer` agent, then fix or decline each finding and write the review record (the `klyro:brief` skill, "Before publishing").
 3. `klyro brief write <ticket> --file <file> --reviewed <record> --ready` puts it into the issue and moves the ticket from new to ready. A brief that does not parse, or a record for another brief text, is refused with every problem listed.
 4. To revise a published brief, check and review it again, then run `klyro brief write <ticket> --file <file> --reviewed <record> --note "<what changed and why>"`, without `--ready` (it moves only a new ticket). A ticket a worker already claimed gets a new ticket instead, unless the change is a correction the worker needs: then also send it to the worker.
+
+The triage may add tickets to your track (`klyro ticket add`) and tell you. Each is a new ticket whose issue holds the cause and evidence it found: check them as for any brief, then brief it the same way.
 
 Tickets that touch the same code get a GitHub "blocked by" dependency, so they run one after the other.
 

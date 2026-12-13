@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -258,6 +258,25 @@ describe("TrackService", () => {
     expect(await svc.remove(parseIssueRef("octo/app#1"))).toBe(true);
   });
 
+  it("adds a ticket to a track that runs here, in another repo if asked, labelled new", async () => {
+    const gh = new FakeGitHub();
+    sampleTrack(gh);
+    gh.addIssue("octo/lib#4", { title: "Other repo" });
+    const svc = await service(gh);
+    const track = parseIssueRef("octo/app#1");
+    await expect(svc.addTicket(track, "Fix it", "evidence")).rejects.toThrow(/is not a track here/);
+    await svc.add(track);
+    await expect(svc.addTicket(track, "  ", "evidence")).rejects.toThrow(/needs a title/);
+    const ref = await svc.addTicket(track, " Fix the hook ", "what is wrong, evidence, fix", { owner: "octo", repo: "lib" });
+    expect(ref).toEqual({ owner: "octo", repo: "lib", number: 5 });
+    expect(gh.issue("octo/lib#5")).toMatchObject({ title: "Fix the hook", body: "what is wrong, evidence, fix", labels: ["klyro:new"] });
+    expect(gh.issue("octo/app#1").subIssues.at(-1)).toBe("octo/lib#5");
+    expect((await svc.read(track)).track.tickets.some((t) => t.ref.number === 5 && t.ref.repo === "lib" && t.status === "new")).toBe(true);
+    // Linking fails: the error names the open issue, so nothing is lost unseen.
+    gh.failSubIssue = true;
+    await expect(svc.addTicket(track, "Another", "b")).rejects.toThrow("opened octo/app#10 but could not add it to octo/app#1");
+  });
+
   it("refuses a closed parent", async () => {
     const gh = new FakeGitHub();
     gh.addIssue("octo/app#1", { state: "CLOSED" });
@@ -334,8 +353,35 @@ describe("klyro track and ticket commands", () => {
       await program.parseAsync(["node", "klyro", ...argv]);
       return failed ? `${output}[failed]` : output;
     };
-    return run;
+    return Object.assign(run, { paths });
   }
+
+  it("adds a ticket only in the track's repo, or selfImprovement.repo on selfImprovement.track, from a body file in this folder or the temp folder", async () => {
+    const gh = new FakeGitHub();
+    sampleTrack(gh);
+    const klyro = await cli(gh);
+    await klyro("track", "add", "octo/app#1");
+    const dir = await tempDir();
+    const file = join(dir, "body.md");
+    await writeFile(file, "evidence\n");
+    const before = gh.requests.length;
+    await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", file, "--repo", "someone/else")).rejects.toThrow(
+      "a ticket on octo/app#1 goes in octo/app, not someone/else",
+    );
+    // Klyro's repo is allowed only on the triage's track.
+    await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", file, "--repo", "octo/lib")).rejects.toThrow("goes in octo/app, not octo/lib");
+    await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", file, "--repo", "-bad/x")).rejects.toThrow(/is not a repository/);
+    await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", "/etc/hosts")).rejects.toThrow(/must be in this folder or the temp folder/);
+    await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", join(dir, "missing.md"))).rejects.toThrow(`--body-file ${join(dir, "missing.md")} does not exist`);
+    // Nothing reached GitHub for a refused one.
+    expect(gh.requests.length).toBe(before);
+    expect(await klyro("ticket", "add", "octo/app#1", "--title", "Fix it", "--body-file", file)).toBe("octo/app#10 is a new ticket on octo/app#1.\n");
+    const { configFile, configDir } = klyro.paths;
+    await mkdir(configDir, { recursive: true });
+    await writeFile(configFile, JSON.stringify({ selfImprovement: { repo: "octo/lib", track: "octo/app#1" } }));
+    expect(await klyro("ticket", "add", "octo/app#1", "--title", "Fix lib", "--body-file", file, "--repo", "octo/lib")).toBe("octo/lib#5 is a new ticket on octo/app#1.\n");
+    expect(gh.issue("octo/app#10")).toMatchObject({ title: "Fix it", body: "evidence\n", labels: ["klyro:new"] });
+  });
 
   it("adds a track, shows it, moves a ticket and lists tracks", async () => {
     const gh = new FakeGitHub();
