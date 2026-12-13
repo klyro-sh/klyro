@@ -189,7 +189,12 @@ export class SessionRestore {
     if (report.dryRun) return report;
     const at = new Date(this.deps.clock.now()).toISOString();
     const file = { version: 1, at, restored: report.restored, failed: report.failed };
-    await writeFileAtomic(restoreFile(this.deps.sessions.stateDir), `${JSON.stringify(file, null, 2)}\n`);
+    try {
+      await writeFileAtomic(restoreFile(this.deps.sessions.stateDir), `${JSON.stringify(file, null, 2)}\n`);
+    } catch (error) {
+      // The sessions it started are running: the report still says so.
+      report.failed.push({ reason: `restore.json could not be written: ${(error as Error).message}` });
+    }
     return report;
   }
 

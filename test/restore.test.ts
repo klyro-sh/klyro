@@ -259,6 +259,18 @@ describe("restore: starts what a reboot ended", () => {
   });
 });
 
+it("still reports what it restored when restore.json cannot be written", async () => {
+  const w = await world();
+  const { name } = await w.gone("worker");
+  // A non-empty folder where the file goes makes the write fail.
+  await mkdir(join(restoreFile(w.stateDir), "x"), { recursive: true });
+  const report = await w.restore().run({ dryRun: false });
+  expect(report.restored).toEqual([{ session: name, ref: "o/r#12" }]);
+  expect(report.failed).toHaveLength(1);
+  expect(report.failed[0]?.reason).toMatch(/^restore\.json could not be written: /);
+  expect(restoreLines(report)[0]).toBe(`restored ${name} (o/r#12)`);
+});
+
 describe("restore: silent skips", () => {
   it("starts and reports none of: running, exited, triage, an exited.json of this run, an exit or logout of this run", async () => {
     const w = await world();
