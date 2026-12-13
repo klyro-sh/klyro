@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import type { Runner } from "../src/exec.js";
 import { pluginDir } from "../src/plugin/hooks.js";
-import { additionsBlock, checkAdditions, readAdditions, rolePluginTarget, sessionParams, writeAdditions } from "../src/roles.js";
+import { writeAdditions } from "../src/roles.js";
 import { Workspaces } from "../src/sessions/git.js";
 import {
   checkLaunchRecord,
@@ -22,7 +22,6 @@ import {
   launchRecordFile,
   SessionService,
   type SessionServiceDeps,
-  sessionSettingsJson,
   settingsBytes,
   TRIAGE_SESSION,
   type TmuxHost,
@@ -86,36 +85,6 @@ async function service(config: Record<string, unknown> = {}, extra: Partial<Pick
 
 async function readRecord(stateDir: string, name: string): Promise<LaunchRecord> {
   return launchRecordSchema.parse(JSON.parse(await readFile(launchRecordFile(stateDir, name), "utf8")));
-}
-
-/** What a restore would read now, computed from the same deps the session started with. */
-async function currentFor(deps: SessionServiceDeps, registryRecord: SessionRecord): Promise<LaunchCurrent> {
-  const { config, stateDir } = deps;
-  const role = registryRecord.role;
-  const settings = await sessionSettingsJson(deps, registryRecord.name, role);
-  const file = await readFile(settingsFile(stateDir, registryRecord.name)).catch(() => undefined);
-  let plugin: string | null = null;
-  if (config.sessions.plugin && deps.pluginDir !== undefined) {
-    plugin = deps.roles === undefined
-      ? deps.pluginDir
-      : (await rolePluginTarget({ pluginDir: deps.pluginDir, stateDir, configDir: deps.roles.configDir, config, bin: deps.roles.bin })).dir;
-  }
-  const additions = deps.roles === undefined ? "" : checkAdditions(await readAdditions(deps.roles.configDir, role));
-  const params = sessionParams(config, role);
-  return {
-    claude: config.sessions.claude,
-    permissionMode: config.sessions.permissionMode,
-    sandbox: (settings.sandbox as { enabled?: boolean } | undefined)?.enabled === true,
-    settingsSha256: sha256(settingsBytes(settings)),
-    settingsFileSha256: file === undefined ? null : sha256(file),
-    shippedPluginDir: deps.pluginDir ?? null,
-    pluginDir: plugin,
-    node: deps.node ?? null,
-    model: params.model,
-    effort: params.effort,
-    appendSystemPrompt: additions !== "" ? additionsBlock(role, additions) : null,
-    stateDir,
-  };
 }
 
 const ticket = parseIssueRef("Octo/App#12");
@@ -202,7 +171,7 @@ describe("launch.json", () => {
 
 describe("checkLaunchRecord on real starts", () => {
   it("accepts what a worker and a manager wrote, read back with the same deps", async () => {
-    const { svc, deps, stateDir } = await service(
+    const { svc, stateDir } = await service(
       { sessions: { permissionMode: "acceptEdits", worker: { model: "opus", effort: "high" } } },
       { sandbox: sandboxOk, node: "/opt/node", pluginDir: "/opt/klyro/plugin" },
     );
@@ -210,14 +179,14 @@ describe("checkLaunchRecord on real starts", () => {
     const manager = await svc.startManager(track);
     for (const started of [worker, manager]) {
       const record = await readRecord(stateDir, started.record.name);
-      expect(checkLaunchRecord(record, started.record, await currentFor(deps, started.record))).toEqual({ ok: true });
+      expect(checkLaunchRecord(record, started.record, await svc.launchCurrent(started.record))).toEqual({ ok: true });
     }
   });
 
   it("accepts a worker started with a generated role plugin and the owner's additions", async () => {
     const configDir = await tempDir();
     await writeAdditions(configDir, "worker", "Keep commits small.");
-    const { svc, deps, stateDir } = await service(
+    const { svc, stateDir } = await service(
       { sessions: { agents: { "klyro-lookup": "sonnet" } } },
       { pluginDir: pluginDir(), roles: { configDir, bin: "/opt/klyro/dist/bin.js" } },
     );
@@ -225,7 +194,7 @@ describe("checkLaunchRecord on real starts", () => {
     const record = await readRecord(stateDir, W);
     expect(started.record.plugin).toMatch(new RegExp(`^${join(stateDir, "role-plugin")}/`));
     expect(record.argv).toContain("--append-system-prompt");
-    const current = await currentFor(deps, started.record);
+    const current = await svc.launchCurrent(started.record);
     expect(current.pluginDir).toBe(started.record.plugin);
     expect(checkLaunchRecord(record, started.record, current)).toEqual({ ok: true });
   });

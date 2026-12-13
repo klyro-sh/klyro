@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { recordSent } from "../away.js";
-import { realpath, rm, stat } from "node:fs/promises";
+import { readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
-import { additionsBlock, buildRolePlugin, checkAdditions, readAdditions, RoleError, sessionParams } from "../roles.js";
+import { additionsBlock, buildRolePlugin, checkAdditions, readAdditions, RoleError, rolePluginTarget, sessionParams } from "../roles.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { listTranscripts, projectFolderName } from "../transcripts.js";
@@ -22,7 +22,7 @@ import {
   transcriptMtime,
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
-import type { LaunchRecord } from "./launch-record.js";
+import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { buildBaseSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
@@ -499,6 +499,42 @@ export class SessionService {
     return session;
   }
 
+  /**
+   * What a restore compares a launch record with (`checkLaunchRecord`): what
+   * a start of this session would use now, from the same deps. Writes
+   * nothing. Throws when the owner's additions are not valid or a worker's
+   * sandbox is refused.
+   */
+  async launchCurrent(registryRecord: SessionRecord): Promise<LaunchCurrent> {
+    const deps = this.deps;
+    const { config, stateDir } = deps;
+    const role = registryRecord.role;
+    const settings = await sessionSettingsJson(deps, registryRecord.name, role);
+    const file = await readFile(settingsFile(stateDir, registryRecord.name)).catch(() => undefined);
+    let plugin: string | null = null;
+    if (config.sessions.plugin && deps.pluginDir !== undefined) {
+      plugin = deps.roles === undefined
+        ? deps.pluginDir
+        : (await rolePluginTarget({ pluginDir: deps.pluginDir, stateDir, configDir: deps.roles.configDir, config, bin: deps.roles.bin })).dir;
+    }
+    const additions = deps.roles === undefined ? "" : checkAdditions(await readAdditions(deps.roles.configDir, role));
+    const params = sessionParams(config, role);
+    return {
+      claude: config.sessions.claude,
+      permissionMode: config.sessions.permissionMode,
+      sandbox: (settings.sandbox as { enabled?: boolean } | undefined)?.enabled === true,
+      settingsSha256: sha256(settingsBytes(settings)),
+      settingsFileSha256: file === undefined ? null : sha256(file),
+      shippedPluginDir: deps.pluginDir ?? null,
+      pluginDir: plugin,
+      node: deps.node ?? null,
+      model: params.model,
+      effort: params.effort,
+      appendSystemPrompt: additions !== "" ? additionsBlock(role, additions) : null,
+      stateDir,
+    };
+  }
+
   attachCommand(name: string): readonly string[] {
     return this.deps.tmux.attachCommand(name);
   }
@@ -670,6 +706,10 @@ export async function sessionSettingsJson(deps: SessionServiceDeps, _name: strin
     autoCompactPercent,
     remoteControl,
   });
+}
+
+function sha256(bytes: string | Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
 /** The bytes a settings file holds: the one place its contents and their hash come from. */
