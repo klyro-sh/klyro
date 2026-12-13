@@ -5,7 +5,7 @@ import { z } from "zod";
 import { type After, type Clock, realAfter, systemClock } from "../clock.js";
 import type { Runner, RunResult } from "../exec.js";
 import { safeText } from "../text.js";
-import { isTestPath } from "./report.js";
+import { inline, isTestPath } from "./report.js";
 
 /**
  * The revert check (SPEC "Quality gate", Proof): `klyro prove` runs the repo's
@@ -278,6 +278,195 @@ export interface ProofResult {
   readonly runs: { head?: RunRecord; reverted?: RunRecord };
 }
 
+// ------------------------------------------------------- shared decisions
+
+/**
+ * What git says the proof must do for a PR, decided the same way by `klyro
+ * prove` (in the worktree) and by `klyro check report --kind proof` (in
+ * Klyro's checked copy): skip it, call the settings invalid, or run it.
+ */
+export type ProofPlan =
+  | { readonly kind: "skipped"; readonly reason: string; readonly command: readonly string[]; readonly tests: readonly string[]; readonly reverted: readonly string[] }
+  | { readonly kind: "invalid"; readonly reason: string }
+  | { readonly kind: "run"; readonly settings: ProofSettings; readonly classes: Classification };
+
+/** git called with one argument only, so `prove`'s git and the checked copy's both fit. */
+export type PlanGit = (args: readonly string[]) => Promise<RunResult>;
+
+export const NO_SETTINGS_REASON = `no ${PROOF_SETTINGS} at the merge base, so the test command is unknown`;
+
+/**
+ * Reads the settings at the merge base and the PR's changed files, and
+ * decides the plan. Throws when git cannot read either: that is never a skip.
+ */
+export async function proofPlan(git: PlanGit, mergeBase: string, head: string): Promise<ProofPlan> {
+  const listed = await git(["ls-tree", "-z", mergeBase, "--", PROOF_SETTINGS]);
+  if (listed.code !== 0) throw new Error(`git ls-tree failed at the merge base: ${safeText(listed.stderr.trim())}`);
+  if (listed.stdout === "") return { kind: "skipped", reason: NO_SETTINGS_REASON, command: [], tests: [], reverted: [] };
+  const blob = await git(["cat-file", "blob", `${mergeBase}:${PROOF_SETTINGS}`]);
+  const parsed = blob.code === 0 ? parseProofSettings(blob.stdout) : { problem: `not a file (${blob.stderr.trim()})` };
+  if ("problem" in parsed) return { kind: "invalid", reason: `${PROOF_SETTINGS} at the merge base is invalid: ${parsed.problem}` };
+  const settings = parsed.settings;
+  const diff = await git(["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=dirty", mergeBase, head]);
+  if (diff.code !== 0) throw new Error(`git diff failed: ${safeText(diff.stderr.trim())}`);
+  const classes = classify(parseRawDiff(diff.stdout), settings.tests);
+  const skip = skipReason(classes);
+  if (skip !== undefined) return { kind: "skipped", reason: skip, command: settings.command, tests: classes.tests.map((f) => f.path), reverted: classes.reverted.map((f) => f.path) };
+  return { kind: "run", settings, classes };
+}
+
+export type RunOutcome = Extract<Outcome, "head-failed" | "proved" | "not-proved">;
+
+/**
+ * The outcome the runs give, or undefined when no run of `prove` ends with
+ * them: no head run, or a reverted run after a head run that failed.
+ */
+export function outcomeOfRuns(runs: { readonly head?: RunRecord; readonly reverted?: RunRecord }): RunOutcome | undefined {
+  const { head, reverted } = runs;
+  if (head === undefined) return undefined;
+  if (head.timedOut || head.code !== 0) return reverted === undefined ? "head-failed" : undefined;
+  // A head run that passed ends without a reverted run only when it changed tracked files.
+  if (reverted === undefined) return "head-failed";
+  return reverted.code !== 0 || reverted.timedOut ? "proved" : "not-proved";
+}
+
+const SHA40 = z.string().regex(/^[0-9a-f]{40}$/, "must be a full 40-character commit sha");
+const runRecordSchema = z.strictObject({ code: z.number().int(), timedOut: z.boolean(), seconds: z.number().int().min(0) });
+const proofResultSchema = z.strictObject({
+  version: z.literal(1),
+  head: SHA40,
+  mergeBase: SHA40,
+  base: z.string().regex(BASE_REF, "must be origin/<branch>"),
+  command: z.array(z.string()).max(20),
+  tests: z.array(z.string()).max(100_000),
+  reverted: z.array(z.string()).max(100_000),
+  outcome: z.enum(["skipped", "invalid", "head-failed", "proved", "not-proved"]),
+  reason: z.string().max(2000).optional(),
+  runs: z.strictObject({ head: runRecordSchema.optional(), reverted: runRecordSchema.optional() }),
+});
+
+/** Parses a result file `klyro prove` wrote, listing every problem at once. */
+export function parseProofResult(text: string): { result: ProofResult } | { problems: string[] } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    return { problems: [`not valid JSON (${(error as Error).message})`] };
+  }
+  const parsed = proofResultSchema.safeParse(raw);
+  if (!parsed.success) return { problems: [z.prettifyError(parsed.error)] };
+  const { reason, runs, ...rest } = parsed.data;
+  return {
+    result: {
+      ...rest,
+      ...(reason !== undefined ? { reason } : {}),
+      runs: { ...(runs.head !== undefined ? { head: runs.head } : {}), ...(runs.reverted !== undefined ? { reverted: runs.reverted } : {}) },
+    },
+  };
+}
+
+const AGAIN = "; run klyro prove again on this head and report its file";
+
+/** Up to 5 paths in one list and not the other. */
+function pathsThatDiffer(a: readonly string[], b: readonly string[]): string[] {
+  const inA = new Set(a);
+  const inB = new Set(b);
+  return [...a.filter((p) => !inB.has(p)), ...b.filter((p) => !inA.has(p))];
+}
+
+/**
+ * Why a result cannot be reported against git's plan, or undefined. Only
+ * `runs` is taken on the worker's word; everything else must match git.
+ */
+export function proofRefusal(result: ProofResult, plan: ProofPlan): string | undefined {
+  if (plan.kind === "skipped") {
+    if (result.outcome !== "skipped" || result.reason !== plan.reason) return `git finds the proof skipped (${plan.reason}), but the result does not say so${AGAIN}`;
+    return undefined;
+  }
+  if (plan.kind === "invalid") {
+    if (result.outcome !== "invalid") return `git finds ${PROOF_SETTINGS} at the merge base invalid, but the result's outcome is ${result.outcome}${AGAIN}`;
+    return undefined;
+  }
+  if (result.outcome === "skipped" || result.outcome === "invalid") {
+    return `git finds test and non-test changes and valid ${PROOF_SETTINGS} settings at the merge base, so the proof is not ${result.outcome}${AGAIN}`;
+  }
+  const command = plan.settings.command;
+  if (result.command.length !== command.length || result.command.some((word, i) => word !== command[i])) {
+    return `the result's command is not the test command in ${PROOF_SETTINGS} at the merge base${AGAIN}`;
+  }
+  const differ = [
+    ...pathsThatDiffer(result.tests, plan.classes.tests.map((f) => f.path)),
+    ...pathsThatDiffer(result.reverted, plan.classes.reverted.map((f) => f.path)),
+  ];
+  if (differ.length > 0) {
+    const named = safeText(differ.slice(0, 5).join(", ")) + (differ.length > 5 ? ` and ${differ.length - 5} more` : "");
+    return `the result's test and reverted files differ from git's (${named})${AGAIN}`;
+  }
+  if (outcomeOfRuns(result.runs) !== result.outcome) return `the outcome ${result.outcome} does not follow from its runs${AGAIN}`;
+  return undefined;
+}
+
+export interface ProofSettlement {
+  readonly state: "success" | "failure";
+  readonly description: string;
+  readonly problems: readonly string[];
+}
+
+/** The test command as the status and the body show it: one line, no backticks. */
+const commandText = (command: readonly string[]) => inline(command.join(" "), 60).replaceAll("`", "");
+
+/**
+ * The `klyro/proof` status for a result `proofRefusal` accepted. Every word
+ * is Klyro's own, from the plan and the runs; the result's reason is never used.
+ */
+export function settleProof(result: ProofResult, plan: ProofPlan): ProofSettlement {
+  const done = (state: "success" | "failure", description: string): ProofSettlement => ({ state, description, problems: state === "success" ? [] : [description] });
+  if (plan.kind === "skipped") return done("success", `Skipped: ${plan.reason}`);
+  if (plan.kind === "invalid") return done("failure", `Invalid: ${PROOF_SETTINGS} at the merge base is invalid`);
+  const cmd = commandText(plan.settings.command);
+  const { head, reverted } = result.runs;
+  switch (result.outcome) {
+    case "proved": {
+      const n = plan.classes.reverted.length;
+      return done("success", `Proved: \`${cmd}\` fails without the change (${n} file${n === 1 ? "" : "s"} reverted)${reverted?.timedOut === true ? " (timed out without the change)" : ""}`);
+    }
+    case "not-proved":
+      return done("failure", `Not proved: \`${cmd}\` passes without the change, so no test depends on it`);
+    default:
+      if (head?.timedOut === true) return done("failure", `Head failed: \`${cmd}\` timed out at the head`);
+      if (head !== undefined && head.code !== 0) return done("failure", `Head failed: \`${cmd}\` fails at the head`);
+      return done("failure", `Head failed: \`${cmd}\` changes tracked files at the head`);
+  }
+}
+
+const pathList = (paths: readonly string[]) => {
+  if (paths.length === 0) return "0";
+  const shownPaths = paths.slice(0, 10).map((p) => inline(p, 200).replaceAll("`", ""));
+  return `${paths.length} (${shownPaths.join(", ")}${paths.length > 10 ? ` and ${paths.length - 10} more` : ""})`;
+};
+
+const runText = (run: RunRecord) => `exit ${run.code} in ${run.seconds} s${run.timedOut ? ", timed out" : ""}`;
+
+/** The `### Proof` block a report writes into the PR body's `## Security and review` section. */
+export function renderProofBlock(result: ProofResult, plan: ProofPlan, head: string): string {
+  const settlement = settleProof(result, plan);
+  const verdict = plan.kind === "skipped" ? "skipped" : settlement.state === "success" ? "passed" : "not passed";
+  const lines = [`### Proof: ${verdict} on ${head.slice(0, 7)}`, "", `- ${inline(settlement.description, 300)}`];
+  const command = plan.kind === "run" ? plan.settings.command : plan.kind === "skipped" ? plan.command : [];
+  if (command.length > 0) lines.push(`- Test command: \`${commandText(command)}\``);
+  if (plan.kind === "run") {
+    lines.push(`- Tests kept at the head: ${pathList(plan.classes.tests.map((f) => f.path))}`);
+    lines.push(`- Files reverted to ${result.mergeBase.slice(0, 7)}: ${pathList(plan.classes.reverted.map((f) => f.path))}`);
+    const runs = [
+      ...(result.runs.head !== undefined ? [`head ${runText(result.runs.head)}`] : []),
+      ...(result.runs.reverted !== undefined ? [`without the change ${runText(result.runs.reverted)}`] : []),
+    ];
+    if (runs.length > 0) lines.push(`- Runs: ${runs.join("; ")}`);
+  }
+  if (plan.kind === "invalid") lines.push(`- Problem: ${inline(plan.reason, 400)}`);
+  return lines.join("\n");
+}
+
 /** Subscribes to SIGINT, SIGTERM and SIGHUP; returns the unsubscribe. */
 export type OnSignals = (handler: (signal: NodeJS.Signals) => void) => () => void;
 
@@ -393,27 +582,23 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   };
   const partial = { version: 1 as const, head, mergeBase, base };
 
-  const listed = await git(["ls-tree", "-z", mergeBase, "--", PROOF_SETTINGS]);
-  if (listed.code !== 0) throw new Error(`git ls-tree failed at the merge base: ${safeText(listed.stderr.trim())}`);
-  if (listed.stdout === "") {
-    const reason = `no ${PROOF_SETTINGS} at the merge base, so the test command is unknown`;
-    return write({ ...partial, command: [], tests: [], reverted: [], outcome: "skipped", reason, runs: {} }, 0, `Skipped: ${reason}.`);
+  const plan = await proofPlan((args) => git(args), mergeBase, "HEAD");
+  if (plan.kind === "invalid") {
+    return write({ ...partial, command: [], tests: [], reverted: [], outcome: "invalid", reason: plan.reason, runs: {} }, 1, `Invalid: ${safeText(plan.reason)}`);
   }
-  const blob = await git(["cat-file", "blob", `${mergeBase}:${PROOF_SETTINGS}`]);
-  const parsed = blob.code === 0 ? parseProofSettings(blob.stdout) : { problem: `not a file (${blob.stderr.trim()})` };
-  if ("problem" in parsed) {
-    const reason = `${PROOF_SETTINGS} at the merge base is invalid: ${parsed.problem}`;
-    return write({ ...partial, command: [], tests: [], reverted: [], outcome: "invalid", reason, runs: {} }, 1, `Invalid: ${safeText(reason)}`);
+  if (plan.kind === "skipped") {
+    const { reason, command, tests, reverted } = plan;
+    return write({ ...partial, command, tests, reverted, outcome: "skipped", reason, runs: {} }, 0, `Skipped: ${reason}.`);
   }
-  const settings = parsed.settings;
+  const { settings, classes } = plan;
   const command = settings.command;
-
-  const diff = await git(["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=dirty", mergeBase, "HEAD"]);
-  if (diff.code !== 0) throw new Error(`git diff failed: ${safeText(diff.stderr.trim())}`);
-  const classes = classify(parseRawDiff(diff.stdout), settings.tests);
   const record = { ...partial, command, tests: classes.tests.map((f) => f.path), reverted: classes.reverted.map((f) => f.path) };
-  const skip = skipReason(classes);
-  if (skip !== undefined) return write({ ...record, outcome: "skipped", reason: skip, runs: {} }, 0, `Skipped: ${skip}.`);
+  /** The outcome the runs so far give: `prove` never ends with runs `outcomeOfRuns` refuses. */
+  const outcomeOf = (runs: { head?: RunRecord; reverted?: RunRecord }): RunOutcome => {
+    const outcome = outcomeOfRuns(runs);
+    if (outcome === undefined) throw new Error("klyro prove ended with runs that give no outcome; this is a bug in Klyro");
+    return outcome;
+  };
 
   const headTree = await git(["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"]);
   if (headTree.code !== 0) throw new Error(`git ls-tree failed at HEAD: ${safeText(headTree.stderr.trim())}`);
@@ -461,7 +646,7 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     const runs: { head?: RunRecord; reverted?: RunRecord } = { head: first.rec };
     const headFailed = async (reason: string, output: string | undefined): Promise<ProveEnd> => {
       await unlink(journalFile).catch(() => undefined);
-      const end = await write({ ...record, outcome: "head-failed", reason, runs }, 1, `Head failed: ${reason}`);
+      const end = await write({ ...record, outcome: outcomeOf(runs), reason, runs }, 1, `Head failed: ${reason}`);
       if (output !== undefined) printTail(say, output);
       return end;
     };
@@ -516,13 +701,14 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     const made = statusPaths(untracked.stdout);
     if (made.length > 0) say(`The test command left untracked files, kept in place: ${list(made)}.`);
 
-    if (second.run.code !== 0 || second.run.timedOut) {
+    const outcome = outcomeOf(runs);
+    if (outcome === "proved") {
       const n = record.reverted.length;
       const reason = `\`${shown(command)}\` passes at the head and fails without the change (${n} file${n === 1 ? "" : "s"} reverted)${second.run.timedOut ? " (timed out without the change)" : ""}`;
-      return await write({ ...record, outcome: "proved", reason, runs }, 0, `Proved: ${reason}`);
+      return await write({ ...record, outcome, reason, runs }, 0, `Proved: ${reason}`);
     }
     const reason = `\`${shown(command)}\` passes without the change: no test fails when the PR's non-test files are reverted`;
-    const end = await write({ ...record, outcome: "not-proved", reason, runs }, 1, `Not proved: ${reason}`);
+    const end = await write({ ...record, outcome, reason, runs }, 1, `Not proved: ${reason}`);
     printTail(say, second.run.output);
     return end;
   } finally {

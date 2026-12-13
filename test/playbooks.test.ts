@@ -1168,3 +1168,27 @@ describe("sessions load the plugin", () => {
     }
   });
 });
+
+describe("the proof in the worker playbook", () => {
+  it("proves after the report on every head, and holds nothing until the clerk requires klyro/proof", async () => {
+    const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+    for (const phrase of [
+      "klyro prove --base origin/<branch> --out",
+      "run_in_background: true",
+      "klyro prove --restore",
+      "klyro check report --kind proof",
+      "klyro/proof",
+      "coverage/",
+      "test-only pushes too",
+      "6. **Prove.**",
+      "declined in step 5",
+      "run steps 2 to 4",
+      "Until the clerk requires klyro/proof, a failed proof does not hold the PR",
+    ]) {
+      expect(worker, phrase).toContain(phrase);
+    }
+    expect(worker.slice(worker.indexOf("## 7. Ready"))).toContain("both quality gate statuses");
+    const rules = await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8");
+    expect(rules).toContain("the `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario` statuses only it sets");
+  });
+});

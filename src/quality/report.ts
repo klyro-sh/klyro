@@ -3,13 +3,13 @@ import type { RunResult } from "../exec.js";
 import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
 import { isBlocking, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
 
-export const CHECK_KINDS = ["security", "review", "scenario"] as const;
+export const CHECK_KINDS = ["security", "review", "proof", "scenario"] as const;
 export type CheckKind = (typeof CHECK_KINDS)[number];
-/** The kinds reported from a findings file; a scenario has its own file (scenario.ts). */
-export type FindingsKind = Exclude<CheckKind, "scenario">;
+/** The kinds reported from a findings file; a scenario (scenario.ts) and a proof (proof.ts) have their own files. */
+export type FindingsKind = Exclude<CheckKind, "scenario" | "proof">;
 
-/** The commit status each kind sets on the PR's head; the clerk's quality gate and scenario gate read them. */
-export const CHECK_CONTEXT: Readonly<Record<CheckKind, string>> = { security: "klyro/security", review: "klyro/review", scenario: "klyro/scenario" };
+/** The commit status each kind sets on the PR's head; the clerk's quality gate and scenario gate read them (not klyro/proof yet). */
+export const CHECK_CONTEXT: Readonly<Record<CheckKind, string>> = { security: "klyro/security", review: "klyro/review", proof: "klyro/proof", scenario: "klyro/scenario" };
 
 const sha = z.string().regex(/^[0-9a-f]{40}$/, "must be a full 40-character commit sha");
 const reason = z.string().trim().min(10, "give the reason and its evidence").max(1000);

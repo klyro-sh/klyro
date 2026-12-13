@@ -7,7 +7,7 @@ import { type ContextDeps, createTrackService, signIn } from "../context.js";
 import { fetchViewer, type GitHubClient } from "../github/client.js";
 import { fetchLinkedPulls, type LinkedPull, readPull, setCommitStatus, setPullBody } from "../github/pulls.js";
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
-import { prove } from "../quality/proof.js";
+import { parseProofResult, proofPlan, proofRefusal, prove, renderProofBlock, settleProof } from "../quality/proof.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
 import { filterHint, isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
@@ -59,7 +59,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       else if (end.code !== 0) process.exitCode = end.code;
     });
 
-  const check = program.command("check").description("The quality gate: scan a PR's diff, and record its security and code review, and its scenario, on the PR");
+  const check = program.command("check").description("The quality gate: scan a PR's diff, and record its security and code review, its proof and its scenario, on the PR");
 
   check
     .command("scan")
@@ -100,9 +100,9 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
 
   check
     .command("report")
-    .description("Check a findings or scenario result file, write it into the PR body and set the klyro/security, klyro/review or klyro/scenario status on the PR's head")
+    .description("Check a findings, proof or scenario result file, write it into the PR body and set the klyro/security, klyro/review, klyro/proof or klyro/scenario status on the PR's head")
     .requiredOption("--kind <kind>", `one of ${CHECK_KINDS.join(", ")}`)
-    .requiredOption("--file <path>", "the findings or scenario result file (JSON; see the klyro:worker playbook)")
+    .requiredOption("--file <path>", "the findings file, the klyro prove result file (for klyro/proof) or the scenario result file (JSON; see the klyro:worker playbook)")
     .option("--ticket <issue>", "the ticket the PR closes; KLYRO_REF when omitted")
     .option("--dir <path>", "the ticket's worktree, made by Klyro; the current folder when omitted")
     .action(async (options: { kind: string; file: string; ticket?: string; dir?: string }) => {
@@ -116,6 +116,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       };
       const dir = options.dir ?? process.cwd();
       if (kind === "scenario") return reportScenario(text, options.file, ticket, dir);
+      if (kind === "proof") return reportProof(text, options.file, ticket, dir);
       const parsed = parseFindings(text);
       if (parsed.file === undefined) {
         print(`${options.file} is not a valid findings file; nothing was reported:`);
@@ -188,6 +189,41 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       history: [...(await scanCoverage(git, scan, base, head)), ...(await historyProblems(git, findings, head, base))],
     });
     await publish(at, kind, renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}) }), settlement);
+  };
+
+  /**
+   * Records `klyro prove`'s result as `klyro/proof`. Everything git decides
+   * (the base, the merge base, the settings, the files, the skip) is read
+   * again from Klyro's copy; only the runs are taken as the file says.
+   */
+  const reportProof = async (text: string, path: string, ticketRef: () => IssueRef, dir: string): Promise<void> => {
+    const parsed = parseProofResult(text);
+    if ("problems" in parsed) {
+      print(`${path} is not a valid proof result file; nothing was reported:`);
+      for (const problem of parsed.problems) print(safeText(problem));
+      return io.fail();
+    }
+    const { result } = parsed;
+    const at = await pullAtHead(ticketRef(), dir);
+    const { pull, head } = at;
+    if (result.head !== head) {
+      throw new Error(`the proof ran on ${result.head.slice(0, 7)} but ${formatIssueRef(pull.ref)} is at ${head.slice(0, 7)}; run klyro prove again on that head`);
+    }
+    // Never the worker's clone: it can show other content under a sha.
+    const { git } = await fetched(pull.ref.owner, pull.ref.repo, head);
+    const base = `origin/${pull.baseRef}`;
+    const again = `run klyro worker fetch, then klyro prove --base ${base} again`;
+    if (result.base !== base) throw new Error(`the proof ran against ${safeText(result.base)} but ${formatIssueRef(pull.ref)} goes into ${base}; ${again}`);
+    const mb = await git(["merge-base", base, head]);
+    if (mb.code !== 0) throw new Error(`could not find the merge base of ${base} and ${head.slice(0, 7)}: ${safeText(mb.stderr.trim())}`);
+    const mergeBase = mb.stdout.trim();
+    if (result.mergeBase !== mergeBase) {
+      throw new Error(`the proof used the merge base ${result.mergeBase.slice(0, 7)} but GitHub's ${base} and ${head.slice(0, 7)} have ${mergeBase.slice(0, 7)}; ${again}`);
+    }
+    const plan = await proofPlan(git, mergeBase, head);
+    const refusal = proofRefusal(result, plan);
+    if (refusal !== undefined) throw new Error(refusal);
+    await publish(at, "proof", renderProofBlock(result, plan, head), settleProof(result, plan));
   };
 
   const reportScenario = async (text: string, path: string, ticketRef: () => IssueRef, dir: string): Promise<void> => {

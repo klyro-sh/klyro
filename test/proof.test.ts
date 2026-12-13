@@ -6,7 +6,23 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { After } from "../src/clock.js";
 import { buildProgram } from "../src/cli.js";
 import { runProcess } from "../src/exec.js";
-import { classify, JOURNAL_NAME, KILL_GRACE_MS, type OnSignals, parseProofSettings, parseRawDiff, prove, type ProveDeps, runGroup } from "../src/quality/proof.js";
+import {
+  classify,
+  JOURNAL_NAME,
+  KILL_GRACE_MS,
+  type OnSignals,
+  outcomeOfRuns,
+  parseProofResult,
+  parseProofSettings,
+  parseRawDiff,
+  type ProofPlan,
+  proofPlan,
+  type ProofResult,
+  prove,
+  type ProveDeps,
+  renderProofBlock,
+  runGroup,
+} from "../src/quality/proof.js";
 import { EXCLUDED_COMMANDS, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
@@ -470,6 +486,102 @@ process.exit(r("src/a.txt") === "new" ? 0 : 1);
     expect(output).toContain("Proved:");
     expect(failed).toBe(false);
     expect(await readdir(paths.stateDir).catch(() => [])).toEqual([]);
+  });
+});
+
+describe("the proof's shared rules", () => {
+  const repoGit = (args: readonly string[]) => runProcess("git", ["-C", repo, ...args], { env: gitEnv });
+  const planOf = async (base: string) => proofPlan(repoGit, (await git(repo, "merge-base", base, "HEAD")).trim(), "HEAD");
+
+  it("plans what klyro prove does: the same skips, the invalid settings, and the same files for a run", async () => {
+    const skips: [Files, Files, string][] = [
+      [baseFiles(null), proving, "no .klyro/proof.json at the merge base, so the test command is unknown"],
+      [baseFiles(), { "README.md": "docs\n" }, "the PR adds or changes no test file"],
+      [baseFiles(), { "test/a.test.txt": "a\n" }, "the PR changes only test files, so there is nothing to revert"],
+    ];
+    for (const [baseSet, change, reason] of skips) {
+      const plan = await planOf(await pr(baseSet, change));
+      expect(plan).toMatchObject({ kind: "skipped", reason });
+    }
+    expect(await planOf(await pr(baseFiles("{ broken"), proving))).toMatchObject({ kind: "invalid", reason: expect.stringContaining(".klyro/proof.json at the merge base is invalid: not valid JSON") });
+
+    const base = await pr(baseFiles(), { ...proving, "README.md": "new\n" });
+    const plan = await planOf(base);
+    expect(await prove({ dir: repo, base, out: out() }, harness().deps)).toMatchObject({ code: 0 });
+    const result = await readResult();
+    if (plan.kind !== "run") throw new Error(`expected a run plan, got ${plan.kind}`);
+    expect(plan.settings.command).toEqual(result.command);
+    expect(plan.classes.tests.map((f) => f.path)).toEqual(result.tests);
+    expect(plan.classes.reverted.map((f) => f.path)).toEqual(result.reverted);
+    expect(result.reverted).toEqual(["README.md", "src/a.txt"]);
+  });
+
+  it("reads the outcome from the runs, and gives none for runs prove never ends with", () => {
+    const ok = { code: 0, timedOut: false, seconds: 1 };
+    const bad = { code: 1, timedOut: false, seconds: 1 };
+    const slow = { code: 143, timedOut: true, seconds: 600 };
+    expect([
+      outcomeOfRuns({ head: bad }),
+      outcomeOfRuns({ head: slow }),
+      outcomeOfRuns({ head: ok }),
+      outcomeOfRuns({ head: ok, reverted: bad }),
+      outcomeOfRuns({ head: ok, reverted: slow }),
+      outcomeOfRuns({ head: ok, reverted: ok }),
+      outcomeOfRuns({}),
+      outcomeOfRuns({ head: bad, reverted: bad }),
+      outcomeOfRuns({ head: slow, reverted: bad }),
+      outcomeOfRuns({ reverted: bad }),
+    ]).toEqual(["head-failed", "head-failed", "head-failed", "proved", "proved", "not-proved", undefined, undefined, undefined, undefined]);
+  });
+
+  it("parses a result file klyro prove wrote, and refuses one with a problem", async () => {
+    const base = await pr(baseFiles(), proving);
+    await prove({ dir: repo, base, out: out() }, harness().deps);
+    const text = await readFile(out(), "utf8");
+    expect(parseProofResult(text)).toMatchObject({ result: { outcome: "proved", tests: ["test/a.test.txt"] } });
+    const good = JSON.parse(text) as Record<string, unknown>;
+    const refused: [Record<string, unknown>, string][] = [
+      [{ ...good, extra: 1 }, "extra"],
+      [{ ...good, version: 2 }, "version"],
+      [{ ...good, head: "abc1234" }, "head"],
+      [{ ...good, base: "main" }, "base"],
+      [{ ...good, outcome: "passed" }, "outcome"],
+    ];
+    for (const [file, problem] of refused) {
+      const parsed = parseProofResult(JSON.stringify(file));
+      expect(parsed).toHaveProperty("problems");
+      expect(JSON.stringify(parsed)).toContain(problem);
+    }
+    expect(parseProofResult("not json")).toEqual({ problems: [expect.stringContaining("not valid JSON")] });
+  });
+
+  it("writes a block with only what the plan has", () => {
+    const head = "a".repeat(40);
+    const result = (over: Partial<ProofResult>): ProofResult => ({ version: 1, head, mergeBase: "c".repeat(40), base: "origin/main", command: [], tests: [], reverted: [], outcome: "skipped", runs: {}, ...over });
+    const noSettings: ProofPlan = { kind: "skipped", reason: "no .klyro/proof.json at the merge base, so the test command is unknown", command: [], tests: [], reverted: [] };
+    expect(renderProofBlock(result({}), noSettings, head)).toBe("### Proof: skipped on aaaaaaa\n\n- Skipped: no .klyro/proof.json at the merge base, so the test command is unknown");
+    const noTest: ProofPlan = { kind: "skipped", reason: "the PR adds or changes no test file", command: ["./zuke", "test"], tests: [], reverted: ["src/a.ts"] };
+    expect(renderProofBlock(result({}), noTest, head)).toBe("### Proof: skipped on aaaaaaa\n\n- Skipped: the PR adds or changes no test file\n- Test command: `./zuke test`");
+    const invalid: ProofPlan = { kind: "invalid", reason: ".klyro/proof.json at the merge base is invalid: not valid JSON (x)" };
+    expect(renderProofBlock(result({ outcome: "invalid" }), invalid, head)).toBe(
+      "### Proof: not passed on aaaaaaa\n\n- Invalid: .klyro/proof.json at the merge base is invalid\n- Problem: .klyro/proof.json at the merge base is invalid: not valid JSON (x)",
+    );
+    const reverted = Array.from({ length: 12 }, (_, i) => ({ path: `src/f${i}.ts`, status: "M" as const }));
+    const run: ProofPlan = { kind: "run", settings: { version: 1, command: ["./zuke", "test"] }, classes: { tests: [{ path: "test/`a`.test.ts", status: "A" }], reverted } };
+    const block = renderProofBlock(
+      result({ outcome: "proved", command: ["./zuke", "test"], runs: { head: { code: 0, timedOut: false, seconds: 12 }, reverted: { code: 1, timedOut: true, seconds: 600 } } }),
+      run,
+      head,
+    );
+    expect(block.split("\n")).toEqual([
+      "### Proof: passed on aaaaaaa",
+      "",
+      "- Proved: `./zuke test` fails without the change (12 files reverted) (timed out without the change)",
+      "- Test command: `./zuke test`",
+      "- Tests kept at the head: 1 (test/a.test.ts)",
+      `- Files reverted to ccccccc: 12 (${reverted.slice(0, 10).map((f) => f.path).join(", ")} and 2 more)`,
+      "- Runs: head exit 0 in 12 s; without the change exit 1 in 600 s, timed out",
+    ]);
   });
 });
 

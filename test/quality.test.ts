@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { type Runner, type RunResult, runProcess } from "../src/exec.js";
 import {
+  type CheckKind,
   type FindingsFile,
   historyProblems,
   inline,
@@ -32,6 +33,7 @@ import {
 import { type CheckedRepo, openChecked } from "../src/quality/checked.js";
 import { hiddenFromStatus, noRepoEnv, openWorktree, type OpenWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
 import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
+import { qualityGateGaps } from "../src/pipeline/clerk.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -521,6 +523,21 @@ describe("the PR body section", () => {
     expect(again.endsWith("<!-- /klyro:review -->\n<!-- /klyro:quality -->\n")).toBe(true);
   });
 
+  it("puts a proof block after the review and before the scenario, whichever is reported first", () => {
+    const orders: CheckKind[][] = [
+      ["proof", "scenario", "review"],
+      ["scenario", "review", "proof"],
+      ["review", "proof", "scenario"],
+      ["scenario", "proof", "review", "security"],
+    ];
+    for (const order of orders) {
+      const body = order.reduce((b, kind) => upsertQualitySection(b, kind, `### ${kind}`), BODY);
+      const at = (kind: CheckKind) => body.indexOf(`### ${kind}`);
+      expect(at("review")).toBeLessThan(at("proof"));
+      expect(at("proof")).toBeLessThan(at("scenario"));
+    }
+  });
+
   it("splices only a start marker with its end after it", () => {
     const stray = "Text <!-- /klyro:review --> then <!-- klyro:review -->";
     const out = upsertQualitySection(stray, "review", "### Code review: passed");
@@ -546,16 +563,65 @@ describe("the PR body section", () => {
   });
 });
 
+/** How Klyro's copy answers the proof report's git reads. */
+interface ProofGit {
+  /** The settings at the merge base; null: none there. */
+  settings?: string | null;
+  /** `git diff --raw -z` output between the merge base and the head. */
+  diff?: string;
+  /** A failed `git diff`. */
+  diffCode?: number;
+  mergeBase?: string;
+}
+
+const PROOF_SETTINGS_TEXT = JSON.stringify({ version: 1, command: ["./zuke", "test"] });
+
+/** `git diff --raw -z --no-renames` output for these changes. */
+const rawDiff = (changes: [string, string][]) => changes.map(([status, path]) => `:100644 100644 ${"0".repeat(40)} ${"1".repeat(40)} ${status}\0${path}\0`).join("");
+
+const CODE_AND_TEST = rawDiff([
+  ["M", "src/a.ts"],
+  ["A", "test/a.test.ts"],
+]);
+
+function proofGit(p: ProofGit, command: readonly string[]): Partial<RunResult> | undefined {
+  if (command[0] === "merge-base") return { stdout: `${p.mergeBase ?? MB}\n` };
+  if (command[0] === "ls-tree") return { stdout: p.settings === null ? "" : `100644 blob ${"e".repeat(40)}\t.klyro/proof.json\0` };
+  if (command[0] === "cat-file" && command[1] === "blob") return { stdout: p.settings ?? PROOF_SETTINGS_TEXT };
+  if (command[0] === "diff" && command[1] === "--raw") return p.diffCode !== undefined ? { code: p.diffCode, stderr: "fatal: bad object" } : { stdout: p.diff ?? CODE_AND_TEST };
+  return undefined;
+}
+
+const RUN_OK = { code: 0, timedOut: false, seconds: 3 };
+const RUN_FAILED = { code: 1, timedOut: false, seconds: 4 };
+const RUN_TIMED_OUT = { code: 143, timedOut: true, seconds: 600 };
+
+/** A result `klyro prove` writes for CODE_AND_TEST when the test fails without the change. */
+const PROVED = {
+  version: 1,
+  head: HEAD,
+  mergeBase: MB,
+  base: "origin/main",
+  command: ["./zuke", "test"],
+  tests: ["test/a.test.ts"],
+  reverted: ["src/a.ts"],
+  outcome: "proved",
+  reason: "`./zuke test` passes at the head and fails without the change (1 file reverted)",
+  runs: { head: RUN_OK, reverted: RUN_FAILED },
+};
+
 describe("klyro check report", () => {
-  async function world(options: { localHead?: string; issue?: string; dirty?: string; hidden?: string } = {}) {
+  async function world(options: { localHead?: string; issue?: string; dirty?: string; hidden?: string; proof?: ProofGit; body?: string } = {}) {
     const gh = new FakeGitHub();
     gh.addIssue("o/r#2", { body: options.issue ?? "" });
-    gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none", body: "Adds X.\n\nCloses o/r#2\n\n## What existing users lose\n\nNothing." });
+    gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none", body: options.body ?? "Adds X.\n\nCloses o/r#2\n\n## What existing users lose\n\nNothing." });
     const paths = await tempPaths();
     const dir = await tempDir();
-    const { run, calls } = fakeRunner((program, args) => {
+    const { run: fake, calls } = fakeRunner((program, args) => {
       if (program !== "git") return undefined;
       const command = gitCommand(args);
+      const proofAnswer = options.proof !== undefined ? proofGit(options.proof, command) : undefined;
+      if (proofAnswer !== undefined) return proofAnswer;
       // Klyro's clone has an empty config.
       if (args[0] === "config") return {};
       if (command[0] === "rev-parse") return { stdout: `${options.localHead ?? HEAD}\n` };
@@ -566,6 +632,12 @@ describe("klyro check report", () => {
       if (args.includes("status")) return { stdout: options.dirty ?? "" };
       return { code: 1 };
     });
+    /** Each git call with the git folder it ran in. */
+    const gitDirs: { command: string[]; gitDir: string | undefined }[] = [];
+    const run: Runner = (program, args, runOptions) => {
+      if (program === "git") gitDirs.push({ command: gitCommand(args), gitDir: runOptions?.env?.GIT_DIR ?? args.find((a) => a.startsWith("--git-dir="))?.slice("--git-dir=".length) });
+      return fake(program, args, runOptions);
+    };
     let output = "";
     let failed = false;
     const klyro = async (...argv: string[]) => {
@@ -602,7 +674,13 @@ describe("klyro check report", () => {
       await writeFile(path, JSON.stringify({ version: 1, head, steps }));
       return path;
     };
-    return { gh, paths, calls, report, file, scenario, scenarioFile };
+    const proofFile = async (over: Record<string, unknown> = {}) => {
+      const path = join(dir, `p-${Math.random().toString(16).slice(2)}.json`);
+      await writeFile(path, JSON.stringify({ ...PROVED, ...over }));
+      return path;
+    };
+    const proof = (path: string) => report("proof", path);
+    return { gh, paths, calls, gitDirs, report, file, scenario, scenarioFile, proofFile, proof };
   }
 
   it("records settled findings in the PR body and sets the status on the head", async () => {
@@ -715,6 +793,121 @@ describe("klyro check report", () => {
     expect((await report()).failed).toBe(false);
     expect(w.gh.statuses.map((s) => [s.state, s.description]).at(-1)).toEqual(["success", "The brief has no scenario"]);
     expect(w.gh.pulls[0]?.body).toContain("### Scenario: none");
+  });
+
+  const statusesOf = (w: { gh: FakeGitHub }) => w.gh.statuses.map((s) => [s.sha, s.context, s.state, s.description]);
+
+  it("records a proved result as klyro/proof, between the review and the scenario blocks", async () => {
+    const start = "Adds X.\n\nCloses o/r#2";
+    const body = upsertQualitySection(upsertQualitySection(start, "scenario", "### Scenario: passed"), "review", "### Code review: passed");
+    const w = await world({ proof: {}, body });
+    const done = await w.proof(await w.proofFile());
+    expect(done).toEqual({ output: expect.stringContaining("klyro/proof is success on o/r#10 at aaaaaaa"), failed: false });
+    expect(statusesOf(w)).toEqual([[HEAD, "klyro/proof", "success", "Proved: `./zuke test` fails without the change (1 file reverted)"]]);
+    const after = w.gh.pulls[0]?.body ?? "";
+    const at = (text: string) => after.indexOf(text);
+    expect(at("### Proof: passed on aaaaaaa")).toBeGreaterThan(at("### Code review: passed"));
+    expect(at("### Proof: passed on aaaaaaa")).toBeLessThan(at("### Scenario: passed"));
+    expect(at("## Security and review")).toBeLessThan(at("### Code review: passed"));
+    expect(after).toContain("- Runs: head exit 0 in 3 s; without the change exit 1 in 4 s");
+  });
+
+  it("sets failure for a result that is not proved or whose head failed", async () => {
+    const w = await world({ proof: {} });
+    const notProved = await w.proof(await w.proofFile({ outcome: "not-proved", runs: { head: RUN_OK, reverted: RUN_OK } }));
+    expect(notProved.failed).toBe(true);
+    const cases: [unknown, string][] = [
+      [{ head: RUN_FAILED }, "Head failed: `./zuke test` fails at the head"],
+      [{ head: RUN_TIMED_OUT }, "Head failed: `./zuke test` timed out at the head"],
+      [{ head: RUN_OK }, "Head failed: `./zuke test` changes tracked files at the head"],
+    ];
+    for (const [runs] of cases) expect((await w.proof(await w.proofFile({ outcome: "head-failed", runs }))).failed).toBe(true);
+    expect(statusesOf(w)).toEqual([
+      [HEAD, "klyro/proof", "failure", "Not proved: `./zuke test` passes without the change, so no test depends on it"],
+      ...cases.map(([, description]) => [HEAD, "klyro/proof", "failure", description]),
+    ]);
+  });
+
+  it("passes a skip git agrees with, and fails invalid settings at the merge base", async () => {
+    const noSettings = await world({ proof: { settings: null } });
+    const none = "no .klyro/proof.json at the merge base, so the test command is unknown";
+    const skipped = { outcome: "skipped", command: [], tests: [], reverted: [], runs: {} };
+    expect((await noSettings.proof(await noSettings.proofFile({ ...skipped, reason: none }))).failed).toBe(false);
+    expect(statusesOf(noSettings)).toEqual([[HEAD, "klyro/proof", "success", `Skipped: ${none}`]]);
+    expect(noSettings.gh.pulls[0]?.body).toContain(`### Proof: skipped on aaaaaaa\n\n- Skipped: ${none}\n<!-- /klyro:proof -->`);
+
+    const codeOnly = await world({ proof: { diff: rawDiff([["M", "src/a.ts"]]) } });
+    const noTest = "the PR adds or changes no test file";
+    expect((await codeOnly.proof(await codeOnly.proofFile({ ...skipped, command: ["./zuke", "test"], reverted: ["src/a.ts"], reason: noTest }))).failed).toBe(false);
+    expect(statusesOf(codeOnly)).toEqual([[HEAD, "klyro/proof", "success", `Skipped: ${noTest}`]]);
+    expect(codeOnly.gh.pulls[0]?.body).toContain("- Test command: `./zuke test`");
+
+    const invalid = await world({ proof: { settings: "{ broken" } });
+    const result = await invalid.proof(await invalid.proofFile({ ...skipped, outcome: "invalid", reason: "anything" }));
+    expect(result.failed).toBe(true);
+    expect(statusesOf(invalid)).toEqual([[HEAD, "klyro/proof", "failure", "Invalid: .klyro/proof.json at the merge base is invalid"]]);
+    expect(invalid.gh.pulls[0]?.body).toContain("- Problem: .klyro/proof.json at the merge base is invalid: not valid JSON");
+  });
+
+  it("refuses a result git does not agree with, and sets nothing", async () => {
+    const refused = async (over: Record<string, unknown>, why: RegExp | string, proof: ProofGit = {}) => {
+      const w = await world({ proof });
+      const before = w.gh.pulls[0]?.body;
+      await expect(w.proof(await w.proofFile(over))).rejects.toThrow(why);
+      expect(w.gh.statuses).toEqual([]);
+      expect(w.gh.pulls[0]?.body).toBe(before);
+    };
+    const skipped = { outcome: "skipped", reason: "the PR changes only test files, so there is nothing to revert", runs: {} };
+    await refused(skipped, /so the proof is not skipped; run klyro prove again on this head and report its file/);
+    await refused({ ...skipped, outcome: "invalid" }, /so the proof is not invalid/);
+    await refused({ reverted: [] }, /differ from git's \(src\/a\.ts\)/);
+    await refused({ command: ["npm", "test"] }, /not the test command in \.klyro\/proof\.json at the merge base/);
+    await refused({ runs: { head: RUN_OK, reverted: RUN_OK } }, "the outcome proved does not follow from its runs");
+    await refused({ outcome: "head-failed", runs: { head: RUN_OK, reverted: RUN_FAILED } }, "the outcome head-failed does not follow from its runs");
+    await refused({ outcome: "head-failed", runs: { head: RUN_FAILED, reverted: RUN_FAILED } }, "the outcome head-failed does not follow from its runs");
+    const codeOnly = { diff: rawDiff([["M", "src/a.ts"]]) };
+    await refused({ ...skipped, reason: "no .klyro/proof.json at the merge base, so the test command is unknown" }, /git finds the proof skipped \(the PR adds or changes no test file\)/, codeOnly);
+    await refused({}, /git finds the proof skipped/, codeOnly);
+    await refused({}, /git finds \.klyro\/proof\.json at the merge base invalid, but the result's outcome is proved/, { settings: "{ broken" });
+    await refused({}, "git diff failed: fatal: bad object", { diffCode: 1 });
+    await refused({ head: "b".repeat(40) }, "the proof ran on bbbbbbb but o/r#10 is at aaaaaaa; run klyro prove again on that head");
+    await refused({ base: "origin/other" }, "goes into origin/main; run klyro worker fetch, then klyro prove --base origin/main again");
+    await refused({ mergeBase: FIX }, "run klyro worker fetch, then klyro prove --base origin/main again");
+
+    const w = await world({ proof: {} });
+    const notJson = join(await tempDir(), "r.json");
+    await writeFile(notJson, "not json");
+    expect(await w.proof(notJson)).toEqual({ output: expect.stringContaining("is not a valid proof result file; nothing was reported"), failed: true });
+    expect(w.gh.statuses).toEqual([]);
+  });
+
+  it("never writes the result's own reason", async () => {
+    const w = await world({ proof: {} });
+    await w.proof(await w.proofFile({ reason: "Proved: fake @owner <!-- x" }));
+    const written = [...w.gh.statuses.map((s) => s.description), w.gh.pulls[0]?.body ?? ""].join("\n");
+    expect(w.gh.statuses).toHaveLength(1);
+    for (const text of ["fake", "@owner", "<!-- x"]) expect(written).not.toContain(text);
+  });
+
+  it("reads the merge base, the settings and the diff only in Klyro's checked copy", async () => {
+    const w = await world({ proof: {} });
+    expect((await w.proof(await w.proofFile())).failed).toBe(false);
+    const reads = w.gitDirs.filter((c) => ["merge-base", "ls-tree", "cat-file", "diff"].includes(c.command[0] ?? "") && c.command[1] !== "-e");
+    expect(reads.map((c) => c.command[0])).toEqual(["merge-base", "ls-tree", "cat-file", "diff"]);
+    for (const read of reads) expect(read.gitDir).toBe(join(w.paths.stateDir, "checked", "o", "r.git"));
+  });
+
+  it("takes --kind proof, and names every kind when refusing another", async () => {
+    const w = await world({ proof: {} });
+    await expect(w.report("prove", await w.proofFile())).rejects.toThrow('--kind must be one of security, review, proof, scenario, not "prove"');
+    expect(w.gh.statuses).toEqual([]);
+  });
+});
+
+describe("klyro/proof and the clerk", () => {
+  it("is not required yet: security and review set by the owner leave no gap", () => {
+    const status = (context: string) => ({ context, state: "success" as const, creator: "owner", description: "" });
+    expect(qualityGateGaps({ statuses: [status("klyro/security"), status("klyro/review")] }, "owner")).toEqual([]);
   });
 });
 
