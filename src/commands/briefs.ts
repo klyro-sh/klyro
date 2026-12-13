@@ -254,7 +254,7 @@ interface HookInput {
 
 /** Why a worker's AskUserQuestion is refused: the manager answers workers. */
 export const WORKER_ASK_REASON =
-  "A worker never asks in chat: nobody watches it. Ask your manager with `klyro worker ask \"<question, what you checked, your recommendation>\"`, " +
+  "A worker never asks in chat: nobody watches it. Ask your manager with `klyro worker ask '<question, what you checked, your recommendation>'`, " +
   "then keep working on what does not depend on the answer, or end your turn. The answer arrives as a message in this session.";
 
 /** The first question's text of an AskUserQuestion call. */

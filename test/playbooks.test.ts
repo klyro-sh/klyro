@@ -729,8 +729,14 @@ describe("guardBash", () => {
     const substitutions = ["$(id)", "`id`", "${ id; }", "<(id)", ">(id)", "=(id)"];
     const unquoted = ["*(e:x:)", '"some text"', "$HOME", "'unclosed", "a\nid", "'text'; id"];
 
-    it("lists the three commands in one place", () => {
+    it("lists the three commands in one place, and checks each one it lists", () => {
       expect([...FREE_TEXT_COMMANDS].sort()).toEqual(["finding add", "friction", "worker ask"]);
+      for (const command of FREE_TEXT_COMMANDS) expect(guardBash(`klyro ${command} *(e:id:)`, "worker"), command).toBe(REASON);
+    });
+
+    it("joins a line continued with a backslash, as the shell does", () => {
+      expect(guardBash("klyro \\\nworker ask *(e:id:)", "worker")).toBe(REASON);
+      expect(withoutQuoted("klyro \\\nworker ask x")).toBe("klyro  worker ask x");
     });
 
     for (const prefix of prefixes) {

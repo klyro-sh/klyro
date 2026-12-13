@@ -176,10 +176,12 @@ function expandHome(path: string, home: string | undefined): string {
  */
 export function withoutQuoted(command: string): string {
   const noHeredocs = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, "<<HEREDOC");
-  // A backslash outside quotes escapes the next character: `'it'\''s'` is one word.
-  return noHeredocs.replace(/\\[\s\S]|'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (m, single: string | undefined, double: string | undefined) =>
-    single === undefined && double === undefined ? m : (single ?? double ?? "").replace(/[\s;&|]/g, "\u00b7"),
-  );
+  // A backslash outside quotes escapes the next character: `'it'\''s'` is one
+  // word, and a backslash before a line break joins the lines, as the shell does.
+  return noHeredocs.replace(/\\[\s\S]|'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (m, single: string | undefined, double: string | undefined) => {
+    if (single === undefined && double === undefined) return m === "\\\n" ? " " : m;
+    return (single ?? double ?? "").replace(/[\s;&|]/g, "\u00b7");
+  });
 }
 
 /** Leading `VAR=value` assignments, then the program. */
@@ -197,8 +199,9 @@ const FREE_TEXT_CALL = new RegExp(
 const SHELL_EXPANSION = /`|\$\(|\$\{[\s|]|<\(|>\(|=\(/;
 /** What may stand outside single quotes in such a call: nothing the shell expands, splits or runs. */
 const PLAIN_CHAR = /^[A-Za-z0-9 \t_.\/:,=@+#%\-^]$/;
+const FREE_TEXT_NAMES = FREE_TEXT_COMMANDS.map((c) => `klyro ${c}`);
 const FREE_TEXT_REASON =
-  "Put each text value of klyro finding add, klyro friction and klyro worker ask in single quotes, write a ' inside as '\\'', leave backticks, $(, ${, <(, >( and =( out even in quotes, and run the command on its own: it runs outside the sandbox, so the shell must find nothing to run.";
+  `Put each text value of ${FREE_TEXT_NAMES.slice(0, -1).join(", ")} and ${FREE_TEXT_NAMES.at(-1) ?? ""} in single quotes, write a ' inside as '\\'', leave backticks, $(, \${, <(, >( and =( out even in quotes, and run the command on its own: it runs outside the sandbox, so the shell must find nothing to run.`;
 
 /**
  * True when, read left to right, everything outside single quotes is a plain
@@ -338,7 +341,7 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${START}gh\\s+issue\\s+edit\\b.*\\s(?:--body|-b|--body-file|-F)(?=[\\s=]|$)`), "A worker never edits an issue body: the brief lives there."],
   [new RegExp(`${START}gh\\s+issue\\s+edit\\b.*\\s--(?:add|remove)-label\\b`), "The runner and the clerk own a ticket's labels."],
   [new RegExp(`${START}gh\\s+api\\b.*\\/issues\\/\\d+\\/labels\\b`), "The runner and the clerk own a ticket's labels."],
-  [new RegExp(`${START}klyro\\s+decision\\s+(?:post|withdraw)\\b`), "A worker asks through its manager: `klyro worker ask \"<question>\"`."],
+  [new RegExp(`${START}klyro\\s+decision\\s+(?:post|withdraw)\\b`), "A worker asks through its manager: `klyro worker ask '<question>'`."],
   [new RegExp(`${START}klyro\\s+session\\s+(?:choose|send)\\b`), "A worker never answers another session's prompts; its manager does."],
   [
     new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set)|finding\\s+dismiss|config|away|remote|install|uninstall|update|decision|passkey|ticket|session|runner|clerk|role|janitor)\\b`),
