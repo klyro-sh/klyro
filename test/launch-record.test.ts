@@ -348,6 +348,15 @@ describe("checkLaunchRecord", () => {
       c.registryRecord.role = "manager";
       c.record.env.KLYRO_ROLE = "manager";
     }],
+    ["a worker rewritten as a manager, name and settings included, in its worktree", (c) => {
+      const name = SessionService.nameFor("manager", ticket);
+      c.registryRecord.role = "manager";
+      c.registryRecord.name = name;
+      setFlag(c.record.argv, "--name", name);
+      setFlag(c.record.argv, "--settings", settingsFile(stateDir, name));
+      c.record.env = { ...c.record.env, KLYRO_SESSION: name, KLYRO_ROLE: "manager" };
+      delete c.record.env.COMPOSE_PROJECT_NAME;
+    }],
     ["a worker moved to another folder", (c) => {
       const other = join(stateDir, "worktrees", "octo", "other", "1");
       c.record.cwd = other;
