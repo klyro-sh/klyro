@@ -436,6 +436,8 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
       if (interrupted !== undefined) handle.stop();
       const run = await handle.done;
       active = undefined;
+      // The group is gone: a recovery must not kill its id once the system gives it to another group.
+      if (handle.pgid !== undefined) await writeJournal(journalFile, state);
       return { run, rec: { code: run.code, timedOut: run.timedOut, seconds: Math.round((clock.now() - started) / 1000) } };
     };
     const finishInterrupted = async (signal: NodeJS.Signals): Promise<ProveEnd> => {
@@ -463,6 +465,13 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     if (first.run.code !== 0) return await headFailed(`\`${shown(command)}\` fails at the head`, first.run.output);
     const changed = await git(["status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
     if (changed.stdout !== "") return await headFailed(`\`${shown(command)}\` changes tracked files (${list(statusPaths(changed.stdout))})`, undefined);
+
+    // The head run may have made ignored files where the revert writes: check again, as nothing is changed yet.
+    const leftByHead = await precheck(top, classes.reverted, headFiles, headDirs);
+    if (leftByHead !== undefined) {
+      await unlink(journalFile).catch(() => undefined);
+      throw new Error(`${leftByHead}, left by the head run; nothing was changed. Have the test command write it elsewhere, or move it out of the way, and run klyro prove again`);
+    }
 
     // The revert.
     const reverted = await revertFiles(git, top, mergeBase, classes.reverted);

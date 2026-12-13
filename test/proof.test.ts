@@ -286,6 +286,28 @@ process.exit(r("src/a.txt") === "new" ? 0 : 1);
     await unlink(join(repo, "src/b.gen"));
   });
 
+  it("refuses an ignored file the head run makes at a path the revert writes, and keeps it", async () => {
+    const regen = `import { readFileSync, writeFileSync } from "node:fs";\nwriteFileSync("src/gen.gen", "made\\n");\nprocess.exit(readFileSync("src/a.txt", "utf8").trim() === "new" ? 0 : 1);\n`;
+    const base = await pr({ ...baseFiles(), ".gitignore": "*.gen\n", "check.mjs": regen, "src/gen.gen": "tracked\n" }, { ...proving, "src/gen.gen": null });
+    const h = harness();
+    await expect(prove({ dir: repo, base, out: out() }, h.deps)).rejects.toThrow("src/gen.gen is on disk but not tracked at HEAD, and the revert would overwrite or delete it, left by the head run");
+    expect(h.afters.filter((a) => a.ms === 600_000)).toHaveLength(1);
+    expect(await readFile(join(repo, "src/gen.gen"), "utf8")).toBe("made\n");
+    expect(await readFile(join(repo, "src/a.txt"), "utf8")).toBe("new\n");
+    expect(await present(await journalPath())).toBe(false);
+    await unlink(join(repo, "src/gen.gen"));
+  });
+
+  it("treats a real rename as a delete and an add", async () => {
+    const base = await pr({ ...baseFiles(), "src/old.txt": "same content that git would call a rename\n" }, proving, async () => {
+      await git(repo, "mv", "src/old.txt", "src/renamed.txt");
+    });
+    const h = harness();
+    expect((await prove({ dir: repo, base, out: out() }, h.deps)).code).toBe(0);
+    expect(((await readResult()).reverted as string[]).sort()).toEqual(["src/a.txt", "src/old.txt", "src/renamed.txt"]);
+    expect(await status()).toBe("");
+  });
+
   it("refuses an untracked file in a folder the revert must turn into a file, and keeps the journal when the restore fails", async () => {
     let base = await pr({ ...baseFiles(), ".gitignore": "*.gen\n", "src/x": "file\n" }, { ...proving, "src/x": null, "src/x/in.txt": "in\n" });
     await writeFile(join(repo, "src/x/stray.gen"), "x");
@@ -302,6 +324,8 @@ process.exit(r("src/a.txt") === "new" ? 0 : 1);
     expect(end.code).toBe(1);
     expect(h.lines.join("\n")).toContain("d/junk.gen");
     expect(await present(await journalPath())).toBe(true);
+    // The finished run's group is not kept: a recovery must not kill an id the system may give to another group.
+    expect(JSON.parse(await readFile(await journalPath(), "utf8"))).toMatchObject({ pgid: null });
     await unlink(join(repo, "d/junk.gen"));
     const restore = harness();
     expect((await prove({ dir: repo, restore: true }, restore.deps)).code).toBe(0);
