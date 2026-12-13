@@ -3,8 +3,8 @@ import type { EventBus } from "../events/bus.js";
 import { parseIssueRef, sameIssue } from "../tickets/ref.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
-import { type BlindPick, type Decision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
-import { checkSignedAnswer, type PasskeyStore, type SignatureCheck, type Signer } from "./passkey.js";
+import { type BlindPick, type Decision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
+import { batchKindProblem, batchShapeProblem, checkSignedAnswer, type PasskeyStore, type SignatureCheck, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
 import { DecisionError, type DecisionStore } from "./store.js";
 
@@ -31,6 +31,17 @@ export interface DecisionView {
   readonly signature: SignatureCheck;
   /** Answered, and signed when it must be: the asker may act on it. */
   readonly settled: boolean;
+}
+
+export { isTrustDecision };
+
+export interface BatchAnswerRequest {
+  /** Each selected decision with the digest the owner saw. */
+  readonly entries: readonly { id: string; digest: string }[];
+  readonly chosen: string;
+  readonly by: "page" | "remote";
+  /** A passkey assertion for the batch challenge `signer` issued. */
+  readonly assertion: AuthenticationResponseJSON;
 }
 
 export interface AnswerRequest {
@@ -136,7 +147,7 @@ export class Inbox {
           ...(answered.posted.ticket !== undefined ? { ticket: answered.posted.ticket } : {}),
           ...(answered.posted.pr !== undefined ? { pr: answered.posted.pr } : {}),
           detail: isTrustDecision(answered)
-            ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}); Klyro's clerk acts on it; do nothing.`
+            ? trustAnsweredDetail(id, answered, request.chosen)
             : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature !== undefined ? "; signed with the owner's passkey" : ""}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
         },
       ]);
@@ -147,6 +158,53 @@ export class Inbox {
     return { view: await this.viewOf(answered), told };
   }
 
+  /**
+   * Loads the decisions of a batch answer, as the challenge and the answer
+   * routes both do: refuses a list that is empty, too long or names one
+   * decision twice before reading any file, then any decision that is not a
+   * trust decision or changed since the owner read it.
+   */
+  async batchDecisions(entries: readonly { id: string; digest: string }[]): Promise<Decision[]> {
+    const shape = batchShapeProblem(entries.map((e) => e.id));
+    if (shape !== undefined) throw new DecisionError(shape);
+    const decisions: Decision[] = [];
+    for (const entry of entries) decisions.push(await this.deps.store.get(entry.id));
+    const kind = batchKindProblem(decisions);
+    if (kind !== undefined) throw new DecisionError(kind);
+    entries.forEach((entry, i) => {
+      if (decisions[i]?.digest !== entry.digest) throw new DecisionError(`${entry.id} changed since you read it; reload it`);
+    });
+    return decisions;
+  }
+
+  /**
+   * Records one signed answer for several trust decisions: all of them, or,
+   * when a check fails, none. Each decision's manager hears of it.
+   */
+  async answerBatch(request: BatchAnswerRequest, signer: Signer): Promise<{ views: DecisionView[]; told: boolean }> {
+    const decisions = await this.batchDecisions(request.entries);
+    const signature = await signer.verifyBatch(decisions, request.chosen, request.assertion);
+    const answered = await this.deps.store.answerMany(request.entries, { chosen: request.chosen, by: request.by, signature });
+    let told = true;
+    for (const decision of answered) {
+      const id = decision.posted.id;
+      try {
+        await this.deps.events.append(parseIssueRef(decision.posted.track), [
+          {
+            type: "decision-answered",
+            ...(decision.posted.ticket !== undefined ? { ticket: decision.posted.ticket } : {}),
+            ...(decision.posted.pr !== undefined ? { pr: decision.posted.pr } : {}),
+            detail: trustAnsweredDetail(id, decision, request.chosen),
+          },
+        ]);
+      } catch {
+        // The answer is saved; the clerk finds it on its next run.
+        told = false;
+      }
+    }
+    return { views: await Promise.all(answered.map((d) => this.viewOf(d))), told };
+  }
+
   private async requireSignature(decision: Decision): Promise<boolean> {
     const track = parseIssueRef(decision.posted.track);
     const entry = (await this.deps.registry.list()).find((e) => sameIssue(e.ref, track));
@@ -155,14 +213,14 @@ export class Inbox {
   }
 }
 
-/** A decision that asks the owner to trust a folder: only Klyro's clerk posts, acts on or withdraws it. */
-export function isTrustDecision(decision: Pick<Decision, "posted">): boolean {
-  return decision.posted.askFirst === "trust-folder";
-}
-
 /** Whether input someone wants to post asks for folder trust, in any form. */
 function isTrustInput(input: unknown): boolean {
   if (input === null || typeof input !== "object") return false;
   const value = input as Record<string, unknown>;
   return value.askFirst === "trust-folder" || value.trust !== undefined;
+}
+
+/** The event text for an answered trust decision: the clerk acts on it, not the manager. */
+function trustAnsweredDetail(id: string, decision: Decision, chosen: string): string {
+  return `${id}: the owner chose "${chosen}" (${optionLabel(decision, chosen)}); Klyro's clerk acts on it; do nothing.`;
 }

@@ -14,7 +14,7 @@ import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import type { AdminAction } from "../web/shared-admin.js";
-import { type AnswerSignature, type Decision, digestOf } from "./model.js";
+import { type AnswerSignature, canonicalJson, type Decision, digestOf, isTrustDecision } from "./model.js";
 import { MAX_REMOTE_KEYS, type RemoteKeyStore } from "./remote-keys.js";
 
 /**
@@ -99,6 +99,49 @@ export function answerChallenge(nonce: Uint8Array, decision: Pick<Decision, "dig
   return out;
 }
 
+/** The most trust decisions one batch answer covers. */
+export const BATCH_MAX = 20;
+
+/** One decision of a batch answer, as the owner signs it. */
+export type BatchEntry = { id: string; digest: string; chosen: string };
+
+/** The list one batch signature covers: each decision's id and digest with the one chosen option, sorted by id. */
+export function batchList(decisions: readonly Pick<Decision, "posted" | "digest">[], chosen: string): BatchEntry[] {
+  return decisions
+    .map((d) => ({ id: d.posted.id, digest: d.digest, chosen }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * The bytes the owner signs to answer several trust decisions at once. Its
+ * prefix differs from a single answer's, so neither signature passes as the other.
+ */
+export function batchChallenge(nonce: Uint8Array, list: readonly BatchEntry[]): Uint8Array<ArrayBuffer> {
+  const bound = createHash("sha256").update(`klyro-answer-batch\0${canonicalJson(list)}`).digest();
+  const out = new Uint8Array(nonce.length + bound.length);
+  out.set(nonce, 0);
+  out.set(bound, nonce.length);
+  return out;
+}
+
+/**
+ * Refuses a batch the size or shape of which is wrong: empty, too long or
+ * naming one decision twice. Run before any decision is loaded.
+ */
+export function batchShapeProblem(ids: readonly string[]): string | undefined {
+  if (ids.length === 0) return "no decisions to answer";
+  if (ids.length > BATCH_MAX) return `at most ${BATCH_MAX} decisions in one answer`;
+  const twice = ids.find((id, i) => ids.indexOf(id) !== i);
+  if (twice !== undefined) return `${twice} is listed twice`;
+  return undefined;
+}
+
+/** Refuses a batch that holds a decision other than a trust decision. */
+export function batchKindProblem(decisions: readonly Pick<Decision, "posted">[]): string | undefined {
+  const other = decisions.find((d) => !isTrustDecision(d));
+  return other === undefined ? undefined : `${other.posted.id} is not a trust decision; answer it on its own`;
+}
+
 /** The bytes the owner signs to set a role's prompt additions to `text` ("" clears them). */
 export function promptChallenge(nonce: Uint8Array, role: string, text: string): Uint8Array<ArrayBuffer> {
   const bound = createHash("sha256").update(`klyro-prompt\0${role}\0${text}`).digest();
@@ -155,7 +198,8 @@ type Issued =
       readonly note: string;
       readonly nonce: string;
     }
-  | { readonly kind: "action"; readonly expires: number; readonly action: string };
+  | { readonly kind: "action"; readonly expires: number; readonly action: string }
+  | { readonly kind: "batch"; readonly expires: number; readonly list: readonly BatchEntry[]; readonly nonce: string };
 
 /** A public key that signs on one page. */
 interface SigningKey {
@@ -338,6 +382,48 @@ export class Signer {
       nonce: nonce.toString("base64url"),
     });
     return options;
+  }
+
+  /** Options to sign one answer to several trust decisions: the same option for each. */
+  async batchOptions(decisions: readonly Decision[], chosen: string): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    const shape = batchShapeProblem(decisions.map((d) => d.posted.id)) ?? batchKindProblem(decisions);
+    if (shape !== undefined) throw new SignatureError(shape);
+    const keys = await this.keys();
+    if (keys.length === 0) throw new SignatureError(this.local ? "no passkey is registered yet; register one on the inbox page" : "no passkey is registered for this page yet");
+    for (const decision of decisions) {
+      if (!decision.posted.options.some((o) => o.id === chosen)) throw new SignatureError(`${decision.posted.id} has no option "${chosen}"`);
+      if (!digestHolds(decision)) throw new SignatureError(`${decision.posted.id}: ${CHANGED_AFTER_SIGNING}; it cannot be signed`);
+    }
+    const list = batchList(decisions, chosen);
+    const nonce = randomBytes(16);
+    const options = await this.requestOptions(keys, batchChallenge(nonce, list));
+    this.remember(options.challenge, { kind: "batch", expires: this.deps.clock.now() + CHALLENGE_TTL_MS, list, nonce: nonce.toString("base64url") });
+    return options;
+  }
+
+  /**
+   * Checks one signature over several trust decisions against the challenge
+   * issued for them and the decisions as they are now. Returns what each
+   * decision stores with its answer.
+   */
+  verifyBatch(decisions: readonly Decision[], chosen: string, assertion: AuthenticationResponseJSON): Promise<AnswerSignature> {
+    return this.serial(async () => {
+      // Refused before the challenge is taken, so a bad request does not use it up.
+      const kind = batchKindProblem(decisions);
+      if (kind !== undefined) throw new SignatureError(kind);
+      const challenge = clientChallenge(assertion.response.clientDataJSON);
+      const issued = this.take(challenge, "batch");
+      if (issued.kind !== "batch") throw new SignatureError("that challenge was not issued for a batch answer");
+      const list = batchList(decisions, chosen);
+      if (canonicalJson(list) !== canonicalJson(issued.list)) throw new SignatureError("the signature is for another answer");
+      for (const decision of decisions) {
+        if (!digestHolds(decision)) throw new SignatureError(`${decision.posted.id}: ${CHANGED_AFTER_SIGNING}; it cannot be signed`);
+      }
+      const key = await this.keyFor(assertion);
+      const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
+      await this.saveCounter(key, verified.newCounter);
+      return { credentialId: key.id, nonce: issued.nonce, assertion: assertion as unknown as Record<string, unknown>, batch: list };
+    });
   }
 
   /** Options to sign one action: exactly this settings change, or one update. */
@@ -537,11 +623,34 @@ export async function checkSignedAnswer(decision: Decision, passkeys: PasskeySto
       return { state: "invalid", why: `signed on ${origin || "an unknown page"}, not ${remote.origin} where that passkey was registered` };
     }
     const key = (remote ?? local) as SigningKey;
-    const challenge = Buffer.from(answerChallenge(Buffer.from(answer.signature.nonce, "base64url"), decision, answer.chosen, answer.note)).toString("base64url");
+    const nonce = Buffer.from(answer.signature.nonce, "base64url");
+    const batch = answer.signature.batch;
+    if (batch !== undefined) {
+      const why = batchAnswerProblem(decision, answer.chosen, answer.note, batch);
+      if (why !== undefined) return { state: "invalid", why };
+    }
+    const challenge = Buffer.from(batch !== undefined ? batchChallenge(nonce, batch) : answerChallenge(nonce, decision, answer.chosen, answer.note)).toString("base64url");
     // The counter was checked when the answer was signed; here only the signature itself is.
     await verifyAssertion(assertion, challenge, origin, remote?.rpId ?? RP_ID, key, 0);
     return { state: "signed" };
   } catch (error) {
     return { state: "invalid", why: (error as Error).message };
   }
+}
+
+/**
+ * Why a stored batch answer cannot count on `decision`, if it cannot: only
+ * the decision's own entry is checked; the others count for nothing here.
+ */
+function batchAnswerProblem(decision: Decision, chosen: string, note: string, batch: readonly BatchEntry[]): string | undefined {
+  if (!isTrustDecision(decision)) return "a batch answer counts only on a trust decision";
+  if (note !== "") return "a batch answer has no note";
+  for (let i = 1; i < batch.length; i++) {
+    if (!((batch[i - 1]?.id ?? "") < (batch[i]?.id ?? ""))) return "the batch list is not in order";
+  }
+  const own = batch.find((e) => e.id === decision.posted.id);
+  if (own === undefined) return "the batch does not name this decision";
+  if (own.digest !== decision.digest) return "the batch names another version of this decision";
+  if (own.chosen !== chosen) return "the batch names another answer for this decision";
+  return undefined;
 }

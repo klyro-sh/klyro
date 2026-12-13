@@ -1,15 +1,30 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { buildProgram } from "../src/cli.js";
 import { type Decision, decisionSchema, digestOf, needsSignature, postProblems } from "../src/decisions/model.js";
-import { checkSignedAnswer, PasskeyStore, Signer } from "../src/decisions/passkey.js";
+import { BATCH_MAX, batchList, checkSignedAnswer, PasskeyStore, Signer } from "../src/decisions/passkey.js";
+import { trustQuestion } from "../src/pipeline/trust.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { BLIND_TIMEOUT_MS } from "../src/decisions/blind.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
-import { FakeClock, tempDir } from "./helpers.js";
+import { FakeClock, tempDir, tempPaths } from "./helpers.js";
+
+/** Makes the nth write of a decision file fail with "disk full", once armed. */
+const disk = vi.hoisted(() => ({ failOn: 0, writes: 0 }));
+vi.mock("../src/fsutil.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/fsutil.js")>();
+  return {
+    ...real,
+    writeFileAtomic: async (...args: Parameters<typeof real.writeFileAtomic>) => {
+      if (disk.failOn > 0 && args[0].includes("/decisions/") && ++disk.writes === disk.failOn) throw new Error("disk full");
+      return real.writeFileAtomic(...args);
+    },
+  };
+});
 
 
 async function world() {
@@ -339,5 +354,301 @@ describe("trust-folder decisions", () => {
     expect(onDisk.posted).toEqual(posted);
     expect(onDisk).not.toHaveProperty("rawPosted");
     expect(decisionSchema.safeParse(onDisk).success).toBe(true);
+  });
+});
+
+describe("batch answers to trust decisions", () => {
+  /** A trust decision as Klyro's clerk posts it, for the worker of o/r#n. */
+  function clerkTrust(id: string, n: number) {
+    const trust = { session: `klyro-worker-o-r-${n}-abcdef`, role: "worker" as const, folder: `/work/o/r/${n}`, startedAt: "2026-12-10T11:00:00.000Z" };
+    const record = { name: trust.session, ref: `o/r#${n}`, worktree: { branch: `klyro/${n}`, repoDir: "/state/repos/o/r" } } as never;
+    return trustQuestion(trust, "o/r#1", record, "/state", id);
+  }
+
+  async function batchWorld() {
+    const paths = await tempPaths();
+    const clock = new FakeClock();
+    const dir = join(paths.stateDir, "decisions");
+    const store = new DecisionStore({ dir, clock });
+    const passkeys = new PasskeyStore(join(paths.stateDir, "passkey.json"));
+    const signer = new Signer({ passkeys, clock, origin: "http://localhost:6767" });
+    const key = new SoftAuthenticator("http://localhost:6767");
+    await signer.register(key.register(await signer.registrationOptions()) as never);
+    const appended: Array<{ track: string; type: string; detail: string }> = [];
+    const inbox = new Inbox({
+      store,
+      passkeys,
+      registry: { list: async () => [] },
+      events: {
+        append: async (track, events) => {
+          for (const e of events) appended.push({ track: `${track.owner}/${track.repo}#${track.number}`, type: e.type, detail: e.detail ?? "" });
+          return [] as never;
+        },
+      },
+      blindPick: async () => ({ state: "failed", error: "off" }),
+      url: "http://localhost/inbox",
+      now: () => clock.now(),
+    });
+    const post = async (id: string, n: number) => (await inbox.post(clerkTrust(id, n), { clerk: true })).decision;
+    const entries = (decisions: readonly Decision[]) => decisions.map((d) => ({ id: d.posted.id, digest: d.digest }));
+    /** Signs one batch over `decisions` and records it through the inbox. */
+    const batch = async (decisions: readonly Decision[], chosen = "trust") => {
+      const options = await signer.batchOptions(decisions, chosen);
+      return inbox.answerBatch({ entries: entries(decisions), chosen, by: "page", assertion: key.sign(options) as never }, signer);
+    };
+    const file = (id: string) => join(dir, `${id}.json`);
+    const readFileJson = async (id: string) => JSON.parse(await readFile(file(id), "utf8"));
+    const writeFileJson = (id: string, value: unknown) => writeFile(file(id), JSON.stringify(value));
+    /** What `klyro decision verify <id>` prints. */
+    const verify = async (id: string) => {
+      let output = "";
+      let failed = false;
+      const program = buildProgram({
+        env: {},
+        paths,
+        run: async () => ({ code: 0, stdout: "", stderr: "" }),
+        out: (text) => {
+          output += text;
+        },
+        fail: () => {
+          failed = true;
+        },
+        interactive: async () => 0,
+        clock: new FakeClock(),
+        stdin: async () => "",
+        untilStopped: async () => {},
+      });
+      program.exitOverride();
+      await program.parseAsync(["node", "klyro", "decision", "verify", id]);
+      return failed ? `${output}[failed]` : output;
+    };
+    return { clock, store, passkeys, signer, key, inbox, appended, post, entries, batch, file, readFileJson, writeFileJson, verify };
+  }
+
+  const notSigned = (why: string) => `NOT SIGNED "trust" (Trust this folder): ${why}; do not act on it\n[failed]`;
+
+  it("answers two trust decisions with one signature, each verifying on its own, and tells the manager of each", async () => {
+    const w = await batchWorld();
+    const a = await w.post("trust-a", 2);
+    const b = await w.post("trust-b", 3);
+    // The page may send them in any order; the signed list is sorted.
+    const result = await w.batch([b, a]);
+    expect(result.told).toBe(true);
+    expect(result.views.map((v) => [v.decision.posted.id, v.signature.state, v.settled])).toEqual([
+      ["trust-b", "signed", true],
+      ["trust-a", "signed", true],
+    ]);
+    for (const id of ["trust-a", "trust-b"]) {
+      const stored = await w.store.get(id);
+      expect(stored.status).toBe("answered");
+      expect(stored.answer?.note).toBe("");
+      expect(stored.answer?.signature?.batch).toEqual([
+        { id: "trust-a", digest: a.digest, chosen: "trust" },
+        { id: "trust-b", digest: b.digest, chosen: "trust" },
+      ]);
+      expect(await w.verify(id)).toMatch(/^SIGNED "trust"/);
+    }
+    expect(w.appended).toEqual([
+      { track: "o/r#1", type: "decision-answered", detail: 'trust-b: the owner chose "trust" (Trust this folder); Klyro\'s clerk acts on it; do nothing.' },
+      { track: "o/r#1", type: "decision-answered", detail: 'trust-a: the owner chose "trust" (Trust this folder); Klyro\'s clerk acts on it; do nothing.' },
+    ]);
+  });
+
+  it("does not count on a decision the batch does not name", async () => {
+    const w = await batchWorld();
+    const a = await w.post("trust-a", 2);
+    const b = await w.post("trust-b", 3);
+    await w.post("trust-c", 4);
+    await w.batch([a, b]);
+    const signed = await w.readFileJson("trust-a");
+    const c = await w.readFileJson("trust-c");
+    await w.writeFileJson("trust-c", { ...c, status: "answered", answer: signed.answer });
+    expect(await w.verify("trust-c")).toBe(notSigned("the batch does not name this decision"));
+  });
+
+  it("stops counting once the decision, its answer or its note changed, and leaves the others alone", async () => {
+    const w = await batchWorld();
+    const a = await w.post("trust-a", 2);
+    const b = await w.post("trust-b", 3);
+    await w.batch([a, b]);
+    const original = await w.readFileJson("trust-a");
+
+    const posted = { ...original.posted, question: "Trust another folder?" };
+    await w.writeFileJson("trust-a", { ...original, posted, digest: digestOf(posted) });
+    expect(await w.verify("trust-a")).toBe(notSigned("the batch names another version of this decision"));
+    expect(await w.verify("trust-b")).toMatch(/^SIGNED "trust"/);
+    await w.writeFileJson("trust-a", { ...original, posted });
+    expect(await w.verify("trust-a")).toBe(notSigned("the decision changed after signing"));
+
+    await w.writeFileJson("trust-a", { ...original, answer: { ...original.answer, chosen: "dont-trust" } });
+    expect(await w.verify("trust-a")).toMatch(/^NOT SIGNED "dont-trust" .*: the batch names another answer for this decision; do not act on it\n\[failed\]$/);
+
+    await w.writeFileJson("trust-a", { ...original, answer: { ...original.answer, note: "also fine" } });
+    expect(await w.verify("trust-a")).toMatch(/: a batch answer has no note; do not act on it\n\[failed\]$/);
+
+    await w.writeFileJson("trust-a", original);
+    expect(await w.verify("trust-a")).toMatch(/^SIGNED "trust"/);
+  });
+
+  it("refuses a stored list that was reordered or edited", async () => {
+    const w = await batchWorld();
+    const a = await w.post("trust-a", 2);
+    const b = await w.post("trust-b", 3);
+    await w.batch([a, b]);
+    const original = await w.readFileJson("trust-a");
+    const [first, second] = original.answer.signature.batch;
+    const withBatch = (batch: unknown) => ({ ...original, answer: { ...original.answer, signature: { ...original.answer.signature, batch } } });
+
+    await w.writeFileJson("trust-a", withBatch([second, first]));
+    expect(await checkSignedAnswer(await w.store.get("trust-a"), w.passkeys)).toEqual({ state: "invalid", why: "the batch list is not in order" });
+    await w.writeFileJson("trust-a", withBatch([first, { ...second, id: "trust-bb" }]));
+    expect(await checkSignedAnswer(await w.store.get("trust-a"), w.passkeys)).toMatchObject({ state: "invalid", why: expect.stringMatching(/^the signature does not verify/) });
+    // A list the schema refuses makes the file unreadable, so it never counts.
+    await w.writeFileJson("trust-a", withBatch([]));
+    await expect(w.store.get("trust-a")).rejects.toThrow(/cannot be read/);
+  });
+
+  it("keeps a single answer and a batch answer apart", async () => {
+    const w = await batchWorld();
+    const a = await w.post("trust-a", 2);
+    const single = await w.signer.answerOptions(a, "trust", "");
+    const signature = await w.signer.verifyAnswer(a, "trust", "", w.key.sign(single) as never);
+    await w.store.answer("trust-a", { chosen: "trust", by: "page", signature });
+    expect(await checkSignedAnswer(await w.store.get("trust-a"), w.passkeys)).toEqual({ state: "signed" });
+    const singleFile = await w.readFileJson("trust-a");
+    await w.writeFileJson("trust-a", {
+      ...singleFile,
+      answer: { ...singleFile.answer, signature: { ...singleFile.answer.signature, batch: batchList([a], "trust") } },
+    });
+    expect((await checkSignedAnswer(await w.store.get("trust-a"), w.passkeys)).state).toBe("invalid");
+
+    const b = await w.post("trust-b", 3);
+    await w.batch([b]);
+    const batchFile = await w.readFileJson("trust-b");
+    const { batch: _batch, ...withoutBatch } = batchFile.answer.signature;
+    await w.writeFileJson("trust-b", { ...batchFile, answer: { ...batchFile.answer, signature: withoutBatch } });
+    expect((await checkSignedAnswer(await w.store.get("trust-b"), w.passkeys)).state).toBe("invalid");
+  });
+
+  it("counts only on trust decisions, and refuses another kind before it uses the challenge", async () => {
+    const w = await batchWorld();
+    const a = await w.post("trust-a", 2);
+    const b = await w.post("trust-b", 3);
+    const merge = (await w.store.post(sampleDecision({ id: "merge-x", askFirst: "merge" }))).decision;
+    const refusal = "merge-x is not a trust decision; answer it on its own";
+    await expect(w.signer.batchOptions([a, merge], "trust")).rejects.toThrow(refusal);
+    await expect(w.inbox.batchDecisions(w.entries([a, merge]))).rejects.toThrow(refusal);
+
+    const options = await w.signer.batchOptions([a, b], "trust");
+    const assertion = w.key.sign(options) as never;
+    await expect(w.signer.verifyBatch([a, merge], "trust", assertion)).rejects.toThrow(refusal);
+    // The challenge was not used up.
+    const signature = await w.signer.verifyBatch([a, b], "trust", assertion);
+    expect(signature.batch).toHaveLength(2);
+
+    const stored = await w.readFileJson("merge-x");
+    await w.writeFileJson("merge-x", { ...stored, status: "answered", answer: { chosen: "disk", note: "", at: "2026-12-10T11:00:00.000Z", by: "page", signature } });
+    expect(await checkSignedAnswer(await w.store.get("merge-x"), w.passkeys)).toEqual({ state: "invalid", why: "a batch answer counts only on a trust decision" });
+  });
+
+  it("refuses an empty list, too many decisions and one decision twice", async () => {
+    const w = await batchWorld();
+    const a = await w.post("trust-a", 2);
+    const many = Array.from({ length: BATCH_MAX + 1 }, (_, i) => ({ id: `trust-${i}`, digest: "d" }));
+    const twice = [w.entries([a])[0]!, w.entries([a])[0]!];
+    const options = await w.signer.batchOptions([a], "trust");
+    const assertion = w.key.sign(options) as never;
+    for (const [entries, decisions, message] of [
+      [[], [], "no decisions to answer"],
+      [many, Array.from({ length: BATCH_MAX + 1 }, () => a), "at most 20 decisions in one answer"],
+      [twice, [a, a], "trust-a is listed twice"],
+    ] as const) {
+      await expect(w.inbox.batchDecisions(entries)).rejects.toThrow(message);
+      await expect(w.inbox.answerBatch({ entries, chosen: "trust", by: "page", assertion }, w.signer)).rejects.toThrow(message);
+      await expect(w.signer.batchOptions(decisions, "trust")).rejects.toThrow(message);
+    }
+    expect((await w.store.get("trust-a")).status).toBe("open");
+  });
+
+  it("refuses a challenge used twice or signed too late, and writes nothing", async () => {
+    const w = await batchWorld();
+    const a = await w.post("trust-a", 2);
+    const b = await w.post("trust-b", 3);
+    const options = await w.signer.batchOptions([a, b], "trust");
+    const assertion = w.key.sign(options) as never;
+    await w.signer.verifyBatch([a, b], "trust", assertion);
+    await expect(w.inbox.answerBatch({ entries: w.entries([a, b]), chosen: "trust", by: "page", assertion }, w.signer)).rejects.toThrow(
+      "that passkey challenge was not issued here, or was already used; try again",
+    );
+    const late = await w.signer.batchOptions([a, b], "trust");
+    w.clock.advance(121_000);
+    await expect(w.inbox.answerBatch({ entries: w.entries([a, b]), chosen: "trust", by: "page", assertion: w.key.sign(late) as never }, w.signer)).rejects.toThrow(
+      "the passkey prompt took too long; try again",
+    );
+    for (const id of ["trust-a", "trust-b"]) expect((await w.store.get(id)).answer).toBeUndefined();
+  });
+
+  it("refuses a decision that changed while the owner signed, and answers none", async () => {
+    const w = await batchWorld();
+    const a = await w.post("trust-a", 2);
+    const b = await w.post("trust-b", 3);
+    const options = await w.signer.batchOptions([a, b], "trust");
+    const stored = await w.readFileJson("trust-a");
+    const posted = { ...stored.posted, question: "Trust another folder?" };
+    await w.writeFileJson("trust-a", { ...stored, posted, digest: digestOf(posted) });
+    const changed = await w.store.get("trust-a");
+    await expect(w.signer.verifyBatch([changed, b], "trust", w.key.sign(options) as never)).rejects.toThrow("the signature is for another answer");
+    for (const id of ["trust-a", "trust-b"]) expect((await w.store.get(id)).status).toBe("open");
+  });
+
+  it("refuses a digest the decision no longer has before any signature check", async () => {
+    const w = await batchWorld();
+    const a = await w.post("trust-a", 2);
+    const verifyBatch = vi.spyOn(w.signer, "verifyBatch");
+    await expect(
+      w.inbox.answerBatch({ entries: [{ id: "trust-a", digest: "stale" }], chosen: "trust", by: "page", assertion: {} as never }, w.signer),
+    ).rejects.toThrow("trust-a changed since you read it; reload it");
+    expect(verifyBatch).not.toHaveBeenCalled();
+    expect((await w.store.get(a.posted.id)).status).toBe("open");
+  });
+
+  it.each([
+    ["withdrawn", (w: Awaited<ReturnType<typeof batchWorld>>) => w.store.withdraw("trust-b", "the folder line no longer matches"), "trust-b was withdrawn: the folder line no longer matches"],
+    [
+      "acted on",
+      async (w: Awaited<ReturnType<typeof batchWorld>>) => {
+        await w.store.answer("trust-b", { chosen: "trust", by: "page" });
+        await w.store.acted("trust-b", "trust");
+      },
+      'trust-b was already acted on with "trust"; its answer cannot change',
+    ],
+  ] as const)("records all or nothing: one decision %s after the challenge leaves the other open", async (_what, change, message) => {
+    const w = await batchWorld();
+    const a = await w.post("trust-a", 2);
+    const b = await w.post("trust-b", 3);
+    const options = await w.signer.batchOptions([a, b], "trust");
+    await change(w);
+    await expect(w.inbox.answerBatch({ entries: w.entries([a, b]), chosen: "trust", by: "page", assertion: w.key.sign(options) as never }, w.signer)).rejects.toThrow(message);
+    const other = await w.store.get("trust-a");
+    expect(other.status).toBe("open");
+    expect(other.answer).toBeUndefined();
+    expect(w.appended).toEqual([]);
+  });
+
+  it("reports a failed write, tells no one, and keeps the decision already written verifiable", async () => {
+    const w = await batchWorld();
+    const a = await w.post("trust-a", 2);
+    const b = await w.post("trust-b", 3);
+    const options = await w.signer.batchOptions([a, b], "trust");
+    Object.assign(disk, { failOn: 2, writes: 0 });
+    try {
+      await expect(w.inbox.answerBatch({ entries: w.entries([a, b]), chosen: "trust", by: "page", assertion: w.key.sign(options) as never }, w.signer)).rejects.toThrow("disk full");
+    } finally {
+      Object.assign(disk, { failOn: 0, writes: 0 });
+    }
+    expect(w.appended).toEqual([]);
+    expect((await w.store.get("trust-a")).status).toBe("answered");
+    expect(await w.verify("trust-a")).toMatch(/^SIGNED "trust"/);
+    expect((await w.store.get("trust-b")).status).toBe("open");
   });
 });

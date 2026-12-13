@@ -260,6 +260,41 @@ describe("remote server: what each route does", () => {
     expect(await checkSignedAnswer(await r.inbox.store.get("deploy"), r.passkeys)).toMatchObject({ state: "invalid" });
   });
 
+  it("answers several trust decisions with one remote signature, and refuses the local passkey's", async () => {
+    const r = await remote();
+    const post = async (id: string, n: number) =>
+      (
+        await r.inbox.post(
+          sampleTrustDecision({ id, ticket: `o/r#${n}`, trust: { session: `klyro-worker-o-r-${n}-abcdef`, role: "worker", folder: `/work/o/r/${n}`, startedAt: "2026-12-10T11:00:00.000Z" } }),
+          { clerk: true },
+        )
+      ).decision;
+    const a = await post("trust-a", 2);
+    const b = await post("trust-b", 3);
+    const entries = [a, b].map((d) => ({ id: d.posted.id, digest: d.digest }));
+
+    // The owner's local passkey signs a batch on the localhost page; the Tailscale route does not take it.
+    const local = new Signer({ passkeys: r.passkeys, clock: r.clock, origin: "http://localhost:6767" });
+    const laptop = new SoftAuthenticator("http://localhost:6767");
+    await local.register(laptop.register(await local.registrationOptions()) as never);
+    const localOptions = await local.batchOptions([a, b], "trust");
+    const refused = await r.call("/api/v1/decision-batch/answer", { body: { entries, chosen: "trust", assertion: laptop.sign(localOptions) } });
+    expect(refused.status).toBe(403);
+    for (const id of ["trust-a", "trust-b"]) expect((await r.inbox.store.get(id)).status).toBe("open");
+
+    await r.enroll();
+    const challenge = await r.call("/api/v1/decision-batch/challenge", { body: { entries, chosen: "trust" } });
+    expect(challenge.status).toBe(200);
+    const answered = await r.call("/api/v1/decision-batch/answer", { body: { entries, chosen: "trust", assertion: r.phone.sign(challenge.json()) } });
+    expect(answered.status).toBe(200);
+    expect(answered.json()).toMatchObject({ told: true, decisions: [{ settled: true, signature: { state: "signed" } }, { settled: true, signature: { state: "signed" } }] });
+    for (const id of ["trust-a", "trust-b"]) {
+      const stored = await r.inbox.store.get(id);
+      expect(stored.answer).toMatchObject({ chosen: "trust", note: "", by: "remote" });
+      expect(await checkSignedAnswer(stored, r.passkeys, r.remoteKeys)).toEqual({ state: "signed" });
+    }
+  });
+
   it("withdraws a plain decision, and never one that needs a signed answer", async () => {
     const r = await remote();
     await r.inbox.post(sampleDecision({ id: "cache" }));

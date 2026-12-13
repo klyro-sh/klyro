@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { blindPrompt, parseBlindReply, runBlindPick } from "../src/decisions/blind.js";
 import { Inbox } from "../src/decisions/inbox.js";
@@ -26,6 +26,19 @@ import { UpdateRefused, type UpdatesService } from "../src/updates.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
+
+/** Makes the nth write of a decision file fail with "disk full", once armed. */
+const disk = vi.hoisted(() => ({ failOn: 0, writes: 0 }));
+vi.mock("../src/fsutil.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/fsutil.js")>();
+  return {
+    ...real,
+    writeFileAtomic: async (...args: Parameters<typeof real.writeFileAtomic>) => {
+      if (disk.failOn > 0 && args[0].includes("/decisions/") && ++disk.writes === disk.failOn) throw new Error("disk full");
+      return real.writeFileAtomic(...args);
+    },
+  };
+});
 
 const servers: RunningInboxServer[] = [];
 afterEach(async () => {
@@ -522,6 +535,86 @@ describe("trust-folder decisions from the terminal", () => {
     const onDisk = JSON.parse(await readFile(file("trust-w-1"), "utf8"));
     expect(onDisk).not.toHaveProperty("rawPosted");
     expect(decisionSchema.safeParse(onDisk).success).toBe(true);
+  });
+});
+
+describe("batch answers to trust decisions on the page", () => {
+  async function batchServer() {
+    const recorded: string[] = [];
+    const s = await serve({ onAnswered: (id) => recorded.push(id) });
+    const key = new SoftAuthenticator(s.origin);
+    const options = await s.api("/api/passkey/options", {});
+    await s.api("/api/passkey/register", { response: key.register(options.body as { challenge: string }) });
+    const post = async (id: string, n: number) =>
+      (
+        await s.inbox.post(
+          sampleTrustDecision({ id, ticket: `o/r#${n}`, trust: { session: `klyro-worker-o-r-${n}-abcdef`, role: "worker", folder: `/work/o/r/${n}`, startedAt: "2026-12-10T11:00:00.000Z" } }),
+          { clerk: true },
+        )
+      ).decision;
+    const a = await post("trust-a", 2);
+    const b = await post("trust-b", 3);
+    const entries = [a, b].map((d) => ({ id: d.posted.id, digest: d.digest }));
+    return { ...s, key, recorded, entries };
+  }
+
+  it("answers two trust decisions with one signature and passes each on", async () => {
+    const s = await batchServer();
+    const challenge = await s.api("/api/v1/decision-batch/challenge", { entries: s.entries, chosen: "trust" });
+    expect(challenge.status).toBe(200);
+    const unsigned = await s.api("/api/v1/decision-batch/answer", { entries: s.entries, chosen: "trust" });
+    expect(unsigned.status).toBe(400);
+    for (const id of ["trust-a", "trust-b"]) expect((await s.inbox.store.get(id)).status).toBe("open");
+
+    const answered = await s.api("/api/v1/decision-batch/answer", { entries: s.entries, chosen: "trust", assertion: s.key.sign(challenge.body as { challenge: string }) });
+    expect(answered.status).toBe(200);
+    expect(answered.body).toMatchObject({
+      told: true,
+      decisions: [
+        { decision: { posted: { id: "trust-a" } }, settled: true, signature: { state: "signed" } },
+        { decision: { posted: { id: "trust-b" } }, settled: true, signature: { state: "signed" } },
+      ],
+    });
+    expect(JSON.stringify(answered.body)).not.toContain("rawPosted");
+    expect(s.recorded).toEqual(["trust-a", "trust-b"]);
+    expect((await s.events.read(parseIssueRef("o/r#1"))).map((e) => e.type)).toEqual(["decision-answered", "decision-answered"]);
+  });
+
+  it("refuses an empty or too long list, and an id outside the decisions folder, before issuing a challenge", async () => {
+    const s = await batchServer();
+    const batchOptions = vi.spyOn(Signer.prototype, "batchOptions");
+    try {
+      const many = Array.from({ length: 21 }, (_, i) => ({ id: `trust-${i}`, digest: "d" }));
+      expect((await s.api("/api/v1/decision-batch/challenge", { entries: many, chosen: "trust" })).status).toBe(400);
+      expect((await s.api("/api/v1/decision-batch/challenge", { entries: [], chosen: "trust" })).status).toBe(400);
+      const escape = [{ id: "../passkey", digest: "d" }, ...s.entries];
+      const challenge = await s.api("/api/v1/decision-batch/challenge", { entries: escape, chosen: "trust" });
+      expect(challenge).toMatchObject({ status: 409, body: { error: '"../passkey" is not a decision id' } });
+      expect(batchOptions).not.toHaveBeenCalled();
+      const answer = await s.api("/api/v1/decision-batch/answer", { entries: escape, chosen: "trust", assertion: { id: "x" } });
+      expect(answer).toMatchObject({ status: 409, body: { error: '"../passkey" is not a decision id' } });
+      for (const id of ["trust-a", "trust-b"]) expect((await s.inbox.store.get(id)).status).toBe("open");
+      expect(s.recorded).toEqual([]);
+    } finally {
+      batchOptions.mockRestore();
+    }
+  });
+
+  it("passes on no answer when a write fails partway", async () => {
+    const s = await batchServer();
+    const challenge = await s.api("/api/v1/decision-batch/challenge", { entries: s.entries, chosen: "trust" });
+    Object.assign(disk, { failOn: 2, writes: 0 });
+    let answer;
+    try {
+      answer = await s.api("/api/v1/decision-batch/answer", { entries: s.entries, chosen: "trust", assertion: s.key.sign(challenge.body as { challenge: string }) });
+    } finally {
+      Object.assign(disk, { failOn: 0, writes: 0 });
+    }
+    expect(answer.status).toBe(500);
+    expect(s.recorded).toEqual([]);
+    expect(await s.events.read(parseIssueRef("o/r#1"))).toEqual([]);
+    expect((await s.inbox.store.get("trust-a")).status).toBe("answered");
+    expect((await s.inbox.store.get("trust-b")).status).toBe("open");
   });
 });
 

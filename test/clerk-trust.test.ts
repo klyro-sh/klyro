@@ -25,6 +25,7 @@ const FIXED_FOLDER = "/tmp/klyro-trust-fixture";
 const ON_NO = " ❯ No, exit\n   Yes, I trust this folder";
 const ON_TRUST = "   No, exit\n ❯ Yes, I trust this folder";
 const W = "klyro-worker-o-r-2-abcdef";
+const W3 = "klyro-worker-o-r-3-123456";
 const M = "klyro-manager-o-r-1";
 const TRACK = "o/r#1";
 const TICKET = "o/r#2";
@@ -208,6 +209,16 @@ async function world() {
     const signature = await signer.verifyAnswer(decision, chosen, "", key.sign(options) as never);
     return store.answer(id, { chosen, by: "page", signature });
   };
+  /** One passkey signature over several trust decisions, given on the page. */
+  const signBatch = async (ids: readonly string[], chosen: string) => {
+    const decisions = await Promise.all(ids.map((id) => store.get(id)));
+    const options = await signer.batchOptions(decisions, chosen);
+    const entries = decisions.map((d) => ({ id: d.posted.id, digest: d.digest }));
+    return inbox.answerBatch({ entries, chosen, by: "page", assertion: key.sign(options) as never }, signer);
+  };
+  /** A second worker, for o/r#3. */
+  const worker3 = () =>
+    add(W3, { role: "worker", ref: "o/r#3", track: TRACK, worktree: { repoDir: join(stateDir, "repos", "o", "r"), path: "", branch: "klyro/3" } });
   const file = (id: string) => join(stateDir, "decisions", `${id}.json`);
   /** Writes an answer straight into the decision file. */
   const forge = async (id: string, answer: Record<string, unknown>) => {
@@ -216,7 +227,7 @@ async function world() {
   };
   const decisionFiles = async () => (await readdir(join(stateDir, "decisions")).catch(() => [] as string[])).filter((f) => f.endsWith(".json")).sort();
 
-  return { dir, stateDir, projects, clock, registry, tmux, svc, tracks, store, inbox, state, run, posts, failActed, stops, holds, fail, prompt, worker, manager, idOf, sign, forge, file, decisionFiles };
+  return { dir, stateDir, projects, clock, registry, tmux, svc, tracks, store, inbox, state, run, posts, failActed, stops, holds, fail, prompt, worker, worker3, manager, idOf, sign, signBatch, forge, file, decisionFiles };
 }
 
 type World = Awaited<ReturnType<typeof world>>;
@@ -731,6 +742,58 @@ describe("acting on a trust answer", () => {
     await w.run();
     expect(w.tmux.keys).toEqual([]);
     expect((await w.store.get(id)).withdrawn?.reason).toBe("the folder line no longer matches");
+  });
+});
+
+describe("a batch-signed trust answer", () => {
+  it("presses Down then Enter in each session, and marks each acted on", async () => {
+    const w = await world();
+    const a = await w.worker();
+    const b = await w.worker3();
+    await w.run();
+    await w.signBatch([w.idOf(a), w.idOf(b)], "trust");
+    await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
+    expect(w.tmux.keysOf(W3)).toEqual(["Down", "Enter"]);
+    for (const r of [a, b]) expect((await w.store.get(w.idOf(r))).acted?.chosen).toBe("trust");
+  });
+
+  it("checks each session on its own: presses the first, and withdraws the one whose screen names another folder", async () => {
+    const w = await world();
+    const a = await w.worker();
+    const b = await w.worker3();
+    await w.run();
+    await w.signBatch([w.idOf(a), w.idOf(b)], "trust");
+    w.tmux.screens.set(W3, w.prompt("/somewhere/else"));
+    await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
+    expect(w.tmux.keysOf(W3)).toEqual([]);
+    expect((await w.store.get(w.idOf(b))).withdrawn?.reason).toBe("the folder line no longer matches");
+  });
+
+  it("stops a worker on a batch-signed don't-trust answer, keeps its worktree and holds its ticket once", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    await w.signBatch([w.idOf(r)], "dont-trust");
+    await w.run();
+    expect(w.stops).toEqual([{ name: W, keepWorktree: true }]);
+    expect(w.holds).toEqual([{ ref: TICKET, status: "held", from: ["working"] }]);
+    expect(w.tmux.keys).toEqual([]);
+  });
+
+  it("does not act on a batch signature copied into a decision the batch does not name", async () => {
+    const w = await world();
+    const a = await w.worker();
+    const b = await w.worker3();
+    const m = await w.manager();
+    await w.run();
+    await w.signBatch([w.idOf(b), w.idOf(m)], "trust");
+    const raw = JSON.parse(await readFile(w.file(w.idOf(b)), "utf8"));
+    await w.forge(w.idOf(a), raw.answer);
+    const report = await w.run();
+    expect(w.tmux.keysOf(W)).toEqual([]);
+    expect(report.notes).toContain(`${w.idOf(a)}: the answer is not signed (the batch does not name this decision); Klyro does not act on it`);
   });
 });
 

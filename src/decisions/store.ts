@@ -141,10 +141,7 @@ export class DecisionStore {
   async answer(id: string, input: AnswerInput): Promise<Decision> {
     return this.locked(async () => {
       const decision = await this.get(id);
-      if (decision.status === "withdrawn") throw new DecisionError(`${id} was withdrawn: ${decision.withdrawn?.reason ?? ""}`);
-      if (decision.acted !== undefined) throw new DecisionError(`${id} was already acted on with "${decision.acted.chosen}"; its answer cannot change`);
-      if (input.digest !== undefined && input.digest !== decision.digest) throw new DecisionError(`${id} changed since you read it; reload it`);
-      if (!decision.posted.options.some((o) => o.id === input.chosen)) throw new DecisionError(`${id} has no option "${input.chosen}"`);
+      answerProblem(decision, input);
       const next: Decision = {
         ...decision,
         status: "answered",
@@ -158,6 +155,33 @@ export class DecisionStore {
       };
       await this.write(next);
       return next;
+    });
+  }
+
+  /**
+   * Records one signed answer for several decisions under one lock. Every
+   * decision is checked first, and nothing is written when one fails. The
+   * signature has already been checked by the caller.
+   */
+  async answerMany(
+    entries: readonly { id: string; digest: string }[],
+    input: { chosen: string; by: "page" | "remote"; signature: AnswerSignature },
+  ): Promise<Decision[]> {
+    return this.locked(async () => {
+      const decisions: Decision[] = [];
+      for (const entry of entries) {
+        const decision = await this.get(entry.id);
+        answerProblem(decision, { chosen: input.chosen, digest: entry.digest });
+        decisions.push(decision);
+      }
+      const at = new Date(this.deps.clock.now()).toISOString();
+      const out: Decision[] = [];
+      for (const decision of decisions) {
+        const next: Decision = { ...decision, status: "answered", answer: { chosen: input.chosen, note: "", at, by: input.by, signature: input.signature } };
+        await this.write(next);
+        out.push(next);
+      }
+      return out;
     });
   }
 
@@ -238,6 +262,15 @@ export class DecisionStore {
   private locked<T>(fn: () => Promise<T>): Promise<T> {
     return withLock(join(this.deps.dir, ".lock"), { clock: this.deps.clock, waitMs: 60_000 }, fn);
   }
+}
+
+/** Throws when `decision` cannot take an answer `chosen`, given as the owner saw it at `digest`. */
+function answerProblem(decision: Decision, input: { chosen: string; digest?: string | undefined }): void {
+  const id = decision.posted.id;
+  if (decision.status === "withdrawn") throw new DecisionError(`${id} was withdrawn: ${decision.withdrawn?.reason ?? ""}`);
+  if (decision.acted !== undefined) throw new DecisionError(`${id} was already acted on with "${decision.acted.chosen}"; its answer cannot change`);
+  if (input.digest !== undefined && input.digest !== decision.digest) throw new DecisionError(`${id} changed since you read it; reload it`);
+  if (!decision.posted.options.some((o) => o.id === input.chosen)) throw new DecisionError(`${id} has no option "${input.chosen}"`);
 }
 
 /** Issue refs as `owner/repo#n` in lower case, so the same issue always hashes the same. */

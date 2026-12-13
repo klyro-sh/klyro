@@ -28,6 +28,14 @@ describe("the versioned API", () => {
     expect(matchRoute("GET", "/decisions/cache/answer")).toEqual({ status: 405 });
   });
 
+  it("routes a batch answer to its own operations, served over Tailscale like a single answer", () => {
+    expect(matchRoute("POST", "/decision-batch/answer")).toMatchObject({ route: { id: "postDecisionBatchAnswer" } });
+    expect(matchRoute("POST", "/decision-batch/challenge")).toMatchObject({ route: { id: "postDecisionBatchChallenge" } });
+    const doc = buildOpenApi() as { paths: Record<string, Record<string, any>> };
+    expect(doc.paths["/decision-batch/challenge"]?.post).toMatchObject({ operationId: "postDecisionBatchChallenge", "x-klyro-remote": "allowed" });
+    expect(doc.paths["/decision-batch/answer"]?.post).toMatchObject({ operationId: "postDecisionBatchAnswer", "x-klyro-remote": "allowed" });
+  });
+
   it("has one id and one method-and-path per route, and a body schema for every POST", () => {
     expect(new Set(API_ROUTES.map((r) => r.id)).size).toBe(API_ROUTES.length);
     expect(new Set(API_ROUTES.map((r) => `${r.method} ${r.path}`)).size).toBe(API_ROUTES.length);

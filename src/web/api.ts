@@ -3,6 +3,9 @@ import { z } from "zod";
 import {
   answerBody,
   answeredSchema,
+  batchAnswerBody,
+  batchAnsweredSchema,
+  batchChallengeBody,
   challengeBody,
   decisionsSchema,
   emptyBody,
@@ -116,6 +119,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getOpenApi", method: "GET", path: "/openapi.json", summary: "This document", response: z.record(z.string(), z.unknown()), remote: "read" },
   { id: "postDecisionChallenge", method: "POST", path: "/decisions/{id}/challenge", summary: "Passkey options to sign one answer", body: challengeBody, response: webauthnOptionsSchema, remote: "allowed" },
   { id: "postDecisionAnswer", method: "POST", path: "/decisions/{id}/answer", summary: "Answer a decision; one that needs a signature carries the passkey assertion", body: answerBody, response: answeredSchema, remote: "allowed" },
+  { id: "postDecisionBatchChallenge", method: "POST", path: "/decision-batch/challenge", summary: "Passkey options to sign one answer to several trust decisions", body: batchChallengeBody, response: webauthnOptionsSchema, remote: "allowed" },
+  { id: "postDecisionBatchAnswer", method: "POST", path: "/decision-batch/answer", summary: "Answer several trust decisions with one passkey signature", body: batchAnswerBody, response: batchAnsweredSchema, remote: "allowed" },
   { id: "postSettings", method: "POST", path: "/settings", summary: "Change one setting or track switch; over Tailscale it must be signed", body: settingsBody, response: settingsResult, remote: "signed" },
   { id: "getRoles", method: "GET", path: "/roles", summary: "Each role's settings, shipped prompt and the owner's additions", response: rolesSchema, remote: "local-only" },
   { id: "postRoleSet", method: "POST", path: "/roles", summary: "Set a role's model, effort, auto-compact percentage or Remote Control", body: roleSetBody, response: roleSetResult, remote: "local-only" },

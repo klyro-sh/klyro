@@ -19,7 +19,7 @@ import type { RolesView } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, matchRoute, openApiText, type RouteHandler, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { withoutPaths } from "./paths-text.js";
-import { answerBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
+import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
 import type { WebViews } from "./views.js";
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
@@ -314,6 +314,16 @@ function localHandlers(deps: Handling): Handlers {
       );
       deps.onAnswered?.(result.view.decision);
       return { ...result.view, told: result.told };
+    },
+    postDecisionBatchChallenge: async ({ body }) => {
+      const input = body as z.infer<typeof batchChallengeBody>;
+      return deps.signer.batchOptions(await deps.inbox.batchDecisions(input.entries), input.chosen);
+    },
+    postDecisionBatchAnswer: async ({ body }) => {
+      const input = body as z.infer<typeof batchAnswerBody>;
+      const result = await deps.inbox.answerBatch({ entries: input.entries, chosen: input.chosen, by: "page", assertion: input.assertion as never }, deps.signer);
+      for (const view of result.views) deps.onAnswered?.(view.decision);
+      return { decisions: result.views, told: result.told };
     },
     postSettings: async ({ body }) => {
       const { assertion, ...change } = body as z.infer<typeof settingsBody>;

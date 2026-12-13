@@ -422,6 +422,86 @@
         }
       }
     },
+    "/decision-batch/challenge": {
+      "post": {
+        "operationId": "postDecisionBatchChallenge",
+        "summary": "Passkey options to sign one answer to several trust decisions",
+        "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page.",
+        "x-klyro-remote": "allowed",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchChallengeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebAuthnOptions"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/decision-batch/answer": {
+      "post": {
+        "operationId": "postDecisionBatchAnswer",
+        "summary": "Answer several trust decisions with one passkey signature",
+        "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page.",
+        "x-klyro-remote": "allowed",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchAnswerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchAnsweredDecisions"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/roles": {
       "get": {
         "operationId": "getRoles",
@@ -2454,6 +2534,105 @@
           "away",
           "hours",
           "timeZone"
+        ],
+        "additionalProperties": false
+      },
+      "BatchAnswerRequest": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "digest": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "required": [
+                "id",
+                "digest"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "chosen": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "assertion": {
+            "$ref": "#/components/schemas/WebAuthnResponse"
+          }
+        },
+        "required": [
+          "entries",
+          "chosen",
+          "assertion"
+        ],
+        "additionalProperties": false
+      },
+      "BatchAnsweredDecisions": {
+        "type": "object",
+        "properties": {
+          "decisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DecisionView"
+            }
+          },
+          "told": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "decisions",
+          "told"
+        ],
+        "additionalProperties": false
+      },
+      "BatchChallengeRequest": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "digest": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "required": [
+                "id",
+                "digest"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "chosen": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "entries",
+          "chosen"
         ],
         "additionalProperties": false
       },
