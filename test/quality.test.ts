@@ -204,6 +204,8 @@ function scanRunner(
       if (rest.startsWith("init --quiet --bare") || rest.startsWith("cat-file -e") || rest.startsWith("read-tree") || rest === "ls-files -z" || rest === "checkout-index --all") return {};
       if (rest === "symbolic-ref --short refs/remotes/origin/HEAD") return { stdout: "origin/main\n" };
       if (rest === "rev-parse HEAD") return { stdout: `${HEAD}\n` };
+      if (rest === "rev-parse --verify --quiet --end-of-options origin/main^{commit}") return { stdout: `${MB}\n` };
+      if (rest.startsWith("rev-parse --verify --quiet")) return { code: 1 };
       if (rest === "status --porcelain --untracked-files=no --ignore-submodules=dirty") return { stdout: options.dirty ?? "" };
       if (rest === `merge-base origin/main ${HEAD}`) return { stdout: `${MB}\n` };
       if (rest.startsWith("diff --name-only")) return { stdout: files.map((f) => `${f}\0`).join("") };
@@ -260,6 +262,14 @@ describe("klyro check scan", () => {
     const readme = scanRunner(["README.md"], { "osv-scanner": () => ({}) }).run;
     const none = await runScan({ run: readme, worktree: fakeWorktree(readme), checked: fakeChecked(readme), semgrepConfig: "p/default", now: 0 });
     expect(none.tools.find((t) => t.tool === "osv-scanner")).toMatchObject({ status: "skipped", detail: "the diff changes no lockfile" });
+  });
+
+  it("takes the base as a branch on GitHub, also by its bare name, and says what to pass for any other", async () => {
+    const { run } = scanRunner(["src/a.ts"], {});
+    const scan = (base: string) => runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), base, semgrepConfig: "p/default", now: 0 });
+    expect((await scan("main")).base).toBe("origin/main");
+    expect((await scan("origin/main")).base).toBe("origin/main");
+    for (const base of ["feature", "origin/feature", "--all"]) await expect(scan(base)).rejects.toThrow(`--base must name a branch on GitHub, such as origin/main; "${base}"`);
   });
 
   it("refuses a worktree with changes that are not committed, since the scan is kept for HEAD", async () => {

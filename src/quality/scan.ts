@@ -158,10 +158,10 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   if ((await inWorktree(["status", "--porcelain", "--untracked-files=no", SUBMODULE_COMMITS])) !== "") {
     throw new ScanError(`the worktree has changes that are not committed; commit and push them, so the scan covers exactly HEAD${await filterHint(options.worktree.git)}`);
   }
-  const base = options.base ?? (await defaultBranch(options.worktree.git, owner, name));
   const checked = options.checked(owner, name);
   const missing = await checked.fetch([head]);
   if (missing !== undefined) throw new ScanError(missing);
+  const base = await baseIn(checked.git, options.base ?? (await defaultBranch(options.worktree.git, owner, name)));
   const copy = raw(checked.git);
   const mergeBase = (await copy(["merge-base", base, head])).trim();
   const changed = (await copy(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULE_COMMITS, mergeBase, head])).split("\0").filter((f) => f !== "");
@@ -213,6 +213,17 @@ const SCANNER_SETTING = /^(GITLEAKS|OSV|SEMGREP)_/;
 function withoutScannerSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const otherSemgrepServer = Boolean(env.SEMGREP_URL) || Boolean(env.SEMGREP_APP_URL);
   return Object.fromEntries(Object.entries(env).filter(([key]) => (key === "SEMGREP_APP_TOKEN" && !otherSemgrepServer) || !SCANNER_SETTING.test(key)));
+}
+
+/**
+ * The base as Klyro's copy names it: a branch on GitHub, `origin/<branch>`,
+ * also when given as a bare branch name. The copy holds GitHub's branches
+ * only, so a local branch or an unpushed commit is refused with what to pass.
+ */
+async function baseIn(git: WorktreeGit, base: string): Promise<string> {
+  const names = base.startsWith("-") ? [] : base.startsWith("origin/") ? [base] : [base, `origin/${base}`];
+  for (const name of names) if ((await git(["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`])).code === 0) return name;
+  throw new ScanError(`--base must name a branch on GitHub, such as origin/main; "${base}" is not one of the branches fetched from GitHub`);
 }
 
 /** origin's default branch, such as origin/main; asks GitHub when the clone never recorded it. */
