@@ -6,8 +6,7 @@ import type { Assert, Matches } from "./schema-checks.js";
 /**
  * Bodies and answers of the owner's action routes (tracks, sessions, tickets,
  * findings, withdrawing a decision, running the runner and the clerk, away
- * mode). Kept
- * apart from schemas.ts; the route table in api.ts uses both.
+ * mode). Kept apart from schemas.ts; the route table in api.ts uses both.
  */
 
 const iso = z.string().describe("ISO 8601 time");

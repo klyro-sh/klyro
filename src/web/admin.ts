@@ -197,14 +197,14 @@ export class AdminService {
     try {
       open = await this.deps.findings.list();
     } catch (error) {
-      return { findings: [], findingsError: safeText((error as Error).message) };
+      return { findings: [], findingsError: safeText(error instanceof Error ? error.message : String(error)) };
     }
     let tracks: string[] | undefined;
     let findingsError: string | undefined;
     try {
       tracks = (await this.deps.registry.list()).map((e) => formatIssueRef(e.ref));
     } catch (error) {
-      findingsError = safeText((error as Error).message);
+      findingsError = safeText(error instanceof Error ? error.message : String(error));
     }
     const findings = open.map((f) => findingRow(f, tracks));
     return { findings, ...(findingsError !== undefined ? { findingsError } : {}) };
