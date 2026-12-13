@@ -135,15 +135,30 @@ export async function awaitsRestore(
     if (view.state !== "gone" || record.role !== "worker") return false;
     if (ticket === undefined || ticket.closed || !WANTED.has(ticket.status)) return false;
     if (tracks.get(ticket.track.toLowerCase()) !== false) return false;
-    if (record.worktree === undefined || !(await isDirectory(record.worktree.path))) return false;
-    const exited = await readExited(exitedFile(stateDir, record.name)).catch(() => undefined);
-    if (exited?.startedAt === record.startedAt) return false;
-    const activity = await readActivity(stateDir, record.name).catch(() => undefined);
-    return !endedOnPurpose(activity, record.startedAt);
+    return (await worktreeThere(record)) && (await runEnded(stateDir, record)) === undefined;
   } catch {
     // Unexpected: keep. The janitor then leaves the worktree and containers alone, the side that loses no data.
     return true;
   }
+}
+
+/**
+ * Restore's local rules, shared by `SessionRestore` and `awaitsRestore` so
+ * the janitor keeps exactly what restore would start. Why this run of the
+ * session needs no restore (it exited, or it ended on purpose), or undefined.
+ * A file that is missing or does not parse counts as no file.
+ */
+async function runEnded(stateDir: string, record: SessionRecord): Promise<string | undefined> {
+  const exited = await readExited(exitedFile(stateDir, record.name)).catch(() => undefined);
+  if (exited?.startedAt === record.startedAt) return "it exited before tmux went away";
+  const activity = await readActivity(stateDir, record.name).catch(() => undefined);
+  if (endedOnPurpose(activity, record.startedAt)) return `it ended on purpose (${activity?.message ?? ""})`;
+  return undefined;
+}
+
+/** Whether a worker's recorded worktree is still a folder. */
+async function worktreeThere(record: SessionRecord): Promise<boolean> {
+  return record.worktree !== undefined && (await isDirectory(record.worktree.path));
 }
 
 /** A reason a candidate is not started, reported; or a silent skip. */
@@ -175,14 +190,9 @@ export class SessionRestore {
         report.skipped.push({ ...entry, why: "the triage session is not restored" });
         continue;
       }
-      const exited = await readExited(exitedFile(stateDir, record.name)).catch(() => undefined);
-      if (exited?.startedAt === record.startedAt) {
-        report.skipped.push({ ...entry, why: "it exited before tmux went away" });
-        continue;
-      }
-      const activity = await readActivity(stateDir, record.name).catch(() => undefined);
-      if (endedOnPurpose(activity, record.startedAt)) {
-        report.skipped.push({ ...entry, why: `it ended on purpose (${activity?.message ?? ""})` });
+      const ended = await runEnded(stateDir, record);
+      if (ended !== undefined) {
+        report.skipped.push({ ...entry, why: ended });
         continue;
       }
       candidates.push(record);
@@ -266,7 +276,7 @@ export class SessionRestore {
     const { sessions } = this.deps;
     // 1. Its folder.
     if (record.role === "worker") {
-      if (record.worktree === undefined || !(await isDirectory(record.worktree.path))) return fail("its worktree is gone");
+      if (!(await worktreeThere(record))) return fail("its worktree is gone");
     } else if (!(await isDirectory(record.cwd))) {
       return fail("its folder is gone");
     }
