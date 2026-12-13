@@ -1,13 +1,15 @@
 import { type ReactNode, useState } from "react";
-import type { ActionResult, FrictionRow, ImproveView, TriageRunRow } from "../../../src/web/shared-admin";
-import { HEALTH_COMMANDS } from "../../../src/web/shared-admin";
+import type { ActionResult, FindingRow, FrictionRow, ImproveView, TriageRunRow } from "../../../src/web/shared-admin";
+import { FINDINGS_SHOWN, HEALTH_COMMANDS } from "../../../src/web/shared-admin";
+import { actionCommand } from "../../../src/web/shared-actions";
+import { useActions } from "../action-dialog";
 import { api } from "../api";
 import { usePoll } from "../usePoll";
 
 /**
  * The self-improvement loop: what slowed sessions down (the friction log),
- * what the daily triage did with it and what that cost, and the weekly
- * scorecard.
+ * what the daily triage did with it and what that cost, the findings
+ * sessions noticed outside their tickets, and the weekly scorecard.
  */
 export function Improve() {
   // Reading what the triage spent walks its transcripts, so this view is read again when its files change, and polled only while the stream is down.
@@ -95,6 +97,8 @@ export function Improve() {
               </table>
             )}
           </section>
+
+          <Findings rows={data.findings} error={data.findingsError} />
 
           <section aria-labelledby="scorecard">
             <h2 id="scorecard">Scorecard</h2>
@@ -184,6 +188,113 @@ function Friction({ row }: { row: FrictionRow }) {
           </>
         ) : (
           <span className="badge">{row.status}</span>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+/**
+ * The open findings, with Promote and Dismiss, each through the action dialog
+ * and the same code as `klyro finding promote` and `dismiss`. Their text was
+ * written by a session, so it is shown only as text.
+ */
+function Findings({ rows, error }: { rows: readonly FindingRow[]; error: string | undefined }) {
+  const shown = rows.slice(0, FINDINGS_SHOWN);
+  const more = rows.length - shown.length;
+  return (
+    <section aria-labelledby="findings">
+      <h2 id="findings">Findings</h2>
+      {error !== undefined && <p className="status error">{error}</p>}
+      {rows.length === 0 ? (
+        error === undefined && <p className="empty">No open findings.</p>
+      ) : (
+        <table className="table" aria-label="Open findings">
+          <thead>
+            <tr>
+              <th>Finding</th>
+              <th>Where and what</th>
+              <th>Seen</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((f) => (
+              <Finding key={f.id} row={f} tracksFailed={error !== undefined} />
+            ))}
+          </tbody>
+        </table>
+      )}
+      {more > 0 && (
+        <p className="muted">
+          {more} more open finding{more === 1 ? " is" : "s are"} not listed here; <code>klyro finding list</code> prints them all.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Finding({ row, tracksFailed }: { row: FindingRow; tracksFailed: boolean }) {
+  const { ask } = useActions();
+  const promotion = row.promotion;
+  const promote = () =>
+    ask({
+      title: `Promote ${row.id}`,
+      text: "Opens a klyro:new issue for it in its repo, as a ticket of the track you pick.",
+      fields: [{ name: "track", label: "Track", type: "select", options: row.tracks, initial: row.tracks[0] ?? "" }],
+      build: (v) => (typeof v.track === "string" && v.track !== "" ? { kind: "finding-promote", id: row.id, track: v.track } : undefined),
+      runLabel: "Promote",
+    });
+  const dismiss = () =>
+    ask({
+      title: `Dismiss ${row.id}`,
+      ...(promotion?.issue !== undefined ? { text: `${promotion.issue} stays open on GitHub.` } : {}),
+      fields: [{ name: "reason", label: "Why it needs no work", type: "textarea" }],
+      build: (v) => {
+        const reason = typeof v.reason === "string" ? v.reason.trim() : "";
+        return reason !== "" ? { kind: "finding-dismiss", id: row.id, reason } : undefined;
+      },
+      runLabel: "Dismiss",
+    });
+  return (
+    <tr>
+      <td>
+        <code>{row.id}</code>
+        <div className="muted small">
+          {row.priority} · {row.repo}
+        </div>
+      </td>
+      <td>
+        <code>{row.where}</code>
+        <div>{row.what}</div>
+        {promotion !== undefined && (
+          <div className="small">
+            <span className="badge">Promotion unfinished</span> {promotion.issue ?? "no issue yet"} on {promotion.track}; to finish it:{" "}
+            <code>{actionCommand({ kind: "finding-promote", id: row.id, track: promotion.track })}</code>
+          </div>
+        )}
+      </td>
+      <td>
+        {row.seen === 1 ? "once" : `${row.seen} times`}
+        <div className="muted small">
+          {row.firstSeen === row.lastSeen ? row.firstSeen : `${row.firstSeen} to ${row.lastSeen}`}
+        </div>
+      </td>
+      <td>
+        <p className="inline">
+          {row.tracks.length > 0 && (
+            <button type="button" className="secondary small-button" onClick={promote}>
+              Promote
+            </button>
+          )}
+          <button type="button" className="secondary small-button" onClick={dismiss}>
+            Dismiss
+          </button>
+        </p>
+        {row.tracks.length === 0 && !tracksFailed && (
+          <p className="muted small">
+            No track of {row.repo}; add one with <code>klyro track add</code>
+          </p>
         )}
       </td>
     </tr>

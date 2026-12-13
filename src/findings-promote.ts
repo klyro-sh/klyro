@@ -81,6 +81,11 @@ export interface Promoted {
   readonly track: string;
 }
 
+/** What `klyro finding promote` and the page say once a promotion is done. */
+export function promotedText(p: Promoted): string {
+  return `Promoted ${p.id} to ${p.issue} on ${p.track}: ${p.url}`;
+}
+
 /** A promotion that cannot finish until the owner fixes its cause or dismisses it. */
 class StuckError extends Error {}
 

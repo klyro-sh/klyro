@@ -67,6 +67,8 @@ export function ActionHost({ remote, children }: { remote: boolean; children: Re
 interface Outcome {
   readonly result?: ActionResult;
   readonly error?: string;
+  /** The command a failed action stands for, shown with its error. */
+  readonly command?: string;
 }
 
 function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boolean; onClose: () => void }) {
@@ -82,7 +84,7 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
     try {
       done({ result: await runAction(what, remote) });
     } catch (e) {
-      done({ error: (e as Error).message });
+      done({ error: (e as Error).message, command: actionCommand(what) });
     } finally {
       setBusy(false);
     }
@@ -161,7 +163,18 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
 }
 
 function Shown({ outcome, label }: { outcome: Outcome; label: string }) {
-  if (outcome.error !== undefined) return <p className="status error">{`${label}: ${outcome.error}`}</p>;
+  if (outcome.error !== undefined) {
+    return (
+      <div className="result" aria-label={label}>
+        {outcome.command !== undefined && (
+          <p className="small">
+            Ran: <code>{outcome.command}</code>
+          </p>
+        )}
+        <p className="status error">{`${label}: ${outcome.error}`}</p>
+      </div>
+    );
+  }
   const r = outcome.result;
   if (r === undefined) return null;
   return (

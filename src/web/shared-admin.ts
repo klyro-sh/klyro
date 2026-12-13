@@ -108,6 +108,24 @@ export interface TriageRunRow {
   readonly usage?: { readonly requests: number; readonly inputTokens: number; readonly outputTokens: number };
 }
 
+/** One open finding, as the Improve page lists it. */
+export interface FindingRow {
+  readonly id: string;
+  readonly repo: string;
+  readonly priority: string;
+  /** `file` or `file:line`. */
+  readonly where: string;
+  readonly what: string;
+  /** How many sessions reported it, and when the first and the last did. */
+  readonly seen: number;
+  readonly firstSeen: string;
+  readonly lastSeen: string;
+  /** A promotion that did not finish: its track, and its issue once one was made. */
+  readonly promotion?: { readonly track: string; readonly issue?: string };
+  /** The tracks Promote offers: the registered tracks of its repo, or only an unfinished promotion's track once it has an issue. */
+  readonly tracks: readonly string[];
+}
+
 export interface ImproveView {
   readonly enabled: boolean;
   readonly friction: readonly FrictionRow[];
@@ -116,7 +134,14 @@ export interface ImproveView {
   readonly triage: { readonly paused: boolean; readonly idleRuns: number; readonly stopAfter: number };
   /** The newest scorecard, as written. */
   readonly scorecard?: { readonly file: string; readonly text: string };
+  /** The open findings, in `klyro finding list`'s order; the page shows the first FINDINGS_SHOWN. */
+  readonly findings: readonly FindingRow[];
+  /** Why the findings, or the tracks they offer, could not be read. */
+  readonly findingsError?: string;
 }
+
+/** How many open findings the Improve page lists; `klyro finding list` prints them all. */
+export const FINDINGS_SHOWN = 200;
 
 // ---- All settings ----
 

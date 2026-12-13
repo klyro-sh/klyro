@@ -5,7 +5,8 @@ import type { Assert, Matches } from "./schema-checks.js";
 
 /**
  * Bodies and answers of the owner's action routes (tracks, sessions, tickets,
- * withdrawing a decision, running the runner and the clerk, away mode). Kept
+ * findings, withdrawing a decision, running the runner and the clerk, away
+ * mode). Kept
  * apart from schemas.ts; the route table in api.ts uses both.
  */
 
@@ -38,6 +39,10 @@ export const sessionPeekBody = z.strictObject({ session, lines: z.number().int()
 export const ticketStatusBody = z.strictObject({ issue, status: z.string().max(20) }).meta({ id: "TicketStatusRequest" });
 export const ticketIssueBody = z.strictObject({ issue }).meta({ id: "TicketIssueRequest" });
 export const withdrawBody = z.strictObject({ reason: z.string().trim().min(1).max(500) }).meta({ id: "WithdrawRequest" });
+/** A finding's id, as `klyro finding list` shows it. */
+const findingId = z.string().regex(/^N-[0-9a-f]{6}$/);
+export const findingPromoteBody = z.strictObject({ id: findingId, track: issue }).meta({ id: "FindingPromoteRequest" });
+export const findingDismissBody = z.strictObject({ id: findingId, reason: z.string().trim().min(1).max(500) }).meta({ id: "FindingDismissRequest" });
 export const runnerBody = z.strictObject({ peek: z.boolean().default(false) }).meta({ id: "RunnerRequest" });
 export const clerkBody = z.strictObject({ dryRun: z.boolean().default(false) }).meta({ id: "ClerkRequest" });
 

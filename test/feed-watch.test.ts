@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AwayMode } from "../src/away.js";
 import { type ContextDeps, feedWatch } from "../src/context.js";
+import { FindingStore } from "../src/findings.js";
 import { writeAdditions } from "../src/roles.js";
 import { recordTriageStart, resumeTriage } from "../src/triage-cost.js";
 import { recordRequested, UPDATE_FILES, updateDir } from "../src/updates.js";
@@ -26,6 +27,7 @@ describe("feedWatch", () => {
     await resumeTriage(stateDir, clock.now());
     await recordRequested(stateDir, clock.now());
     await writeAdditions(configDir, "worker", "Keep PRs small.");
+    await new FindingStore({ stateDir, clock }).add({ repo: "o/r", priority: "low", file: "src/a.ts", what: "a stale comment", session: "w1" });
 
     const groups = feedWatch(deps);
     const groupOf = (file: string) => groups.find((g) => g.paths.some((p) => p === file || p === dirname(file)))?.what;
@@ -34,6 +36,7 @@ describe("feedWatch", () => {
       "/away": "away",
       "/triage-runs.jsonl": "improve",
       "/triage.resumed": "improve",
+      "/findings.json": "improve",
       [join(updateDir(stateDir), "requested.json").slice(stateDir.length)]: "updates",
       "/prompts/worker.md": "config",
     });

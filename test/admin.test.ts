@@ -7,6 +7,7 @@ import { PasskeyStore } from "../src/decisions/passkey.js";
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
+import { FindingStore, findingsFile, type LoggedFinding } from "../src/findings.js";
 import { FrictionLog } from "../src/friction.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
 import { SettingsService } from "../src/settings.js";
@@ -98,6 +99,8 @@ async function serve() {
       await writeFile(log, "installed runner: every 15 minutes (launchd)\n", { flag: "a" });
     },
     friction: () => new FrictionLog({ stateDir, clock }).read(),
+    findings: new FindingStore({ stateDir, clock }),
+    registry,
     triage: async () => ({ runs: [{ startedAt: clock.now() - 60_000, pending: 2, handled: { fixed: 1, pr: 0, issue: 0, duplicate: 0, declined: 1 }, acted: 1 }], paused: false, idleRuns: 0 }),
     remote: {
       tailscale: {
@@ -143,7 +146,7 @@ async function serve() {
     expect(options.status).toBe(200);
     return key.sign(options.body as { challenge: string });
   };
-  return { api, register, sign, dir, stateDir, configFile, passkeys, records, remoteKeys, ran, launched, launch, clock, serveCalls };
+  return { api, register, sign, dir, stateDir, configFile, passkeys, records, remoteKeys, ran, launched, launch, clock, serveCalls, registry };
 }
 
 describe("admin routes", () => {
@@ -234,6 +237,104 @@ describe("Improve", () => {
     ]);
     expect(view.runs[0]).toMatchObject({ pending: 2, acted: 1 });
     expect(view.scorecard?.text).toBe("# Scorecard\n- 3 merged\n");
+  });
+});
+
+describe("Improve: findings", () => {
+  const AT = "2026-12-10T12:00:00.000Z";
+  const finding = (id: string, extra: Partial<LoggedFinding> = {}): LoggedFinding => ({
+    id,
+    repo: "o/r",
+    priority: "low",
+    file: "src/a.ts",
+    line: 12,
+    what: "the comment about retries is stale",
+    seen: [
+      { at: AT, session: "w1" },
+      { at: "2026-12-11T12:00:00.000Z", session: "w2" },
+    ],
+    ...extra,
+  });
+  const promoted = { track: "o/r#1", by: "m1", startedAt: AT, body: "b", bodyHash: "0".repeat(64) };
+  const store = (stateDir: string, findings: LoggedFinding[]) => writeFile(findingsFile(stateDir), JSON.stringify({ version: 1, findings }));
+
+  it("lists only the open findings, each with the tracks of its own repo, and calls no GitHub", async () => {
+    const s = await serve();
+    await s.registry.add(parseIssueRef("o/other#5"), new Date(0));
+    await s.registry.add(parseIssueRef("O/R#7"), new Date(0));
+    await store(s.stateDir, [
+      finding("N-aaaaaa"),
+      finding("N-bbbbbb", { dismissed: { at: AT, by: "owner", reason: "fine" } }),
+      finding("N-cccccc", { promoted: { ...promoted, issue: "o/r#8", url: "u", at: AT } }),
+    ]);
+    const view = improveSchema.parse((await s.api("/api/improve")).body);
+    expect(view.findingsError).toBeUndefined();
+    expect(view.findings).toEqual([
+      {
+        id: "N-aaaaaa",
+        repo: "o/r",
+        priority: "low",
+        where: "src/a.ts:12",
+        what: "the comment about retries is stale",
+        seen: 2,
+        firstSeen: AT,
+        lastSeen: "2026-12-11T12:00:00.000Z",
+        tracks: ["o/r#1", "O/R#7"],
+      },
+    ]);
+  });
+
+  it("writes a hidden or bidi character in a finding as its escape", async () => {
+    const s = await serve();
+    await store(s.stateDir, [finding("N-aaaaaa", { what: "safe \u202e txt.exe" })]);
+    const view = improveSchema.parse((await s.api("/api/improve")).body);
+    expect(view.findings[0]?.what).toBe("safe \\u202e txt.exe");
+  });
+
+  it("offers only its own track to an unfinished promotion that has an issue", async () => {
+    const s = await serve();
+    await s.registry.add(parseIssueRef("o/r#3"), new Date(0));
+    await store(s.stateDir, [finding("N-aaaaaa", { promoted: { ...promoted, track: "o/r#3", issue: "o/r#9" } }), finding("N-bbbbbb", { promoted })]);
+    const view = improveSchema.parse((await s.api("/api/improve")).body);
+    expect(view.findings.map((f) => [f.id, f.promotion, f.tracks])).toEqual([
+      ["N-aaaaaa", { track: "o/r#3", issue: "o/r#9" }, ["o/r#3"]],
+      // No issue yet: any track of its repo will do.
+      ["N-bbbbbb", { track: "o/r#1" }, ["o/r#1", "o/r#3"]],
+    ]);
+  });
+
+  it("still answers with the rest of the page when findings.json cannot be read", async () => {
+    const s = await serve();
+    await writeFile(findingsFile(s.stateDir), "not json");
+    const answer = await s.api("/api/improve");
+    expect(answer.status).toBe(200);
+    const view = improveSchema.parse(answer.body);
+    expect(view.findings).toEqual([]);
+    expect(view.findingsError).toContain("findings.json");
+    expect(view.runs).toHaveLength(1);
+    expect(view.friction).toEqual([]);
+    expect(Array.isArray(answer.body.friction)).toBe(true);
+  });
+
+  it("lists the findings with no tracks offered when tracks.json cannot be read", async () => {
+    const s = await serve();
+    await store(s.stateDir, [finding("N-aaaaaa")]);
+    await writeFile(join(s.dir, "tracks.json"), "not json");
+    const registryError = await s.registry.list().then(
+      () => "",
+      (e: Error) => e.message,
+    );
+    expect(registryError).not.toBe("");
+    const answer = await s.api("/api/improve");
+    expect(answer.status).toBe(200);
+    const view = improveSchema.parse(answer.body);
+    expect(view.findings.map((f) => [f.id, f.tracks])).toEqual([["N-aaaaaa", []]]);
+    expect(view.findingsError).toBe(registryError);
+    // Both unreadable: the findings.json message only.
+    await writeFile(findingsFile(s.stateDir), "not json");
+    const both = improveSchema.parse((await s.api("/api/improve")).body);
+    expect(both.findingsError).toContain("findings.json");
+    expect(both.findingsError).not.toBe(registryError);
   });
 });
 

@@ -1,0 +1,169 @@
+// @vitest-environment happy-dom
+// @vitest-environment-options {"url": "http://localhost:6767/"}
+import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { NowView } from "../../src/web/shared";
+import type { FindingRow, ImproveView } from "../../src/web/shared-admin";
+import { App } from "./App";
+
+configure({ asyncUtilTimeout: 3_000 });
+
+interface Call {
+  readonly method: string;
+  readonly path: string;
+  readonly body?: unknown;
+}
+
+/** Each route's answer: a body, or a status with its body. */
+type Answer = { readonly status: number; readonly body: unknown };
+let calls: Call[] = [];
+let routes: Record<string, Answer> = {};
+
+beforeEach(() => {
+  calls = [];
+  routes = {};
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
+    const body = typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
+    const method = init.method ?? "GET";
+    calls.push({ method, path, ...(body !== undefined ? { body } : {}) });
+    const answer = routes[`${method} ${path}`] ?? { status: 404, body: { error: `no route ${method} ${path}` } };
+    return new Response(JSON.stringify(answer.body), { status: answer.status });
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const ok = (body: unknown): Answer => ({ status: 200, body });
+const refused = (error: string): Answer => ({ status: 409, body: { error } });
+
+function row(id: string, extra: Partial<FindingRow> = {}): FindingRow {
+  return {
+    id,
+    repo: "o/r",
+    priority: "low",
+    where: "src/a.ts:12",
+    what: `the comment about retries is stale (${id})`,
+    seen: 2,
+    firstSeen: "2026-12-10T12:00:00.000Z",
+    lastSeen: "2026-12-11T12:00:00.000Z",
+    tracks: ["o/r#1", "o/r#3"],
+    ...extra,
+  };
+}
+
+function improve(findings: readonly FindingRow[], extra: Partial<ImproveView> = {}): ImproveView {
+  return { enabled: true, friction: [], pending: 0, runs: [], triage: { paused: false, idleRuns: 0, stopAfter: 3 }, findings, ...extra };
+}
+
+async function show(view: ImproveView) {
+  history.replaceState(null, "", "/improve");
+  routes["GET /api/improve"] = ok(view);
+  render(<App />);
+  return (await screen.findByRole("heading", { name: "Findings" })).closest("section") as HTMLElement;
+}
+
+function rowOf(section: HTMLElement, id: string): HTMLElement {
+  return within(section).getByText(id).closest("tr") as HTMLElement;
+}
+
+function posted(path: string): unknown {
+  return calls.find((c) => c.method === "POST" && c.path === path)?.body;
+}
+
+describe("findings on the Improve page", () => {
+  it("promotes a finding to a track of its repo, and shows the command it ran with a refusal", async () => {
+    const section = await show(improve([row("N-aaaaaa")]));
+    fireEvent.click(within(rowOf(section, "N-aaaaaa")).getByRole("button", { name: "Promote" }));
+    const dialog = screen.getByRole("dialog", { name: "Promote N-aaaaaa" });
+    const select = within(dialog).getByLabelText("Track") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(["o/r#1", "o/r#3"]);
+    fireEvent.change(select, { target: { value: "o/r#3" } });
+    expect(within(dialog).getByText("klyro finding promote N-aaaaaa --track o/r#3")).toBeTruthy();
+    routes["POST /api/findings/promote"] = refused("o/r#3 is closed");
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Promote" })));
+    expect(posted("/api/findings/promote")).toEqual({ id: "N-aaaaaa", track: "o/r#3" });
+    expect(await within(dialog).findByText("Result: o/r#3 is closed")).toBeTruthy();
+    expect(within(dialog).getByText(/^Ran:/).textContent).toBe("Ran: klyro finding promote N-aaaaaa --track o/r#3");
+  });
+
+  it("dismisses a finding with a reason", async () => {
+    const section = await show(improve([row("N-aaaaaa")]));
+    fireEvent.click(within(rowOf(section, "N-aaaaaa")).getByRole("button", { name: "Dismiss" }));
+    const dialog = screen.getByRole("dialog", { name: "Dismiss N-aaaaaa" });
+    expect((within(dialog).getByRole("button", { name: "Dismiss" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText("Why it needs no work"), { target: { value: "already fixed" } });
+    expect(within(dialog).getByText("klyro finding dismiss N-aaaaaa --reason 'already fixed'")).toBeTruthy();
+    routes["POST /api/findings/dismiss"] = ok({ command: "klyro finding dismiss N-aaaaaa --reason 'already fixed'", text: "Dismissed N-aaaaaa." });
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" })));
+    expect(posted("/api/findings/dismiss")).toEqual({ id: "N-aaaaaa", reason: "already fixed" });
+    expect(await within(dialog).findByText("Dismissed N-aaaaaa.")).toBeTruthy();
+  });
+
+  it("offers no Promote where its repo has no track, and says how to add one", async () => {
+    const section = await show(improve([row("N-aaaaaa", { tracks: [] })]));
+    const r = rowOf(section, "N-aaaaaa");
+    expect(within(r).queryByRole("button", { name: "Promote" })).toBeNull();
+    expect(r.textContent).toContain("No track of o/r; add one with klyro track add");
+  });
+
+  it("shows why the findings or their tracks could not be read, and then no hint to add a track", async () => {
+    const section = await show(improve([row("N-aaaaaa", { tracks: [] })], { findingsError: "/s/tracks.json: not valid JSON" }));
+    expect(within(section).getByText("/s/tracks.json: not valid JSON")).toBeTruthy();
+    const r = rowOf(section, "N-aaaaaa");
+    expect(within(r).queryByRole("button", { name: "Promote" })).toBeNull();
+    expect(r.textContent).not.toContain("No track of");
+  });
+
+  it("lists at most 200 findings, and says how many more there are", async () => {
+    const many = Array.from({ length: 201 }, (_, i) => row(`N-${i.toString(16).padStart(6, "0")}`));
+    const section = await show(improve(many));
+    expect(within(section).getAllByRole("row")).toHaveLength(201); // the header and 200 findings
+    expect(section.textContent).toContain("1 more open finding is not listed here; klyro finding list prints them all.");
+  });
+
+  it("shows a finding's text and an error as text, never as HTML", async () => {
+    const section = await show(improve([row("N-aaaaaa", { what: "<img src=x onerror=alert(1)>" })], { findingsError: "<b>x</b>" }));
+    expect(within(section).getByText("<img src=x onerror=alert(1)>")).toBeTruthy();
+    expect(within(section).getByText("<b>x</b>")).toBeTruthy();
+    expect(section.querySelector("img")).toBeNull();
+    expect(section.querySelector("b")).toBeNull();
+  });
+
+  it("shows an unfinished promotion with the command that finishes it, and says its issue stays open on a dismiss", async () => {
+    const section = await show(improve([row("N-aaaaaa", { promotion: { track: "o/r#1", issue: "o/r#9" }, tracks: ["o/r#1"] })]));
+    const r = rowOf(section, "N-aaaaaa");
+    expect(within(r).getByText("Promotion unfinished")).toBeTruthy();
+    expect(within(r).getByText("klyro finding promote N-aaaaaa --track o/r#1")).toBeTruthy();
+    expect(r.textContent).toContain("o/r#9 on o/r#1");
+    fireEvent.click(within(r).getByRole("button", { name: "Dismiss" }));
+    expect(within(screen.getByRole("dialog", { name: "Dismiss N-aaaaaa" })).getByText("o/r#9 stays open on GitHub.")).toBeTruthy();
+  });
+});
+
+describe("the action dialog", () => {
+  it("shows the command an action ran above its refusal", async () => {
+    history.replaceState(null, "", "/now");
+    const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
+    const now: NowView = {
+      at: new Date().toISOString(),
+      needsYou: [],
+      tracks: [{ ref: "o/r#1", title: "Cache work", url: "https://github.com/o/r/issues/1", paused: false, requireSignature: false, fresh: true, columns: empty }],
+      sessions: [],
+      health: [],
+    };
+    routes["GET /api/now"] = ok(now);
+    routes["POST /api/settings"] = refused("tracks.json is locked");
+    render(<App />);
+    await screen.findByText("Cache work");
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    const dialog = screen.getByRole("dialog", { name: "Pause o/r#1?" });
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Pause" })));
+    const error = await within(dialog).findByText("Result: tracks.json is locked");
+    const ran = within(dialog).getByText(/^Ran:/);
+    expect(ran.textContent).toBe("Ran: klyro track set o/r#1 paused true");
+    expect(ran.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

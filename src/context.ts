@@ -38,7 +38,8 @@ import { SessionTerminals } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
 import { claudeProjectsDir, triageResumedFile, triageRunsFile } from "./triage-cost.js";
-import { FindingStore } from "./findings.js";
+import { FindingStore, findingsFile } from "./findings.js";
+import type { PromoteDeps } from "./findings-promote.js";
 import { OverlapChecker, OverlapStore } from "./pipeline/overlaps.js";
 import { frictionFile } from "./friction.js";
 import { CLONE_ROOT } from "./root.js";
@@ -90,6 +91,19 @@ export function trackRegistry(paths: KlyroPaths): TrackRegistry {
 /** The small problems sessions noticed outside their ticket. */
 export function findingStore(deps: Pick<ContextDeps, "paths" | "clock">): FindingStore {
   return new FindingStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
+}
+
+/** What `promoteFinding` needs, for the CLI and the page alike; `by` is who promotes: the session, or `owner`. */
+export function findingPromoteDeps(deps: ContextDeps, by: string): PromoteDeps {
+  return {
+    store: findingStore(deps),
+    registry: trackRegistry(deps.paths),
+    stateDir: deps.paths.stateDir,
+    clock: deps.clock ?? systemClock,
+    github: () => signIn(deps),
+    role: deps.env.KLYRO_ROLE,
+    by,
+  };
 }
 
 /** The pairs of tickets accepted to run together despite sharing files. */
@@ -185,7 +199,7 @@ export function feedWatch(deps: ContextDeps): Array<{ readonly what: FeedChange;
     { what: "away", paths: [awayFile(stateDir)] },
     // Not update.log: a run adds to it all the time, and the Updates page reads it on its own timer while one runs.
     { what: "updates", paths: [join(update, UPDATE_FILES.status), join(update, UPDATE_FILES.requested), join(deps.root ?? CLONE_ROOT, ".git", "FETCH_HEAD")] },
-    { what: "improve", paths: [frictionFile(stateDir), triageRunsFile(stateDir), triageResumedFile(stateDir), reportsDir(stateDir)] },
+    { what: "improve", paths: [frictionFile(stateDir), triageRunsFile(stateDir), triageResumedFile(stateDir), reportsDir(stateDir), findingsFile(stateDir)] },
   ];
 }
 

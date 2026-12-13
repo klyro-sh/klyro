@@ -1,5 +1,7 @@
 import { approveMerge, claimTicket, clerkLines, clerkOnce, runnerOnce } from "../pipeline/actions.js";
-import { type ContextDeps, awayMode, createSessionService, createTrackService } from "../context.js";
+import { type ContextDeps, awayMode, createSessionService, createTrackService, findingPromoteDeps, findingStore } from "../context.js";
+import { promoteFinding, promotedText } from "../findings-promote.js";
+import { safeText } from "../text.js";
 import { loadConfig } from "../config.js";
 import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
 import { Refusal } from "../refusal.js";
@@ -28,6 +30,10 @@ export interface PortalActions {
   approveMerge(issue: string): Promise<ActionResult>;
   runRunner(peek: boolean): Promise<ActionResult>;
   runClerk(dryRun: boolean): Promise<ActionResult>;
+  /** `klyro finding promote`, as the owner. */
+  promoteFinding(id: string, track: string): Promise<ActionResult>;
+  /** `klyro finding dismiss`, as the owner. */
+  dismissFinding(id: string, reason: string): Promise<ActionResult>;
 }
 
 /** Away mode for the page's header: read it, and turn the owner's flag on or off. */
@@ -112,7 +118,26 @@ export function portalActions(deps: ContextDeps): PortalActions {
       const { report, janitor } = await clerkOnce(deps, { dryRun });
       return result({ kind: "clerk", dryRun }, dryRun ? "What the clerk would do now; nothing changed." : "The clerk ran.", { lines: clerkLines(report, janitor, dryRun) });
     },
+    promoteFinding: (id, track) =>
+      findingRefusal(async () => result({ kind: "finding-promote", id, track }, promotedText(await promoteFinding(findingPromoteDeps(deps, "owner"), id, track)))),
+    dismissFinding: (id, reason) =>
+      findingRefusal(async () => {
+        const dismissed = await findingStore(deps).dismiss(id, reason, "owner");
+        return result({ kind: "finding-dismiss", id, reason }, `Dismissed ${dismissed.id}.`);
+      }),
   });
+}
+
+/**
+ * Every error of a finding action is the CLI refusing it, or asking to run it
+ * again, so the page answers 409 with the command's own text, made safe to show.
+ */
+async function findingRefusal(run: () => Promise<ActionResult>): Promise<ActionResult> {
+  try {
+    return await run();
+  } catch (error) {
+    throw new Refusal(safeText(error instanceof Error ? error.message : String(error)));
+  }
 }
 
 /**
@@ -140,6 +165,8 @@ function refusing(actions: PortalActions): PortalActions {
     approveMerge: (issue) => guard(actions.approveMerge(issue)),
     runRunner: (peek) => guard(actions.runRunner(peek)),
     runClerk: (dryRun) => guard(actions.runClerk(dryRun)),
+    promoteFinding: (id, track) => guard(actions.promoteFinding(id, track)),
+    dismissFinding: (id, reason) => guard(actions.dismissFinding(id, reason)),
   };
 }
 

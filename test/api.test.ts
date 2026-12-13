@@ -4,7 +4,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { type ContextDeps, feedWatch } from "../src/context.js";
 import { DecisionStore } from "../src/decisions/store.js";
+import { FindingStore, findingsFile } from "../src/findings.js";
 import { EventBus } from "../src/events/bus.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
@@ -234,6 +236,22 @@ describe("the live event stream", () => {
     expect(again.events()).toEqual([]);
     again.close();
     await serving2;
+  });
+
+  it("reloads Improve when a finding is recorded between two looks", async () => {
+    const stateDir = await tempDir();
+    const configDir = await tempDir();
+    const deps = { paths: { configDir, configFile: join(configDir, "config.json"), stateDir, logsDir: stateDir, cacheDir: stateDir }, root: configDir } as unknown as ContextDeps;
+    expect(feedWatch(deps).find((g) => g.what === "improve")?.paths).toContain(findingsFile(stateDir));
+    const w = await feedWorld({ watch: feedWatch(deps) });
+    const s = fakeStream();
+    const serving = w.feed.serve(s.req, s.res);
+    await w.feed.poll();
+    await new FindingStore({ stateDir, clock: new FakeClock() }).add({ repo: "o/r", priority: "low", file: "src/a.ts", what: "a stale comment", session: "w1" });
+    await w.feed.poll();
+    expect(s.events().map((e) => e.data)).toEqual([{ type: "changed", what: "improve", at: expect.any(String) }]);
+    s.close();
+    await serving;
   });
 
   it("stamps real files by default: a write, a new file and a removal each count", async () => {

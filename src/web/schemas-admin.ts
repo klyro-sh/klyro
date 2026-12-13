@@ -65,6 +65,20 @@ const triageRun = z
     usage: z.strictObject({ requests: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int() }).optional(),
   })
   .meta({ id: "TriageRunRow" });
+const findingRow = z
+  .strictObject({
+    id: z.string(),
+    repo: z.string(),
+    priority: z.string(),
+    where: z.string(),
+    what: z.string(),
+    seen: z.number().int(),
+    firstSeen: iso,
+    lastSeen: iso,
+    promotion: z.strictObject({ track: z.string(), issue: z.string().optional() }).optional(),
+    tracks: z.array(z.string()),
+  })
+  .meta({ id: "FindingRow" });
 export const improveSchema = z
   .strictObject({
     enabled: z.boolean(),
@@ -73,6 +87,8 @@ export const improveSchema = z
     runs: z.array(triageRun),
     triage: z.strictObject({ paused: z.boolean(), idleRuns: z.number().int(), stopAfter: z.number().int() }),
     scorecard: z.strictObject({ file: z.string(), text: z.string() }).optional(),
+    findings: z.array(findingRow),
+    findingsError: z.string().optional(),
   })
   .meta({ id: "ImproveView" });
 

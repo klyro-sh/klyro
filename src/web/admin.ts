@@ -5,7 +5,11 @@ import type { Clock } from "../clock.js";
 import { configSchema, getConfigValue, type KlyroConfig, loadConfig, type RawConfig } from "../config.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.js";
+import type { FindingStore, LoggedFinding } from "../findings.js";
 import type { FrictionEntry } from "../friction.js";
+import { safeText } from "../text.js";
+import { formatIssueRef } from "../tickets/ref.js";
+import type { TrackRegistry } from "../tracks/registry.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState } from "../remote/admin.js";
 import { reportsDir } from "../scorecard.js";
@@ -16,6 +20,7 @@ import {
   type ConfigFieldType,
   type ConfigView,
   configChangeSigned,
+  type FindingRow,
   type FrictionRow,
   HEALTH_COMMANDS,
   type HealthAction,
@@ -47,6 +52,10 @@ export interface AdminDeps {
    */
   readonly launch: (args: readonly string[], log: string) => Promise<void>;
   readonly friction: () => Promise<readonly FrictionEntry[]>;
+  /** The open findings, as `klyro finding list` reads them. */
+  readonly findings: Pick<FindingStore, "list">;
+  /** The registered tracks, offered to promote a finding of their repo. No GitHub call. */
+  readonly registry: Pick<TrackRegistry, "list">;
   /** The triage's runs and its stop rule, as `klyro scorecard` reads them. */
   readonly triage: () => Promise<{ readonly runs: readonly TriageRun[]; readonly paused: boolean; readonly idleRuns: number }>;
   readonly remote: RemoteAdminDeps;
@@ -174,7 +183,31 @@ export class AdminService {
       })),
       triage: { paused: triage.paused, idleRuns: triage.idleRuns, stopAfter: config.selfImprovement.triageStopAfter },
       ...(scorecard !== undefined ? { scorecard } : {}),
+      ...(await this.findings()),
     };
+  }
+
+  /**
+   * The open findings, each with the tracks Promote offers. An unreadable
+   * findings.json or tracks.json is reported, not thrown, so the rest of the
+   * page still shows; findings.json's error wins when both fail.
+   */
+  private async findings(): Promise<{ findings: FindingRow[]; findingsError?: string }> {
+    let open: LoggedFinding[];
+    try {
+      open = await this.deps.findings.list();
+    } catch (error) {
+      return { findings: [], findingsError: safeText((error as Error).message) };
+    }
+    let tracks: string[] | undefined;
+    let findingsError: string | undefined;
+    try {
+      tracks = (await this.deps.registry.list()).map((e) => formatIssueRef(e.ref));
+    } catch (error) {
+      findingsError = safeText((error as Error).message);
+    }
+    const findings = open.map((f) => findingRow(f, tracks));
+    return { findings, ...(findingsError !== undefined ? { findingsError } : {}) };
   }
 
   private async newestScorecard(): Promise<{ file: string; text: string } | undefined> {
@@ -231,6 +264,26 @@ export class AdminService {
     if (removed === undefined) throw new Refusal(`no remote passkey matches ${id}`);
     return [`Removed ${removed.label} (${removed.id.slice(0, 12)}).`];
   }
+}
+
+/** One open finding for the page; `tracks` undefined when tracks.json could not be read. Text a session wrote passes through `safeText`. */
+function findingRow(f: LoggedFinding, tracks: readonly string[] | undefined): FindingRow {
+  const unfinished = f.promoted !== undefined && f.promoted.at === undefined ? f.promoted : undefined;
+  const ofRepo = (track: string) => track.slice(0, track.lastIndexOf("#")).toLowerCase() === f.repo;
+  // A promotion with an issue can finish only on its own track: promote refuses any other.
+  const offered = tracks === undefined ? [] : unfinished?.issue !== undefined ? [safeText(unfinished.track)] : tracks.filter(ofRepo);
+  return {
+    id: f.id,
+    repo: safeText(f.repo),
+    priority: f.priority,
+    where: safeText(f.line === undefined ? f.file : `${f.file}:${f.line}`),
+    what: safeText(f.what),
+    seen: f.seen.length,
+    firstSeen: f.seen[0]?.at ?? "",
+    lastSeen: f.seen.at(-1)?.at ?? "",
+    ...(unfinished !== undefined ? { promotion: { track: safeText(unfinished.track), ...(unfinished.issue !== undefined ? { issue: safeText(unfinished.issue) } : {}) } } : {}),
+    tracks: offered,
+  };
 }
 
 type JsonSchema = {

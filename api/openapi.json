@@ -1275,6 +1275,86 @@
         }
       }
     },
+    "/findings/promote": {
+      "post": {
+        "operationId": "postFindingPromote",
+        "summary": "Turn a finding into a klyro:new ticket on a track of its repo (`klyro finding promote`)",
+        "description": "Refused over Tailscale.",
+        "x-klyro-remote": "local-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindingPromoteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/findings/dismiss": {
+      "post": {
+        "operationId": "postFindingDismiss",
+        "summary": "Close a finding that needs no work (`klyro finding dismiss`)",
+        "description": "Refused over Tailscale.",
+        "x-klyro-remote": "local-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindingDismissRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/decisions/{id}/withdraw": {
       "post": {
         "operationId": "postDecisionWithdraw",
@@ -3203,6 +3283,110 @@
           }
         ]
       },
+      "FindingDismissRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^N-[0-9a-f]{6}$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "id",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "FindingPromoteRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^N-[0-9a-f]{6}$"
+          },
+          "track": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "id",
+          "track"
+        ],
+        "additionalProperties": false
+      },
+      "FindingRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "where": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "seen": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "firstSeen": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "lastSeen": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "promotion": {
+            "type": "object",
+            "properties": {
+              "track": {
+                "type": "string"
+              },
+              "issue": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "track"
+            ],
+            "additionalProperties": false
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "repo",
+          "priority",
+          "where",
+          "what",
+          "seen",
+          "firstSeen",
+          "lastSeen",
+          "tracks"
+        ],
+        "additionalProperties": false
+      },
       "FrictionRow": {
         "type": "object",
         "properties": {
@@ -3471,6 +3655,15 @@
               "text"
             ],
             "additionalProperties": false
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindingRow"
+            }
+          },
+          "findingsError": {
+            "type": "string"
           }
         },
         "required": [
@@ -3478,7 +3671,8 @@
           "friction",
           "pending",
           "runs",
-          "triage"
+          "triage",
+          "findings"
         ],
         "additionalProperties": false
       },

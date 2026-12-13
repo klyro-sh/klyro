@@ -1,6 +1,6 @@
 import { request } from "node:http";
 import { join } from "node:path";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Inbox } from "../src/decisions/inbox.js";
 import { PasskeyStore } from "../src/decisions/passkey.js";
@@ -25,6 +25,10 @@ import { loadConfig } from "../src/config.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { FakeGitHub } from "./fake-github.js";
+import { findingStore, klyroFiles } from "../src/context.js";
+import { findingsFile, type LoggedFinding } from "../src/findings.js";
+import { promotedBody } from "../src/findings-promote.js";
+import { buildOpenApi } from "../src/web/api.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const closing: Array<RunningInboxServer | RunningRemoteServer> = [];
@@ -56,6 +60,8 @@ function fakeActions() {
     approveMerge: (issue) => answer("approveMerge", [issue], actionCommand({ kind: "approve-merge", issue })),
     runRunner: async (peek) => ({ ...(await answer("runRunner", [peek], actionCommand({ kind: "runner", peek }))), lines: ["NOTHING READY"] }),
     runClerk: async (dryRun) => ({ ...(await answer("runClerk", [dryRun], actionCommand({ kind: "clerk", dryRun }))), lines: ["0 events would be written."] }),
+    promoteFinding: (id, track) => answer("promoteFinding", [id, track], actionCommand({ kind: "finding-promote", id, track })),
+    dismissFinding: (id, reason) => answer("dismissFinding", [id, reason], actionCommand({ kind: "finding-dismiss", id, reason })),
   };
   return { actions, seen };
 }
@@ -113,9 +119,11 @@ async function base() {
   return { dir, clock, inbox, passkeys, remoteKeys, settings, views };
 }
 
-async function local(options: { actions?: boolean } = {}) {
+async function local(options: { actions?: boolean; real?: PortalActions } = {}) {
   const b = await base();
-  const { actions, seen } = fakeActions();
+  const fake = fakeActions();
+  const actions = options.real ?? fake.actions;
+  const seen = fake.seen;
   const { away, set } = fakeAway();
   const server = await startInboxServer({
     inbox: b.inbox,
@@ -168,6 +176,8 @@ describe("owner actions on the localhost page", () => {
       ["/api/tickets/approve-merge", { issue: "o/r#2" }, ["approveMerge", "o/r#2"], "klyro ticket approve-merge o/r#2"],
       ["/api/jobs/runner", { peek: true }, ["runRunner", true], "klyro runner --peek"],
       ["/api/jobs/clerk", {}, ["runClerk", false], "klyro clerk"],
+      ["/api/findings/promote", { id: "N-abc123", track: "o/r#1" }, ["promoteFinding", "N-abc123", "o/r#1"], "klyro finding promote N-abc123 --track o/r#1"],
+      ["/api/v1/findings/dismiss", { id: "N-abc123", reason: " dup " }, ["dismissFinding", "N-abc123", "dup"], "klyro finding dismiss N-abc123 --reason dup"],
     ];
     for (const [path, body, expected, command] of cases) {
       expect(actionResultSchema.parse(await call(path, body)).command, path).toBe(command);
@@ -192,8 +202,8 @@ describe("owner actions on the localhost page", () => {
 
   it("refuses every action without its header, from another page, without an origin, or not in JSON", async () => {
     const s = await local();
-    const posts = API_ROUTES.filter((r) => r.method === "POST" && ["/tracks/", "/sessions/", "/tickets/", "/jobs/", "/away"].some((p) => r.path.startsWith(p)));
-    expect(posts.length).toBe(13);
+    const posts = API_ROUTES.filter((r) => r.method === "POST" && ["/tracks/", "/sessions/", "/tickets/", "/findings/", "/jobs/", "/away"].some((p) => r.path.startsWith(p)));
+    expect(posts.length).toBe(15);
     for (const route of posts) {
       const path = `/api/v1${route.path}`;
       expect((await s.api(path, {}, { "X-Klyro": "0" })).status, path).toBe(403);
@@ -312,7 +322,7 @@ async function remote() {
 describe("owner actions over Tailscale", () => {
   it("refuses every local-only action, and lets a decision be withdrawn", async () => {
     const r = await remote();
-    for (const route of API_ROUTES.filter((x) => x.remote === "local-only" && x.method === "POST" && ["/tracks/", "/sessions/", "/tickets/", "/jobs/"].some((p) => x.path.startsWith(p)))) {
+    for (const route of API_ROUTES.filter((x) => x.remote === "local-only" && x.method === "POST" && ["/tracks/", "/sessions/", "/tickets/", "/findings/", "/jobs/"].some((p) => x.path.startsWith(p)))) {
       expect((await r.call(`/api/v1${route.path}`, {})).status, route.path).toBe(403);
     }
     await r.inbox.post(sampleDecision({ id: "cache" }));
@@ -402,5 +412,107 @@ describe("the real owner actions, on a fake GitHub", () => {
     } finally {
       stop.mockRestore();
     }
+  });
+});
+
+describe("findings on the localhost page, on a fake GitHub", () => {
+  const TOKEN = "ghp_findingsPageTestToken0123456789";
+
+  /** Track o/r#1 registered here and open on GitHub, and one open finding of o/r, served by the real actions. */
+  async function findings() {
+    const gh = new FakeGitHub();
+    gh.addIssue("o/r#1", { labels: ["klyro:track"] });
+    gh.addIssue("o/other#1", { labels: ["klyro:track"] });
+    const paths = await tempPaths();
+    const clock = new FakeClock();
+    await new TrackRegistry(klyroFiles.tracks(paths.configDir)).add(parseIssueRef("o/r#1"), new Date(clock.now()));
+    const deps = { env: { GITHUB_TOKEN: TOKEN }, paths, run: fakeRunner(() => undefined).run, clock, github: { fetch: gh.fetch, throttle: false } };
+    const store = findingStore(deps);
+    const { finding } = await store.add({ repo: "o/r", priority: "low", file: "src/a.ts", line: 12, what: "the comment about retries is stale", session: "w1" });
+    const s = await local({ real: portalActions(deps) });
+    const findingsPath = findingsFile(paths.stateDir);
+    const file = async () => readFile(findingsPath, "utf8");
+    const stored = async () => (JSON.parse(await file()) as { findings: LoggedFinding[] }).findings.find((f) => f.id === finding.id);
+    return { ...s, gh, id: finding.id, finding, stored, file, findingsPath };
+  }
+
+  it("promotes a finding as the owner: a klyro:new issue on the track, with the command it stands for", async () => {
+    const s = await findings();
+    const promoted = await s.api("/api/findings/promote", { id: s.id, track: "o/r#1" });
+    expect(promoted.status).toBe(200);
+    expect(promoted.body.command).toBe(`klyro finding promote ${s.id} --track o/r#1`);
+    expect(String(promoted.body.text)).toMatch(new RegExp(`^Promoted ${s.id} to o/r#`));
+    const issue = (await s.stored())?.promoted?.issue ?? "";
+    const made = s.gh.issue(issue);
+    expect(made.labels).toEqual(["klyro:new"]);
+    expect(made.body).toBe(promotedBody(s.finding));
+    expect(s.gh.issue("o/r#1").subIssues).toEqual([issue]);
+    expect((await s.stored())?.promoted).toMatchObject({ by: "owner", at: expect.any(String) });
+  });
+
+  it("refuses a track of another repo with promote's own text, before any GitHub call", async () => {
+    const s = await findings();
+    const refused = await s.api("/api/findings/promote", { id: s.id, track: "o/other#1" });
+    expect(refused).toEqual({ status: 409, body: { error: "o/other#1 is not a track of o/r; pick one of: o/r#1" } });
+    expect(s.gh.requests).toEqual([]);
+  });
+
+  it("refuses a finding dismissed meanwhile, its reason written safe", async () => {
+    const s = await findings();
+    const all = JSON.parse(await s.file()) as { version: 1; findings: LoggedFinding[] };
+    // Stored by hand: dismiss itself would keep the reason as typed, and an older file may hold anything.
+    for (const f of all.findings) f.dismissed = { at: "2026-12-10T12:00:00.000Z", by: "m1", reason: "dup \u202e gpj.exe" };
+    await writeFile(s.findingsPath, JSON.stringify(all));
+    const refused = await s.api("/api/findings/promote", { id: s.id, track: "o/r#1" });
+    expect(refused).toEqual({ status: 409, body: { error: `${s.id} is dismissed: dup \\u202e gpj.exe` } });
+    expect(JSON.stringify(refused.body)).not.toContain("\u202e");
+  });
+
+  it("says to run again when GitHub fails, and never shows the token", async () => {
+    const s = await findings();
+    s.gh.rateLimitedUntilEpochSeconds = 4_000_000_000;
+    const failed = await s.api("/api/findings/promote", { id: s.id, track: "o/r#1" });
+    expect(failed.status).toBe(409);
+    expect(String(failed.body.error)).toMatch(new RegExp(`run klyro finding promote ${s.id} --track o/r#1 again$`));
+    expect(JSON.stringify(failed.body)).not.toContain(TOKEN);
+    expect(await s.file()).not.toContain(TOKEN);
+  });
+
+  it("dismisses a finding as the owner, and refuses an unknown id or a body its schema does not allow", async () => {
+    const s = await findings();
+    expect(await s.api("/api/findings/dismiss", { id: s.id, reason: "dup" })).toEqual({
+      status: 200,
+      body: { command: `klyro finding dismiss ${s.id} --reason dup`, text: `Dismissed ${s.id}.` },
+    });
+    expect((await s.stored())?.dismissed).toMatchObject({ by: "owner", reason: "dup" });
+    expect((await s.api("/api/findings/dismiss", { id: "N-000000", reason: "dup" })).status).toBe(409);
+    expect((await s.api("/api/findings/dismiss", { id: "N-zz", reason: "dup" })).status).toBe(400);
+    expect((await s.api("/api/findings/dismiss", { id: s.id, reason: "  " })).status).toBe(400);
+    expect((await s.api("/api/findings/dismiss", { id: s.id, reason: "dup", by: "m1" })).status).toBe(400);
+  });
+
+  it("refuses a dismiss without an origin, from another page, or without X-Klyro, and leaves the finding open", async () => {
+    const s = await findings();
+    expect((await s.api("/api/findings/dismiss", { id: s.id, reason: "dup" }, { Origin: "http://evil.example" })).status).toBe(403);
+    expect((await s.api("/api/findings/dismiss", { id: s.id, reason: "dup" }, { "X-Klyro": "0" })).status).toBe(403);
+    const noOrigin = await new Promise<number>((resolve, reject) => {
+      const req = request(
+        { host: "127.0.0.1", port: s.server.port, path: "/api/findings/dismiss", method: "POST", headers: { Host: `localhost:${s.server.port}`, "X-Klyro": "1", "Content-Type": "application/json" } },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.end(JSON.stringify({ id: s.id, reason: "dup" }));
+    });
+    expect(noOrigin).toBe(403);
+    expect((await s.stored())?.dismissed).toBeUndefined();
+  });
+
+  it("are local-only in the OpenAPI document", () => {
+    const doc = buildOpenApi() as { paths: Record<string, Record<string, Record<string, unknown>>> };
+    expect(doc.paths["/findings/promote"]?.post?.["x-klyro-remote"]).toBe("local-only");
+    expect(doc.paths["/findings/dismiss"]?.post?.["x-klyro-remote"]).toBe("local-only");
   });
 });

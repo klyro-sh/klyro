@@ -31,6 +31,8 @@ import type { AwayControl, PortalActions } from "./actions.js";
 import type {
   awayBody,
   clerkBody,
+  findingDismissBody,
+  findingPromoteBody,
   runnerBody,
   sessionChooseBody,
   sessionPeekBody,
@@ -392,7 +394,7 @@ function localHandlers(deps: Handling): Handlers {
 
 /** The handlers of the localhost-only action routes, each calling the same service its `klyro` command does. */
 export function actionHandlers(actions: PortalActions | undefined, none: RouteHandler): Handlers {
-  const ids = ["postTrackAdd", "postTrackRemove", "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postRunner", "postClerk"];
+  const ids = ["postTrackAdd", "postTrackRemove", "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postRunner", "postClerk", "postFindingPromote", "postFindingDismiss"];
   if (actions === undefined) return Object.fromEntries(ids.map((id) => [id, none]));
   return {
     postTrackAdd: async ({ body }) => actions.addTrack((body as z.infer<typeof trackIssueBody>).issue),
@@ -425,6 +427,14 @@ export function actionHandlers(actions: PortalActions | undefined, none: RouteHa
     postTicketApproveMerge: async ({ body }) => actions.approveMerge((body as z.infer<typeof ticketIssueBody>).issue),
     postRunner: async ({ body }) => actions.runRunner((body as z.infer<typeof runnerBody>).peek),
     postClerk: async ({ body }) => actions.runClerk((body as z.infer<typeof clerkBody>).dryRun),
+    postFindingPromote: async ({ body }) => {
+      const input = body as z.infer<typeof findingPromoteBody>;
+      return actions.promoteFinding(input.id, input.track);
+    },
+    postFindingDismiss: async ({ body }) => {
+      const input = body as z.infer<typeof findingDismissBody>;
+      return actions.dismissFinding(input.id, input.reason);
+    },
   };
 }
 

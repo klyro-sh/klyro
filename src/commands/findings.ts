@@ -1,10 +1,10 @@
 import type { Command } from "commander";
-import { systemClock } from "../clock.js";
-import { type ContextDeps, findingStore, signIn, trackRegistry } from "../context.js";
+import { type ContextDeps, findingPromoteDeps, findingStore } from "../context.js";
 import { type LoggedFinding, parsePriority, parseWhere } from "../findings.js";
-import { promoteFinding, seenTimes } from "../findings-promote.js";
+import { promoteFinding, promotedText, seenTimes } from "../findings-promote.js";
 import { formatIssueRef, parseIssueRef, parseRepoName } from "../tickets/ref.js";
 import { safeText } from "../text.js";
+import { actionCommand } from "../web/shared-actions.js";
 import type { CommandIo } from "./tracks.js";
 
 /** `safeText` that keeps the line breaks Klyro or commander wrote. */
@@ -21,7 +21,7 @@ function findingState(f: LoggedFinding): string {
   if (f.dismissed !== undefined) return `  [dismissed: ${f.dismissed.reason}]`;
   if (f.promoted === undefined) return "";
   if (f.promoted.at !== undefined) return `  [promoted: ${f.promoted.issue ?? f.promoted.track}]`;
-  return `  [promotion unfinished: run klyro finding promote ${f.id} --track ${f.promoted.track}]`;
+  return `  [promotion unfinished: run ${actionCommand({ kind: "finding-promote", id: f.id, track: f.promoted.track })}]`;
 }
 
 /** The ticket a worker session is on; undefined for any other session, or when KLYRO_REF names no issue. */
@@ -90,19 +90,7 @@ export function registerFindingCommands(program: Command, deps: ContextDeps, io:
     .description("Turn a finding into a klyro:new ticket on a track of its repo")
     .requiredOption("--track <owner/repo#n>", "a track of the finding's repo, registered here")
     .action(async (id: string, options: { track: string }) => {
-      const promoted = await promoteFinding(
-        {
-          store: findingStore(deps),
-          registry: trackRegistry(deps.paths),
-          stateDir: deps.paths.stateDir,
-          clock: deps.clock ?? systemClock,
-          github: () => signIn(deps),
-          role: deps.env.KLYRO_ROLE,
-          by: session,
-        },
-        id,
-        options.track,
-      );
-      print(`Promoted ${promoted.id} to ${promoted.issue} on ${promoted.track}: ${promoted.url}`);
+      const promoted = await promoteFinding(findingPromoteDeps(deps, session), id, options.track);
+      print(promotedText(promoted));
     });
 }

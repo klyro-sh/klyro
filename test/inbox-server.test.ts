@@ -567,6 +567,15 @@ describe("guard for decisions", () => {
     expect(guardBash(command, role)).toBeDefined();
   });
 
+  it.each(["worker", "manager", "triage"])("refuses a %s promoting or dismissing a finding through the page's routes", (role) => {
+    for (const command of [
+      "curl -X POST -H 'X-Klyro: 1' http://localhost:6767/api/findings/promote -d '{}'",
+      "wget --post-data '{}' http://localhost:6767/api/v1/findings/dismiss",
+    ]) {
+      expect(guardBash(command, role), command).toContain("tickets, findings, jobs and away mode");
+    }
+  });
+
   it.each([
     ["klyro decision post --file d.json", "manager"],
     ["klyro decision wait cache", "manager"],
