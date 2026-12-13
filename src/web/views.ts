@@ -118,8 +118,8 @@ export class WebViews {
     for (const s of sessions.rows) {
       if (s.state === "needs-trust") {
         // Also the terminal's way in, should the page's terminal not be at hand.
-        // Klyro's clerk asks a worker's or manager's question in Decisions; the triage session has no track to ask on.
-        const asked = s.role === "worker" || s.role === "manager" ? "; Klyro's clerk asks in Decisions whether to trust it" : "";
+        // Only when the clerk's question for this session waits in Decisions.
+        const asked = open.some((d) => d.posted.trust?.session === s.name) ? "; Klyro's clerk asks in Decisions whether to trust it" : "";
         needsYou.push({ kind: "session", text: `${s.name} waits for you to trust its folder${asked}`, command: s.attach, actions: sessionActions(s, ["open-terminal"]) });
       }
     }

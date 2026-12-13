@@ -397,20 +397,22 @@ class TrustWatch {
     const latest = await inbox.store.latest(base);
     // A decision acted on or withdrawn in this run waits for the next one.
     if (latest !== undefined && this.touched.has(latest.posted.id)) return;
-    let fresh = false;
     if (latest !== undefined && latest.status !== "withdrawn") {
       if (latest.acted === undefined) return;
       if (latest.acted.chosen !== "trust" || this.retryAllowed(latest.posted.id, latest.acted.at)) return;
-      fresh = true;
     }
+    // Any earlier decision under base is settled (withdrawn or acted on): `fresh` makes the store take the next
+    // free id. Without it, an acted `base` before a withdrawn `base-2` would come back unchanged, and nobody asks.
+    const fresh = latest !== undefined;
     const content = trustQuestion(trust, track, record, this.deps.stateDir, base);
     if (content.question.length > QUESTION_MAX) return;
     if (this.dry) {
       this.act(`ask in the inbox whether to trust ${folder} for ${record.name}`);
       return;
     }
-    const { decision } = await inbox.post(content, fresh ? { clerk: true, fresh: true } : { clerk: true });
+    const { decision, created } = await inbox.post(content, fresh ? { clerk: true, fresh: true } : { clerk: true });
     if (decision.acted === undefined) this.ensureEntry(decision.posted.id, trust);
+    if (!created) return;
     this.act(`ask in the inbox whether to trust ${folder} for ${record.name}`);
   }
 }

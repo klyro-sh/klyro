@@ -15,7 +15,7 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackView } from "../src/tracks/service.js";
 import { HEALTH_TTL_MS, TRACK_TTL_MS, WebViews } from "../src/web/views.js";
 import { activityText, changeCommand, shellQuote } from "../src/web/shared.js";
-import { sampleDecision } from "./decision-fixtures.js";
+import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
 function ticket(n: number, status: TicketStatus, extra: Partial<Ticket> = {}): Ticket {
@@ -118,6 +118,15 @@ describe("Now view", () => {
     expect(await held()).toBe(0);
   });
 
+  it("says the clerk asks in Decisions only while its trust question for that session is open", async () => {
+    const w = await world();
+    await w.store.post(sampleTrustDecision({ trust: { session: "klyro-worker-o-r-7", role: "worker", folder: "/work/o/r/7", startedAt: "2026-12-10T11:00:00.000Z" } }));
+    const now = await w.views.now();
+    expect(now.needsYou.filter((n) => n.kind === "session").map((n) => n.text)).toEqual([
+      "klyro-worker-o-r-7 waits for you to trust its folder; Klyro's clerk asks in Decisions whether to trust it",
+    ]);
+  });
+
   it("lists what needs the owner, the board in status columns, sessions and health", async () => {
     const w = await world();
     await w.store.post(sampleDecision({ id: "cache" }));
@@ -126,7 +135,7 @@ describe("Now view", () => {
       ["decision", "Decision: Which cache should the CLI use?"],
       ["held", "o/r#4 waits for your merge approval: Ticket 4"],
       ["ticket", "o/r#5: two status labels"],
-      ["session", "klyro-worker-o-r-7 waits for you to trust its folder; Klyro's clerk asks in Decisions whether to trust it"],
+      ["session", "klyro-worker-o-r-7 waits for you to trust its folder"],
       ["health", "jobs: clerk not scheduled; run `klyro install`"],
     ]);
     // Buttons, not commands to type: the trust prompt is answered in the page's terminal.

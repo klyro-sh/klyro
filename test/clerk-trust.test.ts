@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
@@ -341,6 +341,15 @@ describe("posting a trust decision", () => {
       w.tmux.sessions.set("klyro-triage", { name: "klyro-triage", alive: true, createdAt: "" });
       w.tmux.screens.set("klyro-triage", w.prompt(cwd));
     }],
+    ["the worker's ticket is closed", async (w) => {
+      await w.worker();
+      const state = await w.state.read();
+      state.tickets[TICKET] = { track: TRACK, status: "working", closed: true, ciPending: false };
+      await w.state.write(state, w.clock.now());
+    }],
+    ["the worker has no worktree", async (w) => {
+      await w.worker({ record: { worktree: undefined } });
+    }],
     ["the worker's ticket is on no registered track", async (w) => {
       await w.worker({ record: { track: "o/r#9" } });
     }],
@@ -367,6 +376,39 @@ describe("posting a trust decision", () => {
     await w.store.withdraw(id, "for the test");
     await w.run();
     expect((await w.store.get(`${id}-2`)).status).toBe("open");
+  });
+
+  it("asks for the folder's real path when the screen shows that one", async () => {
+    const w = await world();
+    const real = await tempDir();
+    const link = join(await tempDir(), "link");
+    await symlink(real, link);
+    const r = await w.worker({ folder: link });
+    const shown = await import("node:fs/promises").then((fs) => fs.realpath(link));
+    w.tmux.screens.set(W, w.prompt(shown));
+    await w.run();
+    const id = w.idOf(r, shown);
+    expect((await w.store.get(id)).posted.trust?.folder).toBe(shown);
+  });
+
+  it("asks again after a fresh question was withdrawn, past an acted one", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.sign(id, "trust");
+    await w.run();
+    w.tmux.screens.set(W, w.prompt(r.cwd));
+    await w.run();
+    expect((await w.store.get(`${id}-2`)).status).toBe("open");
+    await w.store.withdraw(`${id}-2`, "the session left the trust prompt");
+    w.posts.length = 0;
+    const report = await w.run();
+    expect((await w.store.get(`${id}-3`)).status).toBe("open");
+    expect(w.posts).toEqual([{ clerk: true, fresh: true }]);
+    expect(report.actions).toContain(`ask in the inbox whether to trust ${r.cwd} for ${W}`);
+    const quiet = await w.run();
+    expect(quiet.actions).toEqual([]);
   });
 
   it("asks again with fresh after a trust answer whose key was sent, and presses nothing", async () => {
@@ -408,11 +450,19 @@ describe("acting on a trust answer", () => {
     await w.sign(id, "trust");
     const actedAtKey: boolean[] = [];
     w.tmux.beforeKey = async () => void actedAtKey.push((await w.store.get(id)).acted?.chosen === "trust");
+    // clerk.json is written as soon as sent is set, not only at the end of the run.
+    let writesWithSent = 0;
+    const write = w.state.write.bind(w.state);
+    w.state.write = async (state, now) => {
+      if (state.trust[id]?.sent !== undefined) writesWithSent += 1;
+      return write(state, now);
+    };
     const report = await w.run();
     expect(actedAtKey).toEqual([true, true]);
     expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
     expect(report.actions).toContain(`press "Yes, I trust this folder" in ${W} (${id})`);
     expect((await w.state.read()).trust[id]?.sent).toBe(w.clock.now());
+    expect(writesWithSent).toBe(2);
     w.tmux.screens.set(W, w.prompt(r.cwd));
     await w.run();
     expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
@@ -642,6 +692,18 @@ describe("acting on a trust answer", () => {
     const fresh = w.idOf({ ...r, startedAt: t2 });
     expect(fresh).not.toBe(id);
     expect((await w.store.get(fresh)).status).toBe("open");
+  });
+
+  it("withdraws a signed trust answer when the cursor is not on No, exit", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.sign(id, "trust");
+    w.tmux.screens.set(W, w.prompt(r.cwd).replace(ON_NO, ON_TRUST));
+    await w.run();
+    expect(w.tmux.keys).toEqual([]);
+    expect((await w.store.get(id)).withdrawn?.reason).toBe('the cursor is not on "No, exit"');
   });
 
   it("does not press when the screen now names another folder", async () => {
