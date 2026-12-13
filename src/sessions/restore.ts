@@ -121,7 +121,8 @@ export async function readRestoreFile(stateDir: string): Promise<RestoreFile | u
  * last read) is open and `working`, `review` or `held`, its track is
  * registered and not closed (`tracks`: lowercased ref to closed), its
  * worktree is there, and its run neither exited nor ended on purpose. The
- * janitor keeps what such a worker needs. Writes nothing and never throws.
+ * janitor keeps what such a worker needs. Writes nothing and never throws;
+ * an unexpected error counts as waiting, so the janitor keeps.
  */
 export async function awaitsRestore(
   stateDir: string,
@@ -140,7 +141,8 @@ export async function awaitsRestore(
     const activity = await readActivity(stateDir, record.name).catch(() => undefined);
     return !endedOnPurpose(activity, record.startedAt);
   } catch {
-    return false;
+    // Unexpected: keep. The janitor then leaves the worktree and containers alone, the side that loses no data.
+    return true;
   }
 }
 

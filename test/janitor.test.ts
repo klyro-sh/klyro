@@ -980,7 +980,7 @@ describe("Janitor: workers waiting to be restored", () => {
 
   it("lists a worker that has waited past reportKeptAfterDays as kept, without a size, and tells the manager once", async () => {
     const { world, janitor, events, record } = await reviewSetup({ days: 8 });
-    const expected = { path: world.wt(1), ticket: "o/r#1", reason: "its worker still waits to be restored; klyro session restore --dry-run says why", untouchedSince: Date.parse(record.startedAt) };
+    const expected = { path: world.wt(1), ticket: "o/r#1", reason: "its worker still waits to be restored; klyro session restore --dry-run says why", untouchedSince: Date.parse(record.startedAt), waiting: true };
     const dry = await janitor.sweep({ dryRun: true });
     expect(dry.kept).toEqual([expected]);
     const report = await janitor.sweep();
@@ -1020,6 +1020,8 @@ describe("Janitor: workers waiting to be restored", () => {
     await janitor.sweep({ force: true });
     const before = await readJanitorState(stateDir);
     expect(before.kept.map((k) => k.path)).toEqual([world.wt(2)]);
+    // Only the waiting backstop sets `waiting`; a worktree kept for its work has no such field.
+    expect(before.kept[0]).not.toHaveProperty("waiting");
 
     clerk.tickets["o/r#1"] = { track: "o/r#100", status: "ready", closed: false, ciPending: false };
     readable = false;
@@ -1098,6 +1100,18 @@ describe("awaitsRestore", () => {
     await mkdir(join(b.stateDir, "sessions", w1), { recursive: true });
     await writeFile(activityFile(b.stateDir, w1), "not json");
     await expect(awaitsRestore(b.stateDir, b.view, ticket, tracks)).resolves.toBe(true);
+  });
+
+  it("holds when reading the ticket throws, so the janitor keeps rather than removes", async () => {
+    const a = await view();
+    const broken = {
+      track: "o/r#100",
+      closed: false,
+      get status(): string {
+        throw new Error("boom");
+      },
+    };
+    await expect(awaitsRestore(a.stateDir, a.view, broken, tracks)).resolves.toBe(true);
   });
 
   it("does not hold for a running view, a manager, a record without a worktree, or a worktree that is gone", async () => {

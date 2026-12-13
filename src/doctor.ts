@@ -21,7 +21,7 @@ import { FrictionLog } from "./friction.js";
 import { systemClock } from "./clock.js";
 import { INSTALL_COMMANDS, SCANNERS, VERSION_ARGS } from "./quality/scan.js";
 import { DockerJanitor } from "./janitor/docker.js";
-import { formatBytes, readJanitorState, WAITING_REASON } from "./janitor/janitor.js";
+import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
 import { safeText } from "./text.js";
 import { claudeProjectsDir, readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
@@ -366,7 +366,7 @@ async function checkDisk(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   if (state.lastRun === undefined) return { status: "ok", detail: `no sweep yet (the clerk runs one); ${docker}`, fixes: [actionFix("janitor-dry-run")] };
   if (state.tracks !== undefined) return { status: "warn", detail: `the last sweep skipped worktrees and Docker: ${state.tracks}` };
   // A worktree whose worker waits to be restored is kept like a live one, not for work missing on GitHub.
-  const work = state.kept.filter((k) => k.reason !== WAITING_REASON);
+  const work = state.kept.filter((k) => k.waiting !== true);
   const waiting = state.kept.length - work.length;
   const keptBytes = work.reduce((sum, k) => sum + (k.bytes ?? 0), 0);
   const swept = `${state.worktrees.count} worktrees, those not in use ${formatBytes(state.worktrees.bytes)} as of ${new Date(state.lastRun).toISOString()}; last sweep freed ${formatBytes(state.last.bytes)}; ${docker}`;

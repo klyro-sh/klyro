@@ -51,6 +51,8 @@ const keptSchema = z.strictObject({
   /** The newest of the folder's, its index's and its HEAD log's change times, epoch ms. */
   untouchedSince: z.number(),
   head: z.string().optional(),
+  /** Set only on a worktree kept because its worker still waits to be restored (the backstop); absent on every other entry. */
+  waiting: z.literal(true).optional(),
 });
 
 /** A worktree the janitor left in place because removing it could lose work. */
@@ -238,23 +240,18 @@ export class Janitor {
     this.clones.clear();
     const report = { busy: false, actions: [] as string[], kept: [] as KeptWorktree[], notes: [] as string[], counts: countsSchema.parse({}) };
     const clerk = await this.deps.clerkState();
-    let tracks: ReadonlyMap<string, boolean>;
+    // Without the tracks a waiting worker looks like any gone one: the worktree and Docker sweeps are skipped, nothing of a worker is removed.
+    let tracks: ReadonlyMap<string, boolean> = new Map();
+    let skipWorkers = false;
     try {
       tracks = await this.deps.tracks();
     } catch {
-      // Without the tracks a waiting worker looks like any gone one: nothing of a worker is removed this time.
+      skipWorkers = true;
       report.notes.push(`${TRACKS_UNREAD}: the worktree and docker sweeps wait for the next run`);
-      await this.sweepBranches(report, clerk, dry, new Set(), state);
-      await this.sweepSessionFiles(report, dry);
-      if (!dry) {
-        state.tracks = TRACKS_UNREAD;
-        await this.saveState(report, state);
-      }
-      return report;
     }
-    const kept = await this.keptNames(await this.deps.sessions.list(), clerk, tracks);
+    const kept = skipWorkers ? { names: new Set<string>(), waiting: new Map<string, number>() } : await this.keptNames(await this.deps.sessions.list(), clerk, tracks);
 
-    const folders = await this.worktreeFolders();
+    const folders = skipWorkers ? [] : await this.worktreeFolders();
     // A worker that has waited too long to be restored is listed, without a look inside; it is still not removed.
     const after = this.deps.config.reportKeptAfterDays * 86_400_000;
     for (const c of folders) {
@@ -263,7 +260,7 @@ export class Janitor {
     }
     // Only folders the janitor may act on are looked at or measured; a live, waiting or working one is left be.
     const inspected = folders.filter((c) => !kept.names.has(c.session) && !isWorking(clerk, c.ticket));
-    const sizes = await this.sizes(inspected, state);
+    const sizes = skipWorkers ? new Map<string, number>() : await this.sizes(inspected, state);
     const removedPaths = new Set<string>();
 
     for (const c of inspected) {
@@ -321,14 +318,19 @@ export class Janitor {
 
     await this.sweepBranches(report, clerk, dry, removedPaths, state);
     await this.sweepSessionFiles(report, dry);
-    if (this.deps.config.docker) await this.sweepDocker(report, folders, removedPaths, clerk, tracks, dry, state);
+    if (this.deps.config.docker && !skipWorkers) await this.sweepDocker(report, folders, removedPaths, clerk, tracks, dry, state);
 
     if (!dry) {
-      const left = inspected.filter((c) => !removedPaths.has(c.path));
-      state.worktrees = { count: folders.length - (inspected.length - left.length), bytes: left.reduce((sum, c) => sum + (sizes.get(c.path) ?? 0), 0) };
-      await this.reportKept(report, state, clerk, unreadable);
-      state.kept = report.kept;
-      delete state.tracks;
+      if (skipWorkers) {
+        // The last full sweep's worktrees and kept list stay until a sweep reads the tracks again.
+        state.tracks = TRACKS_UNREAD;
+      } else {
+        const left = inspected.filter((c) => !removedPaths.has(c.path));
+        state.worktrees = { count: folders.length - (inspected.length - left.length), bytes: left.reduce((sum, c) => sum + (sizes.get(c.path) ?? 0), 0) };
+        await this.reportKept(report, state, clerk, unreadable);
+        state.kept = report.kept;
+        delete state.tracks;
+      }
       await this.saveState(report, state);
     }
     return report;
@@ -383,11 +385,19 @@ export class Janitor {
     reason: string,
     trusted?: Trusted,
     head?: string,
-    since?: number,
+    waitingSince?: number,
   ): Promise<void> {
     const times = [c.path, ...(trusted !== undefined ? [join(trusted.admin, "index"), join(trusted.admin, "logs", "HEAD")] : [])];
-    const untouchedSince = since ?? Math.max(0, ...(await Promise.all(times.map((p) => stat(p).then((s) => s.mtimeMs, () => 0)))));
-    report.kept.push({ path: c.path, ticket: c.ticket, reason, untouchedSince, ...(bytes !== undefined ? { bytes } : {}), ...(head !== undefined ? { head } : {}) });
+    const untouchedSince = waitingSince ?? Math.max(0, ...(await Promise.all(times.map((p) => stat(p).then((s) => s.mtimeMs, () => 0)))));
+    report.kept.push({
+      path: c.path,
+      ticket: c.ticket,
+      reason,
+      untouchedSince,
+      ...(bytes !== undefined ? { bytes } : {}),
+      ...(head !== undefined ? { head } : {}),
+      ...(waitingSince !== undefined ? { waiting: true as const } : {}),
+    });
   }
 
   /**
@@ -675,7 +685,7 @@ export class Janitor {
       const list = byTrack.get(track) ?? [];
       const days = Math.floor((this.now - k.untouchedSince) / 86_400_000);
       const detail =
-        k.reason === WAITING_REASON
+        k.waiting === true
           ? `${k.path} has waited ${days} days and is kept: its worker still waits to be restored. Run klyro session restore --dry-run to see why, then stop the worker (klyro session stop) or set its ticket back to ready`
           : `${k.path} (${sizeText(k.bytes)}) has had no change for ${days} days and is kept: ${k.reason}. Push or drop that work, then the janitor removes it`;
       list.push({ key, event: { type: "worktree-kept", ticket: k.ticket, detail } });
