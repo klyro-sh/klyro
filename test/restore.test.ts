@@ -704,6 +704,7 @@ describe("runnerOnce restores first", () => {
     expect(order).toEqual(["restore", "runner"]);
     expect(result.lines).toEqual(["restore failed: no \\u001b state", "claimed o/r#2"]);
     expect(result.failed).toBe(false);
+    expect(result.json).toMatchObject({ restore: { dryRun: false, restored: [], failed: [{ reason: "restore failed: no \u001b state" }], skipped: [] } });
   });
 
   it("runs no restore with peek", async () => {

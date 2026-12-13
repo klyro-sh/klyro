@@ -38,12 +38,15 @@ export async function runnerOnce(deps: ContextDeps, options: { peek: boolean }):
 }
 
 /** The restore a runner run starts with. One that throws is one line, and the run goes on to claim. */
-async function restoreFirst(deps: ContextDeps): Promise<{ lines: string[]; json: { restore?: object } }> {
+async function restoreFirst(deps: ContextDeps): Promise<{ lines: string[]; json: { restore: object } }> {
   try {
     const report = await (await createRestore(deps)).run({ dryRun: false });
     return { lines: restoreLines(report), json: { restore: restoreJson(report) } };
   } catch (error) {
-    return { lines: [`restore failed: ${safeText((error as Error).message)}`], json: {} };
+    const message = (error as Error).message;
+    // The JSON says what the line says, in the shape a run gives.
+    const report = { dryRun: false, restored: [], failed: [{ reason: `restore failed: ${message}` }], skipped: [] };
+    return { lines: [`restore failed: ${safeText(message)}`], json: { restore: restoreJson(report) } };
   }
 }
 
