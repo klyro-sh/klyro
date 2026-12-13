@@ -9,7 +9,6 @@ import { STATUSES } from "../tickets/status.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
 import type { Env } from "../paths.js";
-
 import { safeText } from "../text.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 
@@ -33,6 +32,7 @@ async function bodyFileHere(file: string, cwd: string, env: Env): Promise<string
   }
   return path;
 }
+
 /** `klyro track …` and `klyro ticket …`. */
 export function registerTrackCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
