@@ -19,7 +19,7 @@ export const AGENT_MODELS = ["haiku", "sonnet", "opus", "fable"] as const;
 const modelSetting = () => z.string().min(1).nullable().default(null);
 const effortSetting = () => z.enum(EFFORT_LEVELS).nullable().default(null);
 
-/** One session role's settings; an unset model or effort leaves Claude Code's own default. */
+/** The keys every session role has, shared by `roleSettings` and the worker's `workerSettings`. */
 const roleShape = (defaults: { autoCompactPercent: number | null; remoteControl: RemoteControl }) => ({
   model: modelSetting(),
   effort: effortSetting(),
@@ -29,6 +29,7 @@ const roleShape = (defaults: { autoCompactPercent: number | null; remoteControl:
   remoteControl: z.enum(REMOTE_CONTROL).default(defaults.remoteControl),
 });
 
+/** One session role's settings; an unset model or effort leaves Claude Code's own default. */
 const roleSettings = (defaults: { autoCompactPercent: number | null; remoteControl: RemoteControl }) =>
   z.strictObject(roleShape(defaults)).prefault({});
 

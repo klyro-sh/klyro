@@ -199,8 +199,22 @@ async function world(
       return checker.inFlight();
     },
   };
+  /** Runs once the runner sets a ticket to working, before it starts the worker: an edit between scan and claim. */
+  const claimHooks = { onClaim: undefined as (() => void) | undefined, failBriefRead: false };
+  const runnerTracks = {
+    read: (ref: IssueRef) => tracks.read(ref),
+    readBrief: async (ref: IssueRef) => {
+      if (claimHooks.failBriefRead) throw new Error("GitHub is down");
+      return tracks.readBrief(ref);
+    },
+    setStatus: async (...args: Parameters<TrackService["setStatus"]>) => {
+      const result = await tracks.setStatus(...args);
+      if (args[1] === "working") claimHooks.onClaim?.();
+      return result;
+    },
+  };
   const runner = (max = 3) =>
-    new PipelineRunner({ tracks, registry, sessions: sessionHost, events: runnerEvents, overlaps, config: { maxWorkingSessions: max }, stateDir: dir, clock });
+    new PipelineRunner({ tracks: runnerTracks, registry, sessions: sessionHost, events: runnerEvents, overlaps, config: { maxWorkingSessions: max }, stateDir: dir, clock });
   /** The track's events; pr-opened, which every PR gets once, is left out unless asked for. */
   const log = async (withOpened = false): Promise<KlyroEvent[]> =>
     (await events.read(parseIssueRef(TRACK))).filter((e) => withOpened || e.type !== "pr-opened");
@@ -232,6 +246,7 @@ async function world(
     },
     labels: (ref: string) => gh.issue(ref).labels.filter((l) => l !== "klyro:track"),
     tracksReadBrief: (ref: string) => tracks.readBrief(parseIssueRef(ref)),
+    claimHooks,
     eventReads: () => eventReads,
   };
 }
@@ -440,6 +455,46 @@ describe("runner", () => {
         expect((await c.runner().claimTicket(parseIssueRef("o/r#2"))).notes.filter((n) => n.includes("size: small ignored")), review).toEqual([]);
         expect([...w.startOptions, ...c.startOptions], review).toEqual([{ track: TRACK, size: "small" }, { track: TRACK, size: "small" }]);
       }
+    });
+
+    it("reads the brief again at claim time and starts on the worker's settings when someone else edited it since the scan", async () => {
+      const edited = async () => {
+        const w = await world({ "o/r#2": ["klyro:ready"] });
+        w.gh.issue("o/r#2").body = briefedSmall("o/r#2");
+        w.claimHooks.onClaim = () => {
+          w.gh.issue("o/r#2").lastEditedBy = "mallory";
+        };
+        return w;
+      };
+      const w = await edited();
+      const outcome = await w.runner().run();
+      expect(outcome).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
+      if (outcome.kind !== "ran") throw new Error("expected a run");
+      expect(outcome.notes).toContain(IGNORED);
+      const c = await edited();
+      expect((await c.runner().claimTicket(parseIssueRef("o/r#2"))).notes).toContain(IGNORED);
+      expect([...w.startOptions, ...c.startOptions]).toEqual([{ track: TRACK }, { track: TRACK }]);
+    });
+
+    it("starts on the worker's settings when the claim-time read fails or the line is gone", async () => {
+      const unread = "o/r#2: size: small ignored: the brief could not be read again at claim time";
+      const w = await world({ "o/r#2": ["klyro:ready"] });
+      w.gh.issue("o/r#2").body = briefedSmall("o/r#2");
+      w.claimHooks.onClaim = () => {
+        w.claimHooks.failBriefRead = true;
+      };
+      const outcome = await w.runner().run();
+      if (outcome.kind !== "ran") throw new Error("expected a run");
+      expect(outcome.notes).toContain(unread);
+
+      const gone = await world({ "o/r#2": ["klyro:ready"] });
+      gone.gh.issue("o/r#2").body = briefedSmall("o/r#2");
+      gone.claimHooks.onClaim = () => {
+        gone.gh.issue("o/r#2").body = briefed("o/r#2");
+      };
+      const notes = (await gone.runner().claimTicket(parseIssueRef("o/r#2"))).notes;
+      expect(notes).toContain("o/r#2: size: small ignored: the brief no longer says size: small at claim time");
+      expect([...w.startOptions, ...gone.startOptions]).toEqual([{ track: TRACK }, { track: TRACK }]);
     });
 
     it("drops the size, with a note, when someone other than the owner last edited the issue", async () => {
