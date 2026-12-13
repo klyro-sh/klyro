@@ -286,6 +286,21 @@ export async function openWorktree(run: Runner, repoDir: string, dir: string): P
   return { top, git };
 }
 
+/**
+ * Tracked files whose index entry tells git not to look at the file on disk
+ * (skip-worktree or assume-unchanged): `git status` cannot see a change to
+ * them, while a scenario run reads them from disk.
+ */
+export async function hiddenFromStatus(git: WorktreeGit): Promise<string[]> {
+  const listed = await git(["ls-files", "-v", "-z"]);
+  if (listed.code !== 0) throw new Error(`git ls-files failed: ${listed.stderr.trim()}`);
+  // Each entry is a tag, a space and the path: "S" is skip-worktree, a lowercase tag assume-unchanged.
+  return listed.stdout
+    .split("\0")
+    .filter((entry) => entry.length > 2 && (entry[0] === "S" || /^[a-z]$/.test(entry[0] ?? "")))
+    .map((entry) => entry.slice(2));
+}
+
 /** The environment for a program that needs no git but may start it: that git finds no repo, whatever folder it runs in. */
 export function noRepoEnv(): NodeJS.ProcessEnv {
   return { ...ownerGitEnv(), GIT_DIR: "/dev/null" };

@@ -21,8 +21,8 @@ export interface CheckedRepo {
   readonly git: WorktreeGit;
   /**
    * Fetches every branch into `origin/*` and the commits named: the problem
-   * when GitHub does not have one of `commits`. One of `optional` that GitHub
-   * does not have is left out without a word.
+   * when GitHub does not have one of `commits`. One of `optional` that is not
+   * a full sha, or that GitHub does not have, is left out without a word.
    */
   readonly fetch: (commits: readonly string[], optional?: readonly string[]) => Promise<string | undefined>;
   /** The environment for a program that starts `git log` on the copy itself (gitleaks). */
@@ -60,7 +60,7 @@ export function openChecked(run: Runner, stateDir: string, clock: Clock, owner: 
     git([...SAFE_GIT_NETWORK, ...GH_CREDENTIALS, "fetch", "--quiet", "--prune", "--no-tags", "--no-recurse-submodules", githubUrl(owner, repo), ...refspecs], 600_000);
 
   const fetch = async (commits: readonly string[], optional: readonly string[] = []): Promise<string | undefined> => {
-    const odd = [...commits, ...optional].find((c) => !SHA.test(c));
+    const odd = commits.find((c) => !SHA.test(c));
     if (odd !== undefined) return `"${odd}" is not a full commit sha`;
     // Two scans of one repo at once would both update origin/*.
     // A first fetch of a large repo can take a while: wait well past one fetch's timeout.
@@ -78,7 +78,7 @@ export function openChecked(run: Runner, stateDir: string, clock: Clock, owner: 
         if (one.code !== 0 && why !== "" && !/not our ref|couldn't find remote ref|no such remote ref/i.test(why)) return `could not fetch ${commit.slice(0, 7)} of ${owner}/${repo} from GitHub: ${why}`;
         return `GitHub's ${owner}/${repo} has no commit ${commit.slice(0, 7)}; push it with \`klyro worker push\`, then run this again`;
       }
-      for (const commit of optional) if (!(await has(commit))) await fromGitHub([commit]);
+      for (const commit of optional.filter((c) => SHA.test(c))) if (!(await has(commit))) await fromGitHub([commit]);
       return undefined;
     });
   };

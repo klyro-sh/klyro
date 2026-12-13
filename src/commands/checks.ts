@@ -11,7 +11,7 @@ import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } f
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
 import { filterHint, isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
 import { Workspaces } from "../sessions/git.js";
-import { NOT_A_WORKTREE, type OpenWorktree, openWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
+import { hiddenFromStatus, NOT_A_WORKTREE, type OpenWorktree, openWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 import { numberedSteps } from "../tickets/brief.js";
 import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js";
 import { safeText } from "../text.js";
@@ -211,19 +211,4 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     const outcome = settleScenario(file, scenario);
     await publish(at, "scenario", renderScenarioBlock(file, outcome), outcome);
   };
-}
-
-/**
- * Tracked files whose index entry tells git not to look at the file on disk
- * (skip-worktree or assume-unchanged): `git status` cannot see a change to
- * them, while a scenario run reads them from disk.
- */
-export async function hiddenFromStatus(git: WorktreeGit): Promise<string[]> {
-  const listed = await git(["ls-files", "-v", "-z"]);
-  if (listed.code !== 0) throw new Error(`git ls-files failed: ${listed.stderr.trim()}`);
-  // Each entry is a tag, a space and the path: "S" is skip-worktree, a lowercase tag assume-unchanged.
-  return listed.stdout
-    .split("\0")
-    .filter((entry) => entry.length > 2 && (entry[0] === "S" || /^[a-z]$/.test(entry[0] ?? "")))
-    .map((entry) => entry.slice(2));
 }

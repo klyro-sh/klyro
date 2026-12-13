@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { hiddenFromStatus } from "../src/commands/checks.js";
 import { type Runner, type RunResult, runProcess } from "../src/exec.js";
 import {
   type FindingsFile,
@@ -31,7 +30,7 @@ import {
   suppressions,
 } from "../src/quality/scan.js";
 import { type CheckedRepo, openChecked } from "../src/quality/checked.js";
-import { noRepoEnv, openWorktree, type OpenWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
+import { hiddenFromStatus, noRepoEnv, openWorktree, type OpenWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
 import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -1115,6 +1114,8 @@ describe("klyro check scan on a real repo", () => {
     await expect(access(c.ran)).rejects.toThrow();
     expect(() => openChecked(c.run, c.root, new FakeClock(), "o", "..")).toThrow(/not a GitHub repo name/);
     expect(await copy.fetch(["HEAD"])).toMatch(/not a full commit sha/);
+    // An optional commit is only ever a hint: one that does not parse is left out.
+    expect(await copy.fetch([head], ["abc", ""])).toBeUndefined();
   });
 
   it("starts no program a submodule's own config names, in gitleaks' git or in another scanner's", async () => {
