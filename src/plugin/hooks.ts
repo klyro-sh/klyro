@@ -177,9 +177,10 @@ function expandHome(path: string, home: string | undefined): string {
 export function withoutQuoted(command: string): string {
   const noHeredocs = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, "<<HEREDOC");
   // A backslash outside quotes escapes the next character: `'it'\''s'` is one
-  // word, and a backslash before a line break joins the lines, as the shell does.
+  // word. A backslash before a line break joins the lines in the shell: it is
+  // dropped, and the line break kept, so the parts are still split there.
   return noHeredocs.replace(/\\[\s\S]|'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (m, single: string | undefined, double: string | undefined) => {
-    if (single === undefined && double === undefined) return m === "\\\n" ? " " : m;
+    if (single === undefined && double === undefined) return m === "\\\n" ? "\n" : m;
     return (single ?? double ?? "").replace(/[\s;&|]/g, "\u00b7");
   });
 }
