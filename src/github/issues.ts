@@ -392,6 +392,23 @@ export function lastBodyEditor(issue: {
   return editor;
 }
 
+/**
+ * Opens an issue in `repo` as a new ticket (`klyro:new`) and makes it a
+ * sub-issue of the track. When linking fails the issue stays open, and the
+ * error names it so the owner can link or close it.
+ */
+export async function createTicket(client: GitHubClient, track: IssueRef, repo: { owner: string; repo: string }, title: string, body: string): Promise<IssueRef> {
+  await ensureKlyroLabels(client, repo.owner, repo.repo);
+  const { data } = await client.rest.issues.create({ owner: repo.owner, repo: repo.repo, title, body, labels: [statusLabel("new")] });
+  const ref: IssueRef = { owner: repo.owner, repo: repo.repo, number: data.number };
+  try {
+    await client.rest.issues.addSubIssue({ owner: track.owner, repo: track.repo, issue_number: track.number, sub_issue_id: Number(data.id) });
+  } catch (error) {
+    throw new Error(`opened ${formatIssueRef(ref)} but could not add it to ${formatIssueRef(track)} (${(error as Error).message}); add it as a sub-issue by hand, or close it`);
+  }
+  return ref;
+}
+
 export async function updateIssueBody(client: GitHubClient, ref: IssueRef, body: string): Promise<void> {
   await client.rest.issues.update({ owner: ref.owner, repo: ref.repo, issue_number: ref.number, body });
 }

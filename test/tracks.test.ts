@@ -258,6 +258,25 @@ describe("TrackService", () => {
     expect(await svc.remove(parseIssueRef("octo/app#1"))).toBe(true);
   });
 
+  it("adds a ticket to a track that runs here, in another repo if asked, labelled new", async () => {
+    const gh = new FakeGitHub();
+    sampleTrack(gh);
+    gh.addIssue("octo/lib#4", { title: "Other repo" });
+    const svc = await service(gh);
+    const track = parseIssueRef("octo/app#1");
+    await expect(svc.addTicket(track, "Fix it", "evidence")).rejects.toThrow(/is not a track here/);
+    await svc.add(track);
+    await expect(svc.addTicket(track, "  ", "evidence")).rejects.toThrow(/needs a title/);
+    const ref = await svc.addTicket(track, " Fix the hook ", "what is wrong, evidence, fix", { owner: "octo", repo: "lib" });
+    expect(ref).toEqual({ owner: "octo", repo: "lib", number: 5 });
+    expect(gh.issue("octo/lib#5")).toMatchObject({ title: "Fix the hook", body: "what is wrong, evidence, fix", labels: ["klyro:new"] });
+    expect(gh.issue("octo/app#1").subIssues.at(-1)).toBe("octo/lib#5");
+    expect((await svc.read(track)).track.tickets.some((t) => t.ref.number === 5 && t.ref.repo === "lib" && t.status === "new")).toBe(true);
+    // Linking fails: the error names the open issue, so nothing is lost unseen.
+    gh.failSubIssue = true;
+    await expect(svc.addTicket(track, "Another", "b")).rejects.toThrow("opened octo/app#10 but could not add it to octo/app#1");
+  });
+
   it("refuses a closed parent", async () => {
     const gh = new FakeGitHub();
     gh.addIssue("octo/app#1", { state: "CLOSED" });

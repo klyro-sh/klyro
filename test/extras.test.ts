@@ -14,6 +14,8 @@ import { sessionStartContext } from "../src/plugin/hooks.js";
 import { recurrences, stageTimes, writeScorecard } from "../src/scorecard.js";
 import { localDate, snapshotDir, takeSnapshot } from "../src/snapshot.js";
 import { recordTriageStart } from "../src/triage-cost.js";
+import { parseIssueRef } from "../src/tickets/ref.js";
+import { TrackRegistry } from "../src/tracks/registry.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const HOUR = 60 * 60_000;
@@ -412,7 +414,9 @@ describe("owner-reported friction", () => {
       await log.handle(id, "fixed", "done", "klyro-triage");
       clock.advance(MINUTE);
     };
-    return { paths, clock, tmux, run, lines, starts, daily, log, ranToday, configure };
+    /** What the newest triage session was told when it started. */
+    const prompt = () => runner.calls.filter((c) => c.args.includes("new-session")).at(-1)?.args.join(" ") ?? "";
+    return { paths, clock, tmux, run, lines, starts, daily, log, ranToday, configure, prompt };
   }
 
   it("marks the entry in the log and the list, as the owner or as the session that filed it", async () => {
@@ -456,6 +460,18 @@ describe("owner-reported friction", () => {
     await k.run("friction", "add", "--what", "x", "--by-owner");
     expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry");
     expect(await k.starts()).toEqual([{ at: k.clock.now(), pending: 1 }]);
+  });
+
+  it("sends fixes to a track when selfImprovement.track names one that runs here, and opens PRs otherwise", async () => {
+    const k = await setup({ selfImprovement: { repo: "o/klyro", track: "o/klyro#14" } });
+    await k.log.add({ session: "w", what: "x", status: "open" });
+    // Not a track here: the triage opens PRs, and the line says why.
+    expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry; o/klyro#14 is not a track here, so fixes go as PRs");
+    expect(k.prompt()).toContain("Fixes to Klyro itself go to o/klyro.");
+    k.tmux.live = false;
+    await new TrackRegistry(join(k.paths.configDir, "tracks.json")).add(parseIssueRef("o/klyro#14"), new Date(k.clock.now()));
+    expect(await k.run("triage")).toContain("started klyro-triage");
+    expect(k.prompt()).toContain("become tickets in o/klyro on the track o/klyro#14: file each with `klyro ticket add o/klyro#14 --repo o/klyro`, and open no PR yourself.");
   });
 
   it.each([undefined, "Asia/Tokyo"])("forces a start only for an owner entry newer than the last one (TZ %s)", async (tz) => {

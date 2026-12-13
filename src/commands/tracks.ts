@@ -1,8 +1,10 @@
+import { readFile } from "node:fs/promises";
 import type { Command } from "commander";
 import { createTrackService, settingsService, trackRegistry, type ContextDeps } from "../context.js";
 import { whyNotStartable } from "../tickets/model.js";
 import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
 import { STATUSES } from "../tickets/status.js";
+import { InvalidRequest } from "../refusal.js";
 import { safeText } from "../text.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 
@@ -10,6 +12,13 @@ export interface CommandIo {
   readonly out: (text: string) => void;
   /** Marks the run as failed without stopping it. */
   readonly fail: () => void;
+}
+
+/** `owner/repo`, as `--repo` takes it. */
+function parseRepo(value: string): { owner: string; repo: string } {
+  const m = /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(value.trim());
+  if (m === null) throw new InvalidRequest(`"${value}" is not owner/repo`);
+  return { owner: m[1] ?? "", repo: m[2] ?? "" };
 }
 
 /** `klyro track …` and `klyro ticket …`. */
@@ -98,6 +107,20 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
         print(`  blocked by: ${t.blockedBy.map((b) => `${formatIssueRef(b.ref)}${b.closed ? " (closed)" : ""}`).join(", ")}`);
       }
       print(`  startable: ${whyNotStartable(t) ?? "yes"}`);
+    });
+
+  ticket
+    .command("add <track>")
+    .description("Open a new ticket on a track, as a sub-issue labelled new; its manager briefs it")
+    .requiredOption("--title <title>", "the issue title")
+    .requiredOption("--body-file <file>", "a file with the issue body: what is wrong, the evidence, and the fix")
+    .option("--repo <owner/repo>", "the repo to open it in; the track's own by default")
+    .action(async (track: string, options: { title: string; bodyFile: string; repo?: string }) => {
+      const parent = parseIssueRef(track);
+      const repo = options.repo === undefined ? parent : parseRepo(options.repo);
+      const body = await readFile(options.bodyFile, "utf8");
+      const ref = await (await service()).addTicket(parent, options.title, body, repo);
+      print(`${formatIssueRef(ref)} is a new ticket on ${formatIssueRef(parent)}.`);
     });
 
   ticket

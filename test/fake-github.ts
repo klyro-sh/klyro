@@ -86,6 +86,16 @@ export class FakeGitHub {
   }
   /** When set, every request answers with this rate-limit error. */
   rateLimitedUntilEpochSeconds: number | undefined;
+  /** When true, making an issue a sub-issue fails. */
+  failSubIssue = false;
+
+  /** An issue's database id, as REST gives it: stable and unlike its number. */
+  static idOf(issue: FakeIssue): number {
+    let h = 7;
+    for (const c of `${issue.owner}/${issue.repo}#${issue.number}`.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) % 1_000_000_007;
+    return h;
+  }
+
   /** When true, reading an issue's brief fails, without the retries an outage gets. */
   failIssueBrief = false;
 
@@ -363,6 +373,23 @@ export class FakeGitHub {
       if (pull === undefined) return json(404, { message: "Not Found" });
       if (method === "PATCH" && typeof body?.body === "string") pull.body = body.body;
       return json(200, { number: pull.number, body: pull.body, head: { sha: pull.headRefOid } });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/issues$/.exec(path);
+    if (m && method === "POST") {
+      const repo = `${m[1]}/${m[2]}`;
+      for (const name of (body?.labels as string[]) ?? []) if (!this.labelsOf(repo).has(name)) return json(422, { message: `label ${name} does not exist` });
+      const number = Math.max(0, ...[...this.issues.values()].filter((i) => `${i.owner}/${i.repo}`.toLowerCase() === repo.toLowerCase()).map((i) => i.number)) + 1;
+      const issue = this.addIssue(`${repo}#${number}`, { title: String(body?.title), body: String(body?.body ?? ""), labels: [...((body?.labels as string[]) ?? [])], author: this.viewer });
+      return json(201, { id: FakeGitHub.idOf(issue), number });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/sub_issues$/.exec(path);
+    if (m && method === "POST") {
+      const parent = this.issues.get(`${m[1]}/${m[2]}#${m[3]}`.toLowerCase());
+      const child = [...this.issues.values()].find((i) => FakeGitHub.idOf(i) === body?.sub_issue_id);
+      if (parent === undefined || child === undefined) return json(404, { message: "Not Found" });
+      if (this.failSubIssue) return json(422, { message: "Validation Failed" });
+      parent.subIssues.push(`${child.owner}/${child.repo}#${child.number}`);
+      return json(201, { number: parent.number });
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)$/.exec(path);
     if (m && method === "PATCH") {

@@ -21,12 +21,14 @@ Handle owner-reported entries first: `klyro friction list` shows them with `(own
 1. Group entries that share one root cause; handle the group once.
 2. Find the root cause from evidence: the session's PR, its CI log, `klyro session peek`, the code. Name the file and line.
 3. Sort the fix:
-   - **Klyro itself** (its CLI, plugin, rules or skills): clone the Klyro repository into this folder if it is not here, branch, fix it with a test, and open one PR per cause. Follow that repository's AGENTS.md. Never merge it.
+   - **Klyro itself** (its CLI, plugin, rules or skills):
+     - When your prompt names a track for fixes, open no PR. Write one issue body per cause to a file: what went wrong, the friction ids, the root cause at `file:line`, the evidence, and the fix you propose with the test that shows it. Then `klyro ticket add <track> --repo <repo> --title "<what is wrong>" --body-file <file>`, and tell the track's manager: `klyro session send <track> "New ticket <ticket> from the triage: <one line>"`. The manager briefs it; a worker builds it.
+     - Otherwise clone the Klyro repository into this folder if it is not here, branch, fix it with a test, and open one PR per cause. Follow that repository's AGENTS.md. Never merge it.
    - **A track or repo of the owner's**: tell that track's manager with `klyro session send <track> "<the fix>"`, or open an issue in that repo.
    - **Needs a decision**: post it to the decision inbox (load `klyro:decision-brief`).
    - **Cannot fix**: open an issue in the Klyro repository with the evidence.
 4. Mark each entry handled, with the link:
-   `klyro friction handle <id> --outcome <fixed|pr|issue|duplicate|declined> --detail "<link or reason>"`.
+   `klyro friction handle <id> --outcome <fixed|pr|issue|duplicate|declined> --detail "<link or reason>"`. A ticket is an `issue`.
    A duplicate names the entry it repeats. Declined says why nothing needs changing.
 
 ## Done
