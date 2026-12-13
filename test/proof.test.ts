@@ -1,0 +1,481 @@
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { After } from "../src/clock.js";
+import { buildProgram } from "../src/cli.js";
+import { runProcess } from "../src/exec.js";
+import { classify, JOURNAL_NAME, type OnSignals, parseProofSettings, parseRawDiff, prove, type ProveDeps, runGroup } from "../src/quality/proof.js";
+import { EXCLUDED_COMMANDS, WORKER_DENY } from "../src/sessions/sandbox.js";
+import { FakeClock, tempPaths } from "./helpers.js";
+
+const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+
+async function git(dir: string, ...args: string[]): Promise<string> {
+  const result = await runProcess("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { env: gitEnv });
+  expect(result.code, result.stderr).toBe(0);
+  return result.stdout;
+}
+
+/** A check that passes only when src/a.txt holds "new"; it records what it saw in $SEEN. */
+const CHECK = `import { readFileSync, writeFileSync, existsSync } from "node:fs";
+const a = existsSync("src/a.txt") ? readFileSync("src/a.txt", "utf8").trim() : "(none)";
+if (process.env.SEEN) writeFileSync(process.env.SEEN, JSON.stringify({ a, test: existsSync("test/a.test.txt") ? readFileSync("test/a.test.txt", "utf8") : null }) + "\\n", { flag: "a" });
+process.exit(a === "new" ? 0 : 1);
+`;
+const PROOF = JSON.stringify({ version: 1, command: ["node", "check.mjs"] });
+
+type Files = Record<string, string | null>;
+
+/** One repo for the suite; each case gets its own base branch (as origin/base-N) and a PR branch on it. */
+let repo = "";
+let scratch = "";
+let n = 0;
+let root = "";
+
+afterAll(async () => {
+  if (root !== "") await rm(root, { recursive: true, force: true });
+});
+
+beforeAll(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "klyro-proof-")));
+  repo = join(root, "repo");
+  scratch = join(root, "scratch");
+  await mkdir(repo);
+  await mkdir(scratch);
+  await git(repo, "init", "-q", "-b", "main");
+  await git(repo, "commit", "-q", "--allow-empty", "-m", "root");
+});
+
+async function put(files: Files): Promise<void> {
+  for (const [path, content] of Object.entries(files)) {
+    const full = join(repo, path);
+    if (content === null) await rm(full, { recursive: true, force: true });
+    else {
+      await rm(full, { recursive: true, force: true });
+      await mkdir(join(full, ".."), { recursive: true });
+      await writeFile(full, content);
+    }
+  }
+}
+
+/** Makes origin/base-N with `base` and checks out a PR branch that applies `pr` on top. Returns the base ref. */
+async function pr(base: Files, change: Files, extra?: () => Promise<void>): Promise<string> {
+  n += 1;
+  await git(repo, "checkout", "-q", "-f", "--orphan", `base-${n}`);
+  await git(repo, "rm", "-rqf", "--cached", "--ignore-unmatch", ".");
+  await git(repo, "clean", "-qffdx");
+  await put(base);
+  await git(repo, "add", "-A", "-f");
+  await git(repo, "commit", "-qm", "base");
+  await git(repo, "update-ref", `refs/remotes/origin/base-${n}`, "HEAD");
+  await git(repo, "checkout", "-q", "-b", `pr-${n}`);
+  await put(change);
+  await extra?.();
+  await git(repo, "add", "-A");
+  await git(repo, "commit", "-qm", "pr", "--allow-empty");
+  return `origin/base-${n}`;
+}
+
+const baseFiles = (proof: string | null = PROOF): Files => ({ ".klyro/proof.json": proof, "check.mjs": CHECK, "src/a.txt": "old\n", "README.md": "hi\n" });
+const proving: Files = { "src/a.txt": "new\n", "test/a.test.txt": "a test\n" };
+
+interface Harness {
+  readonly lines: string[];
+  readonly afters: { ms: number; fn: () => void }[];
+  readonly kills: [number, NodeJS.Signals | 0 | undefined][];
+  deps: ProveDeps;
+}
+
+/** Deps with a fake timer that fires nothing unless asked, and a recording kill. */
+function harness(over: Partial<ProveDeps> & { fireTimeouts?: number[] } = {}): Harness {
+  const lines: string[] = [];
+  const afters: Harness["afters"] = [];
+  const kills: Harness["kills"] = [];
+  let timeouts = 0;
+  const after: After = (ms, fn) => {
+    afters.push({ ms, fn });
+    let cancelled = false;
+    if (ms !== 5_000) {
+      timeouts += 1;
+      if (over.fireTimeouts?.includes(timeouts)) setImmediate(() => !cancelled && fn());
+    }
+    return () => {
+      cancelled = true;
+    };
+  };
+  const kill = (pid: number, signal?: NodeJS.Signals | 0) => {
+    kills.push([pid, signal]);
+    process.kill(pid, signal);
+  };
+  const deps: ProveDeps = { run: runProcess, env: gitEnv, after, kill, clock: new FakeClock(), signals: () => () => undefined, out: (line) => lines.push(line), ...over };
+  return { lines, afters, kills, deps };
+}
+
+const out = () => join(scratch, `r-${n}.json`);
+const status = () => git(repo, "status", "--porcelain", "--untracked-files=normal");
+const readResult = async () => JSON.parse(await readFile(out(), "utf8")) as Record<string, unknown>;
+const journalPath = async () => join((await git(repo, "rev-parse", "--absolute-git-dir")).trim(), JOURNAL_NAME);
+const present = (path: string) => stat(path).then(() => true, () => false);
+
+describe("klyro prove", () => {
+  it("proves a PR whose test fails on the base's source, and leaves the worktree clean", async () => {
+    const base = await pr(baseFiles(), proving);
+    const seen = join(scratch, `seen-${n}`);
+    const h = harness({ env: { ...gitEnv, SEEN: seen } });
+    const end = await prove({ dir: repo, base, out: out() }, h.deps);
+    expect(end.code).toBe(0);
+    expect(h.lines.at(-1)).toBe("Proved: `node check.mjs` passes at the head and fails without the change (1 file reverted)");
+    const result = await readResult();
+    expect(result).toMatchObject({ outcome: "proved", tests: ["test/a.test.txt"], reverted: ["src/a.txt"], command: ["node", "check.mjs"], base });
+    expect(result.runs).toMatchObject({ head: { code: 0, timedOut: false }, reverted: { code: 1, timedOut: false } });
+    expect(await status()).toBe("");
+    // The reverted run saw the base's source with the head's test.
+    expect((await readFile(seen, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as unknown)).toEqual([
+      { a: "new", test: "a test\n" },
+      { a: "old", test: "a test\n" },
+    ]);
+    expect(await present(await journalPath())).toBe(false);
+  });
+
+  it("is not proved when the test passes on the base's source", async () => {
+    const base = await pr({ ...baseFiles(), "check.mjs": "process.exit(0);\n" }, proving);
+    const h = harness();
+    const end = await prove({ dir: repo, base, out: out() }, h.deps);
+    expect(end.code).toBe(1);
+    expect(h.lines).toContain("Not proved: `node check.mjs` passes without the change: no test fails when the PR's non-test files are reverted");
+    expect((await readResult()).outcome).toBe("not-proved");
+    expect(await status()).toBe("");
+  });
+
+  it("stops at a head that fails or times out, and counts a reverted run that times out as proof", async () => {
+    let base = await pr(baseFiles(), { "test/a.test.txt": "a test\n", "README.md": "x\n" });
+    let h = harness();
+    let end = await prove({ dir: repo, base, out: out() }, h.deps);
+    expect(end.code).toBe(1);
+    expect(h.lines).toContain("Head failed: `node check.mjs` fails at the head");
+    expect((await readResult()).runs).not.toHaveProperty("reverted");
+
+    const hang = `import { readFileSync } from "node:fs";\nif (readFileSync("src/a.txt", "utf8").trim() === "old") setInterval(() => {}, 1000); else process.exit(0);\n`;
+    base = await pr({ ...baseFiles(), "check.mjs": hang }, { "src/a.txt": "old\n", "test/a.test.txt": "t\n", "README.md": "y\n" });
+    h = harness({ fireTimeouts: [1] });
+    end = await prove({ dir: repo, base, out: out() }, h.deps);
+    expect(h.lines).toContain("Head failed: `node check.mjs` timed out at the head after 10 min");
+    expect(h.afters.filter((a) => a.ms === 600_000)).toHaveLength(1);
+
+    base = await pr({ ...baseFiles(), "check.mjs": hang }, proving);
+    h = harness({ fireTimeouts: [2] });
+    end = await prove({ dir: repo, base, out: out() }, h.deps);
+    expect(end.code).toBe(0);
+    expect(h.lines.at(-1)).toBe("Proved: `node check.mjs` passes at the head and fails without the change (1 file reverted) (timed out without the change)");
+    expect(await status()).toBe("");
+  });
+
+  it("stops at a head run that changes a tracked file", async () => {
+    const dirty = `import { writeFileSync } from "node:fs";\nwriteFileSync("README.md", "touched\\n");\n`;
+    const base = await pr(baseFiles(), { ...proving, "check.mjs": dirty }, undefined);
+    // The command is read from the base, which runs the PR's check.mjs at the head.
+    const h = harness();
+    const end = await prove({ dir: repo, base, out: out() }, h.deps);
+    expect(end.code).toBe(1);
+    expect(h.lines.join("\n")).toContain("changes tracked files (README.md)");
+    expect(h.afters.filter((a) => a.ms === 600_000)).toHaveLength(1);
+    await git(repo, "checkout", "-q", "--", "README.md");
+  });
+
+  it("skips, with its reason and without running the command", async () => {
+    const cases: [Files, Files, string][] = [
+      [baseFiles(null), proving, "no .klyro/proof.json at the merge base, so the test command is unknown"],
+      [{ ...baseFiles(), "package-lock.json": "{}\n" }, { "README.md": "new\n", "package-lock.json": "{ }\n" }, "the PR adds or changes no test file"],
+      [{ ...baseFiles(), "test/old.test.txt": "x\n" }, { "test/old.test.txt": null }, "the PR adds or changes no test file"],
+      [baseFiles(), { "test/a.test.txt": "a\n" }, "the PR changes only test files, so there is nothing to revert"],
+    ];
+    for (const [baseSet, change, reason] of cases) {
+      const base = await pr(baseSet, change);
+      const h = harness({ spawn: (() => expect.unreachable("the command must not run")) as never });
+      const end = await prove({ dir: repo, base, out: out() }, h.deps);
+      expect(end.code).toBe(0);
+      expect(h.lines).toEqual([`Skipped: ${reason}.`]);
+      expect(await readResult()).toMatchObject({ outcome: "skipped", reason });
+    }
+  });
+
+  it("reads .klyro/proof.json at the merge base only, and refuses an invalid one", async () => {
+    const base = await pr(baseFiles(), { ...proving, ".klyro/proof.json": JSON.stringify({ version: 1, command: ["true"] }) });
+    const h = harness();
+    expect((await prove({ dir: repo, base, out: out() }, h.deps)).code).toBe(0);
+    expect((await readResult()).command).toEqual(["node", "check.mjs"]);
+
+    const invalid: [string, string][] = [
+      [JSON.stringify({ version: 1 }), "command"],
+      [JSON.stringify({ version: 1, command: ["x"], timeoutMinutes: 0 }), "timeoutMinutes"],
+      [JSON.stringify({ version: 1, command: ["x"], timeoutMinutes: 61 }), "timeoutMinutes"],
+      [JSON.stringify({ version: 1, command: ["x"], extra: 1 }), "extra"],
+      ["{ broken", "not valid JSON"],
+    ];
+    for (const [text, problem] of invalid) {
+      const b = await pr(baseFiles(text), proving);
+      const hi = harness();
+      expect((await prove({ dir: repo, base: b, out: out() }, hi.deps)).code).toBe(1);
+      const result = await readResult();
+      expect(result.outcome).toBe("invalid");
+      expect(String(result.reason)).toContain(problem);
+    }
+    expect(parseProofSettings(JSON.stringify({ version: 1, command: ["./zuke", "test"], tests: ["test/**"], timeoutMinutes: 60 }))).toHaveProperty("settings");
+  });
+
+  it("classifies by the tests globs, else isTestPath; a rename is a delete and an add; a submodule is in neither", () => {
+    const raw = [
+      ":100644 100644 a b M", "src/a.ts",
+      ":000000 100644 0 b A", "spec/a.check",
+      ":100644 000000 a 0 D", "src/old.ts",
+      ":000000 100644 0 b A", "src/new.ts",
+      ":160000 160000 a b M", "vendor/lib",
+      ":000000 100644 0 b A", "test/x.test.ts",
+      "",
+    ].join("\0");
+    const files = parseRawDiff(raw);
+    expect(files.map((f) => f.path)).toEqual(["src/a.ts", "spec/a.check", "src/old.ts", "src/new.ts", "test/x.test.ts"]);
+    expect(classify(files, undefined)).toMatchObject({ tests: [{ path: "test/x.test.ts" }] });
+    const globbed = classify(files, ["spec/**"]);
+    expect(globbed.tests.map((f) => f.path)).toEqual(["spec/a.check"]);
+    expect(globbed.reverted.map((f) => f.path)).toEqual(["src/a.ts", "src/old.ts", "src/new.ts", "test/x.test.ts"]);
+  });
+
+  it("reverts modified, deleted and added files, keeps tests at the head, and leaves the index and untracked output alone", async () => {
+    const record = `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const r = (p) => existsSync(p) ? readFileSync(p, "utf8").trim() : null;
+writeFileSync(process.env.SEEN, JSON.stringify({ a: r("src/a.txt"), gone: r("src/gone.txt"), added: r("src/added.txt"), test: r("test/a.test.txt") }) + "\\n", { flag: "a" });
+writeFileSync("made.out.txt", "x");
+process.exit(r("src/a.txt") === "new" ? 0 : 1);
+`;
+    const base = await pr({ ...baseFiles(), "check.mjs": record, "src/gone.txt": "was\n" }, { ...proving, "src/gone.txt": null, "src/added.txt": "added\n" });
+    const index = await git(repo, "ls-files", "-s");
+    const seen = join(scratch, `seen-${n}`);
+    const h = harness({ env: { ...gitEnv, SEEN: seen } });
+    expect((await prove({ dir: repo, base, out: out() }, h.deps)).code).toBe(0);
+    const [atHead, reverted] = (await readFile(seen, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as unknown);
+    expect(atHead).toEqual({ a: "new", gone: null, added: "added", test: "a test" });
+    expect(reverted).toEqual({ a: "old", gone: "was", added: null, test: "a test" });
+    expect(await git(repo, "status", "--porcelain", "--untracked-files=no")).toBe("");
+    expect(await git(repo, "ls-files", "-s")).toBe(index);
+    expect(h.lines.join("\n")).toContain("made.out.txt");
+    expect(await present(join(repo, "made.out.txt"))).toBe(true);
+    await unlink(join(repo, "made.out.txt"));
+  });
+
+  it("reverts a file turned into a folder, and restores the folder", async () => {
+    const check = `import { statSync } from "node:fs";\nprocess.exit(statSync("src/x").isDirectory() ? 0 : 1);\n`;
+    const base = await pr({ ...baseFiles(), "check.mjs": check, "src/x": "file\n", "src/keep.txt": "k\n" }, { "src/x": null, "src/x/inner.txt": "in\n", "test/x.test.txt": "t\n" });
+    const h = harness();
+    const end = await prove({ dir: repo, base, out: out() }, h.deps);
+    expect(h.lines.at(-1)).toContain("Proved:");
+    expect(end.code).toBe(0);
+    expect(await readFile(join(repo, "src/x/inner.txt"), "utf8")).toBe("in\n");
+    expect(await status()).toBe("");
+  });
+
+  it("refuses an ignored file at a path the PR deleted, changing nothing", async () => {
+    const base = await pr({ ...baseFiles(), ".gitignore": "*.gen\n", "src/b.gen": "tracked\n" }, { ...proving, "src/b.gen": null });
+    await writeFile(join(repo, "src/b.gen"), "ignored now\n");
+    const h = harness();
+    await expect(prove({ dir: repo, base, out: out() }, h.deps)).rejects.toThrow("src/b.gen is on disk but not tracked at HEAD");
+    expect(await readFile(join(repo, "src/a.txt"), "utf8")).toBe("new\n");
+    expect(await present(await journalPath())).toBe(false);
+    await unlink(join(repo, "src/b.gen"));
+  });
+
+  it("refuses an untracked file in a folder the revert must turn into a file, and keeps the journal when the restore fails", async () => {
+    let base = await pr({ ...baseFiles(), ".gitignore": "*.gen\n", "src/x": "file\n" }, { ...proving, "src/x": null, "src/x/in.txt": "in\n" });
+    await writeFile(join(repo, "src/x/stray.gen"), "x");
+    await expect(prove({ dir: repo, base, out: out() }, harness().deps)).rejects.toThrow("src/x/stray.gen is not tracked at HEAD and is inside src/x");
+    expect(await readFile(join(repo, "src/a.txt"), "utf8")).toBe("new\n");
+    await unlink(join(repo, "src/x/stray.gen"));
+
+    // A folder at the base, a file at the head: the reverted run leaves a file in the folder, so the file cannot come back.
+    const litter = `import { statSync, writeFileSync } from "node:fs";\nif (statSync("d").isDirectory()) { writeFileSync("d/junk.gen", "j"); process.exit(1); }\n`;
+    base = await pr({ ...baseFiles(), ".gitignore": "*.gen\n", "check.mjs": litter, "d/a.txt": "a\n" }, { "d/a.txt": null, d: "file\n", "test/d.test.txt": "t\n" });
+    // As if this run had ended: its pid is gone when --restore reads the journal.
+    const h = harness({ pid: 999_999 });
+    const end = await prove({ dir: repo, base, out: out() }, h.deps);
+    expect(end.code).toBe(1);
+    expect(h.lines.join("\n")).toContain("d/junk.gen");
+    expect(await present(await journalPath())).toBe(true);
+    await unlink(join(repo, "d/junk.gen"));
+    const restore = harness();
+    expect((await prove({ dir: repo, restore: true }, restore.deps)).code).toBe(0);
+    expect(await readFile(join(repo, "d"), "utf8")).toBe("file\n");
+    expect(await status()).toBe("");
+  });
+
+  it("refuses a dirty worktree and a bad base", async () => {
+    const base = await pr(baseFiles(), proving);
+    await writeFile(join(repo, "README.md"), "edited\n");
+    await expect(prove({ dir: repo, base, out: out() }, harness().deps)).rejects.toThrow("README.md");
+    await git(repo, "checkout", "-q", "--", "README.md");
+    await writeFile(join(repo, "loose.txt"), "x");
+    await expect(prove({ dir: repo, base, out: out() }, harness().deps)).rejects.toThrow("loose.txt");
+    await unlink(join(repo, "loose.txt"));
+    await expect(prove({ dir: repo, base: "main", out: out() }, harness().deps)).rejects.toThrow("--base must be origin/<branch>");
+    await expect(prove({ dir: repo, base: "origin/nope", out: out() }, harness().deps)).rejects.toThrow("origin/nope does not resolve");
+    await expect(prove({ dir: repo, base, out: join(repo, "src", "r.json") }, harness().deps)).rejects.toThrow("inside the worktree");
+    expect(await status()).toBe("");
+  });
+
+  it("refuses a journal of a run going on, restores one of a dead run, and refuses a journal it cannot trust", async () => {
+    const base = await pr(baseFiles(), proving);
+    const head = (await git(repo, "rev-parse", "HEAD")).trim();
+    const journal = await journalPath();
+    await writeFile(journal, JSON.stringify({ version: 1, pid: process.pid, pgid: null, head, paths: ["src/a.txt"] }));
+    await expect(prove({ dir: repo, base, out: out() }, harness().deps)).rejects.toThrow(`another klyro prove is running (pid ${process.pid})`);
+    await expect(prove({ dir: repo, restore: true }, harness().deps)).rejects.toThrow("another klyro prove is running");
+
+    // A dead pid and a recorded group: the group is killed, the files put back.
+    const dead = 999_999;
+    await writeFile(join(repo, "src/a.txt"), "old\n");
+    await writeFile(journal, JSON.stringify({ version: 1, pid: dead, pgid: 424_242, head, paths: ["src/a.txt"] }));
+    const kills: [number, unknown][] = [];
+    const kill = (pid: number, signal?: NodeJS.Signals | 0) => {
+      kills.push([pid, signal]);
+      throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+    };
+    const h = harness({ kill });
+    expect((await prove({ dir: repo, restore: true }, h.deps)).code).toBe(0);
+    expect(kills).toEqual([[dead, 0], [-424_242, "SIGKILL"]]);
+    expect(h.lines.join("\n")).toContain("Restored 1 file");
+    expect(await readFile(join(repo, "src/a.txt"), "utf8")).toBe("new\n");
+    expect(await present(journal)).toBe(false);
+
+    const none = harness();
+    expect((await prove({ dir: repo, restore: true }, none.deps)).code).toBe(0);
+    expect(none.lines).toEqual(["Nothing to restore: no interrupted klyro prove."]);
+
+    for (const bad of [
+      JSON.stringify({ version: 1, pid: dead, pgid: null, head, paths: ["/etc/hosts"] }),
+      JSON.stringify({ version: 1, pid: dead, pgid: null, head, paths: ["src/../../x"] }),
+      JSON.stringify({ version: 1, pid: dead, pgid: 1, head, paths: [] }),
+      "{ nope",
+    ]) {
+      await writeFile(journal, bad);
+      await expect(prove({ dir: repo, restore: true }, harness().deps)).rejects.toThrow(journal);
+    }
+    await unlink(journal);
+    expect(await status()).toBe("");
+  });
+
+  it("restores the worktree and exits 143 on SIGTERM during the reverted run", async () => {
+    const hang = `import { readFileSync } from "node:fs";\nif (readFileSync("src/a.txt", "utf8").trim() === "old") setInterval(() => {}, 1000); else process.exit(0);\n`;
+    const base = await pr({ ...baseFiles(), "check.mjs": hang }, proving);
+    let handler: ((s: NodeJS.Signals) => void) | undefined;
+    const signals: OnSignals = (h) => {
+      handler = h;
+      return () => undefined;
+    };
+    let timeouts = 0;
+    const after: After = (ms) => {
+      if (ms !== 5_000 && ++timeouts === 2) setImmediate(() => handler?.("SIGTERM"));
+      return () => undefined;
+    };
+    const h = harness({ signals, after });
+    const end = await prove({ dir: repo, base, out: out() }, h.deps);
+    expect(end.code).toBe(143);
+    expect(await readFile(join(repo, "src/a.txt"), "utf8")).toBe("new\n");
+    expect(await status()).toBe("");
+    expect(await present(await journalPath())).toBe(false);
+  });
+
+  it("prints a path holding a control character escaped", async () => {
+    const base = await pr({ ...baseFiles(), ".gitignore": "*.gen\n", "src/\u001b[2Jx.gen": "t\n" }, { ...proving, "src/\u001b[2Jx.gen": null });
+    await writeFile(join(repo, "src/\u001b[2Jx.gen"), "ignored\n");
+    const error = await prove({ dir: repo, base, out: out() }, harness().deps).catch((e: unknown) => e as Error);
+    expect(String(error)).toContain("src/\\u001b[2Jx.gen");
+    expect(String(error)).not.toContain("\u001b");
+    await unlink(join(repo, "src/\u001b[2Jx.gen"));
+  });
+
+  it("works through the CLI with an unreadable config folder and writes nothing in the state folder", async () => {
+    const base = await pr(baseFiles(), proving);
+    const paths = await tempPaths();
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(join(paths.configDir, "config.json"), "{}");
+    await chmod(paths.configDir, 0o000);
+    let output = "";
+    let failed = false;
+    try {
+      const program = buildProgram({
+        env: gitEnv,
+        paths,
+        run: runProcess,
+        out: (text) => {
+          output += text;
+        },
+        fail: () => {
+          failed = true;
+        },
+        interactive: async () => 0,
+        clock: new FakeClock(),
+      });
+      program.exitOverride();
+      await program.parseAsync(["node", "klyro", "prove", "--dir", repo, "--base", base, "--out", out()]);
+    } finally {
+      await chmod(paths.configDir, 0o700);
+    }
+    expect(output).toContain("Proved:");
+    expect(failed).toBe(false);
+    expect(await readdir(paths.stateDir).catch(() => [])).toEqual([]);
+  });
+});
+
+describe("runGroup", () => {
+  it("kills the whole group on timeout, a child that ignores SIGTERM included", async () => {
+    const timers: { ms: number; fn: () => void }[] = [];
+    const handle = runGroup({
+      spawn,
+      after: (ms, fn) => {
+        timers.push({ ms, fn });
+        return () => undefined;
+      },
+      kill: (pid, signal) => process.kill(pid, signal),
+      command: ["sh", "-c", "(trap '' TERM; exec sleep 30) & echo started; wait"],
+      cwd: scratch,
+      env: process.env,
+      timeoutMs: 60_000,
+    });
+    const pgid = handle.pgid ?? 0;
+    expect(pgid).toBeGreaterThan(1);
+    timers.find((t) => t.ms === 60_000)?.fn();
+    const run = await handle.done;
+    expect(run.timedOut).toBe(true);
+    let gone: string | undefined;
+    for (let i = 0; i < 1000 && gone === undefined; i += 1) {
+      try {
+        process.kill(-pgid, 0);
+        await new Promise((r) => setImmediate(r));
+      } catch (error) {
+        gone = (error as NodeJS.ErrnoException).code;
+      }
+    }
+    expect(gone).toBe("ESRCH");
+  });
+});
+
+describe("the worker's sandbox", () => {
+  it("runs klyro prove inside it: no excluded command matches and no deny rule refuses it", () => {
+    const call = "klyro prove --base origin/main --out /tmp/x.json";
+    const matches = (pattern: string) => (pattern.endsWith(" *") ? call.startsWith(pattern.slice(0, -1)) : call === pattern);
+    expect(EXCLUDED_COMMANDS.filter(matches)).toEqual([]);
+    expect(EXCLUDED_COMMANDS.some((p) => p === "klyro *" || p.startsWith("klyro prove"))).toBe(false);
+    // `klyro check *` is excluded, which is why the command is not `klyro check prove`.
+    expect(EXCLUDED_COMMANDS.filter((p) => matches(p) || "klyro check prove --base origin/main".startsWith(p.slice(0, -1)))).toEqual(["klyro check *"]);
+    const denied = WORKER_DENY.map((rule) => rule.slice("Bash(".length, -1)).filter((p) => (p.endsWith("*") ? call.startsWith(p.slice(0, -1)) : call === p));
+    expect(denied).toEqual([]);
+  });
+});
+
+describe("Klyro's own repo", () => {
+  it("names its test command in .klyro/proof.json", async () => {
+    const text = await readFile(join(import.meta.dirname, "..", ".klyro", "proof.json"), "utf8");
+    expect(parseProofSettings(text)).toEqual({ settings: { version: 1, command: ["./zuke", "test"] } });
+  });
+});

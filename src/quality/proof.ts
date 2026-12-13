@@ -1,0 +1,632 @@
+import { spawn as nodeSpawn } from "node:child_process";
+import { lstat, readdir, readFile, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path";
+import { z } from "zod";
+import { type After, type Clock, realAfter, systemClock } from "../clock.js";
+import type { Runner, RunResult } from "../exec.js";
+import { safeText } from "../text.js";
+import { isTestPath } from "./report.js";
+
+/**
+ * The revert check (SPEC "Quality gate", Proof): `klyro prove` runs the repo's
+ * test command at the PR's head, where it must pass, then with the PR's
+ * non-test files put back to the merge base and its test files kept, where it
+ * must fail. Plain code, no model. It runs in the worker's own worktree,
+ * inside its sandbox, and puts every file back however it ends: a journal in
+ * the worktree's git folder lets the next run undo a run that was killed.
+ */
+
+export const PROOF_SETTINGS = ".klyro/proof.json";
+export const JOURNAL_NAME = "klyro-proof.json";
+/** Output kept per run: only its end is ever shown. */
+const TAIL_BYTES = 64 * 1024;
+/** Lines of a failed run's output printed to the terminal. */
+const TAIL_LINES = 40;
+/** How long a stopped command's group has after SIGTERM before SIGKILL. */
+export const KILL_GRACE_MS = 5_000;
+const BASE_REF = /^origin\/[A-Za-z0-9._/-]+$/;
+
+// ---------------------------------------------------------------- settings
+
+const settingsSchema = z.strictObject({
+  version: z.literal(1),
+  command: z.array(z.string().min(1, "must not be empty")).min(1).max(20),
+  tests: z.array(z.string().min(1, "must not be empty")).min(1).max(50).optional(),
+  timeoutMinutes: z.number().int().min(1).max(60).optional(),
+});
+
+export type ProofSettings = z.infer<typeof settingsSchema>;
+
+/** The one parser of `.klyro/proof.json`: the settings, or what is wrong with them. */
+export function parseProofSettings(text: string): { settings: ProofSettings } | { problem: string } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    return { problem: `not valid JSON (${(error as Error).message})` };
+  }
+  const result = settingsSchema.safeParse(raw);
+  if (!result.success) return { problem: z.prettifyError(result.error).replaceAll("\n", " ") };
+  return { settings: result.data };
+}
+
+// ---------------------------------------------------------- classification
+
+export type ChangeStatus = "A" | "D" | "M";
+
+export interface ChangedFile {
+  readonly path: string;
+  /** A: only at the head. D: only at the merge base. M: at both (a type change too). */
+  readonly status: ChangeStatus;
+}
+
+export interface Classification {
+  /** Changed paths the settings call tests: kept at the head for the reverted run. */
+  readonly tests: readonly ChangedFile[];
+  /** Every other changed path: put back to the merge base for the reverted run. */
+  readonly reverted: readonly ChangedFile[];
+}
+
+/**
+ * Parses `git diff --raw -z --no-renames` output. A submodule entry (mode
+ * 160000 on either side) is dropped: it is neither a test nor reverted.
+ */
+export function parseRawDiff(text: string): ChangedFile[] {
+  const parts = text.split("\0");
+  const files: ChangedFile[] = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const meta = parts[i] ?? "";
+    const path = parts[i + 1] ?? "";
+    if (!meta.startsWith(":") || path === "") continue;
+    const [oldMode, newMode, , , status] = meta.slice(1).split(" ");
+    if (oldMode === "160000" || newMode === "160000") continue;
+    const letter = (status ?? "M").charAt(0);
+    files.push({ path, status: letter === "A" ? "A" : letter === "D" ? "D" : "M" });
+  }
+  return files;
+}
+
+/** Sorts changed files into tests and reverted: the `tests` globs when the settings have them, `isTestPath` otherwise. */
+export function classify(files: readonly ChangedFile[], tests: readonly string[] | undefined): Classification {
+  const isTest = (path: string) => (tests === undefined ? isTestPath(path) : tests.some((glob) => matchesGlob(path, glob)));
+  return { tests: files.filter((f) => isTest(f.path)), reverted: files.filter((f) => !isTest(f.path)) };
+}
+
+/** Why the proof is skipped, in the brief's order, or undefined when it runs. */
+export function skipReason(c: Classification): string | undefined {
+  if (!c.tests.some((f) => f.status !== "D")) return "the PR adds or changes no test file";
+  if (c.reverted.length === 0) return "the PR changes only test files, so there is nothing to revert";
+  return undefined;
+}
+
+// ------------------------------------------------------------------ runner
+
+export type Spawn = typeof nodeSpawn;
+export type Kill = (pid: number, signal?: NodeJS.Signals | 0) => void;
+
+export interface GroupRun {
+  readonly code: number;
+  readonly timedOut: boolean;
+  /** The last 64 KiB of stdout and stderr together. */
+  readonly output: string;
+}
+
+export interface GroupHandle {
+  /** The process group's id, or undefined when the command could not start. */
+  readonly pgid: number | undefined;
+  readonly done: Promise<GroupRun>;
+  /** Stops the group: SIGTERM, then SIGKILL after the grace. */
+  stop(): void;
+}
+
+export interface GroupOptions {
+  readonly spawn: Spawn;
+  readonly after: After;
+  readonly kill: Kill;
+  readonly command: readonly string[];
+  readonly cwd: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly timeoutMs: number;
+}
+
+const killGroup = (kill: Kill, pgid: number, signal: NodeJS.Signals) => {
+  try {
+    kill(-pgid, signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+};
+
+/**
+ * Runs a command without a shell in its own process group, stdin closed,
+ * keeping only the end of its output. On timeout or `stop()` the group gets
+ * SIGTERM, then SIGKILL after the grace. Once the command itself exits, what
+ * is left of its group is killed, so nothing it started outlives the run.
+ */
+export function runGroup(options: GroupOptions): GroupHandle {
+  const [program, ...args] = options.command;
+  let tail = Buffer.alloc(0);
+  const keep = (chunk: Buffer) => {
+    tail = Buffer.concat([tail, chunk]);
+    if (tail.length > TAIL_BYTES) tail = tail.subarray(tail.length - TAIL_BYTES);
+  };
+  const child = options.spawn(program ?? "", args, { cwd: options.cwd, env: options.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const pgid = child.pid;
+  let timedOut = false;
+  let stopping = false;
+  let cancelGrace: (() => void) | undefined;
+  const stop = () => {
+    if (stopping || pgid === undefined) return;
+    stopping = true;
+    killGroup(options.kill, pgid, "SIGTERM");
+    cancelGrace = options.after(KILL_GRACE_MS, () => killGroup(options.kill, pgid, "SIGKILL"));
+  };
+  const cancelTimeout = options.after(options.timeoutMs, () => {
+    timedOut = true;
+    stop();
+  });
+  child.stdout?.on("data", keep);
+  child.stderr?.on("data", keep);
+  const done = new Promise<GroupRun>((resolveRun) => {
+    let code = 1;
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      cancelTimeout();
+      keep(Buffer.from(`${program}: ${error.code === "ENOENT" ? "not found" : error.message}\n`));
+      if (pgid === undefined) resolveRun({ code: 127, timedOut: false, output: tail.toString("utf8") });
+    });
+    child.on("exit", (exitCode, signal) => {
+      code = exitCode ?? (signal !== null ? 128 + signalNumber(signal) : 1);
+      cancelTimeout();
+      if (pgid !== undefined) killGroup(options.kill, pgid, "SIGKILL");
+    });
+    child.on("close", () => {
+      cancelGrace?.();
+      resolveRun({ code, timedOut, output: tail.toString("utf8") });
+    });
+  });
+  return { pgid, done, stop };
+}
+
+const SIGNAL_NUMBERS: Partial<Record<NodeJS.Signals, number>> = { SIGHUP: 1, SIGINT: 2, SIGKILL: 9, SIGTERM: 15 };
+const signalNumber = (signal: NodeJS.Signals) => SIGNAL_NUMBERS[signal] ?? 0;
+
+// ----------------------------------------------------------------- journal
+
+const journalSchema = z.strictObject({
+  version: z.literal(1),
+  pid: z.number().int().positive(),
+  // Never 1 or less: kill(-1) would reach every process the user owns.
+  pgid: z.number().int().min(2).nullable(),
+  head: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
+  paths: z.array(z.string().min(1)).max(100_000),
+});
+
+export type Journal = z.infer<typeof journalSchema>;
+
+/** Why a path from a journal cannot be used in this worktree, or undefined. */
+async function journalPathProblem(top: string, realTop: string, path: string): Promise<string | undefined> {
+  if (isAbsolute(path)) return `${path} is absolute`;
+  if (path.split(/[\\/]/).includes("..")) return `${path} has a .. segment`;
+  const full = resolve(top, path);
+  if (!inside(top, full)) return `${path} is outside the worktree`;
+  // The deepest folder that exists must be inside the worktree by its real name too: a linked folder could lead out.
+  let dir = dirname(full);
+  for (;;) {
+    const real = await realpath(dir).catch(() => undefined);
+    if (real !== undefined) return inside(realTop, real) || real === realTop ? undefined : `${path} leads outside the worktree`;
+    if (dir === top || dirname(dir) === dir) return undefined;
+    dir = dirname(dir);
+  }
+}
+
+const inside = (root: string, path: string) => {
+  const rel = relative(root, path);
+  return rel !== "" && !rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel);
+};
+
+/** Reads the journal: undefined when there is none, or the reason it is refused. */
+export async function readJournal(file: string, top: string): Promise<Journal | undefined> {
+  const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw new Error(`${file} cannot be read: ${error.message}`);
+  });
+  if (text === undefined) return undefined;
+  const refuse = (why: string) => new Error(`${file} is not a journal klyro prove can use (${safeText(why)}); check the worktree with \`git status\`, put it back with \`git restore --source=HEAD --worktree .\` if needed, and delete the file`);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw refuse(`not valid JSON: ${(error as Error).message}`);
+  }
+  const parsed = journalSchema.safeParse(raw);
+  if (!parsed.success) throw refuse(z.prettifyError(parsed.error).replaceAll("\n", " "));
+  const realTop = await realpath(top);
+  for (const path of parsed.data.paths) {
+    const problem = await journalPathProblem(top, realTop, path);
+    if (problem !== undefined) throw refuse(problem);
+  }
+  return parsed.data;
+}
+
+/** Writes the journal to a temporary name, then renames it, so a reader never sees half of it. */
+export async function writeJournal(file: string, journal: Journal): Promise<void> {
+  const temp = `${file}.${process.pid}.tmp`;
+  await writeFile(temp, `${JSON.stringify(journal)}\n`, { mode: 0o600 });
+  await rename(temp, file);
+}
+
+// -------------------------------------------------------------------- prove
+
+export type Outcome = "skipped" | "invalid" | "head-failed" | "proved" | "not-proved";
+
+export interface RunRecord {
+  readonly code: number;
+  readonly timedOut: boolean;
+  readonly seconds: number;
+}
+
+export interface ProofResult {
+  readonly version: 1;
+  readonly head: string;
+  readonly mergeBase: string;
+  readonly base: string;
+  readonly command: readonly string[];
+  readonly tests: readonly string[];
+  readonly reverted: readonly string[];
+  readonly outcome: Outcome;
+  readonly reason?: string;
+  readonly runs: { head?: RunRecord; reverted?: RunRecord };
+}
+
+/** Subscribes to SIGINT, SIGTERM and SIGHUP; returns the unsubscribe. */
+export type OnSignals = (handler: (signal: NodeJS.Signals) => void) => () => void;
+
+export const processSignals: OnSignals = (handler) => {
+  const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const s of signals) process.on(s, handler);
+  return () => {
+    for (const s of signals) process.off(s, handler);
+  };
+};
+
+export interface ProveDeps {
+  readonly run: Runner;
+  readonly env: NodeJS.ProcessEnv;
+  readonly spawn?: Spawn;
+  readonly after?: After;
+  readonly clock?: Clock;
+  readonly kill?: Kill;
+  readonly signals?: OnSignals;
+  readonly pid?: number;
+  readonly out: (line: string) => void;
+}
+
+export interface ProveOptions {
+  readonly dir: string;
+  readonly base?: string;
+  readonly out?: string;
+  readonly restore?: boolean;
+}
+
+/** What `klyro prove` ends with: the exit code, and the result when one was written. */
+export interface ProveEnd {
+  readonly code: number;
+  readonly result?: ProofResult;
+}
+
+const EXIT_ON: Record<string, number> = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
+
+type Git = (args: readonly string[], input?: string) => Promise<RunResult>;
+
+const shown = (command: readonly string[]) => safeText(command.join(" "));
+const list = (paths: readonly string[]) => safeText(paths.slice(0, 10).join(", ") + (paths.length > 10 ? ` and ${paths.length - 10} more` : ""));
+const splitZ = (text: string) => text.split("\0").filter((f) => f !== "");
+
+/** Paths from `git status --porcelain -z`, without the two status letters. */
+const statusPaths = (text: string) => splitZ(text).map((entry) => entry.slice(3));
+
+export async function prove(options: ProveOptions, deps: ProveDeps): Promise<ProveEnd> {
+  const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal));
+  const clock = deps.clock ?? systemClock;
+  const say = (line: string) => deps.out(line);
+
+  if (options.restore === true) {
+    if (options.base !== undefined || options.out !== undefined) throw new Error("--restore takes only --dir");
+  } else {
+    if (options.base === undefined) throw new Error("--base is required: the PR's base branch as origin/<branch> (gh pr view --json baseRefName), fetched with `klyro worker fetch`");
+    if (!BASE_REF.test(options.base)) throw new Error(`--base must be origin/<branch>, such as origin/main, not "${safeText(options.base)}"`);
+    if (options.out === undefined) throw new Error("--out is required: a file outside the worktree for the result");
+  }
+
+  const dir = resolve(options.dir);
+  const plainGit = (cwd: string): Git => (args, input) =>
+    deps.run("git", ["-C", cwd, "-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null", ...args], { env: deps.env, timeoutMs: 120_000, ...(input !== undefined ? { input } : {}) });
+  const topResult = await plainGit(dir)(["rev-parse", "--show-toplevel", "--absolute-git-dir"]);
+  if (topResult.code !== 0) throw new Error(`${safeText(dir)} is not a git worktree: ${safeText(topResult.stderr.trim())}`);
+  const [top = "", gitDir = ""] = topResult.stdout.trim().split("\n");
+  const git = plainGit(top);
+  const journalFile = join(gitDir, JOURNAL_NAME);
+
+  if (options.out !== undefined) {
+    const out = resolve(options.out);
+    const realTop = await realpath(top);
+    const realOut = join(await realpath(dirname(out)).catch(() => dirname(out)), basename(out));
+    if (out === top || inside(top, out) || realOut === realTop || inside(realTop, realOut)) {
+      throw new Error(`--out ${safeText(out)} is inside the worktree, where it could be committed; write it to the temp folder instead`);
+    }
+  }
+
+  // A journal first: a run going on, or one that was killed.
+  const journal = await readJournal(journalFile, top);
+  if (journal !== undefined) {
+    if (alive(kill, journal.pid)) throw new Error(`another klyro prove is running (pid ${journal.pid}); wait for it, or, once you are sure it is gone, check the worktree and delete ${journalFile}`);
+    if (journal.pgid !== null) killGroup(kill, journal.pgid, "SIGKILL");
+    const restored = await restoreFiles(git, top, journal.head, journal.paths);
+    if (restored.problem !== undefined) throw new Error(`the worktree could not be restored from ${journalFile}: ${restored.problem}`);
+    await unlink(journalFile).catch(() => undefined);
+    say(`Restored ${journal.paths.length} file${journal.paths.length === 1 ? "" : "s"} to ${journal.head.slice(0, 7)} from an interrupted klyro prove.`);
+  }
+  if (options.restore === true) {
+    if (journal === undefined) say("Nothing to restore: no interrupted klyro prove.");
+    return { code: 0 };
+  }
+  const base = options.base ?? "";
+  const outFile = resolve(options.out ?? "");
+
+  const dirty = await git(["status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=dirty"]);
+  if (dirty.code !== 0) throw new Error(`git status failed in ${safeText(top)}: ${safeText(dirty.stderr.trim())}`);
+  if (dirty.stdout !== "") throw new Error(`the worktree has changes or files that are not committed (${list(statusPaths(dirty.stdout))}); commit or remove them first, so every file can be put back`);
+
+  const headResult = await git(["rev-parse", "--verify", "HEAD^{commit}"]);
+  const baseResult = await git(["rev-parse", "--verify", "--quiet", `${base}^{commit}`]);
+  if (baseResult.code !== 0) throw new Error(`${safeText(base)} does not resolve here; fetch it with \`klyro worker fetch\``);
+  const head = headResult.stdout.trim();
+  const mb = await git(["merge-base", base, "HEAD"]);
+  if (mb.code !== 0) throw new Error(`${safeText(base)} and HEAD have no merge base`);
+  const mergeBase = mb.stdout.trim();
+
+  const write = async (result: ProofResult, code: number, line: string): Promise<ProveEnd> => {
+    await writeFile(outFile, `${JSON.stringify(result, null, 2)}\n`);
+    say(line);
+    return { code, result };
+  };
+  const partial = { version: 1 as const, head, mergeBase, base };
+
+  const listed = await git(["ls-tree", "-z", mergeBase, "--", PROOF_SETTINGS]);
+  if (listed.stdout === "") {
+    const reason = `no ${PROOF_SETTINGS} at the merge base, so the test command is unknown`;
+    return write({ ...partial, command: [], tests: [], reverted: [], outcome: "skipped", reason, runs: {} }, 0, `Skipped: ${reason}.`);
+  }
+  const blob = await git(["cat-file", "blob", `${mergeBase}:${PROOF_SETTINGS}`]);
+  const parsed = blob.code === 0 ? parseProofSettings(blob.stdout) : { problem: `not a file (${blob.stderr.trim()})` };
+  if ("problem" in parsed) {
+    const reason = `${PROOF_SETTINGS} at the merge base is invalid: ${parsed.problem}`;
+    return write({ ...partial, command: [], tests: [], reverted: [], outcome: "invalid", reason, runs: {} }, 1, `Invalid: ${safeText(reason)}`);
+  }
+  const settings = parsed.settings;
+  const command = settings.command;
+
+  const diff = await git(["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=dirty", mergeBase, "HEAD"]);
+  if (diff.code !== 0) throw new Error(`git diff failed: ${safeText(diff.stderr.trim())}`);
+  const classes = classify(parseRawDiff(diff.stdout), settings.tests);
+  const record = { ...partial, command, tests: classes.tests.map((f) => f.path), reverted: classes.reverted.map((f) => f.path) };
+  const skip = skipReason(classes);
+  if (skip !== undefined) return write({ ...record, outcome: "skipped", reason: skip, runs: {} }, 0, `Skipped: ${skip}.`);
+
+  const headFiles = new Set(splitZ((await git(["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"])).stdout));
+  const headDirs = new Set([...headFiles].flatMap(ancestors));
+  const refusal = await precheck(top, classes.reverted, headFiles, headDirs);
+  if (refusal !== undefined) throw new Error(`${refusal}; nothing was changed. Move it out of the way and run klyro prove again`);
+
+  const timeoutMs = (settings.timeoutMinutes ?? 10) * 60_000;
+  const state: Journal = { version: 1, pid: deps.pid ?? process.pid, pgid: null, head, paths: record.reverted };
+  let interrupted: NodeJS.Signals | undefined;
+  let active: GroupHandle | undefined;
+  const unsubscribe = (deps.signals ?? processSignals)((signal) => {
+    interrupted ??= signal;
+    active?.stop();
+  });
+  try {
+    await writeJournal(journalFile, state);
+    const runOnce = async (): Promise<{ run: GroupRun; rec: RunRecord }> => {
+      const started = clock.now();
+      const handle = runGroup({ spawn: deps.spawn ?? nodeSpawn, after: deps.after ?? realAfter, kill, command, cwd: top, env: deps.env, timeoutMs });
+      active = handle;
+      if (handle.pgid !== undefined) await writeJournal(journalFile, { ...state, pgid: handle.pgid });
+      if (interrupted !== undefined) handle.stop();
+      const run = await handle.done;
+      active = undefined;
+      return { run, rec: { code: run.code, timedOut: run.timedOut, seconds: Math.round((clock.now() - started) / 1000) } };
+    };
+    const finishInterrupted = async (signal: NodeJS.Signals): Promise<ProveEnd> => {
+      const restored = await restoreFiles(git, top, head, record.reverted);
+      if (restored.problem !== undefined) {
+        say(`Interrupted by ${signal}, and the worktree could not be restored: ${restored.problem}. The journal ${journalFile} is kept; run \`klyro prove --restore\`.`);
+        return { code: 1 };
+      }
+      await unlink(journalFile).catch(() => undefined);
+      say(`Interrupted by ${signal}; the worktree is restored.`);
+      return { code: EXIT_ON[signal] ?? 1 };
+    };
+
+    // The head run.
+    const first = await runOnce();
+    if (interrupted !== undefined) return await finishInterrupted(interrupted);
+    const runs: { head?: RunRecord; reverted?: RunRecord } = { head: first.rec };
+    const headFailed = async (reason: string, output: string | undefined): Promise<ProveEnd> => {
+      await unlink(journalFile).catch(() => undefined);
+      const end = await write({ ...record, outcome: "head-failed", reason, runs }, 1, `Head failed: ${reason}`);
+      if (output !== undefined) printTail(say, output);
+      return end;
+    };
+    if (first.run.timedOut) return await headFailed(`\`${shown(command)}\` timed out at the head after ${timeoutMs / 60_000} min`, first.run.output);
+    if (first.run.code !== 0) return await headFailed(`\`${shown(command)}\` fails at the head`, first.run.output);
+    const changed = await git(["status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
+    if (changed.stdout !== "") return await headFailed(`\`${shown(command)}\` changes tracked files (${list(statusPaths(changed.stdout))})`, undefined);
+
+    // The revert.
+    const reverted = await revertFiles(git, top, mergeBase, classes.reverted);
+    if (reverted !== undefined) {
+      const restored = await restoreFiles(git, top, head, record.reverted);
+      if (restored.problem !== undefined) {
+        say(`The revert failed (${reverted}) and the worktree could not be restored: ${restored.problem}. The journal ${journalFile} is kept; run \`klyro prove --restore\`.`);
+        return { code: 1 };
+      }
+      await unlink(journalFile).catch(() => undefined);
+      throw new Error(`the revert failed, and the worktree is restored: ${reverted}`);
+    }
+    if (interrupted !== undefined) return await finishInterrupted(interrupted);
+
+    // The reverted run.
+    const second = await runOnce();
+    if (interrupted !== undefined) return await finishInterrupted(interrupted);
+    runs.reverted = second.rec;
+
+    const restored = await restoreFiles(git, top, head, record.reverted);
+    if (restored.problem !== undefined) {
+      say(`The worktree could not be restored after the runs: ${restored.problem}. The journal ${journalFile} is kept; move what is in the way and run \`klyro prove --restore\`.`);
+      return { code: 1 };
+    }
+    await unlink(journalFile).catch(() => undefined);
+    const after = await git(["status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
+    if (after.stdout !== "") {
+      say(`The restore left files that differ from the head: ${list(statusPaths(after.stdout))}.`);
+      return { code: 1 };
+    }
+    const untracked = await git(["status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
+    const made = statusPaths(untracked.stdout);
+    if (made.length > 0) say(`The test command left untracked files, kept in place: ${list(made)}.`);
+
+    if (second.run.code !== 0 || second.run.timedOut) {
+      const n = record.reverted.length;
+      const reason = `Proved: \`${shown(command)}\` passes at the head and fails without the change (${n} file${n === 1 ? "" : "s"} reverted)${second.run.timedOut ? " (timed out without the change)" : ""}`;
+      return await write({ ...record, outcome: "proved", reason, runs }, 0, reason);
+    }
+    const reason = `\`${shown(command)}\` passes without the change: no test fails when the PR's non-test files are reverted`;
+    const end = await write({ ...record, outcome: "not-proved", reason, runs }, 1, `Not proved: ${reason}`);
+    printTail(say, second.run.output);
+    return end;
+  } finally {
+    unsubscribe();
+  }
+}
+
+function alive(kill: Kill, pid: number): boolean {
+  try {
+    kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function printTail(say: (line: string) => void, output: string): void {
+  const lines = output.replace(/\n$/, "").split("\n").slice(-TAIL_LINES);
+  if (lines.length === 1 && lines[0] === "") return;
+  say("Last lines of its output:");
+  for (const line of lines) say(`  ${safeText(line)}`);
+}
+
+/** Every folder a repo path is inside, nearest last: `a/b/c` gives `a`, `a/b`. */
+function ancestors(path: string): string[] {
+  const parts = path.split("/");
+  return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
+}
+
+const exists = (path: string) => lstat(path).then((s) => s, () => undefined);
+
+/** Every entry under a folder on disk, as repo paths. */
+async function walk(top: string, path: string): Promise<{ path: string; dir: boolean }[]> {
+  const entries = await readdir(join(top, path), { withFileTypes: true, recursive: true });
+  return entries.map((e) => ({ path: relative(top, join(e.parentPath, e.name)).split(sep).join("/"), dir: e.isDirectory() }));
+}
+
+/**
+ * Why the revert must not start, or undefined: something on disk at a path
+ * the revert writes or deletes, or at a folder it goes through, that HEAD does
+ * not track; or something HEAD does not track inside a folder that the revert
+ * or the restore must turn into a file.
+ */
+async function precheck(top: string, reverted: readonly ChangedFile[], headFiles: ReadonlySet<string>, headDirs: ReadonlySet<string>): Promise<string | undefined> {
+  const tracked = (path: string, dir: boolean) => (dir ? headDirs.has(path) : headFiles.has(path));
+  for (const file of reverted) {
+    for (const path of [file.path, ...ancestors(file.path)]) {
+      const info = await exists(join(top, path));
+      if (info !== undefined && !tracked(path, info.isDirectory())) return `${safeText(path)} is on disk but not tracked at HEAD, and the revert would overwrite or delete it`;
+    }
+  }
+  for (const file of reverted) {
+    const info = await exists(join(top, file.path));
+    if (info === undefined || !info.isDirectory()) continue;
+    const stray = (await walk(top, file.path)).find((e) => !tracked(e.path, e.dir));
+    if (stray !== undefined) return `${safeText(stray.path)} is not tracked at HEAD and is inside ${safeText(file.path)}, a folder the revert or the restore must replace with a file`;
+  }
+  return undefined;
+}
+
+/**
+ * Unlinks the files at these paths (a folder is never removed with its
+ * contents) and then each folder this left empty, up to the worktree's top.
+ * No folder on the way may be a link, so nothing outside the worktree is touched.
+ */
+async function deleteFiles(top: string, paths: readonly string[]): Promise<void> {
+  for (const path of paths) {
+    const full = join(top, path);
+    for (const dir of ancestors(path)) {
+      const info = await exists(join(top, dir));
+      if (info?.isSymbolicLink() === true) throw new Error(`${safeText(dir)} is a link, so ${safeText(path)} is not removed`);
+    }
+    const info = await exists(full);
+    if (info === undefined || info.isDirectory()) continue;
+    await unlink(full);
+  }
+  for (const path of paths) {
+    for (const dir of ancestors(path).reverse()) {
+      const removed = await rmdir(join(top, dir)).then(() => true, () => false);
+      if (!removed) break;
+    }
+  }
+}
+
+/** `git restore --worktree` from a commit, paths given on stdin so none is read as an option or a pattern. */
+async function restoreFrom(git: Git, source: string, paths: readonly string[]): Promise<string | undefined> {
+  if (paths.length === 0) return undefined;
+  const result = await git(["--literal-pathspecs", "restore", `--source=${source}`, "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"], `${paths.join("\0")}\0`);
+  return result.code === 0 ? undefined : result.stderr.trim() || `git restore exited ${result.code}`;
+}
+
+/** Puts the reverted paths back to the merge base. Returns why it failed, or undefined. */
+async function revertFiles(git: Git, top: string, mergeBase: string, reverted: readonly ChangedFile[]): Promise<string | undefined> {
+  try {
+    await deleteFiles(top, reverted.filter((f) => f.status === "A").map((f) => f.path));
+    return await restoreFrom(git, mergeBase, reverted.filter((f) => f.status !== "A").map((f) => f.path));
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+/**
+ * Puts these paths back to `head`: deletes those `head` does not have, then
+ * restores the rest from it. The index is never touched. On failure it names
+ * the paths, and what is in the way that `head` does not track.
+ */
+export async function restoreFiles(git: Git, top: string, head: string, paths: readonly string[]): Promise<{ problem?: string }> {
+  try {
+    if (paths.length === 0) return {};
+    const tree = await git(["ls-tree", "-r", "-z", "--name-only", "--full-tree", head]);
+    if (tree.code !== 0) return { problem: `${head.slice(0, 7)} cannot be read: ${safeText(tree.stderr.trim())}` };
+    const atHead = new Set(splitZ(tree.stdout));
+    const present = paths.filter((p) => atHead.has(p));
+    await deleteFiles(top, paths.filter((p) => !atHead.has(p)));
+    const blocked: string[] = [];
+    for (const path of present) {
+      const info = await exists(join(top, path));
+      if (info?.isDirectory() === true) blocked.push(...(await walk(top, path)).filter((e) => !e.dir).map((e) => e.path));
+    }
+    if (blocked.length > 0) return { problem: `untracked files are in the way of ${list(present.filter((p) => blocked.some((b) => b.startsWith(`${p}/`))))}: ${list(blocked)}` };
+    const failed = await restoreFrom(git, head, present);
+    return failed === undefined ? {} : { problem: `${safeText(failed)} (paths: ${list(present)})` };
+  } catch (error) {
+    return { problem: safeText((error as Error).message) };
+  }
+}
