@@ -1017,6 +1017,7 @@ describe("klyro check scan on a real repo", () => {
     // A file without a filter is really changed, so the filter is not mentioned.
     await writeFile(join(c.wt, ".gitattributes"), "*.txt filter=Evil.x\n");
     await expect(scanOf(c.wt, join(c.root, "state"), c.run)).rejects.toThrow(/covers exactly HEAD$/);
+    // 20 s: real git and scanners timed out at 5177 ms on the macOS runner under full-suite load (friction F-f1a501).
   }, 20_000);
 
   it("still asks for a review of a submodule moved after the reviewed head", async () => {
