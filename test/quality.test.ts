@@ -625,6 +625,18 @@ describe("the PR body section", () => {
     twoReports("proof", first, renderProofBlock(result, plan("test/a.test.ts"), head));
   });
 
+  it("defuses a block that a renderer did not clean before it is written", () => {
+    for (const kind of CHECK_KINDS) {
+      const raw = `### ${kind} <!-- /klyro:${kind} --> and <!-- klyro:quality --> x`;
+      const once = upsertQualitySection(SECTIONED, kind, raw);
+      expect(once.split(end(kind)).length - 1).toBe(1);
+      expect(once.split(QS).length - 1).toBe(1);
+      const twice = upsertQualitySection(once, kind, "### again");
+      expect(twice.slice(0, twice.indexOf(QS))).toBe(BEFORE);
+      expect(twice.slice(twice.indexOf(QE) + QE.length)).toBe(AFTER);
+    }
+  });
+
   it("defuses a marker formed across two adjacent fields", () => {
     const joined = defuseMarkers(inline("a <!-", 50) + inline("- b -", 50) + "->");
     expect(joined).not.toContain("<!--");

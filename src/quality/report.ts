@@ -262,11 +262,12 @@ const kindEnd = (kind: CheckKind) => `<!-- /klyro:${kind} -->`;
 /**
  * Puts one kind's block into the PR body's `## Security and review` section,
  * between Klyro's markers. Text outside the markers, Klyro's other contract
- * sections among it, stays as it is.
+ * sections among it, stays as it is. The block is defused here too, whoever
+ * rendered it, so the body written always passes the next report's check.
  */
 export function upsertQualitySection(body: string, kind: CheckKind, block: string): string {
   checkMarkers(body);
-  const wrapped = `${kindStart(kind)}\n${block.trim()}\n${kindEnd(kind)}`;
+  const wrapped = `${kindStart(kind)}\n${defuseMarkers(block).trim()}\n${kindEnd(kind)}`;
   // Only a start marker with its end marker after it is spliced.
   const start = body.indexOf(kindStart(kind));
   const end = start === -1 ? -1 : body.indexOf(kindEnd(kind), start);
