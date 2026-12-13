@@ -468,6 +468,10 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     if (first.run.timedOut) return await headFailed(`\`${shown(command)}\` timed out at the head after ${timeoutMs / 60_000} min`, first.run.output);
     if (first.run.code !== 0) return await headFailed(`\`${shown(command)}\` fails at the head`, first.run.output);
     const changed = await git(["status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
+    if (changed.code !== 0) {
+      await unlink(journalFile).catch(() => undefined);
+      throw new Error(`git status failed after the head run, so nothing was reverted: ${safeText(changed.stderr.trim())}`);
+    }
     if (changed.stdout !== "") return await headFailed(`\`${shown(command)}\` changes tracked files (${list(statusPaths(changed.stdout))})`, undefined);
 
     // The head run may have made ignored files where the revert writes: check again, as nothing is changed yet.
@@ -502,11 +506,13 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     }
     await unlink(journalFile).catch(() => undefined);
     const after = await git(["status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
+    if (after.code !== 0) throw new Error(`git status failed after the restore, so it cannot be checked; run git status yourself: ${safeText(after.stderr.trim())}`);
     if (after.stdout !== "") {
       say(`The restore left files that differ from the head: ${list(statusPaths(after.stdout))}.`);
       return { code: 1 };
     }
     const untracked = await git(["status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
+    if (untracked.code !== 0) throw new Error(`git status failed after the restore: ${safeText(untracked.stderr.trim())}`);
     const made = statusPaths(untracked.stdout);
     if (made.length > 0) say(`The test command left untracked files, kept in place: ${list(made)}.`);
 

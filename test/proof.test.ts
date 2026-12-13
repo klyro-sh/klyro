@@ -211,6 +211,18 @@ describe("klyro prove", () => {
     expect(await present(out())).toBe(false);
   });
 
+  it("fails, rather than going on, when git status fails after the head run", async () => {
+    const base = await pr(baseFiles(), proving);
+    let statuses = 0;
+    const run: typeof runProcess = async (program, args, options) =>
+      args.includes("status") && ++statuses === 2 ? { code: 128, stdout: "", stderr: "fatal: index broken" } : runProcess(program, args, options);
+    const h = harness({ run });
+    await expect(prove({ dir: repo, base, out: out() }, h.deps)).rejects.toThrow("git status failed after the head run, so nothing was reverted: fatal: index broken");
+    expect(h.afters.filter((a) => a.ms === 600_000)).toHaveLength(1);
+    expect(await present(await journalPath())).toBe(false);
+    expect(await status()).toBe("");
+  });
+
   it("reads .klyro/proof.json at the merge base only, and refuses an invalid one", async () => {
     const base = await pr(baseFiles(), { ...proving, ".klyro/proof.json": JSON.stringify({ version: 1, command: ["true"] }) });
     const h = harness();
