@@ -286,7 +286,7 @@ export class OverlapChecker {
     }
     const viewer = new ViewerOnce(this.deps.pulls, notes);
     for (const { ticket, track } of candidates) {
-      const got = await this.compare(ticket, viewer, notes);
+      const got = await this.filesOf(ticket, viewer, notes);
       if (got !== undefined) compared.push({ ticket, track, ...(got.pull !== undefined ? { pull: got.pull } : {}), files: withoutShared(got.files) });
     }
 
@@ -317,11 +317,11 @@ export class OverlapChecker {
   }
 
   /** A ticket's files and counted PR, or undefined when it is not compared. */
-  private async compare(ticket: Ticket, viewer: ViewerOnce, notes: string[]): Promise<{ files: ReadonlySet<string>; pull?: IssueRef } | undefined> {
+  private async filesOf(ticket: Ticket, viewer: ViewerOnce, notes: string[]): Promise<{ files: ReadonlySet<string>; pull?: IssueRef } | undefined> {
     if (!COMPARED.has(ticket.status)) return undefined;
     const name = formatIssueRef(ticket.ref);
     const byBrief = async (): Promise<{ files: ReadonlySet<string> } | undefined> => {
-      const files = await this.briefFiles(ticket.ref, notes);
+      const files = await this.readBriefFiles(ticket.ref, notes);
       if (files !== undefined) return { files: new Set(files) };
       notes.push(`${name}: neither its brief nor a pull request gives files to compare; it is left out`);
       return undefined;
@@ -349,12 +349,12 @@ export class OverlapChecker {
       return brief === undefined ? undefined : { ...brief, pull: pull.ref };
     }
     if (!pull.draft && ticket.status !== "ready") return { files: pullFiles, pull: pull.ref };
-    for (const file of (await this.briefFiles(ticket.ref, notes)) ?? []) pullFiles.add(file);
+    for (const file of (await this.readBriefFiles(ticket.ref, notes)) ?? []) pullFiles.add(file);
     return { files: pullFiles, pull: pull.ref };
   }
 
   /** The files a ticket's brief names, or undefined, with a note, when the brief cannot be used. */
-  private async briefFiles(ref: IssueRef, notes: string[]): Promise<string[] | undefined> {
+  private async readBriefFiles(ref: IssueRef, notes: string[]): Promise<string[] | undefined> {
     const name = formatIssueRef(ref);
     let read;
     try {
