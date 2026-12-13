@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -355,6 +355,26 @@ describe("klyro track and ticket commands", () => {
     };
     return run;
   }
+
+  it("adds a ticket only in the track's repo or selfImprovement.repo, from a body file in this folder or the temp folder", async () => {
+    const gh = new FakeGitHub();
+    sampleTrack(gh);
+    const klyro = await cli(gh);
+    await klyro("track", "add", "octo/app#1");
+    const dir = await tempDir();
+    const file = join(dir, "body.md");
+    await writeFile(file, "evidence\n");
+    const before = gh.requests.length;
+    await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", file, "--repo", "someone/else")).rejects.toThrow(
+      "a ticket on octo/app#1 goes in octo/app or totollygeek/klyro (selfImprovement.repo), not someone/else",
+    );
+    await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", file, "--repo", "-bad/x")).rejects.toThrow(/is not a repository/);
+    await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", "/etc/hosts")).rejects.toThrow(/must be in this folder or the temp folder/);
+    // Nothing reached GitHub for a refused one.
+    expect(gh.requests.length).toBe(before);
+    expect(await klyro("ticket", "add", "octo/app#1", "--title", "Fix it", "--body-file", file)).toBe("octo/app#10 is a new ticket on octo/app#1.\n");
+    expect(gh.issue("octo/app#10")).toMatchObject({ title: "Fix it", body: "evidence\n", labels: ["klyro:new"] });
+  });
 
   it("adds a track, shows it, moves a ticket and lists tracks", async () => {
     const gh = new FakeGitHub();

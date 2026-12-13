@@ -1,10 +1,26 @@
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { sep } from "node:path";
 import type { Command } from "commander";
 import { createTrackService, settingsService, trackRegistry, type ContextDeps } from "../context.js";
 import { whyNotStartable } from "../tickets/model.js";
-import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
+import { formatIssueRef, parseIssueRef, parseRepo } from "../tickets/ref.js";
 import { STATUSES } from "../tickets/status.js";
-import { InvalidRequest } from "../refusal.js";
+import { InvalidRequest, Refusal } from "../refusal.js";
+import { loadConfig } from "../config.js";
+
+/**
+ * The body file's real path, when it lies in the current folder or the temp
+ * folder: a session writes it there, and nothing else on the Mac is posted.
+ */
+async function bodyFileHere(file: string): Promise<string> {
+  const path = await realpath(file);
+  const roots = await Promise.all([process.cwd(), tmpdir(), process.env.TMPDIR ?? tmpdir()].map((d) => realpath(d).catch(() => d)));
+  if (!roots.some((root) => path === root || path.startsWith(`${root}${sep}`))) {
+    throw new InvalidRequest(`--body-file must be in this folder or the temp folder, not ${file}`);
+  }
+  return path;
+}
 import { safeText } from "../text.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 
@@ -12,13 +28,6 @@ export interface CommandIo {
   readonly out: (text: string) => void;
   /** Marks the run as failed without stopping it. */
   readonly fail: () => void;
-}
-
-/** `owner/repo`, as `--repo` takes it. */
-function parseRepo(value: string): { owner: string; repo: string } {
-  const m = /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(value.trim());
-  if (m === null) throw new InvalidRequest(`"${value}" is not owner/repo`);
-  return { owner: m[1] ?? "", repo: m[2] ?? "" };
 }
 
 /** `klyro track …` and `klyro ticket …`. */
@@ -118,7 +127,13 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .action(async (track: string, options: { title: string; bodyFile: string; repo?: string }) => {
       const parent = parseIssueRef(track);
       const repo = options.repo === undefined ? parent : parseRepo(options.repo);
-      const body = await readFile(options.bodyFile, "utf8");
+      // Only where a fix belongs: the track's own repo, or the one the triage sends Klyro's fixes to. Checked before GitHub is called.
+      const { selfImprovement } = (await loadConfig(deps.paths.configFile)).config;
+      const allowed = [`${parent.owner}/${parent.repo}`, selfImprovement.repo].map((r) => r.toLowerCase());
+      if (!allowed.includes(`${repo.owner}/${repo.repo}`.toLowerCase())) {
+        throw new Refusal(`a ticket on ${formatIssueRef(parent)} goes in ${parent.owner}/${parent.repo} or ${selfImprovement.repo} (selfImprovement.repo), not ${repo.owner}/${repo.repo}`);
+      }
+      const body = await readFile(await bodyFileHere(options.bodyFile), "utf8");
       const ref = await (await service()).addTicket(parent, options.title, body, repo);
       print(`${formatIssueRef(ref)} is a new ticket on ${formatIssueRef(parent)}.`);
     });

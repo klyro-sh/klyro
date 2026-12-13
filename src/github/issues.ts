@@ -10,6 +10,7 @@ import {
   type TicketStatus,
 } from "../tickets/status.js";
 import type { GitHubClient } from "./client.js";
+import { Refusal } from "../refusal.js";
 
 /** GitHub allows 100 sub-issues per parent, so one page reads them all, in one consistent order. */
 const SUB_ISSUES_PER_TRACK = 100;
@@ -404,7 +405,7 @@ export async function createTicket(client: GitHubClient, track: IssueRef, repo: 
   try {
     await client.rest.issues.addSubIssue({ owner: track.owner, repo: track.repo, issue_number: track.number, sub_issue_id: Number(data.id) });
   } catch (error) {
-    throw new Error(`opened ${formatIssueRef(ref)} but could not add it to ${formatIssueRef(track)} (${(error as Error).message}); add it as a sub-issue by hand, or close it`);
+    throw new Refusal(`opened ${formatIssueRef(ref)} but could not add it to ${formatIssueRef(track)} (${(error as Error).message}); add it as a sub-issue by hand, or close it`);
   }
   return ref;
 }
