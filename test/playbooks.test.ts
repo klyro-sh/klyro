@@ -1016,7 +1016,10 @@ describe("quality gate reviewer agents", () => {
     expect(manager).toContain("| `quality-gate-missing` |");
     expect(manager).toContain("| `scenario-missing` |");
     // The runner's overlap hold, right after brief-not-reviewed.
-    expect(manager).toMatch(/\| `brief-not-reviewed` \|[^\n]*\n\| `overlap` \| The runner holds this ready ticket[^\n]*klyro overlaps accept <ticket> <other>/);
+    const rows = manager.split("\n");
+    const notReviewed = rows.findIndex((r) => r.startsWith("| `brief-not-reviewed` |"));
+    expect(rows[notReviewed + 1]).toContain("| `overlap` | The runner holds this ready ticket");
+    expect(rows[notReviewed + 1]).toContain("klyro overlaps accept <ticket> <other>");
     expect(worker).toContain("klyro check report --kind scenario");
   });
 });
