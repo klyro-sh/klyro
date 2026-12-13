@@ -184,7 +184,7 @@ export class WebViews {
 
   async settings(): Promise<SettingsView> {
     const [config, entries, log] = await Promise.all([this.deps.config(), this.deps.registry.list(), this.deps.settings.recent()]);
-    // `small` is not on the page yet; the settings schema lists the four role keys only.
+    // Hidden on purpose: `sessions.worker.small` stays off this view until klyro-sh/klyro#88 adds it to settingsSchema and the page.
     const { small: _small, ...worker } = config.sessions.worker;
     return {
       settings: {
