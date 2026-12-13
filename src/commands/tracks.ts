@@ -4,7 +4,7 @@ import { sep } from "node:path";
 import type { Command } from "commander";
 import { createTrackService, settingsService, trackRegistry, type ContextDeps } from "../context.js";
 import { whyNotStartable } from "../tickets/model.js";
-import { formatIssueRef, parseIssueRef, parseRepo } from "../tickets/ref.js";
+import { formatIssueRef, parseIssueRef, parseRepo, sameIssue } from "../tickets/ref.js";
 import { STATUSES } from "../tickets/status.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
@@ -130,11 +130,14 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .action(async (track: string, options: { title: string; bodyFile: string; repo?: string }) => {
       const parent = parseIssueRef(track);
       const repo = options.repo === undefined ? parent : parseRepo(options.repo);
-      // Only where a fix belongs: the track's own repo, or the one the triage sends Klyro's fixes to. Checked before GitHub is called.
+      // Only where a fix belongs: the track's own repo, and on the triage's track (selfImprovement.track) also the
+      // repo Klyro's fixes go to. Checked before GitHub is called.
       const { selfImprovement } = (await loadConfig(deps.paths.configFile)).config;
-      const allowed = [`${parent.owner}/${parent.repo}`, selfImprovement.repo].map((r) => r.toLowerCase());
-      if (!allowed.includes(`${repo.owner}/${repo.repo}`.toLowerCase())) {
-        throw new Refusal(`a ticket on ${formatIssueRef(parent)} goes in ${parent.owner}/${parent.repo} or ${selfImprovement.repo} (selfImprovement.repo), not ${repo.owner}/${repo.repo}`);
+      const triageTrack = selfImprovement.track !== null && sameIssue(parseIssueRef(selfImprovement.track), parent);
+      const allowed = [`${parent.owner}/${parent.repo}`, ...(triageTrack ? [selfImprovement.repo] : [])];
+      if (!allowed.some((r) => r.toLowerCase() === `${repo.owner}/${repo.repo}`.toLowerCase())) {
+        const also = triageTrack ? ` or ${selfImprovement.repo} (selfImprovement.repo)` : "";
+        throw new Refusal(`a ticket on ${formatIssueRef(parent)} goes in ${parent.owner}/${parent.repo}${also}, not ${repo.owner}/${repo.repo}`);
       }
       const body = await readFile(await bodyFileHere(options.bodyFile, process.cwd(), deps.env), "utf8");
       const ref = await (await service()).addTicket(parent, options.title, body, repo);
