@@ -34,7 +34,13 @@ export const RESTORE_PROMPT = {
 
 export const LOCK_HELD = "the sessions lock is held; the next run tries again";
 export const NOT_GONE = "it is running again or was stopped";
-const RATE_LIMITED = "GitHub is rate limited; its track was not read fresh";
+/**
+ * Reasons that clear on their own: the manager skill's `worker-gone` row
+ * tells the manager to wait on a line starting with either, so a test pins
+ * both to that text.
+ */
+export const RATE_LIMITED = "GitHub is rate limited; its track was not read fresh";
+export const TRACK_UNREAD = "its track could not be read";
 const NOT_A_CONVERSATION = "its transcript is not a Claude Code conversation";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Ticket statuses whose worker should still run. */
@@ -192,7 +198,7 @@ export class SessionRestore {
     let lockHeld = false;
     for (const record of candidates) {
       const entry = { session: record.name, ref: record.ref };
-      const verdict = "error" in tracks ? fail(`its track could not be read: ${tracks.error}`) : trackVerdict(record, tracks);
+      const verdict = "error" in tracks ? fail(`${TRACK_UNREAD}: ${tracks.error}`) : trackVerdict(record, tracks);
       const checked = "ok" in verdict ? await this.checks(record) : verdict;
       if ("skip" in checked) {
         report.skipped.push({ ...entry, why: checked.skip });
@@ -242,7 +248,8 @@ export class SessionRestore {
   private async finish(report: RestoreReport): Promise<RestoreReport> {
     if (report.dryRun) return report;
     const at = new Date(this.deps.clock.now()).toISOString();
-    const file = { version: 1, at, restored: report.restored, failed: report.failed };
+    // Typed by the schema doctor reads it with, so the two cannot drift apart.
+    const file: RestoreFile = { version: 1, at, restored: report.restored, failed: report.failed };
     try {
       await writeFileAtomic(restoreFile(this.deps.sessions.stateDir), `${JSON.stringify(file, null, 2)}\n`);
     } catch (error) {
@@ -339,8 +346,8 @@ function trackVerdict(record: SessionRecord, results: TrackResults): Verdict {
   if (record.role === "manager") {
     const own = results.find((r) => sameRef(r.entry.ref, record.ref));
     if (own === undefined) return skip("its track is no longer registered");
-    if (own.error !== undefined) return fail(`its track could not be read: ${own.error.message}`);
-    if (own.view === undefined) return fail("its track could not be read: no view");
+    if (own.error !== undefined) return fail(`${TRACK_UNREAD}: ${own.error.message}`);
+    if (own.view === undefined) return fail(`${TRACK_UNREAD}: no view`);
     if (!own.view.fresh) return fail(RATE_LIMITED);
     if (own.view.track.closed) return skip("its track is closed");
     return OK;
@@ -356,7 +363,7 @@ function trackVerdict(record: SessionRecord, results: TrackResults): Verdict {
     const errors = results.filter((r) => r.error !== undefined);
     if (errors.length > 0) {
       const own = errors.find((r) => record.track !== undefined && sameRef(r.entry.ref, record.track)) ?? errors[0];
-      return fail(`its track could not be read: ${own?.error?.message ?? ""}`);
+      return fail(`${TRACK_UNREAD}: ${own?.error?.message ?? ""}`);
     }
     if (results.some((r) => r.view?.fresh === false)) return fail(RATE_LIMITED);
     return fail("its ticket is on no track Klyro reads");

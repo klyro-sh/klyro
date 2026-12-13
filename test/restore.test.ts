@@ -18,12 +18,14 @@ import {
   endedOnPurpose,
   LOCK_HELD,
   NOT_GONE,
+  RATE_LIMITED,
   RESTORE_PROMPT,
   type RestoreDeps,
   type RestoreReport,
   restoreFile,
   restoreLines,
   SessionRestore,
+  TRACK_UNREAD,
   type TrackReader,
 } from "../src/sessions/restore.js";
 import { settingsFile, WORKER_DENY } from "../src/sessions/sandbox.js";
@@ -777,3 +779,14 @@ describe("workers never restore or write another session's activity", () => {
   });
 });
 
+
+describe("restore reasons the manager waits on", () => {
+  it("are named in the manager skill's worker-gone row, so a reworded reason fails here", async () => {
+    const skill = await readFile(join(import.meta.dirname, "..", "plugin", "skills", "manager", "SKILL.md"), "utf8");
+    const row = skill.split("\n").find((l) => l.startsWith("| `worker-gone` |")) ?? "";
+    const rateLimited = RATE_LIMITED.split(";")[0] ?? "";
+    expect(rateLimited).toBe("GitHub is rate limited");
+    expect(row).toContain(`\`${rateLimited}\``);
+    expect(row).toContain(`\`${TRACK_UNREAD}\``);
+  });
+});
