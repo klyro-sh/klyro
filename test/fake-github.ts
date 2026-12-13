@@ -23,6 +23,8 @@ export interface FakeIssue {
   lastEditedBy: string | null;
   /** ISO time GitHub gives as `created_at`. */
   createdAt: string;
+  /** ISO time GitHub gives as `updated_at`; the issue list's `since` filters on it. */
+  updatedAt: string;
 }
 
 /** A pull request as the fake keeps it; `closes` lists the tickets it closes on merge. */
@@ -127,6 +129,7 @@ export class FakeGitHub {
       author: fields.author ?? "owner",
       lastEditedBy: fields.lastEditedBy ?? null,
       createdAt: fields.createdAt ?? this.now,
+      updatedAt: fields.updatedAt ?? fields.createdAt ?? this.now,
     };
     this.issues.set(ref.toLowerCase(), issue);
     return issue;
@@ -408,16 +411,16 @@ export class FakeGitHub {
       const creator = query.get("creator");
       const state = query.get("state") ?? "open";
       const since = query.get("since");
-      const keep = (item: { repo: string; author: string; open: boolean; createdAt: string }) =>
+      const keep = (item: { repo: string; author: string; open: boolean; updatedAt: string }) =>
         item.repo.toLowerCase() === repo &&
         (creator === null || item.author.toLowerCase() === creator.toLowerCase()) &&
         (state === "all" || (state === "open") === item.open) &&
-        (since === null || Date.parse(item.createdAt) >= Date.parse(since));
+        (since === null || Date.parse(item.updatedAt) >= Date.parse(since));
       const issues = [...this.issues.values()]
-        .filter((i) => keep({ repo: `${i.owner}/${i.repo}`, author: i.author, open: i.state === "OPEN", createdAt: i.createdAt }))
-        .map((i) => ({ id: FakeGitHub.idOf(i), number: i.number, body: i.body, user: { login: i.author }, created_at: i.createdAt, html_url: htmlUrl(i) }));
+        .filter((i) => keep({ repo: `${i.owner}/${i.repo}`, author: i.author, open: i.state === "OPEN", updatedAt: i.updatedAt }))
+        .map((i) => ({ id: FakeGitHub.idOf(i), number: i.number, body: i.body, user: { login: i.author }, created_at: i.createdAt, updated_at: i.updatedAt, html_url: htmlUrl(i) }));
       const pulls = this.pulls
-        .filter((p) => keep({ repo: `${p.owner}/${p.repo}`, author: p.author, open: p.state === "OPEN", createdAt: this.now }))
+        .filter((p) => keep({ repo: `${p.owner}/${p.repo}`, author: p.author, open: p.state === "OPEN", updatedAt: this.now }))
         .map((p) => ({
           id: p.number + 900_000,
           number: p.number,

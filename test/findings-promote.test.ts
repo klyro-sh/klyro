@@ -236,7 +236,8 @@ describe("klyro finding promote", () => {
     const cases: Array<[string, (k: Awaited<ReturnType<typeof setup>>, body: string, id: string) => void]> = [
       ["another creator", (k, body) => k.gh.addIssue("o/r#8", { body, author: "someone" })],
       ["another body", (k, body) => k.gh.addIssue("o/r#8", { body: `${body} ` })],
-      ["created over an hour before the start", (k, body) => k.gh.addIssue("o/r#8", { body, createdAt: "2026-12-10T10:59:00Z" })],
+      // Listed, since a comment updated it within the hour, but created before the window.
+      ["created over an hour before the start", (k, body) => k.gh.addIssue("o/r#8", { body, createdAt: "2026-12-10T10:59:00Z", updatedAt: "2026-12-10T11:30:00Z" })],
       ["a pull request", (k, body) => k.gh.addPull("o/r#50", { body })],
       ["a marker of another finding", (k, body, id) => k.gh.addIssue("o/r#8", { body: body.replaceAll(id, "N-ffffff") })],
     ];
