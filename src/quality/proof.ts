@@ -367,7 +367,7 @@ export function parseProofResult(text: string): { result: ProofResult } | { prob
 
 const AGAIN = "; run klyro prove again on this head and report its file";
 
-/** Up to 5 paths in one list and not the other. */
+/** Every path in one list and not the other. */
 function pathsThatDiffer(a: readonly string[], b: readonly string[]): string[] {
   const inA = new Set(a);
   const inB = new Set(b);
@@ -412,8 +412,8 @@ export interface ProofSettlement {
   readonly problems: readonly string[];
 }
 
-/** The test command as the status and the body show it: one line, no backticks. */
-const commandText = (command: readonly string[]) => inline(command.join(" "), 60).replaceAll("`", "");
+/** The test command as the status and the body show it: one line, no backticks. Backticks go first, so none can split a marker or a mention that inline must catch. */
+const commandText = (command: readonly string[]) => inline(command.join(" ").replaceAll("`", ""), 60);
 
 /**
  * The `klyro/proof` status for a result `proofRefusal` accepted. Every word
@@ -441,7 +441,7 @@ export function settleProof(result: ProofResult, plan: ProofPlan): ProofSettleme
 
 const pathList = (paths: readonly string[]) => {
   if (paths.length === 0) return "0";
-  const shownPaths = paths.slice(0, 10).map((p) => inline(p, 200).replaceAll("`", ""));
+  const shownPaths = paths.slice(0, 10).map((p) => inline(p.replaceAll("`", ""), 200));
   return `${paths.length} (${shownPaths.join(", ")}${paths.length > 10 ? ` and ${paths.length - 10} more` : ""})`;
 };
 

@@ -567,7 +567,7 @@ describe("the proof's shared rules", () => {
       "### Proof: not passed on aaaaaaa\n\n- Invalid: .klyro/proof.json at the merge base is invalid\n- Problem: .klyro/proof.json at the merge base is invalid: not valid JSON (x)",
     );
     const reverted = Array.from({ length: 12 }, (_, i) => ({ path: `src/f${i}.ts`, status: "M" as const }));
-    const run: ProofPlan = { kind: "run", settings: { version: 1, command: ["./zuke", "test"] }, classes: { tests: [{ path: "test/`a`.test.ts", status: "A" }], reverted } };
+    const run: ProofPlan = { kind: "run", settings: { version: 1, command: ["./zuke", "test"] }, classes: { tests: [{ path: "test/@`owner<!`--x.test.ts", status: "A" }], reverted } };
     const block = renderProofBlock(
       result({ outcome: "proved", command: ["./zuke", "test"], runs: { head: { code: 0, timedOut: false, seconds: 12 }, reverted: { code: 1, timedOut: true, seconds: 600 } } }),
       run,
@@ -578,7 +578,7 @@ describe("the proof's shared rules", () => {
       "",
       "- Proved: `./zuke test` fails without the change (12 files reverted) (timed out without the change)",
       "- Test command: `./zuke test`",
-      "- Tests kept at the head: 1 (test/a.test.ts)",
+      "- Tests kept at the head: 1 (test/@\u200bownerx.test.ts)",
       `- Files reverted to ccccccc: 12 (${reverted.slice(0, 10).map((f) => f.path).join(", ")} and 2 more)`,
       "- Runs: head exit 0 in 12 s; without the change exit 1 in 600 s, timed out",
     ]);
