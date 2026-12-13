@@ -38,6 +38,7 @@ export function janitorStatusLines(state: JanitorState): string[] {
     `Last sweep ${new Date(state.lastRun).toISOString()}: ${state.worktrees.count} worktrees left; those not in use hold ${formatBytes(state.worktrees.bytes)}.`,
     `Removed then: ${janitorCounts(state.last)}. Since the first sweep: ${janitorCounts(state.total)}.`,
   ];
+  if (state.tracks !== undefined) lines.splice(1, 0, `Worktrees and Docker skipped: ${state.tracks}.`);
   if (state.docker !== undefined) lines.push(`Docker skipped: ${state.docker}.`);
   for (const k of state.kept) lines.push(`KEPT ${k.path} (${sizeText(k.bytes)}): ${safeText(k.reason)}`);
   return lines;

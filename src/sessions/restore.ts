@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError } from "../lock.js";
@@ -12,7 +13,7 @@ import { parseTranscriptLine, projectFolderName } from "../transcripts.js";
 import { type ActivityRecord, readActivity } from "./activity.js";
 import { checkLaunchRecord, type LaunchRecord, launchRecordSchema } from "./launch-record.js";
 import type { SessionRecord } from "./registry.js";
-import { exitedFile, launchRecordFile, readExited, type ResumeStart, type SessionService } from "./service.js";
+import { exitedFile, launchRecordFile, readExited, type ResumeStart, type SessionService, type SessionView } from "./service.js";
 
 /**
  * Starts again the managers and workers a reboot or a tmux crash ended:
@@ -82,6 +83,59 @@ export function endedOnPurpose(activity: ActivityRecord | undefined, startedAt: 
     (activity.message === "prompt_input_exit" || activity.message === "logout") &&
     Date.parse(activity.at) >= Date.parse(startedAt)
   );
+}
+
+const restoreFileSchema = z.object({
+  version: z.literal(1),
+  at: z.string(),
+  restored: z.array(z.object({ session: z.string(), ref: z.string() })),
+  failed: z.array(z.object({ session: z.string().optional(), ref: z.string().optional(), reason: z.string() })),
+});
+
+/** What the last restore run that was not a dry run wrote. */
+export type RestoreFile = z.infer<typeof restoreFileSchema>;
+
+/** `restore.json`, or undefined when no run wrote it yet; throws when it cannot be read or parsed. */
+export async function readRestoreFile(stateDir: string): Promise<RestoreFile | undefined> {
+  let text: string;
+  try {
+    text = await readFile(restoreFile(stateDir), "utf8");
+  } catch (error) {
+    if (isNotFound(error)) return undefined;
+    throw error;
+  }
+  const parsed = restoreFileSchema.safeParse(JSON.parse(text));
+  if (!parsed.success) throw new Error("restore.json does not have the shape a restore run writes");
+  return parsed.data;
+}
+
+/**
+ * Whether a gone worker still waits for the runner to restore it, by the
+ * rules restore itself applies with no GitHub call: its ticket (the clerk's
+ * last read) is open and `working`, `review` or `held`, its track is
+ * registered and not closed (`tracks`: lowercased ref to closed), its
+ * worktree is there, and its run neither exited nor ended on purpose. The
+ * janitor keeps what such a worker needs. Writes nothing and never throws.
+ */
+export async function awaitsRestore(
+  stateDir: string,
+  view: SessionView,
+  ticket: { readonly track: string; readonly status: string; readonly closed: boolean } | undefined,
+  tracks: ReadonlyMap<string, boolean>,
+): Promise<boolean> {
+  try {
+    const record = view.record;
+    if (view.state !== "gone" || record.role !== "worker") return false;
+    if (ticket === undefined || ticket.closed || !WANTED.has(ticket.status)) return false;
+    if (tracks.get(ticket.track.toLowerCase()) !== false) return false;
+    if (record.worktree === undefined || !(await isDirectory(record.worktree.path))) return false;
+    const exited = await readExited(exitedFile(stateDir, record.name)).catch(() => undefined);
+    if (exited?.startedAt === record.startedAt) return false;
+    const activity = await readActivity(stateDir, record.name).catch(() => undefined);
+    return !endedOnPurpose(activity, record.startedAt);
+  } catch {
+    return false;
+  }
 }
 
 /** A reason a candidate is not started, reported; or a silent skip. */

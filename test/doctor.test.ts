@@ -2,6 +2,7 @@ import { mkdir, writeFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bypassGaps, ruleGaps } from "../src/github/protection.js";
+import { WAITING_REASON } from "../src/janitor/janitor.js";
 import { fixText, formatReport, PROTECTION_CACHE_MS, runDoctor, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
@@ -36,7 +37,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "claude", "config", "state dir", "jobs", "scanners", "snapshots", "triage", "sandbox", "disk", "remote", "github", "branch protection"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "claude", "config", "state dir", "jobs", "scanners", "snapshots", "triage", "sandbox", "disk", "sessions", "remote", "github", "branch protection"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -366,5 +367,90 @@ describe("ruleGaps and bypassGaps", () => {
     const bypassed = { ...base, bypass: ['OrganizationAdmin (ruleset "main")'] };
     expect([ruleGaps(base), bypassGaps(base)]).toEqual([[], []]);
     expect([ruleGaps(bypassed), bypassGaps(bypassed)]).toEqual([[], ['OrganizationAdmin (ruleset "main") can bypass it']]);
+  });
+});
+
+describe("doctor: sessions (restore.json)", () => {
+  async function sessionsCheck(file?: unknown) {
+    const d = await deps();
+    if (file !== undefined) {
+      await mkdir(d.paths.stateDir, { recursive: true });
+      await writeFile(join(d.paths.stateDir, "restore.json"), typeof file === "string" ? file : JSON.stringify(file));
+    }
+    return (await runDoctor(d)).find((r) => r.name === "sessions");
+  }
+  const at = "2026-12-14T08:00:00.000Z";
+  const run = (failed: unknown[]) => ({ version: 1, at, restored: [], failed });
+
+  it("is ok before any restore run and when the last left no failure", async () => {
+    expect(await sessionsCheck()).toEqual({ name: "sessions", status: "ok", detail: "no restore run yet" });
+    expect(await sessionsCheck(run([]))).toEqual({ name: "sessions", status: "ok", detail: `nothing waits to be restored (last run ${at})` });
+  });
+
+  it("warns with each failure the last run left, with no fixes", async () => {
+    const result = await sessionsCheck(
+      run([
+        { session: "w-a", ref: "o/r#1", reason: "its worktree is gone" },
+        { session: "m-b", ref: "o/r#100", reason: "no conversation to resume" },
+      ]),
+    );
+    expect(result).toEqual({
+      name: "sessions",
+      status: "warn",
+      detail: `the last restore (${at}) left 2 failures: w-a (o/r#1): its worktree is gone; m-b (o/r#100): no conversation to resume`,
+    });
+    expect(result?.fixes).toBeUndefined();
+  });
+
+  it("lists a failure without a session by its reason alone", async () => {
+    const result = await sessionsCheck(run([{ reason: "tmux could not be read: boom" }]));
+    expect(result?.detail).toBe(`the last restore (${at}) left 1 failure: tmux could not be read: boom`);
+  });
+
+  it("escapes control characters and cuts a long reason", async () => {
+    const escaped = await sessionsCheck(run([{ session: "w-a", ref: "o/r#1", reason: "\u001b[31mred" }]));
+    expect(escaped?.detail).toContain("\\u001b[31mred");
+    expect(escaped?.detail).not.toContain("\u001b");
+    const long = "x".repeat(5000);
+    const cut = await sessionsCheck(run([{ session: "w-a", ref: "o/r#1", reason: long }]));
+    expect(cut?.detail).toBe(`the last restore (${at}) left 1 failure: w-a (o/r#1): ${"x".repeat(200)}…`);
+  });
+
+  it("shows at most 5 failures and counts the rest", async () => {
+    const failed = Array.from({ length: 7 }, (_, i) => ({ session: `w-${i}`, ref: `o/r#${i}`, reason: "its worktree is gone" }));
+    const detail = (await sessionsCheck(run(failed)))?.detail ?? "";
+    expect(detail.match(/its worktree is gone/g)).toHaveLength(5);
+    expect(detail.endsWith("; and 2 more (klyro session restore --dry-run lists them)")).toBe(true);
+  });
+
+  it("warns without showing the content of a file it cannot read", async () => {
+    for (const file of ["SECRET-MARKER", { version: 1, at, failed: "SECRET-MARKER" }]) {
+      const result = await sessionsCheck(file);
+      expect(result).toEqual({ name: "sessions", status: "warn", detail: "restore.json cannot be read; the next restore run writes it again" });
+    }
+  });
+});
+
+describe("doctor: disk and workers waiting to be restored", () => {
+  async function diskCheck(state: Record<string, unknown>) {
+    const d = await deps();
+    await mkdir(d.paths.stateDir, { recursive: true });
+    await writeFile(join(d.paths.stateDir, "janitor.json"), JSON.stringify({ version: 1, lastRun: Date.UTC(2026, 11, 14), ...state }));
+    return (await runDoctor(d)).find((r) => r.name === "disk");
+  }
+
+  it("counts a waiting worker's kept worktree apart from work not on GitHub, and never warns for it alone", async () => {
+    const result = await diskCheck({ kept: [{ path: "/w/1", ticket: "o/r#1", reason: WAITING_REASON, untouchedSince: 0 }] });
+    expect(result?.status).toBe("ok");
+    expect(result?.detail).toContain("; 1 waiting to be restored");
+    expect(result?.detail).not.toContain("kept with work not on GitHub");
+  });
+
+  it("warns while the last sweep skipped worktrees and Docker, and is ok once a sweep reads the tracks", async () => {
+    expect(await diskCheck({ tracks: "tracks could not be read" })).toMatchObject({
+      status: "warn",
+      detail: "the last sweep skipped worktrees and Docker: tracks could not be read",
+    });
+    expect((await diskCheck({}))?.status).toBe("ok");
   });
 });

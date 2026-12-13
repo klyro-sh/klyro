@@ -6,12 +6,16 @@ import { sentFile } from "../src/away.js";
 import { parseConfig } from "../src/config.js";
 import type { KlyroEvent, NewEvent } from "../src/events/bus.js";
 import { type Runner, runProcess } from "../src/exec.js";
-import { cleanEndedSession, formatBytes, Janitor, type JanitorDeps, readJanitorState } from "../src/janitor/janitor.js";
+import { janitorStatusLines } from "../src/commands/janitor.js";
+import { cleanEndedSession, formatBytes, Janitor, type JanitorDeps, readJanitorState, trackClosures, WAITING_REASON } from "../src/janitor/janitor.js";
 import { emptyState } from "../src/pipeline/state.js";
 import { Workspaces } from "../src/sessions/git.js";
 import { cloneProblem, driverOff, guardRepo, SAFE_GIT_CONFIG, safeGitEnv } from "../src/sessions/safe-git.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
-import { SessionService, type SessionState, type SessionView } from "../src/sessions/service.js";
+import { activityFile, recordActivity } from "../src/sessions/activity.js";
+import { awaitsRestore } from "../src/sessions/restore.js";
+import { exitedFile, SessionService, type SessionState, type SessionView } from "../src/sessions/service.js";
+import type { TrackEntry } from "../src/tracks/registry.js";
 import { type IssueRef, parseIssueRef } from "../src/tickets/ref.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
@@ -183,6 +187,8 @@ interface SetupOptions {
   events?: KlyroEvent[];
   /** The state folder is reached through a symlink, as /var is on macOS. */
   symlinked?: boolean;
+  /** Registered tracks and whether each is closed; by default `o/r#100`, open. */
+  tracks?: () => Promise<ReadonlyMap<string, boolean>>;
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -219,6 +225,7 @@ async function setup(options: SetupOptions = {}) {
     sessions,
     registry,
     clerkState: async () => clerk,
+    tracks: options.tracks ?? (async () => new Map([["o/r#100", false]])),
     events: {
       append: async (track, list) => {
         events.push({ track, events: [...list] });
@@ -227,7 +234,7 @@ async function setup(options: SetupOptions = {}) {
       read: async () => options.events ?? [],
     },
   };
-  return { stateDir, world, clock, registry, events, janitor: new Janitor(deps), deps, setLive: (names: string[]) => (live = new Set(names)) };
+  return { stateDir, world, clock, registry, events, clerk, janitor: new Janitor(deps), deps, setLive: (names: string[]) => (live = new Set(names)) };
 }
 
 function worker(n: string, ref = "o/r#1", worktree?: string): SessionRecord {
@@ -702,6 +709,7 @@ describe("Janitor against real git", () => {
       sessions: { list: async () => [] },
       registry: new SessionRegistry(join(stateDir, "sessions.json")),
       clerkState: async () => clerk,
+      tracks: async () => new Map([["o/r#100", false]]),
     });
   }
 
@@ -866,5 +874,261 @@ describe("Janitor against real git", () => {
     expect(await exists(marker)).toBe(false);
     await g(repo, "config", "core.hooksPath", join(stateDir, "hooks"));
     await expect(ws.ensureWorktree(parseIssueRef("o/r#6"))).rejects.toThrow(/sets core.hookspath/);
+  });
+});
+
+describe("Janitor: workers waiting to be restored", () => {
+  const w1 = name("o/r#1");
+  const HOUR = 60 * 60_000;
+
+  interface ReviewOptions {
+    status?: string;
+    closed?: boolean;
+    tracks?: () => Promise<ReadonlyMap<string, boolean>>;
+    /** Days between the worker's start and the clock's now. */
+    days?: number;
+    dirty?: number;
+  }
+
+  /** "The review setup": a gone worker of o/r#1 (review, track o/r#100 open) with a clean, pushed worktree and two containers. */
+  async function reviewSetup(options: ReviewOptions = {}) {
+    const s = await setup({
+      tickets: { "o/r#1": { status: options.status ?? "review", ...(options.closed !== undefined ? { closed: options.closed } : {}) } },
+      ...(options.tracks !== undefined ? { tracks: options.tracks } : {}),
+    });
+    await s.world.addWorktree(1, { head: "a1", ...(options.dirty !== undefined ? { dirty: options.dirty } : {}) });
+    const record: SessionRecord = { ...worker(w1, "o/r#1", s.world.wt(1)), startedAt: new Date(s.clock.now() - (options.days ?? 1) * DAY).toISOString() };
+    await s.registry.put(record);
+    s.world.docker = {
+      containers: [
+        { Id: "c-up", Name: "/up", Config: { Labels: { "com.docker.compose.project": w1 } }, State: { Running: true } },
+        { Id: "c-down", Name: "/down", Config: { Labels: { "com.docker.compose.project": w1 } }, State: { Running: false } },
+      ],
+      networks: [],
+      volumes: [],
+      images: [],
+    };
+    return { ...s, record };
+  }
+
+  const all = (world: World) => [`worktree ${world.wt(1)}`, "container c-up", "container c-down"];
+
+  it("keeps the worktree and containers of a review worker waiting to be restored, and lists neither in a dry run", async () => {
+    const { world, janitor } = await reviewSetup();
+    const dry = await janitor.sweep({ dryRun: true });
+    expect(dry.actions.filter((a) => a.includes(world.wt(1)) || a.includes("c-up") || a.includes("c-down"))).toEqual([]);
+    expect(dry.kept.some((k) => k.path === world.wt(1))).toBe(false);
+    const report = await janitor.sweep();
+    expect(world.removed).toEqual([]);
+    expect(await exists(world.wt(1))).toBe(true);
+    expect(report.kept.some((k) => k.path === world.wt(1))).toBe(false);
+  });
+
+  it.each(["held", "working"])("keeps them for a %s ticket too", async (status) => {
+    const { world, janitor } = await reviewSetup({ status });
+    await janitor.sweep();
+    expect(world.removed).toEqual([]);
+  });
+
+  it("removes them as today once the run ended on purpose", async () => {
+    const { world, janitor, stateDir, clock } = await reviewSetup();
+    await recordActivity(stateDir, w1, { event: "session-end", message: "prompt_input_exit" }, clock.now() - HOUR);
+    await janitor.sweep();
+    expect(world.removed).toEqual(all(world));
+  });
+
+  it("removes them as today once exited.json holds the run's start", async () => {
+    const { world, janitor, stateDir, record } = await reviewSetup();
+    await mkdir(join(stateDir, "sessions", w1), { recursive: true });
+    await writeFile(exitedFile(stateDir, w1), JSON.stringify({ at: record.startedAt, startedAt: record.startedAt }));
+    await janitor.sweep();
+    expect(world.removed).toEqual(all(world));
+  });
+
+  it("removes them as today for a ready ticket", async () => {
+    const { world, janitor } = await reviewSetup({ status: "ready" });
+    await janitor.sweep();
+    expect(world.removed).toEqual(all(world));
+  });
+
+  it("removes them, and the pushed branch, for a closed ticket", async () => {
+    const { world, janitor } = await reviewSetup({ closed: true });
+    await janitor.sweep();
+    expect(world.removed).toEqual([`worktree ${world.wt(1)}`, "branch klyro/1", "container c-up", "container c-down"]);
+  });
+
+  it("removes them as today when the track is unregistered or closed", async () => {
+    for (const tracks of [new Map<string, boolean>(), new Map([["o/r#100", true]])]) {
+      const { world, janitor } = await reviewSetup({ tracks: async () => tracks });
+      await janitor.sweep();
+      expect(world.removed).toEqual(all(world));
+    }
+  });
+
+  it("keeps them when exited.json or the end record belongs to an earlier run", async () => {
+    const a = await reviewSetup();
+    await mkdir(join(a.stateDir, "sessions", w1), { recursive: true });
+    await writeFile(exitedFile(a.stateDir, w1), JSON.stringify({ at: "2026-11-01T00:00:00.000Z", startedAt: "2026-11-01T00:00:00.000Z" }));
+    await a.janitor.sweep();
+    expect(a.world.removed).toEqual([]);
+
+    const b = await reviewSetup();
+    await recordActivity(b.stateDir, w1, { event: "session-end", message: "prompt_input_exit" }, Date.parse(b.record.startedAt) - HOUR);
+    await b.janitor.sweep();
+    expect(b.world.removed).toEqual([]);
+  });
+
+  it("lists a worker that has waited past reportKeptAfterDays as kept, without a size, and tells the manager once", async () => {
+    const { world, janitor, events, record } = await reviewSetup({ days: 8 });
+    const expected = { path: world.wt(1), ticket: "o/r#1", reason: WAITING_REASON, untouchedSince: Date.parse(record.startedAt) };
+    const dry = await janitor.sweep({ dryRun: true });
+    expect(dry.kept).toEqual([expected]);
+    const report = await janitor.sweep();
+    expect(world.removed).toEqual([]);
+    expect(report.kept).toEqual([expected]);
+    expect(WAITING_REASON).toBe("its worker still waits to be restored; klyro session restore --dry-run says why");
+    expect(events).toHaveLength(1);
+    expect(events[0]?.track).toMatchObject({ owner: "o", repo: "r", number: 100 });
+    expect(events[0]?.events).toEqual([
+      {
+        type: "worktree-kept",
+        ticket: "o/r#1",
+        detail: `${world.wt(1)} has waited 8 days and is kept: its worker still waits to be restored. Run klyro session restore --dry-run to see why, then stop the worker (klyro session stop) or set its ticket back to ready`,
+      },
+    ]);
+    expect(gitCallsOn(world, world.wt(1))).toEqual([]);
+    expect(world.calls.some((c) => c[0] === "du" && c[2] === world.wt(1))).toBe(false);
+  });
+
+  it("measures the wait from the last activity when it is later than the start", async () => {
+    const { world, janitor, stateDir, clock } = await reviewSetup({ days: 8 });
+    await recordActivity(stateDir, w1, { event: "stop" }, clock.now() - HOUR);
+    const report = await janitor.sweep();
+    expect(report.kept.some((k) => k.path === world.wt(1))).toBe(false);
+    expect(world.removed).toEqual([]);
+  });
+
+  it("removes nothing of a worker when the tracks cannot be read, says so, and clears it on the next sweep", async () => {
+    let readable = true;
+    const tracks = async () => {
+      if (!readable) throw new Error("tracks.json: bad JSON");
+      return new Map([["o/r#100", false]]);
+    };
+    const { world, janitor, stateDir, clerk } = await reviewSetup({ tracks });
+    // Another ticket's dirty worktree, so `kept` has something before the sweep.
+    clerk.tickets["o/r#2"] = { track: "o/r#100", status: "review", closed: false, ciPending: false };
+    await world.addWorktree(2, { head: "b2", dirty: 1 });
+    await janitor.sweep({ force: true });
+    const before = await readJanitorState(stateDir);
+    expect(before.kept.map((k) => k.path)).toEqual([world.wt(2)]);
+
+    clerk.tickets["o/r#1"] = { track: "o/r#100", status: "ready", closed: false, ciPending: false };
+    readable = false;
+    const report = await janitor.sweep({ force: true });
+    expect(world.removed).toEqual([]);
+    expect(report.notes).toContain("tracks could not be read: the worktree and docker sweeps wait for the next run");
+    const after = await readJanitorState(stateDir);
+    expect(after.kept).toEqual(before.kept);
+    expect(after.worktrees).toEqual(before.worktrees);
+    expect(after.tracks).toBe("tracks could not be read");
+    expect(after.lastRun).toBeGreaterThanOrEqual(before.lastRun ?? 0);
+    expect(janitorStatusLines(after)).toContain("Worktrees and Docker skipped: tracks could not be read.");
+    expect(janitorStatusLines(after)[1]).toBe("Worktrees and Docker skipped: tracks could not be read.");
+
+    readable = true;
+    await janitor.sweep({ force: true });
+    expect((await readJanitorState(stateDir)).tracks).toBeUndefined();
+    expect(world.removed).toEqual(all(world));
+  });
+
+  it("keeps a gone worker's worktree with no clerk entry for its ticket by the existing rule, and removes its stopped container", async () => {
+    const { world, janitor, clerk } = await reviewSetup();
+    delete clerk.tickets["o/r#1"];
+    const report = await janitor.sweep();
+    expect(report.kept.find((k) => k.path === world.wt(1))?.reason).toMatch(/^its ticket is not on a track Klyro reads/);
+    expect(world.removed).toEqual(["container c-down"]);
+  });
+
+  it("keeps the worktree when the ticket moves to review while the janitor looks", async () => {
+    const { world, janitor, clerk } = await reviewSetup({ status: "ready" });
+    world.onCall = (args) => {
+      if (args[0] !== "status" && args.includes("status") && args.some((a) => a === `--work-tree=${world.wt(1)}`)) {
+        const t = clerk.tickets["o/r#1"];
+        if (t !== undefined) t.status = "review";
+      }
+    };
+    await janitor.sweep();
+    expect(world.removed).toEqual([]);
+    expect(await exists(world.wt(1))).toBe(true);
+  });
+
+  it("keeps the stopped container when the ticket moves to review while Docker is read", async () => {
+    const { world, janitor, clerk } = await reviewSetup({ status: "ready", dirty: 1 });
+    world.onCall = (args) => {
+      if (args[0] === "ps") {
+        const t = clerk.tickets["o/r#1"];
+        if (t !== undefined) t.status = "review";
+      }
+    };
+    await janitor.sweep();
+    expect(world.removed).toEqual([]);
+  });
+});
+
+describe("awaitsRestore", () => {
+  const w1 = name("o/r#1");
+  const ticket = { track: "o/r#100", status: "review", closed: false };
+  const tracks = new Map([["o/r#100", false]]);
+
+  async function view(state: SessionState = "gone", patch: Partial<SessionRecord> = {}) {
+    const stateDir = await tempDir();
+    const wt = join(stateDir, "worktrees", "o", "r", "1");
+    await mkdir(wt, { recursive: true });
+    const record: SessionRecord = { ...worker(w1, "o/r#1", wt), ...patch };
+    return { stateDir, view: { record, state } as SessionView };
+  }
+
+  it("holds for the review setup even when exited.json or activity.json is not JSON, and never throws", async () => {
+    const a = await view();
+    await mkdir(join(a.stateDir, "sessions", w1), { recursive: true });
+    await writeFile(exitedFile(a.stateDir, w1), "not json");
+    await expect(awaitsRestore(a.stateDir, a.view, ticket, tracks)).resolves.toBe(true);
+    const b = await view();
+    await mkdir(join(b.stateDir, "sessions", w1), { recursive: true });
+    await writeFile(activityFile(b.stateDir, w1), "not json");
+    await expect(awaitsRestore(b.stateDir, b.view, ticket, tracks)).resolves.toBe(true);
+  });
+
+  it("does not hold for a running view, a manager, a record without a worktree, or a worktree that is gone", async () => {
+    const running = await view("running");
+    expect(await awaitsRestore(running.stateDir, running.view, ticket, tracks)).toBe(false);
+    const manager = await view("gone", { role: "manager" });
+    expect(await awaitsRestore(manager.stateDir, manager.view, ticket, tracks)).toBe(false);
+    const bare = await view();
+    const { worktree: _, ...noWorktree } = bare.view.record;
+    expect(await awaitsRestore(bare.stateDir, { ...bare.view, record: noWorktree }, ticket, tracks)).toBe(false);
+    const missing = await view("gone", { worktree: { repoDir: "/r", path: "/nonexistent/klyro/worktree", branch: "klyro/1" } });
+    expect(await awaitsRestore(missing.stateDir, missing.view, ticket, tracks)).toBe(false);
+  });
+});
+
+describe("trackClosures", () => {
+  it("reads each registered track's kept copy, and counts one it cannot read, or whose closed is not true, as open", async () => {
+    const refs = ["o/r#100", "O/R#101", "o/r#102", "o/r#103"].map(parseIssueRef);
+    const registry = { list: async () => refs.map((ref) => ({ ref }) as TrackEntry) };
+    const cache = {
+      peek: async <T>(key: string): Promise<T | undefined> => {
+        if (key.endsWith("#100")) throw new Error("bad cache file");
+        if (key.endsWith("#101")) return { closed: "yes" } as T;
+        if (key.endsWith("#102")) return { closed: true } as T;
+        return undefined;
+      },
+    };
+    expect([...(await trackClosures(registry, cache))]).toEqual([
+      ["o/r#100", false],
+      ["o/r#101", false],
+      ["o/r#102", true],
+      ["o/r#103", false],
+    ]);
   });
 });

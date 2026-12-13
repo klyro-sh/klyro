@@ -21,7 +21,9 @@ import { FrictionLog } from "./friction.js";
 import { systemClock } from "./clock.js";
 import { INSTALL_COMMANDS, SCANNERS, VERSION_ARGS } from "./quality/scan.js";
 import { DockerJanitor } from "./janitor/docker.js";
-import { formatBytes, readJanitorState } from "./janitor/janitor.js";
+import { formatBytes, readJanitorState, WAITING_REASON } from "./janitor/janitor.js";
+import { readRestoreFile } from "./sessions/restore.js";
+import { safeText } from "./text.js";
 import { claudeProjectsDir, readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
 import { backendUrl, checkServe, ServeRecordStore } from "./remote/serve.js";
 import { Tailscale } from "./remote/tailscale.js";
@@ -144,6 +146,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("triage", () => checkTriage(deps)),
     guard("sandbox", () => checkSandbox(deps)),
     guard("disk", () => checkDisk(deps)),
+    guard("sessions", () => checkRestore(deps)),
     guard("remote", () => checkRemote(deps)),
     checkGitHub(deps),
     guard("branch protection", () => checkBranchProtection(deps)),
@@ -361,16 +364,51 @@ async function checkDisk(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   if (!janitor.enabled) return { status: "ok", detail: `the janitor is off (janitor.enabled), so leftovers are not cleaned; ${docker}` };
   const state = await readJanitorState(deps.paths.stateDir);
   if (state.lastRun === undefined) return { status: "ok", detail: `no sweep yet (the clerk runs one); ${docker}`, fixes: [actionFix("janitor-dry-run")] };
-  const keptBytes = state.kept.reduce((sum, k) => sum + (k.bytes ?? 0), 0);
+  if (state.tracks !== undefined) return { status: "warn", detail: `the last sweep skipped worktrees and Docker: ${state.tracks}` };
+  // A worktree whose worker waits to be restored is kept like a live one, not for work missing on GitHub.
+  const work = state.kept.filter((k) => k.reason !== WAITING_REASON);
+  const waiting = state.kept.length - work.length;
+  const keptBytes = work.reduce((sum, k) => sum + (k.bytes ?? 0), 0);
   const swept = `${state.worktrees.count} worktrees, those not in use ${formatBytes(state.worktrees.bytes)} as of ${new Date(state.lastRun).toISOString()}; last sweep freed ${formatBytes(state.last.bytes)}; ${docker}`;
-  if (state.kept.length > 0 && keptBytes >= janitor.warnGb * 1e9) {
+  const waitingText = waiting > 0 ? `; ${waiting} waiting to be restored` : "";
+  if (work.length > 0 && keptBytes >= janitor.warnGb * 1e9) {
     return {
       status: "warn",
-      detail: `${state.kept.length} leftover worktree${state.kept.length === 1 ? "" : "s"} with work not on GitHub hold ${formatBytes(keptBytes)} (over janitor.warnGb). ${swept}`,
+      detail: `${work.length} leftover worktree${work.length === 1 ? "" : "s"} with work not on GitHub hold ${formatBytes(keptBytes)} (over janitor.warnGb). ${swept}${waitingText}`,
       fixes: [actionFix("janitor-status", "List the kept worktrees")],
     };
   }
-  return { status: "ok", detail: `${swept}${state.kept.length > 0 ? `; ${state.kept.length} kept with work not on GitHub (${formatBytes(keptBytes)})` : ""}` };
+  return { status: "ok", detail: `${swept}${work.length > 0 ? `; ${work.length} kept with work not on GitHub (${formatBytes(keptBytes)})` : ""}${waitingText}` };
+}
+
+/** Restore failures shown at most; the rest are counted. */
+const RESTORE_ITEMS = 5;
+/** A failure reason is cut to this many characters. */
+const RESTORE_REASON_CHARS = 200;
+
+/**
+ * The sessions the last restore run could not start (SPEC.md "Restoring
+ * sessions"), from `restore.json`; no tmux or GitHub call. Every text from
+ * the file goes through `safeText`, and a broken file's content is never shown.
+ */
+async function checkRestore(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
+  let file;
+  try {
+    file = await readRestoreFile(deps.paths.stateDir);
+  } catch {
+    return { status: "warn", detail: "restore.json cannot be read; the next restore run writes it again" };
+  }
+  if (file === undefined) return { status: "ok", detail: "no restore run yet" };
+  const at = safeText(file.at);
+  if (file.failed.length === 0) return { status: "ok", detail: `nothing waits to be restored (last run ${at})` };
+  const items = file.failed.slice(0, RESTORE_ITEMS).map((f) => {
+    const safe = safeText(f.reason);
+    const reason = safe.length > RESTORE_REASON_CHARS ? `${safe.slice(0, RESTORE_REASON_CHARS)}…` : safe;
+    return f.session === undefined ? reason : `${safeText(f.session)} (${safeText(f.ref ?? "")}): ${reason}`;
+  });
+  const n = file.failed.length;
+  const more = n > RESTORE_ITEMS ? `; and ${n - RESTORE_ITEMS} more (klyro session restore --dry-run lists them)` : "";
+  return { status: "warn", detail: `the last restore (${at}) left ${n} failure${n === 1 ? "" : "s"}: ${items.join("; ")}${more}` };
 }
 
 /** The sandbox probe and `claude --version` are kept this long: doctor runs on every Now page load. */

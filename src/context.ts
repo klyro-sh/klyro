@@ -44,7 +44,7 @@ import type { PromoteDeps } from "./findings-promote.js";
 import { OverlapChecker, OverlapStore } from "./pipeline/overlaps.js";
 import { frictionFile } from "./friction.js";
 import { CLONE_ROOT } from "./root.js";
-import { cleanEndedSession, Janitor } from "./janitor/janitor.js";
+import { cleanEndedSession, Janitor, trackClosures } from "./janitor/janitor.js";
 
 /** The state files (`stateDir`) and the track list (`configDir`) this module opens its stores on, so the live feed watches the same paths. */
 export const klyroFiles = {
@@ -424,6 +424,8 @@ export async function createJanitor(deps: ContextDeps): Promise<{ janitor: Janit
     sessions: await createSessionService(deps),
     registry: sessionRegistry(deps.paths),
     clerkState: () => new ClerkStateStore(klyroFiles.clerk(deps.paths.stateDir)).read(),
+    // The copies restore's track reads keep; read without calling GitHub.
+    tracks: () => trackClosures(trackRegistry(deps.paths), new SearchCache({ dir: join(deps.paths.cacheDir, "graphql"), clock, spacingMs: 0 })),
     events: eventBus(deps),
   });
   return { janitor, config };

@@ -916,7 +916,7 @@ class TrackRun {
     this.emit(key, {
       type: "worker-gone",
       ticket: t,
-      detail: `${t} is working but has no running worker and no pull request; start one with \`klyro session start worker ${t}\` or set it back to ready`,
+      detail: `${t} is working but has no running worker and no pull request; start one with \`klyro session start worker ${t}\` or set it back to ready; first check \`klyro session restore --dry-run\``,
     });
   }
 

@@ -8,16 +8,28 @@ import type { EventBus, NewEvent } from "../events/bus.js";
 import type { Runner } from "../exec.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
+import type { SearchCache } from "../github/search-cache.js";
 import type { ClerkState } from "../pipeline/state.js";
+import { readActivity } from "../sessions/activity.js";
 import type { SessionRecord, SessionRegistry } from "../sessions/registry.js";
 import { cloneProblem, driverOff, GH_CREDENTIALS, guardRepo, NOT_A_WORKTREE, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type TrustedWorktree, trustWorktree } from "../sessions/safe-git.js";
+import { awaitsRestore } from "../sessions/restore.js";
 import { SessionService, type SessionState, type SessionView } from "../sessions/service.js";
-import { parseIssueRef } from "../tickets/ref.js";
+import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
+import type { Track } from "../tickets/model.js";
+import type { TrackRegistry } from "../tracks/registry.js";
+import { trackKey } from "../tracks/service.js";
 import { safeText } from "../text.js";
 import { DANGLING_AFTER_MS, type DockerItem, DockerJanitor } from "./docker.js";
 
 /** States in which a session counts as live: its worktree and containers are in use. */
 const LIVE: ReadonlySet<SessionState> = new Set(["running", "needs-trust", "needs-attention"]);
+
+/** Why a worktree whose worker waits to be restored is listed as kept, once it has waited `janitor.reportKeptAfterDays`. */
+export const WAITING_REASON = "its worker still waits to be restored; klyro session restore --dry-run says why";
+
+/** The note, and the saved `tracks` value, when the registered tracks could not be read. */
+const TRACKS_UNREAD = "tracks could not be read";
 
 /** How long the janitor waits for a session start or stop to finish before it leaves the rest for the next sweep. */
 const SESSIONS_LOCK_WAIT_MS = 5 * 60_000;
@@ -69,6 +81,8 @@ const stateSchema = z.strictObject({
   reported: z.record(z.string(), z.number()).default({}),
   /** Why Docker was skipped on the last sweep, when it was. */
   docker: z.string().optional(),
+  /** Why the worktree and Docker sweeps were skipped on the last sweep, when they were. */
+  tracks: z.string().optional(),
   /** Folder sizes, kept while the folder's change time stays the same. */
   sizes: z.record(z.string(), z.strictObject({ mtime: z.number(), bytes: z.number() })).default({}),
   /** Tickets whose PR heads were fetched once into refs/klyro/pull/, so they are not fetched again. */
@@ -117,6 +131,8 @@ export interface JanitorDeps {
   readonly registry: Pick<SessionRegistry, "list" | "remove">;
   /** The clerk's last read of each ticket and its PR heads; no GitHub call. */
   readonly clerkState: () => Promise<Pick<ClerkState, "tickets" | "pullHeads">>;
+  /** Each registered track's lowercased ref and whether it is closed, from kept copies; no GitHub call. */
+  readonly tracks: () => Promise<ReadonlyMap<string, boolean>>;
   /** `read` finds the PRs of a ticket the clerk saw before it kept PR heads. */
   readonly events?: Pick<EventBus, "append" | "read">;
 }
@@ -222,11 +238,31 @@ export class Janitor {
     this.clones.clear();
     const report = { busy: false, actions: [] as string[], kept: [] as KeptWorktree[], notes: [] as string[], counts: countsSchema.parse({}) };
     const clerk = await this.deps.clerkState();
-    const live = liveNames(await this.deps.sessions.list());
+    let tracks: ReadonlyMap<string, boolean>;
+    try {
+      tracks = await this.deps.tracks();
+    } catch {
+      // Without the tracks a waiting worker looks like any gone one: nothing of a worker is removed this time.
+      report.notes.push(`${TRACKS_UNREAD}: the worktree and docker sweeps wait for the next run`);
+      await this.sweepBranches(report, clerk, dry, new Set(), state);
+      await this.sweepSessionFiles(report, dry);
+      if (!dry) {
+        state.tracks = TRACKS_UNREAD;
+        await this.saveState(report, state);
+      }
+      return report;
+    }
+    const kept = await this.keptNames(await this.deps.sessions.list(), clerk, tracks);
 
     const folders = await this.worktreeFolders();
-    // Only folders the janitor may act on are looked at or measured; a live or working one is left be.
-    const inspected = folders.filter((c) => !live.has(c.session) && !isWorking(clerk, c.ticket));
+    // A worker that has waited too long to be restored is listed, without a look inside; it is still not removed.
+    const after = this.deps.config.reportKeptAfterDays * 86_400_000;
+    for (const c of folders) {
+      const since = kept.waiting.get(c.session);
+      if (since !== undefined && this.now - since > after) await this.keep(report, c, undefined, WAITING_REASON, undefined, undefined, since);
+    }
+    // Only folders the janitor may act on are looked at or measured; a live, waiting or working one is left be.
+    const inspected = folders.filter((c) => !kept.names.has(c.session) && !isWorking(clerk, c.ticket));
     const sizes = await this.sizes(inspected, state);
     const removedPaths = new Set<string>();
 
@@ -257,7 +293,7 @@ export class Janitor {
         continue;
       }
       const done = await this.withSessionsLock(report, async () => {
-        if (liveNames(await this.deps.sessions.list()).has(c.session)) return false;
+        if ((await this.keptNames(await this.deps.sessions.list(), clerk, tracks)).names.has(c.session)) return false;
         // Checked again under the lock: a commit or file made since the scan keeps it.
         const again = await this.trust(c);
         if (typeof again === "string") {
@@ -285,20 +321,52 @@ export class Janitor {
 
     await this.sweepBranches(report, clerk, dry, removedPaths, state);
     await this.sweepSessionFiles(report, dry);
-    if (this.deps.config.docker) await this.sweepDocker(report, folders, removedPaths, clerk, dry, state);
+    if (this.deps.config.docker) await this.sweepDocker(report, folders, removedPaths, clerk, tracks, dry, state);
 
     if (!dry) {
       const left = inspected.filter((c) => !removedPaths.has(c.path));
       state.worktrees = { count: folders.length - (inspected.length - left.length), bytes: left.reduce((sum, c) => sum + (sizes.get(c.path) ?? 0), 0) };
       await this.reportKept(report, state, clerk, unreadable);
-      state.lastRun = this.now;
       state.kept = report.kept;
-      state.last = { ...report.counts };
-      for (const key of Object.keys(report.counts) as Array<keyof JanitorCounts>) state.total[key] += report.counts[key];
-      await writeFileAtomic(janitorStateFile(this.deps.stateDir), `${JSON.stringify(state, null, 2)}\n`);
-      if (report.actions.length > 0) await logLine(this.deps.stateDir, { at: new Date(this.now).toISOString(), ...report.counts, removed: report.actions });
+      delete state.tracks;
+      await this.saveState(report, state);
     }
     return report;
+  }
+
+  /** Writes janitor.json with this sweep's counts added, and the log line of what it removed. */
+  private async saveState(report: JanitorReport, state: JanitorState): Promise<void> {
+    state.lastRun = this.now;
+    state.last = { ...report.counts };
+    for (const key of Object.keys(report.counts) as Array<keyof JanitorCounts>) state.total[key] += report.counts[key];
+    await writeFileAtomic(janitorStateFile(this.deps.stateDir), `${JSON.stringify(state, null, 2)}\n`);
+    if (report.actions.length > 0) await logLine(this.deps.stateDir, { at: new Date(this.now).toISOString(), ...report.counts, removed: report.actions });
+  }
+
+  /**
+   * The sessions whose worktree and Docker resources are in use: live ones,
+   * and gone workers that wait to be restored (`awaitsRestore`). `waiting`
+   * holds when each of the latter went quiet: the later of its start and its
+   * last activity, epoch ms.
+   */
+  private async keptNames(
+    views: readonly SessionView[],
+    clerk: Pick<ClerkState, "tickets">,
+    tracks: ReadonlyMap<string, boolean>,
+  ): Promise<{ names: Set<string>; waiting: Map<string, number> }> {
+    const names = liveNames(views);
+    const waiting = new Map<string, number>();
+    for (const view of views) {
+      const record = view.record;
+      if (names.has(record.name)) continue;
+      if (!(await awaitsRestore(this.deps.stateDir, view, clerk.tickets[record.ref.toLowerCase()], tracks))) continue;
+      names.add(record.name);
+      const started = Date.parse(record.startedAt);
+      const activity = await readActivity(this.deps.stateDir, record.name).catch(() => undefined);
+      const last = activity === undefined ? Number.NaN : Date.parse(activity.at);
+      waiting.set(record.name, Number.isFinite(last) && last > started ? last : started);
+    }
+    return { names, waiting };
   }
 
   private count(report: JanitorReport, what: keyof JanitorCounts, line: string, bytes?: number): void {
@@ -308,9 +376,17 @@ export class Janitor {
   }
 
   /** No git call: a worktree kept for an altered pointer is not looked into at all. */
-  private async keep(report: { kept: KeptWorktree[] }, c: Candidate, bytes: number | undefined, reason: string, trusted?: Trusted, head?: string): Promise<void> {
+  private async keep(
+    report: { kept: KeptWorktree[] },
+    c: Candidate,
+    bytes: number | undefined,
+    reason: string,
+    trusted?: Trusted,
+    head?: string,
+    since?: number,
+  ): Promise<void> {
     const times = [c.path, ...(trusted !== undefined ? [join(trusted.admin, "index"), join(trusted.admin, "logs", "HEAD")] : [])];
-    const untouchedSince = Math.max(0, ...(await Promise.all(times.map((p) => stat(p).then((s) => s.mtimeMs, () => 0)))));
+    const untouchedSince = since ?? Math.max(0, ...(await Promise.all(times.map((p) => stat(p).then((s) => s.mtimeMs, () => 0)))));
     report.kept.push({ path: c.path, ticket: c.ticket, reason, untouchedSince, ...(bytes !== undefined ? { bytes } : {}), ...(head !== undefined ? { head } : {}) });
   }
 
@@ -529,7 +605,15 @@ export class Janitor {
    * go; its networks, volumes and images stay until the worktree is gone or
    * the ticket is done or closed.
    */
-  private async sweepDocker(report: JanitorReport, folders: readonly Candidate[], removed: ReadonlySet<string>, clerk: Tickets, dry: boolean, state: JanitorState): Promise<void> {
+  private async sweepDocker(
+    report: JanitorReport,
+    folders: readonly Candidate[],
+    removed: ReadonlySet<string>,
+    clerk: Tickets,
+    tracks: ReadonlyMap<string, boolean>,
+    dry: boolean,
+    state: JanitorState,
+  ): Promise<void> {
     const sessions = new Map<string, { ticket: string; worktree: boolean }>();
     for (const r of await this.deps.registry.list()) {
       if (r.role === "worker") sessions.set(r.name, { ticket: r.ref.toLowerCase(), worktree: false });
@@ -545,10 +629,11 @@ export class Janitor {
     }
     if (!dry) delete state.docker;
     for (const line of found.ambiguous) report.notes.push(`left docker ${line}`);
-    const pick = (live: ReadonlySet<string>): DockerItem[] =>
+    // A worker that waits to be restored counts as live: `kept` holds both.
+    const pick = (kept: ReadonlySet<string>): DockerItem[] =>
       found.items.filter((i) => {
         if (i.kind === "image" && i.dangling === true && i.createdAt !== undefined && this.now - i.createdAt >= DANGLING_AFTER_MS) return true;
-        if (live.has(i.session)) return false;
+        if (kept.has(i.session)) return false;
         const info = sessions.get(i.session);
         const ticket = info === undefined ? undefined : clerk.tickets[info.ticket];
         const finished = ticket !== undefined && (ticket.closed || ticket.status === "done");
@@ -557,11 +642,11 @@ export class Janitor {
       });
     const describe = (i: DockerItem) => `${i.kind} ${i.name}${i.bytes !== undefined ? ` (${formatBytes(i.bytes)})` : ""}`;
     if (dry) {
-      for (const i of pick(liveNames(await this.deps.sessions.list()))) this.count(report, "docker", `would remove docker ${describe(i)}`, i.bytes);
+      for (const i of pick((await this.keptNames(await this.deps.sessions.list(), clerk, tracks)).names)) this.count(report, "docker", `would remove docker ${describe(i)}`, i.bytes);
       return;
     }
     await this.withSessionsLock(report, async () => {
-      const items = pick(liveNames(await this.deps.sessions.list()));
+      const items = pick((await this.keptNames(await this.deps.sessions.list(), clerk, tracks)).names);
       if (items.length === 0) return;
       const result = await docker.remove(items);
       report.notes.push(...result.notes);
@@ -588,14 +673,12 @@ export class Janitor {
       const track = clerk.tickets[k.ticket]?.track;
       if (track === undefined || this.now - k.untouchedSince < after || state.reported[key] !== undefined) continue;
       const list = byTrack.get(track) ?? [];
-      list.push({
-        key,
-        event: {
-          type: "worktree-kept",
-          ticket: k.ticket,
-          detail: `${k.path} (${sizeText(k.bytes)}) has had no change for ${Math.floor((this.now - k.untouchedSince) / 86_400_000)} days and is kept: ${k.reason}. Push or drop that work, then the janitor removes it`,
-        },
-      });
+      const days = Math.floor((this.now - k.untouchedSince) / 86_400_000);
+      const detail =
+        k.reason === WAITING_REASON
+          ? `${k.path} has waited ${days} days and is kept: its worker still waits to be restored. Run klyro session restore --dry-run to see why, then stop the worker (klyro session stop) or set its ticket back to ready`
+          : `${k.path} (${sizeText(k.bytes)}) has had no change for ${days} days and is kept: ${k.reason}. Push or drop that work, then the janitor removes it`;
+      list.push({ key, event: { type: "worktree-kept", ticket: k.ticket, detail } });
       byTrack.set(track, list);
     }
     for (const [track, items] of byTrack) {
@@ -786,6 +869,20 @@ export async function cleanEndedSession(
       await logLine(deps.stateDir, { at: new Date(deps.clock.now()).toISOString(), session: record.name, notes }).catch(() => undefined);
     }
   }
+}
+
+/**
+ * Each registered track's lowercased ref and whether it is closed, from the
+ * copy the GraphQL cache kept of it; no GitHub call. A track with no kept
+ * copy, or one that cannot be read, counts as open.
+ */
+export async function trackClosures(registry: Pick<TrackRegistry, "list">, cache: Pick<SearchCache, "peek">): Promise<Map<string, boolean>> {
+  const out = new Map<string, boolean>();
+  for (const entry of await registry.list()) {
+    const kept = await cache.peek<Track>(trackKey(entry.ref)).catch(() => undefined);
+    out.set(formatIssueRef(entry.ref).toLowerCase(), kept?.closed === true);
+  }
+  return out;
 }
 
 /** The worktrees folder as Klyro names it and as the system resolves it, for paths Docker reports. */
