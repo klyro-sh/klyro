@@ -7,6 +7,7 @@ import type { FrictionEntry, FrictionLog } from "./friction.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { localDate } from "./snapshot.js";
 import { sharesWords } from "./text.js";
+import { readTokenCost, tokenCostLines } from "./token-cost.js";
 import type { TrackRegistry } from "./tracks/registry.js";
 import { describeRun, type TriageRun } from "./triage-cost.js";
 
@@ -20,8 +21,10 @@ export interface ScorecardDeps {
   readonly clock: Clock;
   readonly stateDir: string;
   readonly timeZone: string;
-  /** The triage's runs and stop rule, for its cost report. */
-  readonly triage?: { readonly runs: readonly TriageRun[]; readonly paused: boolean; readonly idleRuns: number };
+  /** The triage's runs and stop rule, for its cost report. A function, since it reads transcripts: called only when a scorecard is due. */
+  readonly triage?: () => Promise<{ readonly runs: readonly TriageRun[]; readonly paused: boolean; readonly idleRuns: number }>;
+  /** Claude Code's projects folder, for the token cost section; left out, so is the section. */
+  readonly projectsDir?: string;
 }
 
 export interface Recurrence {
@@ -156,7 +159,10 @@ export async function writeScorecard(deps: ScorecardDeps, options: { days?: numb
   const notHeld = recurrences(friction).filter((r) => r.later.at >= since);
 
   const date = localDate(now, deps.timeZone);
-  const triageRuns = (deps.triage?.runs ?? []).filter((r) => r.startedAt >= from);
+  const triage = await deps.triage?.();
+  const tokenCost =
+    deps.projectsDir === undefined ? undefined : await readTokenCost({ projectsDir: deps.projectsDir, stateDir: deps.stateDir, events, now, days });
+  const triageRuns = (triage?.runs ?? []).filter((r) => r.startedAt >= from);
   const acted = triageRuns.reduce((sum, r) => sum + r.acted, 0);
   const tokens = triageRuns.reduce((sum, r) => sum + (r.usage?.inputTokens ?? 0) + (r.usage?.outputTokens ?? 0), 0);
   const unknown = triageRuns.filter((r) => r.usage === undefined).length;
@@ -198,8 +204,9 @@ export async function writeScorecard(deps: ScorecardDeps, options: { days?: numb
       ? "- No triage runs."
       : `- Runs: ${triageRuns.length}; entries fixed or sent as a PR or issue: ${acted}; tokens: ${tokens}${unknown > 0 ? ` (spend unknown for ${unknown} run${unknown === 1 ? "" : "s"})` : ""}.`,
     ...triageRuns.map((r) => describeRun(r, (ms) => localDate(ms, deps.timeZone))),
-    ...(deps.triage?.paused === true ? [`- Paused: the last ${deps.triage.idleRuns} runs acted on nothing. \`klyro triage --resume\` turns it back on.`] : []),
+    ...(triage?.paused === true ? [`- Paused: the last ${triage.idleRuns} runs acted on nothing. \`klyro triage --resume\` turns it back on.`] : []),
     "",
+    ...(tokenCost !== undefined ? ["## Token cost", "", ...tokenCostLines(tokenCost), ""] : []),
   ];
   const text = lines.join("\n");
   await ensurePrivateDir(dir);
