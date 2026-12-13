@@ -179,8 +179,10 @@ export function withoutQuoted(command: string): string {
   const noHeredocs = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, "<<HEREDOC");
   // A backslash outside quotes escapes the next character: `'it'\''s'` is one
   // word, and a backslash before a line break joins the lines, as the shell does.
+  // A backslash before a letter, digit, `_` or `-` is dropped, as the shell drops
+  // it, so `k\lyro` is still read as `klyro`.
   return noHeredocs.replace(/\\[\s\S]|'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (m, single: string | undefined, double: string | undefined) => {
-    if (single === undefined && double === undefined) return m === "\\\n" ? " " : m;
+    if (single === undefined && double === undefined) return m === "\\\n" ? " " : /^\\[\w-]$/.test(m) ? m.slice(1) : m;
     return (single ?? double ?? "").replace(/[\s;&|]/g, "\u00b7");
   });
 }
