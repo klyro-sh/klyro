@@ -147,6 +147,8 @@ export interface StartOptions {
   readonly prompt?: string;
   /** The track a worker's ticket belongs to, kept on its record so `klyro worker ask` knows whom to ask. */
   readonly track?: IssueRef;
+  /** A worker only: `"small"` starts it on `sessions.worker.small`'s model and effort; the runner sets it from the brief. */
+  readonly size?: "small";
 }
 
 export interface ListOptions {
@@ -253,6 +255,7 @@ export class SessionService {
       prompt,
       settings,
       ...(options.track !== undefined ? { track: formatIssueRef(options.track) } : {}),
+      ...(options.size !== undefined ? { size: options.size } : {}),
     });
   }
 
@@ -592,6 +595,8 @@ export class SessionService {
     }
     const additions = deps.roles === undefined ? "" : checkAdditions(await readAdditions(deps.roles.configDir, role));
     const params = sessionParams(config, role);
+    // A worker may have started small; a restore accepts either pair the owner set.
+    const small = role === "worker" ? sessionParams(config, "worker", "small") : undefined;
     return {
       claude: config.sessions.claude,
       permissionMode: config.sessions.permissionMode,
@@ -603,6 +608,7 @@ export class SessionService {
       node: deps.node ?? null,
       model: params.model,
       effort: params.effort,
+      ...(small !== undefined ? { small } : {}),
       appendSystemPrompt: additions !== "" ? additionsBlock(role, additions) : null,
       stateDir,
     };
@@ -702,10 +708,12 @@ export class SessionService {
     track?: string;
     /** Set when the caller wrote the settings already (a worker, before its worktree). */
     settings?: WrittenSettings;
+    /** A worker only: start on `sessions.worker.small`'s model and effort. */
+    size?: "small";
   }): Promise<SessionView> {
     const { sessions } = this.deps.config;
     // The triage session uses the manager's model and effort for what it leaves unset.
-    const role = sessionParams(this.deps.config, input.role);
+    const role = sessionParams(this.deps.config, input.role, input.size);
     const settings = input.settings ?? await writeSessionSettings(this.deps, input.name, input.role);
     const additions = await this.additions(input.role);
     const plugin = sessions.plugin ? await this.plugin() : undefined;

@@ -675,6 +675,14 @@ describe("API v1 on the localhost page", () => {
     expect((await api("/api/v1/events")).status).toBe(404);
   });
 
+  it("keeps sessions.worker.small off the settings view until the page has it", async () => {
+    const { api, configFile } = await serve();
+    await writeFile(configFile, JSON.stringify({ timeZone: "UTC", sessions: { worker: { model: "opus", small: { model: "haiku" } } } }));
+    const body = settingsSchema.parse((await api("/api/v1/settings")).body);
+    expect(body.settings.worker).toEqual({ model: "opus", effort: null, autoCompactPercent: null, remoteControl: "off" });
+    expect(body.settings.worker).not.toHaveProperty("small");
+  });
+
   it("streams live events as text/event-stream", async () => {
     const { server } = await serve({ feed: true });
     const first = await new Promise<{ status: number; type: string; text: string }>((resolve, reject) => {

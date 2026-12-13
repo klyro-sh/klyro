@@ -43,6 +43,29 @@ describe("role config", () => {
     expect(sessionParams(managed, "manager")).toEqual({ model: null, effort: null });
   });
 
+  it("starts a small worker on sessions.worker.small, each of its model and effort falling back on the worker's", () => {
+    const roles = { manager: { model: "sonnet", effort: "medium" }, triage: { model: "fable", effort: "max" } };
+    const config = (small: Record<string, unknown>) => parseConfig({ sessions: { ...roles, worker: { model: "opus", effort: "high", small } } });
+    const both = config({ model: "haiku", effort: "low" });
+    expect(sessionParams(both, "worker", "small")).toEqual({ model: "haiku", effort: "low" });
+    expect(sessionParams(config({ model: null, effort: "low" }), "worker", "small")).toEqual({ model: "opus", effort: "low" });
+    expect(sessionParams(config({ model: "haiku", effort: null }), "worker", "small")).toEqual({ model: "haiku", effort: "high" });
+    expect(sessionParams(both, "worker")).toEqual({ model: "opus", effort: "high" });
+    // The manager and the triage never take the small pair, with or without a size.
+    for (const size of [undefined, "small" as const]) {
+      expect(sessionParams(both, "manager", size)).toEqual({ model: "sonnet", effort: "medium" });
+      expect(sessionParams(both, "triage", size)).toEqual({ model: "fable", effort: "max" });
+    }
+  });
+
+  it("gives only the worker a small variant, holding only a model and an effort", () => {
+    expect(parseConfig({}).sessions.worker.small).toEqual({ model: null, effort: null });
+    expect(() => parseConfig({ sessions: { manager: { small: { model: "haiku" } } } })).toThrow("small");
+    expect(() => parseConfig({ sessions: { triage: { small: { model: "haiku" } } } })).toThrow("small");
+    expect(() => parseConfig({ sessions: { worker: { small: { autoCompactPercent: 40 } } } })).toThrow("autoCompactPercent");
+    expect(() => parseConfig({ sessions: { worker: { small: { effort: "bogus" } } } })).toThrow("effort");
+  });
+
   it("refuses an auto-compact percentage that is not a whole number from 1 to 100, and an unknown Remote Control value", () => {
     for (const autoCompactPercent of [0, 101, 50.5, "50"]) {
       expect(() => parseConfig({ sessions: { manager: { autoCompactPercent } } }), String(autoCompactPercent)).toThrow("autoCompactPercent");

@@ -51,6 +51,8 @@ export interface LaunchCurrent {
   /** `sessionParams(config, role)` now. */
   readonly model: string | null;
   readonly effort: string | null;
+  /** A worker only: `sessionParams(config, "worker", "small")` now, the other pair a worker may have started with. */
+  readonly small?: { readonly model: string | null; readonly effort: string | null };
   /** The `--append-system-prompt` value `launch` would pass now, or null. */
   readonly appendSystemPrompt: string | null;
   readonly stateDir: string;
@@ -153,13 +155,18 @@ function check(record: LaunchRecord, registryRecord: SessionRecord, current: Lau
     (current.sandbox && !record.sandbox) ||
     current.settingsSha256 !== record.settingsSha256 ||
     value("--plugin-dir") !== current.pluginDir ||
-    value("--model") !== current.model ||
-    value("--effort") !== current.effort ||
+    !ownerPair(value("--model"), value("--effort"), current) ||
     value("--append-system-prompt") !== current.appendSystemPrompt
   ) {
     return refuse(LOOSER);
   }
   return { ok: true };
+}
+
+/** Whether a launch's model and effort are the role's pair now, or a worker's small pair now. */
+function ownerPair(model: string | null, effort: string | null, current: LaunchCurrent): boolean {
+  if (model === current.model && effort === current.effort) return true;
+  return current.small !== undefined && model === current.small.model && effort === current.small.effort;
 }
 
 /** A folder directly under `<state>/role-plugin/`: one path segment, never `.` or `..`. */

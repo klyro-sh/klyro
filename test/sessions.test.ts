@@ -194,6 +194,29 @@ describe("SessionService", () => {
     expect((await svc.list()).map((v) => v.state)).toEqual(["running"]);
   });
 
+  it("starts a small worker on sessions.worker.small's model and effort, and every other session on its own", async () => {
+    const { svc, tmux } = await service({
+      sessions: {
+        worker: { model: "opus", effort: "high", small: { model: "haiku", effort: "low" } },
+        manager: { model: "sonnet", effort: "medium" },
+        triage: { model: "fable", effort: "max" },
+      },
+    });
+    const pair = (name: string) => {
+      const command = tmux.sessions.get(name)?.options.command ?? [];
+      return [command[command.indexOf("--model") + 1], command[command.indexOf("--effort") + 1]];
+    };
+    await svc.startWorker(ticket, { size: "small" });
+    expect(pair(W)).toEqual(["haiku", "low"]);
+    await svc.stop(W);
+    await svc.startWorker(ticket);
+    expect(pair(W)).toEqual(["opus", "high"]);
+    await svc.startManager(parseIssueRef("o/r#1"));
+    await svc.startTriage("go");
+    expect(pair(M1)).toEqual(["sonnet", "medium"]);
+    expect(pair(TRIAGE_SESSION)).toEqual(["fable", "max"]);
+  });
+
   it("starts a worker with its own settings file: deny rules, the Bash sandbox and the network allowlist", async () => {
     const sandbox = { configDir: "/cfg/klyro", support: async () => ({ ok: true, detail: "ok" }) };
     const { svc, tmux, stateDir } = await service({ sessions: { network: { allow: ["*.example.com"] } } }, { sandbox });

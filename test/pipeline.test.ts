@@ -40,6 +40,9 @@ const BRIEF = parseBrief(
 );
 /** A brief Klyro wrote into `ref` after its review: what the runner claims. */
 const briefed = (ref: string) => withBrief("", BRIEF, briefHash(BRIEF, parseIssueRef(ref)));
+const SMALL = { ...BRIEF, size: "small" as const };
+/** A reviewed `size: small` brief for `ref`. */
+const briefedSmall = (ref: string) => withBrief("", SMALL, briefHash(SMALL, parseIssueRef(ref)));
 /** A reviewed brief for `ref` whose Goal names `files`. */
 const naming = (ref: string, ...files: string[]) => {
   const brief = parseBrief(
@@ -78,6 +81,8 @@ async function world(
   const started: IssueRef[] = [];
   /** The track each worker was started on, as `owner/repo#n`. */
   const startedOn: Array<string | undefined> = [];
+  /** The options each worker was started with, track as `owner/repo#n`. */
+  const startOptions: Array<{ track?: string; size?: "small" }> = [];
   const stops: Array<{ name: string; keepWorktree: boolean }> = [];
   let startError: Error | undefined;
   let stopError: Error | undefined;
@@ -96,9 +101,10 @@ async function world(
       stops.push({ name, keepWorktree: options.keepWorktree === true });
       return view;
     },
-    startWorker: async (ref: IssueRef, options: { track?: IssueRef } = {}) => {
+    startWorker: async (ref: IssueRef, options: { track?: IssueRef; size?: "small" } = {}) => {
       if (startError) throw startError;
       started.push(ref);
+      startOptions.push({ ...(options.track !== undefined ? { track: formatIssueRef(options.track) } : {}), ...(options.size !== undefined ? { size: options.size } : {}) });
       startedOn.push(options.track !== undefined ? formatIssueRef(options.track) : undefined);
       const view: SessionView = {
         record: { name: `w-${ref.number}`, role: "worker", ref: `${ref.owner}/${ref.repo}#${ref.number}`, cwd: "/w", startedAt: new Date(clock.now()).toISOString() },
@@ -213,6 +219,7 @@ async function world(
     sessions,
     started,
     startedOn,
+    startOptions,
     stops,
     failStop: (e: Error | undefined) => {
       stopError = e;
@@ -224,6 +231,7 @@ async function world(
       startError = e;
     },
     labels: (ref: string) => gh.issue(ref).labels.filter((l) => l !== "klyro:track"),
+    tracksReadBrief: (ref: string) => tracks.readBrief(parseIssueRef(ref)),
     eventReads: () => eventReads,
   };
 }
@@ -392,6 +400,64 @@ describe("runner", () => {
     w.gh.issue("o/r#2").body = OLD_BRIEF;
     expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
     expect((await w.log()).map((e) => e.type)).toEqual(["claimed"]);
+  });
+
+  describe("a size: small brief", () => {
+    const IGNORED = "o/r#2: size: small ignored: someone other than the owner last edited the issue";
+
+    it("starts the worker small through a run, and a ticket without the line without a size", async () => {
+      const w = await world({ "o/r#2": ["klyro:ready"] });
+      w.gh.issue("o/r#2").body = briefedSmall("o/r#2");
+      expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
+      const plain = await world({ "o/r#2": ["klyro:ready"] });
+      expect(await plain.runner().run()).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
+      expect(w.startOptions).toEqual([{ track: TRACK, size: "small" }]);
+      expect(plain.startOptions).toEqual([{ track: TRACK }]);
+    });
+
+    it("starts the worker small through claimTicket, and a ticket without the line without a size", async () => {
+      const w = await world({ "o/r#2": ["klyro:ready"], "o/r#3": ["klyro:ready"] });
+      w.gh.issue("o/r#2").body = briefedSmall("o/r#2");
+      expect((await w.runner().claimTicket(parseIssueRef("o/r#2"))).notes).toEqual([]);
+      await w.runner().claimTicket(parseIssueRef("o/r#3"));
+      expect(w.startOptions).toEqual([{ track: TRACK, size: "small" }, { track: TRACK }]);
+    });
+
+    it("keeps the size of an owner-edited brief that is not reviewed, or changed after its review, with requireBriefReview off", async () => {
+      // missing: no review marker; stale: edited after its review. The owner was the last editor of both.
+      const bodies = { missing: withBrief("", SMALL, undefined), stale: briefedSmall("o/r#2").replace("rewords a help line", "rewords two help lines") };
+      for (const [review, body] of Object.entries(bodies)) {
+        const w = await world({ "o/r#2": ["klyro:ready"] }, { requireBriefReview: "false" });
+        w.gh.issue("o/r#2").body = body;
+        expect((await w.tracksReadBrief("o/r#2")).review, review).toBe(review);
+        const outcome = await w.runner().run();
+        expect(outcome, review).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
+        if (outcome.kind !== "ran") throw new Error("expected a run");
+        expect(outcome.notes.filter((n) => n.includes("size: small ignored")), review).toEqual([]);
+
+        const c = await world({ "o/r#2": ["klyro:ready"] }, { requireBriefReview: "false" });
+        c.gh.issue("o/r#2").body = body;
+        expect((await c.runner().claimTicket(parseIssueRef("o/r#2"))).notes.filter((n) => n.includes("size: small ignored")), review).toEqual([]);
+        expect([...w.startOptions, ...c.startOptions], review).toEqual([{ track: TRACK, size: "small" }, { track: TRACK, size: "small" }]);
+      }
+    });
+
+    it("drops the size, with a note, when someone other than the owner last edited the issue", async () => {
+      const w = await world({ "o/r#2": ["klyro:ready"] }, { requireBriefReview: "false" });
+      w.gh.issue("o/r#2").body = briefedSmall("o/r#2");
+      w.gh.issue("o/r#2").lastEditedBy = "mallory";
+      expect((await w.tracksReadBrief("o/r#2")).review).toBe("untrusted");
+      const outcome = await w.runner().run();
+      expect(outcome).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
+      if (outcome.kind !== "ran") throw new Error("expected a run");
+      expect(outcome.notes).toContain(IGNORED);
+
+      const c = await world({ "o/r#2": ["klyro:ready"] }, { requireBriefReview: "false" });
+      c.gh.issue("o/r#2").body = briefedSmall("o/r#2");
+      c.gh.issue("o/r#2").lastEditedBy = "mallory";
+      expect((await c.runner().claimTicket(parseIssueRef("o/r#2"))).notes).toContain(IGNORED);
+      expect([...w.startOptions, ...c.startOptions]).toEqual([{ track: TRACK }, { track: TRACK }]);
+    });
   });
 
   it("does not claim a ticket whose brief has no end marker", async () => {

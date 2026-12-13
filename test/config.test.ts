@@ -9,7 +9,8 @@ import {
   saveConfig,
   setConfigValue,
 } from "../src/config.js";
-import { tempPaths } from "./helpers.js";
+import { buildProgram } from "../src/cli.js";
+import { FakeClock, tempPaths } from "./helpers.js";
 
 describe("config", () => {
   it("uses defaults when no file exists", async () => {
@@ -71,6 +72,28 @@ describe("config", () => {
       awayHours: { start: "23:00", end: "07:00" },
     });
     expect(getConfigValue(parseConfig(raw), "github.searchSpacingMs")).toBe(500);
+  });
+
+  it("sets the small worker's model with klyro config set and keeps the worker's other keys", async () => {
+    const paths = await tempPaths();
+    await saveConfig(paths.configFile, { sessions: { worker: { model: "opus", effort: "high", autoCompactPercent: 80 } } });
+    const program = buildProgram({
+      env: {},
+      paths,
+      run: async () => ({ code: 0, stdout: "", stderr: "" }),
+      out: () => {},
+      fail: () => {},
+      interactive: async () => 0,
+      clock: new FakeClock(),
+    });
+    program.exitOverride();
+    await program.parseAsync(["node", "klyro", "config", "set", "sessions.worker.small.model", "haiku"]);
+    expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toEqual({
+      sessions: { worker: { model: "opus", effort: "high", autoCompactPercent: 80, small: { model: "haiku" } } },
+    });
+    expect((await loadConfig(paths.configFile)).config.sessions.worker).toEqual({
+      model: "opus", effort: "high", autoCompactPercent: 80, remoteControl: "off", small: { model: "haiku", effort: null },
+    });
   });
 
   it("refuses keys that are not settings and does not mutate the input", () => {

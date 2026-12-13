@@ -184,13 +184,15 @@ export class WebViews {
 
   async settings(): Promise<SettingsView> {
     const [config, entries, log] = await Promise.all([this.deps.config(), this.deps.registry.list(), this.deps.settings.recent()]);
+    // `small` is not on the page yet; the settings schema lists the four role keys only.
+    const { small: _small, ...worker } = config.sessions.worker;
     return {
       settings: {
         maxWorkingSessions: config.maxWorkingSessions,
         timeZone: config.timeZone,
         awayHours: config.awayHours,
         manager: config.sessions.manager,
-        worker: config.sessions.worker,
+        worker,
         triage: config.sessions.triage,
       },
       tracks: entries.map((entry) => ({ ref: formatIssueRef(entry.ref), switches: entry.switches })),

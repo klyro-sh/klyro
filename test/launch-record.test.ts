@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import type { Runner } from "../src/exec.js";
 import { pluginDir } from "../src/plugin/hooks.js";
-import { writeAdditions } from "../src/roles.js";
+import { sessionParams, writeAdditions } from "../src/roles.js";
 import { Workspaces } from "../src/sessions/git.js";
 import {
   checkLaunchRecord,
@@ -181,6 +181,42 @@ describe("checkLaunchRecord on real starts", () => {
       const record = await readRecord(stateDir, started.record.name);
       expect(checkLaunchRecord(record, started.record, await svc.launchCurrent(started.record))).toEqual({ ok: true });
     }
+  });
+
+  it("accepts a small worker and a normal one, whose records differ only in --model and --effort", async () => {
+    const { svc, stateDir } = await service(
+      { sessions: { permissionMode: "acceptEdits", worker: { model: "opus", effort: "high", small: { model: "haiku", effort: "low" } } } },
+      { sandbox: sandboxOk, node: "/opt/node", pluginDir: "/opt/klyro/plugin" },
+    );
+    const records: LaunchRecord[] = [];
+    for (const size of ["small", undefined] as const) {
+      const started = await svc.startWorker(ticket, { track, ...(size !== undefined ? { size } : {}) });
+      const record = await readRecord(stateDir, W);
+      expect(checkLaunchRecord(record, started.record, await svc.launchCurrent(started.record)), String(size)).toEqual({ ok: true });
+      records.push(record);
+      await svc.stop(W);
+    }
+    const [small, normal] = records as [LaunchRecord, LaunchRecord];
+    const flag = (argv: readonly string[], name: string) => argv[argv.indexOf(name) + 1];
+    expect([flag(small.argv, "--model"), flag(small.argv, "--effort")]).toEqual(["haiku", "low"]);
+    expect([flag(normal.argv, "--model"), flag(normal.argv, "--effort")]).toEqual(["opus", "high"]);
+    for (const name of ["--permission-mode", "--plugin-dir", "--settings"]) expect(flag(small.argv, name), name).toBe(flag(normal.argv, name));
+    expect(flag(small.argv, "--permission-mode")).toBe("acceptEdits");
+    const withoutPair = (argv: readonly string[]) => argv.filter((_, i) => !["--model", "--effort"].includes(argv[i - 1] ?? ""));
+    expect(withoutPair(small.argv)).toEqual(withoutPair(normal.argv));
+    expect({ ...small, argv: [] }).toEqual({ ...normal, argv: [] });
+    expect(small.sandbox).toBe(true);
+  });
+
+  it("gives launchCurrent the small pair for a worker only", async () => {
+    const config = { sessions: { worker: { model: "opus", effort: "high", small: { model: "haiku" } } } };
+    const { svc } = await service(config);
+    const worker = await svc.startWorker(ticket);
+    const manager = await svc.startManager(track);
+    const triage = await svc.startTriage("go");
+    expect((await svc.launchCurrent(worker.record)).small).toEqual(sessionParams(parseConfig(config), "worker", "small"));
+    expect((await svc.launchCurrent(worker.record)).small).toEqual({ model: "haiku", effort: "high" });
+    for (const started of [manager, triage]) expect(await svc.launchCurrent(started.record), started.record.role).not.toHaveProperty("small");
   });
 
   it("accepts a worker started with a generated role plugin and the owner's additions", async () => {
@@ -414,6 +450,54 @@ describe("checkLaunchRecord", () => {
     const c = worker();
     change(c);
     expect(run(c)).toEqual(refusal(LOOSER));
+  });
+
+  describe("with a small worker pair", () => {
+    /** The worker fixture with `--model` and `--effort` set, and small `haiku`/`low` now. */
+    const small = (model: string, effort: string) => {
+      const c = worker();
+      setFlag(c.record.argv, "--model", model);
+      setFlag(c.record.argv, "--effort", effort);
+      c.current.small = { model: "haiku", effort: "low" };
+      return c;
+    };
+    /** A manager or triage record started with `haiku`/`low`, whose own settings are `opus`/`high`. */
+    const other = (role: "manager" | "triage") => {
+      const c = manager();
+      if (role === "triage") {
+        const cwd = join(stateDir, "triage");
+        c.registryRecord = { name: TRIAGE_SESSION, role: "triage", ref: "friction", cwd, startedAt: "2026-12-13T10:00:00.000Z" };
+        c.record = { ...c.record, argv: ["claude", "--name", TRIAGE_SESSION, "--settings", settingsFile(stateDir, TRIAGE_SESSION)], env: { KLYRO_SESSION: TRIAGE_SESSION, KLYRO_ROLE: "triage", KLYRO_REF: "friction", KLYRO_ROOT: cwd }, cwd };
+      }
+      c.current.model = "opus";
+      c.current.effort = "high";
+      return c;
+    };
+
+    it("accepts the worker's pair and the small pair", () => {
+      expect(run(small("opus", "high"))).toEqual({ ok: true });
+      expect(run(small("haiku", "low"))).toEqual({ ok: true });
+    });
+
+    it("refuses any other pair, and the small pair on a manager or the triage, as looser", () => {
+      for (const [model, effort] of [["sonnet", "high"], ["haiku", "high"], ["opus", "low"]] as const) {
+        expect(run(small(model, effort)), `${model}/${effort}`).toEqual(refusal(LOOSER));
+      }
+      for (const role of ["manager", "triage"] as const) {
+        const c = other(role);
+        c.record.argv.splice(3, 0, "--model", "opus", "--effort", "high");
+        expect(run(c), `${role} with its own pair`).toEqual({ ok: true });
+        setFlag(c.record.argv, "--model", "haiku");
+        setFlag(c.record.argv, "--effort", "low");
+        expect(run(c), role).toEqual(refusal(LOOSER));
+      }
+    });
+
+    it("refuses the old small pair after the owner changes it", () => {
+      const c = small("haiku", "low");
+      c.current.small = { model: "sonnet", effort: "low" };
+      expect(run(c)).toEqual(refusal(LOOSER));
+    });
   });
 
   it("accepts a generated plugin folder that is the current one", () => {

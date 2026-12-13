@@ -16,18 +16,32 @@ export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 /** Models a helper agent's frontmatter may be switched to (src/roles.ts). */
 export const AGENT_MODELS = ["haiku", "sonnet", "opus", "fable"] as const;
 
+const modelSetting = () => z.string().min(1).nullable().default(null);
+const effortSetting = () => z.enum(EFFORT_LEVELS).nullable().default(null);
+
 /** One session role's settings; an unset model or effort leaves Claude Code's own default. */
+const roleShape = (defaults: { autoCompactPercent: number | null; remoteControl: RemoteControl }) => ({
+  model: modelSetting(),
+  effort: effortSetting(),
+  /** Compact the conversation at this percentage of the auto-compact window; null leaves Claude Code's own threshold. */
+  autoCompactPercent: z.number().int().min(1).max(100).nullable().default(defaults.autoCompactPercent),
+  /** Claude Code's Remote Control at start: "off" waits for `/remote-control`, "owner" follows the owner's own Claude Code setting. */
+  remoteControl: z.enum(REMOTE_CONTROL).default(defaults.remoteControl),
+});
+
 const roleSettings = (defaults: { autoCompactPercent: number | null; remoteControl: RemoteControl }) =>
-  z
-    .strictObject({
-      model: z.string().min(1).nullable().default(null),
-      effort: z.enum(EFFORT_LEVELS).nullable().default(null),
-      /** Compact the conversation at this percentage of the auto-compact window; null leaves Claude Code's own threshold. */
-      autoCompactPercent: z.number().int().min(1).max(100).nullable().default(defaults.autoCompactPercent),
-      /** Claude Code's Remote Control at start: "off" waits for `/remote-control`, "owner" follows the owner's own Claude Code setting. */
-      remoteControl: z.enum(REMOTE_CONTROL).default(defaults.remoteControl),
-    })
-    .prefault({});
+  z.strictObject(roleShape(defaults)).prefault({});
+
+/**
+ * The worker's settings, and `small`: the model and effort of a worker the
+ * runner starts on a `size: small` brief; each left null uses the worker's.
+ */
+const workerSettings = z
+  .strictObject({
+    ...roleShape({ autoCompactPercent: null, remoteControl: "off" }),
+    small: z.strictObject({ model: modelSetting(), effort: effortSetting() }).prefault({}),
+  })
+  .prefault({});
 
 export const configSchema = z.strictObject({
   version: z.literal(1).default(1),
@@ -46,7 +60,7 @@ export const configSchema = z.strictObject({
       /** Load Klyro's Claude Code plugin (rules, playbooks, guards) into every session. */
       plugin: z.boolean().default(true),
       manager: roleSettings({ autoCompactPercent: 50, remoteControl: "owner" }),
-      worker: roleSettings({ autoCompactPercent: null, remoteControl: "off" }),
+      worker: workerSettings,
       /** The daily triage session; a model or effort left unset uses the manager's, the other two keys never do. */
       triage: roleSettings({ autoCompactPercent: null, remoteControl: "off" }),
       /**

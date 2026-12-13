@@ -137,9 +137,17 @@ export async function shippedPrompt(pluginDir: string, role: string): Promise<st
   return agent.text.trim();
 }
 
-/** The model and effort a session role starts with; the triage falls back to the manager's for these two only. */
-export function sessionParams(config: KlyroConfig, role: SessionRole): { model: string | null; effort: string | null } {
+/**
+ * The model and effort a session role starts with; the triage falls back to
+ * the manager's for these two only. A worker with `size: "small"` uses
+ * `sessions.worker.small`'s, each falling back on the worker's own.
+ */
+export function sessionParams(config: KlyroConfig, role: SessionRole, size?: "small"): { model: string | null; effort: string | null } {
   const own = config.sessions[role];
+  if (role === "worker" && size === "small") {
+    const { small } = config.sessions.worker;
+    return { model: small.model ?? own.model, effort: small.effort ?? own.effort };
+  }
   if (role !== "triage") return { model: own.model, effort: own.effort };
   return { model: own.model ?? config.sessions.manager.model, effort: own.effort ?? config.sessions.manager.effort };
 }
