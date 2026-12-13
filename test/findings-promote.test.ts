@@ -145,7 +145,6 @@ describe("klyro finding promote", () => {
     );
     expect(await failure(k.manager("dismiss", id, "--reason", "x"))).toBe(`${id} is already promoted to o/r#8`);
     // A later open match takes a new report before the promoted one.
-    await k.edit(id, () => {});
     const all = await k.stored();
     const promoted = all[0] as LoggedFinding;
     const { promoted: _, ...rest } = promoted;
@@ -211,6 +210,23 @@ describe("klyro finding promote", () => {
     expect(await failure(k.promote(id))).toBe(`${id} was dismissed meanwhile; o/r#8 is left as it is`);
     expect((await k.find(id)).promoted?.at).toBeUndefined();
     expect(k.gh.issue("o/r#1").subIssues).toEqual([]);
+  });
+
+  it("says to run again when GitHub fails before the promote lock", async () => {
+    const k = await setup();
+    const id = await k.add();
+    k.gh.rateLimitedUntilEpochSeconds = 4_000_000_000;
+    expect(await failure(k.promote(id))).toMatch(new RegExp(`; run klyro finding promote ${id} --track o/r#1 again$`));
+    expect((await k.find(id)).promoted).toBeUndefined();
+  });
+
+  it("says a promote is still running when it waited 60 seconds for the promote lock", async () => {
+    const k = await setup();
+    const id = await k.add();
+    await writeFile(`${k.paths.stateDir}/findings-promote-${id}.lock`, `${process.pid}\n`);
+    k.clock.sleep = async (ms: number) => k.clock.advance(ms);
+    expect(await failure(k.promote(id))).toBe(`a promote of ${id} is still running; run klyro finding promote ${id} --track o/r#1 again once it ends`);
+    expect(k.gh.created).toBe(0);
   });
 
   it("refuses an id that is not one before any lock file or GitHub call", async () => {

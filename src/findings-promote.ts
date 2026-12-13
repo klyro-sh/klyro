@@ -4,7 +4,7 @@ import { FINDING_ID, FINDINGS_LOCK, type FindingStore, type LoggedFinding, promo
 import type { GitHubClient } from "./github/client.js";
 import { fetchViewer } from "./github/client.js";
 import { createNewIssue, fetchTicket, fetchTrack, linkSubIssue, listOpenIssuesBy } from "./github/issues.js";
-import { withLock } from "./lock.js";
+import { LockTimeoutError, withLock } from "./lock.js";
 import type { IssueRef } from "./tickets/ref.js";
 import { formatIssueRef, parseIssueRef, sameIssue } from "./tickets/ref.js";
 import { dropUnsafe, hasUnsafeChar } from "./text.js";
@@ -106,44 +106,71 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
     const others = (await deps.registry.list()).filter((e) => ofRepo(e.ref)).map((e) => formatIssueRef(e.ref));
     throw new Error(`${trackName} is not a track of ${known.repo}; pick one of: ${others.length > 0 ? others.join(", ") : "none, add one with klyro track add"}`);
   }
-  const client = await deps.github();
-  if ((await fetchTrack(client, track, () => deps.clock.now())).closed) {
+  const again = `run klyro finding promote ${id} --track ${trackName} again`;
+  let client: GitHubClient;
+  let closed: boolean;
+  try {
+    client = await deps.github();
+    closed = (await fetchTrack(client, track, () => deps.clock.now())).closed;
+  } catch (error) {
+    throw new Error(`${(error as Error).message}; ${again}`, { cause: error });
+  }
+  if (closed) {
     if (pending !== undefined) throw stuck(pending, `its track ${trackName} is closed`);
     throw new Error(`${trackName} is closed`);
   }
 
   // Step 2: one promote of a finding at a time, for the whole run.
-  return withLock(promoteLockFile(deps.stateDir, id), { clock: deps.clock, ...FINDINGS_LOCK }, async () => {
-    // Step 3: the finding, and its record.
-    const record = await deps.store.change((findings) => {
-      const finding = findings.find((f) => f.id === id);
-      if (finding === undefined) throw new Error(`${id} is not a finding; see klyro finding list`);
-      if (finding.dismissed !== undefined) throw new Error(`${id} is dismissed: ${finding.dismissed.reason}`);
-      if (finding.promoted?.at !== undefined) throw new Error(`${id} is already promoted to ${finding.promoted.issue ?? finding.promoted.track}`);
-      if (hasUnsafeChar(finding.what) || hasUnsafeChar(finding.file)) {
-        throw new Error(`${id}'s text holds a control or hidden character, so it cannot be promoted; dismiss it with klyro finding dismiss ${id} --reason '…' and open the ticket by hand`);
-      }
-      const current = finding.promoted;
-      if (current !== undefined) {
-        const same = sameIssue(parseIssueRef(current.track), track);
-        if (current.issue !== undefined && !same) {
-          throw new Error(`${id} has an unfinished promotion: ${current.issue} on ${current.track}; run klyro finding promote ${id} --track ${current.track}`);
-        }
-        if (same) return { ...current };
-      }
-      const body = promotedBody(finding);
-      const fresh: Promotion = { track: trackName, by: deps.by, startedAt: new Date(deps.clock.now()).toISOString(), body, bodyHash: sha256(body) };
-      finding.promoted = fresh;
-      return { ...fresh };
+  let locked = false;
+  try {
+    return await withLock(promoteLockFile(deps.stateDir, id), { clock: deps.clock, ...FINDINGS_LOCK }, () => {
+      locked = true;
+      return promoteLocked(deps, client, id, track, trackName, stuck);
     });
-    const recordTrack = parseIssueRef(record.track);
-    try {
-      return await finish(deps, client, id, record, recordTrack, stuck);
-    } catch (error) {
-      if (error instanceof StuckError || error instanceof NoRetryError) throw error;
-      throw new Error(`${(error as Error).message}; run klyro finding promote ${id} --track ${record.track} again`, { cause: error });
+  } catch (error) {
+    if (!locked && error instanceof LockTimeoutError) throw new Error(`a promote of ${id} is still running; ${again} once it ends`, { cause: error });
+    throw error;
+  }
+}
+
+/** Steps 3 to 6, under the per-finding promote lock. */
+async function promoteLocked(
+  deps: PromoteDeps,
+  client: GitHubClient,
+  id: string,
+  track: IssueRef,
+  trackName: string,
+  stuck: (issue: string, cause: string) => StuckError,
+): Promise<Promoted> {
+  // Step 3: the finding, and its record.
+  const record = await deps.store.change((findings) => {
+    const finding = findings.find((f) => f.id === id);
+    if (finding === undefined) throw new Error(`${id} is not a finding; see klyro finding list`);
+    if (finding.dismissed !== undefined) throw new Error(`${id} is dismissed: ${finding.dismissed.reason}`);
+    if (finding.promoted?.at !== undefined) throw new Error(`${id} is already promoted to ${finding.promoted.issue ?? finding.promoted.track}`);
+    if (hasUnsafeChar(finding.what) || hasUnsafeChar(finding.file)) {
+      throw new Error(`${id}'s text holds a control or hidden character, so it cannot be promoted; dismiss it with klyro finding dismiss ${id} --reason '…' and open the ticket by hand`);
     }
+    const current = finding.promoted;
+    if (current !== undefined) {
+      const same = sameIssue(parseIssueRef(current.track), track);
+      if (current.issue !== undefined && !same) {
+        throw new Error(`${id} has an unfinished promotion: ${current.issue} on ${current.track}; run klyro finding promote ${id} --track ${current.track}`);
+      }
+      if (same) return { ...current };
+    }
+    const body = promotedBody(finding);
+    const fresh: Promotion = { track: trackName, by: deps.by, startedAt: new Date(deps.clock.now()).toISOString(), body, bodyHash: sha256(body) };
+    finding.promoted = fresh;
+    return { ...fresh };
   });
+  const recordTrack = parseIssueRef(record.track);
+  try {
+    return await finish(deps, client, id, record, recordTrack, stuck);
+  } catch (error) {
+    if (error instanceof StuckError || error instanceof NoRetryError) throw error;
+    throw new Error(`${(error as Error).message}; run klyro finding promote ${id} --track ${record.track} again`, { cause: error });
+  }
 }
 
 /** Steps 4 to 6: find or create the issue, link it to the record's track, and mark the finding promoted. */
