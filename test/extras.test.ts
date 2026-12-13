@@ -376,7 +376,10 @@ describe("owner-reported friction", () => {
     await configure(options.selfImprovement ?? {});
     const clock = new FakeClock();
     const tmux = { live: false, starts: 0 };
+    /** What GitHub says of the owner's push access to selfImprovement.repo. */
+    const github = { push: true };
     const runner = fakeRunner((program, args) => {
+      if (program === "gh" && args[0] === "api") return { stdout: `${github.push}\n` };
       if (program !== "tmux") return undefined;
       if (args.includes("new-session")) {
         tmux.live = true;
@@ -416,7 +419,7 @@ describe("owner-reported friction", () => {
     };
     /** What the newest triage session was told when it started. */
     const prompt = () => runner.calls.filter((c) => c.args.includes("new-session")).at(-1)?.args.join(" ") ?? "";
-    return { paths, clock, tmux, run, lines, starts, daily, log, ranToday, configure, prompt };
+    return { paths, clock, tmux, github, run, lines, starts, daily, log, ranToday, configure, prompt };
   }
 
   it("marks the entry in the log and the list, as the owner or as the session that filed it", async () => {
@@ -462,16 +465,27 @@ describe("owner-reported friction", () => {
     expect(await k.starts()).toEqual([{ at: k.clock.now(), pending: 1 }]);
   });
 
-  it("sends fixes to a track when selfImprovement.track names one that runs here, and opens PRs otherwise", async () => {
-    const k = await setup({ selfImprovement: { repo: "o/klyro", track: "o/klyro#14" } });
+  it("tells the triage where Klyro's fixes go: issues, tickets on a track, PRs, or PRs from a fork", async () => {
+    const k = await setup({ selfImprovement: { repo: "o/klyro", track: "o/klyro#14", triageStopAfter: 0 } });
     await k.log.add({ session: "w", what: "x", status: "open" });
-    // Not a track here: the triage opens PRs, and the line says why.
-    expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry; o/klyro#14 is not a track here, so fixes go as PRs");
-    expect(k.prompt()).toContain("Fixes to Klyro itself go to o/klyro.");
-    k.tmux.live = false;
+    const again = async () => {
+      k.tmux.live = false;
+      return (await k.run("triage")).trim();
+    };
+    // The default opens issues only, track or not, and asks GitHub nothing.
+    expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry");
+    expect(k.prompt()).toContain("Fixes to Klyro itself are issues in o/klyro: open one per cause with its evidence and the fix you propose, and open no PR.");
+    await k.configure({ repo: "o/klyro", track: "o/klyro#14", fixes: "prs", triageStopAfter: 0 });
+    // Not a track here: PRs, and the line says why.
+    expect(await again()).toBe("triage: started klyro-triage for 1 entry; o/klyro#14 is not a track here, so fixes go as PRs");
+    expect(k.prompt()).toContain("Fixes to Klyro itself go to o/klyro as PRs.");
     await new TrackRegistry(join(k.paths.configDir, "tracks.json")).add(parseIssueRef("o/klyro#14"), new Date(k.clock.now()));
-    expect(await k.run("triage")).toContain("started klyro-triage");
+    expect(await again()).toBe("triage: started klyro-triage for 1 entry");
     expect(k.prompt()).toContain("become tickets in o/klyro on the track o/klyro#14: file each with `klyro ticket add o/klyro#14 --repo o/klyro`, and open no PR yourself.");
+    // An owner who cannot push to Klyro's repo: PRs from a fork, never tickets a worker could not push.
+    k.github.push = false;
+    expect(await again()).toBe("triage: started klyro-triage for 1 entry; you cannot push to o/klyro, so fixes go as PRs from a fork, not tickets on o/klyro#14");
+    expect(k.prompt()).toContain("Fork it with `gh repo fork o/klyro --clone=false`, push your branch to the fork, and open the PR on o/klyro from it.");
   });
 
   it.each([undefined, "Asia/Tokyo"])("forces a start only for an owner entry newer than the last one (TZ %s)", async (tz) => {

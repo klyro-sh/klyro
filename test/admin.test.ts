@@ -270,6 +270,7 @@ describe("All settings", () => {
       "janitor.disposableIgnored",
       "selfImprovement.repo",
       "selfImprovement.track",
+      "selfImprovement.fixes",
       "github.acceptedBypass",
       // A parent holds signed keys: setting it whole would replace them.
       "sessions",

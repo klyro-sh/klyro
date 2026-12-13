@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
-import { loadConfig } from "../config.js";
+import { type KlyroConfig, loadConfig } from "../config.js";
 import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, settingsService, trackRegistry, updatesService } from "../context.js";
 import { FRICTION_STATUSES, type FrictionEntry, type FrictionStatus, FrictionLog, OUTCOMES, type Outcome } from "../friction.js";
 import { writeScorecard } from "../scorecard.js";
@@ -88,19 +88,47 @@ export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<st
   if (running !== undefined) return `triage: ${TRIAGE_SESSION} is still ${running.state}`;
   const state = await triageState(deps, config.selfImprovement.triageStopAfter);
   if (state.paused) return `triage: ${PAUSED(state.idleRuns)}`;
-  const { repo, track } = config.selfImprovement;
-  // A track that does not run here could not take the tickets: the triage opens PRs, as with none set.
-  const onTrack = track !== null && (await trackRegistry(deps.paths).get(parseIssueRef(track))) !== undefined;
-  const where = onTrack
-    ? `Fixes to Klyro itself become tickets in ${repo} on the track ${track}: file each with \`klyro ticket add ${track} --repo ${repo}\`, and open no PR yourself.`
-    : `Fixes to Klyro itself go to ${repo}.`;
+  const { where, note } = await whereFixesGo(deps, config.selfImprovement);
   const started = await sessions.startTriage(
     `You are the Klyro triage session. Load the klyro:triage skill and follow it. ${pending.length} friction entr${pending.length === 1 ? "y waits" : "ies wait"}. ${where}`,
   );
   await writeFile(stamp, `${today}\n`, { mode: 0o600 });
   await recordTriageStart(deps.paths.stateDir, clock.now(), pending.length, forced);
-  const off = track !== null && !onTrack ? `; ${track} is not a track here, so fixes go as PRs` : "";
-  return `triage: started ${started.record.name} for ${pending.length} entr${pending.length === 1 ? "y" : "ies"}${forced ? ", owner-reported" : ""}${off}`;
+  return `triage: started ${started.record.name} for ${pending.length} entr${pending.length === 1 ? "y" : "ies"}${forced ? ", owner-reported" : ""}${note}`;
+}
+
+/**
+ * How the triage sends a fix to Klyro itself, decided here so the session
+ * need not work it out: issues only; tickets on `selfImprovement.track` when
+ * it runs here and the owner can push to the repo; PRs from a branch there;
+ * or PRs from a fork when the owner cannot push. `note` ends the daily line
+ * when a setting could not apply.
+ */
+async function whereFixesGo(deps: ContextDeps, self: KlyroConfig["selfImprovement"]): Promise<{ where: string; note: string }> {
+  const { repo, track, fixes } = self;
+  if (fixes === "issues") {
+    return { where: `Fixes to Klyro itself are issues in ${repo}: open one per cause with its evidence and the fix you propose, and open no PR.`, note: "" };
+  }
+  const push = await canPush(deps, repo);
+  const onTrack = track !== null && (await trackRegistry(deps.paths).get(parseIssueRef(track))) !== undefined;
+  if (onTrack && push) {
+    return {
+      where: `Fixes to Klyro itself become tickets in ${repo} on the track ${track}: file each with \`klyro ticket add ${track} --repo ${repo}\`, and open no PR yourself.`,
+      note: "",
+    };
+  }
+  const why = track === null ? "" : !onTrack ? `; ${track} is not a track here, so fixes go as PRs` : `; you cannot push to ${repo}, so fixes go as PRs from a fork, not tickets on ${track}`;
+  if (push) return { where: `Fixes to Klyro itself go to ${repo} as PRs.`, note: why };
+  return {
+    where: `Fixes to Klyro itself go to ${repo} as PRs from a fork: the owner cannot push there. Fork it with \`gh repo fork ${repo} --clone=false\`, push your branch to the fork, and open the PR on ${repo} from it.`,
+    note: why,
+  };
+}
+
+/** Whether the owner's GitHub sign-in may push to `repo`; no when gh cannot say. */
+async function canPush(deps: ContextDeps, repo: string): Promise<boolean> {
+  const result = await deps.run("gh", ["api", `repos/${repo}`, "--jq", ".permissions.push"], { timeoutMs: 30_000 });
+  return result.code === 0 && result.stdout.trim() === "true";
 }
 
 /** After an owner-reported entry: how to resume the triage when only its stop rule holds it back. */

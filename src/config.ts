@@ -109,6 +109,12 @@ export const configSchema = z.strictObject({
        */
       triageStopAfter: z.number().int().min(0).max(30).default(3),
       /**
+       * What the triage does with a fix to Klyro itself: "issues" opens an
+       * issue in `repo` with the cause and the fix it proposes; "prs" fixes
+       * it and opens a PR, from a fork when the owner cannot push to `repo`.
+       */
+      fixes: z.enum(["issues", "prs"]).default("issues"),
+      /**
        * A track, as owner/repo#n, that the triage files its fixes to Klyro on
        * as tickets, so they go through briefs, workers and the clerk under
        * that track's switches. Null: the triage opens its own PRs.
