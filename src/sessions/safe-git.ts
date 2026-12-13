@@ -228,9 +228,6 @@ export async function trustWorktree(run: Runner, repoDir: string, path: string):
   return { admin, ...(branch !== undefined ? { branch } : {}) };
 }
 
-/** A file that is missing, which git reads as an empty index, in a folder only root can write. */
-const NO_INDEX = "/dev/klyro-no-index";
-
 /** Runs git in one worktree of Klyro's clone; see `openWorktree`. */
 export type WorktreeGit = (args: readonly string[], timeoutMs?: number) => Promise<RunResult>;
 
@@ -238,20 +235,12 @@ export interface OpenWorktree {
   /** The worktree's top folder. */
   readonly top: string;
   readonly git: WorktreeGit;
-  /**
-   * The environment for a program that starts `git log` itself (gitleaks): its
-   * git gets the same git folder, config and limits as `git`, but an empty
-   * index: git then sees no submodule on disk, and never starts git inside
-   * one, whose config is the worker's. Ask for it right before each start,
-   * since it checks the clone again.
-   */
-  readonly historyEnv: () => Promise<{ problem: string } | { env: NodeJS.ProcessEnv }>;
 }
 
 /**
  * Git for a command that runs outside the sandbox in a folder the caller
- * names (`--dir`). Returns a function that runs git there and the environment
- * for programs that start git, or the reason no git may run there.
+ * names (`--dir`). Returns a function that runs git there, or the reason no
+ * git may run there.
  *
  * The folder must lie in a worktree of Klyro's clone `repoDir`; any other
  * checkout is refused, because a worker could write its git config while git
@@ -294,19 +283,7 @@ export async function openWorktree(run: Runner, repoDir: string, dir: string): P
   }
   const drivers = [...named.values()].flat();
   const git: WorktreeGit = (args, timeoutMs) => guarded(drivers, args, timeoutMs);
-  const historyEnv = async () => {
-    // Attributes come from the empty tree, so the worktree's `.gitattributes` names no driver and hides no file from a
-    // `git log -p`. A git too old for GIT_ATTR_SOURCE ignores it; the drivers are off as well.
-    const tree = await git(["hash-object", "-t", "tree", "--no-filters", "/dev/null"]);
-    if (tree.code !== 0) return { problem: tree.stderr.trim() };
-    const guard = await guardRepo(run, repoDir, trusted.admin);
-    if ("problem" in guard) return { problem: `Klyro's clone cannot be trusted: ${guard.problem}` };
-    // That older git runs a textconv even when it is empty, and then fails: `cat` leaves the text as it is.
-    const off = [...drivers, ...guard.args].map((o) => (o.endsWith(".textconv=") ? `${o}cat` : o));
-    const config = configEnv([...SAFE_GIT_CONFIG, ...SAFE_GIT_NETWORK, ...off]);
-    return { env: { ...env, ...config, GIT_DIR: trusted.admin, GIT_WORK_TREE: top, GIT_INDEX_FILE: NO_INDEX, GIT_ATTR_SOURCE: tree.stdout.trim() } };
-  };
-  return { top, git, historyEnv };
+  return { top, git };
 }
 
 /** The environment for a program that needs no git but may start it: that git finds no repo, whatever folder it runs in. */
@@ -315,7 +292,7 @@ export function noRepoEnv(): NodeJS.ProcessEnv {
 }
 
 /** `-c key=value` options as the variables git reads the same config from, with the same precedence. */
-function configEnv(options: readonly string[]): Record<string, string> {
+export function configEnv(options: readonly string[]): Record<string, string> {
   const pairs = options.filter((o) => o !== "-c");
   const env: Record<string, string> = { GIT_CONFIG_COUNT: String(pairs.length) };
   pairs.forEach((pair, i) => {

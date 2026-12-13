@@ -3,8 +3,9 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Runner, RunResult } from "../exec.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
-import { fetchBranches, remoteDefaultBranch } from "../sessions/git.js";
+import { remoteDefaultBranch } from "../sessions/git.js";
 import { noRepoEnv, type OpenWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
+import type { CheckedRepo } from "./checked.js";
 
 /** The deterministic scanners `klyro check scan` runs, when installed. */
 export const SCANNERS = ["gitleaks", "osv-scanner", "semgrep"] as const;
@@ -113,8 +114,14 @@ export class ScanError extends Error {
 
 export interface ScanOptions {
   readonly run: Runner;
-  /** The worktree to scan, opened with `openWorktree`: the scan runs outside the sandbox, on a folder a worker writes. */
+  /**
+   * The worktree, opened with `openWorktree`: the scan runs outside the sandbox,
+   * on a folder a worker writes. Only its HEAD, origin and default branch are
+   * read from it.
+   */
   readonly worktree: OpenWorktree;
+  /** Klyro's copy of the repo (`openChecked`), which every scanned commit and file comes from. */
+  readonly checked: (owner: string, repo: string) => CheckedRepo;
   /** The branch the PR goes into, such as origin/main; the remote's default branch when omitted. */
   readonly base?: string;
   /** Passed to semgrep as --config. */
@@ -128,66 +135,67 @@ export interface ScanOptions {
  * adds or changes (semgrep). Code only; no model runs. A scanner that is not
  * installed is recorded as such, never as a pass.
  *
- * Klyro's git calls and gitleaks' go through the opened worktree; the other
- * scanners' git finds no repo. So nothing the worktree holds can name a
- * program for git to start.
- *
- * The record names one commit: every range ends at its sha, and a scan during
- * which HEAD or a tracked file changed is thrown away.
+ * The record names one commit, the worktree's HEAD, and the scan reads it
+ * only from Klyro's copy of the repo, fetched from GitHub: the diff, the
+ * history gitleaks reads and the files semgrep and osv-scanner read are that
+ * commit's as GitHub has it, whatever the worker's clone or worktree holds.
+ * So the commit must be pushed first. No git call there, or in a scanner,
+ * can start a program the repo names.
  */
 export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   /** stdout as git wrote it: `-z` lists and diffs keep every byte. */
-  const gitRaw = async (args: readonly string[]) => {
-    const result = await options.worktree.git(args, 60_000);
+  const raw = (on: WorktreeGit) => async (args: readonly string[]) => {
+    const result = await on(args, 60_000);
     if (result.code !== 0) throw new ScanError(`git ${args.join(" ")} failed: ${result.stderr.trim() || `exit ${result.code}`}`);
     return result.stdout;
   };
-  const git = async (args: readonly string[]) => (await gitRaw(args)).trim();
-  const repo = repoOfRemote(await git(["remote", "get-url", "origin"]));
+  const inWorktree = raw(options.worktree.git);
+  const repo = repoOfRemote(await inWorktree(["remote", "get-url", "origin"]));
   const [owner, name] = repo?.split("/") ?? [];
   if (repo === undefined || owner === undefined || name === undefined) throw new ScanError("the origin remote is not a GitHub repository");
-  // A stale origin only widens the diff; scan anyway when the fetch fails.
-  await fetchBranches(options.worktree.git, owner, name, "*");
-  const base = options.base ?? (await defaultBranch(options.worktree.git, owner, name));
-  const head = await git(["rev-parse", "HEAD"]);
-  // semgrep and osv-scanner read the files on disk, and the scan is kept for HEAD: they must be the same.
-  // Each check reads the files first, then HEAD: a HEAD that moves after the file check is then still seen.
-  const hasChanges = async () => (await git(["status", "--porcelain", "--untracked-files=no", SUBMODULE_COMMITS])) !== "";
-  const assertAtHead = async () => {
-    const now = await git(["rev-parse", "HEAD"]);
-    if (now !== head) throw new ScanError(`the worktree moved from ${head.slice(0, 7)} to ${now.slice(0, 7)} during the scan, so nothing was recorded; scan again`);
-  };
-  const dirtyAtStart = await hasChanges();
-  await assertAtHead();
-  if (dirtyAtStart) throw new ScanError(`the worktree has changes that are not committed; commit or stash them, so the scan covers exactly HEAD${await filterHint(options.worktree.git)}`);
-  const mergeBase = await git(["merge-base", base, head]);
-  const changed = (await gitRaw(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULE_COMMITS, mergeBase, head])).split("\0").filter((f) => f !== "");
-  const diff = await gitRaw(["-c", "core.quotePath=false", "diff", ...PLAIN_DIFF, "-U0", mergeBase, head]);
-  const tools: ToolRun[] = [suppressions(diff, changed)];
-  for (const tool of SCANNERS) {
-    const probe = await runScanner(options, tool, VERSION_ARGS[tool], 15_000);
-    if (probe.code === 127) {
-      tools.push({ tool, status: "not-installed", detail: `not installed; ${INSTALL_HINTS[tool]}`, findings: [] });
-      continue;
-    }
-    tools.push(await runTool(tool, { ...options, head, mergeBase, changed, diff }));
+  const head = (await inWorktree(["rev-parse", "HEAD"])).trim();
+  // Only the commit is scanned; a change that is not committed would be left out without a word.
+  if ((await inWorktree(["status", "--porcelain", "--untracked-files=no", SUBMODULE_COMMITS])) !== "") {
+    throw new ScanError(`the worktree has changes that are not committed; commit and push them, so the scan covers exactly HEAD${await filterHint(options.worktree.git)}`);
   }
-  const dirtyAtEnd = await hasChanges();
-  await assertAtHead();
-  if (dirtyAtEnd) throw new ScanError("files in the worktree changed during the scan, so nothing was recorded; commit or undo the changes and scan again");
+  const base = options.base ?? (await defaultBranch(options.worktree.git, owner, name));
+  const checked = options.checked(owner, name);
+  const missing = await checked.fetch([head]);
+  if (missing !== undefined) throw new ScanError(missing);
+  const copy = raw(checked.git);
+  const mergeBase = (await copy(["merge-base", base, head])).trim();
+  const changed = (await copy(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULE_COMMITS, mergeBase, head])).split("\0").filter((f) => f !== "");
+  const diff = await copy(["-c", "core.quotePath=false", "diff", ...PLAIN_DIFF, "-U0", mergeBase, head]);
+  const tools: ToolRun[] = [suppressions(diff, changed)];
+  await checked.withFiles(head, async (dir) => {
+    const at: ScanPlace = { dir, historyEnv: checked.historyEnv };
+    for (const tool of SCANNERS) {
+      const probe = await runScanner(options, at, tool, VERSION_ARGS[tool], 15_000);
+      if (probe.code === 127) {
+        tools.push({ tool, status: "not-installed", detail: `not installed; ${INSTALL_HINTS[tool]}`, findings: [] });
+        continue;
+      }
+      tools.push(await runTool(tool, { ...options, ...at, head, mergeBase, changed, diff }));
+    }
+  });
   return { version: 1, repo, head, base, mergeBase, at: new Date(options.now).toISOString(), tools };
 }
 
+/** Where the scanners run: the scanned commit's files, and the environment that gives gitleaks' git Klyro's copy. */
+interface ScanPlace {
+  readonly dir: string;
+  readonly historyEnv: NodeJS.ProcessEnv;
+}
+
 /**
- * Runs a scanner at the worktree's top. Scanners start git themselves (semgrep
- * even for its version): gitleaks' scan gets the worktree's checked history,
- * and every other call, which reads only files, gets no repo at all. None
- * gets the scanners' own variables.
+ * Runs a scanner in the commit's files. Scanners start git themselves (semgrep
+ * even for its version): gitleaks' scan gets Klyro's copy, and every other
+ * call, which reads only files, gets no repo at all. None gets the scanners'
+ * own variables.
  */
-async function runScanner(options: ScanOptions, tool: ScannerName, args: readonly string[], timeoutMs: number): Promise<RunResult> {
-  const checked = tool === "gitleaks" && args[0] === "git" ? await options.worktree.historyEnv() : { env: noRepoEnv() };
-  if ("problem" in checked) throw new ScanError(`${tool} was not started: ${checked.problem}`);
-  return options.run(tool, args, { timeoutMs, cwd: options.worktree.top, env: withoutScannerSettings(checked.env) });
+async function runScanner(options: ScanOptions, at: ScanPlace, tool: ScannerName, args: readonly string[], timeoutMs: number): Promise<RunResult> {
+  const env = tool === "gitleaks" && args[0] === "git" ? at.historyEnv : noRepoEnv();
+  return options.run(tool, args, { timeoutMs, cwd: at.dir, env: withoutScannerSettings(env) });
 }
 
 /**
@@ -216,7 +224,7 @@ async function defaultBranch(git: WorktreeGit, owner: string, repo: string): Pro
   return `origin/${asked.branch}`;
 }
 
-interface ToolContext extends ScanOptions {
+interface ToolContext extends ScanOptions, ScanPlace {
   readonly head: string;
   readonly mergeBase: string;
   readonly changed: readonly string[];
@@ -281,7 +289,7 @@ export function suppressions(diff: string, changed: readonly string[]): ToolRun 
 }
 
 async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
-  const run = (args: readonly string[]) => runScanner(ctx, tool, args, TIMEOUT_MS[tool]);
+  const run = (args: readonly string[]) => runScanner(ctx, ctx, tool, args, TIMEOUT_MS[tool]);
   const failed = (code: number, stderr: string): ToolRun => ({
     tool,
     status: "error",
@@ -304,7 +312,7 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
       // 0: nothing known; 1: vulnerabilities found. Anything else did not scan.
       if (result.code !== 0 && result.code !== 1) return failed(result.code, result.stderr);
       return parsed(tool, () => {
-        const findings = parseOsv(result.stdout, ctx.worktree.top);
+        const findings = parseOsv(result.stdout, ctx.dir);
         if (result.code === 1 && findings.length === 0) throw new Error("it reported vulnerabilities but listed none");
         return findings;
       });

@@ -1,7 +1,9 @@
-import { access, mkdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
+import { hiddenFromStatus } from "../src/commands/checks.js";
 import { type Runner, type RunResult, runProcess } from "../src/exec.js";
 import {
   type FindingsFile,
@@ -28,6 +30,7 @@ import {
   severityOfScore,
   suppressions,
 } from "../src/quality/scan.js";
+import { type CheckedRepo, openChecked } from "../src/quality/checked.js";
 import { noRepoEnv, openWorktree, type OpenWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
 import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
 import { FakeGitHub } from "./fake-github.js";
@@ -166,7 +169,12 @@ function gitCommand(args: readonly string[]): string[] {
 
 /** The opened worktree `/w`, whose git is the runner's. */
 function fakeWorktree(run: Runner): OpenWorktree {
-  return { top: "/w", git: (args) => run("git", args), historyEnv: async () => ({ env: {} }) };
+  return { top: "/w", git: (args) => run("git", args) };
+}
+
+/** Klyro's copy, whose git is the runner's too, with the commit's files in `/files`. */
+function fakeChecked(run: Runner): () => CheckedRepo {
+  return () => ({ git: (args) => run("git", args), fetch: async () => undefined, historyEnv: {}, withFiles: (_commit, use) => use("/files") });
 }
 
 /** Ticket o/r#2's worktree and its record in Klyro's clone, as git writes them. */
@@ -193,7 +201,8 @@ function scanRunner(
       if (rest.startsWith("config ")) return {};
       if (rest.startsWith("hash-object ")) return { stdout: "4b825dc\n" };
       if (rest === "remote get-url origin") return { stdout: "git@github.com:o/r.git\n" };
-      if (rest === "fetch --quiet --no-tags --no-recurse-submodules https://github.com/o/r.git +refs/heads/*:refs/remotes/origin/*") return {};
+      if (rest === "fetch --quiet --prune --no-tags --no-recurse-submodules https://github.com/o/r.git +refs/heads/*:refs/remotes/origin/*") return {};
+      if (rest.startsWith("init --quiet --bare") || rest.startsWith("cat-file -e") || rest.startsWith("read-tree") || rest === "ls-files -z" || rest === "checkout-index --all") return {};
       if (rest === "symbolic-ref --short refs/remotes/origin/HEAD") return { stdout: "origin/main\n" };
       if (rest === "rev-parse HEAD") return { stdout: `${HEAD}\n` };
       if (rest === "status --porcelain --untracked-files=no --ignore-submodules=dirty") return { stdout: options.dirty ?? "" };
@@ -212,7 +221,7 @@ describe("klyro check scan", () => {
       gitleaks: (args) => (args[0] === "version" ? { stdout: "8.24.0" } : { stdout: GITLEAKS_JSON }),
       semgrep: (args) => (args[0] === "--version" ? { stdout: "1.100.0" } : { stdout: SEMGREP_JSON }),
     });
-    const record = await runScan({ run, worktree: fakeWorktree(run), semgrepConfig: "p/default", now: Date.UTC(2026, 11, 10) });
+    const record = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: Date.UTC(2026, 11, 10) });
     expect(record).toMatchObject({ repo: "o/r", head: HEAD, base: "origin/main", mergeBase: MB });
     expect(record.tools.map((t) => [t.tool, t.status, t.findings.length])).toEqual([
       ["klyro", "ran", 0],
@@ -235,7 +244,7 @@ describe("klyro check scan", () => {
       "osv-scanner": (args) => (args[0] === "--version" ? {} : { code: 1, stdout: OSV_JSON }),
       semgrep: (args) => (args[0] === "--version" ? {} : { stdout: "{oops" }),
     });
-    const record = await runScan({ run, worktree: fakeWorktree(run), semgrepConfig: "p/default", now: 0 });
+    const record = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: 0 });
     expect(record.tools.map((t) => [t.tool, t.status, t.detail])).toEqual([
       ["klyro", "ran", "0 findings"],
       ["gitleaks", "error", "exit 2: fatal: bad revision"],
@@ -245,18 +254,18 @@ describe("klyro check scan", () => {
     expect(calls.find((c) => c.program === "osv-scanner" && c.args[0] === "scan")?.args).toEqual(["scan", "source", "--format", "json", "--lockfile=web/package-lock.json"]);
     // Exit 1 says it found something: an empty list then means the output is wrong.
     const odd = scanRunner(["package-lock.json"], { "osv-scanner": (args) => (args[0] === "--version" ? {} : { code: 1, stdout: '{"results":[]}' }) });
-    expect((await runScan({ run: odd.run, worktree: fakeWorktree(odd.run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "osv-scanner")).toMatchObject({
+    expect((await runScan({ run: odd.run, worktree: fakeWorktree(odd.run), checked: fakeChecked(odd.run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "osv-scanner")).toMatchObject({
       status: "error",
       detail: expect.stringContaining("reported vulnerabilities but listed none"),
     });
     const readme = scanRunner(["README.md"], { "osv-scanner": () => ({}) }).run;
-    const none = await runScan({ run: readme, worktree: fakeWorktree(readme), semgrepConfig: "p/default", now: 0 });
+    const none = await runScan({ run: readme, worktree: fakeWorktree(readme), checked: fakeChecked(readme), semgrepConfig: "p/default", now: 0 });
     expect(none.tools.find((t) => t.tool === "osv-scanner")).toMatchObject({ status: "skipped", detail: "the diff changes no lockfile" });
   });
 
   it("refuses a worktree with changes that are not committed, since the scan is kept for HEAD", async () => {
     const { run } = scanRunner(["src/a.ts"], {}, { dirty: " M src/a.ts\n" });
-    await expect(runScan({ run, worktree: fakeWorktree(run), semgrepConfig: "p/default", now: 0 })).rejects.toThrow(/not committed/);
+    await expect(runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: 0 })).rejects.toThrow(/not committed/);
   });
 
   it("keeps semgrep findings whose file the diff names oddly, and fails on files semgrep could not scan", async () => {
@@ -269,12 +278,12 @@ describe("klyro check scan", () => {
       ],
     });
     const ok = scanRunner(["my file.ts", "other.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout: results }) }, { diff });
-    const semgrep = (await runScan({ run: ok.run, worktree: fakeWorktree(ok.run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep");
+    const semgrep = (await runScan({ run: ok.run, worktree: fakeWorktree(ok.run), checked: fakeChecked(ok.run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep");
     // r2 is off the changed lines; r3's file has no hunk read, so it is kept rather than dropped.
     expect(semgrep?.findings.map((f) => f.rule)).toEqual(["r1", "r3"]);
     const broken = JSON.stringify({ results: [], errors: [{ level: "warn", path: "other.ts" }] });
     const bad = scanRunner(["other.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout: broken }) });
-    expect((await runScan({ run: bad.run, worktree: fakeWorktree(bad.run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep")).toMatchObject({
+    expect((await runScan({ run: bad.run, worktree: fakeWorktree(bad.run), checked: fakeChecked(bad.run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep")).toMatchObject({
       status: "error",
       detail: expect.stringContaining("could not scan other.ts"),
     });
@@ -529,7 +538,7 @@ describe("the PR body section", () => {
 });
 
 describe("klyro check report", () => {
-  async function world(options: { localHead?: string; issue?: string; dirty?: string } = {}) {
+  async function world(options: { localHead?: string; issue?: string; dirty?: string; hidden?: string } = {}) {
     const gh = new FakeGitHub();
     gh.addIssue("o/r#2", { body: options.issue ?? "" });
     gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none", body: "Adds X.\n\nCloses o/r#2\n\n## What existing users lose\n\nNothing." });
@@ -542,6 +551,9 @@ describe("klyro check report", () => {
       if (args[0] === "config") return {};
       if (command[0] === "rev-parse") return { stdout: `${options.localHead ?? HEAD}\n` };
       if (command[0] === "merge-base") return {};
+      // Klyro's copy, fetched from GitHub.
+      if (["init", "fetch", "cat-file"].includes(command[0] ?? "")) return {};
+      if (command[0] === "ls-files") return { stdout: options.hidden ?? "H src/a.ts\0" };
       if (args.includes("status")) return { stdout: options.dirty ?? "" };
       return { code: 1 };
     });
@@ -629,8 +641,10 @@ describe("klyro check report", () => {
     expect(w.calls.filter((c) => c.args[0] !== "config")).toEqual([]);
     await w.report("review", await w.file([]));
     const fetched = w.calls.find((c) => c.args.includes("fetch"))?.args ?? [];
-    expect(gitCommand(fetched)).toEqual(["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "https://github.com/o/r.git", "+refs/heads/main:refs/remotes/origin/main"]);
+    expect(gitCommand(fetched)).toEqual(["fetch", "--quiet", "--prune", "--no-tags", "--no-recurse-submodules", "https://github.com/o/r.git", "+refs/heads/*:refs/remotes/origin/*"]);
     for (const option of ["protocol.allow=never", "core.hooksPath=/dev/null", "core.askPass=", "credential.helper="]) expect(fetched).toContain(option);
+    // Into Klyro's copy, not the worktree's git folder.
+    expect(fetched.some((a) => a.startsWith("--git-dir="))).toBe(false);
   });
 
   const SCENARIO = "1. Run `klyro x`. It prints y.";
@@ -666,6 +680,9 @@ describe("klyro check report", () => {
     await refused({ issue, localHead: "b".repeat(40) }, /push or pull first/);
     await refused({ issue, dirty: " M src/a.ts\n" }, /not committed \(src\/a\.ts\)/);
     await refused({ issue, dirty: "?? src/new.ts\n" }, /not committed \(src\/new\.ts\)/);
+    // A change git status is told not to look for: skip-worktree, and assume-unchanged (a lowercase tag).
+    await refused({ issue, hidden: "H src/a.ts\0S src/b.ts\0" }, /not to look at src\/b\.ts on disk/);
+    await refused({ issue, hidden: "h src/a.ts\0" }, /not to look at src\/a\.ts on disk/);
     await refused({ issue: briefWith("1. Run it.\n2. Stop it.\n\n```\n3. not a step\n```") }, /has 2 numbered steps but the result lists 1/);
     await refused({ issue: briefWith("- Run it.\n- Stop it.") }, /has no numbered steps/);
     await refused({ issue: briefWith() }, /has no "## Scenario"/);
@@ -692,6 +709,12 @@ describe("klyro check report", () => {
   });
 });
 
+/** A git call with GitHub's URL for the repo pointed at a local folder instead. */
+function toGitHub(args: readonly string[], github: string): string[] {
+  if (gitCommand(args)[0] !== "fetch") return [...args];
+  return ["-c", "protocol.file.allow=always", ...args.map((a) => (a === "https://github.com/o/r.git" ? github : a))];
+}
+
 /** A clone and a linked worktree made by real git, with an owner's config that defines a filter writing to `ran`. */
 async function checkout() {
   const root = await realpath(await tempDir());
@@ -711,6 +734,8 @@ async function checkout() {
   await git(repoDir, "commit", "-qm", "one");
   await git(repoDir, "remote", "add", "origin", "https://github.com/o/r.git");
   await git(repoDir, "update-ref", "refs/remotes/origin/main", "HEAD");
+  // The clone stands in for GitHub too, which has the branch main.
+  await git(repoDir, "update-ref", "refs/heads/main", "HEAD");
   await git(repoDir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
   await git(repoDir, "worktree", "add", "-q", "-b", "klyro/2", wt);
   await writeFile(global, "");
@@ -775,18 +800,30 @@ describe("openWorktree", () => {
 
 describe("klyro check scan on a real repo", () => {
   /**
-   * Runs the command with real git. No network, and the only scanner is a gitleaks that starts git as the real one does.
-   * `onGitleaks` runs before its scan, for what changes meanwhile.
+   * Runs the command with real git. GitHub is the folder `github` (Klyro's clone unless named), and the only scanner is a
+   * gitleaks that starts git as the real one does. `files` holds what was in the folder the scanners ran in. With
+   * `installed`, semgrep and osv-scanner answer with no findings; `before` runs before every scanner call.
    */
-  async function scanOf(dir: string, stateDir: string, git: Runner, onGitleaks: () => Promise<unknown> = async () => {}) {
+  async function scanOf(
+    dir: string,
+    stateDir: string,
+    git: Runner,
+    github = join(stateDir, "repos", "o", "r"),
+    extra: { installed?: boolean; before?: () => Promise<unknown> } = {},
+  ) {
     const logs: RunResult[] = [];
     const envs: NodeJS.ProcessEnv[] = [];
+    const scanners: Array<{ program: string; args: readonly string[]; cwd: string | undefined; gitDir: string | undefined }> = [];
+    const files = new Map<string, string>();
     const run: Runner = async (program, args, options) => {
-      if (program === "git") return gitCommand(args)[0] === "fetch" ? { code: 1, stdout: "", stderr: "offline" } : git(program, args, options);
+      if (program === "git") return git(program, toGitHub(args, github), options);
+      await extra.before?.();
       envs.push(options?.env ?? process.env);
-      if (program !== "gitleaks") return { code: 127, stdout: "", stderr: "" };
+      scanners.push({ program, args, cwd: options?.cwd, gitDir: options?.env?.GIT_DIR });
+      if (program !== "gitleaks") return extra.installed === true ? { code: 0, stdout: '{"results":[]}', stderr: "" } : { code: 127, stdout: "", stderr: "" };
       if (args[0] === "git") {
-        await onGitleaks();
+        const at = options?.cwd ?? ".";
+        for (const name of await readdir(at)) files.set(name, await readFile(join(at, name), "utf8").catch(() => "(folder)"));
         const range = args.find((a) => a.startsWith("--log-opts="))?.slice("--log-opts=".length) ?? "--all";
         logs.push(await git("git", ["-C", ".", "log", "-p", "-U0", range], options));
       }
@@ -806,7 +843,7 @@ describe("klyro check scan on a real repo", () => {
     });
     program.exitOverride();
     await program.parseAsync(["node", "klyro", "check", "scan", "--json", "--dir", dir]);
-    return { record: JSON.parse(output.slice(0, output.lastIndexOf("}") + 1)) as ScanRecord, logs, envs };
+    return { record: JSON.parse(output.slice(0, output.lastIndexOf("}") + 1)) as ScanRecord, logs, envs, files, scanners };
   }
 
   const revOf = async (dir: string) => (await runProcess("git", ["-C", dir, "rev-parse", "HEAD"], { env: safeGitEnv() })).stdout.trim();
@@ -819,20 +856,17 @@ describe("klyro check scan on a real repo", () => {
     await c.git(c.wt, "add", ".gitleaksignore", "b.ts");
     await c.git(c.wt, "commit", "-qm", "recorded");
     const head = await revOf(c.wt);
-    // HEAD leaves right after the scan's first check, and is back before its last.
-    let statuses = 0;
+    // HEAD leaves right after the scan reads it.
     let left = false;
     const run: Runner = async (program, args, options) => {
-      const command = gitCommand(args);
-      if (command[0] === "status" && ++statuses === 2) await c.git(c.wt, "checkout", "-q", "klyro/2");
       const result = await c.run(program, args, options);
-      if (command[0] === "rev-parse" && statuses === 1 && !left) {
+      if (!left && gitCommand(args)[0] === "rev-parse") {
         left = true;
         await c.git(c.wt, "checkout", "-q", "other");
       }
       return result;
     };
-    const { record, logs } = await scanOf(c.wt, join(c.root, "state"), run);
+    const { record, logs, files } = await scanOf(c.wt, join(c.root, "state"), run);
     expect(record.head).toBe(head);
     // The first comes from the list of changed files, the second from the diff.
     expect(record.tools[0]?.findings).toEqual([
@@ -840,33 +874,136 @@ describe("klyro check scan on a real repo", () => {
       expect.objectContaining({ rule: "inline-suppression", file: "b.ts" }),
     ]);
     expect(logs).toEqual([{ code: 0, stdout: expect.stringContaining("+recorded"), stderr: "" }]);
+    expect(files.get("b.ts")).toBe("x // gitleaks:allow\n");
   });
 
-  it("records nothing when HEAD or a file moved during the scan", async () => {
+  it("runs every scanner on a fixed copy of the recorded commit, never the worktree, while the worktree changes under it", async () => {
     const c = await checkout();
     const state = join(c.root, "state");
+    await writeFile(join(c.wt, "package-lock.json"), '{"lockfileVersion":3}\n');
+    await writeFile(join(c.wt, "b.ts"), "recorded\n");
+    await c.git(c.wt, "add", "package-lock.json", "b.ts");
+    await c.git(c.wt, "commit", "-qm", "recorded");
     const head = await revOf(c.wt);
-    await expect(scanOf(c.wt, state, c.run, () => c.git(c.wt, "commit", "-q", "--allow-empty", "-m", "late"))).rejects.toThrow(
-      `the worktree moved from ${head.slice(0, 7)} to `,
-    );
-    await expect(scanOf(c.wt, state, c.run, () => writeFile(join(c.wt, "src", "a.txt"), "late\n"))).rejects.toThrow(/files in the worktree changed during the scan/);
-    await c.git(c.wt, "checkout", "-q", "--", ".");
-    // Also between reading HEAD and the first look at the files.
-    let read = false;
-    const early: Runner = async (program, args, options) => {
-      const result = await c.run(program, args, options);
-      if (!read && gitCommand(args)[0] === "rev-parse") {
-        read = true;
-        await c.git(c.wt, "commit", "-q", "--allow-empty", "-m", "early");
-      }
-      return result;
+    // Before every scanner call: a file edited on disk, a new untracked file, and a new commit at HEAD.
+    let round = 0;
+    const before = async () => {
+      round += 1;
+      await writeFile(join(c.wt, "b.ts"), `changed ${round}\n`);
+      await writeFile(join(c.wt, `new-${round}.ts`), "untracked\n");
+      await c.git(c.wt, "commit", "-q", "--allow-empty", "-m", `moved ${round}`);
     };
-    const scanned = { gitleaks: false };
-    await expect(scanOf(c.wt, state, early, async () => void (scanned.gitleaks = true))).rejects.toThrow(/the worktree moved from/);
-    expect(scanned.gitleaks).toBe(false);
-    await expect(access(join(state, "checks"))).rejects.toThrow();
-    await scanOf(c.wt, state, c.run);
-    await access(join(state, "checks"));
+    const { record, logs, files, scanners } = await scanOf(c.wt, state, c.run, undefined, { installed: true, before });
+    expect(record.head).toBe(head);
+    expect(record.tools.map((t) => [t.tool, t.status])).toEqual([
+      ["klyro", "ran"],
+      ["gitleaks", "ran"],
+      ["osv-scanner", "ran"],
+      ["semgrep", "ran"],
+    ]);
+    // Each scanner's version and its scan: six calls, all in one folder of the commit's files outside the worktree and the clone.
+    expect(scanners.map((s) => [s.program, s.args[0]])).toEqual([
+      ["gitleaks", "version"],
+      ["gitleaks", "git"],
+      ["osv-scanner", "--version"],
+      ["osv-scanner", "scan"],
+      ["semgrep", "--version"],
+      ["semgrep", "scan"],
+    ]);
+    const folders = new Set(scanners.map((s) => s.cwd));
+    expect(folders.size).toBe(1);
+    const [folder = ""] = folders;
+    expect(folder.startsWith(join(state, "checked", ".files-"))).toBe(true);
+    // gitleaks' git reads Klyro's copy; every other scanner's git finds no repo. No argument names a path outside that folder.
+    expect(scanners.map((s) => s.gitDir)).toEqual(["/dev/null", join(state, "checked", "o", "r.git"), "/dev/null", "/dev/null", "/dev/null", "/dev/null"]);
+    for (const s of scanners) for (const arg of s.args) expect(arg.startsWith("/") || arg.includes(c.root)).toBe(false);
+    expect(files.get("b.ts")).toBe("recorded\n");
+    expect([...files.keys()].filter((name) => name.startsWith("new-"))).toEqual([]);
+    expect(logs).toEqual([{ code: 0, stdout: expect.stringContaining("+recorded"), stderr: "" }]);
+    expect(logs[0]?.stdout).not.toContain("moved");
+    // The worktree did change meanwhile, so the checks above prove something.
+    expect(await revOf(c.wt)).not.toBe(head);
+  });
+
+  it("scans only a commit GitHub has, and leaves no copy of its files behind", async () => {
+    const c = await checkout();
+    const state = join(c.root, "state");
+    const github = join(c.root, "github.git");
+    await c.git(c.root, "clone", "-q", "--bare", c.repoDir, github);
+    await c.git(c.wt, "commit", "-q", "--allow-empty", "-m", "not pushed");
+    await expect(scanOf(c.wt, state, c.run, github)).rejects.toThrow(/has no commit [0-9a-f]{7}; push it with `klyro worker push`/);
+    await c.git(c.wt, "push", "-q", github, "klyro/2");
+    await scanOf(c.wt, state, c.run, github);
+    expect((await readdir(join(state, "checked"))).filter((name) => name.startsWith(".files-"))).toEqual([]);
+  });
+
+  /** A branch with a secret added in one commit and taken out in the next, pushed to a GitHub of its own. */
+  async function pushedSecret() {
+    const c = await checkout();
+    const github = join(c.root, "github.git");
+    await writeFile(join(c.wt, "k.ts"), "const key = 'secret';\n");
+    await c.git(c.wt, "add", "k.ts");
+    await c.git(c.wt, "commit", "-qm", "secret");
+    const secret = await revOf(c.wt);
+    await writeFile(join(c.wt, "k.ts"), "const key = env();\n");
+    await c.git(c.wt, "commit", "-qam", "env");
+    const env = await revOf(c.wt);
+    // git checks the id of the commit it starts from, so a forged commit must lie below it.
+    await c.git(c.wt, "commit", "-q", "--allow-empty", "-m", "later");
+    const head = await revOf(c.wt);
+    await c.git(c.root, "clone", "-q", "--bare", c.repoDir, github);
+    await c.git(c.wt, "push", "-q", github, "klyro/2");
+    const objects = join(c.repoDir, ".git", "objects");
+    /** Replaces an object in the clone with other content under the same id, as a worker can. */
+    const forge = async (id: string, type: string, body: string) => {
+      const file = join(objects, id.slice(0, 2), id.slice(2));
+      await rm(file, { force: true });
+      await writeFile(file, deflateSync(Buffer.concat([Buffer.from(`${type} ${Buffer.byteLength(body)}\0`), Buffer.from(body)])));
+    };
+    const scan = () => scanOf(c.wt, join(c.root, "state"), c.run, github);
+    return { c, github, secret, env, head, forge, scan };
+  }
+
+  it("reads the history as GitHub has it where the clone's shallow list hides a commit", async () => {
+    const s = await pushedSecret();
+    await writeFile(join(s.c.repoDir, ".git", "shallow"), `${s.env}\n`);
+    // The clone's own git now leaves the secret out.
+    expect((await s.c.run("git", ["-C", s.c.wt, "log", "-p", "origin/main..HEAD"], { env: safeGitEnv() })).stdout).not.toContain("secret");
+    const { record, logs } = await s.scan();
+    expect(record.head).toBe(s.head);
+    expect(logs).toEqual([{ code: 0, stdout: expect.stringContaining("+const key = 'secret';"), stderr: "" }]);
+  });
+
+  it("reads the history as GitHub has it where the clone holds a commit object with another parent", async () => {
+    const s = await pushedSecret();
+    const body = (await s.c.run("git", ["-C", s.c.wt, "cat-file", "commit", s.env])).stdout;
+    await s.forge(s.env, "commit", body.replace(/^parent .*$/m, `parent ${(await s.c.run("git", ["-C", s.c.wt, "rev-parse", `${s.secret}~1`])).stdout.trim()}`));
+    // The clone's own git now skips the secret commit.
+    expect((await s.c.run("git", ["-C", s.c.wt, "log", "--format=%s", "origin/main..HEAD"], { env: safeGitEnv() })).stdout).toBe("later\nenv\n");
+    const { logs } = await s.scan();
+    expect(logs).toEqual([{ code: 0, stdout: expect.stringContaining("+const key = 'secret';"), stderr: "" }]);
+  });
+
+  it("reads the history as GitHub has it where the clone holds a file object with other content", async () => {
+    const s = await pushedSecret();
+    const blob = (await s.c.run("git", ["-C", s.c.wt, "rev-parse", `${s.secret}:k.ts`])).stdout.trim();
+    await s.forge(blob, "blob", "const key = env();\n");
+    expect((await s.c.run("git", ["-C", s.c.wt, "show", `${s.secret}:k.ts`], { env: safeGitEnv() })).stdout).toBe("const key = env();\n");
+    const { logs } = await s.scan();
+    expect(logs).toEqual([{ code: 0, stdout: expect.stringContaining("+const key = 'secret';"), stderr: "" }]);
+  });
+
+  it("gives the scanners the commit's files, never a file git status is told to skip or one that is not committed", async () => {
+    const s = await pushedSecret();
+    await s.c.git(s.c.wt, "update-index", "--skip-worktree", "k.ts");
+    await writeFile(join(s.c.wt, "k.ts"), "const key = 'other';\n");
+    for (const name of [".gitleaks.toml", ".gitleaksignore", ".semgrepignore", "osv-scanner.toml"]) await writeFile(join(s.c.wt, name), "x\n");
+    // git status, as the scan used to check the files with, sees none of it.
+    expect((await s.c.run("git", ["-C", s.c.wt, "status", "--porcelain", "--untracked-files=no"], { env: safeGitEnv() })).stdout).toBe("");
+    const { files } = await s.scan();
+    expect(files.get("k.ts")).toBe("const key = env();\n");
+    // The commit's .gitattributes is left out: the scanners read no attributes, and the export applies none.
+    expect([...files.keys()].sort()).toEqual(["k.ts", "src"]);
   });
 
   it("reads each commit's own content where the clone holds a replacement for it", async () => {
@@ -950,20 +1087,34 @@ describe("klyro check scan on a real repo", () => {
     await access(c.ran);
   });
 
-  it("gives a scanner's git the checked git folder even when the worktree's .git is rewritten after the check", async () => {
+  /** Klyro's copy of o/r with the worktree's HEAD fetched, from the clone as GitHub. */
+  async function copyOf(c: Awaited<ReturnType<typeof checkout>>) {
+    const run: Runner = (program, args, options) => c.run(program, toGitHub(args, c.repoDir), options);
+    const copy = openChecked(run, join(c.root, "state"), new FakeClock(), "o", "r");
+    expect(await copy.fetch([await revOf(c.wt)])).toBeUndefined();
+    return copy;
+  }
+
+  it("gives gitleaks' git Klyro's copy, and writes the commit's files, starting no driver the attributes name", async () => {
     const c = await checkout();
-    const opened = await openWorktree(c.run, c.repoDir, c.wt);
-    if ("problem" in opened) throw new Error(opened.problem);
-    const checked = await opened.historyEnv();
-    if ("problem" in checked) throw new Error(checked.problem);
-    await writeFile(join(c.wt, ".git"), "gitdir: /nowhere\n");
-    expect(await c.run("git", ["log", "--format=%s"], { cwd: c.wt, env: checked.env })).toMatchObject({ code: 0, stdout: "one\n" });
-    // A git that knows no GIT_ATTR_SOURCE still reads the content without the driver.
-    const { GIT_ATTR_SOURCE: _source, ...older } = checked.env;
-    expect(await c.run("git", ["log", "-p"], { cwd: c.wt, env: older })).toMatchObject({ code: 0, stdout: expect.stringContaining("+one") });
+    const copy = await copyOf(c);
+    const head = await revOf(c.wt);
+    expect(await c.run("git", ["log", "-p", "--format=%s", head], { cwd: c.root, env: copy.historyEnv })).toMatchObject({ code: 0, stdout: expect.stringContaining("+one") });
+    // A git that knows no GIT_ATTR_SOURCE reads no attributes either: the copy has no work tree and no HEAD of its own.
+    const { GIT_ATTR_SOURCE: _source, ...older } = copy.historyEnv;
+    expect(await c.run("git", ["log", "-p", head], { cwd: c.root, env: older })).toMatchObject({ code: 0, stdout: expect.stringContaining("+one") });
+    expect(await copy.withFiles(head, async (dir) => readFile(join(dir, "src", "a.txt"), "utf8"))).toBe("one\n");
+    // A git that knows no GIT_ATTR_SOURCE writes the files without the commit's .gitattributes too: its filter would change them.
+    await c.git(c.root, "config", "--file", c.env.GIT_CONFIG_GLOBAL, "filter.Evil.x.smudge", "tr a-z A-Z");
+    const olderRun: Runner = (program, args, options) => {
+      const { GIT_ATTR_SOURCE: _gone, ...rest } = options?.env ?? {};
+      return c.run(program, toGitHub(args, c.repoDir), { ...options, env: rest });
+    };
+    const olderCopy = openChecked(olderRun, join(c.root, "state"), new FakeClock(), "o", "r");
+    expect(await olderCopy.withFiles(head, async (dir) => readFile(join(dir, "src", "a.txt"), "utf8"))).toBe("one\n");
     await expect(access(c.ran)).rejects.toThrow();
-    await c.git(c.repoDir, "config", "diff.late.textconv", c.script);
-    expect(await opened.historyEnv()).toEqual({ problem: expect.stringContaining("sets diff.late.textconv") });
+    expect(() => openChecked(c.run, c.root, new FakeClock(), "o", "..")).toThrow(/not a GitHub repo name/);
+    expect(await copy.fetch(["HEAD"])).toMatch(/not a full commit sha/);
   });
 
   it("starts no program a submodule's own config names, in gitleaks' git or in another scanner's", async () => {
@@ -981,10 +1132,7 @@ describe("klyro check scan on a real repo", () => {
     // The owner's setting that makes a plain `git log -p` start git inside a submodule.
     await c.git(c.root, "config", "--file", c.env.GIT_CONFIG_GLOBAL, "diff.submodule", "diff");
     const touched = () => utimes(join(sub, "src", "a.txt"), 1, 1);
-    const opened = await openWorktree(c.run, c.repoDir, c.wt);
-    if ("problem" in opened) throw new Error(opened.problem);
-    const checked = await opened.historyEnv();
-    if ("problem" in checked) throw new Error(checked.problem);
+    const checked = { env: (await copyOf(c)).historyEnv };
     // What gitleaks and semgrep start, each with the other's environment too.
     const commands = [["log", "-p"], ["describe", "--always", "--dirty"], ["status"]];
     for (const env of [checked.env, noRepoEnv()]) {
@@ -994,13 +1142,26 @@ describe("klyro check scan on a real repo", () => {
       }
     }
     await expect(access(c.ran)).rejects.toThrow();
-    expect(await c.run("git", ["log", "-p"], { cwd: c.wt, env: checked.env })).toMatchObject({ code: 0, stdout: expect.stringContaining("+Subproject commit") });
+    expect(await c.run("git", ["log", "-p", await revOf(c.wt)], { cwd: c.wt, env: checked.env })).toMatchObject({ code: 0, stdout: expect.stringContaining("+[submodule") });
     for (const args of commands.slice(0, 2)) {
       await rm(c.ran, { force: true });
       await touched();
       await runProcess("git", ["-C", c.wt, ...args], { env: { ...process.env, ...c.env } });
       await access(c.ran);
     }
+  });
+
+  it("names the files git status is told not to look at on disk", async () => {
+    const c = await checkout();
+    await writeFile(join(c.wt, "b.txt"), "b\n");
+    await c.git(c.wt, "add", "b.txt");
+    await c.git(c.wt, "commit", "-qm", "b");
+    const opened = await openWorktree(c.run, c.repoDir, c.wt);
+    if ("problem" in opened) throw new Error(opened.problem);
+    expect(await hiddenFromStatus(opened.git)).toEqual([]);
+    await c.git(c.wt, "update-index", "--skip-worktree", "src/a.txt");
+    await c.git(c.wt, "update-index", "--assume-unchanged", "b.txt");
+    expect(await hiddenFromStatus(opened.git)).toEqual(["b.txt", "src/a.txt"]);
   });
 
   it("says how to go on when a git filter makes a committed file look changed", async () => {

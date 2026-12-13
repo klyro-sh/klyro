@@ -8,8 +8,9 @@ import { fetchViewer, type GitHubClient } from "../github/client.js";
 import { fetchLinkedPulls, type LinkedPull, readPull, setCommitStatus, setPullBody } from "../github/pulls.js";
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
+import { type CheckedRepo, openChecked } from "../quality/checked.js";
 import { filterHint, isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
-import { fetchBranches, Workspaces } from "../sessions/git.js";
+import { Workspaces } from "../sessions/git.js";
 import { NOT_A_WORKTREE, type OpenWorktree, openWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 import { numberedSteps } from "../tickets/brief.js";
 import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js";
@@ -20,6 +21,8 @@ import type { CommandIo } from "./tracks.js";
 export function registerCheckCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
   const workspaces = new Workspaces(deps.run, deps.paths.stateDir);
+  /** Klyro's copy of a repo, fetched from GitHub: what the scan and the reports read commits from. */
+  const checkedRepo = (owner: string, repo: string) => openChecked(deps.run, deps.paths.stateDir, deps.clock ?? systemClock, owner, repo);
 
   /**
    * These commands run outside the sandbox, so they run git only in a worktree
@@ -47,6 +50,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       const record = await runScan({
         run: deps.run,
         worktree: await openAt(await workspaces.repoDirOf(dir), dir),
+        checked: checkedRepo,
         ...(options.base !== undefined ? { base: options.base } : {}),
         semgrepConfig: config.qualityGate.semgrepConfig,
         now: (deps.clock ?? systemClock).now(),
@@ -113,6 +117,14 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     return { client, pull, head, git };
   };
 
+  /** Klyro's copy of the repo with the PR's head and the branches fetched from GitHub. */
+  const fetched = async (owner: string, repo: string, head: string, optional: readonly string[] = []): Promise<CheckedRepo> => {
+    const checked = checkedRepo(owner, repo);
+    const problem = await checked.fetch([head], optional.filter((c) => c !== head));
+    if (problem !== undefined) throw new Error(problem);
+    return checked;
+  };
+
   /** Writes the block into the PR body, then sets the status: a passed gate always has its record written down. */
   const publish = async (
     at: { client: GitHubClient; pull: LinkedPull; head: string },
@@ -137,12 +149,14 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
 
   const reportFindings = async (kind: FindingsKind, findings: FindingsFile, ticket: IssueRef, dir: string): Promise<void> => {
     const at = await pullAtHead(ticket, dir);
-    const { pull, head, git } = at;
+    const { pull, head } = at;
     const { config } = await loadConfig(deps.paths.configFile);
     const scan = kind === "security" ? await loadScan(deps.paths.stateDir, `${pull.ref.owner}/${pull.ref.repo}`, head) : undefined;
     // The PR's own base, fresh: what the scan must cover and what review history is measured against.
     const base = `origin/${pull.baseRef}`;
-    await fetchBranches(git, pull.ref.owner, pull.ref.repo, pull.baseRef);
+    // The history comes from Klyro's copy, as GitHub has it: a worker's clone can show other content under a sha.
+    // A reviewed head a rebase left behind may be gone from GitHub; the history then asks for that review again.
+    const { git } = await fetched(pull.ref.owner, pull.ref.repo, head, [findings.reviewedHead]);
     const settlement = settle({
       kind,
       file: findings,
@@ -166,6 +180,13 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       throw new Error(`the scenario ran on ${file.head.slice(0, 7)} but ${formatIssueRef(at.pull.ref)} is at ${at.head.slice(0, 7)}; run it again on that head with a new helper`);
     }
     // The helper ran the files on disk, and the pass counts for the head: they must be the same, a file never added included.
+    const hidden = await hiddenFromStatus(at.git);
+    if (hidden.length > 0) {
+      throw new Error(
+        `git is told not to look at ${safeText(hidden.slice(0, 5).join(", "))}${hidden.length > 5 ? ` and ${hidden.length - 5} more` : ""} on disk (skip-worktree or assume-unchanged), so a change to them would not show; ` +
+          "clear that with `git update-index --no-skip-worktree --no-assume-unchanged` on those files and run the scenario again",
+      );
+    }
     const dirty = await at.git(["status", "--porcelain", "--untracked-files=normal", SUBMODULE_COMMITS]);
     if (dirty.code !== 0) throw new Error(`git status failed in ${dir}: ${dirty.stderr.trim()}`);
     if (dirty.stdout.trim() !== "") {
@@ -190,4 +211,19 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     const outcome = settleScenario(file, scenario);
     await publish(at, "scenario", renderScenarioBlock(file, outcome), outcome);
   };
+}
+
+/**
+ * Tracked files whose index entry tells git not to look at the file on disk
+ * (skip-worktree or assume-unchanged): `git status` cannot see a change to
+ * them, while a scenario run reads them from disk.
+ */
+export async function hiddenFromStatus(git: WorktreeGit): Promise<string[]> {
+  const listed = await git(["ls-files", "-v", "-z"]);
+  if (listed.code !== 0) throw new Error(`git ls-files failed: ${listed.stderr.trim()}`);
+  // Each entry is a tag, a space and the path: "S" is skip-worktree, a lowercase tag assume-unchanged.
+  return listed.stdout
+    .split("\0")
+    .filter((entry) => entry.length > 2 && (entry[0] === "S" || /^[a-z]$/.test(entry[0] ?? "")))
+    .map((entry) => entry.slice(2));
 }

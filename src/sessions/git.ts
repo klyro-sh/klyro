@@ -157,14 +157,6 @@ export class Workspaces {
 /** Options for a network call of `openWorktree`'s git: HTTPS only, with gh's credentials. */
 const GITHUB = [...SAFE_GIT_NETWORK, ...GH_CREDENTIALS];
 
-/** Fetches one of the repo's branches, or all with `*`, into `origin/*`, from the repo's own URL whatever origin's config says. */
-export function fetchBranches(git: WorktreeGit, owner: string, repo: string, branch: string) {
-  return git(
-    [...GITHUB, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", githubUrl(owner, repo), `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
-    120_000,
-  );
-}
-
 /** The repo's default branch, asked from GitHub, or the `problem` that kept it from saying. */
 export async function remoteDefaultBranch(git: WorktreeGit, owner: string, repo: string): Promise<{ branch: string } | { problem: string }> {
   const listed = await git([...GITHUB, "ls-remote", "--symref", githubUrl(owner, repo), "HEAD"], 60_000);
@@ -172,7 +164,7 @@ export async function remoteDefaultBranch(git: WorktreeGit, owner: string, repo:
   return branch !== undefined ? { branch } : { problem: listed.stderr.trim() || "GitHub names none" };
 }
 
-function githubUrl(owner: string, repo: string): string {
+export function githubUrl(owner: string, repo: string): string {
   return `https://github.com/${owner}/${repo}.git`;
 }
 
