@@ -489,6 +489,7 @@ describe("the report's places", () => {
       events: { read: async () => events },
       decisions: empty,
       friction: { read: async () => [] },
+      findings: { list: async () => [] },
       clock: new FakeClock(),
       stateDir: w.stateDir,
       timeZone: "UTC",

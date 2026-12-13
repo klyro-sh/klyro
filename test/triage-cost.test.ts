@@ -200,6 +200,7 @@ describe("the triage stop rule", () => {
       events: { read: async () => [] },
       decisions: empty,
       friction: { read: async () => [] },
+      findings: { list: async () => [] },
       clock: new FakeClock(),
       stateDir,
       timeZone: "UTC",

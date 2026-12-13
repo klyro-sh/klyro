@@ -8,6 +8,7 @@ type BuildDeps = Parameters<typeof buildProgram>[0];
 import { parseConfig } from "../src/config.js";
 import { runDoctor } from "../src/doctor.js";
 import type { KlyroEvent } from "../src/events/bus.js";
+import { FindingStore, findingsFile } from "../src/findings.js";
 import { type FrictionEntry, FrictionLog } from "../src/friction.js";
 import { type Runner, runProcess } from "../src/exec.js";
 import { sessionStartContext } from "../src/plugin/hooks.js";
@@ -225,6 +226,7 @@ describe("scorecard", () => {
       events: { read: async () => [] },
       decisions: { list: async () => [] },
       friction,
+      findings: { list: async () => [] },
       clock,
       stateDir,
       timeZone: "UTC",
@@ -236,6 +238,81 @@ describe("scorecard", () => {
     expect((await writeScorecard(deps, { ifDue: true })).skipped).toContain("last 7 days");
     clock.advance(2 * DAY);
     expect((await writeScorecard(deps, { ifDue: true })).file).toContain("scorecard-2026-12-17.md");
+  });
+
+  describe("findings", () => {
+    async function scorecard(findingsJson?: string) {
+      const stateDir = await tempDir();
+      const clock = new FakeClock();
+      if (findingsJson !== undefined) await writeFile(findingsFile(stateDir), findingsJson);
+      const empty = { list: async () => [] };
+      const result = await writeScorecard({
+        registry: empty,
+        events: { read: async () => [] },
+        decisions: empty,
+        friction: { read: async () => [] },
+        findings: new FindingStore({ stateDir, clock }),
+        clock,
+        stateDir,
+        timeZone: "UTC",
+      });
+      return { stateDir, clock, text: result.text ?? "", written: result.file === undefined ? "" : await readFile(result.file, "utf8") };
+    }
+    const now = new FakeClock().now();
+    const ago = (ms: number) => new Date(now - ms).toISOString();
+    const seen = (...ats: number[]) => ats.map((ms, i) => ({ at: ago(ms), session: `s${i}` }));
+    const promoted = (fields: { at?: number; startedAt: number }) => ({
+      track: "o/r#1",
+      by: "owner",
+      startedAt: ago(fields.startedAt),
+      body: "b",
+      bodyHash: "0".repeat(64),
+      ...(fields.at !== undefined ? { at: ago(fields.at), issue: "o/r#9" } : {}),
+    });
+    const dismissed = (ms: number) => ({ at: ago(ms), by: "owner", reason: "r" });
+    const finding = (n: number, rest: object) => ({ id: `N-00000${n}`, repo: "o/r", priority: "low", file: "a.ts", what: `thing ${n}`, ...rest });
+
+    it("counts findings added, promoted and dismissed in each period, and the open ones", async () => {
+      const findings = [
+        finding(1, { seen: seen(2 * DAY, DAY) }),
+        finding(2, { seen: seen(10 * DAY, DAY) }),
+        finding(3, { seen: seen(30 * DAY), promoted: promoted({ at: 3 * DAY, startedAt: 3 * DAY }) }),
+        finding(4, { seen: seen(30 * DAY), dismissed: dismissed(3 * DAY) }),
+        finding(5, { seen: seen(30 * DAY), promoted: promoted({ startedAt: 3 * DAY }) }),
+        // Counted by promoted.at, not startedAt: only in the period before.
+        finding(6, { seen: seen(30 * DAY), promoted: promoted({ at: 10 * DAY, startedAt: 3 * DAY }) }),
+        // The start of this period is inclusive.
+        finding(7, { seen: seen(30 * DAY), dismissed: dismissed(7 * DAY) }),
+      ];
+      const { text, written } = await scorecard(JSON.stringify({ version: 1, findings }));
+      const section = "## Findings\n\n- Added: 1 (before: 1); promoted: 1 (before: 1); dismissed: 2 (before: 0); open now: 3.\n\n## Triage cost";
+      expect(text).toContain(section);
+      expect(written).toContain(section);
+      expect(text.indexOf("## Fixes that did not hold")).toBeLessThan(text.indexOf("## Findings"));
+    });
+
+    it("counts a finding as added only by its first sighting", async () => {
+      const { text } = await scorecard(JSON.stringify({ version: 1, findings: [finding(1, { seen: seen(20 * DAY, DAY) })] }));
+      expect(text).toContain("- Added: 0 (before: 0); promoted: 0 (before: 0); dismissed: 0 (before: 0); open now: 1.");
+    });
+
+    it("reports zeros with no findings.json", async () => {
+      const { text } = await scorecard();
+      expect(text).toContain("## Findings\n\n- Added: 0 (before: 0); promoted: 0 (before: 0); dismissed: 0 (before: 0); open now: 0.\n");
+    });
+
+    it.each([
+      ["invalid JSON", "SECRET-MARKER"],
+      ["JSON that fails the schema", '{"version":1,"findings":[{"what":"SECRET-MARKER"}]}'],
+    ])("still writes the scorecard when findings.json holds %s, without its text or path", async (_name, content) => {
+      const { stateDir, text, written } = await scorecard(content);
+      // The store's own error quotes the file and its path: the scorecard must not.
+      await expect(new FindingStore({ stateDir, clock: new FakeClock() }).list({ all: true })).rejects.toThrow(stateDir);
+      expect(written).toBe(text);
+      expect(written).toContain("## Findings\n\n- findings.json cannot be read; `klyro finding list` says why.\n\n## Triage cost");
+      expect(written).not.toContain("SECRET-MARKER");
+      expect(written).not.toContain(stateDir);
+    });
   });
 });
 

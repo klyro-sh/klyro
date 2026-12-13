@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Clock } from "./clock.js";
 import type { DecisionStore } from "./decisions/store.js";
 import type { EventBus, KlyroEvent } from "./events/bus.js";
+import { type FindingStore, isClosed, type LoggedFinding } from "./findings.js";
 import type { FrictionEntry, FrictionLog } from "./friction.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { localDate } from "./snapshot.js";
@@ -18,6 +19,7 @@ export interface ScorecardDeps {
   readonly events: Pick<EventBus, "read">;
   readonly decisions: Pick<DecisionStore, "list">;
   readonly friction: Pick<FrictionLog, "read">;
+  readonly findings: Pick<FindingStore, "list">;
   readonly clock: Clock;
   readonly stateDir: string;
   readonly timeZone: string;
@@ -115,6 +117,26 @@ export function stageTimes(events: readonly KlyroEvent[], from: number, to: numb
   return { merged, ...(b !== undefined ? { building: b } : {}), ...(r !== undefined ? { review: r } : {}), ...(o !== undefined ? { owner: o } : {}) };
 }
 
+/** The `## Findings` line: counts only, never a finding's text or the store's error, which quotes the file and its path. */
+export async function findingsLine(findings: Pick<FindingStore, "list">, from: number, before: number, now: number): Promise<string> {
+  let all: LoggedFinding[];
+  try {
+    all = await findings.list({ all: true });
+  } catch {
+    return "- findings.json cannot be read; `klyro finding list` says why.";
+  }
+  const count = (at: (f: LoggedFinding) => string | undefined, start: number, end: number, endInclusive: boolean) =>
+    all.filter((f) => {
+      const text = at(f);
+      if (text === undefined) return false;
+      const t = Date.parse(text);
+      return t >= start && (endInclusive ? t <= end : t < end);
+    }).length;
+  const both = (at: (f: LoggedFinding) => string | undefined) => `${count(at, from, now, true)} (before: ${count(at, before, from, false)})`;
+  const open = all.filter((f) => !isClosed(f)).length;
+  return `- Added: ${both((f) => f.seen[0]?.at)}; promoted: ${both((f) => f.promoted?.at)}; dismissed: ${both((f) => f.dismissed?.at)}; open now: ${open}.`;
+}
+
 /** `<state>/reports`: the weekly scorecards. */
 export function reportsDir(stateDir: string): string {
   return join(stateDir, "reports");
@@ -158,6 +180,8 @@ export async function writeScorecard(deps: ScorecardDeps, options: { days?: numb
   const pending = friction.filter((e) => e.handles === undefined && e.status !== "expected" && !handled.has(e.id));
   const notHeld = recurrences(friction).filter((r) => r.later.at >= since);
 
+  const findings = await findingsLine(deps.findings, from, before, now);
+
   const date = localDate(now, deps.timeZone);
   const triage = await deps.triage?.();
   const tokenCost =
@@ -197,6 +221,10 @@ export async function writeScorecard(deps: ScorecardDeps, options: { days?: numb
     ...(notHeld.length === 0
       ? ["None."]
       : notHeld.map((r) => `- ${r.verdict}: ${r.fixed.id} (${r.fixed.what}) came back as ${r.later.id} on ${r.later.at} (${r.later.what}).`)),
+    "",
+    "## Findings",
+    "",
+    findings,
     "",
     "## Triage cost",
     "",

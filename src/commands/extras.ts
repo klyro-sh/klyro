@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { type KlyroConfig, loadConfig } from "../config.js";
-import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, settingsService, trackRegistry, updatesService } from "../context.js";
+import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, findingStore, settingsService, trackRegistry, updatesService } from "../context.js";
 import { FRICTION_STATUSES, type FrictionEntry, type FrictionStatus, FrictionLog, OUTCOMES, type Outcome } from "../friction.js";
 import { writeScorecard } from "../scorecard.js";
 import { TRIAGE_SESSION } from "../sessions/service.js";
@@ -163,6 +163,7 @@ export async function scorecardIfDue(deps: ContextDeps, ifDue: boolean, days = 7
       events: eventBus(deps),
       decisions: decisionStore(deps),
       friction: friction(deps),
+      findings: findingStore(deps),
       clock,
       stateDir: deps.paths.stateDir,
       timeZone: config.timeZone,
