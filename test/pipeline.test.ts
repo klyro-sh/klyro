@@ -610,6 +610,11 @@ describe("runner overlap hold", () => {
     outcome = await thrown.runner().run();
     expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(B)] });
     expect(notesOf(outcome)).toContain("overlap check failed (disk full); tickets are claimed without it");
+
+    // A thrown value that is not an Error still says what failed.
+    const odd = await split();
+    odd.flight.error = "rate limit" as unknown as Error;
+    expect(notesOf(await odd.runner().run())).toContain("overlap check failed (rate limit); tickets are claimed without it");
   });
 
   it("reads the tickets in flight only when a ticket passed its brief check and a slot is free, once per run", async () => {

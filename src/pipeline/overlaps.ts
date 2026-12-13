@@ -297,7 +297,8 @@ export function overlapMark(a: IssueRef, b: IssueRef): string {
   return `[overlap ${createHash("sha256").update(pairKey(a, b).join(" ")).digest("hex").slice(0, 16)}]`;
 }
 
-function message(error: unknown): string {
+/** What an error says, for a thrown value that is not an Error too. */
+export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -384,7 +385,7 @@ export class OverlapChecker {
       try {
         view = await this.deps.tracks.read(entry.ref);
       } catch (error) {
-        notes.push(`${name}: the track could not be read (${message(error)}); its tickets are not compared`);
+        notes.push(`${name}: the track could not be read (${errorMessage(error)}); its tickets are not compared`);
         continue;
       }
       if (!view.fresh) notes.push(`${name}: GitHub is rate limited; its tickets are from the copy read at ${view.track.fetchedAt}`);
@@ -418,7 +419,7 @@ export class OverlapChecker {
         (p) => p.state === "open" && p.author.toLowerCase() === login.toLowerCase() && sameRepo(p.ref, ticket.ref),
       );
     } catch (error) {
-      notes.push(`${name}: its pull requests could not be read (${message(error)}); its brief's files are compared`);
+      notes.push(`${name}: its pull requests could not be read (${errorMessage(error)}); its brief's files are compared`);
       return byBrief();
     }
     if (pull === undefined) return ticket.status === "review" || ticket.status === "held" ? undefined : byBrief();
@@ -427,7 +428,7 @@ export class OverlapChecker {
     try {
       pullFiles = new Set((await this.deps.pulls.files(pull.ref)).flatMap((f) => (f.previousFilename !== undefined ? [f.filename, f.previousFilename] : [f.filename])));
     } catch (error) {
-      notes.push(`${name}: the files of ${formatIssueRef(pull.ref)} could not be read (${message(error)}); its brief's files are compared`);
+      notes.push(`${name}: the files of ${formatIssueRef(pull.ref)} could not be read (${errorMessage(error)}); its brief's files are compared`);
       const brief = await byBrief();
       return brief === undefined ? undefined : { ...brief, pull: pull.ref };
     }
@@ -443,7 +444,7 @@ export class OverlapChecker {
     try {
       read = await this.deps.tracks.readBrief(ref);
     } catch (error) {
-      notes.push(`${name}: its brief could not be read (${message(error)})`);
+      notes.push(`${name}: its brief could not be read (${errorMessage(error)})`);
       return undefined;
     }
     if (read.text === undefined) {
@@ -473,7 +474,7 @@ class ViewerOnce {
     this.result ??= this.pulls.viewer().then(
       (login) => login,
       (error: unknown) => {
-        this.notes.push(`the GitHub login could not be read (${message(error)}); tickets are compared by their briefs' files`);
+        this.notes.push(`the GitHub login could not be read (${errorMessage(error)}); tickets are compared by their briefs' files`);
         return undefined;
       },
     );
@@ -518,7 +519,12 @@ export function overlapLine(o: Overlap): string {
 
 /** A side as a line names it: `o/r#2 (working, o/r#10)`. */
 export function sideLabel(s: OverlapSide): string {
-  return `${s.ref} (${s.status}${s.pull !== undefined ? `, ${s.pull}` : ""})`;
+  return `${s.ref} ${statusLabel(s)}`;
+}
+
+/** A side's status and counted PR, as a line shows them after its ref: `(working, o/r#10)`. */
+export function statusLabel(s: Pick<OverlapSide, "status" | "pull">): string {
+  return `(${s.status}${s.pull !== undefined ? `, ${s.pull}` : ""})`;
 }
 
 /** At most `MAX_LISTED_FILES` files, comma-separated, then how many more; each through `safeText`. */

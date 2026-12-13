@@ -10,7 +10,7 @@ import { Refusal } from "../refusal.js";
 import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue } from "../tickets/ref.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
-import { briefFiles, type Hold, heldBy, type InFlight, type InFlightTicket, listFiles, type OverlapChecker, overlapMark } from "./overlaps.js";
+import { briefFiles, type Hold, heldBy, type InFlight, type InFlightTicket, errorMessage, listFiles, type OverlapChecker, overlapMark, statusLabel } from "./overlaps.js";
 
 /** States in which a worker holds a working slot (as SessionService counts them). */
 const LIVE: ReadonlySet<SessionState> = new Set(["running", "needs-trust", "needs-attention"]);
@@ -64,7 +64,7 @@ type BriefRead = Awaited<ReturnType<TrackService["readBrief"]>>;
 
 /** The note on a failed overlap check; the only one without the `overlap check: ` prefix. */
 function overlapFailed(error: unknown): string {
-  return `overlap check failed (${(error as Error).message}); tickets are claimed without it`;
+  return `overlap check failed (${errorMessage(error)}); tickets are claimed without it`;
 }
 
 /** The files a ready ticket's brief names, for the overlap check; none, with a note, when its brief is `untrusted`. */
@@ -86,8 +86,7 @@ function acceptCommand(ticket: IssueRef, other: IssueRef): string {
 }
 
 function asHeld(track: IssueRef, ticket: IssueRef, hold: Hold, picked: boolean): Held {
-  const { status, pull } = hold.other;
-  const otherLabel = picked ? "(picked in this run)" : `(${status}${pull !== undefined ? `, ${pull}` : ""})`;
+  const otherLabel = picked ? "(picked in this run)" : statusLabel(hold.other);
   return { track, ticket, other: parseIssueRef(hold.other.ref), otherLabel, picked, files: hold.files };
 }
 
@@ -128,18 +127,8 @@ export class PipelineRunner {
     const unreviewed: Unreviewed[] = [];
     const held: Held[] = [];
     const picked: InFlightTicket[] = [];
-    let flight: InFlight | null | undefined;
-    const readFlight = async (): Promise<InFlight | null> => {
-      if (flight !== undefined) return flight;
-      try {
-        flight = await this.deps.overlaps.inFlight();
-        notes.push(...flight.notes.map((n) => `overlap check: ${n}`));
-      } catch (error) {
-        flight = null;
-        notes.push(overlapFailed(error));
-      }
-      return flight;
-    };
+    let flight: Promise<InFlight | null> | undefined;
+    const readFlight = (): Promise<InFlight | null> => (flight ??= this.readInFlight(notes));
     const busy = live.map((v) => parseIssueRef(v.record.ref));
     const candidates: Candidate[] = [];
     for (const entry of await this.deps.registry.list()) {
@@ -259,16 +248,9 @@ export class PipelineRunner {
       const notes: string[] = [];
       const files = readyFiles(ticket.ref, checked.read, notes);
       if (files.length > 0) {
-        let inFlight: InFlight | undefined;
-        try {
-          inFlight = await this.deps.overlaps.inFlight();
-          notes.push(...inFlight.notes.map((n) => `overlap check: ${n}`));
-        } catch (error) {
-          notes.push(overlapFailed(error));
-        }
-        if (inFlight !== undefined) {
-          const flight = inFlight;
-          const holds = heldBy(ticket.ref, files, flight).map((h) => asHeld(entry.ref, ticket.ref, h, false));
+        const inFlight = await this.readInFlight(notes);
+        if (inFlight !== null) {
+          const holds = heldBy(ticket.ref, files, inFlight).map((h) => asHeld(entry.ref, ticket.ref, h, false));
           if (holds.length > 0) {
             throw new Refusal(
               `${name} is not claimed: ${holds.map(clause).join("; ")}. If they can run together: ${holds.map((h) => acceptCommand(ticket.ref, h.other)).join(" and ")}`,
@@ -282,6 +264,22 @@ export class PipelineRunner {
     }
     if (unread.length > 0) throw new Refusal(`${name} was not found: ${unread.join("; ")}`);
     throw new Refusal(`${name} is not a ticket of any track here`);
+  }
+
+  /**
+   * The tickets in flight, with each of the check's notes added to `notes`
+   * under the `overlap check: ` prefix; null, with the failure note, when the
+   * check throws, so nothing is held.
+   */
+  private async readInFlight(notes: string[]): Promise<InFlight | null> {
+    try {
+      const flight = await this.deps.overlaps.inFlight();
+      notes.push(...flight.notes.map((n) => `overlap check: ${n}`));
+      return flight;
+    } catch (error) {
+      notes.push(overlapFailed(error));
+      return null;
+    }
   }
 
   private async runLocked(): Promise<RunnerOutcome> {
