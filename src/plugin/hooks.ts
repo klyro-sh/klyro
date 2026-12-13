@@ -106,7 +106,10 @@ const SHELLS = String.raw`(?:sudo(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+)?(?:env\s+(?:\
 const FETCH = String.raw`(?:\S*/)?(?:curl|wget)\b`;
 const DOWNLOAD_TO_SHELL: readonly RegExp[] = [
   // curl … | sh, wget -O- … | python, curl … | tee f | sudo sh
-  new RegExp(String.raw`(?:^|[\s;&(])${FETCH}[^;&\n]*\|\s*${SHELLS}`),
+  // The span may hold a redirect with `&` (`2>&1`, `<&0`, `&>f`), an escaped `\;`
+  // or `\&`, and the pipe may be `|&`. A lone `&` ends it: the download then runs
+  // in the background, and no shell reads what it prints.
+  new RegExp(String.raw`(?:^|[\s;&(])${FETCH}(?:[^;&\n]|\\[;&]|[<>]&|&>)*\|&?\s*${SHELLS}`),
   // curl -o f … && sh f, wget -O f … ; chmod +x f && ./f: run in the same command it was downloaded in
   new RegExp(String.raw`(?:^|[\s;&(])${FETCH}\s(?:[^;&|\n]*\s)?(?:-o|-O|--output|--output-document)(?:\s+|=)(\S+)[\s\S]*(?:&&|;|\|\||\n)\s*(?:(?:${SHELLS}|source|\.)\s+(?:-\S+\s+)*)?(?:\.\/)?\1(?=\s|$)`),
   // bash <(curl …), source <(curl …)
@@ -177,14 +180,27 @@ function expandHome(path: string, home: string | undefined): string {
  */
 export function withoutQuoted(command: string): string {
   const noHeredocs = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, "<<HEREDOC");
-  // A backslash outside quotes escapes the next character: `'it'\''s'` is one
-  // word, and a backslash before a line break is removed with it, joining the
-  // lines as the shell does, even in the middle of a word.
-  // A backslash before a letter, digit, `_` or `-` is dropped, as the shell drops
-  // it, so `k\lyro` is still read as `klyro`.
-  return noHeredocs.replace(/\\[\s\S]|'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (m, single: string | undefined, double: string | undefined) => {
-    if (single === undefined && double === undefined) return m === "\\\n" ? "" : /^\\[\w-]$/.test(m) ? m.slice(1) : m;
-    return (single ?? double ?? "").replace(/[\s;&|]/g, "\u00b7");
+  // Backslashes are read as the shell reads them, left to right, so `\\` is
+  // consumed before the character after it. Outside quotes:
+  // - a backslash before a line break is removed with it, joining the lines,
+  //   even in the middle of a word;
+  // - `\<` and `\>` become "\u2039" and "\u203a", text and never a redirect, so every `<`
+  //   and `>` left in the result is a real redirect;
+  // - before whitespace, `;`, `&` or `|` the backslash is kept, so an escaped
+  //   space still holds a path together;
+  // - before anything else it is dropped: `k\lyro` reads as `klyro`.
+  // Inside double quotes only a backslash before `$`, a backtick, `"`, `\` or a
+  // line break is dropped; inside single quotes every backslash stays. Quoted
+  // `<` and `>` become "\u2039" and "\u203a" too.
+  return noHeredocs.replace(/\\[\s\S]|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"/g, (m, single: string | undefined, double: string | undefined) => {
+    if (single === undefined && double === undefined) {
+      if (m === "\\\n") return "";
+      if (m === "\\<") return "\u2039";
+      if (m === "\\>") return "\u203a";
+      return /^\\[^\s;&|]$/.test(m) ? m.slice(1) : m;
+    }
+    const text = single ?? (double ?? "").replace(/\\(\n|[$\x60"\\])/g, (_, c: string) => (c === "\n" ? "" : c));
+    return text.replace(/[\s;&|]/g, "\u00b7").replace(/</g, "\u2039").replace(/>/g, "\u203a");
   });
 }
 
@@ -257,7 +273,7 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
     new RegExp(`${START}(?:npm|pnpm|yarn)\\s+(?:config\\s+(?:set|edit|delete)|set|login|adduser|logout|token)\\b`),
     "A session never changes registry sign-in or config; tokens stay as the owner set them.",
   ],
-  [/(?:^|\s)>>?\s*[^\s\u00b7]*\.npmrc(?=\s|$)/, "A session never writes to a .npmrc: registry tokens stay as the owner set them."],
+  [/>>?\s*[^\s\u00b7]*\.npmrc(?=[\s)]|$)/, "A session never writes to a .npmrc: registry tokens stay as the owner set them."],
   [/(?:^|[\s:])_auth(?:Token)?\s*=/, "A session never writes registry tokens."],
   [
     new RegExp(`${START}(?:\\S*\\/)?claude\\b.*\\s--(?:dangerously-skip-permissions|allow-dangerously-skip-permissions|settings|setting-sources|permission-mode)(?=[\\s=]|$)`),
