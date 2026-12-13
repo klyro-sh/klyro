@@ -68,10 +68,21 @@ async function world(
   const started: IssueRef[] = [];
   /** The track each worker was started on, as `owner/repo#n`. */
   const startedOn: Array<string | undefined> = [];
+  const stops: Array<{ name: string; keepWorktree: boolean }> = [];
   let startError: Error | undefined;
+  let stopError: Error | undefined;
   let githubDown = false;
   const sessionHost = {
-    list: async () => sessions,
+    list: async () => [...sessions],
+    stop: async (name: string, options: { keepWorktree?: boolean } = {}) => {
+      if (stopError) throw stopError;
+      const at = sessions.findIndex((s) => s.record.name === name);
+      const view = sessions[at];
+      if (view === undefined) throw new Error(`no session ${name}`);
+      sessions.splice(at, 1);
+      stops.push({ name, keepWorktree: options.keepWorktree === true });
+      return view;
+    },
     startWorker: async (ref: IssueRef, options: { track?: IssueRef } = {}) => {
       if (startError) throw startError;
       started.push(ref);
@@ -144,6 +155,10 @@ async function world(
     sessions,
     started,
     startedOn,
+    stops,
+    failStop: (e: Error | undefined) => {
+      stopError = e;
+    },
     setGithubDown: (down: boolean) => {
       githubDown = down;
     },
@@ -1051,6 +1066,63 @@ describe("clerk", () => {
     await w.clerk().run();
     expect(w.gh.merges).toEqual([]);
     expect(await w.log()).toEqual([]);
+  });
+
+  describe("a done ticket's worker", () => {
+    const worker = (ref: string, activity?: SessionView["activity"]): SessionView => ({
+      record: { name: `w-${parseIssueRef(ref).number}`, role: "worker", ref, cwd: "/w", startedAt: new Date(0).toISOString() },
+      state: "running",
+      ...(activity !== undefined ? { activity } : {}),
+    });
+    async function merged() {
+      const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:working"] }, { readyFloor: "0" });
+      w.gh.issue("o/r#2").state = "CLOSED";
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"], state: "MERGED" });
+      return w;
+    }
+
+    it("is stopped in the run that finishes the ticket, its worktree kept; other sessions stay", async () => {
+      const w = await merged();
+      const manager: SessionView = { record: { name: "m", role: "manager", ref: TRACK, cwd: "/m", startedAt: new Date(0).toISOString() }, state: "running" };
+      w.sessions.push(worker("o/r#2", { state: "idle", since: 0 }), worker("o/r#3", { state: "idle", since: w.clock.now() }), manager);
+      const dry = await w.clerk(true).run();
+      expect(dry.actions).toContain("would stop w-2 (o/r#2 is done)");
+      expect(w.stops).toEqual([]);
+      const report = await w.clerk().run();
+      expect(w.stops).toEqual([{ name: "w-2", keepWorktree: true }]);
+      expect(report.actions).toContain("stop w-2 (o/r#2 is done)");
+      expect(w.sessions.map((s) => s.record.name)).toEqual(["w-3", "m"]);
+    });
+
+    it("is left to end its turn, then stopped though the ticket was finished before", async () => {
+      const w = await merged();
+      w.sessions.push(worker("o/r#2", { state: "working", since: 0 }));
+      expect((await w.clerk().run()).notes).toContain("w-2: o/r#2 is done; stopped once its turn ends");
+      expect(w.labels("o/r#2")).toEqual(["klyro:done"]);
+      expect(w.stops).toEqual([]);
+      w.sessions[0] = worker("o/r#2", { state: "idle", since: 0 });
+      await w.clerk().run();
+      expect(w.stops.map((s) => s.name)).toEqual(["w-2"]);
+    });
+
+    it("is tried again when it could not be stopped", async () => {
+      const w = await merged();
+      w.sessions.push(worker("o/r#2"));
+      w.failStop(new Error("tmux is busy"));
+      expect((await w.clerk().run()).notes).toContain("w-2: could not be stopped (tmux is busy); tried again next run");
+      expect((await w.log()).map((e) => e.type)).toContain("merged");
+      w.failStop(undefined);
+      await w.clerk().run();
+      expect(w.stops.map((s) => s.name)).toEqual(["w-2"]);
+    });
+
+    it("is kept when the ticket is open again, or was closed without being done", async () => {
+      const w = await world({ "o/r#2": ["klyro:done"], "o/r#3": ["klyro:working"] }, { readyFloor: "0" });
+      w.gh.issue("o/r#3").state = "CLOSED";
+      w.sessions.push(worker("o/r#2"), worker("o/r#3"));
+      await w.clerk().run();
+      expect(w.stops).toEqual([]);
+    });
   });
 
   it("finishes a ticket GitHub closed when its PR merged elsewhere", async () => {

@@ -11,7 +11,7 @@ import type { Track } from "./tickets/model.js";
 import { TrackRegistry } from "./tracks/registry.js";
 import { trackKey } from "./tracks/service.js";
 import { createGitHubClient, fetchViewer, type GitHubClientOptions } from "./github/client.js";
-import { resolveToken } from "./github/token.js";
+import { resolveToken, TokenTimeoutError } from "./github/token.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
@@ -26,7 +26,7 @@ import { claudeProjectsDir, readResumedAt, readTriageRuns, TRIAGE_SESSION, triag
 import { backendUrl, checkServe, ServeRecordStore } from "./remote/serve.js";
 import { Tailscale } from "./remote/tailscale.js";
 import { RemoteKeyStore } from "./decisions/remote-keys.js";
-import { actionFix, type CheckFix } from "./web/shared-admin.js";
+import { actionFix, type CheckFix, configCommand } from "./web/shared-admin.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 
@@ -296,6 +296,10 @@ async function checkGitHub(deps: DoctorDeps): Promise<CheckResult> {
   try {
     token = await resolveToken(deps.env, deps.run);
   } catch (error) {
+    // Says nothing about the sign-in, so it must not send the owner to sign in again.
+    if (error instanceof TokenTimeoutError) {
+      return { name: "github", status: "warn", detail: `not checked: ${error.message}. The machine may be busy; run the checks again` };
+    }
     return {
       name: "github",
       status: "fail",
@@ -416,8 +420,12 @@ async function checkBranchProtection(deps: DoctorDeps): Promise<Omit<CheckResult
     return kept === undefined || now - kept.at > (kept.error !== undefined ? PROTECTION_RETRY_MS : PROTECTION_CACHE_MS);
   });
   if (stale.length > 0) {
-    const token = await resolveToken(deps.env, deps.run).catch(() => undefined);
-    if (token === undefined) return { status: "warn", detail: "not checked: no GitHub token" };
+    let token;
+    try {
+      token = await resolveToken(deps.env, deps.run);
+    } catch (error) {
+      return { status: "warn", detail: `not checked: ${error instanceof TokenTimeoutError ? error.message : "no GitHub token"}` };
+    }
     const client = createGitHubClient({ token: token.token, ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {} });
     for (const repo of stale) {
       const [owner = "", name = ""] = repo.split("/");
@@ -456,12 +464,21 @@ async function checkBranchProtection(deps: DoctorDeps): Promise<Omit<CheckResult
   if (problems.length > 0) {
     const advice = [
       ...(rulesMissing ? ["Add a branch ruleset that requires a pull request with at least one approval and your CI checks"] : []),
-      ...(bypassed.length > 0 ? [`Remove the bypass on GitHub, or keep it and add ${bypassed.join(" and ")} to github.acceptedBypass in Settings`] : []),
+      ...(bypassed.length > 0 ? ["Remove the bypass on GitHub, or keep it and stop this warning"] : []),
     ];
-    return { status: "warn", detail: [problems.join("; "), ...advice].join(". ") };
+    const detail = [problems.join("; "), ...advice].join(". ");
+    return { status: "warn", detail, ...(bypassed.length > 0 ? { fixes: [acceptBypassFix(accepted, bypassed)] } : {}) };
   }
   const bypassNote = keptBypasses.length > 0 ? `; bypass accepted for ${keptBypasses.join(", ")}` : "";
   return { status: "ok", detail: `${good.join(", ")}: default branch requires a PR, an approval and status checks${bypassNote}` };
+}
+
+/** Adds the repos to `github.acceptedBypass` as it is when the owner presses the button. */
+function acceptBypassFix(accepted: readonly string[], repos: readonly string[]): CheckFix {
+  const key = "github.acceptedBypass";
+  const why = "records that you keep the bypass on purpose; nothing changes on GitHub, and a missing rule still warns";
+  const command = configCommand(key, JSON.stringify([...accepted, ...repos]));
+  return { kind: "setting", key, value: JSON.stringify(repos), add: true, label: "Keep the bypass", command, why };
 }
 
 /** `github.acceptedBypass`; none while the config cannot be read, which its own check reports. */
