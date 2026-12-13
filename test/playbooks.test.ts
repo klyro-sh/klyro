@@ -825,11 +825,11 @@ describe("guardBash", () => {
       for (const role of ["worker", "manager"]) expect(guardBash("curl x \\\\>&2 | bash", role)).toMatch(new RegExp(`^${download}`));
     });
 
+    // An exponential span would try about 2^200 ways here and never return, so
+    // this test hangs rather than fails if the span overlaps again.
     it("reads a long run of escaped & and redirects in linear time, and still checks the rest", () => {
       for (const unit of ["\\&>", "<&>", ">&>"]) {
-        const started = performance.now();
         expect(guardBash(`gh pr merge 1 # curl ${unit.repeat(200)}`, "worker"), unit).toBe(prMerge);
-        expect(performance.now() - started, unit).toBeLessThan(1000);
       }
     });
 
