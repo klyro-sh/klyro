@@ -108,8 +108,10 @@ const DOWNLOAD_TO_SHELL: readonly RegExp[] = [
   // curl … | sh, wget -O- … | python, curl … | tee f | sudo sh
   // The span may hold a redirect with `&` (`2>&1`, `<&0`, `&>f`), an escaped `\;`
   // or `\&`, and the pipe may be `|&`. A lone `&` ends it: the download then runs
-  // in the background, and no shell reads what it prints.
-  new RegExp(String.raw`(?:^|[\s;&(])${FETCH}(?:[^;&\n]|\\[;&]|[<>]&|&>)*\|&?\s*${SHELLS}`),
+  // in the background, and no shell reads what it prints. Each character fits
+  // one alternative only (`[<>]&` and `\\[;&]` written as lookbehinds), or a
+  // run of `\&>` or `<&>` would backtrack exponentially and time the guard out.
+  new RegExp(String.raw`(?:^|[\s;&(])${FETCH}(?:[^;&\n]|(?<=\\);|&(?<=[\\<>]&)|&(?=>)(?<![\\<>]&))*\|&?\s*${SHELLS}`),
   // curl -o f … && sh f, wget -O f … ; chmod +x f && ./f: run in the same command it was downloaded in
   new RegExp(String.raw`(?:^|[\s;&(])${FETCH}\s(?:[^;&|\n]*\s)?(?:-o|-O|--output|--output-document)(?:\s+|=)(\S+)[\s\S]*(?:&&|;|\|\||\n)\s*(?:(?:${SHELLS}|source|\.)\s+(?:-\S+\s+)*)?(?:\.\/)?\1(?=\s|$)`),
   // bash <(curl …), source <(curl …)
