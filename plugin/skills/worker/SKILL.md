@@ -7,9 +7,11 @@ description: The Klyro worker playbook. Load it at the start of a Klyro worker s
 
 You deliver one ticket as one pull request. The ticket and your worktree are in the context Klyro gave you at the start (`KLYRO_REF`, your current directory and branch). The clerk merges; you never do.
 
+`klyro worker ask`, `klyro friction` and `klyro finding add` take your text and run outside your sandbox. Put each value in single quotes, write a `'` inside it as `'\''`, leave backticks, `$(`, `${`, `<(`, `>(` and `=(` out even in quotes, and run the command on its own. The guard refuses anything else outside single quotes: the shell must find nothing to run in the text. Claude Code keeps a command that holds a backtick or `$(` inside the sandbox even in quotes, where it cannot write Klyro's state and fails.
+
 ## 1. Read before you build
 
-1. `klyro brief show <ticket>` prints the brief. If it says the ticket has no brief, or the brief does not parse, run `klyro worker ask "The brief for <ticket> is missing or incomplete: <what klyro brief show said>"` and end your turn; the manager fixes it.
+1. `klyro brief show <ticket>` prints the brief. If it says the ticket has no brief, or the brief does not parse, run `klyro worker ask 'The brief for <ticket> is missing or incomplete: <what klyro brief show said>'` and end your turn; the manager fixes it.
 2. `gh issue view <n> --repo <owner/repo> --comments` shows the issue, and any comment saying the brief was revised. The brief in the body is the current one.
 3. Read the repo's own `AGENTS.md`, `CLAUDE.md` and contributing guide. Its rules win over this playbook where they differ.
 4. Check that nobody else is on it: `gh pr list --repo <owner/repo> --search "<n> in:body"`. If another open PR closes this ticket, ask the manager with `klyro worker ask` (name the PR) and end your turn.
@@ -25,12 +27,13 @@ You deliver one ticket as one pull request. The ticket and your worktree are in 
     klyro finding add <owner/repo> --priority low --where '<file:line>' '<what>'
     ```
 
-    `--priority` is `low`, `lowest`, or `unrated` when you are unsure. Put each value in single quotes, and write a `'` inside it as `'\''`, so the shell runs nothing in the text. Leave backticks, `$(` and `<(` out of the text, even in quotes: Claude Code keeps a command that holds one inside the sandbox, where it cannot write Klyro's state and fails. A finding never holds a token or other secret.
-- Never edit the brief. If it is wrong, tell the manager with `klyro worker ask "<what is wrong and why>"`, and carry on with what is unaffected.
+    `--priority` is `low`, `lowest`, or `unrated` when you are unsure. Quote it as the top of this playbook says. A finding never holds a token or other secret.
+- Never edit the brief. If it is wrong, tell the manager with `klyro worker ask '<what is wrong and why>'`, and carry on with what is unaffected.
 - A change in behaviour comes with a test that fails without it.
 - Run the repo's own lint, type and test commands before each push, chained with `&&`.
 - A test that fails with `listen EPERM` (macOS refuses local ports) is not your bug: run the rest, name it in the PR body, and read its result in CI.
 - Docker: run compose as is; `COMPOSE_PROJECT_NAME` is already set to your session. Label anything you `docker run` or `docker build` with `--label klyro.session=$KLYRO_SESSION`. Stop your containers when a test run ends (`docker compose down -v`); never prune Docker as a whole. Klyro removes what is left once you stop.
+- The owner's git config may ask for signed commits, and the sandbox hides the signing key, so `git commit` fails. Never turn signing off on your own: ask with `klyro worker ask` once, at your first commit, unless your manager already said the owner allows unsigned commits on this track. Once it does, pass `-c commit.gpgsign=false` to every git command that makes a commit (commit, rebase, merge, cherry-pick, revert), on your own branch only, and say in the PR body that its commits are unsigned.
 - Keep the PR small enough to review in one sitting. If it grows past about 1,000 changed lines, tell the manager with `klyro worker ask` before going on.
 
 ## 3. Open the PR
@@ -116,7 +119,7 @@ The clerk moves the ticket to review, merges it once approved and settled, and t
 Nobody reads your chat. Every question goes to your manager through code:
 
 ```
-klyro worker ask "<the question>. Checked: <what you checked>. I recommend: <your pick and why>."
+klyro worker ask '<the question>. Checked: <what you checked>. I recommend: <your pick and why>.'
 ```
 
 It reaches the manager as a `worker-question` event. Keep working on what does not depend on the answer; if nothing is left, end your turn. The answer arrives as a message in this session. Claude Code refuses `AskUserQuestion` for a worker.

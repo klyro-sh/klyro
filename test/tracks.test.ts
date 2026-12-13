@@ -357,7 +357,7 @@ describe("klyro track and ticket commands", () => {
     return Object.assign(run, { paths });
   }
 
-  it("adds a ticket only in the track's repo, or selfImprovement.repo on selfImprovement.track, from a body file in this folder or the temp folder", async () => {
+  it("adds a ticket only in the track's repo, or selfImprovement.repo on selfImprovement.track, from a body file in this folder", async () => {
     const gh = new FakeGitHub();
     sampleTrack(gh);
     const dir = await tempDir();
