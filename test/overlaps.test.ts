@@ -570,13 +570,13 @@ describe("klyro overlaps", () => {
     const evil = "src/a\u001b[2J.ts";
     gh.addPull("o/r#30", { closes: ["o/r#10"], files: [{ filename: evil, status: "modified" }] });
     gh.addPull("o/r#31", { closes: ["o/r#11"], files: [{ filename: evil, status: "modified" }] });
-    await klyro("overlaps", "accept", "o/r#10", "o/r#11", "--reason", "ok‮evil");
+    await klyro("overlaps", "accept", "o/r#10", "o/r#11", "--reason", "ok\u202eevil");
     const out = await klyro("overlaps");
     expect(out).toBe("o/r#10 (working, o/r#30) and o/r#11 (working, o/r#31): src/a\\u001b[2J.ts [accepted: ok\\u202eevil]\n");
     expect(out).not.toContain("\u001b");
     const json = JSON.parse(await klyro("overlaps", "--json")) as OverlapReport;
     expect(json.overlaps[0]?.files).toEqual([evil]);
-    expect(json.overlaps[0]?.accepted?.reason).toBe("ok‮evil");
+    expect(json.overlaps[0]?.accepted?.reason).toBe("ok\u202eevil");
   });
 
   it("accepts a pair owner-only, replaces it in either order, and refuses bad input", async () => {
