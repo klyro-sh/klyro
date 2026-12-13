@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ASK_FIRST } from "../decisions/model.js";
+import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
 import {
   CHANGE_TYPES,
   type DecisionsResponse,
@@ -270,7 +270,7 @@ export const answerBody = z
   .meta({ id: "AnswerRequest" });
 
 /** Several trust decisions answered with one option: each with the digest the owner saw. */
-const batchEntries = z.array(z.strictObject({ id: z.string().max(120), digest: z.string().max(100) })).min(1).max(20);
+const batchEntries = z.array(z.strictObject({ id: z.string().max(120), digest: z.string().max(100) })).min(1).max(BATCH_MAX);
 export const batchChallengeBody = z.strictObject({ entries: batchEntries, chosen: z.string().min(1).max(40) }).meta({ id: "BatchChallengeRequest" });
 export const batchAnswerBody = z
   .strictObject({

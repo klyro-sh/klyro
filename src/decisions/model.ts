@@ -98,6 +98,9 @@ export const postSchema = z
 
 export type PostedDecision = z.infer<typeof postSchema> & { readonly id: string };
 
+/** The most trust decisions one batch answer covers. */
+export const BATCH_MAX = 20;
+
 const signatureSchema = z.strictObject({
   credentialId: z.string(),
   /** The random part of the challenge; the rest is derived from the decision and the answer. */
@@ -111,7 +114,7 @@ const signatureSchema = z.strictObject({
   batch: z
     .array(z.strictObject({ id: z.string(), digest: z.string(), chosen: z.string() }))
     .min(1)
-    .max(20)
+    .max(BATCH_MAX)
     .optional(),
 });
 export type AnswerSignature = z.infer<typeof signatureSchema>;

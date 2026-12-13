@@ -14,7 +14,7 @@ import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import type { AdminAction } from "../web/shared-admin.js";
-import { type AnswerSignature, canonicalJson, type Decision, digestOf, isTrustDecision } from "./model.js";
+import { type AnswerSignature, BATCH_MAX, canonicalJson, type Decision, digestOf, isTrustDecision } from "./model.js";
 import { MAX_REMOTE_KEYS, type RemoteKeyStore } from "./remote-keys.js";
 
 /**
@@ -98,9 +98,6 @@ export function answerChallenge(nonce: Uint8Array, decision: Pick<Decision, "dig
   out.set(bound, nonce.length);
   return out;
 }
-
-/** The most trust decisions one batch answer covers. */
-export const BATCH_MAX = 20;
 
 /** One decision of a batch answer, as the owner signs it. */
 export type BatchEntry = { id: string; digest: string; chosen: string };
