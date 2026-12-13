@@ -156,7 +156,11 @@ class TrustWatch {
       // A lost entry of a don't-trust answer is rebuilt so its stop and hold still run. Never for `trust`: no key comes from a lost entry.
       else if (decision.acted.chosen === "dont-trust" && this.state.trust[decision.posted.id] === undefined) {
         const at = Date.parse(decision.acted.at);
-        if (this.now - at <= SENT_RETENTION_MS) this.state.trust[decision.posted.id] = { at, session: trust.session, startedAt: trust.startedAt };
+        if (this.now - at <= SENT_RETENTION_MS) {
+          // With that session instance gone, its steps may be done and its ticket reclaimed by a later worker: never act on it.
+          const gone = this.instance(trust) === undefined ? { stopped: this.now, held: this.now } : {};
+          this.state.trust[decision.posted.id] = { at, session: trust.session, startedAt: trust.startedAt, ...gone };
+        }
       }
     }
     for (const entry of Object.values(this.state.trust)) {

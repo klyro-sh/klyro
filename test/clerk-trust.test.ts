@@ -759,6 +759,24 @@ describe("a don't-trust answer", () => {
     expect(m.holds).toEqual([]);
   });
 
+  it("never holds a ticket a later worker reclaimed after clerk.json lost a don't-trust entry", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.sign(id, "dont-trust");
+    await w.run();
+    expect(w.holds).toHaveLength(1);
+    const state = await w.state.read();
+    state.trust = {};
+    await w.state.write(state, w.clock.now());
+    w.clock.advance(60 * MIN);
+    await w.run();
+    expect(w.holds).toHaveLength(1);
+    expect(w.stops).toHaveLength(1);
+    expect((await w.state.read()).trust[id]?.held).toBeDefined();
+  });
+
   it("prunes a finished don't-trust entry by its answer time, and never holds the ticket again", async () => {
     const w = await world();
     const r = await w.worker();
