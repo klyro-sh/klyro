@@ -87,9 +87,9 @@ export function guardBash(command: string, role: string | undefined, context: Gu
   // A download piped or substituted into a shell runs code nobody read. Checked
   // before the split, which would cut the pipe in two.
   if (DOWNLOAD_TO_SHELL.some((pattern) => pattern.test(stripped))) return DOWNLOAD_REASON;
-  // Each part of a chain or pipe is checked on its own, after heredoc bodies
-  // are removed and quoted text is made one word (see withoutQuoted).
-  for (const part of stripped.split(/&&|\|\||;|\||\n/)) {
+  // Each part of a chain, pipe or background `&` is checked on its own, after
+  // heredoc bodies are removed and quoted text is made one word (see withoutQuoted).
+  for (const part of stripped.split(/&&|\|\||;|\||\n|&/)) {
     const reason = guardOne(part.trim(), role) ?? guardPaths(part, context) ?? (role === "worker" ? ghFileReason(part.trim(), context) : undefined);
     if (reason !== undefined) return reason;
   }
@@ -177,10 +177,9 @@ function expandHome(path: string, home: string | undefined): string {
 export function withoutQuoted(command: string): string {
   const noHeredocs = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, "<<HEREDOC");
   // A backslash outside quotes escapes the next character: `'it'\''s'` is one
-  // word. A backslash before a line break joins the lines in the shell: it is
-  // dropped, and the line break kept, so the parts are still split there.
+  // word, and a backslash before a line break joins the lines, as the shell does.
   return noHeredocs.replace(/\\[\s\S]|'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (m, single: string | undefined, double: string | undefined) => {
-    if (single === undefined && double === undefined) return m === "\\\n" ? "\n" : m;
+    if (single === undefined && double === undefined) return m === "\\\n" ? " " : m;
     return (single ?? double ?? "").replace(/[\s;&|]/g, "\u00b7");
   });
 }
