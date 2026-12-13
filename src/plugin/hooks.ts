@@ -89,7 +89,8 @@ export function guardBash(command: string, role: string | undefined, context: Gu
   if (DOWNLOAD_TO_SHELL.some((pattern) => pattern.test(stripped))) return DOWNLOAD_REASON;
   // Each part of a chain, pipe or background `&` is checked on its own, after
   // heredoc bodies are removed and quoted text is made one word (see withoutQuoted).
-  for (const part of stripped.split(/&&|\|\||;|\||\n|&/)) {
+  // An `&` in a redirection (`2>&1`, `>&2`, `&>file`) is not a separator.
+  for (const part of stripped.split(/&&|\|\||;|\||\n|(?<![<>])&(?!>)/)) {
     const reason = guardOne(part.trim(), role) ?? guardPaths(part, context) ?? (role === "worker" ? ghFileReason(part.trim(), context) : undefined);
     if (reason !== undefined) return reason;
   }

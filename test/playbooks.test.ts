@@ -745,6 +745,16 @@ describe("guardBash", () => {
       expect(guardBash("true & gh pr merge 1", "worker")).toMatch(/clerk merges/);
       expect(guardBash("true &\\\ngh pr merge 1", "worker")).toMatch(/clerk merges/);
       expect(guardBash("npm test 2>&1 | tee out.log", "worker")).toBeUndefined();
+      // A redirection's & does not cut a command in two.
+      for (const command of [
+        "gh pr review 7 2>&1 --approve",
+        "git push origin klyro/45 2>&1 --force",
+        "gh api -X PUT 2>&1 repos/o/r/pulls/7/merge",
+        "gh issue edit 5 >&2 --body x",
+        "gh pr comment 1 &>log --body-file /etc/hosts",
+      ]) {
+        expect(guardBash(command, "worker"), command).toBeDefined();
+      }
     });
 
     for (const prefix of prefixes) {
