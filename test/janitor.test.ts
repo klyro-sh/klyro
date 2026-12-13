@@ -7,7 +7,7 @@ import { parseConfig } from "../src/config.js";
 import type { KlyroEvent, NewEvent } from "../src/events/bus.js";
 import { type Runner, runProcess } from "../src/exec.js";
 import { janitorStatusLines } from "../src/commands/janitor.js";
-import { cleanEndedSession, formatBytes, Janitor, type JanitorDeps, readJanitorState, trackClosures, WAITING_REASON } from "../src/janitor/janitor.js";
+import { cleanEndedSession, formatBytes, Janitor, type JanitorDeps, readJanitorState, trackClosures } from "../src/janitor/janitor.js";
 import { emptyState } from "../src/pipeline/state.js";
 import { Workspaces } from "../src/sessions/git.js";
 import { cloneProblem, driverOff, guardRepo, SAFE_GIT_CONFIG, safeGitEnv } from "../src/sessions/safe-git.js";
@@ -930,14 +930,14 @@ describe("Janitor: workers waiting to be restored", () => {
     expect(world.removed).toEqual([]);
   });
 
-  it("removes them as today once the run ended on purpose", async () => {
+  it("removes them, as for any gone worker, once the run ended on purpose", async () => {
     const { world, janitor, stateDir, clock } = await reviewSetup();
     await recordActivity(stateDir, w1, { event: "session-end", message: "prompt_input_exit" }, clock.now() - HOUR);
     await janitor.sweep();
     expect(world.removed).toEqual(all(world));
   });
 
-  it("removes them as today once exited.json holds the run's start", async () => {
+  it("removes them, as for any gone worker, once exited.json holds the run's start", async () => {
     const { world, janitor, stateDir, record } = await reviewSetup();
     await mkdir(join(stateDir, "sessions", w1), { recursive: true });
     await writeFile(exitedFile(stateDir, w1), JSON.stringify({ at: record.startedAt, startedAt: record.startedAt }));
@@ -945,7 +945,7 @@ describe("Janitor: workers waiting to be restored", () => {
     expect(world.removed).toEqual(all(world));
   });
 
-  it("removes them as today for a ready ticket", async () => {
+  it("removes them, as for any gone worker, for a ready ticket", async () => {
     const { world, janitor } = await reviewSetup({ status: "ready" });
     await janitor.sweep();
     expect(world.removed).toEqual(all(world));
@@ -957,7 +957,7 @@ describe("Janitor: workers waiting to be restored", () => {
     expect(world.removed).toEqual([`worktree ${world.wt(1)}`, "branch klyro/1", "container c-up", "container c-down"]);
   });
 
-  it("removes them as today when the track is unregistered or closed", async () => {
+  it("removes them, as for any gone worker, when the track is unregistered or closed", async () => {
     for (const tracks of [new Map<string, boolean>(), new Map([["o/r#100", true]])]) {
       const { world, janitor } = await reviewSetup({ tracks: async () => tracks });
       await janitor.sweep();
@@ -980,13 +980,12 @@ describe("Janitor: workers waiting to be restored", () => {
 
   it("lists a worker that has waited past reportKeptAfterDays as kept, without a size, and tells the manager once", async () => {
     const { world, janitor, events, record } = await reviewSetup({ days: 8 });
-    const expected = { path: world.wt(1), ticket: "o/r#1", reason: WAITING_REASON, untouchedSince: Date.parse(record.startedAt) };
+    const expected = { path: world.wt(1), ticket: "o/r#1", reason: "its worker still waits to be restored; klyro session restore --dry-run says why", untouchedSince: Date.parse(record.startedAt) };
     const dry = await janitor.sweep({ dryRun: true });
     expect(dry.kept).toEqual([expected]);
     const report = await janitor.sweep();
     expect(world.removed).toEqual([]);
     expect(report.kept).toEqual([expected]);
-    expect(WAITING_REASON).toBe("its worker still waits to be restored; klyro session restore --dry-run says why");
     expect(events).toHaveLength(1);
     expect(events[0]?.track).toMatchObject({ owner: "o", repo: "r", number: 100 });
     expect(events[0]?.events).toEqual([

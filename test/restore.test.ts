@@ -779,7 +779,6 @@ describe("workers never restore or write another session's activity", () => {
   });
 });
 
-
 describe("restore reasons the manager waits on", () => {
   it("are named in the manager skill's worker-gone row, so a reworded reason fails here", async () => {
     const skill = await readFile(join(import.meta.dirname, "..", "plugin", "skills", "manager", "SKILL.md"), "utf8");
