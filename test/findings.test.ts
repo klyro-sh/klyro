@@ -136,6 +136,18 @@ describe("FindingStore", () => {
     await expect(s.findings.add(BASE)).rejects.toBeInstanceOf(LockTimeoutError);
     expect(s.clock.now() - start).toBe(MINUTE);
   });
+
+  it("tells a dismiss that waited 60 seconds on a running promote to run again", async () => {
+    const s = await store();
+    const { finding } = await s.findings.add(BASE);
+    const stored = await s.stored();
+    const body = "b";
+    stored.findings[0] = { ...finding, promoted: { track: "o/r#1", by: "m1", startedAt: "2026-12-10T12:00:00.000Z", body, bodyHash: "0".repeat(64) } };
+    await writeFile(findingsFile(s.stateDir), JSON.stringify(stored));
+    await writeFile(join(s.stateDir, `findings-promote-${finding.id}.lock`), `${process.pid}\n`);
+    await expect(s.findings.dismiss(finding.id, "x", "m1")).rejects.toThrow(`a promote of ${finding.id} is still running; run klyro finding dismiss again once it ends`);
+    expect((await s.stored()).findings[0]?.dismissed).toBeUndefined();
+  });
 });
 
 async function cli(env: Record<string, string> = { KLYRO_SESSION: "w1" }) {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
 import { isNotFound, writeFileAtomic } from "./fsutil.js";
-import { withLock } from "./lock.js";
+import { LockTimeoutError, withLock } from "./lock.js";
 import { cleanText, hasUnsafeChar, safeText, sharesWords } from "./text.js";
 
 /**
@@ -176,7 +176,12 @@ export class FindingStore {
       });
     const known = await this.get(id);
     if (known?.promoted === undefined || known.promoted.at !== undefined) return dismiss();
-    return withLock(promoteLockFile(this.deps.stateDir, id), { clock: this.deps.clock, ...FINDINGS_LOCK }, dismiss);
+    try {
+      return await withLock(promoteLockFile(this.deps.stateDir, id), { clock: this.deps.clock, ...FINDINGS_LOCK }, dismiss);
+    } catch (error) {
+      if (error instanceof LockTimeoutError) throw new Error(`a promote of ${id} is still running; run klyro finding dismiss again once it ends`, { cause: error });
+      throw error;
+    }
   }
 
   /** One finding as stored, read without the lock. */
@@ -186,6 +191,11 @@ export class FindingStore {
 
   private now(): string {
     return new Date(this.deps.clock.now()).toISOString();
+  }
+
+  /** Reads the list under the lock, so it sees no write half done, and writes nothing. */
+  async readLocked<T>(fn: (findings: readonly LoggedFinding[]) => T): Promise<T> {
+    return withLock(join(this.deps.stateDir, "findings.lock"), { clock: this.deps.clock, ...FINDINGS_LOCK }, async () => fn(await this.read()));
   }
 
   /** Changes the list under the lock; when `fn` throws, nothing is written. */

@@ -84,8 +84,8 @@ export interface Promoted {
 /** A promotion that cannot finish until the owner fixes its cause or dismisses it. */
 class StuckError extends Error {}
 
-/** Failures that end the run as they are, not with the hint to run again. */
-class Final extends Error {}
+/** Failures a second run would not fix, so they end without the hint to run again. */
+class NoRetryError extends Error {}
 
 export async function promoteFinding(deps: PromoteDeps, id: string, trackText: string): Promise<Promoted> {
   if (deps.role === "worker") throw new Error("A worker records findings; the owner or the manager promotes them.");
@@ -140,7 +140,7 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
     try {
       return await finish(deps, client, id, record, recordTrack, stuck);
     } catch (error) {
-      if (error instanceof StuckError || error instanceof Final) throw error;
+      if (error instanceof StuckError || error instanceof NoRetryError) throw error;
       throw new Error(`${(error as Error).message}; run klyro finding promote ${id} --track ${record.track} again`, { cause: error });
     }
   });
@@ -158,9 +158,9 @@ async function finish(
   let issue = record.issue;
   /** Reads the finding under the lock, and stops if it was dismissed meanwhile. */
   const stillOpen = async () => {
-    const finding = await deps.store.change((findings) => findings.find((f) => f.id === id));
-    if (finding === undefined) throw new Final(`${id} is no longer in findings.json; ${issue ?? "no issue"} is left as it is`);
-    if (finding.dismissed !== undefined) throw new Final(`${id} was dismissed meanwhile; ${issue !== undefined ? `${issue} is left as it is` : "no issue was recorded"}`);
+    const finding = await deps.store.readLocked((findings) => findings.find((f) => f.id === id));
+    if (finding === undefined) throw new NoRetryError(`${id} is no longer in findings.json; ${issue ?? "no issue"} is left as it is`);
+    if (finding.dismissed !== undefined) throw new NoRetryError(`${id} was dismissed meanwhile; ${issue !== undefined ? `${issue} is left as it is` : "no issue was recorded"}`);
     return finding;
   };
 
@@ -182,7 +182,7 @@ async function finish(
       if (finding?.promoted !== undefined) Object.assign(finding.promoted, recorded);
       return finding?.dismissed !== undefined;
     });
-    if (dismissed) throw new Final(`${id} was dismissed meanwhile; ${issue} is left as it is`);
+    if (dismissed) throw new NoRetryError(`${id} was dismissed meanwhile; ${issue} is left as it is`);
   }
 
   // Step 5: link it to the record's track.
@@ -211,7 +211,7 @@ async function finish(
     finding.promoted.at = at;
     return false;
   });
-  if (dismissed) throw new Final(`${id} was dismissed meanwhile; ${issue} is left as it is`);
+  if (dismissed) throw new NoRetryError(`${id} was dismissed meanwhile; ${issue} is left as it is`);
   return { id, issue, url: url ?? "", track: trackName };
 }
 
