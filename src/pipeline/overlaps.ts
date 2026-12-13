@@ -33,7 +33,10 @@ export function codeSpans(text: string): string[] {
     .map((line) => (fences.step(line) ? "" : line))
     .join("\n");
   const spans: string[] = [];
-  for (const match of kept.matchAll(/(`+)([\s\S]*?[^`])\1(?!`)/g)) spans.push((match[2] ?? "").trim());
+  // A code span never crosses a blank line, so a stray backtick cannot swallow the next paragraph's span.
+  for (const paragraph of kept.split(/\n[ \t]*\n/)) {
+    for (const match of paragraph.matchAll(/(`+)([\s\S]*?[^`])\1(?!`)/g)) spans.push((match[2] ?? "").trim());
+  }
   return spans;
 }
 

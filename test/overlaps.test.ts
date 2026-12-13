@@ -72,6 +72,10 @@ describe("the files a brief names", () => {
     expect(filesOf(goal)).toEqual([]);
   });
 
+  it("never lets a stray backtick pair across a blank line", () => {
+    expect(filesOf("Press the ` key.\n\nEdit `src/a.ts`.")).toEqual(["src/a.ts"]);
+  });
+
   it("ignores a path named only under Out of scope", () => {
     expect(filesOf("G", { outOfScope: "- `src/a.ts`" })).toEqual([]);
   });
@@ -125,14 +129,14 @@ interface FakePullSpec {
 }
 
 class World {
-  readonly tracks: Array<{ ref: IssueRef; tickets: Ticket[]; fresh?: boolean; fail?: boolean }> = [];
+  readonly tracks: Array<{ ref: IssueRef; tickets: Ticket[]; fresh?: boolean; fail?: boolean; paused?: boolean; closed?: boolean }> = [];
   readonly briefs = new Map<string, { text: string; untrusted?: boolean } | Error | "none">();
   readonly pulls = new Map<string, FakePullSpec[] | Error>();
   viewer: string | Error = "owner";
   accepted: Awaited<ReturnType<OverlapDeps["accepted"]["read"]>> = { accepted: [] };
   readonly briefReads: string[] = [];
 
-  track(ref: string, tickets: Ticket[], extra: { fresh?: boolean; fail?: boolean } = {}): this {
+  track(ref: string, tickets: Ticket[], extra: { fresh?: boolean; fail?: boolean; paused?: boolean; closed?: boolean } = {}): this {
     this.tracks.push({ ref: parseIssueRef(ref), tickets, ...extra });
     return this;
   }
@@ -150,12 +154,12 @@ class World {
     const key = (ref: IssueRef) => formatIssueRef(ref).toLowerCase();
     const findPull = (ref: IssueRef) => [...this.pulls.values()].flatMap((l) => (Array.isArray(l) ? l : [])).find((p) => p.ref.toLowerCase() === key(ref));
     const deps: OverlapDeps = {
-      registry: { list: async () => this.tracks.map((t): TrackEntry => ({ ref: t.ref, addedAt: "2026-12-01T00:00:00.000Z", switches: DEFAULT_SWITCHES })) },
+      registry: { list: async () => this.tracks.map((t): TrackEntry => ({ ref: t.ref, addedAt: "2026-12-01T00:00:00.000Z", switches: { ...DEFAULT_SWITCHES, paused: t.paused ?? false } })) },
       tracks: {
         read: async (ref) => {
           const t = this.tracks.find((x) => key(x.ref) === key(ref));
           if (t === undefined || t.fail === true) throw new Error("Could not resolve to an Issue");
-          const track: Track = { ref, title: "", url: "", closed: false, labelled: true, tickets: t.tickets, ticketsTruncated: false, fetchedAt: "2026-12-10T10:00:00.000Z" };
+          const track: Track = { ref, title: "", url: "", closed: t.closed ?? false, labelled: true, tickets: t.tickets, ticketsTruncated: false, fetchedAt: "2026-12-10T10:00:00.000Z" };
           return { track, fresh: t.fresh ?? true };
         },
         readBrief: async (ref) => {
@@ -324,7 +328,7 @@ describe("OverlapChecker", () => {
   });
 
   it("compares tickets across tracks of one repo, by repo without case and files with case", async () => {
-    for (const extra of [{}, { fresh: false }]) {
+    for (const extra of [{}, { fresh: false }, { paused: true }, { closed: true }]) {
       const w = new World()
         .track("o/r#1", [ticket("O/R#10", "ready")])
         .track("o/r#2", [ticket("o/r#11", "ready")], extra)
