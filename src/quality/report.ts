@@ -265,6 +265,7 @@ const kindEnd = (kind: CheckKind) => `<!-- /klyro:${kind} -->`;
  * sections among it, stays as it is.
  */
 export function upsertQualitySection(body: string, kind: CheckKind, block: string): string {
+  checkMarkers(body);
   const wrapped = `${kindStart(kind)}\n${block.trim()}\n${kindEnd(kind)}`;
   // Only a start marker with its end marker after it is spliced.
   const start = body.indexOf(kindStart(kind));
@@ -280,6 +281,46 @@ export function upsertQualitySection(body: string, kind: CheckKind, block: strin
   }
   const before = body.trimEnd();
   return `${before}${before === "" ? "" : "\n\n"}${QUALITY_START}\n## Security and review\n\n${wrapped}\n${QUALITY_END}\n`;
+}
+
+/**
+ * Refuses a PR body whose Klyro markers a splice could misread: a marker more
+ * than once, a start without its end or the reverse, a pair out of order, a
+ * kind outside the quality section, or two kinds overlapping. A body that
+ * passes stays valid after the splice, so Klyro never writes one it refuses.
+ */
+function checkMarkers(body: string): void {
+  const refuse = (marker: string, rule: string): never => {
+    throw new Error(`The PR body's Klyro marker ${marker} is ${rule}. The PR body must be edited by hand before reporting again.`);
+  };
+  const at = (marker: string): number => {
+    let count = 0;
+    for (let i = body.indexOf(marker); i !== -1; i = body.indexOf(marker, i + marker.length)) count++;
+    if (count > 1) refuse(marker, `duplicated ${count} times`);
+    return body.indexOf(marker);
+  };
+  const pair = (start: string, end: string): { start: number; end: number } | undefined => {
+    const s = at(start);
+    const e = at(end);
+    if (s === -1 && e === -1) return undefined;
+    if (s === -1) return refuse(end, "unpaired");
+    if (e === -1) return refuse(start, "unpaired");
+    if (e < s) refuse(start, "out of order");
+    return { start: s, end: e };
+  };
+  const quality = pair(QUALITY_START, QUALITY_END);
+  const kinds: { kind: CheckKind; start: number; end: number }[] = [];
+  for (const kind of CHECK_KINDS) {
+    const p = pair(kindStart(kind), kindEnd(kind));
+    if (p === undefined) continue;
+    if (quality === undefined || p.start < quality.start || p.end > quality.end) refuse(kindStart(kind), "outside the quality section");
+    kinds.push({ kind, ...p });
+  }
+  for (const [i, a] of kinds.entries()) {
+    for (const b of kinds.slice(i + 1)) {
+      if (!(a.end < b.start || b.end < a.start)) refuse(kindStart(b.kind), `overlapping ${kindStart(a.kind)}`);
+    }
+  }
 }
 
 /** The block a report writes for its kind: the outcome, the scanners, and each finding with its disposition. */
@@ -298,7 +339,8 @@ export function renderBlock(input: { kind: FindingsKind; file: FindingsFile; set
     const source = f.source === "scanner" ? ` (${f.tool} ${inline(f.rule ?? "", 80)})` : f.verdict !== undefined ? ` (${f.verdict})` : "";
     lines.push(`- **${f.id}** ${f.severity}, \`${where}\`${source}: ${inline(f.title, 200)} ${dispositionText(f)}`);
   }
-  return lines.join("\n");
+  // Last, over the whole block: a scanner's detail is not cleaned field by field, and backtick removal or two adjacent fields can still form a marker.
+  return defuseMarkers(lines.join("\n"));
 }
 
 function dispositionText(f: Finding): string {
@@ -322,15 +364,20 @@ function dispositionText(f: Finding): string {
  */
 export function inline(text: string, max: number): string {
   // Control and bidi characters could hide or reorder what a reader sees.
-  let flat = text.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, " ");
-  // Until none is left: removing one may join the halves of another. A browser ends a comment at `--!>` too.
-  for (let last = ""; last !== flat; ) {
-    last = flat;
-    flat = flat.replace(/<!--|--!?>/g, "");
-  }
-  flat = flat
+  const flat = defuseMarkers(text.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, " "))
     .replace(/@(?=[A-Za-z0-9])/g, "@​")
     .replace(/\s+/g, " ")
     .trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+/** Takes out every comment opener and closer, so no text can end or start one of Klyro's markers. */
+export function defuseMarkers(text: string): string {
+  // Until none is left: removing one may join the halves of another. A browser ends a comment at `--!>` too.
+  let flat = text;
+  for (let last = ""; last !== flat; ) {
+    last = flat;
+    flat = flat.replace(/<!--|--!?>/g, "");
+  }
+  return flat;
 }

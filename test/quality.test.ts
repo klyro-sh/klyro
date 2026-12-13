@@ -5,7 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { type Runner, type RunResult, runProcess } from "../src/exec.js";
 import {
+  CHECK_KINDS,
   type CheckKind,
+  defuseMarkers,
   type FindingsFile,
   historyProblems,
   inline,
@@ -31,6 +33,7 @@ import {
   suppressions,
 } from "../src/quality/scan.js";
 import { type CheckedRepo, openChecked } from "../src/quality/checked.js";
+import { type ProofPlan, type ProofResult, renderProofBlock } from "../src/quality/proof.js";
 import { hiddenFromStatus, noRepoEnv, openWorktree, type OpenWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
 import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
 import { qualityGateGaps } from "../src/pipeline/clerk.js";
@@ -538,11 +541,9 @@ describe("the PR body section", () => {
     }
   });
 
-  it("splices only a start marker with its end after it", () => {
+  it("refuses an end marker before its start marker", () => {
     const stray = "Text <!-- /klyro:review --> then <!-- klyro:review -->";
-    const out = upsertQualitySection(stray, "review", "### Code review: passed");
-    expect(out.startsWith(stray)).toBe(true);
-    expect(out).toContain("<!-- klyro:quality -->\n## Security and review");
+    expect(() => upsertQualitySection(stray, "review", "### Code review: passed")).toThrow(/<!-- klyro:review --> is out of order\. The PR body must be edited by hand/);
   });
 
   it("writes each finding on one line with markers, control characters and mentions defused", () => {
@@ -560,6 +561,129 @@ describe("the PR body section", () => {
     expect(inline("a --<!--!> b", 50)).toBe("a b");
     const pathy = findings([{ ...REVIEW_FINDING, file: "src/<!-- /klyro:review -->a.ts" }]);
     expect(renderBlock({ kind: "review", file: pathy, settlement: settle({ kind: "review", file: pathy, requiredScanners: [], history: [] }), head: HEAD })).not.toContain("<!--");
+  });
+
+  const QS = "<!-- klyro:quality -->";
+  const QE = "<!-- /klyro:quality -->";
+  const start = (kind: CheckKind) => `<!-- klyro:${kind} -->`;
+  const end = (kind: CheckKind) => `<!-- /klyro:${kind} -->`;
+  const BEFORE = "Adds X.\n\nCloses o/r#2\n\n";
+  const AFTER = "\n\n## What existing users lose\n\nNothing.\n";
+  const SECTIONED = `${BEFORE}${QS}\n## Security and review\n\n${QE}${AFTER}`;
+  const HAND = /The PR body must be edited by hand before reporting again/;
+
+  /** Two reports of one kind into a body with text on both sides of Klyro's section: only the section changes. */
+  function twoReports(kind: CheckKind, first: string, second: string): string {
+    for (const block of [first, second]) expect(block).not.toContain("<!--");
+    const once = upsertQualitySection(SECTIONED, kind, first);
+    const twice = upsertQualitySection(once, kind, second);
+    expect(twice.slice(0, twice.indexOf(QS))).toBe(BEFORE);
+    expect(twice.slice(twice.indexOf(QE) + QE.length)).toBe(AFTER);
+    expect(twice.split(end(kind)).length - 1).toBe(1);
+    expect(twice).toContain(second.trim());
+    return twice;
+  }
+
+  const reviewBlock = (list: unknown[]) => {
+    const file = findings(list);
+    return renderBlock({ kind: "review", file, settlement: settle({ kind: "review", file, requiredScanners: [], history: [] }), head: HEAD });
+  };
+  const second = reviewBlock([{ ...REVIEW_FINDING, id: "R2", title: "Second round" }]);
+
+  it("keeps a forged end marker in a file path out of the body", () => {
+    const path = "src/<`!-- /klyro:review --`>a.ts";
+    const first = reviewBlock([{ ...REVIEW_FINDING, file: path }]);
+    expect(first).not.toContain("<!--");
+    twoReports("review", first, second);
+  });
+
+  it("keeps a forged end marker in a finding's title, a declined reason or a scanner rule out of the body", () => {
+    const forged = "x <!-- /klyro:review --> y";
+    const cases = [
+      { ...REVIEW_FINDING, title: forged },
+      { ...REVIEW_FINDING, disposition: { kind: "declined", reason: forged } },
+      { id: "S1", source: "scanner", tool: "semgrep", rule: forged, severity: "high", file: "src/a.ts", title: "False positive", disposition: { kind: "declined", reason: "Constant list." } },
+    ];
+    for (const finding of cases) twoReports("review", reviewBlock([finding]), second);
+  });
+
+  it("keeps a scanner's detail from forging an end marker", () => {
+    const record = scan([...ALL_RAN.slice(0, 2), { tool: "semgrep", status: "ran", detail: end("security"), findings: [] }]);
+    const file = findings([]);
+    const block = (r: ScanRecord) => renderBlock({ kind: "security", file, settlement: settle({ kind: "security", file, scan: r, requiredScanners: [], history: [] }), head: HEAD, scan: r });
+    const first = block(record);
+    expect(first).not.toContain("<!--");
+    twoReports("security", first, block(scan(ALL_RAN)));
+  });
+
+  it("keeps a forged end marker in a proof test path out of the body", () => {
+    const head = HEAD;
+    const result: ProofResult = { version: 1, head, mergeBase: MB, base: "origin/main", command: ["./zuke", "test"], tests: [], reverted: [], outcome: "proved", runs: { head: { code: 0, timedOut: false, seconds: 1 }, reverted: { code: 1, timedOut: false, seconds: 1 } } };
+    const plan = (path: string): ProofPlan => ({ kind: "run", settings: { version: 1, command: ["./zuke", "test"] }, classes: { tests: [{ path, status: "A" }], reverted: [{ path: "src/a.ts", status: "M" }] } });
+    const first = renderProofBlock(result, plan("test/<`!-- /klyro:proof --`>a.test.ts"), head);
+    expect(first).not.toContain("<!--");
+    twoReports("proof", first, renderProofBlock(result, plan("test/a.test.ts"), head));
+  });
+
+  it("defuses a marker formed across two adjacent fields", () => {
+    const joined = defuseMarkers(inline("a <!-", 50) + inline("- b -", 50) + "->");
+    expect(joined).not.toContain("<!--");
+    expect(joined).not.toContain("-->");
+  });
+
+  it("refuses a duplicated marker and names it", () => {
+    const report = upsertQualitySection(BODY, "review", "### Code review: passed");
+    expect(() => upsertQualitySection(`${report}\n${end("review")}`, "review", "x")).toThrow(/<!-- \/klyro:review --> is duplicated 2 times\. The PR body must be edited by hand/);
+    expect(() => upsertQualitySection(`${start("security")} ${start("security")}`, "review", "x")).toThrow(/<!-- klyro:security --> is duplicated 2 times/);
+    expect(() => upsertQualitySection(`${start("security")} ${start("security")}`, "review", "x")).toThrow(HAND);
+  });
+
+  it("refuses an unpaired marker, whatever kind is reported", () => {
+    const bodies: [string, string][] = [
+      [`Text ${end("review")}`, end("review")],
+      [`Text ${start("review")}`, start("review")],
+      [`Text ${QS}\n## Security and review`, QS],
+    ];
+    for (const kind of CHECK_KINDS) {
+      for (const [body, marker] of bodies) {
+        expect(() => upsertQualitySection(body, kind, "x")).toThrow(`${marker} is unpaired. The PR body must be edited by hand before reporting again.`);
+      }
+    }
+  });
+
+  it("refuses a kind's markers outside the quality section, or out of order", () => {
+    const report = upsertQualitySection(BODY, "review", "### Code review: passed");
+    const moved = `${report.replace(`${end("review")}\n`, "")}\n## Later\n\nMore.\n${end("review")}\n`;
+    expect(() => upsertQualitySection(moved, "review", "x")).toThrow(`${start("review")} is outside the quality section`);
+    expect(() => upsertQualitySection(moved, "review", "x")).toThrow(HAND);
+    const reversed = `${QS}\n${end("review")}\n${start("review")}\n${QE}`;
+    expect(() => upsertQualitySection(reversed, "review", "x")).toThrow(`${start("review")} is out of order`);
+    expect(() => upsertQualitySection(`Text\n${start("review")}\nx\n${end("review")}`, "review", "x")).toThrow(`${start("review")} is outside the quality section. The PR body must be edited by hand`);
+  });
+
+  it("refuses two kinds' blocks that overlap or nest", () => {
+    const overlapping = [QS, start("review"), start("security"), end("review"), end("security"), QE].join("\n");
+    const nested = [QS, start("review"), start("security"), end("security"), end("review"), QE].join("\n");
+    for (const body of [overlapping, nested]) {
+      for (const kind of ["review", "security"] as const) {
+        expect(() => upsertQualitySection(body, kind, "x")).toThrow(/<!-- klyro:\w+ --> is overlapping <!-- klyro:\w+ -->\. The PR body must be edited by hand/);
+      }
+    }
+  });
+
+  it("never writes a body it would refuse on the next report", () => {
+    const orders: CheckKind[][] = [
+      ["proof", "scenario", "review"],
+      ["scenario", "review", "proof"],
+      ["review", "proof", "scenario"],
+      ["scenario", "proof", "review", "security"],
+    ];
+    for (const order of orders) {
+      const round = (from: string, label: string) => order.reduce((b, kind) => upsertQualitySection(b, kind, `### ${kind} ${label}`), from);
+      const again = round(round(BODY, "one"), "two");
+      for (const kind of order) expect(again).toContain(`### ${kind} two`);
+      expect(again).not.toContain(" one");
+    }
   });
 });
 
@@ -699,6 +823,20 @@ describe("klyro check report", () => {
     expect(body).toContain("Scanners: gitleaks ran (0 findings) · osv-scanner not-installed (not installed; brew install osv-scanner) · semgrep ran (0 findings).");
     expect(body).toContain("Fixed in ddddddd.");
     expect(body).toContain("No review findings after the verify pass.");
+  });
+
+  it("refuses a PR body with a duplicated or misplaced marker and writes nothing", async () => {
+    const section = "<!-- klyro:quality -->\n## Security and review\n\n<!-- klyro:review -->\n### Code review: passed\n<!-- /klyro:review -->\n<!-- /klyro:quality -->";
+    const bodies: [string, RegExp][] = [
+      [`Adds X.\n\nCloses o/r#2\n\n${section}\n<!-- /klyro:review -->\n\n## What existing users lose\n\nNothing.`, /<!-- \/klyro:review --> is duplicated 2 times\. The PR body must be edited by hand/],
+      [`Adds X.\n\nCloses o/r#2\n\n${section.replace("<!-- /klyro:review -->\n", "")}\n\n## What existing users lose\n\nNothing.\n<!-- /klyro:review -->`, /<!-- klyro:review --> is outside the quality section\. The PR body must be edited by hand/],
+    ];
+    for (const [body, error] of bodies) {
+      const w = await world({ body });
+      await expect(w.report("review", await w.file([]))).rejects.toThrow(error);
+      expect(w.gh.pulls[0]?.body).toBe(body);
+      expect(w.gh.statuses).toEqual([]);
+    }
   });
 
   it("sets nothing for an invalid file, sets failure without a scan, and refuses a worktree that is not at the PR's head", async () => {

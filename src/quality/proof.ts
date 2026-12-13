@@ -5,7 +5,7 @@ import { z } from "zod";
 import { type After, type Clock, realAfter, systemClock } from "../clock.js";
 import type { Runner, RunResult } from "../exec.js";
 import { safeText } from "../text.js";
-import { inline, isTestPath, sha } from "./report.js";
+import { defuseMarkers, inline, isTestPath, sha } from "./report.js";
 
 /**
  * The revert check (SPEC "Quality gate", Proof): `klyro prove` runs the repo's
@@ -463,7 +463,8 @@ export function renderProofBlock(result: ProofResult, plan: ProofPlan, head: str
     if (runs.length > 0) lines.push(`- Runs: ${runs.join("; ")}`);
   }
   if (plan.kind === "invalid") lines.push(`- Problem: ${inline(plan.reason, 400)}`);
-  return lines.join("\n");
+  // Last, over the whole block, so no field or pair of fields can form one of Klyro's markers.
+  return defuseMarkers(lines.join("\n"));
 }
 
 /** Subscribes to SIGINT, SIGTERM and SIGHUP; returns the unsubscribe. */
