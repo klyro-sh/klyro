@@ -5,7 +5,7 @@ import { z } from "zod";
 import { type After, type Clock, realAfter, systemClock } from "../clock.js";
 import type { Runner, RunResult } from "../exec.js";
 import { safeText } from "../text.js";
-import { inline, isTestPath } from "./report.js";
+import { inline, isTestPath, sha } from "./report.js";
 
 /**
  * The revert check (SPEC "Quality gate", Proof): `klyro prove` runs the repo's
@@ -330,12 +330,11 @@ export function outcomeOfRuns(runs: { readonly head?: RunRecord; readonly revert
   return reverted.code !== 0 || reverted.timedOut ? "proved" : "not-proved";
 }
 
-const SHA40 = z.string().regex(/^[0-9a-f]{40}$/, "must be a full 40-character commit sha");
 const runRecordSchema = z.strictObject({ code: z.number().int(), timedOut: z.boolean(), seconds: z.number().int().min(0) });
 const proofResultSchema = z.strictObject({
   version: z.literal(1),
-  head: SHA40,
-  mergeBase: SHA40,
+  head: sha,
+  mergeBase: sha,
   base: z.string().regex(BASE_REF, "must be origin/<branch>"),
   command: z.array(z.string()).max(20),
   tests: z.array(z.string()).max(100_000),

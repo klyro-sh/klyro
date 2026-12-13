@@ -11,7 +11,8 @@ export type FindingsKind = Exclude<CheckKind, "scenario" | "proof">;
 /** The commit status each kind sets on the PR's head; the clerk's quality gate and scenario gate read them (not klyro/proof yet). */
 export const CHECK_CONTEXT: Readonly<Record<CheckKind, string>> = { security: "klyro/security", review: "klyro/review", proof: "klyro/proof", scenario: "klyro/scenario" };
 
-const sha = z.string().regex(/^[0-9a-f]{40}$/, "must be a full 40-character commit sha");
+/** A full commit sha, as findings and proof result files name them. */
+export const sha = z.string().regex(/^[0-9a-f]{40}$/, "must be a full 40-character commit sha");
 const reason = z.string().trim().min(10, "give the reason and its evidence").max(1000);
 
 const dispositionSchema = z.discriminatedUnion("kind", [
