@@ -2000,7 +2000,8 @@ describe("runner CLI overlap hold", () => {
       return { output, failed, error: undefined };
     };
     const events = () => new EventBus({ dir: join(paths.stateDir, "events"), clock }).read(parseIssueRef(TRACK));
-    return { gh, klyro, events };
+    const addTrack = async (track: string) => new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseIssueRef(track), new Date(clock.now()));
+    return { gh, klyro, events, addTrack };
   }
 
   const view = (ref: IssueRef): SessionView => ({
@@ -2065,6 +2066,15 @@ describe("runner CLI overlap hold", () => {
       const json = JSON.parse((await w.klyro("runner", "--peek", "--json")).output) as { held: unknown };
       expect(json.held).toEqual([{ track: "o/r#1", ticket: "o/r#3", other: "o/r#2", files: ["src/a.ts"] }]);
       expect(await w.events()).toEqual([]);
+
+      // A hold by a ticket picked earlier in the same peek names that ticket as `other`.
+      w.gh.issue("o/r#3").body = naming("o/r#3", "src/z.ts");
+      w.gh.addIssue("o/r#50", { labels: ["klyro:track"], subIssues: ["o/r#52"] });
+      w.gh.addIssue("o/r#52", { labels: ["klyro:ready"], body: naming("o/r#52", "src/z.ts") });
+      await w.addTrack("o/r#50");
+      const picked = JSON.parse((await w.klyro("runner", "--peek", "--json")).output) as { held: unknown; candidates: unknown };
+      expect(picked.candidates).toEqual([{ track: "o/r#1", ticket: "o/r#3" }]);
+      expect(picked.held).toEqual([{ track: "o/r#50", ticket: "o/r#52", other: "o/r#3", files: ["src/z.ts"] }]);
     } finally {
       list.mockRestore();
     }
