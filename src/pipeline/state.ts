@@ -95,7 +95,7 @@ const stateSchema = z.strictObject({
 export type ClerkState = z.infer<typeof stateSchema>;
 
 /** Dedupe keys older than this are dropped, so the file stays small. */
-const SENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
+export const SENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export function emptyState(): ClerkState {
   return { version: 1, sent: {}, readySince: {}, blockedSince: {}, gateMissingSince: {}, heldForMerge: {}, workerMissing: {}, outbox: [], approvals: {}, escalated: {}, tickets: {}, dependencies: {}, scenarios: {}, scenarioTold: {}, pullHeads: {}, trust: {} };

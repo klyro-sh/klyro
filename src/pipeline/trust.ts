@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { realpath } from "node:fs/promises";
-import { relative } from "node:path";
+import { lstat, realpath } from "node:fs/promises";
+import { join, relative } from "node:path";
 import type { Clock } from "../clock.js";
 import { type Inbox, isTrustDecision } from "../decisions/inbox.js";
 import type { Decision, TrustTarget } from "../decisions/model.js";
@@ -8,7 +8,25 @@ import { StatusConflictError } from "../github/issues.js";
 import { CURSOR_MOVED, type SessionService, type SessionView, type TrustProblem, type TrustPromptTarget } from "../sessions/service.js";
 import { parseIssueRef } from "../tickets/ref.js";
 import type { TrackService } from "../tracks/service.js";
-import type { ClerkState, ClerkStateStore } from "./state.js";
+import { isNotFound } from "../fsutil.js";
+import { type ClerkState, type ClerkStateStore, SENT_RETENTION_MS } from "./state.js";
+
+/** Project config Claude Code may load from a trusted folder, in the order the question names them. */
+const PROJECT_CONFIG = [".claude/settings.json", ".claude/settings.local.json", ".mcp.json"] as const;
+
+/** Which of PROJECT_CONFIG exist under `folder`: lstat only, never read; an error other than not-found counts as present. */
+export async function projectConfigIn(folder: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const name of PROJECT_CONFIG) {
+    try {
+      await lstat(join(folder, name));
+      found.push(name);
+    } catch (error) {
+      if (!isNotFound(error)) found.push(name);
+    }
+  }
+  return found;
+}
 
 /**
  * How long after the owner's signed `trust` answer was marked acted on the
@@ -135,6 +153,11 @@ class TrustWatch {
       valid.push(decision);
       // Never for a decision already acted on: a lost entry allows no retry.
       if (decision.acted === undefined) this.state.trust[decision.posted.id] ??= { at: this.now, session: trust.session, startedAt: trust.startedAt };
+      // A lost entry of a don't-trust answer is rebuilt so its stop and hold still run. Never for `trust`: no key comes from a lost entry.
+      else if (decision.acted.chosen === "dont-trust" && this.state.trust[decision.posted.id] === undefined) {
+        const at = Date.parse(decision.acted.at);
+        if (this.now - at <= SENT_RETENTION_MS) this.state.trust[decision.posted.id] = { at, session: trust.session, startedAt: trust.startedAt };
+      }
     }
     for (const entry of Object.values(this.state.trust)) {
       if (entry.left !== undefined) continue;
@@ -404,7 +427,7 @@ class TrustWatch {
     // Any earlier decision under base is settled (withdrawn or acted on): `fresh` makes the store take the next
     // free id. Without it, an acted `base` before a withdrawn `base-2` would come back unchanged, and nobody asks.
     const fresh = latest !== undefined;
-    const content = trustQuestion(trust, track, record, this.deps.stateDir, base);
+    const content = trustQuestion(trust, track, record, this.deps.stateDir, base, await projectConfigIn(folder));
     if (content.question.length > QUESTION_MAX) return;
     if (this.dry) {
       this.act(`ask in the inbox whether to trust ${folder} for ${record.name}`);
@@ -418,7 +441,7 @@ class TrustWatch {
 }
 
 /** The trust decision the clerk posts for one session, with every text the owner reads. */
-export function trustQuestion(trust: TrustTarget, track: string, record: SessionView["record"], stateDir: string, id = trustDecisionId(trust)) {
+export function trustQuestion(trust: TrustTarget, track: string, record: SessionView["record"], stateDir: string, id = trustDecisionId(trust), config: readonly string[] = []) {
   const { folder } = trust;
   const session = record.name;
   const worker = trust.role === "worker";
@@ -440,7 +463,13 @@ export function trustQuestion(trust: TrustTarget, track: string, record: Session
     trust,
     question: worker ? `Trust \`${folder}\` for worker ${ticket}?` : `Trust \`${folder}\` for the manager of ${track}?`,
     why: `Claude Code stopped \`${session}\` at its folder-trust prompt; it does nothing until the folder is trusted, and only you decide that.`,
-    evidence: [screen, own],
+    evidence: [
+      screen,
+      own,
+      config.length > 0
+        ? { fact: `Trusting \`${folder}\` lets Claude Code load its project settings: ${config.join(", ")}.`, source: `files in ${folder}` }
+        : { fact: `\`${folder}\` has no .claude/settings.json, .claude/settings.local.json or .mcp.json.`, source: `files in ${folder}` },
+    ],
     options: [
       {
         id: "trust",

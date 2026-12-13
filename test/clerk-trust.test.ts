@@ -255,6 +255,7 @@ describe("posting a trust decision", () => {
       evidence: [
         { fact: `The screen shows Claude Code's folder-trust prompt for \`${wr.cwd}\`.`, source: `klyro session peek ${W}` },
         { fact: `\`${wr.cwd}\` is Klyro's worktree for o/r#2 on branch klyro/2, from the clone repos/o/r.`, source: "Klyro's session record (sessions.json)" },
+        { fact: `\`${wr.cwd}\` has no .claude/settings.json, .claude/settings.local.json or .mcp.json.`, source: `files in ${wr.cwd}` },
       ],
       options: [
         {
@@ -288,6 +289,7 @@ describe("posting a trust decision", () => {
       evidence: [
         { fact: `The screen shows Claude Code's folder-trust prompt for \`${mr.cwd}\`.`, source: `klyro session peek ${M}` },
         { fact: `\`${mr.cwd}\` is Klyro's manager folder for o/r#1 under the state directory.`, source: "Klyro's session record (sessions.json)" },
+        { fact: `\`${mr.cwd}\` has no .claude/settings.json, .claude/settings.local.json or .mcp.json.`, source: `files in ${mr.cwd}` },
       ],
       options: [
         {
@@ -376,6 +378,18 @@ describe("posting a trust decision", () => {
     await w.store.withdraw(id, "for the test");
     await w.run();
     expect((await w.store.get(`${id}-2`)).status).toBe("open");
+  });
+
+  it("names the project config files the folder holds, a symlink included, without reading them", async () => {
+    const w = await world();
+    const folder = await tempDir();
+    await mkdir(join(folder, ".claude"), { recursive: true });
+    await writeFile(join(folder, ".claude", "settings.local.json"), "{}");
+    await symlink(join(folder, "nowhere.json"), join(folder, ".mcp.json"));
+    const r = await w.worker({ folder });
+    await w.run();
+    const evidence = (await w.store.get(w.idOf(r))).posted.evidence;
+    expect(evidence[2]).toEqual({ fact: `Trusting \`${folder}\` lets Claude Code load its project settings: .claude/settings.local.json, .mcp.json.`, source: `files in ${folder}` });
   });
 
   it("asks for the folder's real path when the screen shows that one", async () => {
@@ -742,6 +756,37 @@ describe("a don't-trust answer", () => {
     await m.run();
     expect(m.stops).toEqual([{ name: M, keepWorktree: true }]);
     expect(m.holds).toEqual([]);
+  });
+
+  it("rebuilds a lost entry for an acted don't-trust answer, and never for an acted trust answer", async () => {
+    const lostDont = await world();
+    const r = await lostDont.worker();
+    await lostDont.run();
+    const id = lostDont.idOf(r);
+    await lostDont.sign(id, "dont-trust");
+    const acted = await lostDont.store.acted(id, "dont-trust");
+    lostDont.clock.advance(60 * MIN);
+    const state = await lostDont.state.read();
+    state.trust = {};
+    await lostDont.state.write(state, lostDont.clock.now());
+    await lostDont.run();
+    expect((await lostDont.state.read()).trust[id]?.at).toBe(Date.parse(acted.acted!.at));
+    expect(lostDont.stops).toEqual([{ name: W, keepWorktree: true }]);
+    expect(lostDont.holds).toEqual([{ ref: TICKET, status: "held", from: ["working"] }]);
+    expect(lostDont.tmux.keys).toEqual([]);
+
+    const lostTrust = await world();
+    const tr = await lostTrust.worker();
+    await lostTrust.run();
+    const tid = lostTrust.idOf(tr);
+    await lostTrust.sign(tid, "trust");
+    await lostTrust.store.acted(tid, "trust");
+    const ts = await lostTrust.state.read();
+    ts.trust = {};
+    await lostTrust.state.write(ts, lostTrust.clock.now());
+    await lostTrust.run();
+    expect((await lostTrust.state.read()).trust[tid]).toBeUndefined();
+    expect(lostTrust.tmux.keys).toEqual([]);
   });
 
   it("tries a failed stop again without holding twice, and counts a ticket no longer working as held", async () => {
