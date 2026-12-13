@@ -419,7 +419,9 @@ describe("owner-reported friction", () => {
     };
     /** What the newest triage session was told when it started. */
     const prompt = () => runner.calls.filter((c) => c.args.includes("new-session")).at(-1)?.args.join(" ") ?? "";
-    return { paths, clock, tmux, github, run, lines, starts, daily, log, ranToday, configure, prompt };
+    /** How many times Klyro asked GitHub through gh. */
+    const ghCalls = () => runner.calls.filter((c) => c.program === "gh").length;
+    return { paths, clock, tmux, github, ghCalls, run, lines, starts, daily, log, ranToday, configure, prompt };
   }
 
   it("marks the entry in the log and the list, as the owner or as the session that filed it", async () => {
@@ -474,6 +476,7 @@ describe("owner-reported friction", () => {
     };
     // The default opens issues only, track or not, and asks GitHub nothing.
     expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry");
+    expect(k.ghCalls()).toBe(0);
     expect(k.prompt()).toContain("Fixes to Klyro itself are issues in o/klyro: open one per cause with its evidence and the fix you propose, and open no PR.");
     await k.configure({ repo: "o/klyro", track: "o/klyro#14", fixes: "prs", triageStopAfter: 0 });
     // Not a track here: PRs, and the line says why.
