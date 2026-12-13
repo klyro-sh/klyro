@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -197,15 +197,21 @@ describe("inbox server", () => {
 
 describe("trust-folder decisions on the page", () => {
   it("refuses an unsigned answer, an answer with no passkey, and any withdraw; shows no rawPosted", async () => {
-    const { api, inbox, origin } = await serve();
+    const { api, inbox, origin, dir } = await serve();
     const { decision } = await inbox.post(sampleTrustDecision(), { clerk: true });
     const unsigned = await api("/api/v1/decisions/trust-w-1/answer", { chosen: "trust", note: "", digest: decision.digest });
     expect(unsigned.status).toBe(409);
     expect(JSON.stringify(unsigned.body)).toContain("answer it on the inbox page");
-    // No passkey is registered: no assertion counts.
-    const forged = new SoftAuthenticator(origin).sign({ challenge: Buffer.from("made-up").toString("base64url") });
-    const noKey = await api("/api/v1/decisions/trust-w-1/answer", { chosen: "trust", note: "", digest: decision.digest, assertion: forged });
-    expect(noKey.status).toBeGreaterThanOrEqual(400);
+    // A real challenge, signed by the key that was registered, counts for nothing once no passkey is registered.
+    const key = new SoftAuthenticator(origin);
+    const options = await api("/api/passkey/options", {});
+    await api("/api/passkey/register", { response: key.register(options.body as { challenge: string }) });
+    const challenge = await api("/api/v1/decisions/trust-w-1/challenge", { chosen: "trust", note: "" });
+    expect(challenge.status).toBe(200);
+    await rm(join(dir, "passkey.json"));
+    const noKey = await api("/api/v1/decisions/trust-w-1/answer", { chosen: "trust", note: "", digest: decision.digest, assertion: key.sign(challenge.body as { challenge: string }) });
+    expect(noKey.status).toBe(403);
+    expect(JSON.stringify(noKey.body)).toContain("no passkey is registered");
     const withdrawn = await api("/api/v1/decisions/trust-w-1/withdraw", { reason: "x" });
     expect(withdrawn.status).toBe(409);
     expect((await inbox.store.get("trust-w-1")).status).toBe("open");

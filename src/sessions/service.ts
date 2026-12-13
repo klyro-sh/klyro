@@ -283,10 +283,11 @@ export class SessionService {
         changedAt = await screenChangedAt(this.deps.stateDir, v.record.name, screen, now).catch(() => undefined);
       }
     }
-    // Seen past the trust prompt: running with its screen read, another menu, or exited.
-    const seen = (state === "running" && read) || state === "needs-attention" || state === "exited";
-    const marked = seen ? await this.markLeftTrust(v.record) : v.record;
     const record = await readActivity(this.deps.stateDir, v.record.name).catch(() => undefined);
+    // Past the trust prompt: a live session not at the prompt that has had a turn. A blank
+    // screen right after launch reads as running before the prompt is drawn, so the screen alone never counts.
+    const seen = ((state === "running" && read) || state === "needs-attention" || state === "exited") && hadTurn(record);
+    const marked = seen ? await this.markLeftTrust(v.record) : v.record;
     const mtime = await transcriptMtime(record?.transcriptPath);
     const activity = deriveActivity({
       tmux: state,
@@ -385,7 +386,10 @@ export class SessionService {
     if (session.state === "gone") throw new SessionError(`${session.record.name} has no tmux session left to read`);
     const screen = await this.deps.tmux.capture(session.record.name, lines);
     // Only a whole screen tells: a few lines from its bottom may miss the prompt.
-    if (lines === undefined && screenState(screen) !== "needs-trust") await this.markLeftTrust(session.record);
+    if (lines === undefined && screenState(screen) !== "needs-trust") {
+      const activity = await readActivity(this.deps.stateDir, session.record.name).catch(() => undefined);
+      if (hadTurn(activity)) await this.markLeftTrust(session.record);
+    }
     return screen;
   }
 
@@ -636,6 +640,11 @@ function screenState(screen: string): SessionState {
   if (TRUST_PROMPT.test(bottom)) return "needs-trust";
   if (MENU_PROMPT.test(bottom)) return "needs-attention";
   return "running";
+}
+
+/** Whether a session's hooks recorded anything after its start: it got past the trust prompt to a turn. */
+function hadTurn(activity: { readonly event: string } | undefined): boolean {
+  return activity !== undefined && activity.event !== "start";
 }
 
 /** A rule line: nothing but `─`. */

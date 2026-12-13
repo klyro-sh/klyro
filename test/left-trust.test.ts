@@ -1,5 +1,6 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { activityFile } from "../src/sessions/activity.js";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
@@ -57,6 +58,13 @@ async function setup() {
 const ticket = parseIssueRef("o/r#2");
 const W = SessionService.nameFor("worker", ticket);
 
+/** Writes the session's activity record, as its hooks do: "prompt" is a turn, "start" is not. */
+async function turn(stateDir: string, name: string, event = "prompt"): Promise<void> {
+  const file = activityFile(stateDir, name);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify({ event, at: "2026-12-10T12:00:00.000Z" }));
+}
+
 function record(name: string, startedAt = "2026-12-10T11:00:00.000Z"): SessionRecord {
   return { name, role: "worker", ref: "o/r#2", cwd: "/wt/r/2", startedAt };
 }
@@ -74,8 +82,9 @@ describe("the trust prompt fixture", () => {
 
 describe("leftTrustAt", () => {
   it("is set once a session is seen past the trust prompt, and kept when the prompt shows again", async () => {
-    const { svc, tmux, stored, clock } = await setup();
+    const { svc, tmux, stored, clock, stateDir } = await setup();
     await svc.startWorker(ticket);
+    await turn(stateDir, W);
     tmux.screens.set(W, await readFile(TRUST_FIXTURE, "utf8"));
     await svc.list();
     expect(await stored(W)).toBeUndefined();
@@ -93,22 +102,25 @@ describe("leftTrustAt", () => {
   });
 
   it("is set for a session at another menu, or exited", async () => {
-    const { svc, tmux, stored } = await setup();
+    const { svc, tmux, stored, stateDir } = await setup();
     await svc.startWorker(ticket);
+    await turn(stateDir, W);
     tmux.screens.set(W, " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n");
     await svc.list();
     expect(await stored(W)).toBeDefined();
     const other = parseIssueRef("o/r#3");
     const O = SessionService.nameFor("worker", other);
     await svc.startWorker(other);
+    await turn(stateDir, O);
     tmux.sessions.set(O, { name: O, alive: false, exitCode: 1, createdAt: "" });
     await svc.list();
     expect(await stored(O)).toBeDefined();
   });
 
   it("is not set by capture while the prompt shows, nor by a read of a few lines from the bottom", async () => {
-    const { svc, tmux, stored } = await setup();
+    const { svc, tmux, stored, stateDir } = await setup();
     await svc.startWorker(ticket);
+    await turn(stateDir, W);
     const prompt = await readFile(TRUST_FIXTURE, "utf8");
     tmux.screens.set(W, prompt);
     expect(await svc.capture(W)).toBe(prompt);
@@ -123,8 +135,9 @@ describe("leftTrustAt", () => {
   });
 
   it("does not wait long for a held registry lock, and is set on a later list", async () => {
-    const { svc, file, stored, clock } = await setup();
+    const { svc, file, stored, clock, stateDir } = await setup();
     await svc.startWorker(ticket);
+    await turn(stateDir, W);
     await writeFile(`${file}.lock`, `${process.pid}\n`);
     const before = clock.now();
     const [seen] = await svc.list();
@@ -139,6 +152,7 @@ describe("leftTrustAt", () => {
   it("never waits on the sessions lock, so a start that lists while holding it does not deadlock", async () => {
     const { svc, stateDir, stored, clock } = await setup();
     await svc.startWorker(ticket);
+    await turn(stateDir, W);
     await writeFile(join(stateDir, "sessions.lock"), `${process.pid}\n`);
     const before = clock.now();
     await svc.list();
@@ -146,10 +160,20 @@ describe("leftTrustAt", () => {
     expect(await stored(W)).toBeDefined();
   });
 
-  it("is set by the list a start runs while it holds the sessions lock", async () => {
-    const { svc, stored } = await setup();
+  it("is not set from the screen alone: a blank startup screen with no turn recorded leaves it unset", async () => {
+    const { svc, tmux, stored, stateDir } = await setup();
     await svc.startWorker(ticket);
+    tmux.screens.set(W, "\n");
+    // The second start lists the first worker right after its launch, before Claude Code drew anything.
     await svc.startWorker(parseIssueRef("o/r#3"));
+    expect(await stored(W)).toBeUndefined();
+    await turn(stateDir, W, "start");
+    await svc.list();
+    await svc.capture(W);
+    expect(await stored(W)).toBeUndefined();
+    // Once its hooks record a turn, the list a start runs under the sessions lock sets it.
+    await turn(stateDir, W);
+    await svc.startWorker(parseIssueRef("o/r#4"));
     expect(await stored(W)).toBeDefined();
   });
 });
