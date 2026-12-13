@@ -95,7 +95,9 @@ function echo(value: string): string {
 const NOT_SUPPORTED = "is not supported yet: Klyro does not act on it, so leave the line out";
 
 /** Why a brief line is refused, or undefined when it is accepted. */
-function briefLineProblem(key: string, value: string): string | undefined {
+type BriefLineKey = "size" | "risk" | "ships";
+
+function briefLineProblem(key: BriefLineKey, value: string): string | undefined {
   const quoted = `"${key}: ${echo(value)}"`;
   const lower = value.toLowerCase();
   if (key === "size") {
@@ -106,8 +108,13 @@ function briefLineProblem(key: string, value: string): string | undefined {
     if (lower === "medium" || lower === "high") return `${quoted} ${NOT_SUPPORTED}`;
     return `${quoted} is not a risk; write "risk: medium" or "risk: high", or leave the line out for low risk`;
   }
-  if (lower === "none") return `${quoted} ${NOT_SUPPORTED}`;
-  return `${quoted} is not valid; the only value is "ships: none", for a ticket that opens no PR`;
+  if (key === "ships") {
+    if (lower === "none") return `${quoted} ${NOT_SUPPORTED}`;
+    return `${quoted} is not valid; the only value is "ships: none", for a ticket that opens no PR`;
+  }
+  // A key BRIEF_LINE gains without a branch here fails to compile.
+  const unknown: never = key;
+  return `"${String(unknown)}:" is not a brief line`;
 }
 
 export class BriefError extends Error {
@@ -231,7 +238,7 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
     } else if (current !== undefined) {
       lines.push(line);
     } else if (briefLine !== null) {
-      const key = (briefLine[1] ?? "").toLowerCase();
+      const key = (briefLine[1] ?? "").toLowerCase() as BriefLineKey;
       const value = (briefLine[2] ?? "").trim();
       if (briefLines.has(key)) {
         problems.push(`"${key}:" appears twice`);
