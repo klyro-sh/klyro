@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import type { GitHubClient } from "../src/github/client.js";
 import { fetchPullFiles, type LinkedPull } from "../src/github/pulls.js";
+import { guardBash } from "../src/plugin/hooks.js";
+import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import { briefFiles, isSharedFile, type OverlapReport, OverlapChecker, type OverlapDeps, overlapsFile } from "../src/pipeline/overlaps.js";
 import { parseBrief, withBrief } from "../src/tickets/brief.js";
@@ -606,5 +608,20 @@ describe("klyro overlaps", () => {
     expect(out).toContain("o/r#10 (ready) and o/r#11 (ready): src/a.ts\n");
     expect(out).not.toContain("[accepted");
     expect(out).toContain(`  ${file} cannot be read as Klyro's accepted overlaps`);
+  });
+});
+
+describe("who may run klyro overlaps", () => {
+  it("denies the whole command to a worker, in its settings and its guard", () => {
+    expect(WORKER_DENY).toContain("Bash(klyro overlaps*)");
+    for (const command of ["klyro overlaps", "klyro overlaps accept o/r#1 o/r#2 --reason x", "klyro overlaps --json accept o/r#1 o/r#2 --reason x"]) {
+      expect(guardBash(command, "worker")).toBeDefined();
+    }
+  });
+
+  it("lets the manager run it", () => {
+    for (const command of ["klyro overlaps --ticket o/r#2 --file brief.md", "klyro overlaps accept o/r#1 o/r#2 --reason x"]) {
+      expect(guardBash(command, "manager")).toBeUndefined();
+    }
   });
 });

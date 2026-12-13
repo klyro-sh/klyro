@@ -641,9 +641,6 @@ describe("guardBash", () => {
     ["klyro install", "worker"],
     ["klyro decision post x", "worker"],
     ["klyro finding dismiss N-1a2b3c --reason x", "worker"],
-    ["klyro overlaps accept o/r#1 o/r#2 --reason x", "worker"],
-    ["klyro overlaps --json accept o/r#1 o/r#2 --reason x", "worker"],
-    ["klyro overlaps", "worker"],
     // Shell text in a finding, however it is quoted
     ['klyro finding add o/r --priority low --where a.ts "see $(id)"', "worker"],
     ['klyro finding add o/r --priority low --where a.ts "see `id`"', "worker"],
@@ -709,8 +706,6 @@ describe("guardBash", () => {
     ["klyro finding add o/r --priority low --where 'src/a.ts:1' 'it'\\''s stale (see foo) for $5; x < y'", "worker"],
     ["git commit -m 'run klyro finding add with `x`'", "worker"],
     ["klyro finding dismiss N-1a2b3c --reason x", "manager"],
-    ["klyro overlaps accept o/r#1 o/r#2 --reason x", "manager"],
-    ["klyro overlaps --ticket o/r#2 --file brief.md", "manager"],
     ["klyro check report --kind security --file security.json", "worker"],
     ["klyro track set o/r#1 autoMerge true", "manager"],
     ["gh pr create --draft --title x --body-file pr-body.md", "worker"],
