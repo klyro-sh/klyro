@@ -29,6 +29,7 @@ const M = "klyro-manager-o-r-1";
 const TRACK = "o/r#1";
 const TICKET = "o/r#2";
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 
 let fixture = "";
 beforeAll(async () => {
@@ -756,6 +757,24 @@ describe("a don't-trust answer", () => {
     await m.run();
     expect(m.stops).toEqual([{ name: M, keepWorktree: true }]);
     expect(m.holds).toEqual([]);
+  });
+
+  it("prunes a finished don't-trust entry by its answer time, and never holds the ticket again", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    w.clock.advance(5 * DAY);
+    await w.sign(id, "dont-trust");
+    await w.run();
+    expect(w.holds).toHaveLength(1);
+    expect((await w.state.read()).trust[id]?.at).toBe(w.clock.now());
+    w.clock.advance(31 * DAY);
+    await w.run();
+    w.clock.advance(MIN);
+    await w.run();
+    expect((await w.state.read()).trust[id]).toBeUndefined();
+    expect(w.holds).toHaveLength(1);
   });
 
   it("rebuilds a lost entry for an acted don't-trust answer, and never for an acted trust answer", async () => {

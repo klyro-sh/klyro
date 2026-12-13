@@ -299,6 +299,9 @@ class TrustWatch {
       this.note(`${id}: it is marked acted on with "${acted.acted?.chosen ?? "nothing"}", not "${chosen}"; Klyro does nothing`);
       return false;
     }
+    // Pruning counts from the answer, as the rebuild of a lost entry does, so a finished entry is never rebuilt.
+    const entry = this.state.trust[id];
+    if (entry !== undefined) entry.at = Math.max(this.now, Date.parse(acted.acted.at) || 0);
     return true;
   }
 
