@@ -16,6 +16,7 @@ import type { Decision } from "../decisions/model.js";
 import { approvalKey, type ClerkState, type ClerkStateStore, mergeQuestionKey } from "./state.js";
 import { dependencyChanges, type PullFile } from "./dependencies.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
+import { watchTrust } from "./trust.js";
 
 /** A PR must stay ready on the same head this long before it merges, so a quick follow-up push is not raced. */
 export const SETTLE_MS = 120_000;
@@ -61,7 +62,7 @@ export interface PullHost {
 export interface ClerkDeps {
   readonly tracks: Pick<TrackService, "read" | "setStatus" | "readBrief">;
   readonly registry: Pick<TrackRegistry, "list">;
-  readonly sessions: Pick<SessionService, "list" | "stop">;
+  readonly sessions: Pick<SessionService, "list" | "stop" | "trustProblems" | "answerTrust">;
   readonly events: Pick<EventBus, "append">;
   readonly pulls: PullHost;
   readonly state: ClerkStateStore;
@@ -196,7 +197,11 @@ export class Clerk {
         report.notes.push(`${name}: events could not be written (${(error as Error).message}); retried next run`);
       }
     }
-    await this.watchSessions(state, report, sessions.filter((s) => !stopped.has(s.record.name)), entries.map((e) => formatIssueRef(e.ref)));
+    const left = sessions.filter((s) => !stopped.has(s.record.name));
+    const trackNames = entries.map((e) => formatIssueRef(e.ref));
+    await this.watchSessions(state, report, left, trackNames);
+    // Folder-trust questions: local inputs only, so they run when GitHub cannot be reached.
+    await watchTrust(this.deps, state, report, left, trackNames);
     if (this.deps.dryRun !== true) await this.deps.state.write(state, this.deps.clock.now());
     return report;
   }

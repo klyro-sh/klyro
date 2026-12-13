@@ -84,6 +84,9 @@ async function world(
   let githubDown = false;
   const sessionHost = {
     list: async () => [...sessions],
+    // No session here shows the folder-trust prompt; test/clerk-trust.test.ts covers it.
+    trustProblems: async () => [{ check: "c" as const, text: "(c) no prompt" }],
+    answerTrust: async () => {},
     stop: async (name: string, options: { keepWorktree?: boolean } = {}) => {
       if (stopError) throw stopError;
       const at = sessions.findIndex((s) => s.record.name === name);

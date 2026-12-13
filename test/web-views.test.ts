@@ -126,7 +126,7 @@ describe("Now view", () => {
       ["decision", "Decision: Which cache should the CLI use?"],
       ["held", "o/r#4 waits for your merge approval: Ticket 4"],
       ["ticket", "o/r#5: two status labels"],
-      ["session", "klyro-worker-o-r-7 waits for you to trust its folder"],
+      ["session", "klyro-worker-o-r-7 waits for you to trust its folder; Klyro's clerk asks in Decisions whether to trust it"],
       ["health", "jobs: clerk not scheduled; run `klyro install`"],
     ]);
     // Buttons, not commands to type: the trust prompt is answered in the page's terminal.

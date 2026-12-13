@@ -19,6 +19,21 @@ const escalationSchema = z.strictObject({
 /** A stuck worker raised to the owner: its manager did not clear it in time, or no manager is listening. */
 export type Escalation = z.infer<typeof escalationSchema>;
 
+const trustEntrySchema = z.strictObject({
+  /** When the clerk created the entry (epoch ms). */
+  at: z.number(),
+  /** The session instance the decision names, copied from its `trust`. */
+  session: z.string(),
+  startedAt: z.string(),
+  /** When a key was sent for it; no second press follows. */
+  sent: z.number().optional(),
+  /** When a clerk run first saw that session instance not at the trust prompt; it ends the retry window. */
+  left: z.number().optional(),
+  /** The don't-trust steps, once done. */
+  stopped: z.number().optional(),
+  held: z.number().optional(),
+});
+
 const stateSchema = z.strictObject({
   version: z.literal(1),
   /** Dedupe keys of events already written, with when, so each is sent once. */
@@ -73,6 +88,8 @@ const stateSchema = z.strictObject({
    * tip is one of them, after GitHub deleted the merged branch.
    */
   pullHeads: z.record(z.string(), z.strictObject({ at: z.number(), heads: z.array(z.string()) })).default({}),
+  /** Per trust decision id: what the clerk did about it (src/pipeline/trust.ts). */
+  trust: z.record(z.string(), trustEntrySchema).default({}),
 });
 
 export type ClerkState = z.infer<typeof stateSchema>;
@@ -81,7 +98,7 @@ export type ClerkState = z.infer<typeof stateSchema>;
 const SENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export function emptyState(): ClerkState {
-  return { version: 1, sent: {}, readySince: {}, blockedSince: {}, gateMissingSince: {}, heldForMerge: {}, workerMissing: {}, outbox: [], approvals: {}, escalated: {}, tickets: {}, dependencies: {}, scenarios: {}, scenarioTold: {}, pullHeads: {} };
+  return { version: 1, sent: {}, readySince: {}, blockedSince: {}, gateMissingSince: {}, heldForMerge: {}, workerMissing: {}, outbox: [], approvals: {}, escalated: {}, tickets: {}, dependencies: {}, scenarios: {}, scenarioTold: {}, pullHeads: {}, trust: {} };
 }
 
 /**
@@ -126,6 +143,7 @@ export class ClerkStateStore {
       for (const [key, entry] of Object.entries(map)) if (now - entry.at > SENT_RETENTION_MS) delete map[key];
     }
     for (const [key, entry] of Object.entries(state.pullHeads)) if (now - entry.at > SENT_RETENTION_MS) delete state.pullHeads[key];
+    for (const [key, entry] of Object.entries(state.trust)) if (now - entry.at > SENT_RETENTION_MS) delete state.trust[key];
     await writeFileAtomic(this.file, `${JSON.stringify(state, null, 2)}\n`);
   }
 }

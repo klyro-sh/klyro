@@ -1,10 +1,13 @@
 import type { PublicDecision } from "../decisions/model.js";
+import { isTrustDecision } from "../decisions/inbox.js";
 import { isClerkMergeQuestion } from "../pipeline/clerk.js";
 
 /**
- * Starts a clerk run when the owner answers the clerk's merge question on the
- * page, so the merge does not wait for the next scheduled run. The clerk
- * checks the answer, its signature and the PR itself, as on every run. One run
+ * Starts a clerk run when the owner answers the clerk's merge question or a
+ * trust decision on the page (local or over Tailscale, both call it after an
+ * answer), so the merge or the folder-trust answer does not wait for the next
+ * scheduled run. The clerk checks the answer, its signature and the PR or the
+ * session itself, as on every run. One run
  * at a time: an answer given during a run gets one more run after it. A
  * failed run, or one that finds the scheduled clerk busy, leaves the answer to
  * the next scheduled run.
@@ -24,7 +27,7 @@ export function clerkAfterMergeAnswer(run: () => Promise<unknown>, log: (line: s
     }
   };
   return (decision) => {
-    if (!isClerkMergeQuestion(decision)) return;
+    if (!isClerkMergeQuestion(decision) && !isTrustDecision(decision)) return;
     if (running) again = true;
     else void start();
   };

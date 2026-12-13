@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Decision } from "../src/decisions/model.js";
+import { parseDecision } from "../src/decisions/model.js";
 import { clerkAfterMergeAnswer } from "../src/web/merge-answer.js";
+import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 
 const asked = (id: string, session: string, kind: string) => ({ posted: { id, session, kind } }) as unknown as Decision;
 const merge = asked("merge-25-a-b", "clerk", "approval");
@@ -15,6 +17,18 @@ describe("clerkAfterMergeAnswer", () => {
     await settle();
     expect(runs).toBe(0);
     answered(merge);
+    await settle();
+    expect(runs).toBe(1);
+  });
+
+  it("runs the clerk once for a trust decision, and still not for a plain one", async () => {
+    let runs = 0;
+    const answered = clerkAfterMergeAnswer(async () => void runs++, () => {});
+    const file = (posted: Record<string, unknown>) => ({ version: 1, status: "answered", postedAt: "2026-12-10T12:00:00.000Z", digest: "d", posted });
+    answered(parseDecision(file(sampleDecision({ id: "cache" }))));
+    await settle();
+    expect(runs).toBe(0);
+    answered(parseDecision(file(sampleTrustDecision())));
     await settle();
     expect(runs).toBe(1);
   });

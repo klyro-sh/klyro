@@ -1,0 +1,834 @@
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { beforeAll, describe, expect, it } from "vitest";
+import { parseConfig } from "../src/config.js";
+import { Inbox } from "../src/decisions/inbox.js";
+import type { Decision } from "../src/decisions/model.js";
+import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
+import { DecisionError, DecisionStore } from "../src/decisions/store.js";
+import { StatusConflictError } from "../src/github/issues.js";
+import { JOBS } from "../src/install.js";
+import { Clerk, type ClerkReport } from "../src/pipeline/clerk.js";
+import { ClerkStateStore } from "../src/pipeline/state.js";
+import { TRUST_RETRY_MS, trustDecisionId } from "../src/pipeline/trust.js";
+import { activityFile } from "../src/sessions/activity.js";
+import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
+import { SessionService, type TmuxHost } from "../src/sessions/service.js";
+import type { NamedKey, NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
+import { formatIssueRef, type IssueRef, parseIssueRef } from "../src/tickets/ref.js";
+import { TrackRegistry } from "../src/tracks/registry.js";
+import { projectFolderName } from "../src/transcripts.js";
+import { FakeClock, tempDir } from "./helpers.js";
+import { SoftAuthenticator } from "./soft-authenticator.js";
+
+const FIXED_FOLDER = "/tmp/klyro-trust-fixture";
+const ON_NO = " ❯ No, exit\n   Yes, I trust this folder";
+const ON_TRUST = "   No, exit\n ❯ Yes, I trust this folder";
+const W = "klyro-worker-o-r-2-abcdef";
+const M = "klyro-manager-o-r-1";
+const TRACK = "o/r#1";
+const TICKET = "o/r#2";
+const MIN = 60_000;
+
+let fixture = "";
+beforeAll(async () => {
+  fixture = await readFile(join(import.meta.dirname, "fixtures", "trust-prompt-2.1.346.txt"), "utf8");
+});
+
+/** A fake tmux with one screen per session; `Down` moves the cursor to the trust option unless `stuck` is set. */
+class FakeTmux implements TmuxHost {
+  readonly sessions = new Map<string, TmuxSession>();
+  readonly screens = new Map<string, string>();
+  readonly keys: string[] = [];
+  stuck = false;
+  beforeKey: (() => Promise<void>) | undefined;
+  async newSession(options: NewSessionOptions): Promise<void> {
+    this.sessions.set(options.name, { name: options.name, alive: true, createdAt: "" });
+  }
+  async list(): Promise<TmuxSession[]> {
+    return [...this.sessions.values()];
+  }
+  async send(): Promise<void> {}
+  async sendKey(): Promise<void> {}
+  async sendNamedKey(name: string, key: NamedKey): Promise<void> {
+    await this.beforeKey?.();
+    this.keys.push(`${name} ${key}`);
+    if (key === "Down" && !this.stuck) this.screens.set(name, (this.screens.get(name) ?? "").replace(ON_NO, ON_TRUST));
+  }
+  async capture(name: string): Promise<string> {
+    return this.screens.get(name) ?? "";
+  }
+  async kill(name: string): Promise<boolean> {
+    return this.sessions.delete(name);
+  }
+  attachCommand(name: string): readonly string[] {
+    return ["tmux", "attach", name];
+  }
+  keysOf(name: string): string[] {
+    return this.keys.filter((k) => k.startsWith(`${name} `)).map((k) => k.slice(name.length + 1));
+  }
+}
+
+async function world() {
+  const dir = await tempDir();
+  const stateDir = join(dir, "state");
+  await mkdir(stateDir, { recursive: true });
+  const projects = join(dir, "projects");
+  const clock = new FakeClock();
+  const registry = new SessionRegistry(join(stateDir, "sessions.json"), { clock });
+  const tmux = new FakeTmux();
+  const svc = new SessionService({
+    tmux,
+    workspaces: { ensureWorktree: async () => ({ repoDir: "", path: "", branch: "" }), removeWorktree: async () => {} },
+    registry,
+    config: parseConfig({}),
+    stateDir,
+    clock,
+    claudeProjectsDir: projects,
+    home: "/home/owner",
+  });
+  const tracks = new TrackRegistry(join(dir, "tracks.json"));
+  await tracks.add(parseIssueRef(TRACK), new Date(clock.now()));
+  const store = new DecisionStore({ dir: join(stateDir, "decisions"), clock });
+  const passkeys = new PasskeyStore(join(dir, "passkey.json"));
+  const signer = new Signer({ passkeys, clock, origin: "http://localhost:6767" });
+  const key = new SoftAuthenticator();
+  await signer.register(key.register(await signer.registrationOptions()) as never);
+  const inbox = new Inbox({
+    store,
+    passkeys,
+    registry: tracks,
+    events: { append: async () => [] as never },
+    blindPick: async () => ({ state: "failed", error: "not in tests" }),
+    url: "http://localhost:6767/inbox",
+    now: () => clock.now(),
+  });
+  const posts: Array<{ fresh?: boolean; clerk?: boolean }> = [];
+  /** Throws on the next `acted` call when set, then clears itself. */
+  const failActed: { error?: Error; onThrow?: () => void } = {};
+  const storeView = Object.create(store) as DecisionStore;
+  storeView.acted = async (id: string, chosen: string) => {
+    const error = failActed.error;
+    if (error !== undefined) {
+      delete failActed.error;
+      failActed.onThrow?.();
+      throw error;
+    }
+    return store.acted(id, chosen);
+  };
+  const inboxView = {
+    post: (input: unknown, options: { fresh?: boolean; clerk?: boolean } = {}) => {
+      posts.push(options);
+      return inbox.post(input, options);
+    },
+    viewOf: (d: Decision) => inbox.viewOf(d),
+    store: storeView,
+    url: inbox.url,
+  };
+  const stops: Array<{ name: string; keepWorktree: boolean }> = [];
+  const holds: Array<{ ref: string; status: string; from: readonly string[] | undefined }> = [];
+  const fail: { stop?: Error; hold?: Error } = {};
+  const sessions = {
+    list: () => svc.list(),
+    trustProblems: svc.trustProblems.bind(svc),
+    answerTrust: svc.answerTrust.bind(svc),
+    stop: async (name: string, options: { keepWorktree?: boolean } = {}) => {
+      stops.push({ name, keepWorktree: options.keepWorktree === true });
+      if (fail.stop !== undefined) throw fail.stop;
+      tmux.sessions.delete(name);
+      await registry.remove(name);
+      return {} as never;
+    },
+  };
+  const state = new ClerkStateStore(join(stateDir, "clerk.json"));
+  const clerk = (dryRun = false) =>
+    new Clerk({
+      tracks: {
+        read: async () => {
+          throw new Error("not in tests");
+        },
+        readBrief: async () => {
+          throw new Error("not in tests");
+        },
+        setStatus: async (ref: IssueRef, status, options = {}) => {
+          holds.push({ ref: formatIssueRef(ref), status, from: options.from });
+          if (fail.hold !== undefined) throw fail.hold;
+        },
+      },
+      registry: tracks,
+      sessions,
+      events: { append: async () => [] as never },
+      pulls: {
+        linked: async () => [],
+        merge: async () => {},
+        closeIssue: async () => {},
+        viewer: async () => {
+          throw new Error("offline");
+        },
+      },
+      state,
+      stateDir,
+      clock,
+      dryRun,
+      inbox: inboxView,
+    });
+  const run = (dryRun = false): Promise<ClerkReport> => clerk(dryRun).run();
+
+  const prompt = (folder: string) => fixture.replace(FIXED_FOLDER, folder);
+  /** Starts a session at the clean prompt for its own folder. */
+  const add = async (name: string, record: Partial<SessionRecord> & Pick<SessionRecord, "role" | "ref">, options: { folder?: string } = {}) => {
+    const cwd = options.folder ?? (await tempDir());
+    await mkdir(cwd, { recursive: true });
+    const full: SessionRecord = { name, cwd, startedAt: new Date(clock.now() - MIN).toISOString(), ...record };
+    await registry.put(full);
+    tmux.sessions.set(name, { name, alive: true, createdAt: "" });
+    tmux.screens.set(name, prompt(cwd));
+    return full;
+  };
+  const worker = (options: { folder?: string; record?: Partial<SessionRecord> } = {}) =>
+    add(
+      W,
+      {
+        role: "worker",
+        ref: TICKET,
+        track: TRACK,
+        worktree: { repoDir: join(stateDir, "repos", "o", "r"), path: options.folder ?? "", branch: "klyro/2" },
+        ...options.record,
+      },
+      options,
+    );
+  const manager = (options: { folder?: string } = {}) => add(M, { role: "manager", ref: TRACK }, options);
+  const idOf = (r: SessionRecord, folder = r.cwd) => trustDecisionId({ session: r.name, startedAt: r.startedAt, folder });
+
+  /** The owner's passkey-signed answer, given on the page. */
+  const sign = async (id: string, chosen: string) => {
+    const decision = await store.get(id);
+    const options = await signer.answerOptions(decision, chosen, "");
+    const signature = await signer.verifyAnswer(decision, chosen, "", key.sign(options) as never);
+    return store.answer(id, { chosen, by: "page", signature });
+  };
+  const file = (id: string) => join(stateDir, "decisions", `${id}.json`);
+  /** Writes an answer straight into the decision file. */
+  const forge = async (id: string, answer: Record<string, unknown>) => {
+    const json = JSON.parse(await readFile(file(id), "utf8"));
+    await writeFile(file(id), JSON.stringify({ ...json, status: "answered", answer: { note: "", at: new Date(clock.now()).toISOString(), by: "page", ...answer } }));
+  };
+  const decisionFiles = async () => (await readdir(join(stateDir, "decisions")).catch(() => [] as string[])).filter((f) => f.endsWith(".json")).sort();
+
+  return { dir, stateDir, projects, clock, registry, tmux, svc, tracks, store, inbox, state, run, posts, failActed, stops, holds, fail, prompt, worker, manager, idOf, sign, forge, file, decisionFiles };
+}
+
+type World = Awaited<ReturnType<typeof world>>;
+
+async function writeActivity(w: World, name: string, event: string, at = w.clock.now()) {
+  const file = activityFile(w.stateDir, name);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify({ event, at: new Date(at).toISOString() }));
+}
+
+async function writeTranscript(w: World, cwd: string) {
+  const folder = join(w.projects, projectFolderName(cwd));
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "s.jsonl"), "{}\n");
+}
+
+describe("posting a trust decision", () => {
+  it("asks once for a worker and once for a manager, with every text of the brief", async () => {
+    const w = await world();
+    const wr = await w.worker();
+    const mr = await w.manager();
+    await w.run();
+    const open = await w.store.list({ status: "open" });
+    expect(open.map((d) => d.posted.id).sort()).toEqual([w.idOf(wr), w.idOf(mr)].sort());
+    const ofWorker = await w.store.get(w.idOf(wr));
+    expect(ofWorker.posted).toEqual({
+      id: w.idOf(wr),
+      track: TRACK,
+      ticket: TICKET,
+      session: "clerk",
+      kind: "approval",
+      askFirst: "trust-folder",
+      important: false,
+      trust: { session: W, role: "worker", folder: wr.cwd, startedAt: wr.startedAt },
+      question: `Trust \`${wr.cwd}\` for worker o/r#2?`,
+      why: `Claude Code stopped \`${W}\` at its folder-trust prompt; it does nothing until the folder is trusted, and only you decide that.`,
+      evidence: [
+        { fact: `The screen shows Claude Code's folder-trust prompt for \`${wr.cwd}\`.`, source: `klyro session peek ${W}` },
+        { fact: `\`${wr.cwd}\` is Klyro's worktree for o/r#2 on branch klyro/2, from the clone repos/o/r.`, source: "Klyro's session record (sessions.json)" },
+      ],
+      options: [
+        {
+          id: "trust",
+          label: "Trust this folder",
+          effect: `Klyro's clerk checks the prompt again and presses "Yes, I trust this folder" in ${W}; Claude Code may then load this folder's project settings and hooks.`,
+          example: "The worker starts on o/r#2 within a few minutes.",
+        },
+        {
+          id: "dont-trust",
+          label: "Don't trust it",
+          effect: `Klyro's clerk stops ${W}, keeps its worktree, and moves o/r#2 from working to held.`,
+          example: "o/r#2 shows as held until you set it back to ready.",
+        },
+      ],
+      recommended: "trust",
+      recommendedBecause: "It is the worktree Klyro made for this ticket from its own clone.",
+      meanwhile: "The session waits at the prompt and keeps its slot.",
+    });
+    const ofManager = await w.store.get(w.idOf(mr));
+    expect(ofManager.posted).toEqual({
+      id: w.idOf(mr),
+      track: TRACK,
+      session: "clerk",
+      kind: "approval",
+      askFirst: "trust-folder",
+      important: false,
+      trust: { session: M, role: "manager", folder: mr.cwd, startedAt: mr.startedAt },
+      question: `Trust \`${mr.cwd}\` for the manager of o/r#1?`,
+      why: `Claude Code stopped \`${M}\` at its folder-trust prompt; it does nothing until the folder is trusted, and only you decide that.`,
+      evidence: [
+        { fact: `The screen shows Claude Code's folder-trust prompt for \`${mr.cwd}\`.`, source: `klyro session peek ${M}` },
+        { fact: `\`${mr.cwd}\` is Klyro's manager folder for o/r#1 under the state directory.`, source: "Klyro's session record (sessions.json)" },
+      ],
+      options: [
+        {
+          id: "trust",
+          label: "Trust this folder",
+          effect: `Klyro's clerk checks the prompt again and presses "Yes, I trust this folder" in ${M}; Claude Code may then load this folder's project settings and hooks.`,
+          example: "The manager of o/r#1 starts within a few minutes.",
+        },
+        {
+          id: "dont-trust",
+          label: "Don't trust it",
+          effect: `Klyro's clerk stops ${M}; nothing starts it again until you do.`,
+          example: "You look at the folder, then start the manager again with klyro session start manager o/r#1.",
+        },
+      ],
+      recommended: "trust",
+      recommendedBecause: "It is Klyro's own manager folder under the state directory; it holds no repository code.",
+      meanwhile: "The session waits at the prompt and keeps its slot.",
+    });
+    expect(w.posts).toEqual([{ clerk: true }, { clerk: true }]);
+    await w.run();
+    expect(await w.decisionFiles()).toEqual([`${w.idOf(wr)}.json`, `${w.idOf(mr)}.json`].sort());
+    expect(w.tmux.keys).toEqual([]);
+  });
+
+  const refused: Array<[string, (w: World) => Promise<void>]> = [
+    ["the folder line shows another folder", async (w) => {
+      const r = await w.worker();
+      w.tmux.screens.set(W, w.prompt("/other/path"));
+      expect(r.cwd).not.toBe("/other/path");
+    }],
+    ["the folder line is cut short", async (w) => {
+      const r = await w.worker();
+      w.tmux.screens.set(W, w.prompt(`${r.cwd.slice(0, 10)}…`));
+    }],
+    ["an activity record stop is dated after startedAt", async (w) => {
+      await w.worker();
+      await writeActivity(w, W, "stop");
+    }],
+    ["a transcript in the session's project folder is newer than startedAt", async (w) => {
+      const r = await w.worker();
+      await writeTranscript(w, r.cwd);
+    }],
+    ["a numbered menu shows below the prompt", async (w) => {
+      const r = await w.worker();
+      w.tmux.screens.set(W, `${w.prompt(r.cwd).trimEnd()}\n Do you want to proceed?\n ❯ 1. Yes\n`);
+    }],
+    ["the session is the triage session", async (w) => {
+      const cwd = await tempDir();
+      await w.registry.put({ name: "klyro-triage", role: "triage", ref: "friction", cwd, startedAt: new Date(w.clock.now() - MIN).toISOString() });
+      w.tmux.sessions.set("klyro-triage", { name: "klyro-triage", alive: true, createdAt: "" });
+      w.tmux.screens.set("klyro-triage", w.prompt(cwd));
+    }],
+    ["the worker's ticket is on no registered track", async (w) => {
+      await w.worker({ record: { track: "o/r#9" } });
+    }],
+    ["the question would pass 300 characters", async (w) => {
+      const folder = join(await tempDir(), "f".repeat(250), "g".repeat(40));
+      await w.worker({ folder });
+    }],
+  ];
+  it.each(refused)("posts nothing when %s", async (_what, arrange) => {
+    const w = await world();
+    await arrange(w);
+    const sessions = await w.svc.list();
+    expect(sessions.map((s) => s.state)).toEqual(["needs-trust"]);
+    await w.run();
+    expect(await w.decisionFiles()).toEqual([]);
+    expect(w.tmux.keys).toEqual([]);
+  });
+
+  it("asks again as <id>-2 after the first question was withdrawn", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.store.withdraw(id, "for the test");
+    await w.run();
+    expect((await w.store.get(`${id}-2`)).status).toBe("open");
+  });
+
+  it("asks again with fresh after a trust answer whose key was sent, and presses nothing", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.sign(id, "trust");
+    await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
+    expect((await w.state.read()).trust[id]?.sent).toBeDefined();
+    // Claude Code drew the prompt again, cursor on No, exit.
+    w.tmux.screens.set(W, w.prompt(r.cwd));
+    w.posts.length = 0;
+    await w.run();
+    expect((await w.store.get(`${id}-2`)).status).toBe("open");
+    expect(w.posts).toEqual([{ clerk: true, fresh: true }]);
+    expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
+  });
+
+  it("asks nothing new after a don't-trust answer, while the stop keeps failing", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    await w.sign(w.idOf(r), "dont-trust");
+    w.fail.stop = new Error("tmux is gone");
+    for (let i = 0; i < 3; i++) await w.run();
+    expect(await w.decisionFiles()).toEqual([`${w.idOf(r)}.json`]);
+    expect(w.stops.length).toBe(3);
+  });
+});
+
+describe("acting on a trust answer", () => {
+  it("marks it acted on before the first key, presses Down then Enter, records sent, and never presses twice", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.sign(id, "trust");
+    const actedAtKey: boolean[] = [];
+    w.tmux.beforeKey = async () => void actedAtKey.push((await w.store.get(id)).acted?.chosen === "trust");
+    const report = await w.run();
+    expect(actedAtKey).toEqual([true, true]);
+    expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
+    expect(report.actions).toContain(`press "Yes, I trust this folder" in ${W} (${id})`);
+    expect((await w.state.read()).trust[id]?.sent).toBe(w.clock.now());
+    w.tmux.screens.set(W, w.prompt(r.cwd));
+    await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
+  });
+
+  async function actedWithoutKey() {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.sign(id, "trust");
+    // A run that marked it and stopped before any key.
+    await w.store.acted(id, "trust");
+    return { w, r, id };
+  }
+
+  it("presses again within the retry window only, while no key was sent and the session never left the prompt", async () => {
+    const early = await actedWithoutKey();
+    early.w.clock.advance(9 * MIN);
+    await early.w.run();
+    expect(early.w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
+
+    const late = await actedWithoutKey();
+    late.w.clock.advance(11 * MIN);
+    await late.w.run();
+    expect(late.w.tmux.keysOf(W)).toEqual([]);
+
+    const left = await actedWithoutKey();
+    left.w.tmux.screens.set(W, "> working on it\n");
+    await left.w.run();
+    expect((await left.w.state.read()).trust[left.id]?.left).toBeDefined();
+    left.w.tmux.screens.set(W, left.w.prompt(left.r.cwd));
+    left.w.clock.advance(9 * MIN);
+    await left.w.run();
+    expect(left.w.tmux.keysOf(W)).toEqual([]);
+
+    const lost = await actedWithoutKey();
+    const state = await lost.w.state.read();
+    state.trust = {};
+    await lost.w.state.write(state, lost.w.clock.now());
+    lost.w.clock.advance(MIN);
+    await lost.w.run();
+    expect(lost.w.tmux.keysOf(W)).toEqual([]);
+  });
+
+  it("records sent when answerTrust failed after Down, and not when its lock was held", async () => {
+    const moved = await world();
+    const r = await moved.worker();
+    await moved.run();
+    const id = moved.idOf(r);
+    await moved.sign(id, "trust");
+    moved.tmux.stuck = true;
+    const report = await moved.run();
+    expect(moved.tmux.keysOf(W)).toEqual(["Down"]);
+    expect((await moved.state.read()).trust[id]?.sent).toBeDefined();
+    expect(report.notes).toContainEqual(expect.stringMatching(new RegExp(`^${id}: the folder-trust prompt was not answered \\(.*the cursor may now be on`)));
+
+    const locked = await world();
+    const lr = await locked.worker();
+    await locked.run();
+    const lid = locked.idOf(lr);
+    await locked.sign(lid, "trust");
+    await writeFile(join(locked.stateDir, `trust-${W}.lock`), `${process.pid}\n`);
+    const second = await locked.run();
+    expect(locked.tmux.keys).toEqual([]);
+    expect((await locked.state.read()).trust[lid]?.sent).toBeUndefined();
+    expect(second.notes).toContain(`${lid}: the folder-trust prompt was not answered (${W}'s folder-trust prompt is already being answered)`);
+  });
+
+  it("does not act on an unsigned trust answer, even where the track turned signatures off", async () => {
+    const w = await world();
+    await w.tracks.setSwitch(parseIssueRef(TRACK), "requireSignature", "false");
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.forge(id, { chosen: "trust" });
+    const report = await w.run();
+    expect(w.tmux.keys).toEqual([]);
+    expect((await w.store.get(id)).acted).toBeUndefined();
+    expect(report.notes).toContain(`${id}: the answer is not signed (no signature); Klyro does not act on it`);
+  });
+
+  it("does not act on an unsigned or copied don't-trust answer", async () => {
+    const unsigned = await world();
+    const r = await unsigned.worker();
+    await unsigned.run();
+    await unsigned.forge(unsigned.idOf(r), { chosen: "dont-trust" });
+    const report = await unsigned.run();
+    expect(report.notes).toContain(`${unsigned.idOf(r)}: the answer is not signed (no signature); Klyro does not act on it`);
+
+    const copied = await world();
+    const cr = await copied.worker();
+    const mr = await copied.manager();
+    await copied.run();
+    const other = await copied.sign(copied.idOf(mr), "dont-trust");
+    const raw = JSON.parse(await readFile(copied.file(copied.idOf(mr)), "utf8"));
+    await copied.forge(copied.idOf(cr), raw.answer);
+    // The manager's own answer is acted on; the worker's copy is not.
+    expect(other.answer?.signature).toBeDefined();
+    const second = await copied.run();
+    expect(second.notes).toContainEqual(expect.stringMatching(new RegExp(`^${copied.idOf(cr)}: the answer is not signed \\((?!no signature).+\\); Klyro does not act on it$`)));
+    for (const w of [unsigned, copied]) {
+      expect(w.stops.filter((s) => s.name === W)).toEqual([]);
+      expect(w.holds).toEqual([]);
+      expect((await w.store.get(w.idOf(w === unsigned ? r : cr))).acted).toBeUndefined();
+    }
+  });
+
+  it("withdraws an unsigned answer at the clean prompt, and asks again as <id>-2 on the next run", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.forge(id, { chosen: "trust" });
+    const report = await w.run();
+    expect((await w.store.get(id)).withdrawn?.reason).toBe("the answer is not signed");
+    expect(report.actions).toContain(`withdraw ${id}: the answer is not signed`);
+    await expect(w.store.get(`${id}-2`)).rejects.toThrow(/no decision/);
+    await w.run();
+    expect((await w.store.get(`${id}-2`)).status).toBe("open");
+    expect(w.tmux.keys).toEqual([]);
+  });
+
+  it("does nothing when the answer changed while it was marked, and acts on the new answer next run", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.sign(id, "trust");
+    const message = `${id} is now answered "dont-trust", not "trust"; read it again`;
+    w.failActed.error = new DecisionError(message);
+    // The session exits in the same run.
+    w.failActed.onThrow = () => w.tmux.sessions.set(W, { name: W, alive: false, createdAt: "" });
+    const report = await w.run();
+    expect(w.tmux.keys).toEqual([]);
+    expect(report.notes).toContain(`${id}: ${message}`);
+    const after = await w.store.get(id);
+    expect(after.status).toBe("answered");
+    expect(after.acted).toBeUndefined();
+    await w.sign(id, "dont-trust");
+    await w.run();
+    expect((await w.store.get(id)).acted?.chosen).toBe("dont-trust");
+    expect(w.stops).toEqual([{ name: W, keepWorktree: true }]);
+
+    const d = await world();
+    const dr = await d.worker();
+    await d.run();
+    await d.sign(d.idOf(dr), "dont-trust");
+    d.failActed.error = new DecisionError(`${d.idOf(dr)} is now answered "trust", not "dont-trust"; read it again`);
+    await d.run();
+    expect(d.stops).toEqual([]);
+    expect(d.holds).toEqual([]);
+  });
+
+  it("does not take a signed answer copied from another trust decision", async () => {
+    const w = await world();
+    const wr = await w.worker();
+    const mr = await w.manager();
+    await w.run();
+    await w.sign(w.idOf(mr), "trust");
+    const raw = JSON.parse(await readFile(w.file(w.idOf(mr)), "utf8"));
+    await w.forge(w.idOf(wr), raw.answer);
+    const report = await w.run();
+    expect(w.tmux.keysOf(W)).toEqual([]);
+    expect(report.notes).toContainEqual(expect.stringMatching(new RegExp(`^${w.idOf(wr)}: the answer is not signed \\((?!no signature).+\\); Klyro does not act on it$`)));
+  });
+
+  it("acts only on an id the session's own trust gives", async () => {
+    const w = await world();
+    const r = await w.worker();
+    const base = w.idOf(r);
+    const trust = { session: W, role: "worker" as const, folder: r.cwd, startedAt: r.startedAt };
+    const otherId = trustDecisionId({ ...trust, session: M });
+    const posted = (id: string) => ({
+      id,
+      track: TRACK,
+      ticket: TICKET,
+      session: "clerk",
+      kind: "approval",
+      askFirst: "trust-folder",
+      trust,
+      question: "Trust it?",
+      why: "w",
+      evidence: [{ fact: "f", source: "s" }],
+      options: [
+        { id: "trust", label: "Trust this folder", effect: "e", example: "x" },
+        { id: "dont-trust", label: "Don't trust it", effect: "e", example: "x" },
+      ],
+      recommended: "trust",
+      recommendedBecause: "b",
+      meanwhile: "m",
+    });
+    for (const id of [otherId, `${base}-x`, `${base}-01`]) {
+      await w.store.post(posted(id));
+      await w.sign(id, "trust");
+    }
+    const report = await w.run();
+    expect(w.tmux.keys).toEqual([]);
+    for (const id of [otherId, `${base}-x`, `${base}-01`]) {
+      expect(report.notes).toContain(`${id}: its id does not match the session it names; Klyro does not act on it`);
+      expect((await w.store.get(id)).acted).toBeUndefined();
+    }
+
+    const ok = await world();
+    const okr = await ok.worker();
+    const okBase = ok.idOf(okr);
+    await ok.store.post({ ...posted(`${okBase}-2`), trust: { ...trust, folder: okr.cwd, startedAt: okr.startedAt } });
+    await ok.sign(`${okBase}-2`, "trust");
+    const okReport = await ok.run();
+    expect(ok.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
+    expect(okReport.notes.filter((n) => n.includes("does not match"))).toEqual([]);
+  });
+
+  it("does not press for a session restarted under the same name, and asks the new one on its own", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.sign(id, "trust");
+    const t2 = new Date(w.clock.now()).toISOString();
+    w.clock.advance(1000);
+    await w.registry.put({ ...r, startedAt: t2 });
+    const report = await w.run();
+    expect(w.tmux.keys).toEqual([]);
+    expect((await w.store.get(id)).withdrawn?.reason).toBe("the session ended or was restarted");
+    expect(report.actions).toContain(`withdraw ${id}: the session ended or was restarted`);
+    const fresh = w.idOf({ ...r, startedAt: t2 });
+    expect(fresh).not.toBe(id);
+    expect((await w.store.get(fresh)).status).toBe("open");
+  });
+
+  it("does not press when the screen now names another folder", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.sign(id, "trust");
+    w.tmux.screens.set(W, w.prompt("/somewhere/else"));
+    await w.run();
+    expect(w.tmux.keys).toEqual([]);
+    expect((await w.store.get(id)).withdrawn?.reason).toBe("the folder line no longer matches");
+  });
+});
+
+describe("a don't-trust answer", () => {
+  it("stops a worker, keeps its worktree and holds its ticket; stops a manager and holds nothing", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.sign(id, "dont-trust");
+    const report = await w.run();
+    expect(w.stops).toEqual([{ name: W, keepWorktree: true }]);
+    expect(w.holds).toEqual([{ ref: TICKET, status: "held", from: ["working"] }]);
+    expect((await w.store.get(id)).acted?.chosen).toBe("dont-trust");
+    expect(report.actions).toEqual(
+      expect.arrayContaining([`stop ${W} (${id}: you chose not to trust its folder)`, `hold ${TICKET} (${id}: you chose not to trust its folder)`]),
+    );
+    expect(w.tmux.keys).toEqual([]);
+
+    const m = await world();
+    const mr = await m.manager();
+    await m.run();
+    await m.sign(m.idOf(mr), "dont-trust");
+    await m.run();
+    expect(m.stops).toEqual([{ name: M, keepWorktree: true }]);
+    expect(m.holds).toEqual([]);
+  });
+
+  it("tries a failed stop again without holding twice, and counts a ticket no longer working as held", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    await w.sign(w.idOf(r), "dont-trust");
+    w.fail.stop = new Error("busy");
+    const first = await w.run();
+    expect(first.notes).toContain(`${W}: could not be stopped (busy); tried again next run`);
+    delete w.fail.stop;
+    await w.run();
+    expect(w.stops.length).toBe(2);
+    expect(w.holds.length).toBe(1);
+    await w.run();
+    expect(w.stops.length).toBe(2);
+    expect(w.holds.length).toBe(1);
+
+    const c = await world();
+    const cr = await c.worker();
+    await c.run();
+    await c.sign(c.idOf(cr), "dont-trust");
+    c.fail.hold = new StatusConflictError("o/r#2 is review, not working");
+    await c.run();
+    const entry = (await c.state.read()).trust[c.idOf(cr)];
+    expect(entry?.held).toBeDefined();
+    expect(entry?.stopped).toBeDefined();
+    await c.run();
+    await c.run();
+    expect(c.holds.length).toBe(1);
+    expect(c.stops.length).toBe(1);
+  });
+});
+
+describe("closing stale trust decisions", () => {
+  it.each([
+    ["the session is running", async (w: World) => void w.tmux.screens.set(W, "> working on it\n"), "the session left the trust prompt"],
+    ["the session is gone", async (w: World) => void w.tmux.sessions.delete(W), "the session ended or was restarted"],
+    [
+      "the registry holds a new start",
+      async (w: World) => {
+        const r = await w.registry.get(W);
+        await w.registry.put({ ...r!, startedAt: new Date(w.clock.now()).toISOString() });
+      },
+      "the session ended or was restarted",
+    ],
+    [
+      "Klyro saw the session past the prompt",
+      async (w: World) => {
+        const r = await w.registry.get(W);
+        await w.registry.markLeftTrust(W, r!.startedAt, new Date(w.clock.now()).toISOString());
+      },
+      "the session has had a turn or shows another menu",
+    ],
+    ["a newer transcript is in its project folder", async (w: World) => writeTranscript(w, (await w.registry.get(W))!.cwd), "the session has had a turn or shows another menu"],
+    [
+      "another menu shows",
+      // Above the prompt block: only (f) fails; text below the footer would fail (d) first.
+      async (w: World) => void w.tmux.screens.set(W, ` Do you want to proceed?\n ❯ 1. Yes\n${w.tmux.screens.get(W)!}`),
+      "the session has had a turn or shows another menu",
+    ],
+  ])("withdraws an open decision when %s", async (_what, change, reason) => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await change(w);
+    const report = await w.run();
+    expect((await w.store.get(id)).withdrawn?.reason).toBe(reason);
+    expect(report.actions).toContain(`withdraw ${id}: ${reason}`);
+    expect(w.tmux.keys).toEqual([]);
+  });
+
+  it("withdraws an answered, unsigned one the same way", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    await w.forge(id, { chosen: "trust" });
+    w.tmux.screens.set(W, ` Do you want to proceed?\n ❯ 1. Yes\n${w.prompt(r.cwd)}`);
+    await w.run();
+    expect((await w.store.get(id)).withdrawn?.reason).toBe("the session has had a turn or shows another menu");
+  });
+
+  it("keeps an open one whose cursor is on the trust option, with a note", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    const id = w.idOf(r);
+    w.tmux.screens.set(W, w.prompt(r.cwd).replace(ON_NO, ON_TRUST));
+    const report = await w.run();
+    expect((await w.store.get(id)).status).toBe("open");
+    expect(report.notes).toContain(`${id}: the cursor is not on "No, exit"`);
+  });
+});
+
+describe("a dry run", () => {
+  it("posts and presses nothing, and lists what it would", async () => {
+    const w = await world();
+    const r = await w.worker();
+    const dry = await w.run(true);
+    expect(await w.decisionFiles()).toEqual([]);
+    expect(dry.actions).toContain(`would ask in the inbox whether to trust ${r.cwd} for ${W}`);
+    await w.run();
+    const id = w.idOf(r);
+    await w.sign(id, "trust");
+    const again = await w.run(true);
+    expect(w.tmux.keys).toEqual([]);
+    expect((await w.store.get(id)).acted).toBeUndefined();
+    expect(again.actions).toContain(`would press "Yes, I trust this folder" in ${W} (${id})`);
+  });
+});
+
+describe("clerk.json trust entries", () => {
+  it("drops entries older than 30 days, and reads a file written before them as empty", async () => {
+    const w = await world();
+    const state = await w.state.read();
+    expect(state.trust).toEqual({});
+    state.trust = {
+      old: { at: w.clock.now() - 31 * 24 * 60 * MIN, session: W, startedAt: "2026-11-01T00:00:00.000Z" },
+      kept: { at: w.clock.now() - MIN, session: W, startedAt: "2026-12-10T11:59:00.000Z" },
+    };
+    await w.state.write(state, w.clock.now());
+    expect(Object.keys((await w.state.read()).trust)).toEqual(["kept"]);
+    const file = join(w.stateDir, "clerk.json");
+    const { trust: _gone, ...before } = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify(before));
+    expect((await w.state.read()).trust).toEqual({});
+  });
+
+  it("allows one retry within one clerk period", () => {
+    expect(TRUST_RETRY_MS).toBe(JOBS.find((j) => j.name === "clerk")!.intervalSeconds! * 1000);
+  });
+});
+
+describe("the texts", () => {
+  it("tell the manager the clerk answers the prompt, and SPEC no longer says Klyro never does", async () => {
+    const root = join(import.meta.dirname, "..");
+    const skill = await readFile(join(root, "plugin", "skills", "manager", "SKILL.md"), "utf8");
+    expect(skill).toContain(
+      "- `klyro session choose` works only while the screen shows a menu with that option, and never on the folder-trust prompt. Klyro answers that prompt only from the owner's passkey-signed answer to the clerk's trust decision; a manager neither chooses on it nor posts, answers, marks `acted` or withdraws a trust decision.",
+    );
+    expect(skill).toContain(
+      "- A session in `needs-trust` gets a trust decision from the clerk. Only when `klyro decision list` shows none for it after the next clerk run, tell the owner once which session.",
+    );
+    const spec = await readFile(join(root, "SPEC.md"), "utf8");
+    expect(spec).toContain(
+      "Klyro answers that prompt only from the owner's passkey-signed answer to the clerk's trust decision (see \"Session watch\"); until then it shows the session as `needs-trust` and sends nothing.",
+    );
+    expect(spec).not.toContain("Klyro never answers that prompt");
+  });
+});

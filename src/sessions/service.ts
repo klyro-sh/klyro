@@ -44,9 +44,9 @@ export type SessionState = "running" | "needs-trust" | "needs-attention" | "exit
 
 /**
  * Claude Code asks once per repo whether to trust a folder it has not seen,
- * and its default answer is "No, exit". Klyro never answers it: the owner
- * attaches and decides. Until then nothing is sent, so an Enter cannot pick
- * the default.
+ * and its default answer is "No, exit". Klyro answers it only through
+ * `answerTrust`, from the owner's passkey-signed answer to the clerk's trust
+ * decision. Until then nothing is sent, so an Enter cannot pick the default.
  */
 const TRUST_PROMPT = /Yes, I trust this folder|Do you trust the files in this folder/;
 
@@ -480,7 +480,8 @@ export class SessionService {
    * once every check passes with the cursor on `No, exit`, it presses `Down`,
    * waits until a capture passes every check with the cursor on the trust
    * option, and presses `Enter` straight after it. The only code that answers
-   * the trust prompt; nothing calls it yet.
+   * the trust prompt; the clerk calls it on the owner's signed trust answer
+   * (src/pipeline/trust.ts).
    */
   async answerTrust(name: string, expected: TrustPromptTarget): Promise<void> {
     const tmux = this.deps.tmux;
