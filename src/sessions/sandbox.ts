@@ -259,6 +259,8 @@ export const WORKER_DENY: readonly string[] = [
   "Bash(klyro ticket *)",
   "Bash(klyro session *)",
   "Bash(klyro runner*)",
+  // The whole command: options before `accept` would slip past a narrower rule, and a worker needs neither.
+  "Bash(klyro overlaps*)",
   "Bash(klyro clerk*)",
   "Bash(klyro role *)",
   "Bash(klyro janitor*)",

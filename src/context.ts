@@ -38,6 +38,7 @@ import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
 import { triageResumedFile, triageRunsFile } from "./triage-cost.js";
 import { FindingStore } from "./findings.js";
+import { OverlapChecker, OverlapStore } from "./pipeline/overlaps.js";
 import { frictionFile } from "./friction.js";
 import { CLONE_ROOT } from "./root.js";
 import { cleanEndedSession, Janitor } from "./janitor/janitor.js";
@@ -86,6 +87,30 @@ export function trackRegistry(paths: KlyroPaths): TrackRegistry {
 /** The small problems sessions noticed outside their ticket. */
 export function findingStore(deps: Pick<ContextDeps, "paths" | "clock">): FindingStore {
   return new FindingStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
+}
+
+/** The pairs of tickets accepted to run together despite sharing files. */
+export function overlapStore(deps: Pick<ContextDeps, "paths" | "clock">): OverlapStore {
+  return new OverlapStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
+}
+
+/** The overlap check, signed in to GitHub for reads, and the track service it reads through. */
+export async function createOverlapChecker(deps: ContextDeps): Promise<{ checker: OverlapChecker; tracks: TrackService }> {
+  await loadConfig(deps.paths.configFile);
+  const client = await signIn(deps);
+  const tracks = trackServiceFor(deps, client);
+  let login: string | undefined;
+  const checker = new OverlapChecker({
+    tracks,
+    registry: trackRegistry(deps.paths),
+    pulls: {
+      linked: (ticket) => fetchLinkedPulls(client, ticket),
+      files: (pull) => fetchPullFiles(client, pull),
+      viewer: async () => (login ??= (await fetchViewer(client)).login),
+    },
+    accepted: overlapStore(deps),
+  });
+  return { checker, tracks };
 }
 
 /** Away mode, read from the state directory and the config. */

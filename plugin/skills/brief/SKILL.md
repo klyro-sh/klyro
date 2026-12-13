@@ -71,7 +71,10 @@ Run these on every new brief and every revision; a revision needs a new review.
    }
    ```
 
-   A FALSE or UNCLEAR claim needs a `resolution`; a declined finding needs a `reason`. Then `klyro brief write <ticket> --file <file> --reviewed <record> --ready`. Klyro refuses the record when the brief changed after the hash, so edit, hash and record again.
+   A FALSE or UNCLEAR claim needs a `resolution`; a declined finding needs a `reason`.
+6. **Check overlaps.** `klyro overlaps --ticket <ticket> --file <file>` lists the open tickets of the same repo whose briefs or PRs name the same files as this brief, which would conflict at merge time. For each pair, add a "blocked by" dependency so one goes first, merge the two tickets into one, or accept the pair with `klyro overlaps accept <ticket> <other> --reason "<why>"` when they can run together. Its notes say what it could not read.
+
+   Then `klyro brief write <ticket> --file <file> --reviewed <record> --ready`. Klyro refuses the record when the brief changed after the hash, so edit, hash and record again.
 
 ## Revising
 

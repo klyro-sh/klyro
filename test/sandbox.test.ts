@@ -123,6 +123,9 @@ describe("buildSessionSettings", () => {
     // A worker records findings and never dismisses one.
     expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro finding"))).toEqual(["klyro finding add *"]);
     expect(WORKER_DENY).toContain("Bash(klyro finding dismiss*)");
+    // The whole overlaps command: options before `accept` would slip past a narrower rule.
+    expect(WORKER_DENY).toContain("Bash(klyro overlaps*)");
+    expect(EXCLUDED_COMMANDS.filter((c) => c.includes("overlaps"))).toEqual([]);
     // Excluded commands name a subcommand, never a whole program, and none of them is denied.
     for (const pattern of EXCLUDED_COMMANDS) {
       expect(pattern.split(" ").length).toBeGreaterThanOrEqual(3);

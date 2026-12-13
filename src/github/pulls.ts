@@ -210,7 +210,12 @@ export async function squashMerge(client: GitHubClient, pull: IssueRef, headSha:
 /** A PR's changed files with their patches (GitHub returns at most 3000 files). */
 export async function fetchPullFiles(client: GitHubClient, pull: IssueRef): Promise<PullFile[]> {
   const files = await client.paginate(client.rest.pulls.listFiles, { owner: pull.owner, repo: pull.repo, pull_number: pull.number, per_page: 100 });
-  return files.map((f) => ({ filename: f.filename, status: f.status, ...(f.patch !== undefined ? { patch: f.patch } : {}) }));
+  return files.map((f) => ({
+    filename: f.filename,
+    status: f.status,
+    ...(f.patch !== undefined ? { patch: f.patch } : {}),
+    ...(typeof f.previous_filename === "string" ? { previousFilename: f.previous_filename } : {}),
+  }));
 }
 
 /** Closes a ticket as completed, for a PR that merged without closing it. */

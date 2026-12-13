@@ -61,13 +61,13 @@ flowchart LR
 | Path | What lives there |
 | --- | --- |
 | `src/bin.ts`, `src/cli.ts` | The `klyro` entry point and the commander program. |
-| `src/commands/` | One file per command group: `tracks` (and `ticket`), `briefs` (and `hook`), `sessions` (and `worker`), `pipeline` (runner, clerk, events), `decisions` (decision, inbox, passkey), `checks` (quality gate), `roles`, `remote`, `janitor`, `findings`, `extras` (away, snapshot, friction, triage, scorecard, stats, daily). One exception: `admin.ts` registers no command; it builds the admin pages' service for `klyro inbox serve`. |
+| `src/commands/` | One file per command group: `tracks` (and `ticket`), `briefs` (and `hook`), `sessions` (and `worker`), `pipeline` (runner, clerk, events), `decisions` (decision, inbox, passkey), `checks` (quality gate), `roles`, `remote`, `janitor`, `findings`, `overlaps` (the overlap check and accepting a pair), `extras` (away, snapshot, friction, triage, scorecard, stats, daily). One exception: `admin.ts` registers no command; it builds the admin pages' service for `klyro inbox serve`. |
 | `src/refusal.ts` | `Refusal` and `InvalidRequest`: errors the CLI prints and the server answers with 409 and 400. |
 | `src/context.ts` | Builds services from `ContextDeps`; the one place commands and the server get them. |
 | `src/config.ts`, `src/settings.ts`, `src/paths.ts` | The zod config schema, the settings service the CLI and the page share (lock and `settings.log`), and the XDG paths. |
 | `src/github/` | Octokit client: issues and sub-issues (GraphQL), pulls, branch protection, the search cache and its rate spacing, `gh auth token`. |
 | `src/tracks/`, `src/tickets/` | The track registry (`tracks.json`) and service; ticket refs, statuses, briefs and their review hash. |
-| `src/pipeline/` | The runner, the clerk, `clerk.json` state, and dependency checks on PR heads; `actions.ts` holds the runner and clerk runs, merge approval and status moves that the CLI and the page share. |
+| `src/pipeline/` | The runner, the clerk, `clerk.json` state, dependency checks on PR heads, and the overlap check (`overlaps.ts`: tickets of one repo whose briefs or PRs name the same files, and `overlaps.json`); `actions.ts` holds the runner and clerk runs, merge approval and status moves that the CLI and the page share. |
 | `src/sessions/` | Starting, messaging and stopping sessions under tmux; worktrees; the session registry and activity watch; the per-session settings file and sandbox (`sandbox.ts`); git that runs outside the sandbox safely (`safe-git.ts`). |
 | `src/plugin/` | The code behind the plugin's hooks: the guard (`hooks.ts`, `guard-hook.ts`) and activity records. |
 | `src/decisions/` | The decision store and inbox, the blind pick, local and remote passkeys (WebAuthn). |

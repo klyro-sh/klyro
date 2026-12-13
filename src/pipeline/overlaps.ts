@@ -1,0 +1,436 @@
+/**
+ * Overlaps: two tickets of one repo that change the same files conflict at
+ * merge time, and the second worker redoes work. Plain code, no model: it
+ * compares the file names each ticket's brief or PR names, and lists the
+ * pairs that share one. The manager runs it before it readies a ticket
+ * (`klyro overlaps --ticket`), and accepts a pair that may run together.
+ */
+
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import type { Clock } from "../clock.js";
+import { cleanText } from "../findings.js";
+import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import type { LinkedPull } from "../github/pulls.js";
+import { withLock } from "../lock.js";
+import { type Brief, Fences } from "../tickets/brief.js";
+import type { Ticket } from "../tickets/model.js";
+import { formatIssueRef, type IssueRef, sameIssue } from "../tickets/ref.js";
+import type { TicketStatus } from "../tickets/status.js";
+import type { TrackRegistry } from "../tracks/registry.js";
+import type { TrackService } from "../tracks/service.js";
+import { safeText } from "../text.js";
+import type { PullFile } from "./dependencies.js";
+
+// ---------------------------------------------------------------------------
+// The files a brief names
+
+/** The inline code spans of markdown text, outside code fences. */
+export function codeSpans(text: string): string[] {
+  const fences = new Fences();
+  const kept = text
+    .split(/\r?\n/)
+    .map((line) => (fences.step(line) ? "" : line))
+    .join("\n");
+  const spans: string[] = [];
+  for (const match of kept.matchAll(/(`+)([\s\S]*?[^`])\1(?!`)/g)) spans.push((match[2] ?? "").trim());
+  return spans;
+}
+
+const PATH_CHARS = /^[A-Za-z0-9_.@+\-/[\]()]+$/;
+
+/**
+ * The repo path a code span names, or undefined when it names none: a
+ * leading `./` and a trailing line reference (`:12`, `:12-30`) are dropped,
+ * and what is left needs only path characters, a `/`, no leading `/`, no
+ * empty, `.` or `..` segment, and a last segment with an extension.
+ */
+export function repoPath(span: string): string | undefined {
+  let path = span.trim();
+  if (path.startsWith("./")) path = path.slice(2);
+  path = path.replace(/:\d+(?:-\d+)?$/, "");
+  if (!PATH_CHARS.test(path) || !path.includes("/") || path.startsWith("/")) return undefined;
+  const segments = path.split("/");
+  if (segments.some((s) => s === "" || s === "." || s === "..")) return undefined;
+  if (!/^.+\.[A-Za-z0-9]/.test(segments.at(-1) ?? "")) return undefined;
+  return path;
+}
+
+/** The repo paths a brief's `## Goal` and `## Acceptance` name, each once, in order. */
+export function briefFiles(brief: Brief): string[] {
+  const files = new Set<string>();
+  for (const section of [brief.sections.Goal, brief.sections.Acceptance]) {
+    for (const span of codeSpans(section)) {
+      const path = repoPath(span);
+      if (path !== undefined) files.add(path);
+    }
+  }
+  return [...files];
+}
+
+const LOCKFILES = new Set([
+  "package-lock.json",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+  "bun.lock",
+  "Cargo.lock",
+  "Gemfile.lock",
+  "poetry.lock",
+  "uv.lock",
+  "Pipfile.lock",
+  "go.sum",
+  "composer.lock",
+]);
+
+/**
+ * Files nearly every PR touches, so sharing one says nothing: markdown files
+ * in the repo's root, everything under `changes/`, and lockfiles anywhere.
+ */
+export function isSharedFile(path: string): boolean {
+  if (!path.includes("/") && /\.md$/i.test(path)) return true;
+  if (path.startsWith("changes/")) return true;
+  return LOCKFILES.has(path.split("/").at(-1) ?? "");
+}
+
+// ---------------------------------------------------------------------------
+// Accepted pairs: overlaps.json
+
+const acceptedSchema = z.strictObject({
+  /** The two tickets, `owner/repo#n` in lower case, sorted. */
+  pair: z.tuple([z.string().min(1), z.string().min(1)]),
+  at: z.iso.datetime(),
+  reason: z.string().min(1),
+});
+const acceptedFileSchema = z.strictObject({ version: z.literal(1), accepted: z.array(acceptedSchema) });
+
+export type AcceptedPair = z.infer<typeof acceptedSchema>;
+
+export function overlapsFile(stateDir: string): string {
+  return join(stateDir, "overlaps.json");
+}
+
+/** The key a pair is stored under: both refs in lower case, sorted. */
+export function pairKey(a: IssueRef, b: IssueRef): [string, string] {
+  const [first = "", second = ""] = [formatIssueRef(a).toLowerCase(), formatIssueRef(b).toLowerCase()].sort();
+  return [first, second];
+}
+
+function sameRepo(a: IssueRef, b: IssueRef): boolean {
+  return a.owner.toLowerCase() === b.owner.toLowerCase() && a.repo.toLowerCase() === b.repo.toLowerCase();
+}
+
+/** The pairs of tickets the owner or the manager said may run together, whatever files they share. */
+export class OverlapStore {
+  constructor(private readonly deps: { readonly stateDir: string; readonly clock: Clock }) {}
+
+  /** The accepted pairs. A file that does not parse means none, with `problem` saying so. */
+  async read(): Promise<{ accepted: AcceptedPair[]; problem?: string }> {
+    try {
+      return { accepted: await this.load() };
+    } catch (error) {
+      return { accepted: [], problem: `${(error as Error).message}; no pair counts as accepted` };
+    }
+  }
+
+  /** Records that two tickets may run together; accepting the pair again replaces its entry. */
+  async accept(a: IssueRef, b: IssueRef, reason: string): Promise<AcceptedPair> {
+    const why = cleanText(reason, "--reason");
+    if (sameIssue(a, b)) throw new Error(`${formatIssueRef(a)} is named twice; accept a pair of two tickets`);
+    if (!sameRepo(a, b)) throw new Error(`${formatIssueRef(a)} and ${formatIssueRef(b)} are in two repos, so they never overlap`);
+    return withLock(join(this.deps.stateDir, "overlaps.lock"), { clock: this.deps.clock, waitMs: 60_000, retryMs: 100 }, async () => {
+      let accepted: AcceptedPair[];
+      try {
+        accepted = await this.load();
+      } catch (error) {
+        throw new Error(`${(error as Error).message}; nothing was changed: fix it or move it away`);
+      }
+      const pair = pairKey(a, b);
+      const entry: AcceptedPair = { pair, at: new Date(this.deps.clock.now()).toISOString(), reason: why };
+      const kept = accepted.filter((e) => e.pair[0] !== pair[0] || e.pair[1] !== pair[1]);
+      kept.push(entry);
+      await writeFileAtomic(overlapsFile(this.deps.stateDir), `${JSON.stringify({ version: 1, accepted: kept }, null, 2)}\n`);
+      return entry;
+    });
+  }
+
+  private async load(): Promise<AcceptedPair[]> {
+    const file = overlapsFile(this.deps.stateDir);
+    let text: string;
+    try {
+      text = await readFile(file, "utf8");
+    } catch (error) {
+      if (isNotFound(error)) return [];
+      throw error;
+    }
+    const broken = (why: string) => new Error(`${file} cannot be read as Klyro's accepted overlaps (${safeText(why)})`);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch (error) {
+      throw broken((error as Error).message);
+    }
+    const parsed = acceptedFileSchema.safeParse(raw);
+    if (!parsed.success) throw broken(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
+    return parsed.data.accepted;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The check
+
+/** The GitHub reads the check makes for PRs; tests pass a fake. */
+export interface OverlapPulls {
+  linked(ticket: IssueRef): Promise<LinkedPull[]>;
+  files(pull: IssueRef): Promise<PullFile[]>;
+  /** The signed-in GitHub login: only PRs it opened count. */
+  viewer(): Promise<string>;
+}
+
+export interface OverlapDeps {
+  readonly tracks: Pick<TrackService, "read" | "readBrief">;
+  readonly registry: Pick<TrackRegistry, "list">;
+  readonly pulls: OverlapPulls;
+  readonly accepted: Pick<OverlapStore, "read">;
+}
+
+/** A ticket checked with the files of a brief not yet published. */
+export interface DraftTicket {
+  readonly ticket: Ticket;
+  readonly files: readonly string[];
+}
+
+export interface OverlapSide {
+  readonly ref: string;
+  readonly status: TicketStatus;
+  /** The PR counted for it, when there is one. */
+  readonly pull?: string;
+}
+
+export interface Overlap {
+  /** The ticket with the lower issue number. */
+  readonly a: OverlapSide;
+  readonly b: OverlapSide;
+  /** Every file both name, sorted. */
+  readonly files: readonly string[];
+  readonly accepted?: { readonly reason: string; readonly at: string };
+  /** One ticket is directly blocked by the other, still open. */
+  readonly blocked?: { readonly ticket: string; readonly by: string };
+}
+
+export interface OverlapReport {
+  readonly overlaps: Overlap[];
+  readonly notes: string[];
+}
+
+interface Compared {
+  readonly ticket: Ticket;
+  readonly track?: IssueRef;
+  readonly pull?: IssueRef;
+  readonly files: ReadonlySet<string>;
+}
+
+/** Statuses compared at all; `review` and `held` only with the owner's open PR. */
+const COMPARED: ReadonlySet<TicketStatus> = new Set(["ready", "working", "review", "held"]);
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Compares the open tickets of every registered track, paused and closed
+ * tracks included. What cannot be read becomes a note; nothing here fails
+ * the check.
+ */
+export class OverlapChecker {
+  constructor(private readonly deps: OverlapDeps) {}
+
+  /**
+   * Every overlapping pair; with `track`, only pairs with a ticket of it;
+   * with `draft`, only that ticket's pairs, with its files as given (its own
+   * PR is neither read nor shown).
+   */
+  async check(options: { track?: IssueRef; draft?: DraftTicket } = {}): Promise<OverlapReport> {
+    const notes: string[] = [];
+    const candidates: Array<{ ticket: Ticket; track: IssueRef }> = [];
+    const seen = new Set<string>();
+    for (const entry of await this.deps.registry.list()) {
+      const name = formatIssueRef(entry.ref);
+      let view;
+      try {
+        view = await this.deps.tracks.read(entry.ref);
+      } catch (error) {
+        notes.push(`${name}: the track could not be read (${message(error)}); its tickets are not compared`);
+        continue;
+      }
+      if (!view.fresh) notes.push(`${name}: GitHub is rate limited; its tickets are from the copy read at ${view.track.fetchedAt}`);
+      for (const ticket of view.track.tickets) {
+        const key = formatIssueRef(ticket.ref).toLowerCase();
+        if (ticket.closed || seen.has(key)) continue;
+        if (options.draft !== undefined && sameIssue(ticket.ref, options.draft.ticket.ref)) continue;
+        seen.add(key);
+        candidates.push({ ticket, track: entry.ref });
+      }
+    }
+
+    const compared: Compared[] = [];
+    if (options.draft !== undefined) {
+      compared.push({ ticket: options.draft.ticket, files: new Set(options.draft.files.filter((f) => !isSharedFile(f))) });
+    }
+    const viewer = new ViewerOnce(this.deps.pulls, notes);
+    for (const { ticket, track } of candidates) {
+      const files = await this.compare(ticket, viewer, notes);
+      if (files !== undefined) compared.push({ ticket, track, ...files, files: new Set([...files.files].filter((f) => !isSharedFile(f))) });
+    }
+
+    const accepted = await this.deps.accepted.read();
+    if (accepted.problem !== undefined) notes.push(accepted.problem);
+
+    const overlaps: Overlap[] = [];
+    for (const [i, left] of compared.entries()) {
+      for (const right of compared.slice(i + 1)) {
+        if (!sameRepo(left.ticket.ref, right.ticket.ref) || sameIssue(left.ticket.ref, right.ticket.ref)) continue;
+        if (left.pull !== undefined && right.pull !== undefined && sameIssue(left.pull, right.pull)) continue;
+        const draft = options.draft;
+        if (draft !== undefined && !sameIssue(left.ticket.ref, draft.ticket.ref) && !sameIssue(right.ticket.ref, draft.ticket.ref)) continue;
+        const track = options.track;
+        if (track !== undefined && !(left.track !== undefined && sameIssue(left.track, track)) && !(right.track !== undefined && sameIssue(right.track, track))) continue;
+        const files = [...left.files].filter((f) => right.files.has(f)).sort();
+        if (files.length === 0) continue;
+        const [a, b] = left.ticket.ref.number <= right.ticket.ref.number ? [left, right] : [right, left];
+        overlaps.push(pairOf(a, b, files, accepted.accepted));
+      }
+    }
+    overlaps.sort((x, y) => {
+      const rx = x.a.ref.slice(0, x.a.ref.lastIndexOf("#")).toLowerCase();
+      const ry = y.a.ref.slice(0, y.a.ref.lastIndexOf("#")).toLowerCase();
+      return rx < ry ? -1 : rx > ry ? 1 : refNumber(x.a.ref) - refNumber(y.a.ref) || refNumber(x.b.ref) - refNumber(y.b.ref);
+    });
+    return { overlaps, notes };
+  }
+
+  /** A ticket's files and counted PR, or undefined when it is not compared. */
+  private async compare(ticket: Ticket, viewer: ViewerOnce, notes: string[]): Promise<{ files: ReadonlySet<string>; pull?: IssueRef } | undefined> {
+    if (!COMPARED.has(ticket.status)) return undefined;
+    const name = formatIssueRef(ticket.ref);
+    const byBrief = async (): Promise<{ files: ReadonlySet<string> } | undefined> => {
+      const files = await this.briefFiles(ticket.ref, notes);
+      if (files !== undefined) return { files: new Set(files) };
+      notes.push(`${name}: neither its brief nor a pull request gives files to compare; it is left out`);
+      return undefined;
+    };
+
+    const login = await viewer.get();
+    if (login === undefined) return byBrief();
+    let pull: LinkedPull | undefined;
+    try {
+      pull = (await this.deps.pulls.linked(ticket.ref)).find(
+        (p) => p.state === "open" && p.author.toLowerCase() === login.toLowerCase() && sameRepo(p.ref, ticket.ref),
+      );
+    } catch (error) {
+      notes.push(`${name}: its pull requests could not be read (${message(error)}); its brief's files are compared`);
+      return byBrief();
+    }
+    if (pull === undefined) return ticket.status === "review" || ticket.status === "held" ? undefined : byBrief();
+
+    let pullFiles: Set<string>;
+    try {
+      pullFiles = new Set((await this.deps.pulls.files(pull.ref)).flatMap((f) => (f.previousFilename !== undefined ? [f.filename, f.previousFilename] : [f.filename])));
+    } catch (error) {
+      notes.push(`${name}: the files of ${formatIssueRef(pull.ref)} could not be read (${message(error)}); its brief's files are compared`);
+      const brief = await byBrief();
+      return brief === undefined ? undefined : { ...brief, pull: pull.ref };
+    }
+    if (!pull.draft && ticket.status !== "ready") return { files: pullFiles, pull: pull.ref };
+    for (const file of (await this.briefFiles(ticket.ref, notes)) ?? []) pullFiles.add(file);
+    return { files: pullFiles, pull: pull.ref };
+  }
+
+  /** The files a ticket's brief names, or undefined, with a note, when the brief cannot be used. */
+  private async briefFiles(ref: IssueRef, notes: string[]): Promise<string[] | undefined> {
+    const name = formatIssueRef(ref);
+    let read;
+    try {
+      read = await this.deps.tracks.readBrief(ref);
+    } catch (error) {
+      notes.push(`${name}: its brief could not be read (${message(error)})`);
+      return undefined;
+    }
+    if (read.text === undefined) {
+      notes.push(`${name}: it has no brief`);
+      return undefined;
+    }
+    if (read.brief === undefined) {
+      notes.push(`${name}: its brief does not parse`);
+      return undefined;
+    }
+    if (read.review === "untrusted") {
+      notes.push(`${name}: its brief was last edited by someone other than the owner; its files are not compared`);
+      return undefined;
+    }
+    return briefFiles(read.brief);
+  }
+}
+
+/** The signed-in login, read once; a failure is noted once and leaves it undefined. */
+class ViewerOnce {
+  private result: Promise<string | undefined> | undefined;
+  constructor(
+    private readonly pulls: Pick<OverlapPulls, "viewer">,
+    private readonly notes: string[],
+  ) {}
+  get(): Promise<string | undefined> {
+    this.result ??= this.pulls.viewer().then(
+      (login) => login,
+      (error: unknown) => {
+        this.notes.push(`the GitHub login could not be read (${message(error)}); tickets are compared by their briefs' files`);
+        return undefined;
+      },
+    );
+    return this.result;
+  }
+}
+
+function refNumber(ref: string): number {
+  return Number(ref.slice(ref.lastIndexOf("#") + 1));
+}
+
+function side(c: Compared): OverlapSide {
+  return { ref: formatIssueRef(c.ticket.ref), status: c.ticket.status, ...(c.pull !== undefined ? { pull: formatIssueRef(c.pull) } : {}) };
+}
+
+function blockedBy(ticket: Ticket, other: IssueRef): boolean {
+  return ticket.blockedBy.some((b) => !b.closed && sameIssue(b.ref, other));
+}
+
+function pairOf(a: Compared, b: Compared, files: string[], accepted: readonly AcceptedPair[]): Overlap {
+  const key = pairKey(a.ticket.ref, b.ticket.ref);
+  const entry = accepted.find((e) => e.pair[0] === key[0] && e.pair[1] === key[1]);
+  const [blocked, by] = blockedBy(a.ticket, b.ticket.ref) ? [a, b] : blockedBy(b.ticket, a.ticket.ref) ? [b, a] : [];
+  return {
+    a: side(a),
+    b: side(b),
+    files,
+    ...(entry !== undefined ? { accepted: { reason: entry.reason, at: entry.at } } : {}),
+    ...(blocked !== undefined && by !== undefined ? { blocked: { ticket: formatIssueRef(blocked.ticket.ref), by: formatIssueRef(by.ticket.ref) } } : {}),
+  };
+}
+
+/** The most files a line lists; the rest are counted. */
+export const MAX_LISTED_FILES = 10;
+
+/** One line per pair, for the terminal: GitHub text goes through `safeText`. */
+export function overlapLine(o: Overlap): string {
+  const who = (s: OverlapSide) => `${s.ref} (${s.status}${s.pull !== undefined ? `, ${s.pull}` : ""})`;
+  const listed = o.files.slice(0, MAX_LISTED_FILES).map(safeText).join(", ");
+  const more = o.files.length > MAX_LISTED_FILES ? ` and ${o.files.length - MAX_LISTED_FILES} more` : "";
+  const accepted = o.accepted !== undefined ? ` [accepted: ${safeText(o.accepted.reason)}]` : "";
+  const blocked = o.blocked !== undefined ? ` [${o.blocked.ticket} is blocked by ${o.blocked.by}]` : "";
+  return `${who(o.a)} and ${who(o.b)}: ${listed}${more}${accepted}${blocked}`;
+}
+
+/** The report as the command prints it. */
+export function overlapLines(report: OverlapReport): string[] {
+  const lines = report.overlaps.length === 0 ? ["No overlaps."] : report.overlaps.map(overlapLine);
+  return [...lines, ...report.notes.map((n) => `  ${safeText(n)}`)];
+}

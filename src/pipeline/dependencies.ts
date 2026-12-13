@@ -12,6 +12,8 @@ export interface PullFile {
   readonly status: string;
   /** The unified diff; GitHub leaves it out for large or binary diffs. */
   readonly patch?: string;
+  /** A renamed file's old name. */
+  readonly previousFilename?: string;
 }
 
 type Ecosystem = (file: string, patch: string) => string[];

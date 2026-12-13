@@ -50,6 +50,8 @@ export interface FakePull {
    * gate. "none": only statuses set through the REST route count.
    */
   gate: "pass" | "none";
+  /** The files `GET /repos/{owner}/{repo}/pulls/{n}/files` lists. */
+  files: Array<{ filename: string; status: string; previous_filename?: string; patch?: string }>;
 }
 
 /** A commit status as set through `POST /repos/{owner}/{repo}/statuses/{sha}`. */
@@ -143,6 +145,7 @@ export class FakeGitHub {
       closes: [],
       body: "",
       gate: "pass",
+      files: [],
       ...fields,
     };
     this.pulls.push(pull);
@@ -366,6 +369,12 @@ export class FakeGitHub {
         creator: this.login,
       });
       return json(201, { state: body?.state, context: body?.context });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/files$/.exec(path);
+    if (m && method === "GET") {
+      const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${m?.[1]}/${m?.[2]}#${m?.[3]}`.toLowerCase());
+      if (pull === undefined) return json(404, { message: "Not Found" });
+      return json(200, pull.files);
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)$/.exec(path);
     if (m && (method === "GET" || method === "PATCH")) {

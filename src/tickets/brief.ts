@@ -76,7 +76,7 @@ export class BriefError extends Error {
  * Tracks code fences line by line. A fence closes only with the same
  * character it opened with, as in CommonMark.
  */
-class Fences {
+export class Fences {
   private openMark: { char: string; length: number } | undefined;
   /** True when this line is a fence line or inside a fence. */
   step(line: string): boolean {
