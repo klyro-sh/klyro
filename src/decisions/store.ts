@@ -10,6 +10,7 @@ import {
   type BlindPick,
   DECISION_ID,
   type Decision,
+  decisionFile,
   defaultId,
   digestOf,
   parseDecision,
@@ -78,6 +79,7 @@ export class DecisionStore {
             postedAt: now.toISOString(),
             digest: digestOf(posted),
             posted,
+            rawPosted: posted,
             ...(posted.important ? { blindPick: { state: "pending" } as const } : {}),
           };
           await this.write(decision);
@@ -229,7 +231,8 @@ export class DecisionStore {
 
   private async write(decision: Decision): Promise<void> {
     await ensurePrivateDir(this.deps.dir);
-    await writeFileAtomic(this.file(decision.posted.id), `${JSON.stringify(decision, null, 2)}\n`);
+    // `posted` goes back exactly as the file held it, so defaults filled in on reading never change its digest.
+    await writeFileAtomic(this.file(decision.posted.id), `${JSON.stringify(decisionFile(decision), null, 2)}\n`);
   }
 
   private locked<T>(fn: () => Promise<T>): Promise<T> {

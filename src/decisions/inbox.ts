@@ -3,7 +3,7 @@ import type { EventBus } from "../events/bus.js";
 import { parseIssueRef, sameIssue } from "../tickets/ref.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
-import { type BlindPick, type Decision, needsSignature, optionLabel } from "./model.js";
+import { type BlindPick, type Decision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
 import { checkSignedAnswer, type PasskeyStore, type SignatureCheck, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
 import { DecisionError, type DecisionStore } from "./store.js";
@@ -24,7 +24,8 @@ export interface InboxDeps {
 }
 
 export interface DecisionView {
-  readonly decision: Decision;
+  /** Without `rawPosted`: the view is what the CLI and the API print. */
+  readonly decision: PublicDecision;
   /** Whether an answer must be signed with the owner's passkey. */
   readonly needsSignature: boolean;
   readonly signature: SignatureCheck;
@@ -62,9 +63,15 @@ export class Inbox {
     return this.deps.url;
   }
 
-  /** Posts a decision; an important one then gets its blind pick, which can take a few minutes. */
-  async post(input: unknown, options: { fresh?: boolean } = {}): Promise<{ decision: Decision; created: boolean }> {
-    const result = await this.deps.store.post(input, options);
+  /**
+   * Posts a decision; an important one then gets its blind pick, which can take a few minutes.
+   * A "trust-folder" decision is posted only by Klyro's clerk (`clerk: true`), never by a session.
+   */
+  async post(input: unknown, options: { fresh?: boolean; clerk?: boolean } = {}): Promise<{ decision: Decision; created: boolean }> {
+    if (options.clerk !== true && isTrustInput(input)) {
+      throw new DecisionError('only Klyro\'s clerk asks the owner to trust a folder; a session cannot post an "askFirst": "trust-folder" decision');
+    }
+    const result = await this.deps.store.post(input, options.fresh !== undefined ? { fresh: options.fresh } : {});
     // Only the post that created it runs the pick; a repeated post leaves it alone.
     if (result.created && result.decision.blindPick?.state === "pending") {
       let pick: BlindPick;
@@ -91,7 +98,7 @@ export class Inbox {
     const required = needsSignature(decision, await this.requireSignature(decision));
     const signature = await checkSignedAnswer(decision, this.deps.passkeys, this.deps.remoteKeys);
     const settled = decision.status === "answered" && (!required || signature.state === "signed");
-    return { decision, needsSignature: required, signature, settled };
+    return { decision: publicDecision(decision), needsSignature: required, signature, settled };
   }
 
   /**
@@ -128,7 +135,9 @@ export class Inbox {
           type: "decision-answered",
           ...(answered.posted.ticket !== undefined ? { ticket: answered.posted.ticket } : {}),
           ...(answered.posted.pr !== undefined ? { pr: answered.posted.pr } : {}),
-          detail: `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature !== undefined ? "; signed with the owner's passkey" : ""}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
+          detail: isTrustDecision(answered)
+            ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}); Klyro's clerk acts on it; do nothing.`
+            : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature !== undefined ? "; signed with the owner's passkey" : ""}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
         },
       ]);
     } catch {
@@ -144,4 +153,16 @@ export class Inbox {
     // Signing stays on unless the track turned it off.
     return entry?.switches.requireSignature !== false;
   }
+}
+
+/** A decision that asks the owner to trust a folder: only Klyro's clerk posts, acts on or withdraws it. */
+export function isTrustDecision(decision: Pick<Decision, "posted">): boolean {
+  return decision.posted.askFirst === "trust-folder";
+}
+
+/** Whether input someone wants to post asks for folder trust, in any form. */
+function isTrustInput(input: unknown): boolean {
+  if (input === null || typeof input !== "object") return false;
+  const value = input as Record<string, unknown>;
+  return value.askFirst === "trust-folder" || value.trust !== undefined;
 }

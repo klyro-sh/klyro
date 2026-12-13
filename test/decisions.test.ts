@@ -1,13 +1,13 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type Decision, digestOf } from "../src/decisions/model.js";
+import { type Decision, decisionSchema, digestOf, needsSignature, postProblems } from "../src/decisions/model.js";
 import { checkSignedAnswer, PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { BLIND_TIMEOUT_MS } from "../src/decisions/blind.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
-import { sampleDecision } from "./decision-fixtures.js";
+import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
@@ -219,5 +219,125 @@ describe("passkey signing", () => {
     const record = JSON.parse(await readFile(file, "utf8"));
     await writeFile(file, JSON.stringify({ ...record, id: "another" }));
     expect(await checkSignedAnswer(answered, w.passkeys)).toMatchObject({ state: "invalid", why: /another passkey/ });
+  });
+});
+
+describe("trust-folder decisions", () => {
+  async function registered() {
+    const w = await world();
+    const key = new SoftAuthenticator();
+    await w.signer.register(key.register(await w.signer.registrationOptions()) as never);
+    return { ...w, key };
+  }
+
+  async function signed(w: Awaited<ReturnType<typeof registered>>, decision: Decision, chosen: string) {
+    const options = await w.signer.answerOptions(decision, chosen, "");
+    const signature = await w.signer.verifyAnswer(decision, chosen, "", w.key.sign(options) as never);
+    return w.store.answer(decision.posted.id, { chosen, by: "page", signature });
+  }
+
+  it("always needs a signature, whatever the track's switch says; other kinds keep the switch", () => {
+    const trust = { posted: { askFirst: "trust-folder" } } as unknown as Decision;
+    const merge = { posted: { askFirst: "merge" } } as unknown as Decision;
+    expect(needsSignature(trust, false)).toBe(true);
+    expect(needsSignature(trust, true)).toBe(true);
+    expect(needsSignature(merge, false)).toBe(false);
+    expect(needsSignature(merge, true)).toBe(true);
+  });
+
+  it("accepts a complete trust decision and refuses each broken one", () => {
+    expect(postProblems(sampleTrustDecision())).toEqual([]);
+    const { trust, ...withoutTrust } = sampleTrustDecision() as unknown as Record<string, unknown> & { trust: Record<string, unknown> };
+    expect(postProblems({ ...sampleDecision(), trust })).toContainEqual(expect.stringMatching(/^trust: trust is given exactly when/));
+    expect(postProblems(withoutTrust)).toEqual([expect.stringMatching(/^trust: trust is given exactly when/)]);
+    expect(postProblems(sampleTrustDecision({ session: "klyro-manager-o-r-1" }))).toEqual([expect.stringMatching(/^session: .*posted by "clerk"/)]);
+    expect(postProblems(sampleTrustDecision({ id: "w-1" }))).toEqual([expect.stringMatching(/^id: .*starts with "trust-"/)]);
+    expect(postProblems(sampleTrustDecision({ id: undefined }))).toEqual([expect.stringMatching(/^id: .*starts with "trust-"/)]);
+    expect(postProblems(sampleTrustDecision({ trust: { ...trust, folder: "work/o" } }))).toEqual([expect.stringMatching(/^trust\.folder: must be an absolute path/)]);
+    expect(postProblems(sampleTrustDecision({ trust: { ...trust, extra: 1 } }))).not.toEqual([]);
+  });
+
+  it("is posted only with the clerk's option", async () => {
+    const w = await world();
+    const inbox = new Inbox({
+      store: w.store,
+      passkeys: w.passkeys,
+      registry: { list: async () => [] },
+      events: { append: async () => [] as never },
+      blindPick: async () => ({ state: "failed", error: "off" }),
+      url: "http://localhost/inbox",
+      now: () => w.clock.now(),
+    });
+    await expect(inbox.post(sampleTrustDecision())).rejects.toThrow(/only Klyro's clerk/);
+    await expect(inbox.post({ ...sampleDecision(), askFirst: "trust-folder" })).rejects.toThrow(/only Klyro's clerk/);
+    await expect(w.store.get("trust-w-1")).rejects.toThrow(/no decision/);
+    const { decision, created } = await inbox.post(sampleTrustDecision(), { clerk: true });
+    expect(created).toBe(true);
+    expect(decision.posted.trust?.folder).toBe("/work/o/r/2");
+  });
+
+  it("stops counting as signed when the file is edited after signing, for every kind", async () => {
+    const w = await registered();
+    const file = (id: string) => join(w.dir, "decisions", `${id}.json`);
+    const { decision } = await w.store.post(sampleTrustDecision());
+    await signed(w, decision, "trust");
+    expect(await checkSignedAnswer(await w.store.get("trust-w-1"), w.passkeys)).toEqual({ state: "signed" });
+    const original = JSON.parse(await readFile(file("trust-w-1"), "utf8"));
+    for (const change of [{ folder: "/elsewhere" }, { session: "klyro-worker-other" }, { startedAt: "2026-12-10T11:30:00.000Z" }]) {
+      await writeFile(file("trust-w-1"), JSON.stringify({ ...original, posted: { ...original.posted, trust: { ...original.posted.trust, ...change } } }));
+      expect(await checkSignedAnswer(await w.store.get("trust-w-1"), w.passkeys)).toEqual({ state: "invalid", why: "the decision changed after signing" });
+    }
+
+    const merge = (await w.store.post(sampleDecision({ id: "merge-x", askFirst: "merge" }))).decision;
+    await signed(w, merge, "disk");
+    expect(await checkSignedAnswer(await w.store.get("merge-x"), w.passkeys)).toEqual({ state: "signed" });
+    const text = JSON.parse(await readFile(file("merge-x"), "utf8"));
+    await writeFile(file("merge-x"), JSON.stringify({ ...text, posted: { ...text.posted, question: "Ship something else?" } }));
+    const edited = await w.store.get("merge-x");
+    expect(await checkSignedAnswer(edited, w.passkeys)).toEqual({ state: "invalid", why: "the decision changed after signing" });
+    // Nor can such a decision be signed again.
+    await expect(w.signer.answerOptions(edited, "disk", "")).rejects.toThrow(/changed after signing/);
+  });
+
+  it("refuses to verify an answer whose challenge was issued before the file changed", async () => {
+    const w = await registered();
+    const { decision } = await w.store.post(sampleTrustDecision());
+    const options = await w.signer.answerOptions(decision, "trust", "");
+    const raw = { ...decision.rawPosted, trust: { ...(decision.rawPosted.trust as object), folder: "/elsewhere" } };
+    await expect(w.signer.verifyAnswer({ ...decision, rawPosted: raw }, "trust", "", w.key.sign(options) as never)).rejects.toThrow(/changed after signing/);
+  });
+
+  it("does not move a signed answer to another session or folder", async () => {
+    const w = await registered();
+    const { decision } = await w.store.post(sampleTrustDecision());
+    const answered = await signed(w, decision, "trust");
+    const trust = answered.posted.trust!;
+    for (const other of [{ ...trust, session: "klyro-worker-o-r-3-123456" }, { ...trust, folder: "/work/o/r/3" }]) {
+      const copy = (await w.store.post(sampleTrustDecision({ id: "trust-copy", trust: other }), { fresh: true })).decision;
+      const file = join(w.dir, "decisions", `${copy.posted.id}.json`);
+      const stored = JSON.parse(await readFile(file, "utf8"));
+      // With the copy's own digest, and with the signed decision's digest kept.
+      for (const digest of [stored.digest, answered.digest]) {
+        await writeFile(file, JSON.stringify({ ...stored, digest, status: "answered", answer: answered.answer }));
+        expect((await checkSignedAnswer(await w.store.get(copy.posted.id), w.passkeys)).state).toBe("invalid");
+      }
+    }
+  });
+
+  it("keeps an older file's posted as it was, so its signature still verifies", async () => {
+    const w = await registered();
+    const posted = { ...sampleDecision({ id: "old-1", askFirst: "merge" }), track: "o/r#1", ticket: "o/r#2" };
+    const file = join(w.dir, "decisions", "old-1.json");
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ version: 1, status: "open", postedAt: "2026-12-01T00:00:00.000Z", digest: digestOf(posted), posted }));
+    const read = await w.store.get("old-1");
+    expect(read.posted).toMatchObject({ kind: "decision", important: false });
+    await signed(w, read, "disk");
+    expect(await checkSignedAnswer(await w.store.get("old-1"), w.passkeys)).toEqual({ state: "signed" });
+    await w.store.acted("old-1", "disk");
+    const onDisk = JSON.parse(await readFile(file, "utf8"));
+    expect(onDisk.posted).toEqual(posted);
+    expect(onDisk).not.toHaveProperty("rawPosted");
+    expect(decisionSchema.safeParse(onDisk).success).toBe(true);
   });
 });

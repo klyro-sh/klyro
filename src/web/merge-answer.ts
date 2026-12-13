@@ -1,4 +1,4 @@
-import type { Decision } from "../decisions/model.js";
+import type { PublicDecision } from "../decisions/model.js";
 import { isClerkMergeQuestion } from "../pipeline/clerk.js";
 
 /**
@@ -9,7 +9,7 @@ import { isClerkMergeQuestion } from "../pipeline/clerk.js";
  * failed run, or one that finds the scheduled clerk busy, leaves the answer to
  * the next scheduled run.
  */
-export function clerkAfterMergeAnswer(run: () => Promise<unknown>, log: (line: string) => void): (decision: Decision) => void {
+export function clerkAfterMergeAnswer(run: () => Promise<unknown>, log: (line: string) => void): (decision: PublicDecision) => void {
   let running = false;
   let again = false;
   const start = async (): Promise<void> => {

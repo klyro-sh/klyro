@@ -14,7 +14,7 @@ import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import type { AdminAction } from "../web/shared-admin.js";
-import type { AnswerSignature, Decision } from "./model.js";
+import { type AnswerSignature, type Decision, digestOf } from "./model.js";
 import { MAX_REMOTE_KEYS, type RemoteKeyStore } from "./remote-keys.js";
 
 /**
@@ -78,6 +78,14 @@ export class PasskeyStore {
     await rm(this.file, { force: true });
     return had;
   }
+}
+
+/** Why a decision cannot be signed or count as signed: its file no longer matches its digest. */
+const CHANGED_AFTER_SIGNING = "the decision changed after signing";
+
+/** Whether the decision's posted content, as its file holds it, still has the digest an answer is bound to. */
+export function digestHolds(decision: Pick<Decision, "rawPosted" | "digest">): boolean {
+  return digestOf(decision.rawPosted) === decision.digest;
 }
 
 /** The bytes the owner signs to answer `decision` with `chosen` and `note`. */
@@ -316,6 +324,7 @@ export class Signer {
     const keys = await this.keys();
     if (keys.length === 0) throw new SignatureError(this.local ? "no passkey is registered yet; register one on the inbox page" : "no passkey is registered for this page yet");
     if (!decision.posted.options.some((o) => o.id === chosen)) throw new SignatureError(`${decision.posted.id} has no option "${chosen}"`);
+    if (!digestHolds(decision)) throw new SignatureError(`${decision.posted.id}: ${CHANGED_AFTER_SIGNING}; it cannot be signed`);
     const nonce = randomBytes(16);
     const challenge = answerChallenge(nonce, decision, chosen, note);
     const options = await this.requestOptions(keys, challenge);
@@ -392,6 +401,7 @@ export class Signer {
       throw new SignatureError("the signature is for another answer");
     }
     if (issued.digest !== decision.digest) throw new SignatureError(`${decision.posted.id} changed while you were signing; read it again`);
+    if (!digestHolds(decision)) throw new SignatureError(`${decision.posted.id}: ${CHANGED_AFTER_SIGNING}; it cannot be signed`);
     const key = await this.keyFor(assertion);
     const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
     await this.saveCounter(key, verified.newCounter);
@@ -512,6 +522,8 @@ export type SignatureCheck = { readonly state: "signed" } | { readonly state: "u
 export async function checkSignedAnswer(decision: Decision, passkeys: PasskeyStore, remoteKeys?: RemoteKeyStore): Promise<SignatureCheck> {
   const answer = decision.answer;
   if (answer?.signature === undefined) return { state: "unsigned" };
+  // The challenge is rebuilt from the stored digest, so the content must still have that digest.
+  if (!digestHolds(decision)) return { state: "invalid", why: CHANGED_AFTER_SIGNING };
   const local = await passkeys.read().catch(() => undefined);
   const remote = local?.id === answer.signature.credentialId ? undefined : (await remoteKeys?.list().catch(() => []))?.find((k) => k.id === answer.signature?.credentialId);
   if (local === undefined && remote === undefined) return { state: "invalid", why: "no passkey is registered" };

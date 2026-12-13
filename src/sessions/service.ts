@@ -51,6 +51,9 @@ const TRUST_PROMPT = /Yes, I trust this folder|Do you trust the files in this fo
  */
 const MENU_PROMPT = /Enter to confirm|Do you want to proceed|❯\s*\d+\.\s/;
 
+/** How long `list` and `capture` wait for the registry's lock to record `leftTrustAt`; past it they skip. */
+const LEFT_TRUST_WAIT_MS = 5_000;
+
 /** States in which a worker holds a working slot. */
 const LIVE: ReadonlySet<SessionState> = new Set(["running", "needs-trust", "needs-attention"]);
 
@@ -231,13 +234,18 @@ export class SessionService {
     const now = this.deps.clock.now();
     let state = v.state;
     let changedAt: number | undefined;
+    let read = false;
     if (v.state === "running") {
       const screen = await this.deps.tmux.capture(v.record.name).catch(() => undefined);
       if (screen !== undefined) {
+        read = true;
         state = screenState(screen);
         changedAt = await screenChangedAt(this.deps.stateDir, v.record.name, screen, now).catch(() => undefined);
       }
     }
+    // Seen past the trust prompt: running with its screen read, another menu, or exited.
+    const seen = (state === "running" && read) || state === "needs-attention" || state === "exited";
+    const marked = seen ? await this.markLeftTrust(v.record) : v.record;
     const record = await readActivity(this.deps.stateDir, v.record.name).catch(() => undefined);
     const mtime = await transcriptMtime(record?.transcriptPath);
     const activity = deriveActivity({
@@ -248,7 +256,24 @@ export class SessionService {
       startedAt: Date.parse(v.record.startedAt),
       now,
     });
-    return { ...v, state, activity };
+    return { ...v, record: marked, state, activity };
+  }
+
+  /**
+   * Records, once, that a session got past the folder-trust prompt. Best-effort:
+   * it never takes the sessions lock (`startWorkerLocked` lists while holding
+   * it), waits at most LEFT_TRUST_WAIT_MS for the registry's own lock, and a
+   * failure leaves the record as it was.
+   */
+  private async markLeftTrust(record: SessionRecord): Promise<SessionRecord> {
+    if (record.leftTrustAt !== undefined) return record;
+    const at = new Date(this.deps.clock.now()).toISOString();
+    try {
+      const set = await this.deps.registry.markLeftTrust(record.name, record.startedAt, at, { waitMs: LEFT_TRUST_WAIT_MS });
+      return set ? { ...record, leftTrustAt: at } : record;
+    } catch {
+      return record;
+    }
   }
 
   /** Finds a session by its name, or by the ticket or track it runs. */
@@ -318,7 +343,10 @@ export class SessionService {
   async capture(nameOrRef: string, lines?: number): Promise<string> {
     const session = await this.find(nameOrRef);
     if (session.state === "gone") throw new SessionError(`${session.record.name} has no tmux session left to read`);
-    return this.deps.tmux.capture(session.record.name, lines);
+    const screen = await this.deps.tmux.capture(session.record.name, lines);
+    // Only a whole screen tells: a few lines from its bottom may miss the prompt.
+    if (lines === undefined && screenState(screen) !== "needs-trust") await this.markLeftTrust(session.record);
+    return screen;
   }
 
   /**

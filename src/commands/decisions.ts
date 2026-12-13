@@ -7,9 +7,9 @@ import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, createInbox, createWebViews, enrollmentStore, eventBus, feedWatch, rolesSource, serveRecordStore, sessionTerminals, settingsService, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
-import type { DecisionView } from "../decisions/inbox.js";
+import { type DecisionView, isTrustDecision } from "../decisions/inbox.js";
 import { optionLabel } from "../decisions/model.js";
-import { startInboxServer } from "../web/server.js";
+import { startInboxServer, TRUST_ONLY_CLERK, withdraw } from "../web/server.js";
 import { awayControl, portalActions } from "../web/actions.js";
 import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
@@ -107,6 +107,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
     .action(async (id: string, option: string) => {
       const box = await inbox();
       const view = await box.view(id);
+      if (isTrustDecision(view.decision)) throw new Error(TRUST_ONLY_CLERK(id));
       if (!view.settled) throw new Error(`${id} has no answer you may act on: ${formatState(view)}`);
       await box.store.acted(id, option);
       print(`Recorded: ${id} acted on with ${option}.`);
@@ -117,8 +118,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
     .description("Take a decision back, so a late answer is refused")
     .requiredOption("--reason <text>", "why it is no longer needed")
     .action(async (id: string, options: { reason: string }) => {
-      await (await inbox()).store.withdraw(id, options.reason);
-      print(`Withdrew ${id}.`);
+      print((await withdraw(await inbox(), id, options.reason)).text);
     });
 
   decision

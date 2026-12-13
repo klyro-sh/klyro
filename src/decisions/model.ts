@@ -8,8 +8,12 @@ import { parseIssueRef } from "../tickets/ref.js";
  * page; an answer to an "ask first" decision is signed with a passkey.
  */
 
-/** Risky actions whose answer needs the owner's passkey, unless the track turned signatures off. */
-export const ASK_FIRST = ["merge", "production", "delete-data", "message-people", "loosen-access", "breaking-changes"] as const;
+/**
+ * Risky actions whose answer needs the owner's passkey, unless the track
+ * turned signatures off. "trust-folder" is always signed, whatever the track
+ * says: trusting a folder lets Claude Code load its project settings and hooks.
+ */
+export const ASK_FIRST = ["merge", "production", "delete-data", "message-people", "loosen-access", "breaking-changes", "trust-folder"] as const;
 export type AskFirst = (typeof ASK_FIRST)[number];
 
 export const DECISION_ID = /^[a-z0-9][a-z0-9._-]{0,119}$/;
@@ -28,6 +32,18 @@ const issueRef = z.string().refine(
 );
 
 const text = (max: number) => z.string().trim().min(1).max(max);
+
+/** The session a trust-folder decision is about: the folder Claude Code asks to trust, and the exact session instance. */
+export const trustSchema = z.strictObject({
+  /** The tmux session name. */
+  session: text(120),
+  role: z.enum(["worker", "manager"]),
+  /** An absolute path. */
+  folder: z.string().min(1).max(4096).refine((path) => path.startsWith("/"), { message: "must be an absolute path" }),
+  /** The session record's start time. */
+  startedAt: z.iso.datetime(),
+});
+export type TrustTarget = z.infer<typeof trustSchema>;
 
 export const optionSchema = z.strictObject({
   id: z.string().regex(OPTION_ID, "use lowercase letters, digits and dashes"),
@@ -61,8 +77,17 @@ export const postSchema = z
     askFirst: z.enum(ASK_FIRST).optional(),
     /** A second agent that never sees the recommendation picks too, and both picks are shown. */
     important: z.boolean().default(false),
+    /** Only on a "trust-folder" decision, which only Klyro's clerk posts. */
+    trust: trustSchema.optional(),
   })
   .superRefine((value, ctx) => {
+    if ((value.trust !== undefined) !== (value.askFirst === "trust-folder")) {
+      ctx.addIssue({ code: "custom", path: ["trust"], message: 'trust is given exactly when askFirst is "trust-folder"' });
+    }
+    if (value.trust !== undefined) {
+      if (value.session !== "clerk") ctx.addIssue({ code: "custom", path: ["session"], message: 'a trust-folder decision is posted by "clerk"' });
+      if (value.id?.startsWith("trust-") !== true) ctx.addIssue({ code: "custom", path: ["id"], message: 'a trust-folder decision has an id that starts with "trust-"' });
+    }
     const ids = value.options.map((o) => o.id);
     const dup = ids.find((id, i) => ids.indexOf(id) !== i);
     if (dup !== undefined) ctx.addIssue({ code: "custom", path: ["options"], message: `option id "${dup}" appears twice` });
@@ -111,15 +136,37 @@ export const decisionSchema = z.strictObject({
   withdrawn: z.strictObject({ reason: z.string(), at: z.iso.datetime() }).optional(),
 });
 
-export interface Decision extends Omit<z.infer<typeof decisionSchema>, "posted"> {
+/** A decision as the CLI and the API show it. */
+export interface PublicDecision extends Omit<z.infer<typeof decisionSchema>, "posted"> {
   readonly posted: PostedDecision;
+}
+
+export interface Decision extends PublicDecision {
+  /**
+   * `posted` exactly as the file holds it, before schema defaults were filled
+   * in. Only this is written back, and the digest is checked against it. It
+   * lives only in memory: never in the file under this name, nor in output.
+   */
+  readonly rawPosted: Readonly<Record<string, unknown>>;
 }
 
 /** Reads a decision file; throws when it is not one. */
 export function parseDecision(value: unknown): Decision {
   const decision = decisionSchema.parse(value);
   const posted = postSchema.parse(decision.posted) as PostedDecision;
-  return { ...decision, posted: { ...posted, id: String(decision.posted.id) } };
+  return { ...decision, posted: { ...posted, id: String(decision.posted.id) }, rawPosted: decision.posted };
+}
+
+/** The decision as it is shown, without `rawPosted`. */
+export function publicDecision(decision: PublicDecision): PublicDecision {
+  const { rawPosted: _raw, ...shown } = decision as Decision;
+  return shown;
+}
+
+/** The decision as its file holds it. */
+export function decisionFile(decision: Decision): z.infer<typeof decisionSchema> {
+  const { rawPosted, ...rest } = decision;
+  return { ...rest, posted: { ...rawPosted } };
 }
 
 /** Problems with a decision a session wants to post, one line each. */
@@ -141,7 +188,7 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-export function digestOf(posted: PostedDecision): string {
+export function digestOf(posted: Readonly<Record<string, unknown>>): string {
   return createHash("sha256").update(canonicalJson(posted)).digest("hex");
 }
 
@@ -158,10 +205,12 @@ export function defaultId(question: string, now: Date): string {
 }
 
 /** Whether an answer to this decision needs the owner's passkey. */
-export function needsSignature(decision: Decision, requireSignature: boolean): boolean {
+export function needsSignature(decision: Pick<Decision, "posted">, requireSignature: boolean): boolean {
+  // Trusting a folder weakens a safety check, so it is signed whatever the track's switch says (SPEC "Signed changes").
+  if (decision.posted.askFirst === "trust-folder") return true;
   return decision.posted.askFirst !== undefined && requireSignature;
 }
 
-export function optionLabel(decision: Decision, id: string): string {
+export function optionLabel(decision: Pick<Decision, "posted">, id: string): string {
   return decision.posted.options.find((o) => o.id === id)?.label ?? id;
 }

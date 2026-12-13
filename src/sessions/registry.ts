@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
+import { type Clock, systemClock } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { withLock } from "../lock.js";
 
 export const ROLES = ["manager", "worker", "triage"] as const;
 export type Role = (typeof ROLES)[number];
@@ -18,6 +20,12 @@ const recordSchema = z.strictObject({
   /** The generated plugin folder it loaded (src/roles.ts), kept while it runs. */
   plugin: z.string().optional(),
   startedAt: z.iso.datetime(),
+  /**
+   * When Klyro first saw this session past Claude Code's folder-trust prompt
+   * (running, another menu, or exited). Never cleared for this record; a new
+   * start writes a new record without it.
+   */
+  leftTrustAt: z.iso.datetime().optional(),
 });
 
 export type SessionRecord = z.infer<typeof recordSchema>;
@@ -31,9 +39,24 @@ export class SessionRegistryError extends Error {
   }
 }
 
-/** The sessions Klyro started, kept in `<state>/sessions.json`. */
+export interface RegistryOptions {
+  readonly clock?: Clock;
+}
+
+/**
+ * The sessions Klyro started, kept in `<state>/sessions.json`. Every change
+ * reads, changes and writes the file under its own lock
+ * (`sessions.json.lock`), apart from the sessions lock, so no write loses another.
+ */
 export class SessionRegistry {
-  constructor(private readonly file: string) {}
+  private readonly clock: Clock;
+
+  constructor(
+    private readonly file: string,
+    options: RegistryOptions = {},
+  ) {
+    this.clock = options.clock ?? systemClock;
+  }
 
   async list(): Promise<SessionRecord[]> {
     let text: string;
@@ -60,16 +83,43 @@ export class SessionRegistry {
 
   /** Adds a record, or replaces the one with the same name. */
   async put(record: SessionRecord): Promise<void> {
-    const others = (await this.list()).filter((r) => r.name !== record.name);
-    await this.save([...others, recordSchema.parse(record)]);
+    await this.locked(async () => {
+      const others = (await this.list()).filter((r) => r.name !== record.name);
+      await this.save([...others, recordSchema.parse(record)]);
+    });
   }
 
   async remove(name: string): Promise<boolean> {
-    const all = await this.list();
-    const kept = all.filter((r) => r.name !== name);
-    if (kept.length === all.length) return false;
-    await this.save(kept);
-    return true;
+    return this.locked(async () => {
+      const all = await this.list();
+      const kept = all.filter((r) => r.name !== name);
+      if (kept.length === all.length) return false;
+      await this.save(kept);
+      return true;
+    });
+  }
+
+  /**
+   * Records that the session `name` started at `startedAt` got past the
+   * folder-trust prompt. Only that exact record changes, and only once: a
+   * restarted session (another `startedAt`) or a record that has it already
+   * is left alone. Returns whether it was set. `waitMs` bounds the wait for the lock.
+   */
+  async markLeftTrust(name: string, startedAt: string, at: string, options: { waitMs?: number } = {}): Promise<boolean> {
+    return this.locked(async () => {
+      const all = await this.list();
+      const index = all.findIndex((r) => r.name === name && r.startedAt === startedAt && r.leftTrustAt === undefined);
+      const found = all[index];
+      if (found === undefined) return false;
+      const next = [...all];
+      next[index] = recordSchema.parse({ ...found, leftTrustAt: at });
+      await this.save(next);
+      return true;
+    }, options.waitMs);
+  }
+
+  private locked<T>(fn: () => Promise<T>, waitMs?: number): Promise<T> {
+    return withLock(`${this.file}.lock`, { clock: this.clock, ...(waitMs !== undefined ? { waitMs } : {}) }, fn);
   }
 
   private async save(sessions: SessionRecord[]): Promise<void> {

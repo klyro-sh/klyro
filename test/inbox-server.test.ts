@@ -1,11 +1,13 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { blindPrompt, parseBlindReply, runBlindPick } from "../src/decisions/blind.js";
 import { Inbox } from "../src/decisions/inbox.js";
-import { PasskeyStore } from "../src/decisions/passkey.js";
+import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
+import { decisionSchema } from "../src/decisions/model.js";
+import { trackRegistry } from "../src/context.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import type { RunOptions } from "../src/exec.js";
@@ -21,7 +23,7 @@ import { LiveFeed } from "../src/web/feed.js";
 import { decisionsSchema, settingsSchema, shippedSchema } from "../src/web/schemas.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { UpdateRefused, type UpdatesService } from "../src/updates.js";
-import { sampleDecision } from "./decision-fixtures.js";
+import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -193,6 +195,46 @@ describe("inbox server", () => {
   });
 });
 
+describe("trust-folder decisions on the page", () => {
+  it("refuses an unsigned answer, an answer with no passkey, and any withdraw; shows no rawPosted", async () => {
+    const { api, inbox, origin } = await serve();
+    const { decision } = await inbox.post(sampleTrustDecision(), { clerk: true });
+    const unsigned = await api("/api/v1/decisions/trust-w-1/answer", { chosen: "trust", note: "", digest: decision.digest });
+    expect(unsigned.status).toBe(409);
+    expect(JSON.stringify(unsigned.body)).toContain("answer it on the inbox page");
+    // No passkey is registered: no assertion counts.
+    const forged = new SoftAuthenticator(origin).sign({ challenge: Buffer.from("made-up").toString("base64url") });
+    const noKey = await api("/api/v1/decisions/trust-w-1/answer", { chosen: "trust", note: "", digest: decision.digest, assertion: forged });
+    expect(noKey.status).toBeGreaterThanOrEqual(400);
+    const withdrawn = await api("/api/v1/decisions/trust-w-1/withdraw", { reason: "x" });
+    expect(withdrawn.status).toBe(409);
+    expect((await inbox.store.get("trust-w-1")).status).toBe("open");
+    const listed = await api("/api/v1/decisions");
+    expect(JSON.stringify(listed.body)).not.toContain("rawPosted");
+    expect(listed.body).toMatchObject({ decisions: [{ needsSignature: true, decision: { posted: { askFirst: "trust-folder", trust: { folder: "/work/o/r/2" } } } }] });
+  });
+
+  it("tells the manager that the clerk acts on a signed answer", async () => {
+    const { api, inbox, origin, events } = await serve();
+    const key = new SoftAuthenticator(origin);
+    const options = await api("/api/passkey/options", {});
+    await api("/api/passkey/register", { response: key.register(options.body as { challenge: string }) });
+    const { decision } = await inbox.post(sampleTrustDecision(), { clerk: true });
+    const challenge = await api("/api/v1/decisions/trust-w-1/challenge", { chosen: "trust", note: "" });
+    const answered = await api("/api/v1/decisions/trust-w-1/answer", {
+      chosen: "trust",
+      note: "",
+      digest: decision.digest,
+      assertion: key.sign(challenge.body as { challenge: string }),
+    });
+    expect(answered.body).toMatchObject({ settled: true, signature: { state: "signed" } });
+    expect(JSON.stringify(answered.body)).not.toContain("rawPosted");
+    const [event] = await events.read(parseIssueRef("o/r#1"));
+    expect(event?.detail).toBe('trust-w-1: the owner chose "trust" (Trust this folder); Klyro\'s clerk acts on it; do nothing.');
+    expect(event?.detail).not.toContain("klyro decision acted");
+  });
+});
+
 describe("web app API", () => {
   it("says how to build the app when it is missing", async () => {
     const { origin } = await serve({ ui: false });
@@ -339,7 +381,7 @@ describe("decision CLI", () => {
       await program.parseAsync(["node", "klyro", ...argv]);
       return failed ? `${output}[failed]` : output;
     };
-    return { klyro, runs, setInput: (text: string) => (input = text) };
+    return { klyro, runs, paths, setInput: (text: string) => (input = text) };
   }
 
   it("posts with a blind pick, answers from the terminal, verifies and records the action", async () => {
@@ -368,6 +410,112 @@ describe("decision CLI", () => {
     setInput("{nope");
     await expect(klyro("decision", "post", "--file", "-")).rejects.toThrow(/not JSON/);
     expect(await klyro("passkey", "status")).toContain("No passkey is registered");
+  });
+});
+
+describe("trust-folder decisions from the terminal", () => {
+  async function cli() {
+    const paths = await tempPaths();
+    let output = "";
+    let failed = false;
+    let input = "";
+    const klyro = async (...argv: string[]) => {
+      output = "";
+      failed = false;
+      const program = buildProgram({
+        env: {},
+        paths,
+        run: async () => ({ code: 0, stdout: "", stderr: "" }),
+        out: (text) => {
+          output += text;
+        },
+        fail: () => {
+          failed = true;
+        },
+        interactive: async () => 0,
+        clock: new FakeClock(),
+        stdin: async () => input,
+        untilStopped: async () => {},
+      });
+      program.exitOverride();
+      await program.parseAsync(["node", "klyro", ...argv]);
+      return failed ? `${output}[failed]` : output;
+    };
+    const clock = new FakeClock();
+    const dir = join(paths.stateDir, "decisions");
+    const store = new DecisionStore({ dir, clock });
+    const passkeys = new PasskeyStore(join(paths.stateDir, "passkey.json"));
+    const signer = new Signer({ passkeys, clock, origin: "http://localhost:6767" });
+    const key = new SoftAuthenticator("http://localhost:6767");
+    await signer.register(key.register(await signer.registrationOptions()) as never);
+    /** Posts as the clerk would, and answers with the owner's signature. */
+    const signedTrust = async (overrides: Record<string, unknown> = {}) => {
+      const { decision } = await store.post(sampleTrustDecision(overrides));
+      const options = await signer.answerOptions(decision, "trust", "");
+      const signature = await signer.verifyAnswer(decision, "trust", "", key.sign(options) as never);
+      return store.answer(decision.posted.id, { chosen: "trust", by: "page", signature });
+    };
+    const file = (id: string) => join(dir, `${id}.json`);
+    return { klyro, paths, store, signedTrust, file, setInput: (text: string) => (input = text) };
+  }
+
+  it("refuses to post one, and creates nothing", async () => {
+    const { klyro, setInput, paths } = await cli();
+    setInput(JSON.stringify(sampleTrustDecision()));
+    await expect(klyro("decision", "post", "--file", "-")).rejects.toThrow(/only Klyro's clerk/);
+    await expect(readdir(join(paths.stateDir, "decisions"))).rejects.toThrow(/ENOENT/);
+  });
+
+  it("refuses to mark one acted on or withdraw it", async () => {
+    const { klyro, store, signedTrust } = await cli();
+    await signedTrust();
+    expect(await klyro("decision", "verify", "trust-w-1")).toBe('SIGNED "trust" (Trust this folder)\n');
+    await expect(klyro("decision", "acted", "trust-w-1", "trust")).rejects.toThrow(/only Klyro's clerk/);
+    await expect(klyro("decision", "withdraw", "trust-w-1", "--reason", "x")).rejects.toThrow(/only Klyro's clerk/);
+    const after = await store.get("trust-w-1");
+    expect(after.acted).toBeUndefined();
+    expect(after.status).toBe("answered");
+  });
+
+  it("refuses an answer from the terminal, even on a track that turned signatures off", async () => {
+    const { klyro, store, paths } = await cli();
+    const tracks = trackRegistry(paths);
+    await tracks.add(parseIssueRef("o/r#1"), new Date(0));
+    await tracks.setSwitch(parseIssueRef("o/r#1"), "requireSignature", "false");
+    await store.post(sampleTrustDecision());
+    await expect(klyro("decision", "answer", "trust-w-1", "trust")).rejects.toThrow(/answer it on the inbox page/);
+    expect((await store.get("trust-w-1")).status).toBe("open");
+    // The same switch leaves a merge question unsigned.
+    await store.post(sampleDecision({ id: "merge-y", askFirst: "merge" }));
+    expect(await klyro("decision", "answer", "merge-y", "disk")).toContain("Answered merge-y");
+  });
+
+  it("prints NOT SIGNED for a file edited after signing, and SIGNED for one left alone", async () => {
+    const { klyro, signedTrust, file, store } = await cli();
+    await signedTrust();
+    const original = JSON.parse(await readFile(file("trust-w-1"), "utf8"));
+    for (const change of [{ folder: "/elsewhere" }, { session: "klyro-worker-other" }, { startedAt: "2026-12-10T11:30:00.000Z" }]) {
+      await writeFile(file("trust-w-1"), JSON.stringify({ ...original, posted: { ...original.posted, trust: { ...original.posted.trust, ...change } } }));
+      expect(await klyro("decision", "verify", "trust-w-1")).toMatch(/^NOT SIGNED .*the decision changed after signing; do not act on it\n\[failed\]$/);
+    }
+    await writeFile(file("trust-w-1"), JSON.stringify(original));
+    expect(await klyro("decision", "verify", "trust-w-1")).toBe('SIGNED "trust" (Trust this folder)\n');
+    // A replayed answer: another session's decision with this one's signed answer.
+    await store.post(sampleTrustDecision({ id: "trust-w-2", trust: { ...original.posted.trust, session: "klyro-worker-o-r-3-123456" } }));
+    const copy = JSON.parse(await readFile(file("trust-w-2"), "utf8"));
+    await writeFile(file("trust-w-2"), JSON.stringify({ ...copy, status: "answered", answer: original.answer }));
+    expect(await klyro("decision", "verify", "trust-w-2")).toMatch(/^NOT SIGNED /);
+  });
+
+  it("never prints or stores rawPosted", async () => {
+    const { klyro, signedTrust, file } = await cli();
+    await signedTrust();
+    const shown = await klyro("decision", "show", "trust-w-1", "--json");
+    expect(shown).not.toContain("rawPosted");
+    expect(JSON.parse(shown)).toMatchObject({ decision: { posted: { trust: { folder: "/work/o/r/2" } } } });
+    const onDisk = JSON.parse(await readFile(file("trust-w-1"), "utf8"));
+    expect(onDisk).not.toHaveProperty("rawPosted");
+    expect(decisionSchema.safeParse(onDisk).success).toBe(true);
   });
 });
 

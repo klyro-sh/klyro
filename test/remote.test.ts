@@ -15,7 +15,7 @@ import { SettingsService } from "../src/settings.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
-import { sampleDecision } from "./decision-fixtures.js";
+import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -270,6 +270,12 @@ describe("remote server: what each route does", () => {
     const refused = await r.call("/api/v1/decisions/deploy/withdraw", { body: { reason: "skip it" } });
     expect(refused.status).toBe(403);
     expect((await r.inbox.store.get("deploy")).withdrawn).toBeUndefined();
+
+    await r.inbox.post(sampleTrustDecision(), { clerk: true });
+    const trust = await r.call("/api/v1/decisions/trust-w-1/withdraw", { body: { reason: "skip it" } });
+    expect(trust.status).toBe(403);
+    expect(JSON.stringify(trust.body)).toContain("only Klyro's clerk closes it");
+    expect((await r.inbox.store.get("trust-w-1")).status).toBe("open");
   });
 });
 

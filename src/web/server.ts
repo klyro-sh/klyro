@@ -5,8 +5,8 @@ import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { z } from "zod";
 import type { Clock } from "../clock.js";
-import type { Inbox } from "../decisions/inbox.js";
-import type { Decision } from "../decisions/model.js";
+import { type Inbox, isTrustDecision } from "../decisions/inbox.js";
+import type { PublicDecision } from "../decisions/model.js";
 import { type PasskeyStore, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
@@ -78,7 +78,7 @@ export const SECURITY_HEADERS: Record<string, string> = {
 export interface InboxServerDeps {
   readonly inbox: Inbox;
   /** Called with each answer recorded on the page, after it is saved. */
-  readonly onAnswered?: (decision: Decision) => void;
+  readonly onAnswered?: (decision: PublicDecision) => void;
   readonly passkeys: PasskeyStore;
   readonly clock: Clock;
   readonly views: WebViews;
@@ -428,8 +428,16 @@ export function actionHandlers(actions: PortalActions | undefined, none: RouteHa
   };
 }
 
-/** Takes back an open decision, as `klyro decision withdraw` does; both servers use it. */
+/** Why the CLI and the pages refuse to mark acted on or withdraw a trust-folder decision. */
+export const TRUST_ONLY_CLERK = (id: string): string =>
+  `${id} asks to trust a folder; only Klyro's clerk acts on it or closes it, so it is not marked acted on or withdrawn here`;
+
+/**
+ * Takes back an open decision, as `klyro decision withdraw` does; both servers
+ * and the CLI use it. A trust-folder decision is refused: only the clerk closes one.
+ */
 export async function withdraw(inbox: Pick<Inbox, "store">, id: string, reason: string): Promise<{ command: string; text: string }> {
+  if (isTrustDecision(await inbox.store.get(id))) throw new Refusal(TRUST_ONLY_CLERK(id));
   await inbox.store.withdraw(id, reason);
   return { command: actionCommand({ kind: "decision-withdraw", id, reason }), text: `Withdrew ${id}.` };
 }

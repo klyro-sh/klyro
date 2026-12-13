@@ -17,3 +17,21 @@ export function sampleDecision(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+/** A complete trust-folder decision, as Klyro's clerk posts it; override any field. */
+export function sampleTrustDecision(overrides: Record<string, unknown> = {}) {
+  return sampleDecision({
+    id: "trust-w-1",
+    session: "clerk",
+    kind: "approval",
+    askFirst: "trust-folder",
+    question: "Trust the folder of the worker for o/r#2?",
+    options: [
+      { id: "trust", label: "Trust this folder", effect: "Klyro answers Claude Code's prompt with trust", example: "The worker starts on o/r#2" },
+      { id: "stop", label: "Do not trust it", effect: "The session stays at the prompt", example: "You answer it in a terminal" },
+    ],
+    recommended: "trust",
+    trust: { session: "klyro-worker-o-r-2-abcdef", role: "worker", folder: "/work/o/r/2", startedAt: "2026-12-10T11:00:00.000Z" },
+    ...overrides,
+  });
+}

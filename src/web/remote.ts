@@ -1,8 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { z } from "zod";
 import type { Clock } from "../clock.js";
-import type { Inbox } from "../decisions/inbox.js";
-import type { Decision } from "../decisions/model.js";
+import { type Inbox, isTrustDecision } from "../decisions/inbox.js";
+import type { PublicDecision } from "../decisions/model.js";
 import { type SignedAction, SignatureError, Signer } from "../decisions/passkey.js";
 import { EnrollmentError, type EnrollmentStore, type RemoteKeyStore } from "../decisions/remote-keys.js";
 import { serveOrigin } from "../remote/serve.js";
@@ -28,7 +28,7 @@ const MAX_WHOIS = 4;
 export interface RemoteServerDeps {
   readonly inbox: Inbox;
   /** Called with each answer recorded on the page, after it is saved. */
-  readonly onAnswered?: (decision: Decision) => void;
+  readonly onAnswered?: (decision: PublicDecision) => void;
   readonly views: Pick<WebViews, "now" | "shipped" | "settings" | "sessionRows">;
   readonly settings: Pick<SettingsService, "setConfig" | "setSwitch">;
   /** The Updates view; absent, its routes answer 404. */
@@ -258,7 +258,9 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer): Handlers {
     postDecisionWithdraw: async ({ params, body }) => {
       const id = params.id ?? "";
       // A decision whose answer needs a passkey is the owner's signed checkpoint; over Tailscale it is not withdrawn unsigned.
-      if ((await deps.inbox.view(id)).needsSignature) throw new HttpError(403, `${id} needs a signed answer; withdraw it on the localhost page on Klyro's machine`);
+      const view = await deps.inbox.view(id);
+      if (isTrustDecision(view.decision)) throw new HttpError(403, `${id} asks to trust a folder; no page withdraws it, only Klyro's clerk closes it`);
+      if (view.needsSignature) throw new HttpError(403, `${id} needs a signed answer; withdraw it on the localhost page on Klyro's machine`);
       return withdraw(deps.inbox, id, (body as z.infer<typeof withdrawBody>).reason);
     },
     getAway: async () => {
