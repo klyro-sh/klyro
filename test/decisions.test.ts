@@ -15,16 +15,7 @@ import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
 /** Makes the nth write of a decision file fail with "disk full", once armed. */
 const disk = vi.hoisted(() => ({ failOn: 0, writes: 0 }));
-vi.mock("../src/fsutil.js", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../src/fsutil.js")>();
-  return {
-    ...real,
-    writeFileAtomic: async (...args: Parameters<typeof real.writeFileAtomic>) => {
-      if (disk.failOn > 0 && args[0].includes("/decisions/") && ++disk.writes === disk.failOn) throw new Error("disk full");
-      return real.writeFileAtomic(...args);
-    },
-  };
-});
+vi.mock("../src/fsutil.js", async (importOriginal) => (await import("./disk-fault.js")).failingDecisionWrites(disk, importOriginal));
 
 
 async function world() {
