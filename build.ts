@@ -170,11 +170,11 @@ class KlyroBuild extends Build {
   aiBudget = budget((b) => b.maxTokens(500_000));
 
   /**
-   * The totollybot GitHub App the reviews post as. Absent locally and on a
+   * The klyro-worker-bee GitHub App the reviews post as. Absent locally and on a
    * fork's run, where the reviews post as github-actions[bot] instead.
    */
-  botAppId = parameter("GitHub App id of totollybot").env("TOTOLLYBOT_APP_ID");
-  botAppKey = parameter("Private key (PEM) of totollybot").secret().env("TOTOLLYBOT_APP_KEY");
+  botAppId = parameter("GitHub App id of klyro-worker-bee").env("WORKER_BEE_APP_ID");
+  botAppKey = parameter("Private key (PEM) of klyro-worker-bee").secret().env("WORKER_BEE_APP_KEY");
 
   /**
    * The token both reviewers post with: the App's, minted once per run, pinned
@@ -185,7 +185,7 @@ class KlyroBuild extends Build {
   reviewToken = GhTasks.appTokenSource((s) =>
     s
       .app(this.botAppId, this.botAppKey)
-      .repository("totollygeek/klyro")
+      .repository("klyro-sh/klyro")
       .permission("pull-requests", "write")
       .permission("issues", "write")
       .permission("contents", "write"),
@@ -193,9 +193,9 @@ class KlyroBuild extends Build {
 
   /**
    * The settings both reviewers share, so they cannot drift apart.
-   * On a pull request, the run a push starts and the one a `@totollybot
+   * On a pull request, the run a push starts and the one a `@klyro-worker-bee
    * review` comment starts both run the base's build with the App's key and
-   * read the pull request as data. A clean review approves it as totollybot
+   * read the pull request as data. A clean review approves it as klyro-worker-bee
    * and open findings request changes; that approval is the one the `main`
    * ruleset requires. Klyro's clerk counts the approval too: on a track with
    * `auto_merge` on a green PR merges on the AI review alone; with it off (the
@@ -222,9 +222,9 @@ class KlyroBuild extends Build {
         .conventionsFile("AGENTS.md")
         .fileContext()
         .verify()
-        // Each finding is a thread on its line; `@totollybot review` re-runs the
-        // review and `@totollybot accept <id> <reason>` accepts a finding.
-        .discussion((d) => d.threads().commands("@totollybot"))
+        // Each finding is a thread on its line; `@klyro-worker-bee review` re-runs the
+        // review and `@klyro-worker-bee accept <id> <reason>` accepts a finding.
+        .discussion((d) => d.threads().commands("@klyro-worker-bee"))
     );
     // Only a run in CI (ZUKE_REVIEW_PR set) has the App's key; a local one never decides.
     return EnvTasks.get("ZUKE_REVIEW_PR") === undefined ? configured : configured.approve((a) => a.requestChanges(true));
@@ -258,7 +258,7 @@ class KlyroBuild extends Build {
 
   /**
    * Writes .github/workflows/ai-review.yml from the reviewers above: a job on
-   * every push to a pull request, and one that a `@totollybot` command comment
+   * every push to a pull request, and one that a `@klyro-worker-bee` command comment
    * from someone with push access starts.
    *
    * Both hold the App's credentials and the model keys, so neither runs the

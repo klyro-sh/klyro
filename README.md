@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/totollygeek/klyro/actions/workflows/ci.yml"><img src="https://github.com/totollygeek/klyro/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/klyro-sh/klyro/actions/workflows/ci.yml"><img src="https://github.com/klyro-sh/klyro/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/node-%E2%89%A526-339933.svg" alt="Node 26 or newer">
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey.svg" alt="macOS and Linux">
@@ -22,7 +22,7 @@
 
 Klyro runs Claude Code sessions on your Mac or Linux box and takes GitHub issues from a brief to a merged pull request. Scheduled scripts do the routine work without model calls: claiming tickets, following CI, merging what is green and approved. A manager session per track writes the briefs, and a worker session per ticket delivers one PR. When a session needs you, it posts a decision to a local inbox instead of waiting in a chat, and keeps working on what it can.
 
-**Klyro is built with Klyro.** Its own features run as a track in this repository: a Klyro manager writes the briefs, and Klyro workers open the pull requests. [The track](https://github.com/totollygeek/klyro/issues/14) shows what it is working on.
+**Klyro is built with Klyro.** Its own features run as a track in this repository: a Klyro manager writes the briefs, and Klyro workers open the pull requests. [The track](https://github.com/klyro-sh/klyro/issues/14) shows what it is working on.
 
 <p align="center">
   <img src="docs/assets/mascot.png" alt="The Klyro bee, arms crossed, wearing a tool pack" width="180">
@@ -105,7 +105,7 @@ flowchart LR
 Clone the repo to where it will stay, then run the setup wizard. The scheduled jobs run from this folder, so don't move or delete it.
 
 ```bash
-git clone https://github.com/totollygeek/klyro.git ~/klyro
+git clone https://github.com/klyro-sh/klyro.git ~/klyro
 cd ~/klyro
 ./zuke setup
 ```

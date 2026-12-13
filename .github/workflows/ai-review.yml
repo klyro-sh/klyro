@@ -36,8 +36,8 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"
           OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}"
           GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
-          TOTOLLYBOT_APP_ID: "${{ secrets.TOTOLLYBOT_APP_ID }}"
-          TOTOLLYBOT_APP_KEY: "${{ secrets.TOTOLLYBOT_APP_KEY }}"
+          WORKER_BEE_APP_ID: "${{ secrets.WORKER_BEE_APP_ID }}"
+          WORKER_BEE_APP_KEY: "${{ secrets.WORKER_BEE_APP_KEY }}"
           ZUKE_REVIEW_PR: "${{ github.event.pull_request.number }}"
           ZUKE_REVIEW_AUTHOR: "${{ github.event.pull_request.user.login }}"
           ZUKE_REVIEW_BRANCH: "${{ github.event.pull_request.head.ref }}"
@@ -48,7 +48,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    if: "${{ github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.type != 'Bot' && (startsWith(github.event.comment.body, '@totollybot review') || startsWith(github.event.comment.body, '@totollybot accept')) }}"
+    if: "${{ github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.type != 'Bot' && (startsWith(github.event.comment.body, '@klyro-worker-bee review') || startsWith(github.event.comment.body, '@klyro-worker-bee accept')) }}"
     timeout-minutes: 15
     outputs:
       allowed: "${{ steps.callers.outcome == 'success' }}"
@@ -95,8 +95,8 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"
           OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}"
           GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
-          TOTOLLYBOT_APP_ID: "${{ secrets.TOTOLLYBOT_APP_ID }}"
-          TOTOLLYBOT_APP_KEY: "${{ secrets.TOTOLLYBOT_APP_KEY }}"
+          WORKER_BEE_APP_ID: "${{ secrets.WORKER_BEE_APP_ID }}"
+          WORKER_BEE_APP_KEY: "${{ secrets.WORKER_BEE_APP_KEY }}"
           ZUKE_REVIEW_PR: "${{ github.event.issue.number }}"
           ZUKE_REVIEW_COMMENT: "${{ github.event.comment.id }}"
           ZUKE_REVIEW_ACTOR: "${{ github.event.comment.user.login }}"
