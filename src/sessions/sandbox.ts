@@ -311,6 +311,8 @@ export function buildSessionSettings(input: SessionSettingsInput): Record<string
   const states = both(input.stateDir);
   const klyroSecrets = [
     ...states.flatMap((d) => [`//${d}/decisions/**`, `//${d}/passkey.json`, `//${d}/remote-keys.json`, `//${d}/remote-enroll.json`, `//${d}/remote-serve.json`, `//${d}/clerk.json`]),
+    // How each session started (launch.json), the registry and the restore list: a session that edits them could widen its next start.
+    ...states.flatMap((d) => [`//${d}/sessions/**`, `//${d}/sessions.json`, `//${d}/restore.json`]),
     ...both(input.configDir).map((d) => `//${d}/**`),
   ];
   const credentials = CREDENTIAL_PATHS.flatMap((p) => [p, `${p}/**`]);

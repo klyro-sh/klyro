@@ -34,6 +34,46 @@ describe("buildSessionSettings", () => {
     expect(deny.filter((rule) => !rule.startsWith("Bash(")).every((rule) => /^(?:Read|Edit)\((?:~\/|\/\/)/.test(rule))).toBe(true);
   });
 
+  it("keeps every role's file tools out of launch records, the session registry and the restore list, by both names", () => {
+    const state = base.stateDir.slice(1);
+    for (const role of ["manager", "worker", "triage"] as const) {
+      const deny = (buildSessionSettings({ ...base, role, sandbox: role === "worker", failIfUnavailable: role === "worker" }).permissions as { deny: string[] }).deny;
+      for (const p of ["sessions/**", "sessions.json", "restore.json"]) {
+        expect(deny).toContain(`Read(//${state}/${p})`);
+        expect(deny).toContain(`Edit(//${state}/${p})`);
+      }
+      const linked = (
+        buildSessionSettings({ ...base, role, sandbox: false, failIfUnavailable: false, realPaths: { [base.stateDir]: "/private/state" } }).permissions as { deny: string[] }
+      ).deny;
+      for (const dir of [state, "private/state"]) {
+        for (const p of ["sessions/**", "sessions.json", "restore.json"]) {
+          expect(linked).toContain(`Read(//${dir}/${p})`);
+          expect(linked).toContain(`Edit(//${dir}/${p})`);
+        }
+      }
+    }
+  });
+
+  it("refuses a Read and an Edit of a launch record, sessions.json and restore.json for every role", () => {
+    // No matcher for Claude Code's Read/Edit rules exists here: each concrete path names the rule that covers it.
+    // `sessions/**` is a gitignore pattern that matches every file under sessions/, launch.json included.
+    const state = base.stateDir.slice(1);
+    const covering: Array<[string, string]> = [
+      [`${base.stateDir}/sessions/klyro-worker-o-r-1-abcdef/launch.json`, `//${state}/sessions/**`],
+      [`${base.stateDir}/sessions.json`, `//${state}/sessions.json`],
+      [`${base.stateDir}/restore.json`, `//${state}/restore.json`],
+    ];
+    for (const role of ["manager", "worker", "triage"] as const) {
+      const deny = (buildSessionSettings({ ...base, role, sandbox: role === "worker", failIfUnavailable: role === "worker" }).permissions as { deny: string[] }).deny;
+      for (const [path, rule] of covering) {
+        const pattern = rule.slice(1);
+        expect(pattern.endsWith("/**") ? path.startsWith(pattern.slice(0, -2)) : path === pattern).toBe(true);
+        expect(deny).toContain(`Read(${rule})`);
+        expect(deny).toContain(`Edit(${rule})`);
+      }
+    }
+  });
+
   it("leaves local ports closed, since opening them would also let a worker reach Klyro's own page", () => {
     const settings = buildSessionSettings({ ...base, role: "worker", sandbox: true, failIfUnavailable: true });
     expect((settings.sandbox as { network: object }).network).not.toHaveProperty("allowLocalBinding");

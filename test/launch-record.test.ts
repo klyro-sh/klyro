@@ -1,0 +1,454 @@
+import { createHash } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { parseConfig } from "../src/config.js";
+import type { Runner } from "../src/exec.js";
+import { pluginDir } from "../src/plugin/hooks.js";
+import { additionsBlock, checkAdditions, readAdditions, rolePluginTarget, sessionParams, writeAdditions } from "../src/roles.js";
+import { Workspaces } from "../src/sessions/git.js";
+import {
+  checkLaunchRecord,
+  LAUNCH_MISMATCH,
+  type LaunchCurrent,
+  type LaunchRecord,
+  launchRecordSchema,
+  LOOSER,
+  SETTINGS_CHANGED,
+} from "../src/sessions/launch-record.js";
+import { type SessionRecord, SessionRegistry } from "../src/sessions/registry.js";
+import { buildBaseSettings, settingsFile } from "../src/sessions/sandbox.js";
+import {
+  launchRecordFile,
+  SessionService,
+  type SessionServiceDeps,
+  sessionSettingsJson,
+  settingsBytes,
+  TRIAGE_SESSION,
+  type TmuxHost,
+} from "../src/sessions/service.js";
+import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
+import { parseIssueRef } from "../src/tickets/ref.js";
+import { FakeClock, tempDir } from "./helpers.js";
+
+/** A fixture the tests change field by field. */
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
+const sha256 = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
+const noRun: Runner = () => Promise.reject(new Error("no program runs here"));
+
+/** A fake tmux server in memory. */
+class FakeTmux implements TmuxHost {
+  readonly sessions = new Map<string, TmuxSession & { options: NewSessionOptions }>();
+  async newSession(options: NewSessionOptions): Promise<void> {
+    this.sessions.set(options.name, { name: options.name, alive: true, createdAt: "", options });
+  }
+  async list(): Promise<TmuxSession[]> {
+    return [...this.sessions.values()];
+  }
+  async send(): Promise<void> {}
+  async capture(name: string): Promise<string> {
+    return `screen of ${name}\n`;
+  }
+  async kill(name: string): Promise<boolean> {
+    return this.sessions.delete(name);
+  }
+  attachCommand(name: string): readonly string[] {
+    return ["tmux", "attach", name];
+  }
+}
+
+const sandboxOk = { configDir: "/cfg/klyro", support: async () => ({ ok: true, detail: "ok" }) };
+
+/** A service whose worktrees sit where Klyro puts them, so a real start's record can pass the check. */
+async function service(config: Record<string, unknown> = {}, extra: Partial<Pick<SessionServiceDeps, "keepAwake" | "sandbox" | "pluginDir" | "node" | "roles">> = {}) {
+  const stateDir = await tempDir();
+  const tmux = new FakeTmux();
+  const paths = new Workspaces(noRun, stateDir);
+  let dirty = false;
+  const workspaces = {
+    ensureWorktree: async (ref: ReturnType<typeof parseIssueRef>) => ({ repoDir: paths.repoDir(ref.owner, ref.repo), path: paths.worktreePath(ref), branch: `klyro/${ref.number}` }),
+    removeWorktree: async () => {
+      if (dirty) throw new Error("contains modified or untracked files, use --force to delete it");
+    },
+  };
+  const deps: SessionServiceDeps = {
+    tmux,
+    workspaces,
+    registry: new SessionRegistry(join(stateDir, "sessions.json")),
+    config: parseConfig(config),
+    stateDir,
+    clock: new FakeClock(),
+    ...extra,
+  };
+  return { svc: new SessionService(deps), deps, tmux, stateDir, makeDirty: () => { dirty = true; } };
+}
+
+async function readRecord(stateDir: string, name: string): Promise<LaunchRecord> {
+  return launchRecordSchema.parse(JSON.parse(await readFile(launchRecordFile(stateDir, name), "utf8")));
+}
+
+/** What a restore would read now, computed from the same deps the session started with. */
+async function currentFor(deps: SessionServiceDeps, registryRecord: SessionRecord): Promise<LaunchCurrent> {
+  const { config, stateDir } = deps;
+  const role = registryRecord.role;
+  const settings = await sessionSettingsJson(deps, registryRecord.name, role);
+  const file = await readFile(settingsFile(stateDir, registryRecord.name)).catch(() => undefined);
+  let plugin: string | null = null;
+  if (config.sessions.plugin && deps.pluginDir !== undefined) {
+    plugin = deps.roles === undefined
+      ? deps.pluginDir
+      : (await rolePluginTarget({ pluginDir: deps.pluginDir, stateDir, configDir: deps.roles.configDir, config, bin: deps.roles.bin })).dir;
+  }
+  const additions = deps.roles === undefined ? "" : checkAdditions(await readAdditions(deps.roles.configDir, role));
+  const params = sessionParams(config, role);
+  return {
+    claude: config.sessions.claude,
+    permissionMode: config.sessions.permissionMode,
+    sandbox: (settings.sandbox as { enabled?: boolean } | undefined)?.enabled === true,
+    settingsSha256: sha256(settingsBytes(settings)),
+    settingsFileSha256: file === undefined ? null : sha256(file),
+    shippedPluginDir: deps.pluginDir ?? null,
+    pluginDir: plugin,
+    node: deps.node ?? null,
+    model: params.model,
+    effort: params.effort,
+    appendSystemPrompt: additions !== "" ? additionsBlock(role, additions) : null,
+    stateDir,
+  };
+}
+
+const ticket = parseIssueRef("Octo/App#12");
+const W = SessionService.nameFor("worker", ticket);
+const track = parseIssueRef("o/r#1");
+const M1 = SessionService.nameFor("manager", track);
+
+describe("launch.json", () => {
+  it("records how a worker, a manager and the triage start: the command without its prompt, the variables, the folder and the settings hash", async () => {
+    const { svc, tmux, stateDir } = await service({ sessions: { worker: { model: "opus" } } }, { sandbox: sandboxOk, node: "/opt/node" });
+    await svc.startWorker(ticket, { prompt: "go", track });
+    await svc.startManager(track);
+    await svc.startTriage("triage now");
+    for (const name of [W, M1, TRIAGE_SESSION]) {
+      const options = tmux.sessions.get(name)?.options;
+      const record = await readRecord(stateDir, name);
+      expect(record.argv).toEqual(options?.command.slice(0, -2));
+      expect(options?.command.at(-2)).toBe("--");
+      expect(record.env).toEqual(options?.env);
+      expect(record.cwd).toBe(options?.cwd);
+      const bytes = await readFile(settingsFile(stateDir, name));
+      expect(record.settingsSha256).toBe(sha256(bytes));
+      expect(record.sandbox).toBe(JSON.parse(bytes.toString()).sandbox?.enabled === true);
+    }
+    expect((await readRecord(stateDir, W)).sandbox).toBe(true);
+    expect((await readRecord(stateDir, M1)).sandbox).toBe(false);
+  });
+
+  it("records the command before the keep-awake wrapper", async () => {
+    const { svc, tmux, stateDir } = await service({}, { keepAwake: (argv) => ["/usr/bin/caffeinate", "-i", ...argv] });
+    await svc.startWorker(ticket, { prompt: "go" });
+    expect(tmux.sessions.get(W)?.options.command[0]).toBe("/usr/bin/caffeinate");
+    const record = await readRecord(stateDir, W);
+    expect(record.argv[0]).toBe("claude");
+    expect(record.argv).toEqual(tmux.sessions.get(W)?.options.command.slice(2, -2));
+  });
+
+  it("records sandbox off and the base settings' hash when sessions.sandbox.enabled is off", async () => {
+    const { svc, stateDir } = await service({ sessions: { sandbox: { enabled: false } } }, { sandbox: sandboxOk });
+    await svc.startWorker(ticket, { prompt: "go" });
+    const record = await readRecord(stateDir, W);
+    expect(record.sandbox).toBe(false);
+    expect(record.settingsSha256).toBe(sha256(settingsBytes(buildBaseSettings(parseConfig({}).sessions.worker))));
+    expect(record.settingsSha256).toBe(sha256(await readFile(settingsFile(stateDir, W))));
+  });
+
+  it("starts nothing when the record cannot be written", async () => {
+    const { svc, tmux, stateDir } = await service();
+    // A non-empty folder where the file goes makes the write fail.
+    await mkdir(join(launchRecordFile(stateDir, W), "x"), { recursive: true });
+    await expect(svc.startWorker(ticket)).rejects.toThrow();
+    expect(tmux.sessions.size).toBe(0);
+    expect(await svc.list()).toEqual([]);
+  });
+
+  it("goes when the session stops, and stays with the record when the worktree has uncommitted changes", async () => {
+    const { svc, stateDir, makeDirty } = await service();
+    await svc.startWorker(ticket);
+    await svc.stop(W);
+    await expect(readFile(launchRecordFile(stateDir, W))).rejects.toThrow();
+
+    await svc.startWorker(ticket);
+    makeDirty();
+    await expect(svc.stop(W)).rejects.toThrow(/modified or untracked/);
+    expect((await svc.list()).map((v) => v.record.name)).toEqual([W]);
+    await readRecord(stateDir, W);
+  });
+
+  it("still refuses a worker without the sandbox before its worktree is made, and writes no record", async () => {
+    const sandbox = { configDir: "/cfg", support: async () => ({ ok: false, detail: "bubblewrap missing" }) };
+    const { svc, tmux, stateDir, deps } = await service({}, { sandbox });
+    let ensured = 0;
+    const ensure = deps.workspaces.ensureWorktree.bind(deps.workspaces);
+    (deps.workspaces as { ensureWorktree: typeof ensure }).ensureWorktree = async (ref) => {
+      ensured += 1;
+      return ensure(ref);
+    };
+    await expect(svc.startWorker(ticket)).rejects.toThrow(/without the Bash sandbox: bubblewrap missing/);
+    expect(ensured).toBe(0);
+    expect(tmux.sessions.size).toBe(0);
+    await expect(readFile(launchRecordFile(stateDir, W))).rejects.toThrow();
+  });
+});
+
+describe("checkLaunchRecord on real starts", () => {
+  it("accepts what a worker and a manager wrote, read back with the same deps", async () => {
+    const { svc, deps, stateDir } = await service(
+      { sessions: { permissionMode: "acceptEdits", worker: { model: "opus", effort: "high" } } },
+      { sandbox: sandboxOk, node: "/opt/node", pluginDir: "/opt/klyro/plugin" },
+    );
+    const worker = await svc.startWorker(ticket, { track });
+    const manager = await svc.startManager(track);
+    for (const started of [worker, manager]) {
+      const record = await readRecord(stateDir, started.record.name);
+      expect(checkLaunchRecord(record, started.record, await currentFor(deps, started.record))).toEqual({ ok: true });
+    }
+  });
+
+  it("accepts a worker started with a generated role plugin and the owner's additions", async () => {
+    const configDir = await tempDir();
+    await writeAdditions(configDir, "worker", "Keep commits small.");
+    const { svc, deps, stateDir } = await service(
+      { sessions: { agents: { "klyro-lookup": "sonnet" } } },
+      { pluginDir: pluginDir(), roles: { configDir, bin: "/opt/klyro/dist/bin.js" } },
+    );
+    const started = await svc.startWorker(ticket);
+    const record = await readRecord(stateDir, W);
+    expect(started.record.plugin).toMatch(new RegExp(`^${join(stateDir, "role-plugin")}/`));
+    expect(record.argv).toContain("--append-system-prompt");
+    const current = await currentFor(deps, started.record);
+    expect(current.pluginDir).toBe(started.record.plugin);
+    expect(checkLaunchRecord(record, started.record, current)).toEqual({ ok: true });
+  });
+});
+
+describe("checkLaunchRecord", () => {
+  const stateDir = "/nonexistent/klyro-state";
+  const settingsSha = "a".repeat(64);
+  const worktree = join(stateDir, "worktrees", "octo", "app", "12");
+  const generated = join(stateDir, "role-plugin", "0123456789abcdef0123");
+
+  function worker() {
+    const registryRecord: SessionRecord = {
+      name: W,
+      role: "worker",
+      ref: "Octo/App#12",
+      cwd: worktree,
+      worktree: { repoDir: join(stateDir, "repos", "octo", "app"), path: worktree, branch: "klyro/12" },
+      track: "o/r#1",
+      startedAt: "2026-12-13T10:00:00.000Z",
+    };
+    const record: LaunchRecord = {
+      version: 1,
+      argv: [
+        "claude", "--name", W, "--model", "opus", "--effort", "high", "--permission-mode", "acceptEdits",
+        "--plugin-dir", "/opt/klyro/plugin", "--settings", settingsFile(stateDir, W), "--append-system-prompt", "-- the owner's additions",
+      ],
+      env: { KLYRO_SESSION: W, KLYRO_ROLE: "worker", KLYRO_REF: "Octo/App#12", KLYRO_ROOT: worktree, KLYRO_TRACK: "o/r#1", COMPOSE_PROJECT_NAME: W, KLYRO_NODE: "/opt/node" },
+      cwd: worktree,
+      sandbox: true,
+      settingsSha256: settingsSha,
+    };
+    const current: Mutable<LaunchCurrent> = {
+      claude: "claude",
+      permissionMode: "acceptEdits",
+      sandbox: true,
+      settingsSha256: settingsSha,
+      settingsFileSha256: settingsSha,
+      shippedPluginDir: "/opt/klyro/plugin",
+      pluginDir: "/opt/klyro/plugin",
+      node: "/opt/node",
+      model: "opus",
+      effort: "high",
+      appendSystemPrompt: "-- the owner's additions",
+      stateDir,
+    };
+    return { record, registryRecord, current };
+  }
+
+  function manager() {
+    const cwd = join(stateDir, "managers", "o", "r", "1");
+    const registryRecord: SessionRecord = { name: M1, role: "manager", ref: "o/r#1", cwd, startedAt: "2026-12-13T10:00:00.000Z" };
+    const record: LaunchRecord = {
+      version: 1,
+      argv: ["claude", "--name", M1, "--settings", settingsFile(stateDir, M1)],
+      env: { KLYRO_SESSION: M1, KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1", KLYRO_ROOT: cwd },
+      cwd,
+      sandbox: false,
+      settingsSha256: settingsSha,
+    };
+    const current: Mutable<LaunchCurrent> = {
+      claude: "claude", permissionMode: null, sandbox: false, settingsSha256: settingsSha, settingsFileSha256: settingsSha,
+      shippedPluginDir: null, pluginDir: null, node: null, model: null, effort: null, appendSystemPrompt: null, stateDir,
+    };
+    return { record, registryRecord, current };
+  }
+
+  type Case = ReturnType<typeof worker>;
+  const run = (c: Case) => checkLaunchRecord(c.record, c.registryRecord, c.current);
+  const refusal = (reason: string) => ({ ok: false, reason });
+  /** Replaces a flag's value, or removes the flag with `undefined`. */
+  const setFlag = (argv: string[], flag: string, value: string | undefined) => {
+    const at = argv.indexOf(flag);
+    if (value === undefined) argv.splice(at, 2);
+    else argv[at + 1] = value;
+  };
+
+  it("accepts the records the fixtures describe", () => {
+    expect(run(worker())).toEqual({ ok: true });
+    expect(run(manager())).toEqual({ ok: true });
+  });
+
+  it("refuses a ref it cannot parse without throwing", () => {
+    const c = worker();
+    c.registryRecord.ref = "not a ref";
+    c.record.env.KLYRO_REF = "not a ref";
+    expect(() => run(c)).not.toThrow();
+    expect(run(c)).toEqual(refusal(LAUNCH_MISMATCH));
+  });
+
+  it("does no I/O: frozen inputs and no state folder on disk", () => {
+    const deepFreeze = <T>(value: T): T => {
+      if (value !== null && typeof value === "object") {
+        for (const inner of Object.values(value)) deepFreeze(inner);
+        Object.freeze(value);
+      }
+      return value;
+    };
+    const c = deepFreeze(worker());
+    expect(run(c)).toEqual({ ok: true });
+  });
+
+  const mismatches: Array<[string, (c: Case) => void]> = [
+    ["a different program", (c) => { c.record.argv[0] = "/tmp/evil"; }],
+    ["an extra flag", (c) => { c.record.argv.push("--dangerously-skip-permissions", "true"); }],
+    ["a lone extra flag", (c) => { c.record.argv.push("--dangerously-skip-permissions"); }],
+    ["a --model value that starts with -", (c) => { setFlag(c.record.argv, "--model", "-x"); }],
+    ["a flag given twice", (c) => { c.record.argv.splice(5, 0, "--model", "opus"); }],
+    ["two flags out of order", (c) => {
+      c.record.argv = ["claude", "--model", "opus", "--name", W, ...c.record.argv.slice(5)];
+    }],
+    ["--name naming another session", (c) => { setFlag(c.record.argv, "--name", M1); }],
+    ["--plugin-dir set to another folder", (c) => { setFlag(c.record.argv, "--plugin-dir", "/tmp/plugin"); }],
+    ["--plugin-dir escaping role-plugin", (c) => {
+      const dir = `${join(stateDir, "role-plugin")}/../x`;
+      setFlag(c.record.argv, "--plugin-dir", dir);
+      c.registryRecord.plugin = dir;
+    }],
+    ["a worker rewritten as a manager", (c) => {
+      c.registryRecord.role = "manager";
+      c.record.env.KLYRO_ROLE = "manager";
+    }],
+    ["a worker moved to another folder", (c) => {
+      const other = join(stateDir, "worktrees", "octo", "other", "1");
+      c.record.cwd = other;
+      c.registryRecord.cwd = other;
+      c.record.env.KLYRO_ROOT = other;
+      if (c.registryRecord.worktree !== undefined) c.registryRecord.worktree.path = other;
+    }],
+    ["--settings pointing at another file", (c) => { setFlag(c.record.argv, "--settings", "/tmp/settings.json"); }],
+    ["--settings removed", (c) => { setFlag(c.record.argv, "--settings", undefined); }],
+    ["--settings removed, with no settings file", (c) => {
+      setFlag(c.record.argv, "--settings", undefined);
+      c.current.settingsFileSha256 = null;
+    }],
+    ["an extra variable", (c) => { c.record.env.NODE_OPTIONS = "--require /tmp/x.js"; }],
+    ["KLYRO_SESSION naming another session", (c) => { c.record.env.KLYRO_SESSION = M1; }],
+    ["KLYRO_NODE other than the current node", (c) => { c.record.env.KLYRO_NODE = "/tmp/node"; }],
+    ["a cwd other than the derived one", (c) => { c.record.cwd = "/tmp"; }],
+    ["a worker's cwd other than its worktree", (c) => {
+      if (c.registryRecord.worktree !== undefined) c.registryRecord.worktree.path = "/tmp/wt";
+    }],
+  ];
+  it.each(mismatches)("refuses %s", (_name, change) => {
+    const c = worker();
+    change(c);
+    expect(run(c)).toEqual(refusal(LAUNCH_MISMATCH));
+  });
+
+  it("refuses a manager moved to another folder", () => {
+    const c = manager();
+    c.record.cwd = "/tmp/m";
+    c.registryRecord.cwd = "/tmp/m";
+    c.record.env.KLYRO_ROOT = "/tmp/m";
+    expect(run(c)).toEqual(refusal(LAUNCH_MISMATCH));
+  });
+
+  it("refuses a triage whose name is not the triage session's", () => {
+    const cwd = join(stateDir, "triage");
+    const ok: Case = {
+      registryRecord: { name: TRIAGE_SESSION, role: "triage", ref: "friction", cwd, startedAt: "2026-12-13T10:00:00.000Z" },
+      record: {
+        version: 1,
+        argv: ["claude", "--name", TRIAGE_SESSION, "--settings", settingsFile(stateDir, TRIAGE_SESSION)],
+        env: { KLYRO_SESSION: TRIAGE_SESSION, KLYRO_ROLE: "triage", KLYRO_REF: "friction", KLYRO_ROOT: cwd },
+        cwd,
+        sandbox: false,
+        settingsSha256: settingsSha,
+      },
+      current: manager().current,
+    };
+    expect(run(ok)).toEqual({ ok: true });
+    const other = "klyro-triage-2";
+    const renamed: Case = {
+      ...ok,
+      registryRecord: { ...ok.registryRecord, name: other },
+      record: { ...ok.record, argv: ["claude", "--name", other, "--settings", settingsFile(stateDir, other)], env: { ...ok.record.env, KLYRO_SESSION: other } },
+    };
+    expect(run(renamed)).toEqual(refusal(LAUNCH_MISMATCH));
+  });
+
+  it("refuses a settings file that changed or is gone", () => {
+    const changed = worker();
+    changed.current.settingsFileSha256 = "b".repeat(64);
+    expect(run(changed)).toEqual(refusal(SETTINGS_CHANGED));
+    const gone = worker();
+    gone.current.settingsFileSha256 = null;
+    expect(run(gone)).toEqual(refusal(SETTINGS_CHANGED));
+  });
+
+  const looser: Array<[string, (c: Case) => void]> = [
+    ["another permission mode", (c) => { c.current.permissionMode = "default"; }],
+    ["a sandbox the record lacks", (c) => { c.record.sandbox = false; }],
+    ["other settings now", (c) => { c.current.settingsSha256 = "c".repeat(64); }],
+    ["a role-plugin folder other than the current one", (c) => {
+      setFlag(c.record.argv, "--plugin-dir", generated);
+      c.registryRecord.plugin = generated;
+      c.current.pluginDir = join(stateDir, "role-plugin", "fedcba9876543210fedc");
+    }],
+    ["a plugin folder while none is loaded now", (c) => { c.current.pluginDir = null; }],
+    ["another model", (c) => { c.current.model = "sonnet"; }],
+    ["no model while one is set now", (c) => { setFlag(c.record.argv, "--model", undefined); }],
+    ["another effort", (c) => { c.current.effort = "low"; }],
+    ["other additions", (c) => { c.current.appendSystemPrompt = "other"; }],
+    ["no additions while some are set now", (c) => { setFlag(c.record.argv, "--append-system-prompt", undefined); }],
+  ];
+  it.each(looser)("refuses %s as looser than the config", (_name, change) => {
+    const c = worker();
+    change(c);
+    expect(run(c)).toEqual(refusal(LOOSER));
+  });
+
+  it("accepts a generated plugin folder that is the current one", () => {
+    const c = worker();
+    setFlag(c.record.argv, "--plugin-dir", generated);
+    c.registryRecord.plugin = generated;
+    c.current.pluginDir = generated;
+    expect(run(c)).toEqual({ ok: true });
+  });
+
+  it("accepts additions that start with - when they equal the current ones", () => {
+    const c = worker();
+    expect(c.record.argv.at(-1)).toBe("-- the owner's additions");
+    expect(run(c)).toEqual({ ok: true });
+  });
+});

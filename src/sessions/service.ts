@@ -18,6 +18,7 @@ import {
   transcriptMtime,
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
+import type { LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { buildBaseSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
@@ -170,7 +171,7 @@ export class SessionService {
       );
     }
     // Before the worktree: a worker refused for a missing sandbox leaves nothing behind.
-    const settings = await this.writeSettings(name, "worker");
+    const settings = await writeSessionSettings(this.deps, name, "worker");
     const worktree = await this.deps.workspaces.ensureWorktree(ref);
     const prompt =
       options.prompt ??
@@ -354,10 +355,6 @@ export class SessionService {
     return this.deps.tmux.attachCommand(name);
   }
 
-  private writeSettings(name: string, role: Role): Promise<string> {
-    return sessionSettings(this.deps, name, role);
-  }
-
   /** The owner's additions for a session role, checked again: the file may have been edited by hand. */
   private async additions(role: Role): Promise<string> {
     if (this.deps.roles === undefined) return "";
@@ -398,12 +395,12 @@ export class SessionService {
     prompt: string;
     track?: string;
     /** Set when the caller wrote the settings already (a worker, before its worktree). */
-    settings?: string;
+    settings?: WrittenSettings;
   }): Promise<SessionView> {
     const { sessions } = this.deps.config;
     // The triage session uses the manager's model and effort for what it leaves unset.
     const role = sessionParams(this.deps.config, input.role);
-    const settings = input.settings ?? await this.writeSettings(input.name, input.role);
+    const settings = input.settings ?? await writeSessionSettings(this.deps, input.name, input.role);
     const additions = await this.additions(input.role);
     const plugin = sessions.plugin ? await this.plugin() : undefined;
     const claude = [
@@ -415,14 +412,24 @@ export class SessionService {
       ...(sessions.permissionMode !== null ? ["--permission-mode", sessions.permissionMode] : []),
       ...(plugin !== undefined ? ["--plugin-dir", plugin] : []),
       "--settings",
-      settings,
+      settings.file,
       ...(additions !== "" ? ["--append-system-prompt", additionsBlock(input.role, additions)] : []),
-      // `--` ends the options, so a prompt that starts with `-` stays a prompt.
-      "--",
-      input.prompt,
     ];
-    const command = this.deps.keepAwake !== undefined ? await this.deps.keepAwake(claude) : claude;
+    // `--` ends the options, so a prompt that starts with `-` stays a prompt.
+    const argv = [...claude, "--", input.prompt];
+    const command = this.deps.keepAwake !== undefined ? await this.deps.keepAwake(argv) : argv;
     const ref = input.ref;
+    const env: Record<string, string> = {
+      KLYRO_SESSION: input.name,
+      KLYRO_ROLE: input.role,
+      KLYRO_REF: ref,
+      // The folder the session started in; the guard keeps .env files outside it from the session.
+      KLYRO_ROOT: input.cwd,
+      ...(input.track !== undefined ? { KLYRO_TRACK: input.track } : {}),
+      // A worker's `docker compose` runs as a project named for it, so the janitor can find what it made.
+      ...(input.role === "worker" ? { COMPOSE_PROJECT_NAME: input.name } : {}),
+      ...(this.deps.node !== undefined ? { KLYRO_NODE: this.deps.node } : {}),
+    };
     const record: SessionRecord = {
       name: input.name,
       role: input.role,
@@ -433,6 +440,9 @@ export class SessionService {
       ...(plugin !== undefined && plugin !== this.deps.pluginDir ? { plugin } : {}),
       startedAt: new Date(this.deps.clock.now()).toISOString(),
     };
+    // How it starts, kept for a later restore to check (src/sessions/launch-record.ts). A failed write starts nothing.
+    const launchRecord: LaunchRecord = { version: 1, argv: claude, env, cwd: input.cwd, sandbox: settings.sandbox, settingsSha256: settings.sha256 };
+    await writeFileAtomic(launchRecordFile(this.deps.stateDir, input.name), `${JSON.stringify(launchRecord, null, 2)}\n`);
     // Recorded first: a session that starts is never left untracked.
     await this.deps.registry.put(record);
     // The first prompt is Klyro's, not the owner's: it must not end away mode.
@@ -442,17 +452,7 @@ export class SessionService {
         name: input.name,
         cwd: input.cwd,
         command,
-        env: {
-          KLYRO_SESSION: input.name,
-          KLYRO_ROLE: input.role,
-          KLYRO_REF: ref,
-          // The folder the session started in; the guard keeps .env files outside it from the session.
-          KLYRO_ROOT: input.cwd,
-          ...(input.track !== undefined ? { KLYRO_TRACK: input.track } : {}),
-          // A worker's `docker compose` runs as a project named for it, so the janitor can find what it made.
-          ...(input.role === "worker" ? { COMPOSE_PROJECT_NAME: input.name } : {}),
-          ...(this.deps.node !== undefined ? { KLYRO_NODE: this.deps.node } : {}),
-        },
+        env,
       });
     } catch (error) {
       // Forget the record only when no session of that name exists.
@@ -473,18 +473,16 @@ function screenState(screen: string): SessionState {
 }
 
 /**
- * Writes the session's settings file and returns its path. With the sandbox
- * off, the file holds only the base settings: the role's own and
- * `disableAgentView`. A worker where the sandbox cannot run is refused,
+ * The settings a session of this role gets, without writing them. With the
+ * sandbox off (or no sandbox host), only the base settings: the role's own
+ * and `disableAgentView`. A worker where the sandbox cannot run is refused,
  * unless `sessions.sandbox.whenUnavailable` is "guard-only".
  */
-async function sessionSettings(deps: SessionServiceDeps, name: string, role: Role): Promise<string> {
+export async function sessionSettingsJson(deps: SessionServiceDeps, _name: string, role: Role): Promise<Record<string, unknown>> {
   const { sandbox: host, config, stateDir } = deps;
   const options = config.sessions.sandbox;
   const { autoCompactPercent, remoteControl } = config.sessions[role];
-  if (host === undefined || !options.enabled) {
-    return writeSettingsFile(stateDir, name, buildBaseSettings({ autoCompactPercent, remoteControl }));
-  }
+  if (host === undefined || !options.enabled) return buildBaseSettings({ autoCompactPercent, remoteControl });
   let sandbox = false;
   let failIfUnavailable = false;
   if (role === "worker") {
@@ -503,7 +501,7 @@ async function sessionSettings(deps: SessionServiceDeps, name: string, role: Rol
     const resolved = await realpath(path).catch(() => path);
     return resolved !== path ? { [path]: resolved } : {};
   };
-  const settings = buildSessionSettings({
+  return buildSessionSettings({
     role,
     stateDir,
     configDir: host.configDir,
@@ -515,14 +513,33 @@ async function sessionSettings(deps: SessionServiceDeps, name: string, role: Rol
     autoCompactPercent,
     remoteControl,
   });
-  return writeSettingsFile(stateDir, name, settings);
 }
 
-async function writeSettingsFile(stateDir: string, name: string, settings: Record<string, unknown>): Promise<string> {
-  const file = settingsFile(stateDir, name);
+/** The bytes a settings file holds: the one place its contents and their hash come from. */
+export function settingsBytes(settings: Record<string, unknown>): string {
+  return `${JSON.stringify(settings, null, 2)}\n`;
+}
+
+/** Where a session's launch record is written: beside its settings, removed when the session stops. */
+export function launchRecordFile(stateDir: string, session: string): string {
+  return join(stateDir, "sessions", session, "launch.json");
+}
+
+/** A settings file as written: its path, the sha256 of its bytes, and whether it turns the Bash sandbox on. */
+interface WrittenSettings {
+  readonly file: string;
+  readonly sha256: string;
+  readonly sandbox: boolean;
+}
+
+async function writeSessionSettings(deps: SessionServiceDeps, name: string, role: Role): Promise<WrittenSettings> {
+  const settings = await sessionSettingsJson(deps, name, role);
+  const bytes = settingsBytes(settings);
+  const file = settingsFile(deps.stateDir, name);
   await ensurePrivateDir(dirname(file));
-  await writeFileAtomic(file, `${JSON.stringify(settings, null, 2)}\n`);
-  return file;
+  await writeFileAtomic(file, bytes);
+  const sandbox = (settings.sandbox as { enabled?: unknown } | undefined)?.enabled === true;
+  return { file, sha256: createHash("sha256").update(bytes).digest("hex"), sandbox };
 }
 
 function view(record: SessionRecord, live: TmuxSession | undefined): SessionView {

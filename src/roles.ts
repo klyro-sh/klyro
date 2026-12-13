@@ -145,7 +145,7 @@ export function sessionParams(config: KlyroConfig, role: SessionRole): { model: 
 }
 
 /** What one agent changes in the generated plugin. */
-interface AgentOverride {
+export interface AgentOverride {
   readonly model?: AgentModel;
   readonly additions?: string;
 }
@@ -169,17 +169,26 @@ export function rolePluginRoot(stateDir: string): string {
   return join(stateDir, "role-plugin");
 }
 
+/** What `rolePluginTarget` found: the folder a session would load, and what a generated copy needs. */
+export interface RolePluginTarget {
+  /** The shipped folder, or `<state>/role-plugin/<hash>`. */
+  readonly dir: string;
+  /** Set for a generated copy: the full hash and each agent's change. */
+  readonly generated?: {
+    readonly digest: string;
+    readonly agents: readonly AgentFile[];
+    readonly overrides: ReadonlyMap<string, AgentOverride>;
+  };
+}
+
 /**
- * Returns the plugin folder a new session loads: the shipped one when no
- * helper agent has a model or additions of the owner's, otherwise a copy in
- * `<state>/role-plugin/<hash>` with those agents' frontmatter model replaced
- * and the additions appended. The hash covers every shipped file and every
- * override, so an update or a change makes a new copy and an unchanged setup
- * reuses the last one. The copy is built under a temporary name and renamed
- * into place, so a session never loads a half-written one. Copies no running
- * session uses are removed.
+ * The plugin folder a new session would load, without building it: the
+ * shipped one when no helper agent has a model or additions of the owner's,
+ * otherwise `<state>/role-plugin/<hash>`. It reads the shipped files and the
+ * owner's additions, and writes and prunes nothing. The folder does not
+ * depend on the session's role.
  */
-export async function buildRolePlugin(input: RolePluginInput): Promise<string> {
+export async function rolePluginTarget(input: Omit<RolePluginInput, "inUse" | "now">): Promise<RolePluginTarget> {
   const agents = await readAgents(input.pluginDir);
   const overrides = new Map<string, AgentOverride>();
   for (const agent of agents) {
@@ -188,7 +197,7 @@ export async function buildRolePlugin(input: RolePluginInput): Promise<string> {
     if (model === undefined && additions === "") continue;
     overrides.set(agent.name, { ...(model !== undefined ? { model } : {}), ...(additions !== "" ? { additions } : {}) });
   }
-  if (overrides.size === 0) return input.pluginDir;
+  if (overrides.size === 0) return { dir: input.pluginDir };
 
   const files = await listFiles(input.pluginDir);
   const hash = createHash("sha256");
@@ -199,8 +208,24 @@ export async function buildRolePlugin(input: RolePluginInput): Promise<string> {
     hash.update(await readFile(join(input.pluginDir, file)));
   }
   const digest = hash.digest("hex");
+  return { dir: join(rolePluginRoot(input.stateDir), digest.slice(0, 20)), generated: { digest, agents, overrides } };
+}
+
+/**
+ * Returns the plugin folder a new session loads (`rolePluginTarget`), and
+ * builds a generated copy when one is needed: those agents' frontmatter model
+ * replaced and the additions appended. The hash covers every shipped file and
+ * every override, so an update or a change makes a new copy and an unchanged
+ * setup reuses the last one. The copy is built under a temporary name and
+ * renamed into place, so a session never loads a half-written one. Copies no
+ * running session uses are removed.
+ */
+export async function buildRolePlugin(input: RolePluginInput): Promise<string> {
+  const planned = await rolePluginTarget(input);
+  if (planned.generated === undefined) return planned.dir;
+  const { digest, agents, overrides } = planned.generated;
   const root = rolePluginRoot(input.stateDir);
-  const target = join(root, digest.slice(0, 20));
+  const target = planned.dir;
   await ensurePrivateDir(root);
   if (!(await isBuilt(target, digest))) {
     // A folder left half-built or half-removed by a run that died is never reused.
