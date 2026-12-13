@@ -11,6 +11,7 @@ import { readTokenCost, tokenCostLines } from "../token-cost.js";
 import { claudeProjectsDir, forcedStartsToday, newestTriageStart, readResumedAt, readTriageRuns, recordTriageStart, resumeTriage, triagePause } from "../triage-cost.js";
 import { localDate, takeSnapshot } from "../snapshot.js";
 import { pluginDir } from "../plugin/hooks.js";
+import { parseIssueRef } from "../tickets/ref.js";
 import type { CommandIo } from "./tracks.js";
 
 function friction(deps: ContextDeps): FrictionLog {
@@ -87,12 +88,19 @@ export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<st
   if (running !== undefined) return `triage: ${TRIAGE_SESSION} is still ${running.state}`;
   const state = await triageState(deps, config.selfImprovement.triageStopAfter);
   if (state.paused) return `triage: ${PAUSED(state.idleRuns)}`;
+  const { repo, track } = config.selfImprovement;
+  // A track that does not run here could not take the tickets: the triage opens PRs, as with none set.
+  const onTrack = track !== null && (await trackRegistry(deps.paths).get(parseIssueRef(track))) !== undefined;
+  const where = onTrack
+    ? `Fixes to Klyro itself become tickets in ${repo} on the track ${track}: file each with \`klyro ticket add ${track} --repo ${repo}\`, and open no PR yourself.`
+    : `Fixes to Klyro itself go to ${repo}.`;
   const started = await sessions.startTriage(
-    `You are the Klyro triage session. Load the klyro:triage skill and follow it. ${pending.length} friction entr${pending.length === 1 ? "y waits" : "ies wait"}. Fixes to Klyro itself go to ${config.selfImprovement.repo}.`,
+    `You are the Klyro triage session. Load the klyro:triage skill and follow it. ${pending.length} friction entr${pending.length === 1 ? "y waits" : "ies wait"}. ${where}`,
   );
   await writeFile(stamp, `${today}\n`, { mode: 0o600 });
   await recordTriageStart(deps.paths.stateDir, clock.now(), pending.length, forced);
-  return `triage: started ${started.record.name} for ${pending.length} entr${pending.length === 1 ? "y" : "ies"}${forced ? ", owner-reported" : ""}`;
+  const off = track !== null && !onTrack ? `; ${track} is not a track here, so fixes go as PRs` : "";
+  return `triage: started ${started.record.name} for ${pending.length} entr${pending.length === 1 ? "y" : "ies"}${forced ? ", owner-reported" : ""}${off}`;
 }
 
 /** After an owner-reported entry: how to resume the triage when only its stop rule holds it back. */

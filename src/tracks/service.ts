@@ -5,6 +5,7 @@ import {
   fetchIssueBrief,
   fetchIssueText,
   fetchTicket,
+  createTicket,
   fetchTrack,
   markTrack,
   type SetStatusOptions,
@@ -87,6 +88,17 @@ export class TrackService {
   async remove(ref: IssueRef): Promise<boolean> {
     await unmarkTrack(this.deps.client, ref);
     return this.deps.registry.remove(ref);
+  }
+
+  /**
+   * Adds a new ticket to a track that runs here: an issue in `repo` (the
+   * track's own by default) with the given title and body, as a sub-issue of
+   * the track, labelled new. Briefing and readying it stay the manager's.
+   */
+  async addTicket(track: IssueRef, title: string, body: string, repo: { owner: string; repo: string } = track): Promise<IssueRef> {
+    if ((await this.deps.registry.get(track)) === undefined) throw new Refusal(`${formatIssueRef(track)} is not a track here; add it with \`klyro track add ${formatIssueRef(track)}\``);
+    if (title.trim() === "") throw new InvalidRequest("a ticket needs a title");
+    return createTicket(this.deps.client, track, repo, title.trim(), body);
   }
 
   readTicket(ref: IssueRef): Promise<TicketWithParent> {

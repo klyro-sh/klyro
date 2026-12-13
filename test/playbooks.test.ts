@@ -539,6 +539,7 @@ describe("guardBash", () => {
     ["git push origin master", "worker"],
     ["klyro brief write o/r#2 --file b.md", "worker"],
     ["klyro ticket status o/r#2 review", "worker"],
+    ["klyro ticket add o/r#1 --title x --body-file f.md", "worker"],
     ["gh issue edit 2 --body-file x", "worker"],
     ["gh issue edit 2 --add-label klyro:review", "worker"],
     ["gh api -X POST repos/o/r/statuses/abc -f state=success -f context=klyro/security", "worker"],

@@ -10,6 +10,7 @@ import {
   type TicketStatus,
 } from "../tickets/status.js";
 import type { GitHubClient } from "./client.js";
+import { Refusal } from "../refusal.js";
 
 /** GitHub allows 100 sub-issues per parent, so one page reads them all, in one consistent order. */
 const SUB_ISSUES_PER_TRACK = 100;
@@ -390,6 +391,23 @@ export function lastBodyEditor(issue: {
   const newest = issue.userContentEdits?.nodes?.[0]?.editor?.login;
   if (editor === undefined || newest === undefined || editor.toLowerCase() !== newest.toLowerCase()) return undefined;
   return editor;
+}
+
+/**
+ * Opens an issue in `repo` as a new ticket (`klyro:new`) and makes it a
+ * sub-issue of the track. When linking fails the issue stays open, and the
+ * error names it so the owner can link or close it.
+ */
+export async function createTicket(client: GitHubClient, track: IssueRef, repo: { owner: string; repo: string }, title: string, body: string): Promise<IssueRef> {
+  await ensureKlyroLabels(client, repo.owner, repo.repo);
+  const { data } = await client.rest.issues.create({ owner: repo.owner, repo: repo.repo, title, body, labels: [statusLabel("new")] });
+  const ref: IssueRef = { owner: repo.owner, repo: repo.repo, number: data.number };
+  try {
+    await client.rest.issues.addSubIssue({ owner: track.owner, repo: track.repo, issue_number: track.number, sub_issue_id: Number(data.id) });
+  } catch (error) {
+    throw new Refusal(`opened ${formatIssueRef(ref)} but could not add it to ${formatIssueRef(track)} (${(error as Error).message}); add it as a sub-issue by hand, or close it`);
+  }
+  return ref;
 }
 
 export async function updateIssueBody(client: GitHubClient, ref: IssueRef, body: string): Promise<void> {

@@ -35,6 +35,9 @@ import type { Role } from "./registry.js";
  *   sandbox cannot run. `network.allowedDomains` takes hosts and `*.` wildcards;
  *   `network.strictAllowlist: true` (honoured from `--settings`) refuses every
  *   other host instead of prompting, in every permission mode.
+ *   `network.allowLocalBinding` stays unset: on macOS it lets a command listen
+ *   on a local port, but also connect to every port on localhost, Klyro's own
+ *   page among them.
  *   `excludedCommands` run outside the sandbox, only when every command of the
  *   call matches, and go through the normal permission flow. Subagents use
  *   the same sandbox. Hooks run outside it.

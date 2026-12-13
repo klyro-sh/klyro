@@ -32,6 +32,11 @@ describe("buildSessionSettings", () => {
     expect(deny.filter((rule) => !rule.startsWith("Bash(")).every((rule) => /^(?:Read|Edit)\((?:~\/|\/\/)/.test(rule))).toBe(true);
   });
 
+  it("leaves local ports closed, since opening them would also let a worker reach Klyro's own page", () => {
+    const settings = buildSessionSettings({ ...base, role: "worker", sandbox: true, failIfUnavailable: true });
+    expect((settings.sandbox as { network: object }).network).not.toHaveProperty("allowLocalBinding");
+  });
+
   it("keeps a worker from writing the config, attributes and hooks of Klyro's clones, but not their objects, refs or index", () => {
     const deny = (buildSessionSettings({ ...base, role: "worker", sandbox: true, failIfUnavailable: true }).permissions as { deny: string[] }).deny;
     const git = "//Users/me/.local/state/klyro/repos/*/*/.git";

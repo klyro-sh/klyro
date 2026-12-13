@@ -164,6 +164,7 @@ export const SIGNED_CONFIG_PREFIXES = [
   "sessions.claude",
   "janitor.disposableIgnored",
   "selfImprovement.repo",
+  "selfImprovement.track",
   "github.acceptedBypass",
 ] as const;
 

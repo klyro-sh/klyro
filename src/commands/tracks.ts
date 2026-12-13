@@ -1,8 +1,14 @@
+import { readFile, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { sep } from "node:path";
 import type { Command } from "commander";
 import { createTrackService, settingsService, trackRegistry, type ContextDeps } from "../context.js";
 import { whyNotStartable } from "../tickets/model.js";
-import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
+import { formatIssueRef, parseIssueRef, parseRepo, sameIssue } from "../tickets/ref.js";
 import { STATUSES } from "../tickets/status.js";
+import { InvalidRequest, Refusal } from "../refusal.js";
+import { loadConfig } from "../config.js";
+import type { Env } from "../paths.js";
 import { safeText } from "../text.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 
@@ -10,6 +16,21 @@ export interface CommandIo {
   readonly out: (text: string) => void;
   /** Marks the run as failed without stopping it. */
   readonly fail: () => void;
+}
+
+/**
+ * The body file's real path, when it lies in the current folder or the temp
+ * folder: a session writes it there, and nothing else on the Mac is posted.
+ */
+async function bodyFileHere(file: string, cwd: string, env: Env): Promise<string> {
+  const path = await realpath(file).catch(() => {
+    throw new InvalidRequest(`--body-file ${file} does not exist`);
+  });
+  const roots = await Promise.all([cwd, tmpdir(), env.TMPDIR ?? tmpdir()].map((d) => realpath(d).catch(() => d)));
+  if (!roots.some((root) => path === root || path.startsWith(`${root}${sep}`))) {
+    throw new InvalidRequest(`--body-file must be in this folder or the temp folder, not ${file}`);
+  }
+  return path;
 }
 
 /** `klyro track …` and `klyro ticket …`. */
@@ -98,6 +119,29 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
         print(`  blocked by: ${t.blockedBy.map((b) => `${formatIssueRef(b.ref)}${b.closed ? " (closed)" : ""}`).join(", ")}`);
       }
       print(`  startable: ${whyNotStartable(t) ?? "yes"}`);
+    });
+
+  ticket
+    .command("add <track>")
+    .description("Open a new ticket on a track, as a sub-issue labelled new; its manager briefs it")
+    .requiredOption("--title <title>", "the issue title")
+    .requiredOption("--body-file <file>", "a file with the issue body: what is wrong, the evidence, and the fix")
+    .option("--repo <owner/repo>", "the repo to open it in; the track's own by default")
+    .action(async (track: string, options: { title: string; bodyFile: string; repo?: string }) => {
+      const parent = parseIssueRef(track);
+      const repo = options.repo === undefined ? parent : parseRepo(options.repo);
+      // Only where a fix belongs: the track's own repo, and on the triage's track (selfImprovement.track) also the
+      // repo Klyro's fixes go to. Checked before GitHub is called.
+      const { selfImprovement } = (await loadConfig(deps.paths.configFile)).config;
+      const triageTrack = selfImprovement.track !== null && sameIssue(parseIssueRef(selfImprovement.track), parent);
+      const allowed = [`${parent.owner}/${parent.repo}`, ...(triageTrack ? [selfImprovement.repo] : [])];
+      if (!allowed.some((r) => r.toLowerCase() === `${repo.owner}/${repo.repo}`.toLowerCase())) {
+        const also = triageTrack ? ` or ${selfImprovement.repo} (selfImprovement.repo)` : "";
+        throw new Refusal(`a ticket on ${formatIssueRef(parent)} goes in ${parent.owner}/${parent.repo}${also}, not ${repo.owner}/${repo.repo}`);
+      }
+      const body = await readFile(await bodyFileHere(options.bodyFile, process.cwd(), deps.env), "utf8");
+      const ref = await (await service()).addTicket(parent, options.title, body, repo);
+      print(`${formatIssueRef(ref)} is a new ticket on ${formatIssueRef(parent)}.`);
     });
 
   ticket

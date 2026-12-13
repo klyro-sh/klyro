@@ -54,6 +54,13 @@ export function parseRepoName(text: string): string {
   return text.toLowerCase();
 }
 
+/** Reads `owner/repo` by the same name rules, keeping its case for GitHub calls. */
+export function parseRepo(text: string): { owner: string; repo: string } {
+  parseRepoName(text.trim());
+  const [owner = "", repo = ""] = text.trim().split("/");
+  return { owner, repo };
+}
+
 /** Splits `owner/repo` as GitHub's `nameWithOwner` gives it. */
 export function refFromNameWithOwner(nameWithOwner: string, number: number): IssueRef {
   const slash = nameWithOwner.indexOf("/");
