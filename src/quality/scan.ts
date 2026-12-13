@@ -151,14 +151,15 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   const base = options.base ?? (await defaultBranch(options.worktree.git, owner, name));
   const head = await git(["rev-parse", "HEAD"]);
   // semgrep and osv-scanner read the files on disk, and the scan is kept for HEAD: they must be the same.
-  const changedFiles = async () => {
+  /** Throws when HEAD is no longer `head`; otherwise says whether a tracked file differs from it. */
+  const stillAtHeadWithChanges = async () => {
     // The files first: a HEAD that moves after that check is then still seen.
     const status = await git(["status", "--porcelain", "--untracked-files=no", SUBMODULE_COMMITS]);
     const now = await git(["rev-parse", "HEAD"]);
     if (now !== head) throw new ScanError(`the worktree moved from ${head.slice(0, 7)} to ${now.slice(0, 7)} during the scan, so nothing was recorded; scan again`);
     return status !== "";
   };
-  if (await changedFiles()) throw new ScanError(`the worktree has changes that are not committed; commit or stash them, so the scan covers exactly HEAD${await filterHint(options.worktree.git)}`);
+  if (await stillAtHeadWithChanges()) throw new ScanError(`the worktree has changes that are not committed; commit or stash them, so the scan covers exactly HEAD${await filterHint(options.worktree.git)}`);
   const mergeBase = await git(["merge-base", base, head]);
   const changed = (await gitRaw(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULE_COMMITS, mergeBase, head])).split("\0").filter((f) => f !== "");
   const diff = await gitRaw(["-c", "core.quotePath=false", "diff", ...PLAIN_DIFF, "-U0", mergeBase, head]);
@@ -171,7 +172,7 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
     }
     tools.push(await runTool(tool, { ...options, head, mergeBase, changed, diff }));
   }
-  if (await changedFiles()) throw new ScanError("files in the worktree changed during the scan, so nothing was recorded; commit or undo the changes and scan again");
+  if (await stillAtHeadWithChanges()) throw new ScanError("files in the worktree changed during the scan, so nothing was recorded; commit or undo the changes and scan again");
   return { version: 1, repo, head, base, mergeBase, at: new Date(options.now).toISOString(), tools };
 }
 
