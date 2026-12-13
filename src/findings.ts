@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import { isNotFound, writeFileAtomic } from "./fsutil.js";
 import { withLock } from "./lock.js";
-import { safeText, sharesWords } from "./text.js";
+import { cleanText, safeText, sharesWords } from "./text.js";
 
 /**
  * findings.json: small problems a session noticed outside its ticket, too
@@ -17,7 +17,6 @@ import { safeText, sharesWords } from "./text.js";
 export const FINDING_PRIORITIES = ["unrated", "lowest", "low"] as const;
 export type FindingPriority = (typeof FINDING_PRIORITIES)[number];
 
-const MAX_TEXT = 500;
 const MAX_WHERE = 300;
 
 const findingSchema = z.strictObject({
@@ -75,15 +74,6 @@ export function parseWhere(text: string): { file: string; line?: number } {
   const line = Number(digits);
   if (!/^\d+$/.test(digits) || !Number.isSafeInteger(line) || line < 1) throw refuse("has no whole line number from 1 up after the `:`");
   return { file, line };
-}
-
-/** One line of text, 1 to 500 characters. */
-export function cleanText(text: string, name: string): string {
-  const clean = text.replace(/\s+/g, " ").trim();
-  const length = [...clean].length;
-  if (length === 0) throw new Error(`${name} is empty`);
-  if (length > MAX_TEXT) throw new Error(`${name} has ${length} characters; keep it to ${MAX_TEXT}`);
-  return clean;
 }
 
 function firstSeen(finding: LoggedFinding): number {

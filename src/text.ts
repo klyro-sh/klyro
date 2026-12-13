@@ -20,3 +20,15 @@ export function sharesWords(a: string, b: string): boolean {
   const shared = [...left].filter((w) => right.has(w)).length;
   return shared >= 3 && shared / Math.max(left.size, right.size) >= 0.4;
 }
+
+/** The longest text `cleanText` keeps. */
+const MAX_TEXT = 500;
+
+/** One line of text, 1 to 500 characters. */
+export function cleanText(text: string, name: string): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const length = [...clean].length;
+  if (length === 0) throw new Error(`${name} is empty`);
+  if (length > MAX_TEXT) throw new Error(`${name} has ${length} characters; keep it to ${MAX_TEXT}`);
+  return clean;
+}

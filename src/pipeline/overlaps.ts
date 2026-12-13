@@ -10,7 +10,6 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
-import { cleanText } from "../findings.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import type { LinkedPull } from "../github/pulls.js";
 import { withLock } from "../lock.js";
@@ -20,7 +19,7 @@ import { formatIssueRef, type IssueRef, sameIssue } from "../tickets/ref.js";
 import type { TicketStatus } from "../tickets/status.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
-import { safeText } from "../text.js";
+import { cleanText, safeText } from "../text.js";
 import type { PullFile } from "./dependencies.js";
 
 // ---------------------------------------------------------------------------
@@ -91,6 +90,11 @@ export function isSharedFile(path: string): boolean {
   if (!path.includes("/") && /\.md$/i.test(path)) return true;
   if (path.startsWith("changes/")) return true;
   return LOCKFILES.has(path.split("/").at(-1) ?? "");
+}
+
+/** The files left to compare once the shared ones are dropped. */
+function withoutShared(files: Iterable<string>): Set<string> {
+  return new Set([...files].filter((f) => !isSharedFile(f)));
 }
 
 // ---------------------------------------------------------------------------
@@ -275,12 +279,12 @@ export class OverlapChecker {
 
     const compared: Compared[] = [];
     if (options.draft !== undefined) {
-      compared.push({ ticket: options.draft.ticket, files: new Set(options.draft.files.filter((f) => !isSharedFile(f))) });
+      compared.push({ ticket: options.draft.ticket, files: withoutShared(options.draft.files) });
     }
     const viewer = new ViewerOnce(this.deps.pulls, notes);
     for (const { ticket, track } of candidates) {
-      const files = await this.compare(ticket, viewer, notes);
-      if (files !== undefined) compared.push({ ticket, track, ...files, files: new Set([...files.files].filter((f) => !isSharedFile(f))) });
+      const got = await this.compare(ticket, viewer, notes);
+      if (got !== undefined) compared.push({ ticket, track, ...(got.pull !== undefined ? { pull: got.pull } : {}), files: withoutShared(got.files) });
     }
 
     const accepted = await this.deps.accepted.read();
