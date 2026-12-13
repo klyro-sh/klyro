@@ -678,9 +678,12 @@ describe("the PR body section", () => {
       ["review", "proof", "scenario"],
       ["scenario", "proof", "review", "security"],
     ];
-    for (const order of orders) {
+    for (const shown of orders) {
+      // All four kinds in each order: the ones the ordering test leaves out are reported last.
+      const order = [...shown, ...CHECK_KINDS.filter((k) => !shown.includes(k))];
       const round = (from: string, label: string) => order.reduce((b, kind) => upsertQualitySection(b, kind, `### ${kind} ${label}`), from);
       const again = round(round(BODY, "one"), "two");
+      expect(order).toHaveLength(4);
       for (const kind of order) expect(again).toContain(`### ${kind} two`);
       expect(again).not.toContain(" one");
     }
