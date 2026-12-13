@@ -440,14 +440,15 @@ describe("doctor: disk and workers waiting to be restored", () => {
   }
 
   it("counts a waiting worker's kept worktree apart from work not on GitHub, and never warns for it alone", async () => {
-    const result = await diskCheck({ kept: [{ path: "/w/1", ticket: "o/r#1", reason: WAITING_REASON, untouchedSince: 0, waiting: true }] });
+    const result = await diskCheck({ kept: [{ path: "/w/1", ticket: "o/r#1", reason: "reworded reason", untouchedSince: 0, waiting: true }] });
     expect(result?.status).toBe("ok");
     expect(result?.detail).toContain("; 1 waiting to be restored");
     expect(result?.detail).not.toContain("kept with work not on GitHub");
   });
 
   it("reads a janitor.json written before the waiting field, and counts its kept worktrees as work not on GitHub", async () => {
-    const result = await diskCheck({ kept: [{ path: "/w/2", ticket: "o/r#2", reason: "1 uncommitted change", bytes: 1000, untouchedSince: 0 }] });
+    // The field decides, not the text: an entry with the waiting reason but no field counts as work.
+    const result = await diskCheck({ kept: [{ path: "/w/2", ticket: "o/r#2", reason: WAITING_REASON, bytes: 1000, untouchedSince: 0 }] });
     expect(result?.status).toBe("ok");
     expect(result?.detail).toContain("; 1 kept with work not on GitHub");
     expect(result?.detail).not.toContain("waiting to be restored");
