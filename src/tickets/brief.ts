@@ -76,7 +76,9 @@ export interface Brief {
  * and outside a code fence. Only `size` is acted on; `risk` and `ships` are
  * refused until Klyro acts on them, so a line is never silently ignored.
  */
-const BRIEF_LINE = /^\s*(size|risk|ships)\s*:\s*(.*)$/i;
+// The value must start with a non-space, so `\\s*` and the value never match the same spaces:
+// overlapping, a long run of spaces before a character `.` cannot match backtracks quadratically.
+const BRIEF_LINE = /^\s*(size|risk|ships)\s*:\s*(\S.*)?$/i;
 /** How many characters of a brief line's value a refusal quotes. */
 const MAX_ECHO = 40;
 

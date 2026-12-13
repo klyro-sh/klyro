@@ -317,6 +317,13 @@ describe("brief lines", () => {
     }
   });
 
+  it("reads a long run of spaces in linear time", () => {
+    // Quadratic matching would take far longer than the test timeout on 100,000 spaces.
+    const problem = problemOf(`size:${" ".repeat(100_000)}a\rx\n\n${WRITABLE}`);
+    expect(problem).toContain("text before the first section would be lost");
+    expect(parseBrief(`size:${" ".repeat(100_000)}small\n\n${WRITABLE}`, "write").size).toBe("small");
+  });
+
   it("refuses a key that appears twice", () => {
     expect(problemOf(`size: small\nsize: small\n\n${WRITABLE}`)).toContain(`"size:" appears twice`);
     expect(problemOf(`size: small\nSIZE: large\n\n${WRITABLE}`, "read")).toContain(`"size:" appears twice`);
