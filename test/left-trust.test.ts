@@ -9,7 +9,7 @@ import { parseIssueRef } from "../src/tickets/ref.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 /** The real prompt of Claude Code 2.1.346, captured with `tmux capture-pane -p -J` at 200x50; only the folder line was replaced. */
-const TRUST_FIXTURE = join(import.meta.dirname, "fixtures", "trust-prompt.txt");
+const TRUST_FIXTURE = join(import.meta.dirname, "fixtures", "trust-prompt-2.1.346.txt");
 
 class FakeTmux implements TmuxHost {
   readonly sessions = new Map<string, TmuxSession>();

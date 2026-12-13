@@ -1,18 +1,21 @@
 import { createHash } from "node:crypto";
 import { recordSent } from "../away.js";
-import { realpath, rm } from "node:fs/promises";
+import { realpath, rm, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
 import { additionsBlock, buildRolePlugin, checkAdditions, readAdditions, RoleError, sessionParams } from "../roles.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
-import { withLock } from "../lock.js";
+import { LockTimeoutError, withLock } from "../lock.js";
+import { listTranscripts, projectFolderName } from "../transcripts.js";
 import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue } from "../tickets/ref.js";
 import {
   activityFile,
   deriveActivity,
   menuOptions,
   readActivity,
+  SAFE_NAME,
   type SessionActivity,
   screenChangedAt,
   transcriptMtime,
@@ -24,7 +27,7 @@ import { buildBaseSettings, buildSessionSettings, type SandboxSupport, settingsF
 import type { Tmux, TmuxSession } from "./tmux.js";
 
 /** The one triage session's tmux name. */
-import { TRIAGE_SESSION } from "../triage-cost.js";
+import { claudeProjectsDir, TRIAGE_SESSION } from "../triage-cost.js";
 export { TRIAGE_SESSION };
 
 export class SessionError extends Error {
@@ -51,6 +54,24 @@ const TRUST_PROMPT = /Yes, I trust this folder|Do you trust the files in this fo
  */
 const MENU_PROMPT = /Enter to confirm|Do you want to proceed|❯\s*\d+\.\s/;
 
+/**
+ * The real folder-trust prompt (Claude Code 2.1.346, test/fixtures/trust-prompt-2.1.346.txt):
+ * a rule line of `─`, TRUST_HEADER, the folder alone on its line, some text,
+ * the options NO_OPTION and TRUST_OPTION (not numbered; the cursor `❯` starts
+ * on NO_OPTION), and TRUST_FOOTER. Copied verbatim from the capture.
+ */
+export const TRUST_HEADER = "Accessing workspace:";
+export const NO_OPTION = "No, exit";
+export const TRUST_OPTION = "Yes, I trust this folder";
+export const TRUST_FOOTER = "enter to confirm · esc to cancel";
+
+/** Said by every `answerTrust` failure after `Down` was sent. */
+export const CURSOR_MOVED = "the cursor may now be on Yes, I trust this folder; check it before pressing Enter";
+
+/** How long after `Down` `answerTrust` waits for the cursor to reach the trust option, and how often it looks. */
+const TRUST_POLL_MS = 2_000;
+const TRUST_POLL_EVERY_MS = 100;
+
 /** How long `list` and `capture` wait for the registry's lock to record `leftTrustAt`; past it they skip. */
 const LEFT_TRUST_WAIT_MS = 5_000;
 
@@ -74,7 +95,7 @@ export interface SessionView {
 }
 
 /** What the service needs from tmux and git; tests pass fakes. */
-export type TmuxHost = Pick<Tmux, "newSession" | "list" | "send" | "capture" | "kill" | "attachCommand"> & Partial<Pick<Tmux, "sendKey">>;
+export type TmuxHost = Pick<Tmux, "newSession" | "list" | "send" | "capture" | "kill" | "attachCommand"> & Partial<Pick<Tmux, "sendKey" | "sendNamedKey">>;
 export type WorkspaceHost = Pick<Workspaces, "ensureWorktree" | "removeWorktree">;
 
 export interface SessionServiceDeps {
@@ -108,6 +129,25 @@ export interface SessionServiceDeps {
    * owner's (src/roles.ts).
    */
   readonly roles?: RolesHost;
+  /** Claude Code's projects folder (`claudeProjectsDir`); read, never written, to see whether a session had a turn. */
+  readonly claudeProjectsDir?: string;
+  /** The owner's home folder, for a `~/` path on a session's screen. */
+  readonly home?: string;
+}
+
+/** What a trust answer was given for: one session instance and its folder. */
+export interface TrustTarget {
+  readonly folder: string;
+  readonly role: "worker" | "manager";
+  readonly startedAt: string;
+}
+
+/** One failed check of `trustProblems`; `text` names its letter. */
+export interface TrustProblem {
+  readonly check: "a" | "b" | "c" | "d" | "e" | "f" | "g";
+  readonly text: string;
+  /** Only on (g) when the cursor was expected on the trust option and is on `No, exit` alone. */
+  readonly cursorStillOnNo?: true;
 }
 
 export interface RolesHost {
@@ -350,6 +390,104 @@ export class SessionService {
   }
 
   /**
+   * Checks (a) to (g): whether the session `name` shows the real folder-trust
+   * prompt for exactly `expected`, with the cursor on `cursorOn`. The files
+   * are read first and the screen last, once. Returns the failed checks; sends no key.
+   */
+  async trustProblems(name: string, expected: TrustTarget, cursorOn: "no" | "trust" = "no"): Promise<TrustProblem[]> {
+    const problems: TrustProblem[] = [];
+    const add = (check: TrustProblem["check"], text: string) => problems.push({ check, text: `(${check}) ${text}` });
+    const [record, live] = await Promise.all([this.deps.registry.get(name), this.deps.tmux.list()]);
+    // (a) The exact session instance, still running.
+    if (record === undefined || live.find((l) => l.name === name)?.alive !== true) {
+      add("a", `${name} is not a live Klyro session`);
+      return problems;
+    }
+    if (record.startedAt !== expected.startedAt) add("a", `${name} started at ${record.startedAt}, not ${expected.startedAt}: it was restarted`);
+    if (record.role !== expected.role) add("a", `${name} is a ${record.role}, not a ${expected.role}`);
+    // (b) The folder is the session's own.
+    const realCwd = await realpath(record.cwd).catch(() => undefined);
+    if (realCwd === undefined) add("b", `${name}'s folder ${record.cwd} cannot be resolved`);
+    else if (expected.folder !== record.cwd && expected.folder !== realCwd) add("b", `${expected.folder} is not ${name}'s folder`);
+    // (e) The session never got past the prompt: one that had a turn can only show a look-alike.
+    for (const text of await this.hadTurn(record, realCwd)) add("e", text);
+    // The screen last, so nothing is awaited after it.
+    const screen = await this.deps.tmux.capture(name).catch(() => undefined);
+    if (screen === undefined) {
+      add("c", `${name}'s screen cannot be read`);
+      return problems;
+    }
+    if (screenState(screen) !== "needs-trust") add("c", `${name} does not show the folder-trust prompt`);
+    for (const problem of readTrustPrompt(screen, expected.folder, this.deps.home ?? homedir(), cursorOn)) problems.push(problem);
+    return problems;
+  }
+
+  /**
+   * Answers the folder-trust prompt of `name` with "Yes, I trust this folder":
+   * once every check passes with the cursor on `No, exit`, it presses `Down`,
+   * waits until a capture passes every check with the cursor on the trust
+   * option, and presses `Enter` straight after it. The only code that answers
+   * the trust prompt; nothing calls it yet.
+   */
+  async answerTrust(name: string, expected: TrustTarget): Promise<void> {
+    const tmux = this.deps.tmux;
+    if (tmux.sendNamedKey === undefined) throw new SessionError("this tmux host cannot send a named key");
+    const sendNamedKey = tmux.sendNamedKey.bind(tmux);
+    if (!SAFE_NAME.test(name)) throw new SessionError(`"${name}" is not a Klyro session name`);
+    const clock = this.deps.clock;
+    try {
+      await withLock(join(this.deps.stateDir, `trust-${name}.lock`), { clock, waitMs: 0 }, async () => {
+        const before = await this.trustProblems(name, expected, "no");
+        if (before.length > 0) throw new SessionError(`${name}'s folder-trust prompt is not answered: ${before.map((p) => p.text).join("; ")}`);
+        await sendNamedKey(name, "Down");
+        const deadline = clock.now() + TRUST_POLL_MS;
+        let first = true;
+        for (;;) {
+          if (!first) {
+            if (clock.now() + TRUST_POLL_EVERY_MS > deadline) {
+              throw new SessionError(`${name}'s folder-trust prompt is not answered: (g) the cursor did not reach "${TRUST_OPTION}" in time; ${CURSOR_MOVED}`);
+            }
+            await clock.sleep(TRUST_POLL_EVERY_MS);
+          }
+          first = false;
+          const after = await this.trustProblems(name, expected, "trust");
+          if (after.length === 0) {
+            // No await between the passing capture and Enter.
+            await sendNamedKey(name, "Enter");
+            return;
+          }
+          if (after.length === 1 && after[0]?.cursorStillOnNo === true) continue;
+          throw new SessionError(`${name}'s folder-trust prompt is not answered: ${after.map((p) => p.text).join("; ")}; ${CURSOR_MOVED}`);
+        }
+      });
+    } catch (error) {
+      if (error instanceof LockTimeoutError) throw new SessionError(`${name}'s folder-trust prompt is already being answered`);
+      throw error;
+    }
+  }
+
+  /** Check (e): signs that the session got past its trust prompt. */
+  private async hadTurn(record: SessionRecord, realCwd: string | undefined): Promise<string[]> {
+    const found: string[] = [];
+    if (record.leftTrustAt !== undefined) found.push(`Klyro saw ${record.name} past the trust prompt at ${record.leftTrustAt}`);
+    const started = Date.parse(record.startedAt);
+    const projects = this.deps.claudeProjectsDir ?? claudeProjectsDir(process.env);
+    const folders = new Set([record.cwd, ...(realCwd !== undefined ? [realCwd] : [])].map((p) => join(projects, projectFolderName(p))));
+    let written = false;
+    for (const dir of folders) {
+      for (const transcript of await listTranscripts(dir)) {
+        const mtime = await stat(transcript.file).then((s) => s.mtimeMs, () => undefined);
+        if (mtime !== undefined && mtime > started) written = true;
+      }
+    }
+    if (written) found.push(`${record.name}'s folder has a transcript written after it started`);
+    // An extra signal only: the session's hooks write it, and /clear or a resume sets it back to start.
+    const activity = await readActivity(this.deps.stateDir, record.name).catch(() => undefined);
+    if (activity !== undefined && activity.event !== "start") found.push(`${record.name} has had a turn (its last hook event is ${activity.event})`);
+    return found;
+  }
+
+  /**
    * Ends a session and forgets it. A worker's worktree is removed unless
    * `keepWorktree` is set; git refuses when it has changes that are not
    * committed, and then the session is still ended but stays listed, so
@@ -498,6 +636,78 @@ function screenState(screen: string): SessionState {
   if (TRUST_PROMPT.test(bottom)) return "needs-trust";
   if (MENU_PROMPT.test(bottom)) return "needs-attention";
   return "running";
+}
+
+/** A rule line: nothing but `─`. */
+function isRule(line: string): boolean {
+  const t = line.trim();
+  return t !== "" && /^─+$/.test(t);
+}
+
+/** The option a line shows, after an optional cursor, or undefined. */
+function optionOf(line: string): string | undefined {
+  const t = line.trim().replace(/^❯\s*/, "");
+  return t === NO_OPTION || t === TRUST_OPTION ? t : undefined;
+}
+
+/**
+ * Checks (d), (f) and (g) on one screen: the prompt block from its rule line
+ * to TRUST_FOOTER is the last thing shown and names `folder` on exactly one
+ * line; it holds exactly the options NO_OPTION then TRUST_OPTION and no other
+ * menu shows; and the cursor is on `cursorOn`'s option and on no other line.
+ */
+export function readTrustPrompt(screen: string, folder: string, home: string, cursorOn: "no" | "trust"): TrustProblem[] {
+  const problems: TrustProblem[] = [];
+  const add = (check: TrustProblem["check"], text: string, extra: { cursorStillOnNo?: true } = {}) => problems.push({ check, text: `(${check}) ${text}`, ...extra });
+  const lines = screen.split("\n");
+  const headers = lines.flatMap((l, i) => (l.trim() === TRUST_HEADER ? [i] : []));
+  const header = headers[0];
+  if (headers.length !== 1 || header === undefined) {
+    add("d", `the screen shows "${TRUST_HEADER}" on ${headers.length} lines, not on exactly one`);
+    return problems;
+  }
+  let top = -1;
+  for (let i = header - 1; i >= 0; i--) {
+    if (isRule(lines[i] ?? "")) {
+      top = i;
+      break;
+    }
+  }
+  const footerAt = lines.findIndex((l, i) => i > header && l.trim() === TRUST_FOOTER);
+  if (top < 0) add("d", "no rule line above the prompt");
+  if (footerAt < 0) add("d", `no "${TRUST_FOOTER}" line below the prompt`);
+  if (top < 0 || footerAt < 0) return problems;
+  if (lines.slice(footerAt + 1).some((l) => l.trim() !== "")) add("d", "the prompt is not the last thing on the screen");
+  const block = lines.slice(top, footerAt + 1);
+  const shown = (line: string) => {
+    const t = line.trim();
+    return t.startsWith("~/") ? join(home, t.slice(2)) : t;
+  };
+  const folderLines = block.filter((l) => shown(l) === folder).length;
+  if (folderLines !== 1) add("d", `the prompt shows ${folder} on ${folderLines} lines, not on exactly one`);
+  // (f) Exactly the two options, in order; no other cursor line or menu anywhere.
+  const options = block.flatMap((l, i) => {
+    const option = optionOf(l);
+    return option !== undefined ? [{ at: top + i, option }] : [];
+  });
+  if (options.length !== 2 || options[0]?.option !== NO_OPTION || options[1]?.option !== TRUST_OPTION) {
+    add("f", `the prompt's options are not exactly "${NO_OPTION}" then "${TRUST_OPTION}"`);
+  }
+  const optionLines = new Set(options.map((o) => o.at));
+  const cursors = lines.flatMap((l, i) => (l.trim().startsWith("❯") ? [i] : []));
+  if (cursors.some((i) => !optionLines.has(i))) add("f", "another line on the screen has a cursor");
+  const bottom = screen.trimEnd().split("\n").slice(-25);
+  if (bottom.some((l) => MENU_PROMPT.test(l))) add("f", "another menu shows on the screen");
+  // (g) The trust option, and the cursor on the expected option only.
+  const no = options.find((o) => o.option === NO_OPTION)?.at;
+  const trust = options[1]?.option === TRUST_OPTION ? options[1].at : undefined;
+  if (trust === undefined) add("g", `the second option is not "${TRUST_OPTION}"`);
+  const want = cursorOn === "no" ? no : trust;
+  if (want === undefined || cursors.length !== 1 || cursors[0] !== want) {
+    const stillOnNo = cursorOn === "trust" && no !== undefined && cursors.length === 1 && cursors[0] === no;
+    add("g", `the cursor is not on "${cursorOn === "no" ? NO_OPTION : TRUST_OPTION}" alone`, stillOnNo ? { cursorStillOnNo: true } : {});
+  }
+  return problems;
 }
 
 /**

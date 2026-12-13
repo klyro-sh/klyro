@@ -22,6 +22,10 @@ export function sessionEnv(env: Env): NodeJS.ProcessEnv {
  */
 export const TMUX_SOCKET = "klyro";
 
+/** The only key names `sendNamedKey` presses. */
+export const NAMED_KEYS: readonly string[] = ["Down", "Enter"];
+export type NamedKey = "Down" | "Enter";
+
 export class TmuxError extends Error {
   constructor(action: string, stderr: string) {
     super(`tmux could not ${action}: ${stderr.trim() || "no reason given"}`);
@@ -164,6 +168,16 @@ export class Tmux {
   async sendKey(name: string, key: string): Promise<void> {
     // -l sends the text literally, so it is never read as a tmux key name.
     const result = await this.tmux(["send-keys", "-t", pane(name), "-l", "--", key]);
+    if (result.code !== 0) throw new TmuxError(`send to ${name}`, result.stderr);
+  }
+
+  /**
+   * Presses one named key, `Down` or `Enter`, read by tmux as a key name
+   * (no `-l`). Any other string is refused before tmux runs, whatever the type says.
+   */
+  async sendNamedKey(name: string, key: NamedKey): Promise<void> {
+    if (!NAMED_KEYS.includes(key)) throw new TmuxError(`send to ${name}`, `"${String(key)}" is not a key Klyro presses`);
+    const result = await this.tmux(["send-keys", "-t", pane(name), key]);
     if (result.code !== 0) throw new TmuxError(`send to ${name}`, result.stderr);
   }
 

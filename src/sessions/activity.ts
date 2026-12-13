@@ -99,7 +99,7 @@ export interface SessionActivity {
 }
 
 /** Session names are tmux-safe (`[A-Za-z0-9_-]`); anything else is never used as a path. */
-const SAFE_NAME = /^[A-Za-z0-9_-]{1,200}$/;
+export const SAFE_NAME = /^[A-Za-z0-9_-]{1,200}$/;
 
 /** `sessions/<session>/` under the state directory; throws on a name that is not a session's. */
 export function sessionDir(stateDir: string, session: string): string {
