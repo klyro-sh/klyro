@@ -6,6 +6,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { dropUnsafe } from "../text.js";
 import { formatIssueRef, type IssueRef } from "./ref.js";
 
 export const BRIEF_START = "<!-- klyro:brief -->";
@@ -63,6 +64,48 @@ export interface Brief {
   readonly sections: Readonly<Record<SectionName, string>>;
   /** The acceptance checks, one per list item, for reading; the text above is what is published. */
   readonly acceptance: readonly string[];
+  /**
+   * From a `size: small` line before the first section: the brief names every
+   * file and every edit. Undefined without the line, or with `size: large`.
+   */
+  readonly size?: "small";
+}
+
+/**
+ * A brief line: `size:`, `risk:` or `ships:`, before the first `##` heading
+ * and outside a code fence. Only `size` is acted on; `risk` and `ships` are
+ * refused until Klyro acts on them, so a line is never silently ignored.
+ */
+const BRIEF_LINE = /^\s*(size|risk|ships)\s*:\s*(.*)$/i;
+/** How many characters of a brief line's value a refusal quotes. */
+const MAX_ECHO = 40;
+
+/**
+ * A brief line's value as a refusal quotes it. The issue body is editable by
+ * others, so characters `safeText` would escape are removed and the value is
+ * cut to MAX_ECHO characters.
+ */
+function echo(value: string): string {
+  const chars = [...dropUnsafe(value)];
+  return chars.length > MAX_ECHO ? `${chars.slice(0, MAX_ECHO).join("")}…` : chars.join("");
+}
+
+const NOT_SUPPORTED = "is not supported yet: Klyro does not act on it, so leave the line out";
+
+/** Why a brief line is refused, or undefined when it is accepted. */
+function briefLineProblem(key: string, value: string): string | undefined {
+  const quoted = `"${key}: ${echo(value)}"`;
+  const lower = value.toLowerCase();
+  if (key === "size") {
+    if (lower === "small" || lower === "large") return undefined;
+    return `${quoted} is not a size; write "size: small" (the brief names every file and edit) or "size: large", or leave the line out`;
+  }
+  if (key === "risk") {
+    if (lower === "medium" || lower === "high") return `${quoted} ${NOT_SUPPORTED}`;
+    return `${quoted} is not a risk; write "risk: medium" or "risk: high", or leave the line out for low risk`;
+  }
+  if (lower === "none") return `${quoted} ${NOT_SUPPORTED}`;
+  return `${quoted} is not valid; the only value is "ships: none", for a ticket that opens no PR`;
 }
 
 export class BriefError extends Error {
@@ -164,6 +207,8 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
   let current: SectionName | undefined;
   let seenHeading = false;
   let lines: string[] = [];
+  let size: "small" | undefined;
+  const briefLines = new Set<string>();
   const close = () => {
     if (current === undefined) return;
     if (sections.has(current)) problems.push(`"## ${current}" appears twice`);
@@ -171,7 +216,9 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
   };
   const fences = new Fences();
   for (const line of text.split(/\r?\n/)) {
-    const heading = fences.step(line) ? null : /^##\s+(.+?)\s*#*\s*$/.exec(line);
+    const fenced = fences.step(line);
+    const heading = fenced ? null : /^##\s+(.+?)\s*#*\s*$/.exec(line);
+    const briefLine = fenced || seenHeading ? null : BRIEF_LINE.exec(line);
     if (heading !== null) {
       close();
       seenHeading = true;
@@ -181,6 +228,17 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
       lines = [];
     } else if (current !== undefined) {
       lines.push(line);
+    } else if (briefLine !== null) {
+      const key = (briefLine[1] ?? "").toLowerCase();
+      const value = (briefLine[2] ?? "").trim();
+      if (briefLines.has(key)) {
+        problems.push(`"${key}:" appears twice`);
+        continue;
+      }
+      briefLines.add(key);
+      const problem = briefLineProblem(key, value);
+      if (problem !== undefined) problems.push(problem);
+      else if (key === "size" && value.toLowerCase() === "small") size = "small";
     } else if (!seenHeading && line.trim() !== "") {
       if (!problems.some((p) => p.startsWith("text before"))) problems.push("text before the first section would be lost; put it under a section");
     }
@@ -204,7 +262,7 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
   }
   if (problems.length > 0) throw new BriefError(problems);
   const all = Object.fromEntries(SECTIONS.map((name) => [name, sections.get(name) ?? ""])) as Record<SectionName, string>;
-  return { sections: all, acceptance };
+  return { sections: all, acceptance, ...(size !== undefined ? { size } : {}) };
 }
 
 /** Why a `## Security` section would not tell a worker and a reviewer what the change must hold against. */
@@ -283,9 +341,12 @@ function words(text: string): number {
   return text.split(/\s+/).filter((w) => w !== "").length;
 }
 
-/** The brief as it goes between the markers: each section's text as written. */
+/**
+ * The brief as it goes between the markers: a `size: small` line when set,
+ * then each section's text as written. `size: large` renders as no line.
+ */
 export function renderBrief(brief: Brief): string {
-  return SECTIONS.filter((name) => !OPTIONAL.includes(name) || brief.sections[name] !== "")
+  return (brief.size === "small" ? "size: small\n\n" : "") + SECTIONS.filter((name) => !OPTIONAL.includes(name) || brief.sections[name] !== "")
     .map((name) => `## ${name}\n\n${brief.sections[name]}`)
     .join("\n\n");
 }

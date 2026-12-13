@@ -50,6 +50,7 @@ Cases the PR may leave unhandled, each with one line of why. `None.` if nothing.
 - `klyro brief write` refuses acceptance items no test could decide: a single word without code, or only vague praise ("works well", "is fast", "is secure") with nothing observable. Name the command or input and what it must show.
 - Briefs written before `## Security` existed stay readable for workers; `klyro brief check` flags them, and their next write adds the section.
 - `klyro brief write` refuses a `## Scenario` without numbered steps at the start of the line: a run is checked for one result per number.
+- Put a `size: small` line before `## Goal` only when the brief names every file and every edit the worker makes. Otherwise leave it out: `size: large` means the same as no line. It does not yet change how a worker starts. `risk:` and `ships:` lines are not supported yet and are refused until Klyro acts on them; any other text before the first section is refused too.
 
 ## Before publishing
 

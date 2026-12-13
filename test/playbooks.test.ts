@@ -243,6 +243,115 @@ describe("a brief's scenario", () => {
   });
 });
 
+describe("brief lines", () => {
+  const ref = parseIssueRef("o/r#2");
+  const problemOf = (text: string, mode: "read" | "write" = "write"): string => {
+    try {
+      parseBrief(text, mode);
+    } catch (error) {
+      expect(error).toBeInstanceOf(BriefError);
+      return (error as BriefError).problems.join("\n");
+    }
+    return expect.unreachable(`no BriefError for ${JSON.stringify(text.slice(0, 40))}`);
+  };
+
+  it("reads size: small, in any case, and leaves size undefined without the line", () => {
+    expect(parseBrief(`size: small\n\n${WRITABLE}`, "write").size).toBe("small");
+    expect(parseBrief(`Size: SMALL\n\n${WRITABLE}`, "write").size).toBe("small");
+    expect(parseBrief(`  size :  small  \n${WRITABLE}`, "read").size).toBe("small");
+    expect(parseBrief(WRITABLE, "write").size).toBeUndefined();
+    expect(parseBrief(WRITABLE, "write")).not.toHaveProperty("size");
+  });
+
+  it("renders size: small before the first section, and a brief without it as on main", () => {
+    const small = parseBrief(`size: Small\n\n${WRITABLE}`, "write");
+    expect(renderBrief(small).startsWith("size: small\n\n## Goal")).toBe(true);
+    expect(parseBrief(renderBrief(small), "write")).toEqual(small);
+    expect(renderBrief(parseBrief(WRITABLE, "write")).startsWith("## Goal")).toBe(true);
+  });
+
+  it("keeps the hash of a brief without lines as on main", () => {
+    // The literal hex main produces for WRITABLE in o/r#2: an existing reviewed brief stays current after the upgrade.
+    expect(briefHash(parseBrief(WRITABLE, "write"), ref)).toBe("802e983242b25a333144b028f82ceba8a453aaaba10a951beaec853dc962cba3");
+  });
+
+  it("covers size: small in the hash, and treats size: large as no line", () => {
+    const plain = parseBrief(WRITABLE, "write");
+    expect(briefHash(parseBrief(`size: small\n\n${WRITABLE}`, "write"), ref)).not.toBe(briefHash(plain, ref));
+    const large = parseBrief(`size: large\n\n${WRITABLE}`, "write");
+    expect(large.size).toBeUndefined();
+    expect(renderBrief(large)).toBe(renderBrief(plain));
+    expect(briefHash(large, ref)).toBe(briefHash(plain, ref));
+  });
+
+  it("refuses any other size, in both modes", () => {
+    for (const mode of ["read", "write"] as const) {
+      expect(problemOf(`size: medium\n\n${WRITABLE}`, mode)).toContain(`"size: medium" is not a size; write "size: small"`);
+    }
+    expect(problemOf(`size:\n\n${WRITABLE}`)).toContain(`"size: " is not a size`);
+    expect(problemOf(`size:   \n\n${WRITABLE}`)).toContain(`"size: " is not a size`);
+  });
+
+  it("cleans and caps a value it echoes", () => {
+    for (const key of ["size", "risk"]) {
+      const problem = problemOf(`${key}: ${"a".repeat(200)}\n\n${WRITABLE}`);
+      expect(problem).toContain(`"${key}: ${"a".repeat(40)}…"`);
+      expect(problem).not.toContain("a".repeat(41));
+      expect(problem.length).toBeLessThan(200);
+    }
+    for (const key of ["size", "ships"]) {
+      const problem = problemOf(`${key}: x\u001b[2Jy\n\n${WRITABLE}`);
+      expect(problem).toContain("x[2Jy");
+      expect(problem).not.toContain("\u001b");
+    }
+  });
+
+  it("refuses risk and ships, valid or not, in both modes", () => {
+    expect(problemOf(`Risk: HIGH\n\n${WRITABLE}`)).toContain(`"risk: HIGH" is not supported yet: Klyro does not act on it, so leave the line out`);
+    for (const mode of ["read", "write"] as const) {
+      expect(problemOf(`risk: high\n\n${WRITABLE}`, mode)).toContain(`"risk: high" is not supported yet`);
+      expect(problemOf(`risk: medium\n\n${WRITABLE}`, mode)).toContain(`"risk: medium" is not supported yet`);
+      expect(problemOf(`risk: low\n\n${WRITABLE}`, mode)).toContain("leave the line out for low risk");
+      expect(problemOf(`ships: none\n\n${WRITABLE}`, mode)).toContain(`"ships: none" is not supported yet`);
+      expect(problemOf(`ships: some\n\n${WRITABLE}`, mode)).toContain(`the only value is "ships: none"`);
+    }
+  });
+
+  it("refuses a key that appears twice", () => {
+    expect(problemOf(`size: small\nsize: small\n\n${WRITABLE}`)).toContain(`"size:" appears twice`);
+    expect(problemOf(`size: small\nSIZE: large\n\n${WRITABLE}`, "read")).toContain(`"size:" appears twice`);
+  });
+
+  it("refuses any other text before the first section, a fenced line included", () => {
+    expect(problemOf(`owner: me\n\n${WRITABLE}`)).toContain("text before the first section would be lost");
+    const fenced = problemOf(`\`\`\`\nsize: small\n\`\`\`\n\n${WRITABLE}`);
+    expect(fenced).toContain("text before the first section would be lost");
+    expect(fenced).not.toContain("is not a size");
+  });
+
+  it("is described in the brief skill, the brief reviewer and SPEC.md", async () => {
+    const skill = await readFile(join(pluginDir(), "skills", "brief", "SKILL.md"), "utf8");
+    const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
+    const githubModel = spec.slice(spec.indexOf("## GitHub model"), spec.indexOf("## Pipeline"));
+    for (const text of [skill, githubModel]) {
+      expect(text).toContain("size: small");
+      expect(text).toMatch(/`risk:` and `ships:`[^.]*not supported yet/);
+    }
+    const reviewer = await readFile(join(pluginDir(), "agents", "klyro-brief-reviewer.md"), "utf8");
+    expect(reviewer.split("\n").some((line) => /^(- |\d+\. )/.test(line) && line.includes("size: small") && line.includes("medium"))).toBe(true);
+  });
+
+  it("reads a brief line inside a section as section text, in both modes", () => {
+    for (const mode of ["read", "write"] as const) {
+      for (const line of ["size: small", "ships: none", "risk: bogus"]) {
+        const brief = parseBrief(WRITABLE.replace("Make the thing.", `Make the thing.\n${line}`), mode);
+        expect(brief.size).toBeUndefined();
+        expect(brief.sections.Goal).toContain(line);
+      }
+    }
+  });
+});
+
 describe("parseReviewRecord", () => {
   it("accepts a complete record and lists every problem of a bad one", () => {
     expect(parseReviewRecord(reviewRecord(WRITABLE)).findings[0]?.disposition).toBe("declined");
@@ -521,6 +630,41 @@ describe("klyro brief", () => {
     expect(gh.issue("o/r#2").body).toBe("As a user I want X.");
     expect(gh.issue("o/r#2").labels).toEqual(["klyro:new"]);
     expect(await klyro("brief", "check", "o/r#2")).toBe("o/r#2 has no brief.\n[failed]");
+  });
+});
+
+describe("klyro brief with brief lines", () => {
+  it("writes and shows a size: small brief", async () => {
+    const gh = briefWorld();
+    const { klyro, setInput } = await cli(gh);
+    setInput(`size: small\n\n${WRITABLE}`);
+    expect(await klyro("brief", "write", "o/r#2", "--file", "-")).toBe("Wrote the brief of o/r#2.\n");
+    const shown = await klyro("brief", "show", "o/r#2");
+    expect(shown.split("\n")[0]).toBe("size: small");
+    expect(JSON.parse(await klyro("brief", "show", "o/r#2", "--json")).brief.size).toBe("small");
+  });
+
+  it("refuses to write a risk: high brief and leaves the body unchanged", async () => {
+    const gh = briefWorld();
+    const { klyro, setInput } = await cli(gh);
+    setInput(`risk: high\n\n${WRITABLE}`);
+    await expect(klyro("brief", "write", "o/r#2", "--file", "-")).rejects.toThrow(/"risk: high" is not supported yet/);
+    expect(gh.issue("o/r#2").body).toBe("As a user I want X.");
+  });
+
+  it("reads a reviewed body main wrote as current", async () => {
+    const gh = new FakeGitHub();
+    // Written by main's withBrief for WRITABLE, reviewed: literal, not built with this branch's code.
+    const body =
+      "As a user I want X.\n\n<!-- klyro:brief -->\n<!-- klyro:reviewed sha256=802e983242b25a333144b028f82ceba8a453aaaba10a951beaec853dc962cba3 -->\n" +
+      "## Goal\n\nMake the thing.\n\n## Acceptance\n\n- `x --y` prints Z\n- it handles an empty\n  input as well\n\n" +
+      "## Security\n\n- **Inputs:** the `--y` flag, typed by the owner.\n- Trust boundaries: none; the CLI runs as the owner.\n" +
+      "- Secrets: the GitHub token, which must never be printed.\n- Authorization: only the owner runs the CLI.\n" +
+      "- Data at risk: none; nothing is written.\n- Threats: a token leaking into the output.\n\n" +
+      "## Out of scope\n\nNone.\n\n## Accepted edge cases\n\nNone.\n<!-- /klyro:brief -->\n";
+    gh.addIssue("o/r#2", { labels: ["klyro:ready"], body, lastEditedBy: "owner" });
+    const { klyro } = await cli(gh);
+    expect(JSON.parse(await klyro("brief", "show", "o/r#2", "--json"))).toMatchObject({ review: "current" });
   });
 });
 

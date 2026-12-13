@@ -18,7 +18,7 @@ You get a ticket's brief and the ticket's own text, and sometimes the file and l
 
 ## Check
 
-1. **Size.** The goal is one PR's worth, reviewable in one sitting. Name the split if it is not.
+1. **Size.** The goal is one PR's worth, reviewable in one sitting. Name the split if it is not. A `size: small` brief that leaves a file or an edit to the worker is a medium finding.
 2. **Acceptance.** Each item is a check a test or a command can decide, with the input and the result it must see. Together they cover the goal, its failure paths, and the Security section's threats. Name each item that is vague or missing.
 3. **Scope.** `## Out of scope` and `## Accepted edge cases` answer what a worker would otherwise ask: which approach, which name, whether X is in. Name each open question.
 4. **Security.** The section is specific to this change: its inputs and who controls them, trust boundaries crossed, secrets or credentials touched, who may do what, data at risk, and the threats it must hold against. Name each threat a security reviewer would expect for this change that the section misses, such as injection through an input, a secret reaching a log or a page, a check a caller can skip, a file or port others can reach, or lost data on failure. A `None: <reason>` is right only when the reason holds for the diff the goal implies.
