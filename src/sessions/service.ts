@@ -286,7 +286,7 @@ export class SessionService {
     const record = await readActivity(this.deps.stateDir, v.record.name).catch(() => undefined);
     // Past the trust prompt: a live session not at the prompt that has had a turn. A blank
     // screen right after launch reads as running before the prompt is drawn, so the screen alone never counts.
-    const seen = ((state === "running" && read) || state === "needs-attention" || state === "exited") && hadTurn(record);
+    const seen = ((state === "running" && read) || state === "needs-attention" || state === "exited") && hadTurn(record, v.record.startedAt);
     const marked = seen ? await this.markLeftTrust(v.record) : v.record;
     const mtime = await transcriptMtime(record?.transcriptPath);
     const activity = deriveActivity({
@@ -388,7 +388,7 @@ export class SessionService {
     // Only a whole screen tells: a few lines from its bottom may miss the prompt.
     if (lines === undefined && screenState(screen) !== "needs-trust") {
       const activity = await readActivity(this.deps.stateDir, session.record.name).catch(() => undefined);
-      if (hadTurn(activity)) await this.markLeftTrust(session.record);
+      if (hadTurn(activity, session.record.startedAt)) await this.markLeftTrust(session.record);
     }
     return screen;
   }
@@ -642,9 +642,13 @@ function screenState(screen: string): SessionState {
   return "running";
 }
 
-/** Whether a session's hooks recorded anything after its start: it got past the trust prompt to a turn. */
-function hadTurn(activity: { readonly event: string } | undefined): boolean {
-  return activity !== undefined && activity.event !== "start";
+/**
+ * Whether this run of a session had a turn: its hooks recorded an event other
+ * than start, at or after the run began. A record left by an earlier run of the
+ * same name (only `stop` removes it) does not count.
+ */
+function hadTurn(activity: { readonly event: string; readonly at: string } | undefined, startedAt: string): boolean {
+  return activity !== undefined && activity.event !== "start" && Date.parse(activity.at) >= Date.parse(startedAt);
 }
 
 /** A rule line: nothing but `─`. */

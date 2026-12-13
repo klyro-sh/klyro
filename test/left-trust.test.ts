@@ -59,10 +59,10 @@ const ticket = parseIssueRef("o/r#2");
 const W = SessionService.nameFor("worker", ticket);
 
 /** Writes the session's activity record, as its hooks do: "prompt" is a turn, "start" is not. */
-async function turn(stateDir: string, name: string, event = "prompt"): Promise<void> {
+async function turn(stateDir: string, name: string, event = "prompt", at = "2026-12-10T12:00:00.000Z"): Promise<void> {
   const file = activityFile(stateDir, name);
   await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify({ event, at: "2026-12-10T12:00:00.000Z" }));
+  await writeFile(file, JSON.stringify({ event, at }));
 }
 
 function record(name: string, startedAt = "2026-12-10T11:00:00.000Z"): SessionRecord {
@@ -168,6 +168,11 @@ describe("leftTrustAt", () => {
     await svc.startWorker(parseIssueRef("o/r#3"));
     expect(await stored(W)).toBeUndefined();
     await turn(stateDir, W, "start");
+    await svc.list();
+    await svc.capture(W);
+    expect(await stored(W)).toBeUndefined();
+    // A turn recorded by an earlier run of the same name, left because that run was never stopped, does not count.
+    await turn(stateDir, W, "stop", "2026-12-10T11:00:00.000Z");
     await svc.list();
     await svc.capture(W);
     expect(await stored(W)).toBeUndefined();
