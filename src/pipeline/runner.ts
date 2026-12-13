@@ -462,7 +462,8 @@ export class PipelineRunner {
       return undefined;
     }
     if (read.brief === undefined) {
-      notes.push(sizeUnread(ref));
+      const why = read.problem === undefined ? "the issue no longer has a brief" : `the brief no longer parses (${read.problem})`;
+      notes.push(`${formatIssueRef(ref)}: size: small ignored: at claim time ${why}`);
       return undefined;
     }
     if (read.brief.size !== "small") {

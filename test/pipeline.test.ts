@@ -494,7 +494,25 @@ describe("runner", () => {
       };
       const notes = (await gone.runner().claimTicket(parseIssueRef("o/r#2"))).notes;
       expect(notes).toContain("o/r#2: size: small ignored: the brief no longer says size: small at claim time");
-      expect([...w.startOptions, ...gone.startOptions]).toEqual([{ track: TRACK }, { track: TRACK }]);
+
+      // Read, but its end marker is gone: the note gives the brief's problem, not a failed read.
+      const broken = await world({ "o/r#2": ["klyro:ready"] });
+      broken.gh.issue("o/r#2").body = briefedSmall("o/r#2");
+      broken.claimHooks.onClaim = () => {
+        broken.gh.issue("o/r#2").body = "<!-- klyro:brief -->\n## Goal\n\nG";
+      };
+      const brokenNotes = (await broken.runner().claimTicket(parseIssueRef("o/r#2"))).notes;
+      expect(brokenNotes.find((n) => n.startsWith("o/r#2: size: small ignored:"))).toMatch(/^o\/r#2: size: small ignored: at claim time the brief no longer parses \(.+\)$/);
+      expect(brokenNotes).not.toContain(unread);
+
+      // No brief block at all any more.
+      const none = await world({ "o/r#2": ["klyro:ready"] });
+      none.gh.issue("o/r#2").body = briefedSmall("o/r#2");
+      none.claimHooks.onClaim = () => {
+        none.gh.issue("o/r#2").body = "Just a title.";
+      };
+      expect((await none.runner().claimTicket(parseIssueRef("o/r#2"))).notes).toContain("o/r#2: size: small ignored: at claim time the issue no longer has a brief");
+      expect([...w.startOptions, ...gone.startOptions, ...broken.startOptions, ...none.startOptions]).toEqual([{ track: TRACK }, { track: TRACK }, { track: TRACK }, { track: TRACK }]);
     });
 
     it("drops the size, with a note, when someone other than the owner last edited the issue", async () => {
