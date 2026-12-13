@@ -32,7 +32,7 @@ Run `klyro <command> --help` for each command's options.
 | See what the clerk would do | `klyro clerk --dry-run` |
 | Check the setup | `klyro doctor` |
 | Say whether the owner is away | `klyro away status` |
-| Log what failed or slowed you down | `klyro friction add --what "<text>" [--workaround ...] [--cause ...]` |
+| Log what failed or slowed you down | `klyro friction add --what '<text>' [--workaround ...] [--cause ...]` |
 | Log a problem the owner reports | `klyro friction add ... --by-owner`: only when the owner asks, through the gripe skill (`klyro:gripe`) |
 | Record a small problem outside your ticket | `klyro finding add <owner/repo> --priority <low, lowest or unrated> --where '<file:line>' '<what>'` |
 | List recorded findings | `klyro finding list [owner/repo] [--all] [--json]` |

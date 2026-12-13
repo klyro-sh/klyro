@@ -81,13 +81,15 @@ export interface GuardContext {
  */
 export function guardBash(command: string, role: string | undefined, context: GuardContext = {}): string | undefined {
   const stripped = withoutQuoted(command);
+  // Free text in a call that runs outside the worker's sandbox: checked first,
+  // so its reason is the one returned.
+  if (role === "worker" && FREE_TEXT_CALL.test(stripped) && (SHELL_EXPANSION.test(command) || !onlyPlainText(command))) return FREE_TEXT_REASON;
   // A download piped or substituted into a shell runs code nobody read. Checked
   // before the split, which would cut the pipe in two.
   if (DOWNLOAD_TO_SHELL.some((pattern) => pattern.test(stripped))) return DOWNLOAD_REASON;
   // Each part of a chain or pipe is checked on its own, after heredoc bodies
   // are removed and quoted text is made one word (see withoutQuoted).
   for (const part of stripped.split(/&&|\|\||;|\||\n/)) {
-    if (role === "worker" && FINDING_ADD.test(part.trim()) && SHELL_EXPANSION.test(command)) return EXPANSION_REASON;
     const reason = guardOne(part.trim(), role) ?? guardPaths(part, context) ?? (role === "worker" ? ghFileReason(part.trim(), context) : undefined);
     if (reason !== undefined) return reason;
   }
@@ -174,18 +176,54 @@ function expandHome(path: string, home: string | undefined): string {
  */
 export function withoutQuoted(command: string): string {
   const noHeredocs = command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, "<<HEREDOC");
-  return noHeredocs.replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (_m, single: string | undefined, double: string | undefined) =>
-    (single ?? double ?? "").replace(/[\s;&|]/g, "\u00b7"),
+  // A backslash outside quotes escapes the next character: `'it'\''s'` is one word.
+  return noHeredocs.replace(/\\[\s\S]|'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (m, single: string | undefined, double: string | undefined) =>
+    single === undefined && double === undefined ? m : (single ?? double ?? "").replace(/[\s;&|]/g, "\u00b7"),
   );
 }
 
 /** Leading `VAR=value` assignments, then the program. */
 const START = String.raw`^(?:\S+=\S*\s+)*`;
-/** Runs outside a worker's sandbox with text taken from a repo or GitHub, so nothing in the call may be a command the shell runs. */
-const FINDING_ADD = new RegExp(`${START}klyro\\s+finding\\s+add\\b`);
-/** Command and process substitution, read from the whole call with its quotes: inside quotes too, as double quotes do not stop them. */
-const SHELL_EXPANSION = /`|\$\(|\$\{[\s|]|<\(|>\(/;
-const EXPANSION_REASON = "Leave backticks, `$(`, `${ `, `<(` and `>(` out of `klyro finding add`, even in quotes, and put each value in single quotes: the shell must run nothing in the text.";
+/**
+ * The klyro subcommands that take free text from a worker and run outside its
+ * sandbox. A new one is added here, and the guard checks it like the others.
+ */
+export const FREE_TEXT_COMMANDS: readonly string[] = ["finding add", "friction", "worker ask"];
+/** One of them anywhere in the call (after `&`, `|`, `(` or `!` too), read from withoutQuoted's output. */
+const FREE_TEXT_CALL = new RegExp(
+  String.raw`(?<![A-Za-z0-9_\-./\u00b7])klyro\s+(?:${FREE_TEXT_COMMANDS.map((c) => c.split(" ").join(String.raw`\s+`)).join("|")})(?![A-Za-z0-9_-])`,
+);
+/** Command and process substitution, read from the whole call with its quotes: inside quotes too, as Claude Code keeps such a call in the sandbox. */
+const SHELL_EXPANSION = /`|\$\(|\$\{[\s|]|<\(|>\(|=\(/;
+/** What may stand outside single quotes in such a call: nothing the shell expands, splits or runs. */
+const PLAIN_CHAR = /^[A-Za-z0-9 \t_.\/:,=@+#%\-^]$/;
+const FREE_TEXT_REASON =
+  "Put each text value of klyro finding add, klyro friction and klyro worker ask in single quotes, write a ' inside as '\\'', leave backticks, $(, ${, <(, >( and =( out even in quotes, and run the command on its own: it runs outside the sandbox, so the shell must find nothing to run.";
+
+/**
+ * True when, read left to right, everything outside single quotes is a plain
+ * character or the `\'` that writes a `'` between quoted pieces. An unclosed
+ * single quote is not plain.
+ */
+export function onlyPlainText(command: string): boolean {
+  let i = 0;
+  while (i < command.length) {
+    const c = command.charAt(i);
+    if (c === "'") {
+      const close = command.indexOf("'", i + 1);
+      if (close === -1) return false;
+      i = close + 1;
+    } else if (c === "\\" && command.charAt(i + 1) === "'") {
+      i += 2;
+    } else if (PLAIN_CHAR.test(c)) {
+      i += 1;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
 const GIT = String.raw`${START}git(?:\s+-C\s+\S+|\s+-c\s+\S+)*\s+`;
 
 const RULES: ReadonlyArray<readonly [RegExp, string]> = [

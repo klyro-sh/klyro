@@ -287,7 +287,7 @@ describe("klyro worker ask", () => {
   it("runs only inside a worker session, and the guard lets a worker run it", async () => {
     const k = await cli({ KLYRO_SESSION: "klyro-manager-a", KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1" });
     await expect(k.run(["worker", "ask", "x"])).rejects.toThrow(/only inside a Klyro worker session/);
-    expect(guardBash('klyro worker ask "Which cache?"', "worker")).toBeUndefined();
+    expect(guardBash("klyro worker ask 'Which cache?'", "worker")).toBeUndefined();
     expect(guardBash("klyro session choose klyro-worker-b 1", "worker")).toMatch(/manager does/);
     expect(guardBash("klyro session choose klyro-worker-b 1", "manager")).toBeUndefined();
   });
