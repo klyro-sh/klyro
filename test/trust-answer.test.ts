@@ -6,7 +6,7 @@ import { createSessionService } from "../src/context.js";
 import { resolvePaths } from "../src/paths.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
-import { CURSOR_MOVED, SessionError, SessionService, type TmuxHost, type TrustTarget } from "../src/sessions/service.js";
+import { CURSOR_MOVED, SessionError, SessionService, type TmuxHost, type TrustPromptTarget } from "../src/sessions/service.js";
 import { type NamedKey, Tmux, type NewSessionOptions, type TmuxSession } from "../src/sessions/tmux.js";
 import { projectFolderName } from "../src/transcripts.js";
 import { FakeClock, fakeRunner, tempDir } from "./helpers.js";
@@ -72,7 +72,7 @@ async function setup(options: { fixture?: string; record?: Partial<SessionRecord
   const svc = new SessionService({ tmux, workspaces: { ensureWorktree: async () => ({ repoDir: "", path: "", branch: "" }), removeWorktree: async () => {} }, registry, config: parseConfig({}), stateDir, clock, claudeProjectsDir: projects, home: "/home/owner" });
   const prompt = raw[options.fixture ?? FIXTURES[0]!]!.replace(FIXED_FOLDER, cwd);
   const moved = prompt.replace(ON_NO, ON_TRUST);
-  const expected: TrustTarget = { folder: cwd, role: "worker", startedAt };
+  const expected: TrustPromptTarget = { folder: cwd, role: "worker", startedAt };
   return { stateDir, cwd, projects, clock, registry, tmux, svc, prompt, moved, expected };
 }
 

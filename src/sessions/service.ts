@@ -136,7 +136,7 @@ export interface SessionServiceDeps {
 }
 
 /** What a trust answer was given for: one session instance and its folder. */
-export interface TrustTarget {
+export interface TrustPromptTarget {
   readonly folder: string;
   readonly role: "worker" | "manager";
   readonly startedAt: string;
@@ -398,7 +398,7 @@ export class SessionService {
    * prompt for exactly `expected`, with the cursor on `cursorOn`. The files
    * are read first and the screen last, once. Returns the failed checks; sends no key.
    */
-  async trustProblems(name: string, expected: TrustTarget, cursorOn: "no" | "trust" = "no"): Promise<TrustProblem[]> {
+  async trustProblems(name: string, expected: TrustPromptTarget, cursorOn: "no" | "trust" = "no"): Promise<TrustProblem[]> {
     const problems: TrustProblem[] = [];
     const add = (check: TrustProblem["check"], text: string) => problems.push({ check, text: `(${check}) ${text}` });
     const [record, live] = await Promise.all([this.deps.registry.get(name), this.deps.tmux.list()]);
@@ -414,7 +414,7 @@ export class SessionService {
     if (realCwd === undefined) add("b", `${name}'s folder ${record.cwd} cannot be resolved`);
     else if (expected.folder !== record.cwd && expected.folder !== realCwd) add("b", `${expected.folder} is not ${name}'s folder`);
     // (e) The session never got past the prompt: one that had a turn can only show a look-alike.
-    for (const text of await this.hadTurn(record, realCwd)) add("e", text);
+    for (const text of await this.pastTrustSigns(record, realCwd)) add("e", text);
     // The screen last, so nothing is awaited after it.
     const screen = await this.deps.tmux.capture(name).catch(() => undefined);
     if (screen === undefined) {
@@ -433,7 +433,7 @@ export class SessionService {
    * option, and presses `Enter` straight after it. The only code that answers
    * the trust prompt; nothing calls it yet.
    */
-  async answerTrust(name: string, expected: TrustTarget): Promise<void> {
+  async answerTrust(name: string, expected: TrustPromptTarget): Promise<void> {
     const tmux = this.deps.tmux;
     if (tmux.sendNamedKey === undefined) throw new SessionError("this tmux host cannot send a named key");
     const sendNamedKey = tmux.sendNamedKey.bind(tmux);
@@ -471,7 +471,7 @@ export class SessionService {
   }
 
   /** Check (e): signs that the session got past its trust prompt. */
-  private async hadTurn(record: SessionRecord, realCwd: string | undefined): Promise<string[]> {
+  private async pastTrustSigns(record: SessionRecord, realCwd: string | undefined): Promise<string[]> {
     const found: string[] = [];
     if (record.leftTrustAt !== undefined) found.push(`Klyro saw ${record.name} past the trust prompt at ${record.leftTrustAt}`);
     const started = Date.parse(record.startedAt);
