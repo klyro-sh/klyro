@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { After } from "../src/clock.js";
 import { buildProgram } from "../src/cli.js";
 import { runProcess } from "../src/exec.js";
-import { classify, JOURNAL_NAME, type OnSignals, parseProofSettings, parseRawDiff, prove, type ProveDeps, runGroup } from "../src/quality/proof.js";
+import { classify, JOURNAL_NAME, KILL_GRACE_MS, type OnSignals, parseProofSettings, parseRawDiff, prove, type ProveDeps, runGroup } from "../src/quality/proof.js";
 import { EXCLUDED_COMMANDS, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
@@ -97,7 +97,7 @@ function harness(over: Partial<ProveDeps> & { fireTimeouts?: number[] } = {}): H
   const after: After = (ms, fn) => {
     afters.push({ ms, fn });
     let cancelled = false;
-    if (ms !== 5_000) {
+    if (ms !== KILL_GRACE_MS) {
       timeouts += 1;
       if (over.fireTimeouts?.includes(timeouts)) setImmediate(() => !cancelled && fn());
     }
@@ -128,6 +128,7 @@ describe("klyro prove", () => {
     expect(end.code).toBe(0);
     expect(h.lines.at(-1)).toBe("Proved: `node check.mjs` passes at the head and fails without the change (1 file reverted)");
     const result = await readResult();
+    expect(result.reason).toBe("`node check.mjs` passes at the head and fails without the change (1 file reverted)");
     expect(result).toMatchObject({ outcome: "proved", tests: ["test/a.test.txt"], reverted: ["src/a.txt"], command: ["node", "check.mjs"], base });
     expect(result.runs).toMatchObject({ head: { code: 0, timedOut: false }, reverted: { code: 1, timedOut: false } });
     expect(await status()).toBe("");
@@ -199,6 +200,15 @@ describe("klyro prove", () => {
       expect(h.lines).toEqual([`Skipped: ${reason}.`]);
       expect(await readResult()).toMatchObject({ outcome: "skipped", reason });
     }
+  });
+
+  it("fails, rather than skipping, when git cannot read the merge base for the settings", async () => {
+    const base = await pr(baseFiles(), proving);
+    const run: typeof runProcess = async (program, args, options) =>
+      args.includes("ls-tree") && args.includes(".klyro/proof.json") ? { code: 128, stdout: "", stderr: "fatal: bad object" } : runProcess(program, args, options);
+    const h = harness({ run, spawn: (() => expect.unreachable("the command must not run")) as never });
+    await expect(prove({ dir: repo, base, out: out() }, h.deps)).rejects.toThrow("git ls-tree failed at the merge base: fatal: bad object");
+    expect(await present(out())).toBe(false);
   });
 
   it("reads .klyro/proof.json at the merge base only, and refuses an invalid one", async () => {
@@ -398,7 +408,7 @@ process.exit(r("src/a.txt") === "new" ? 0 : 1);
     };
     let timeouts = 0;
     const after: After = (ms) => {
-      if (ms !== 5_000 && ++timeouts === 2) setImmediate(() => handler?.("SIGTERM"));
+      if (ms !== KILL_GRACE_MS && ++timeouts === 2) setImmediate(() => handler?.("SIGTERM"));
       return () => undefined;
     };
     const h = harness({ signals, after });
@@ -472,10 +482,12 @@ describe("runGroup", () => {
     const run = await handle.done;
     expect(run.timedOut).toBe(true);
     let gone: string | undefined;
-    for (let i = 0; i < 1000 && gone === undefined; i += 1) {
+    // The killed sleep may stay a zombie until init reaps it: wait for that on a deadline, not a fixed number of turns.
+    const deadline = Date.now() + 10_000;
+    while (gone === undefined && Date.now() < deadline) {
       try {
         process.kill(-pgid, 0);
-        await new Promise((r) => setImmediate(r));
+        await new Promise((r) => setTimeout(r, 10));
       } catch (error) {
         gone = (error as NodeJS.ErrnoException).code;
       }

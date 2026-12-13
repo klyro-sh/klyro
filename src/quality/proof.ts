@@ -380,6 +380,7 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   const headResult = await git(["rev-parse", "--verify", "HEAD^{commit}"]);
   const baseResult = await git(["rev-parse", "--verify", "--quiet", `${base}^{commit}`]);
   if (baseResult.code !== 0) throw new Error(`${safeText(base)} does not resolve here; fetch it with \`klyro worker fetch\``);
+  if (headResult.code !== 0) throw new Error(`HEAD does not resolve in ${safeText(top)}: ${safeText(headResult.stderr.trim())}`);
   const head = headResult.stdout.trim();
   const mb = await git(["merge-base", base, "HEAD"]);
   if (mb.code !== 0) throw new Error(`${safeText(base)} and HEAD have no merge base`);
@@ -393,6 +394,7 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   const partial = { version: 1 as const, head, mergeBase, base };
 
   const listed = await git(["ls-tree", "-z", mergeBase, "--", PROOF_SETTINGS]);
+  if (listed.code !== 0) throw new Error(`git ls-tree failed at the merge base: ${safeText(listed.stderr.trim())}`);
   if (listed.stdout === "") {
     const reason = `no ${PROOF_SETTINGS} at the merge base, so the test command is unknown`;
     return write({ ...partial, command: [], tests: [], reverted: [], outcome: "skipped", reason, runs: {} }, 0, `Skipped: ${reason}.`);
@@ -413,7 +415,9 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   const skip = skipReason(classes);
   if (skip !== undefined) return write({ ...record, outcome: "skipped", reason: skip, runs: {} }, 0, `Skipped: ${skip}.`);
 
-  const headFiles = new Set(splitZ((await git(["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"])).stdout));
+  const headTree = await git(["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"]);
+  if (headTree.code !== 0) throw new Error(`git ls-tree failed at HEAD: ${safeText(headTree.stderr.trim())}`);
+  const headFiles = new Set(splitZ(headTree.stdout));
   const headDirs = new Set([...headFiles].flatMap(ancestors));
   const refusal = await precheck(top, classes.reverted, headFiles, headDirs);
   if (refusal !== undefined) throw new Error(`${refusal}; nothing was changed. Move it out of the way and run klyro prove again`);
@@ -508,8 +512,8 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
 
     if (second.run.code !== 0 || second.run.timedOut) {
       const n = record.reverted.length;
-      const reason = `Proved: \`${shown(command)}\` passes at the head and fails without the change (${n} file${n === 1 ? "" : "s"} reverted)${second.run.timedOut ? " (timed out without the change)" : ""}`;
-      return await write({ ...record, outcome: "proved", reason, runs }, 0, reason);
+      const reason = `\`${shown(command)}\` passes at the head and fails without the change (${n} file${n === 1 ? "" : "s"} reverted)${second.run.timedOut ? " (timed out without the change)" : ""}`;
+      return await write({ ...record, outcome: "proved", reason, runs }, 0, `Proved: ${reason}`);
     }
     const reason = `\`${shown(command)}\` passes without the change: no test fails when the PR's non-test files are reverted`;
     const end = await write({ ...record, outcome: "not-proved", reason, runs }, 1, `Not proved: ${reason}`);
