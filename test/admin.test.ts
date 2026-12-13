@@ -305,6 +305,7 @@ describe("Improve: findings", () => {
 
   it("still answers with the rest of the page when findings.json cannot be read", async () => {
     const s = await serve();
+    const entry = await new FrictionLog({ stateDir: s.stateDir, clock: new FakeClock() }).add({ session: "klyro-worker-o-r-2", what: "npm ci was slow", status: "open" });
     await writeFile(findingsFile(s.stateDir), "not json");
     const answer = await s.api("/api/improve");
     expect(answer.status).toBe(200);
@@ -312,8 +313,7 @@ describe("Improve: findings", () => {
     expect(view.findings).toEqual([]);
     expect(view.findingsError).toContain("findings.json");
     expect(view.runs).toHaveLength(1);
-    expect(view.friction).toEqual([]);
-    expect(Array.isArray(answer.body.friction)).toBe(true);
+    expect(view.friction.map((f) => f.id)).toEqual([entry]);
   });
 
   it("lists the findings with no tracks offered when tracks.json cannot be read", async () => {

@@ -47,8 +47,6 @@ export type ActionRequest =
   | { readonly kind: "away"; readonly on: boolean }
   | { readonly kind: "finding-promote"; readonly id: string; readonly track: string }
   | { readonly kind: "finding-dismiss"; readonly id: string; readonly reason: string }
-  | { readonly kind: "finding-promote"; readonly id: string; readonly track: string }
-  | { readonly kind: "finding-dismiss"; readonly id: string; readonly reason: string }
   /** Shown to copy, never run by the page: the terminal's way into a session. */
   | { readonly kind: "session-attach"; readonly session: string };
 
@@ -122,10 +120,6 @@ export function actionCommand(request: ActionRequest): string {
         return ["clerk", ...(request.dryRun ? ["--dry-run"] : [])];
       case "away":
         return ["away", request.on ? "on" : "off"];
-      case "finding-promote":
-        return ["finding", "promote", request.id, "--track", request.track];
-      case "finding-dismiss":
-        return ["finding", "dismiss", request.id, "--reason", request.reason];
       case "finding-promote":
         return ["finding", "promote", request.id, "--track", request.track];
       case "finding-dismiss":
