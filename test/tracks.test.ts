@@ -370,6 +370,7 @@ describe("klyro track and ticket commands", () => {
     );
     await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", file, "--repo", "-bad/x")).rejects.toThrow(/is not a repository/);
     await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", "/etc/hosts")).rejects.toThrow(/must be in this folder or the temp folder/);
+    await expect(klyro("ticket", "add", "octo/app#1", "--title", "x", "--body-file", join(dir, "missing.md"))).rejects.toThrow(`--body-file ${join(dir, "missing.md")} does not exist`);
     // Nothing reached GitHub for a refused one.
     expect(gh.requests.length).toBe(before);
     expect(await klyro("ticket", "add", "octo/app#1", "--title", "Fix it", "--body-file", file)).toBe("octo/app#10 is a new ticket on octo/app#1.\n");

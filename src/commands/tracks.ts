@@ -8,19 +8,8 @@ import { formatIssueRef, parseIssueRef, parseRepo } from "../tickets/ref.js";
 import { STATUSES } from "../tickets/status.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
+import type { Env } from "../paths.js";
 
-/**
- * The body file's real path, when it lies in the current folder or the temp
- * folder: a session writes it there, and nothing else on the Mac is posted.
- */
-async function bodyFileHere(file: string): Promise<string> {
-  const path = await realpath(file);
-  const roots = await Promise.all([process.cwd(), tmpdir(), process.env.TMPDIR ?? tmpdir()].map((d) => realpath(d).catch(() => d)));
-  if (!roots.some((root) => path === root || path.startsWith(`${root}${sep}`))) {
-    throw new InvalidRequest(`--body-file must be in this folder or the temp folder, not ${file}`);
-  }
-  return path;
-}
 import { safeText } from "../text.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 
@@ -30,6 +19,20 @@ export interface CommandIo {
   readonly fail: () => void;
 }
 
+/**
+ * The body file's real path, when it lies in the current folder or the temp
+ * folder: a session writes it there, and nothing else on the Mac is posted.
+ */
+async function bodyFileHere(file: string, cwd: string, env: Env): Promise<string> {
+  const path = await realpath(file).catch(() => {
+    throw new InvalidRequest(`--body-file ${file} does not exist`);
+  });
+  const roots = await Promise.all([cwd, tmpdir(), env.TMPDIR ?? tmpdir()].map((d) => realpath(d).catch(() => d)));
+  if (!roots.some((root) => path === root || path.startsWith(`${root}${sep}`))) {
+    throw new InvalidRequest(`--body-file must be in this folder or the temp folder, not ${file}`);
+  }
+  return path;
+}
 /** `klyro track …` and `klyro ticket …`. */
 export function registerTrackCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
@@ -133,7 +136,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       if (!allowed.includes(`${repo.owner}/${repo.repo}`.toLowerCase())) {
         throw new Refusal(`a ticket on ${formatIssueRef(parent)} goes in ${parent.owner}/${parent.repo} or ${selfImprovement.repo} (selfImprovement.repo), not ${repo.owner}/${repo.repo}`);
       }
-      const body = await readFile(await bodyFileHere(options.bodyFile), "utf8");
+      const body = await readFile(await bodyFileHere(options.bodyFile, process.cwd(), deps.env), "utf8");
       const ref = await (await service()).addTicket(parent, options.title, body, repo);
       print(`${formatIssueRef(ref)} is a new ticket on ${formatIssueRef(parent)}.`);
     });
