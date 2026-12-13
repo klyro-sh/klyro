@@ -248,6 +248,18 @@ describe("answerTrust", () => {
       expect(w.tmux.keys).toEqual([]);
     }
   });
+  it("does not count a turn an earlier run of the same name left behind", async () => {
+    const w = await setup();
+    // Only stop removes the activity file: a run that ended without it leaves its last record.
+    const file = activityFile(w.stateDir, NAME);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ event: "stop", at: new Date(Date.parse(w.expected.startedAt) - 60_000).toISOString() }));
+    w.tmux.screens = [w.prompt];
+    expect((await w.svc.trustProblems(NAME, w.expected)).map((p) => p.check)).not.toContain("e");
+    w.tmux.screens = [w.prompt, w.moved];
+    await w.svc.answerTrust(NAME, w.expected);
+    expect(w.tmux.keys).toEqual(["Down", "Enter"]);
+  });
 });
 
 describe("Tmux.sendNamedKey", () => {
