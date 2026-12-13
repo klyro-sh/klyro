@@ -2502,6 +2502,9 @@
               "value": {
                 "type": "string"
               },
+              "add": {
+                "type": "boolean"
+              },
               "label": {
                 "type": "string"
               },

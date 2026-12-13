@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ActionResult, CheckFix, HealthAction, HealthCheck, HealthView, JobsRun } from "../../../src/web/shared-admin";
+import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, HealthView, JobsRun } from "../../../src/web/shared-admin";
 import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS } from "../../../src/web/shared-admin";
 import { ago, api } from "../api";
 import { usePoll } from "../usePoll";
@@ -75,7 +75,8 @@ export function Health() {
   const set = async (fix: SettingFix) => {
     setBusy("setting");
     try {
-      const answer = await saveConfig({ key: fix.key, signed: configChangeSigned(fix.key) }, fix.value, view?.passkey === true);
+      const value = fix.add === true ? await addedTo(fix.key, fix.value) : fix.value;
+      const answer = await saveConfig({ key: fix.key, signed: configChangeSigned(fix.key) }, value, view?.passkey === true);
       setResult({ command: answer.command, ok: true, lines: [] });
       setView(await api<HealthView>("/api/health?refresh=1").catch(() => view));
     } catch (e) {
@@ -144,6 +145,14 @@ export function Health() {
 }
 
 type SettingFix = Extract<CheckFix, { kind: "setting" }>;
+
+/** The key's list as it is now, read from the server, with the items added that it lacks (ignoring case). */
+async function addedTo(key: string, added: string): Promise<string> {
+  const config = await api<ConfigView>("/api/admin/config");
+  const current = JSON.parse(config.fields.find((f) => f.key === key)?.value ?? "[]") as string[];
+  const have = new Set(current.map((item) => item.toLowerCase()));
+  return JSON.stringify([...current, ...(JSON.parse(added) as string[]).filter((item) => !have.has(item.toLowerCase()))]);
+}
 
 interface Does {
   readonly busy: boolean;

@@ -473,12 +473,12 @@ async function checkBranchProtection(deps: DoctorDeps): Promise<Omit<CheckResult
   return { status: "ok", detail: `${good.join(", ")}: default branch requires a PR, an approval and status checks${bypassNote}` };
 }
 
-/** Adds the repos to `github.acceptedBypass`, keeping those already there. */
+/** Adds the repos to `github.acceptedBypass` as it is when the owner presses the button. */
 function acceptBypassFix(accepted: readonly string[], repos: readonly string[]): CheckFix {
   const key = "github.acceptedBypass";
-  const value = JSON.stringify([...accepted, ...repos]);
   const why = "records that you keep the bypass on purpose; nothing changes on GitHub, and a missing rule still warns";
-  return { kind: "setting", key, value, label: "Keep the bypass", command: configCommand(key, value), why };
+  const command = configCommand(key, JSON.stringify([...accepted, ...repos]));
+  return { kind: "setting", key, value: JSON.stringify(repos), add: true, label: "Keep the bypass", command, why };
 }
 
 /** `github.acceptedBypass`; none while the config cannot be read, which its own check reports. */

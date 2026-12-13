@@ -569,13 +569,15 @@ describe("Health", () => {
     const command = `klyro config set github.acceptedBypass '["o/r"]'`;
     const bypass: HealthView = {
       ...health,
-      checks: [{ name: "branch protection", status: "warn", detail: "admins can bypass it", fixes: [{ kind: "setting", key: "github.acceptedBypass", value, label: "Keep the bypass", command, why: "nothing changes on GitHub" }] }],
+      checks: [{ name: "branch protection", status: "warn", detail: "admins can bypass it", fixes: [{ kind: "setting", key: "github.acceptedBypass", value, add: true, label: "Keep the bypass", command, why: "nothing changes on GitHub" }] }],
     };
     const press = async (passkey: boolean) => {
       at("/health");
       routes["GET /api/health"] = { ...bypass, passkey };
       routes["GET /api/health/jobs"] = {};
       routes["POST /api/admin/sign"] = { challenge: "abc" };
+      // Set since the check ran: kept.
+      routes["GET /api/admin/config"] = { configFile: "/c", stateDir: "/s", passkey, fields: [{ key: "github.acceptedBypass", group: "github", type: "list", nullable: false, value: '["o/new"]', set: true, signed: true }] };
       render(<App />);
       const button = await screen.findByRole("button", { name: "Keep the bypass" });
       await act(async () => fireEvent.click(button));
@@ -583,15 +585,15 @@ describe("Health", () => {
 
     it("asks for the passkey over exactly that change, and sends nothing unsigned", async () => {
       await press(true);
-      expect(calls.find((c) => c.path === "/api/admin/sign")?.body).toEqual({ action: { kind: "config", key: "github.acceptedBypass", value } });
+      expect(calls.find((c) => c.path === "/api/admin/sign")?.body).toEqual({ action: { kind: "config", key: "github.acceptedBypass", value: '["o/new","o/r"]' } });
       // This browser has no passkeys.
-      expect(calls.some((c) => c.path === "/api/admin/config")).toBe(false);
+      expect(calls.some((c) => c.path === "/api/admin/config" && c.body !== undefined)).toBe(false);
     });
 
     it("says how to go on when no passkey is registered", async () => {
       await press(false);
       expect(await screen.findByText(/needs your passkey; register one under Passkey in Settings first/)).toBeTruthy();
-      expect(calls.some((c) => c.path === "/api/admin/config")).toBe(false);
+      expect(calls.some((c) => c.path === "/api/admin/config" && c.body !== undefined)).toBe(false);
     });
   });
 

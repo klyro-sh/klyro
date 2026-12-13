@@ -153,7 +153,12 @@ describe("runDoctor", () => {
 
   it("does not say you are signed out when gh was only slow to answer", async () => {
     const slow = fakeRunner((program, args) => (program === "gh" && args[0] === "auth" ? { code: 124 } : allToolsWork(program))).run;
-    const github = (await runDoctor(await deps({ env: {}, run: slow }))).find((r) => r.name === "github");
+    const d = await deps({ env: {}, run: slow });
+    await mkdir(d.paths.configDir, { recursive: true });
+    await writeFile(join(d.paths.configDir, "tracks.json"), JSON.stringify({ version: 1, tracks: [{ ref: "o/r#1", addedAt: "2026-12-01T00:00:00.000Z", switches: {} }] }));
+    const results = await runDoctor(d);
+    expect(results.find((r) => r.name === "branch protection")).toMatchObject({ status: "warn", detail: "not checked: `gh auth token` did not answer within 30 seconds" });
+    const github = results.find((r) => r.name === "github");
     expect(github).toEqual({
       name: "github",
       status: "warn",
@@ -246,13 +251,13 @@ describe("runDoctor", () => {
     const checkLater = async () => (await runDoctor(later)).find((r) => r.name === "branch protection");
     answers["/repos/o/lib/rules/branches/trunk"] = { status: 200, body: protectedRules.map((r) => ({ ...r, ruleset_id: 8 })) };
     answers["/repos/o/lib/branches/trunk/protection"] = { status: 404, body: { message: "Branch not protected" } };
-    answers["/repos/o/lib/rulesets/8"] = { status: 200, body: { name: "main", bypass_actors: [{ actor_type: "RepositoryRole", actor_id: 5 }, { actor_type: "OrganizationAdmin" }] } };
+    answers["/repos/o/lib/rulesets/8"] = { status: 200, body: { name: "main", bypass_actors: [{ actor_type: "RepositoryRole", actor_id: 5 }, { actor_type: "OrganizationAdmin" }, { actor_type: "RepositoryRole", actor_id: 2 }, { actor_type: "Integration" }] } };
     await accept(["o/other"]);
     expect(await checkLater()).toMatchObject({
       status: "warn",
-      detail: 'o/lib trunk: repository admins and organization admins (ruleset "main") can bypass it. Remove the bypass on GitHub, or keep it and stop this warning',
-      // Repos accepted before stay accepted.
-      fixes: [{ kind: "setting", key: "github.acceptedBypass", value: '["o/other","o/lib"]', command: `klyro config set github.acceptedBypass '["o/other","o/lib"]'` }],
+      detail: 'o/lib trunk: repository admins and organization admins and a repository role and an app (ruleset "main") can bypass it. Remove the bypass on GitHub, or keep it and stop this warning',
+      // The button adds to the list as it is when pressed; the command shows it as of now.
+      fixes: [{ kind: "setting", key: "github.acceptedBypass", value: '["o/lib"]', add: true, command: `klyro config set github.acceptedBypass '["o/other","o/lib"]'` }],
     });
     await accept(["o/lib"]);
     expect(await checkLater()).toMatchObject({

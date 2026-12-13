@@ -41,6 +41,9 @@ const ADMIN_ROLE_ID = 5;
 function actorName(actor: BypassActor): string {
   if (actor.actor_type === "RepositoryRole") return actor.actor_id === ADMIN_ROLE_ID ? "repository admins" : "a repository role";
   if (actor.actor_type === "OrganizationAdmin") return "organization admins";
+  if (actor.actor_type === "Team") return "a team";
+  if (actor.actor_type === "Integration") return "an app";
+  if (actor.actor_type === "DeployKey") return "deploy keys";
   return actor.actor_type ?? "someone";
 }
 
