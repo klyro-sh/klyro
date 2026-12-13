@@ -61,7 +61,7 @@ export interface PullHost {
 export interface ClerkDeps {
   readonly tracks: Pick<TrackService, "read" | "setStatus" | "readBrief">;
   readonly registry: Pick<TrackRegistry, "list">;
-  readonly sessions: Pick<SessionService, "list">;
+  readonly sessions: Pick<SessionService, "list" | "stop">;
   readonly events: Pick<EventBus, "append">;
   readonly pulls: PullHost;
   readonly state: ClerkStateStore;
@@ -141,6 +141,7 @@ export class Clerk {
     if (this.deps.dryRun !== true) await this.sendOutbox(state, report);
     const sessions = await this.deps.sessions.list();
     const workers = sessions.filter((v) => v.record.role === "worker" && LIVE.has(v.state));
+    const stopped = new Set<string>();
     const entries = await this.deps.registry.list();
     let viewer: string | undefined;
     try {
@@ -179,6 +180,12 @@ export class Clerk {
           report.notes.push(`${formatIssueRef(ticket.ref)}: ${(error as Error).message}`);
         }
       }
+      for (const worker of workers) {
+        const ref = parseIssueRef(worker.record.ref);
+        const ticket = view.track.tickets.find((t) => sameIssue(t.ref, ref));
+        if (ticket === undefined || !(run.finished.has(formatIssueRef(ticket.ref)) || isFinished(ticket))) continue;
+        if (await this.stopFinished(worker, formatIssueRef(ticket.ref), report)) stopped.add(worker.record.name);
+      }
       if (!entry.switches.paused && !view.track.closed) {
         run.readyFloor(view.track.tickets.filter(isStartable).length);
       }
@@ -189,9 +196,36 @@ export class Clerk {
         report.notes.push(`${name}: events could not be written (${(error as Error).message}); retried next run`);
       }
     }
-    await this.watchSessions(state, report, sessions, entries.map((e) => formatIssueRef(e.ref)));
+    await this.watchSessions(state, report, sessions.filter((s) => !stopped.has(s.record.name)), entries.map((e) => formatIssueRef(e.ref)));
     if (this.deps.dryRun !== true) await this.deps.state.write(state, this.deps.clock.now());
     return report;
+  }
+
+  /**
+   * Ends the worker of a ticket that is done, so it no longer takes a slot
+   * from the next one. One in the middle of a turn is left for a later run.
+   * Its worktree stays: the janitor removes it once nothing in it would be
+   * lost, a stricter check than the one a stop makes. Returns whether the
+   * worker is gone.
+   */
+  private async stopFinished(worker: SessionView, ticket: string, report: ClerkReport): Promise<boolean> {
+    const { name } = worker.record;
+    if (worker.activity?.state === "working") {
+      report.notes.push(`${name}: ${ticket} is done; stopped once its turn ends`);
+      return false;
+    }
+    if (this.deps.dryRun === true) {
+      report.actions.push(`would stop ${name} (${ticket} is done)`);
+      return false;
+    }
+    try {
+      await this.deps.sessions.stop(name, { keepWorktree: true });
+    } catch (error) {
+      report.notes.push(`${name}: could not be stopped (${(error as Error).message}); tried again next run`);
+      return false;
+    }
+    report.actions.push(`stop ${name} (${ticket} is done)`);
+    return true;
   }
 
   /**
@@ -260,6 +294,11 @@ export class Clerk {
 
 const ACTIVE = ["working", "review", "held"].map((s) => `klyro:${s}`);
 
+/** Closed and labelled `klyro:done`. The status alone does not tell: every closed ticket reads as done. */
+function isFinished(ticket: Ticket): boolean {
+  return ticket.closed && ticket.labels.some((label) => label.toLowerCase() === "klyro:done");
+}
+
 /**
  * Open tickets in working, review or held, and closed ones that still carry
  * one of those labels: GitHub closes a ticket when its PR merges, and the
@@ -272,6 +311,8 @@ function needsClerk(ticket: Ticket): boolean {
 
 /** The clerk's work on one track in one run; events are written together at the end. */
 class TrackRun {
+  /** Tickets this run moved to done, as `owner/repo#n`; what was read of them before still says otherwise. */
+  readonly finished = new Set<string>();
   private readonly pending: Array<{ key: string; event: NewEvent }> = [];
 
   constructor(
@@ -847,6 +888,7 @@ class TrackRun {
       delete this.state.scenarios[pr.toLowerCase()];
       delete this.state.scenarioTold[pr.toLowerCase()];
     }
+    this.finished.add(t);
     this.emit(`merged:${pr.toLowerCase()}`, { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` });
   }
 

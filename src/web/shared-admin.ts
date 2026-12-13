@@ -39,9 +39,14 @@ export const HEALTH_LABELS: Readonly<Record<HealthAction, string>> = {
  * - page: a link to the page that does it (Updates, Settings), and the
  *   section of it to open;
  * - command: something only the operating system or another tool can do,
- *   shown as a command to copy, with why the page cannot run it.
+ *   shown as a command to copy, with why the page cannot run it;
+ * - setting: a button that changes one config key, signed where that key
+ *   needs it. With `add`, `value` is a JSON list of items to add to the
+ *   key's list as it is when the button is pressed, so nothing set since the
+ *   check ran is lost; `command` shows the whole list as of the check.
  */
 export type CheckFix =
+  | { readonly kind: "setting"; readonly key: string; readonly value: string; readonly add?: boolean | undefined; readonly label: string; readonly command: string; readonly why: string }
   | { readonly kind: "action"; readonly action: HealthAction; readonly label: string; readonly command: string }
   | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly section?: "access" | undefined; readonly label: string; readonly command: string }
   | { readonly kind: "command"; readonly command: string; readonly why: string };

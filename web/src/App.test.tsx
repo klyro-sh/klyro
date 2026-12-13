@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/"}
-import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DecisionViewJson, NowView, RolesView, SettingsView, UpdatesView } from "../../src/web/shared";
 import type { ConfigView, HealthView, RemoteView } from "../../src/web/shared-admin";
@@ -463,7 +463,8 @@ describe("Now", () => {
     const cards = within(column).getAllByRole("link").map((a) => a.textContent ?? "");
     expect(cards).toEqual(["#3 T3waiting for permission 12 min", "#4 T4waiting on manager 5 min: Which cache?", "#2 T2working"]);
     expect(screen.getByRole("cell", { name: "waiting for permission 12 min" })).toBeTruthy();
-    expect(document.title).toBe("(1) Now · Klyro");
+    // Set in an effect, which can run after the column is on the page.
+    await waitFor(() => expect(document.title).toBe("(1) Now · Klyro"));
   });
 });
 
@@ -562,6 +563,39 @@ describe("Health", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start the triage now" })));
     expect(calls.find((c) => c.path === "/api/health/run")?.body).toEqual({ action: "triage" });
     expect(await screen.findByText("triage: started klyro-triage for 2 entries")).toBeTruthy();
+  });
+
+  describe("a fix that changes a setting", () => {
+    const value = '["o/r"]';
+    const command = `klyro config set github.acceptedBypass '["o/r"]'`;
+    const bypass: HealthView = {
+      ...health,
+      checks: [{ name: "branch protection", status: "warn", detail: "admins can bypass it", fixes: [{ kind: "setting", key: "github.acceptedBypass", value, add: true, label: "Keep the bypass", command, why: "nothing changes on GitHub" }] }],
+    };
+    const press = async (passkey: boolean) => {
+      at("/health");
+      routes["GET /api/health"] = { ...bypass, passkey };
+      routes["GET /api/health/jobs"] = {};
+      routes["POST /api/admin/sign"] = { challenge: "abc" };
+      // Set since the check ran: kept.
+      routes["GET /api/admin/config"] = { configFile: "/c", stateDir: "/s", passkey, fields: [{ key: "github.acceptedBypass", group: "github", type: "list", nullable: false, value: '["o/new"]', set: true, signed: true }] };
+      render(<App />);
+      const button = await screen.findByRole("button", { name: "Keep the bypass" });
+      await act(async () => fireEvent.click(button));
+    };
+
+    it("asks for the passkey over exactly that change, and sends nothing unsigned", async () => {
+      await press(true);
+      expect(calls.find((c) => c.path === "/api/admin/sign")?.body).toEqual({ action: { kind: "config", key: "github.acceptedBypass", value: '["o/new","o/r"]' } });
+      // This browser has no passkeys.
+      expect(calls.some((c) => c.path === "/api/admin/config" && c.body !== undefined)).toBe(false);
+    });
+
+    it("says how to go on when no passkey is registered", async () => {
+      await press(false);
+      expect(await screen.findByText(/needs your passkey; register one under Passkey in Settings first/)).toBeTruthy();
+      expect(calls.some((c) => c.path === "/api/admin/config" && c.body !== undefined)).toBe(false);
+    });
   });
 
   it("asks before uninstalling the jobs, and sends nothing when the owner declines", async () => {

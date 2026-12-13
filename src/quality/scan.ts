@@ -131,6 +131,9 @@ export interface ScanOptions {
  * Klyro's git calls and gitleaks' go through the opened worktree; the other
  * scanners' git finds no repo. So nothing the worktree holds can name a
  * program for git to start.
+ *
+ * The record names one commit: every range ends at its sha, and a scan during
+ * which HEAD or a tracked file changed is thrown away.
  */
 export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   /** stdout as git wrote it: `-z` lists and diffs keep every byte. */
@@ -148,11 +151,18 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   const base = options.base ?? (await defaultBranch(options.worktree.git, owner, name));
   const head = await git(["rev-parse", "HEAD"]);
   // semgrep and osv-scanner read the files on disk, and the scan is kept for HEAD: they must be the same.
-  const dirty = await git(["status", "--porcelain", "--untracked-files=no", SUBMODULE_COMMITS]);
-  if (dirty !== "") throw new ScanError(`the worktree has changes that are not committed; commit or stash them, so the scan covers exactly HEAD${await filterHint(options.worktree.git)}`);
-  const mergeBase = await git(["merge-base", base, "HEAD"]);
-  const changed = (await gitRaw(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULE_COMMITS, mergeBase, "HEAD"])).split("\0").filter((f) => f !== "");
-  const diff = await gitRaw(["-c", "core.quotePath=false", "diff", ...PLAIN_DIFF, "-U0", mergeBase, "HEAD"]);
+  // Each check reads the files first, then HEAD: a HEAD that moves after the file check is then still seen.
+  const hasChanges = async () => (await git(["status", "--porcelain", "--untracked-files=no", SUBMODULE_COMMITS])) !== "";
+  const assertAtHead = async () => {
+    const now = await git(["rev-parse", "HEAD"]);
+    if (now !== head) throw new ScanError(`the worktree moved from ${head.slice(0, 7)} to ${now.slice(0, 7)} during the scan, so nothing was recorded; scan again`);
+  };
+  const dirtyAtStart = await hasChanges();
+  await assertAtHead();
+  if (dirtyAtStart) throw new ScanError(`the worktree has changes that are not committed; commit or stash them, so the scan covers exactly HEAD${await filterHint(options.worktree.git)}`);
+  const mergeBase = await git(["merge-base", base, head]);
+  const changed = (await gitRaw(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULE_COMMITS, mergeBase, head])).split("\0").filter((f) => f !== "");
+  const diff = await gitRaw(["-c", "core.quotePath=false", "diff", ...PLAIN_DIFF, "-U0", mergeBase, head]);
   const tools: ToolRun[] = [suppressions(diff, changed)];
   for (const tool of SCANNERS) {
     const probe = await runScanner(options, tool, VERSION_ARGS[tool], 15_000);
@@ -160,20 +170,41 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
       tools.push({ tool, status: "not-installed", detail: `not installed; ${INSTALL_HINTS[tool]}`, findings: [] });
       continue;
     }
-    tools.push(await runTool(tool, { ...options, mergeBase, changed, diff }));
+    tools.push(await runTool(tool, { ...options, head, mergeBase, changed, diff }));
   }
+  const dirtyAtEnd = await hasChanges();
+  await assertAtHead();
+  if (dirtyAtEnd) throw new ScanError("files in the worktree changed during the scan, so nothing was recorded; commit or undo the changes and scan again");
   return { version: 1, repo, head, base, mergeBase, at: new Date(options.now).toISOString(), tools };
 }
 
 /**
  * Runs a scanner at the worktree's top. Scanners start git themselves (semgrep
  * even for its version): gitleaks' scan gets the worktree's checked history,
- * and every other call, which reads only files, gets no repo at all.
+ * and every other call, which reads only files, gets no repo at all. None
+ * gets the scanners' own variables.
  */
 async function runScanner(options: ScanOptions, tool: ScannerName, args: readonly string[], timeoutMs: number): Promise<RunResult> {
   const checked = tool === "gitleaks" && args[0] === "git" ? await options.worktree.historyEnv() : { env: noRepoEnv() };
   if ("problem" in checked) throw new ScanError(`${tool} was not started: ${checked.problem}`);
-  return options.run(tool, args, { timeoutMs, cwd: options.worktree.top, env: checked.env });
+  return options.run(tool, args, { timeoutMs, cwd: options.worktree.top, env: withoutScannerSettings(checked.env) });
+}
+
+/**
+ * Variables the scanners read their settings from. Some replace the rules or
+ * drop findings (GITLEAKS_CONFIG, SEMGREP_BASELINE_COMMIT), and the record
+ * would not show it; the settings come from the repo and Klyro's config.
+ */
+const SCANNER_SETTING = /^(GITLEAKS|OSV|SEMGREP)_/;
+
+/**
+ * The environment without those variables, but with the owner's semgrep
+ * sign-in, which `semgrepConfig` may need. A sign-in for another server goes
+ * too: without that server's address, semgrep would send it to semgrep.dev.
+ */
+function withoutScannerSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const otherSemgrepServer = Boolean(env.SEMGREP_URL) || Boolean(env.SEMGREP_APP_URL);
+  return Object.fromEntries(Object.entries(env).filter(([key]) => (key === "SEMGREP_APP_TOKEN" && !otherSemgrepServer) || !SCANNER_SETTING.test(key)));
 }
 
 /** origin's default branch, such as origin/main; asks GitHub when the clone never recorded it. */
@@ -186,6 +217,7 @@ async function defaultBranch(git: WorktreeGit, owner: string, repo: string): Pro
 }
 
 interface ToolContext extends ScanOptions {
+  readonly head: string;
   readonly mergeBase: string;
   readonly changed: readonly string[];
   /** `git diff -U0` of the PR, in a fixed format whatever the user's git config. */
@@ -259,7 +291,7 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
   switch (tool) {
     case "gitleaks": {
       // --redact keeps secret values out of its output; the parser drops them too.
-      const args = ["git", "--no-banner", "--redact", "--exit-code", "0", "--report-format", "json", "--report-path", "-", `--log-opts=${ctx.mergeBase}..HEAD`, "."];
+      const args = ["git", "--no-banner", "--redact", "--exit-code", "0", "--report-format", "json", "--report-path", "-", `--log-opts=${ctx.mergeBase}..${ctx.head}`, "."];
       const result = await run(args);
       if (result.code !== 0) return failed(result.code, result.stderr);
       return parsed(tool, () => parseGitleaks(result.stdout));
