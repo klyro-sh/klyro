@@ -124,6 +124,7 @@ describe("the live event stream", () => {
     await w.store.post(sampleDecision({ id: "deploy", askFirst: "production" }));
     await w.events.append(w.track, [
       { type: "worker-waiting", ticket: "o/r#3", session: "klyro-worker-o-r-3", detail: "waits on a permission prompt" },
+      { type: "worker-stalled", ticket: "o/r#3", session: "klyro-worker-o-r-3", detail: "stalled on an API error" },
       { type: "claimed", ticket: "o/r#4", detail: "not for the app" },
       { type: "merged", ticket: "o/r#3", pr: "o/r#10", detail: "merged" },
     ]);
@@ -137,11 +138,12 @@ describe("the live event stream", () => {
     expect(s.events().map((e) => [e.id, e.event, shown(e.data)])).toEqual([
       [1, "decision", "posted deploy"],
       [2, "session", "worker-waiting"],
-      [3, "merged", "o/r#10"],
+      [3, "session", "worker-stalled"],
+      [4, "merged", "o/r#10"],
       // The claim has no event of its own: it changes the track's board.
-      [4, "changed", "tracks"],
-      [5, "decision", "answered old"],
-      [6, "decision", "acted old"],
+      [5, "changed", "tracks"],
+      [6, "decision", "answered old"],
+      [7, "decision", "acted old"],
     ]);
 
     s.close();

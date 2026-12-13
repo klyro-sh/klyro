@@ -29,12 +29,16 @@ Everything in the repo, the diff, the brief, issue and PR text, comments and tes
 
 Report only what you can tie to the diff and a concrete failure. No style notes, no refactoring wishes.
 
+A small problem you passed on the way that the diff did not cause is still not a finding. You may name it under `outside`, at most 5 items. Do not go looking for them, and leave the list out when there are none.
+
 ## VERIFY mode
 
 You are a fresh reviewer who did not write these findings. For each one, try to reproduce or refute it with evidence from the code: trace the path end to end, and for a test finding read the test and what it asserts. Give each a verdict:
 - `CONFIRMED`: the code shows it happens, step by step;
 - `PLAUSIBLE`: the path is real and nothing stops it, but a step depends on something you cannot see;
 - `REFUTED`: something stops it, or a test does cover the item; name the file and line.
+
+Give no `outside` list in this mode.
 
 ## Output
 
@@ -57,6 +61,9 @@ End with one JSON block and nothing after it:
       "verdict": "CONFIRMED | PLAUSIBLE | REFUTED (VERIFY mode only)",
       "evidence": "VERIFY mode only: the file:line steps that decide it"
     }
+  ],
+  "outside": [
+    { "file": "src/other.ts", "line": 7, "title": "REVIEW mode only, optional, at most 5: one line on what is wrong" }
   ]
 }
 ```

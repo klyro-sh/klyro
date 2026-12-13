@@ -1,0 +1,500 @@
+import { chmod, mkdir, readdir, realpath, symlink, utimes, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { buildProgram } from "../src/cli.js";
+import { trackRegistry } from "../src/context.js";
+import { type KlyroEvent, trackKey } from "../src/events/bus.js";
+import { writeScorecard } from "../src/scorecard.js";
+import { readTokenCost, type TokenCost, tokenCostLines } from "../src/token-cost.js";
+import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+
+/** Every path read or listed, to prove when no transcript is. */
+const touched = vi.hoisted(() => [] as string[]);
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  const spy = (fn: (...args: never[]) => unknown) => (...args: unknown[]) => {
+    touched.push(String(args[0]));
+    return fn(...(args as never[]));
+  };
+  return { ...real, readFile: spy(real.readFile as never), readdir: spy(real.readdir as never) };
+});
+
+const HOUR = 60 * 60_000;
+const DAY = 24 * HOUR;
+const NOW = new FakeClock().now();
+/** The default period's start, and the earlier period's. */
+const FROM = NOW - 7 * DAY;
+const BEFORE = FROM - 7 * DAY;
+
+type Line = Record<string, unknown> | string;
+
+let nextId = 0;
+beforeEach(() => {
+  nextId = 0;
+});
+
+/** An assistant line with the fields Claude Code writes; `usage` is [new, cached, output]. */
+function request(at: number, usage: [unknown, unknown, unknown] = [1, 10, 100], over: Record<string, unknown> = {}): Record<string, unknown> {
+  const id = `r${++nextId}`;
+  return {
+    type: "assistant",
+    timestamp: new Date(at).toISOString(),
+    requestId: id,
+    isSidechain: false,
+    message: { id: `m-${id}`, role: "assistant", content: [{ type: "text", text: "made up" }], usage: { input_tokens: usage[0], cache_creation_input_tokens: 0, cache_read_input_tokens: usage[1], output_tokens: usage[2] } },
+    ...over,
+  };
+}
+
+const folderName = (path: string) => path.replace(/[^A-Za-z0-9]/g, "-");
+
+async function put(file: string, lines: readonly Line[], mtime: number): Promise<void> {
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n"));
+  await utimes(file, new Date(mtime), new Date(mtime));
+}
+
+interface SessionOptions {
+  /** Where the project folder is named after; the cwd by default. */
+  readonly folder?: string;
+  readonly mtime?: number;
+  readonly startedAt?: number;
+  readonly cwd?: unknown;
+}
+
+async function world() {
+  // The real path: macOS's temporary folder is itself behind a link.
+  const stateDir = join(await realpath(await tempDir()), "state");
+  const projectsDir = join(await tempDir(), "projects");
+  await mkdir(stateDir, { recursive: true });
+  await mkdir(projectsDir, { recursive: true });
+  const dir = (path: string) => join(projectsDir, folderName(path));
+  return {
+    stateDir,
+    projectsDir,
+    worker: (ticket: string) => join(stateDir, "worktrees", ticket),
+    manager: join(stateDir, "managers", "o", "r", "1"),
+    triage: join(stateDir, "triage"),
+    /** A session's own transcript: a user line that names the cwd, then `lines`. */
+    async session(cwd: string, id: string, lines: readonly Line[], options: SessionOptions = {}) {
+      const first = { type: "user", timestamp: new Date(options.startedAt ?? FROM + HOUR).toISOString(), ...("cwd" in options ? { cwd: options.cwd } : { cwd }) };
+      const file = join(dir(options.folder ?? cwd), `${id}.jsonl`);
+      await put(file, [first, ...lines], options.mtime ?? NOW);
+      return file;
+    },
+    async helper(cwd: string, session: string, id: string, meta: string | undefined, lines: readonly Line[], mtime = NOW) {
+      const file = join(dir(cwd), session, "subagents", `agent-${id}.jsonl`);
+      await put(file, lines, mtime);
+      if (meta !== undefined) await writeFile(file.replace(".jsonl", ".meta.json"), meta);
+      return file;
+    },
+    async read(events: readonly KlyroEvent[] = [], days = 7): Promise<TokenCost> {
+      const cost = await readTokenCost({ projectsDir, stateDir, events, now: NOW, days });
+      if ("unavailable" in cost) throw new Error(cost.unavailable);
+      return cost;
+    },
+  };
+}
+
+function event(type: KlyroEvent["type"], ticket: string, at: number): KlyroEvent {
+  return { id: 1, at: new Date(at).toISOString(), type, track: "o/r#1", ticket, detail: "" };
+}
+
+const type = (agentType: unknown) => JSON.stringify({ agentType });
+const row = (cost: TokenCost, label: string) => cost.rows.find((r) => r.label === label);
+const labels = (cost: TokenCost) => cost.rows.map((r) => r.label);
+const printed = (cost: TokenCost, start: string) => tokenCostLines(cost).find((l) => l.startsWith(start));
+
+describe("token cost per role and helper", () => {
+  it("puts each role and helper type in its own row, with their sum", async () => {
+    const w = await world();
+    const at = FROM + DAY;
+    await w.session(w.manager, "m", [
+      request(at, [5, 50, 500], { message: { id: "x", usage: { input_tokens: 5, cache_creation_input_tokens: 7, cache_read_input_tokens: 50, output_tokens: 500 } } }),
+      request(at),
+    ]);
+    await w.session(w.worker("o/r/2"), "w", [request(at, [1, 2, 3])]);
+    await w.helper(w.worker("o/r/2"), "w", "a", type("Explore"), [request(at, [10, 20, 30])]);
+    await w.helper(w.worker("o/r/2"), "w", "b", type("Explore"), [request(at, [100, 200, 300])]);
+    await w.session(w.triage, "t", [request(at, [4, 0, 6])]);
+
+    const cost = await w.read();
+    expect(tokenCostLines(cost).slice(0, 7)).toEqual([
+      "| Role | Requests | New input | Cached input | Output | Total | Per merged ticket | Total before |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- |",
+      "| Manager | 2 | 13 | 60 | 600 | 673 | n/a | 0 |",
+      "| Worker | 1 | 1 | 2 | 3 | 6 | n/a | 0 |",
+      "| Triage | 1 | 4 | 0 | 6 | 10 | n/a | 0 |",
+      "| helper: Explore | 2 | 110 | 220 | 330 | 660 | n/a | 0 |",
+      "| All | 6 | 128 | 282 | 939 | 1349 | n/a | 0 |",
+    ]);
+    expect(cost.unreadable).toBe(0);
+  });
+
+  it("shows the roles with zeros, and sorts helpers by total, then by name", async () => {
+    const w = await world();
+    expect(labels(await w.read())).toEqual(["Manager", "Worker", "Triage"]);
+    const cwd = w.worker("o/r/2");
+    await w.session(cwd, "w", []);
+    await w.helper(cwd, "w", "1", type("zz"), [request(NOW - HOUR, [0, 0, 5])]);
+    await w.helper(cwd, "w", "2", type("bb"), [request(NOW - HOUR, [0, 0, 1])]);
+    await w.helper(cwd, "w", "3", type("aa"), [request(NOW - HOUR, [0, 0, 1])]);
+    // Only in the earlier period: still a row.
+    await w.helper(cwd, "w", "4", type("old"), [request(FROM - HOUR, [0, 0, 9])]);
+    // In neither: none.
+    await w.helper(cwd, "w", "5", type("older"), [request(BEFORE - HOUR)]);
+    expect(labels(await w.read())).toEqual(["Manager", "Worker", "Triage", "helper: zz", "helper: aa", "helper: bb", "helper: old"]);
+  });
+
+  it("tells sessions apart by cwd where project folder names collide, and skips any other", async () => {
+    const w = await world();
+    const one = w.worker("a-b/c/1");
+    const two = w.worker("a/b-c/1");
+    expect(folderName(one)).toBe(folderName(two));
+    const at = NOW - HOUR;
+    await w.session(one, "one", [request(at, [0, 0, 1])]);
+    await w.session(join(two, "web", "src"), "two", [request(at, [0, 0, 10])], { folder: two });
+    for (const [id, cwd] of [["else", "/somewhere/else"], ["none", undefined], ["number", 7], ["repo", join(w.stateDir, "worktrees", "a")], ["beside", `${w.stateDir}-x/worktrees/a/b/1`]] as const) {
+      await w.session(one, id, [request(at, [0, 0, 1000])], { cwd });
+      await w.helper(one, id, id, type("Explore"), [request(at, [0, 0, 1000])]);
+    }
+    // A helper whose session's own transcript is gone.
+    await w.helper(one, "gone", "gone", type("Explore"), [request(at)]);
+    const events = ["a-b/c#1", "a/b-c#1"].flatMap((t) => [event("pr-opened", t, FROM), event("merged", t, NOW - 1)]);
+
+    const both = await w.read(events);
+    expect(labels(both)).toHaveLength(3);
+    expect(row(both, "Worker")?.now).toEqual({ requests: 2, newInput: 0, cachedInput: 0, output: 11 });
+    expect((await w.read(events.slice(0, 2))).waiting.now).toEqual({ tokens: 1, tickets: 1 });
+    expect((await w.read(events.slice(2))).waiting.now).toEqual({ tokens: 10, tickets: 1 });
+  });
+
+  it("matches tickets without regard to case, and prints them as the event does", async () => {
+    const w = await world();
+    const events = [event("claimed", "Own/Repo#3", FROM), event("pr-opened", "Own/Repo#3", FROM + 1), event("merged", "own/repo#3", NOW - 1)];
+    expect(printed(await w.read(events), "Spend unknown")).toBe("Spend unknown, no transcript found: Own/Repo#3.");
+    await w.session(w.worker("own/repo/3"), "w", [request(NOW - HOUR, [1, 1, 1])]);
+    const cost = await w.read(events);
+    expect(cost.unknown).toEqual([]);
+    expect(cost.waiting.now).toEqual({ tokens: 3, tickets: 1 });
+  });
+
+  it("finds transcripts under the state folder's link and its real path, each once", async () => {
+    const w = await world();
+    const link = join(await tempDir(), "link");
+    await symlink(w.stateDir, link);
+    await w.session(w.worker("o/r/2"), "real", [request(NOW - HOUR)]);
+    await w.session(join(link, "worktrees", "o", "r", "3"), "linked", [request(NOW - HOUR)]);
+    for (const stateDir of [link, `${link}/`]) {
+      const cost = (await readTokenCost({ projectsDir: w.projectsDir, stateDir, events: [], now: NOW, days: 7 })) as TokenCost;
+      expect(row(cost, "Worker")?.now.requests).toBe(2);
+    }
+  });
+
+  it("counts a request once, for the session that started first", async () => {
+    const w = await world();
+    const at = NOW - HOUR;
+    const shared = request(at, [0, 0, 5]);
+    const byMessage = request(at, [0, 0, 7], { requestId: undefined });
+    // The manager's file sorts first, but its session started later.
+    await w.session(w.manager, "a", [shared, byMessage], { startedAt: at - 1 });
+    await w.session(w.worker("o/r/2"), "z", [
+      shared,
+      shared,
+      byMessage,
+      byMessage,
+      request(at, [0, 0, 100], { requestId: 5, message: { id: 6, usage: { output_tokens: 100 } } }),
+      request(at, [0, 0, 100], { type: "user" }),
+    ], { startedAt: at - 2 });
+    const cost = await w.read();
+    expect(row(cost, "Worker")?.now).toMatchObject({ requests: 2, output: 12 });
+    expect(row(cost, "Manager")?.now.requests).toBe(0);
+  });
+
+  it("gives a request to the lower file path when both sessions started together", async () => {
+    const w = await world();
+    const shared = request(NOW - HOUR);
+    await w.session(w.worker("o/r/2"), "w", [shared]);
+    await w.helper(w.worker("o/r/2"), "w", "a", type("fork"), [shared]);
+    await w.session(w.manager, "m", [shared]);
+    const cost = await w.read();
+    expect(row(cost, "Manager")?.now.requests).toBe(1);
+    expect(cost.rows.reduce((n, r) => n + r.now.requests, 0)).toBe(1);
+  });
+
+  it("splits a session between the periods by timestamp", async () => {
+    const w = await world();
+    await w.session(w.manager, "m", [request(BEFORE - 1), request(BEFORE), request(FROM - 1), request(FROM), request(NOW - 1), request(NOW - 2)]);
+    const cost = await w.read();
+    expect(row(cost, "Manager")?.now.requests).toBe(3);
+    expect(row(cost, "Manager")?.before.requests).toBe(2);
+    expect(printed(cost, "| Manager")).toBe("| Manager | 3 | 3 | 30 | 300 | 333 | n/a | 222 |");
+  });
+
+  it("names helpers by their type, and cleans it", async () => {
+    const w = await world();
+    const cwd = w.worker("o/r/2");
+    await w.session(cwd, "w", []);
+    const metas = [undefined, "{broken", "null", type(5), type("Worker"), type("a|b\\|c\u001b"), type("x".repeat(80))];
+    for (const [i, meta] of metas.entries()) await w.helper(cwd, "w", String(i), meta, [request(NOW - HOUR)]);
+    const cost = await w.read();
+    expect(row(cost, "helper: unknown")?.now.requests).toBe(4);
+    expect(row(cost, "Worker")?.now.requests).toBe(0);
+    expect(labels(cost).slice(4).sort()).toEqual(["helper: Worker", "helper: a\\|b\\\\\\|c\\u001b", `helper: ${"x".repeat(60)}`]);
+    expect(cost.unreadable).toBe(0);
+  });
+
+  it("skips lines it cannot use, counts bad values as 0, and repeats no transcript text", async () => {
+    const w = await world();
+    const at = NOW - HOUR;
+    const marker = "MARKER-secret";
+    await w.session(w.manager, "m", [
+      `{"type":"assistant","text":"${marker}`,
+      "null",
+      "",
+      { type: "assistant", timestamp: new Date(at).toISOString(), requestId: "no-usage", message: { id: "n", content: marker } },
+      request(at, [1, 1, 1], { timestamp: undefined }),
+      request(at, [1, 1, 1], { timestamp: "soon" }),
+      request(at, [marker, -5, 1.5]),
+      request(at, [2, 3, 4], { message: { id: "ok", content: [{ type: "text", text: marker }], usage: { input_tokens: 2, cache_read_input_tokens: 3, output_tokens: 4 } } }),
+    ]);
+    const cost = await w.read();
+    expect(row(cost, "Manager")?.now).toEqual({ requests: 2, newInput: 2, cachedInput: 3, output: 4 });
+    expect(JSON.stringify(cost) + tokenCostLines(cost).join("\n")).not.toContain(marker);
+  });
+
+  it("divides by the merged tickets, and shortens large numbers", async () => {
+    const w = await world();
+    await w.session(w.manager, "m", [request(NOW - HOUR, [9999, 10_000, 12_000_000])]);
+    expect(printed(await w.read(), "| Manager")).toBe("| Manager | 1 | 9999 | 10k | 12M | 12M | n/a | 0 |");
+    const events = [1, 2, 3].map((n) => event("merged", `o/r#${n}`, NOW - n));
+    const cost = await w.read([...events, event("merged", "o/r#4", FROM - 1)]);
+    expect(cost.merged).toBe(3);
+    expect(printed(cost, "| Manager")).toContain("| 12M | 4007k | 0 |");
+    expect(printed(cost, "| Worker")).toBe("| Worker | 0 | 0 | 0 | 0 | 0 | 0 | 0 |");
+  });
+});
+
+describe("what workers spent while their PR waited", () => {
+  it("counts the worker and its helpers from pr-opened to merged only", async () => {
+    const w = await world();
+    const cwd = w.worker("o/r/2");
+    const opened = FROM - 2 * HOUR;
+    const merged = FROM + 2 * HOUR;
+    const around = (n: number) => [request(opened - 1, [0, 0, 1000 * n]), request(opened, [0, 0, n]), request(merged - 1, [0, 0, 2 * n]), request(merged, [0, 0, 1000 * n])];
+    await w.session(cwd, "w", around(1));
+    await w.helper(cwd, "w", "a", type("Explore"), around(10));
+    // The manager's own work in the span is not the worker's.
+    await w.session(w.manager, "m", [request(FROM)]);
+    await w.session(w.worker("o/r/3"), "no-pr", [request(FROM, [0, 0, 5000])]);
+    const events = [
+      event("claimed", "o/r#2", opened - DAY),
+      event("pr-opened", "o/r#2", opened),
+      event("pr-opened", "o/r#2", FROM + HOUR),
+      event("merged", "o/r#2", merged),
+      event("merged", "o/r#3", merged),
+      event("pr-opened", "o/r#4", opened),
+      event("merged", "o/r#4", merged),
+    ];
+    const cost = await w.read(events);
+    expect(printed(cost, "Spent by workers")).toBe("Spent by workers after their PR was ready and before it merged: 33 tokens on 1 merged tickets (before: 0 on 0).");
+    expect(cost.merged).toBe(3);
+  });
+
+  it("gives a ticket to the period it merged in", async () => {
+    const w = await world();
+    await w.session(w.worker("o/r/2"), "w", [request(BEFORE - HOUR, [0, 0, 4]), request(FROM - 3 * HOUR, [0, 0, 5])]);
+    const cost = await w.read([event("pr-opened", "o/r#2", BEFORE - DAY), event("merged", "o/r#2", FROM - 1)]);
+    expect(cost.waiting).toEqual({ now: { tokens: 0, tickets: 0 }, before: { tokens: 9, tickets: 1 } });
+  });
+
+  it("names the tickets without a transcript, once each", async () => {
+    const w = await world();
+    await w.session(w.worker("o/r/3"), "w", []);
+    const events = [
+      event("claimed", "o/r#1", NOW - DAY),
+      event("claimed", "o/r#2", BEFORE - DAY),
+      event("pr-opened", "o/r#2", BEFORE - DAY),
+      event("merged", "o/r#2", NOW - DAY),
+      event("claimed", "o/r#3", NOW - DAY),
+      event("claimed", "o/r#1", NOW - HOUR),
+      event("pr-opened", "o/r#9", NOW - HOUR),
+      event("claimed", "o/r#8", BEFORE - 1),
+    ];
+    const cost = await w.read(events);
+    expect(printed(cost, "Spend unknown")).toBe("Spend unknown, no transcript found: o/r#1, o/r#2.");
+    expect(printed(cost, "The period before")).toBeUndefined();
+    expect(printed(await w.read(events.slice(4, 5)), "Spend unknown")).toBeUndefined();
+
+    const earlier = [event("claimed", "o/r#5", FROM - 1), event("claimed", "o/r#3", FROM - 1)];
+    expect(printed(await w.read(earlier), "The period before")).toBe("The period before is incomplete: no transcript found for 1 ticket.");
+    expect(printed(await w.read([...earlier, event("merged", "o/r#6", BEFORE)]), "The period before")).toBe("The period before is incomplete: no transcript found for 2 tickets.");
+  });
+
+  it("does not sum a file last changed before the earlier period, but knows its ticket has one", async () => {
+    const w = await world();
+    const cwd = w.worker("o/r/2");
+    // Its timestamps are in the period, so only the file's age can leave it out.
+    await w.session(cwd, "old", [request(NOW - HOUR, [0, 0, 1000])], { mtime: BEFORE - 1 });
+    const events = [event("pr-opened", "o/r#2", BEFORE - DAY), event("merged", "o/r#2", NOW - 1)];
+    const cost = await w.read(events);
+    expect(row(cost, "Worker")?.now.requests).toBe(0);
+    expect(cost.unknown).toEqual([]);
+    expect(cost.waiting.now).toEqual({ tokens: 0, tickets: 1 });
+
+    await w.helper(cwd, "old", "new", type("Explore"), [request(NOW - HOUR, [0, 0, 6])]);
+    await w.helper(cwd, "old", "stale", type("Stale"), [request(NOW - HOUR, [0, 0, 6])], BEFORE - 1);
+    const later = await w.read(events);
+    expect(labels(later)).toEqual(["Manager", "Worker", "Triage", "helper: Explore"]);
+    expect(row(later, "Worker")?.now.requests).toBe(0);
+    expect(later.waiting.now).toEqual({ tokens: 6, tickets: 1 });
+    // Without an event the new helper alone still brings the session's cwd.
+    expect(labels(await w.read())).toContain("helper: Explore");
+  });
+});
+
+describe("a folder that cannot be searched", () => {
+  it("counts its transcript once", async () => {
+    const w = await world();
+    const folder = dirname(await w.session(w.worker("o/r/2"), "w", [request(NOW - HOUR)]));
+    await chmod(folder, 0o400);
+    try {
+      const cost = await w.read([event("claimed", "o/r#2", NOW - DAY)]);
+      expect(cost.unreadable).toBe(1);
+      expect(cost.unknown).toEqual(["o/r#2"]);
+    } finally {
+      await chmod(folder, 0o700);
+    }
+  });
+});
+
+describe("the report's places", () => {
+  async function setup() {
+    const paths = await tempPaths();
+    const claude = await tempDir();
+    const clock = new FakeClock();
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC" }));
+    let out = "";
+    const cli = async (...args: string[]) => {
+      out = "";
+      await buildProgram({
+        env: { CLAUDE_CONFIG_DIR: claude },
+        paths,
+        clock,
+        run: fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run,
+        out: (t) => {
+          out += t;
+        },
+        fail: () => {},
+        interactive: async () => 0,
+      })
+        .exitOverride()
+        .parseAsync(["node", "klyro", ...args]);
+      return out;
+    };
+    const projects = join(claude, "projects");
+    const transcript = async (cwd: string, id: string) => {
+      const file = join(projects, folderName(cwd), `${id}.jsonl`);
+      await put(file, [request(NOW - HOUR, [1, 2, 3], { cwd })], NOW);
+      return file;
+    };
+    return { paths, projects, clock, cli, transcript, worker: join(paths.stateDir, "worktrees", "o", "r", "2"), triage: join(paths.stateDir, "triage") };
+  }
+
+  const tree = async (dir: string) => (await readdir(dir, { recursive: true }).catch(() => [] as string[])).sort();
+
+  it("follows the triage cost in the scorecard", async () => {
+    const s = await setup();
+    await s.transcript(s.worker, "w");
+    const text = await s.cli("scorecard");
+    expect(text).toMatch(/## Triage cost\n\n- No triage runs\.\n\n## Token cost\n\n\| Role \|/);
+    expect(text).toContain("| Worker | 1 | 1 | 2 | 3 | 6 | n/a | 0 |");
+  });
+
+  it("says why it is not available, and the scorecard is still written", async () => {
+    const s = await setup();
+    const text = await s.cli("scorecard");
+    const reason = `there is no Claude Code transcripts folder at ${s.projects} (ENOENT); check CLAUDE_CONFIG_DIR if Claude Code keeps its files elsewhere`;
+    expect(text).toContain(`## Token cost\n\nNot available: ${reason}.\n`);
+    expect(text).toContain("scorecard: wrote ");
+    await expect(s.cli("stats", "--cost")).rejects.toThrow(reason);
+    await mkdir(s.projects);
+    await chmod(s.projects, 0o000);
+    await expect(s.cli("stats", "--cost")).rejects.toThrow(`Claude Code's transcripts folder ${s.projects} cannot be read (EACCES); check its permissions`);
+  });
+
+  it("reads no transcript while no scorecard is due", async () => {
+    const s = await setup();
+    await s.transcript(s.worker, "w");
+    await s.transcript(s.triage, "t");
+    await mkdir(s.paths.stateDir, { recursive: true });
+    await writeFile(join(s.paths.stateDir, "triage-runs.jsonl"), `${JSON.stringify({ at: NOW - 2 * HOUR, pending: 1 })}\n`);
+    const inProjects = () => touched.filter((p) => p.startsWith(s.projects));
+    touched.length = 0;
+    expect(await s.cli("scorecard", "--if-due")).toContain("scorecard: wrote ");
+    expect(inProjects().length).toBeGreaterThan(0);
+    touched.length = 0;
+    expect(await s.cli("scorecard", "--if-due")).toContain("a scorecard from the last 7 days exists");
+    expect(inProjects()).toEqual([]);
+  });
+
+  it("counts a transcript it cannot read, and the rest still counts", async () => {
+    const s = await setup();
+    await s.transcript(s.worker, "w");
+    expect(await s.cli("stats", "--cost")).not.toContain("could not be read");
+    // A session folder without `subagents` is no error.
+    await mkdir(join(s.projects, folderName(s.worker), "w"));
+    expect(await s.cli("stats", "--cost")).not.toContain("could not be read");
+    const locked = await s.transcript(s.worker, "locked");
+    await chmod(locked, 0o000);
+    const text = await s.cli("stats", "--cost");
+    expect(text).toContain("\n1 transcript could not be read.\n");
+    expect(text).toContain("| Worker | 1 |");
+    await chmod(await s.transcript(s.worker, "locked2"), 0o000);
+    expect(await s.cli("stats", "--cost")).toContain("\n2 transcripts could not be read.\n");
+  });
+
+  it("prints the report with `klyro stats --cost`, and writes nothing", async () => {
+    const s = await setup();
+    await s.transcript(s.worker, "w");
+    const before = await tree(s.paths.stateDir);
+    expect(await s.cli("stats", "--cost")).toMatch(/^The last 7 days, against the 7 days before\.\n\n\| Role \|[\s\S]*\| All \| 1 \|[\s\S]*\nSpent by workers after their PR was ready/);
+    expect(await s.cli("stats", "--cost", "--days", "30")).toMatch(/^The last 30 days, against the 30 days before\.\n/);
+    expect(await tree(s.paths.stateDir)).toEqual(before);
+  });
+
+  it("refuses a report without --cost and a bad period", async () => {
+    const s = await setup();
+    await expect(s.cli("stats")).rejects.toThrow("--cost is the only report");
+    for (const days of ["0", "91", "x"]) await expect(s.cli("stats", "--cost", "--days", days)).rejects.toThrow("--days must be a whole number from 1 to 90");
+  });
+
+  it("fails when a track's events cannot be read, instead of printing wrong ticket numbers", async () => {
+    const s = await setup();
+    await s.transcript(s.worker, "w");
+    const ref = { owner: "o", repo: "r", number: 1 };
+    await trackRegistry(s.paths).add(ref, new Date(NOW));
+    expect(await s.cli("stats", "--cost")).toContain("| Worker | 1 |");
+    await mkdir(join(s.paths.stateDir, "events", `${trackKey(ref)}.jsonl`), { recursive: true });
+    await expect(s.cli("stats", "--cost")).rejects.toThrow("EISDIR");
+  });
+
+  it("agrees with the scorecard on the merged tickets", async () => {
+    const w = await world();
+    const events = [event("merged", "o/r#1", FROM), event("merged", "o/r#1", NOW - 1), event("merged", "o/r#2", FROM - 1), event("merged", "o/r#2", NOW - 1), event("merged", "o/r#3", NOW - 1)];
+    const empty = { list: async () => [] };
+    const { text } = await writeScorecard({
+      registry: { list: async () => [{ ref: { owner: "o", repo: "r", number: 1 } }] as never },
+      events: { read: async () => events },
+      decisions: empty,
+      friction: { read: async () => [] },
+      clock: new FakeClock(),
+      stateDir: w.stateDir,
+      timeZone: "UTC",
+      projectsDir: w.projectsDir,
+    });
+    expect(text).toContain("- Tickets merged: 2 (before: 1).");
+    expect((await w.read(events)).merged).toBe(2);
+  });
+});

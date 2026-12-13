@@ -23,7 +23,8 @@ when you know them.
 ## Scenario
 
 Optional. Steps a fresh helper runs against the branch before the PR counts as ready:
-the setup, each step, and what it must see.
+
+1. Each step numbered, the setup included, with what it must see.
 
 ## Security
 
@@ -48,6 +49,7 @@ Cases the PR may leave unhandled, each with one line of why. `None.` if nothing.
 - `## Security` names all six topics as `- <topic>: …` items. Replace each line's text with what applies to this change; the template's own words are refused. A change with no security surface (docs, a comment) writes `None: <why>` (or `N/A: <why>`) instead; a bare `None` or `N/A`, or one without the colon, is refused.
 - `klyro brief write` refuses acceptance items no test could decide: a single word without code, or only vague praise ("works well", "is fast", "is secure") with nothing observable. Name the command or input and what it must show.
 - Briefs written before `## Security` existed stay readable for workers; `klyro brief check` flags them, and their next write adds the section.
+- `klyro brief write` refuses a `## Scenario` without numbered steps at the start of the line: a run is checked for one result per number.
 
 ## Before publishing
 
@@ -73,4 +75,4 @@ Run these on every new brief and every revision; a revision needs a new review.
 
 ## Revising
 
-`klyro brief write <ticket> --file <file> --note "<what changed and why>"`, with `--reviewed <record>` from a new check and review (steps 1 to 5); a ticket that is ready refuses a revision without one. The note becomes a comment on the issue, so the worker sees what moved. Revise in place only while the ticket is new or ready, or to correct something the worker needs; otherwise write a new ticket.
+`klyro brief write <ticket> --file <file> --note "<what changed and why>"`, with `--reviewed <record>` from a new check and review (steps 1 to 5); a ticket that is ready refuses a revision without one. The note becomes a comment on the issue, so the worker sees what moved. After someone else edits the issue, write the same text again to affirm the brief: Klyro records it as your edit even when nothing in it changed. Revise in place only while the ticket is new or ready, or to correct something the worker needs; otherwise write a new ticket.

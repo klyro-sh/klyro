@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Runner } from "../exec.js";
 import { ensurePrivateDir } from "../fsutil.js";
 import type { IssueRef } from "../tickets/ref.js";
-import { cloneProblem, GH_CREDENTIALS, guardRepo, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv } from "./safe-git.js";
+import { checkoutTop, cloneProblem, GH_CREDENTIALS, guardRepo, readPlain, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type WorktreeGit } from "./safe-git.js";
 
 export class GitError extends Error {
   constructor(action: string, stderr: string) {
@@ -32,6 +32,18 @@ export class Workspaces {
 
   repoDir(owner: string, repo: string): string {
     return join(this.stateDir, "repos", owner.toLowerCase(), repo.toLowerCase());
+  }
+
+  /**
+   * The clone that the worktree holding `dir` says it belongs to; undefined
+   * when it names none of Klyro's. Only a hint, since a worker can rewrite the
+   * worktree's `.git` file: `openWorktree` checks it against the clone.
+   */
+  async repoDirOf(dir: string): Promise<string | undefined> {
+    const top = await checkoutTop(dir);
+    const pointer = top === undefined ? undefined : await readPlain(join(top, ".git"));
+    const [, owner, repo] = /^gitdir: .*\/repos\/([\w-]+)\/([\w.-]+)\/\.git\/worktrees\/[^/]+$/.exec(pointer ?? "") ?? [];
+    return owner === undefined || repo === undefined || repo === "." || repo === ".." ? undefined : this.repoDir(owner, repo);
   }
 
   worktreePath(ref: IssueRef): string {
@@ -140,6 +152,24 @@ export class Workspaces {
     if ("problem" in guard) return { code: 1, stdout: "", stderr: `Klyro's clone cannot be trusted: ${guard.problem}` };
     return this.run("git", ["-C", dir, ...SAFE_GIT_CONFIG, ...SAFE_GIT_NETWORK, ...guard.args, ...args], { timeoutMs, env: safeGitEnv() });
   }
+}
+
+/** Options for a network call of `openWorktree`'s git: HTTPS only, with gh's credentials. */
+const GITHUB = [...SAFE_GIT_NETWORK, ...GH_CREDENTIALS];
+
+/** Fetches one of the repo's branches, or all with `*`, into `origin/*`, from the repo's own URL whatever origin's config says. */
+export function fetchBranches(git: WorktreeGit, owner: string, repo: string, branch: string) {
+  return git(
+    [...GITHUB, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", githubUrl(owner, repo), `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+    120_000,
+  );
+}
+
+/** The repo's default branch, asked from GitHub, or the `problem` that kept it from saying. */
+export async function remoteDefaultBranch(git: WorktreeGit, owner: string, repo: string): Promise<{ branch: string } | { problem: string }> {
+  const listed = await git([...GITHUB, "ls-remote", "--symref", githubUrl(owner, repo), "HEAD"], 60_000);
+  const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(listed.stdout)?.[1];
+  return branch !== undefined ? { branch } : { problem: listed.stderr.trim() || "GitHub names none" };
 }
 
 function githubUrl(owner: string, repo: string): string {

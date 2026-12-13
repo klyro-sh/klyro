@@ -9,3 +9,14 @@ const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u20
 export function safeText(text: string): string {
   return text.replace(UNSAFE, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
+
+function words(text: string): Set<string> {
+  return new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2));
+}
+
+/** Whether two texts likely tell of the same thing: they share at least three words and 40% of the words. */
+export function sharesWords(a: string, b: string): boolean {
+  const [left, right] = [words(a), words(b)];
+  const shared = [...left].filter((w) => right.has(w)).length;
+  return shared >= 3 && shared / Math.max(left.size, right.size) >= 0.4;
+}

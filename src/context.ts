@@ -37,6 +37,7 @@ import { SessionTerminals } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
 import { triageResumedFile, triageRunsFile } from "./triage-cost.js";
+import { FindingStore } from "./findings.js";
 import { frictionFile } from "./friction.js";
 import { CLONE_ROOT } from "./root.js";
 import { cleanEndedSession, Janitor } from "./janitor/janitor.js";
@@ -62,6 +63,8 @@ export interface ContextDeps {
   readonly pluginDir?: string;
   /** Lets tests reach a fake GitHub. */
   readonly github?: Pick<GitHubClientOptions, "fetch" | "throttle">;
+  /** Starts a process that outlives this one; tests pass a fake. Defaults to the platform's. */
+  readonly detach?: Platform["detach"];
   /** Whether the owner types in a terminal; tests stand in for it. */
   readonly isTerminal?: () => boolean;
 }
@@ -78,6 +81,11 @@ export function sessionTerminals(deps: ContextDeps, log?: (line: string) => void
 
 export function trackRegistry(paths: KlyroPaths): TrackRegistry {
   return new TrackRegistry(klyroFiles.tracks(paths.configDir));
+}
+
+/** The small problems sessions noticed outside their ticket. */
+export function findingStore(deps: Pick<ContextDeps, "paths" | "clock">): FindingStore {
+  return new FindingStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
 }
 
 /** Away mode, read from the state directory and the config. */

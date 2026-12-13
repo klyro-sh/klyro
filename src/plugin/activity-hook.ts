@@ -1,5 +1,6 @@
 import type { Env } from "../paths.js";
 import { type ActivityInput, recordActivity } from "../sessions/activity.js";
+import { clearFailures } from "../sessions/failures.js";
 
 /**
  * The hooks that only record a session's activity. They run on every turn end
@@ -47,6 +48,8 @@ export async function runActivityHook(hook: string, env: Env, stdin: string, sta
   if (activity === undefined) return;
   try {
     await recordActivity(stateDir, session, activity, now);
+    // A turn that ended normally ends a run of API errors.
+    if (hook === "stop") await clearFailures(stateDir, session);
   } catch {
     // The portal then shows the transcript's age alone.
   }

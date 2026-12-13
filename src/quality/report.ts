@@ -1,12 +1,15 @@
 import { z } from "zod";
 import type { RunResult } from "../exec.js";
+import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
 import { isBlocking, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
 
-export const CHECK_KINDS = ["security", "review"] as const;
+export const CHECK_KINDS = ["security", "review", "scenario"] as const;
 export type CheckKind = (typeof CHECK_KINDS)[number];
+/** The kinds reported from a findings file; a scenario has its own file (scenario.ts). */
+export type FindingsKind = Exclude<CheckKind, "scenario">;
 
-/** The commit status each kind sets on the PR's head; the clerk's quality gate reads them. */
-export const CHECK_CONTEXT: Readonly<Record<CheckKind, string>> = { security: "klyro/security", review: "klyro/review" };
+/** The commit status each kind sets on the PR's head; the clerk's quality gate and scenario gate read them. */
+export const CHECK_CONTEXT: Readonly<Record<CheckKind, string>> = { security: "klyro/security", review: "klyro/review", scenario: "klyro/scenario" };
 
 const sha = z.string().regex(/^[0-9a-f]{40}$/, "must be a full 40-character commit sha");
 const reason = z.string().trim().min(10, "give the reason and its evidence").max(1000);
@@ -102,7 +105,7 @@ export interface Settlement {
  * disposition (the schema makes sure); this adds what only the scan knows.
  */
 export function settle(input: {
-  kind: CheckKind;
+  kind: FindingsKind;
   file: FindingsFile;
   scan?: ScanRecord;
   requiredScanners: readonly ScannerName[];
@@ -204,9 +207,9 @@ export async function historyProblems(git: Git, file: FindingsFile, head: string
   if ((await git(["merge-base", "--is-ancestor", reviewed, head])).code !== 0) {
     // A rebase: what the PR changes now, or changed then, and whose content moved since the review.
     const lists = await Promise.all([
-      git(["diff", "--name-only", "-z", "--no-renames", `${base}...${head}`]),
-      git(["diff", "--name-only", "-z", "--no-renames", `${base}...${reviewed}`]),
-      git(["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", reviewed, head]),
+      git(["diff", "--name-only", "-z", "--no-renames", SUBMODULE_COMMITS, `${base}...${head}`]),
+      git(["diff", "--name-only", "-z", "--no-renames", SUBMODULE_COMMITS, `${base}...${reviewed}`]),
+      git(["diff", "--name-only", "-z", "--no-renames", SUBMODULE_COMMITS, "--no-ext-diff", "--no-textconv", reviewed, head]),
     ]);
     const failed = lists.find((l) => l.code !== 0);
     if (failed !== undefined) {
@@ -225,6 +228,7 @@ export async function historyProblems(git: Git, file: FindingsFile, head: string
     "--format=%x01%H",
     "--name-status",
     "--no-renames",
+    SUBMODULE_COMMITS,
     "--diff-merges=dense-combined",
     `${reviewed}..${head}`,
     "--not",
@@ -268,9 +272,9 @@ export function upsertQualitySection(body: string, kind: CheckKind, block: strin
   const qStart = body.indexOf(QUALITY_START);
   const qEnd = qStart === -1 ? -1 : body.indexOf(QUALITY_END, qStart);
   if (qEnd !== -1) {
-    // Security first, then review, whichever is reported first.
-    const reviewAt = body.indexOf(kindStart("review"), qStart);
-    const at = kind === "security" && reviewAt !== -1 && reviewAt < qEnd ? reviewAt : qEnd;
+    // In CHECK_KINDS order, whichever is reported first.
+    const later = CHECK_KINDS.slice(CHECK_KINDS.indexOf(kind) + 1).map((k) => body.indexOf(kindStart(k), qStart));
+    const at = Math.min(qEnd, ...later.filter((i) => i !== -1));
     return `${body.slice(0, at)}${wrapped}\n${body.slice(at)}`;
   }
   const before = body.trimEnd();
@@ -278,7 +282,7 @@ export function upsertQualitySection(body: string, kind: CheckKind, block: strin
 }
 
 /** The block a report writes for its kind: the outcome, the scanners, and each finding with its disposition. */
-export function renderBlock(input: { kind: CheckKind; file: FindingsFile; settlement: Settlement; head: string; scan?: ScanRecord }): string {
+export function renderBlock(input: { kind: FindingsKind; file: FindingsFile; settlement: Settlement; head: string; scan?: ScanRecord }): string {
   const { kind, file, settlement, head } = input;
   const title = kind === "security" ? "Security" : "Code review";
   const lines = [`### ${title}: ${settlement.state === "success" ? "passed" : "not passed"} on ${head.slice(0, 7)}`, ""];
