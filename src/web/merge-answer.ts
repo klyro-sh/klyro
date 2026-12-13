@@ -1,5 +1,4 @@
-import type { PublicDecision } from "../decisions/model.js";
-import { isTrustDecision } from "../decisions/inbox.js";
+import { isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { isClerkMergeQuestion } from "../pipeline/clerk.js";
 
 /**

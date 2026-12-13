@@ -1,8 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { z } from "zod";
 import type { Clock } from "../clock.js";
-import { type Inbox, isTrustDecision } from "../decisions/inbox.js";
-import type { PublicDecision } from "../decisions/model.js";
+import type { Inbox } from "../decisions/inbox.js";
+import { isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { type SignedAction, SignatureError, Signer } from "../decisions/passkey.js";
 import { EnrollmentError, type EnrollmentStore, type RemoteKeyStore } from "../decisions/remote-keys.js";
 import { serveOrigin } from "../remote/serve.js";

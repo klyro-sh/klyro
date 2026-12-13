@@ -33,8 +33,6 @@ export interface DecisionView {
   readonly settled: boolean;
 }
 
-export { isTrustDecision };
-
 export interface BatchAnswerRequest {
   /** Each selected decision with the digest the owner saw. */
   readonly entries: readonly { id: string; digest: string }[];
