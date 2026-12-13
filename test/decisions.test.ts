@@ -597,7 +597,11 @@ describe("batch answers to trust decisions", () => {
     const posted = { ...stored.posted, question: "Trust another folder?" };
     await w.writeFileJson("trust-a", { ...stored, posted, digest: digestOf(posted) });
     const changed = await w.store.get("trust-a");
-    await expect(w.signer.verifyBatch([changed, b], "trust", w.key.sign(options) as never)).rejects.toThrow("the signature is for another answer");
+    // A page that reloaded sends the new digest, so the inbox lets it through and the signature check refuses it.
+    await expect(
+      w.inbox.answerBatch({ entries: w.entries([changed, b]), chosen: "trust", by: "page", assertion: w.key.sign(options) as never }, w.signer),
+    ).rejects.toThrow("the signature is for another answer");
+    expect(w.appended).toEqual([]);
     for (const id of ["trust-a", "trust-b"]) expect((await w.store.get(id)).status).toBe("open");
   });
 
