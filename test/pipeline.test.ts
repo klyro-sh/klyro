@@ -1508,6 +1508,7 @@ describe("clerk", () => {
       ["pr-closed", "o/r#2"],
       ["worker-gone", "o/r#3"],
     ]);
+    expect((await w.log()).find((e) => e.type === "worker-gone")?.detail?.endsWith("; first check `klyro session restore --dry-run`")).toBe(true);
   });
 
   describe("session watch", () => {

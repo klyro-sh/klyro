@@ -1014,7 +1014,7 @@ describe("Janitor: workers waiting to be restored", () => {
       if (!readable) throw new Error("tracks.json: bad JSON");
       return new Map([["o/r#100", false]]);
     };
-    const { world, janitor, stateDir, clerk } = await reviewSetup({ tracks });
+    const { world, janitor, stateDir, clerk, clock } = await reviewSetup({ tracks });
     // Another ticket's dirty worktree, so `kept` has something before the sweep.
     clerk.tickets["o/r#2"] = { track: "o/r#100", status: "review", closed: false, ciPending: false };
     await world.addWorktree(2, { head: "b2", dirty: 1 });
@@ -1024,6 +1024,7 @@ describe("Janitor: workers waiting to be restored", () => {
 
     clerk.tickets["o/r#1"] = { track: "o/r#100", status: "ready", closed: false, ciPending: false };
     readable = false;
+    clock.advance(HOUR);
     const report = await janitor.sweep({ force: true });
     expect(world.removed).toEqual([]);
     expect(report.notes).toContain("tracks could not be read: the worktree and docker sweeps wait for the next run");
@@ -1031,7 +1032,8 @@ describe("Janitor: workers waiting to be restored", () => {
     expect(after.kept).toEqual(before.kept);
     expect(after.worktrees).toEqual(before.worktrees);
     expect(after.tracks).toBe("tracks could not be read");
-    expect(after.lastRun).toBeGreaterThanOrEqual(before.lastRun ?? 0);
+    expect(after.lastRun).toBe(clock.now());
+    expect(after.total.sessionFiles).toBe(before.total.sessionFiles + report.counts.sessionFiles);
     expect(janitorStatusLines(after)).toContain("Worktrees and Docker skipped: tracks could not be read.");
     expect(janitorStatusLines(after)[1]).toBe("Worktrees and Docker skipped: tracks could not be read.");
 
