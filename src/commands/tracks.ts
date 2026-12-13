@@ -1,5 +1,4 @@
 import { readFile, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { sep } from "node:path";
 import type { Command } from "commander";
 import { createTrackService, settingsService, trackRegistry, type ContextDeps } from "../context.js";
@@ -8,7 +7,6 @@ import { formatIssueRef, parseIssueRef, parseRepo, sameIssue } from "../tickets/
 import { STATUSES } from "../tickets/status.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
-import type { Env } from "../paths.js";
 import { safeText } from "../text.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 
@@ -19,17 +17,17 @@ export interface CommandIo {
 }
 
 /**
- * The body file's real path, when it lies in the current folder or the temp
- * folder: a session writes it there, and nothing else on the Mac is posted.
+ * The body file's real path, when it lies in the folder the command runs in,
+ * where the triage writes it. This keeps a mistyped path from posting some
+ * other file; it is no boundary, since the caller picks the folder and a
+ * session could post the same file with `gh issue create`.
  */
-async function bodyFileHere(file: string, cwd: string, env: Env): Promise<string> {
+async function bodyFileHere(file: string, cwd: string): Promise<string> {
   const path = await realpath(file).catch(() => {
     throw new InvalidRequest(`--body-file ${file} does not exist`);
   });
-  const roots = await Promise.all([cwd, tmpdir(), env.TMPDIR ?? tmpdir()].map((d) => realpath(d).catch(() => d)));
-  if (!roots.some((root) => path === root || path.startsWith(`${root}${sep}`))) {
-    throw new InvalidRequest(`--body-file must be in this folder or the temp folder, not ${file}`);
-  }
+  const root = await realpath(cwd).catch(() => cwd);
+  if (!path.startsWith(`${root}${sep}`)) throw new InvalidRequest(`--body-file must be in this folder, not ${file}`);
   return path;
 }
 
@@ -139,7 +137,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
         const also = triageTrack ? ` or ${selfImprovement.repo} (selfImprovement.repo)` : "";
         throw new Refusal(`a ticket on ${formatIssueRef(parent)} goes in ${parent.owner}/${parent.repo}${also}, not ${repo.owner}/${repo.repo}`);
       }
-      const body = await readFile(await bodyFileHere(options.bodyFile, process.cwd(), deps.env), "utf8");
+      const body = await readFile(await bodyFileHere(options.bodyFile, deps.cwd ?? process.cwd()), "utf8");
       const ref = await (await service()).addTicket(parent, options.title, body, repo);
       print(`${formatIssueRef(ref)} is a new ticket on ${formatIssueRef(parent)}.`);
     });

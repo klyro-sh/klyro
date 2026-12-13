@@ -377,9 +377,9 @@ describe("owner-reported friction", () => {
     const clock = new FakeClock();
     const tmux = { live: false, starts: 0 };
     /** What GitHub says of the owner's push access to selfImprovement.repo. */
-    const github = { push: true };
+    const github: { push: boolean | "fails" } = { push: true };
     const runner = fakeRunner((program, args) => {
-      if (program === "gh" && args[0] === "api") return { stdout: `${github.push}\n` };
+      if (program === "gh" && args[0] === "api") return github.push === "fails" ? { code: 1, stderr: "HTTP 502" } : { stdout: `${github.push}\n` };
       if (program !== "tmux") return undefined;
       if (args.includes("new-session")) {
         tmux.live = true;
@@ -486,6 +486,10 @@ describe("owner-reported friction", () => {
     k.github.push = false;
     expect(await again()).toBe("triage: started klyro-triage for 1 entry; you cannot push to o/klyro, so fixes go as PRs from a fork, not tickets on o/klyro#14");
     expect(k.prompt()).toContain("Fork it with `gh repo fork o/klyro --clone=false`, push your branch to the fork, and open the PR on o/klyro from it.");
+    // When GitHub cannot say, the same: a fork always works, a push to the repo might not.
+    k.github.push = "fails";
+    expect(await again()).toBe("triage: started klyro-triage for 1 entry; you cannot push to o/klyro, so fixes go as PRs from a fork, not tickets on o/klyro#14");
+    expect(k.prompt()).toContain("Fork it with `gh repo fork o/klyro --clone=false`");
   });
 
   it.each([undefined, "Asia/Tokyo"])("forces a start only for an owner entry newer than the last one (TZ %s)", async (tz) => {

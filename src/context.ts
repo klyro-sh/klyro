@@ -65,6 +65,8 @@ export interface ContextDeps {
   readonly github?: Pick<GitHubClientOptions, "fetch" | "throttle">;
   /** Starts a process that outlives this one; tests pass a fake. Defaults to the platform's. */
   readonly detach?: Platform["detach"];
+  /** The folder a command runs in; tests pass their own. Defaults to the process's. */
+  readonly cwd?: string;
   /** Whether the owner types in a terminal; tests stand in for it. */
   readonly isTerminal?: () => boolean;
 }
