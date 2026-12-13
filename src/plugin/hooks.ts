@@ -202,7 +202,7 @@ const FREE_TEXT_CALL = new RegExp(
 /** Command and process substitution, read from the whole call with its quotes: inside quotes too, as Claude Code keeps such a call in the sandbox. */
 const SHELL_EXPANSION = /`|\$\(|\$\{[\s|]|<\(|>\(|=\(/;
 /** What may stand outside single quotes in such a call: nothing the shell expands, splits or runs. */
-const PLAIN_CHAR = /^[A-Za-z0-9 \t_.\/:,=@+#%\-^]$/;
+const PLAIN_CHAR = /^[A-Za-z0-9 \t_.\/:,=@+%-]$/;
 const FREE_TEXT_NAMES = FREE_TEXT_COMMANDS.map((c) => `klyro ${c}`);
 const FREE_TEXT_REASON =
   `Put each text value of ${FREE_TEXT_NAMES.slice(0, -1).join(", ")} and ${FREE_TEXT_NAMES.at(-1) ?? ""} in single quotes, write a ' inside as '\\'', leave backticks, $(, \${, <(, >( and =( out even in quotes, and run the command on its own: it runs outside the sandbox, so the shell must find nothing to run.`;

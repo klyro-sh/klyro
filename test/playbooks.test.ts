@@ -727,7 +727,7 @@ describe("guardBash", () => {
       "Put each text value of klyro finding add, klyro friction and klyro worker ask in single quotes, write a ' inside as '\\'', leave backticks, $(, ${, <(, >( and =( out even in quotes, and run the command on its own: it runs outside the sandbox, so the shell must find nothing to run.";
     const prefixes = ["klyro finding add o/r --priority low --where 'a.ts' ", "klyro friction add --what ", "klyro worker ask "];
     const substitutions = ["$(id)", "`id`", "${ id; }", "<(id)", ">(id)", "=(id)"];
-    const unquoted = ["*(e:x:)", '"some text"', "$HOME", "'unclosed", "a\nid", "'text'; id"];
+    const unquoted = ["*(e:x:)", '"some text"', "$HOME", "'unclosed", "a\nid", "'text'; id", "/x/^y", "a#b"];
 
     it("lists the three commands in one place, and checks each one it lists", () => {
       expect([...FREE_TEXT_COMMANDS].sort()).toEqual(["finding add", "friction", "worker ask"]);
