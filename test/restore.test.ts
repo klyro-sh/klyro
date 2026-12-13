@@ -17,6 +17,7 @@ import { SessionRegistry } from "../src/sessions/registry.js";
 import {
   endedOnPurpose,
   LOCK_HELD,
+  awaitsRestore,
   NOT_GONE,
   RATE_LIMITED,
   RESTORE_PROMPT,
@@ -34,12 +35,13 @@ import {
   launchRecordFile,
   SessionService,
   type SessionServiceDeps,
+  type SessionView,
   TRIAGE_SESSION,
   type TmuxHost,
 } from "../src/sessions/service.js";
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
-import { type IssueRef, parseIssueRef } from "../src/tickets/ref.js";
+import { formatIssueRef, type IssueRef, parseIssueRef } from "../src/tickets/ref.js";
 import { projectFolderName } from "../src/transcripts.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -787,5 +789,48 @@ describe("restore reasons the manager waits on", () => {
     expect(rateLimited).toBe("GitHub is rate limited");
     expect(row).toContain(`\`${rateLimited}\``);
     expect(row).toContain(`\`${TRACK_UNREAD}\``);
+  });
+});
+
+describe("awaitsRestore agrees with a restore dry run", () => {
+  type Arranged = { status?: string; results?: Result[] };
+  type Case = { name: string; waits: boolean; arrange: (w: World, g: Awaited<ReturnType<World["gone"]>>) => Promise<Arranged> };
+  const cases: Case[] = [
+    { name: "a worker restore would start", waits: true, arrange: async () => ({}) },
+    {
+      name: "a run that ended on purpose",
+      waits: false,
+      arrange: async (w, g) => {
+        await w.activity(g.name, { event: "session-end", message: "prompt_input_exit", transcriptPath: g.file });
+        return {};
+      },
+    },
+    {
+      name: "an exited.json that holds the run's start",
+      waits: false,
+      arrange: async (w, g) => {
+        await writeFile(exitedFile(w.stateDir, g.name), JSON.stringify({ at: g.record.startedAt, startedAt: g.record.startedAt }));
+        return {};
+      },
+    },
+    { name: "a ticket set back to ready", waits: false, arrange: async () => ({ status: "ready", results: [trackResult(TRACK, [ticket(TICKET, { status: "ready" })])] }) },
+    { name: "a track that was unregistered", waits: false, arrange: async () => ({ results: [] }) },
+    { name: "a closed track", waits: false, arrange: async () => ({ results: [trackResult(TRACK, [ticket(TICKET)], { closed: true })] }) },
+  ];
+
+  it.each(cases)("$name", async ({ waits, arrange }) => {
+    const w = await world();
+    const g = await w.gone("worker");
+    const arranged = await arrange(w, g);
+    const results = arranged.results ?? [trackResult(TRACK, [ticket(TICKET)])];
+    w.setResults(results);
+    const report = await w.restore().run({ dryRun: true });
+    const restores = report.restored.some((e) => e.session === g.name);
+    // The janitor's inputs for the same state: the clerk's last read of the ticket, and each registered track's kept copy.
+    const tracks = new Map(results.map((r) => [formatIssueRef(r.entry.ref).toLowerCase(), r.view?.track.closed === true]));
+    const view = (await w.svc.list({ record: false })).find((v) => v.record.name === g.name);
+    expect(view?.state).toBe("gone");
+    const waiting = await awaitsRestore(w.stateDir, view as SessionView, { track: formatIssueRef(TRACK), status: arranged.status ?? "working", closed: false }, tracks);
+    expect({ restores, waiting }).toEqual({ restores: waits, waiting: waits });
   });
 });
