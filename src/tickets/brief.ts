@@ -94,9 +94,10 @@ function echo(value: string): string {
 
 const NOT_SUPPORTED = "is not supported yet: Klyro does not act on it, so leave the line out";
 
-/** Why a brief line is refused, or undefined when it is accepted. */
+/** A key BRIEF_LINE matches, lowercased. */
 type BriefLineKey = "size" | "risk" | "ships";
 
+/** Why a brief line is refused, or undefined when it is accepted. */
 function briefLineProblem(key: BriefLineKey, value: string): string | undefined {
   const quoted = `"${key}: ${echo(value)}"`;
   const lower = value.toLowerCase();
