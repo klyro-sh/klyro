@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  buildRoleSettings,
+  buildBaseSettings,
   buildSessionSettings,
   DEFAULT_ALLOWED_DOMAINS,
   EXCLUDED_COMMANDS,
@@ -30,6 +30,11 @@ describe("buildSessionSettings", () => {
     expect(deny).toContain("Edit(~/.npmrc)");
     // A single leading slash would anchor at the settings file's folder.
     expect(deny.filter((rule) => !rule.startsWith("Bash(")).every((rule) => /^(?:Read|Edit)\((?:~\/|\/\/)/.test(rule))).toBe(true);
+  });
+
+  it("leaves local ports closed, since opening them would also let a worker reach Klyro's own page", () => {
+    const settings = buildSessionSettings({ ...base, role: "worker", sandbox: true, failIfUnavailable: true });
+    expect((settings.sandbox as { network: object }).network).not.toHaveProperty("allowLocalBinding");
   });
 
   it("keeps a worker from writing the config, attributes and hooks of Klyro's clones, but not their objects, refs or index", () => {
@@ -139,10 +144,10 @@ describe("buildSessionSettings", () => {
 
   it("gives a manager or the triage the deny rules and their role settings, without a sandbox", () => {
     const manager = buildSessionSettings({ ...base, role: "manager", sandbox: false, failIfUnavailable: false, autoCompactPercent: 50, remoteControl: "owner" });
-    expect(Object.keys(manager).sort()).toEqual(["env", "permissions"]);
+    expect(Object.keys(manager).sort()).toEqual(["disableAgentView", "env", "permissions"]);
     expect(manager.env).toEqual({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "50" });
     const triage = buildSessionSettings({ ...base, role: "triage", sandbox: false, failIfUnavailable: false, autoCompactPercent: null, remoteControl: "off" });
-    expect(Object.keys(triage).sort()).toEqual(["permissions", "remoteControlAtStartup"]);
+    expect(Object.keys(triage).sort()).toEqual(["disableAgentView", "permissions", "remoteControlAtStartup"]);
     expect(triage.remoteControlAtStartup).toBe(false);
   });
 
@@ -161,8 +166,11 @@ describe("buildSessionSettings", () => {
     }
   });
 
-  it("builds no role settings when the role changes nothing", () => {
-    expect(buildRoleSettings({ autoCompactPercent: null, remoteControl: "owner" })).toEqual({});
+  it("keeps every session out of Claude Code's background daemon, whatever the role sets", () => {
+    expect(buildBaseSettings({ autoCompactPercent: null, remoteControl: "owner" })).toEqual({ disableAgentView: true });
+    for (const role of ["manager", "worker", "triage"] as const) {
+      expect(buildSessionSettings({ ...base, role, sandbox: role === "worker", failIfUnavailable: true }).disableAgentView).toBe(true);
+    }
   });
 });
 

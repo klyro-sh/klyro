@@ -72,7 +72,7 @@ flowchart LR
 | `src/plugin/` | The code behind the plugin's hooks: the guard (`hooks.ts`, `guard-hook.ts`) and activity records. |
 | `src/decisions/` | The decision store and inbox, the blind pick, local and remote passkeys (WebAuthn). |
 | `src/events/` | The per-track event bus (`events/*.jsonl`) with counted ids, wait and ack. |
-| `src/quality/` | The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`; the scenario result that sets `klyro/scenario` (`scenario.ts`). |
+| `src/quality/` | The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`; the scenario result that sets `klyro/scenario` (`scenario.ts`); the revert check behind `klyro prove` (`proof.ts`). |
 | `src/janitor/` | Cleanup of worktrees, finished branches, session files and Klyro's Docker resources. |
 | `src/remote/` | Tailscale: `tailscale serve` routes Klyro added, request checks, `whois`; `admin.ts` holds remote setup, off and enroll, shared by the CLI and the page. |
 | `src/web/` | The HTTP server, the API route table and zod schemas (`api.ts`, `schemas.ts`, `schemas-admin.ts`), the views' data (`views.ts`), the admin pages' service (`admin.ts`), the owner's actions on the page (`actions.ts`), the types and texts the server and the React app share (`shared-actions.ts`, `shared-admin.ts`), the event stream (`feed.ts`), the remote listener (`remote.ts`). |
@@ -86,6 +86,7 @@ flowchart LR
 | `test/` | Vitest suites, with `fake-github.ts`, a soft WebAuthn authenticator and shared helpers. |
 | `changes/` | One changelog entry per PR. |
 | `docs/assets/` | The logo (light and dark) and the mascot, used by the README. |
+| `.klyro/proof.json` | The test command `klyro prove` runs on Klyro's own PRs. |
 | `build.ts`, `zuke`, `zuke.json` | The Zuke build, its launcher, and the generated `.github/workflows/ci.yml`. |
 
 ## State on disk
