@@ -21,6 +21,7 @@ import { SearchCache } from "./github/search-cache.js";
 import { resolveToken } from "./github/token.js";
 import { Workspaces } from "./sessions/git.js";
 import { SessionRegistry } from "./sessions/registry.js";
+import { SessionRestore } from "./sessions/restore.js";
 import { SessionService } from "./sessions/service.js";
 import { type SandboxSupport, sandboxReadiness } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
@@ -284,6 +285,19 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
       // Probed once, when the first worker starts: the OS sandbox and Claude Code's version.
       support: () => (support ??= sandboxReadiness(process.platform, deps.run, config.sessions.claude)),
     },
+  });
+}
+
+/**
+ * The restore of sessions a reboot or a tmux crash ended, for
+ * `klyro session restore` and the runner job. GitHub is signed in to only
+ * when a session is left to check.
+ */
+export async function createRestore(deps: ContextDeps): Promise<SessionRestore> {
+  return new SessionRestore({
+    sessions: await createSessionService(deps),
+    tracks: () => createTrackService(deps),
+    clock: deps.clock ?? systemClock,
   });
 }
 

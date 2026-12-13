@@ -265,6 +265,8 @@ export const WORKER_DENY: readonly string[] = [
   "Bash(klyro clerk*)",
   "Bash(klyro role *)",
   "Bash(klyro janitor*)",
+  // Claude Code runs the plugin's hooks itself, not through Bash: only a worker writing another session's activity matches.
+  "Bash(klyro hook*)",
 ];
 
 /** The settings a role has whether or not the sandbox and deny rules are on. */

@@ -20,6 +20,7 @@ import { settleScenario } from "../src/quality/scenario.js";
 import { ClerkStateStore } from "../src/pipeline/state.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
+import { SessionRestore } from "../src/sessions/restore.js";
 import { SessionService, type SessionView } from "../src/sessions/service.js";
 import { briefHash, parseBrief, withBrief } from "../src/tickets/brief.js";
 import { formatIssueRef, parseIssueRef, type IssueRef } from "../src/tickets/ref.js";
@@ -1934,6 +1935,7 @@ describe("install", () => {
 describe("runner CLI", () => {
   it("fails the same way with and without --json when a ticket was not claimed", async () => {
     const run = vi.spyOn(PipelineRunner.prototype, "run").mockResolvedValue({ kind: "ran", claimed: [parseIssueRef("o/r#2")], failed: ["o/r#3: no worker"], notes: [] });
+    const restore = vi.spyOn(SessionRestore.prototype, "run").mockResolvedValue({ dryRun: false, restored: [], failed: [], skipped: [] });
     try {
       const paths = await tempPaths();
       const klyro = async (...args: string[]) => {
@@ -1956,10 +1958,11 @@ describe("runner CLI", () => {
       };
       expect(await klyro("runner")).toEqual({ output: "claimed o/r#2\nnot claimed o/r#3: no worker\n", failed: 1 });
       const json = await klyro("runner", "--json");
-      expect(JSON.parse(json.output)).toEqual({ kind: "ran", claimed: ["o/r#2"], failed: ["o/r#3: no worker"], notes: [] });
+      expect(JSON.parse(json.output)).toEqual({ kind: "ran", claimed: ["o/r#2"], failed: ["o/r#3: no worker"], notes: [], restore: { dryRun: false, restored: [], failed: [], skipped: [] } });
       expect(json.failed).toBe(1);
     } finally {
       run.mockRestore();
+      restore.mockRestore();
     }
   });
 });

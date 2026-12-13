@@ -1,10 +1,11 @@
-import { type ContextDeps, createClerk, createJanitor, createRunner, createTrackService } from "../context.js";
+import { type ContextDeps, createClerk, createJanitor, createRestore, createRunner, createTrackService } from "../context.js";
 import { formatJanitorReport, type JanitorReport } from "../janitor/janitor.js";
 import { formatIssueRef, type IssueRef, sameIssue } from "../tickets/ref.js";
 import type { ClerkReport } from "./clerk.js";
 import type { RunnerOutcome } from "./runner.js";
 import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
+import { restoreJson, restoreLines } from "../sessions/restore.js";
 
 // The runner and clerk runs, and the merge approval, that `klyro runner`,
 // `klyro clerk`, `klyro ticket approve-merge` and the web page's buttons share.
@@ -13,6 +14,9 @@ import { safeText } from "../text.js";
  * One runner run, or with `peek` what it would claim, as the lines
  * `klyro runner` prints, and as the value its `--json` prints; the web page's
  * "Run runner now" shows the lines. `failed` says a ticket was not claimed.
+ * A run first restores the sessions a reboot or a tmux crash ended; what it
+ * did comes first in the lines and under `restore` in the JSON, and never
+ * sets `failed`.
  */
 export async function runnerOnce(deps: ContextDeps, options: { peek: boolean }): Promise<{ lines: string[]; json: object; failed: boolean }> {
   const runner = await createRunner(deps);
@@ -26,10 +30,21 @@ export async function runnerOnce(deps: ContextDeps, options: { peek: boolean }):
     const held = peek.held.map((h) => ({ track: formatIssueRef(h.track), ticket: formatIssueRef(h.ticket), other: formatIssueRef(h.other), files: h.files }));
     return { lines, json: { ...peek, candidates, held }, failed: false };
   }
+  const restored = await restoreFirst(deps);
   const outcome = await runner.run();
-  const lines = outcomeLines(outcome);
-  if (outcome.kind !== "ran") return { lines, json: outcome, failed: false };
-  return { lines, json: { ...outcome, claimed: outcome.claimed.map(formatIssueRef) }, failed: outcome.failed.length > 0 };
+  const lines = [...restored.lines, ...outcomeLines(outcome)];
+  if (outcome.kind !== "ran") return { lines, json: { ...outcome, ...restored.json }, failed: false };
+  return { lines, json: { ...outcome, claimed: outcome.claimed.map(formatIssueRef), ...restored.json }, failed: outcome.failed.length > 0 };
+}
+
+/** The restore a runner run starts with. One that throws is one line, and the run goes on to claim. */
+async function restoreFirst(deps: ContextDeps): Promise<{ lines: string[]; json: { restore?: object } }> {
+  try {
+    const report = await (await createRestore(deps)).run({ dryRun: false });
+    return { lines: restoreLines(report), json: { restore: restoreJson(report) } };
+  } catch (error) {
+    return { lines: [`restore failed: ${safeText((error as Error).message)}`], json: {} };
+  }
 }
 
 function outcomeLines(outcome: RunnerOutcome): string[] {

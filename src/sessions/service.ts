@@ -3,6 +3,7 @@ import { recordSent } from "../away.js";
 import { readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
 import { additionsBlock, buildRolePlugin, checkAdditions, readAdditions, RoleError, rolePluginTarget, sessionParams } from "../roles.js";
@@ -17,6 +18,7 @@ import {
   menuOptions,
   readActivity,
   SAFE_NAME,
+  sessionDir,
   type SessionActivity,
   screenChangedAt,
   transcriptMtime,
@@ -147,6 +149,52 @@ export interface StartOptions {
   readonly track?: IssueRef;
 }
 
+export interface ListOptions {
+  /** False: write no `exited.json` and record no `leftTrustAt`, as a dry run needs. */
+  readonly record?: boolean;
+}
+
+/** What `resume` starts: the recorded command with its resume flags, its folder and variables, and the prompt. */
+export interface ResumeStart {
+  /** The command before `--` and the prompt. */
+  readonly argv: readonly string[];
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly prompt: string;
+}
+
+export type ResumeOutcome =
+  | { readonly kind: "started"; readonly startedAt: string }
+  /** The record is gone or another run, or tmux has a session of that name: nothing started. */
+  | { readonly kind: "not-gone" }
+  /** tmux refused; the record is as it was. */
+  | { readonly kind: "tmux-failed"; readonly message: string }
+  /** It started, but its record still names the old run. */
+  | { readonly kind: "record-failed"; readonly message: string };
+
+/** `sessions/<session>/exited.json`: a pane `list` saw exited, for the run that started at `startedAt`. */
+export interface Exited {
+  readonly at: string;
+  readonly startedAt: string;
+  readonly exitCode?: number | undefined;
+}
+
+const exitedSchema = z.object({ at: z.string(), startedAt: z.string(), exitCode: z.number().int().optional() });
+
+export function exitedFile(stateDir: string, session: string): string {
+  return join(sessionDir(stateDir, session), "exited.json");
+}
+
+/** The `exited.json` at `file`, or undefined when there is none or it does not parse. */
+export async function readExited(file: string): Promise<Exited | undefined> {
+  try {
+    const parsed = exitedSchema.safeParse(JSON.parse(await readFile(file, "utf8")));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface StopOptions {
   /** Keep the worker's worktree, so a later start picks up where it left off. */
   readonly keepWorktree?: boolean;
@@ -235,11 +283,35 @@ export class SessionService {
     });
   }
 
-  /** Every session Klyro started, with what tmux says about it. */
-  async list(): Promise<SessionView[]> {
+  /**
+   * Every session Klyro started, with what tmux says about it. It records what
+   * it sees: `leftTrustAt` for a session past the trust prompt, and
+   * `exited.json` for an exited pane, so a restore after a reboot knows the
+   * session had ended. With `record: false` it records neither (a dry run).
+   */
+  async list(options: ListOptions = {}): Promise<SessionView[]> {
+    const record = options.record !== false;
     const [records, live] = await Promise.all([this.deps.registry.list(), this.deps.tmux.list()]);
     const byName = new Map(live.map((s) => [s.name, s]));
-    return Promise.all(records.map((record) => this.withScreen(view(record, byName.get(record.name)))));
+    const views = await Promise.all(records.map((r) => this.withScreen(view(r, byName.get(r.name)), record)));
+    if (record) await Promise.all(views.filter((v) => v.state === "exited").map((v) => this.recordExited(v)));
+    return views;
+  }
+
+  /** Writes `exited.json` for an exited pane, once per run of the session. A failure is ignored. */
+  private async recordExited(v: SessionView): Promise<void> {
+    try {
+      const file = exitedFile(this.deps.stateDir, v.record.name);
+      if ((await readExited(file))?.startedAt === v.record.startedAt) return;
+      const exited: Exited = {
+        at: new Date(this.deps.clock.now()).toISOString(),
+        startedAt: v.record.startedAt,
+        ...(v.exitCode !== undefined ? { exitCode: v.exitCode } : {}),
+      };
+      await writeFileAtomic(file, `${JSON.stringify(exited, null, 2)}\n`);
+    } catch {
+      // `list` never fails for it: the pane still shows the session exited.
+    }
   }
 
   /**
@@ -247,7 +319,7 @@ export class SessionService {
    * state, and whether it changed since the last look counts as a sign of life.
    * Then adds what the session is doing; anything that cannot be read counts as none.
    */
-  private async withScreen(v: SessionView): Promise<SessionView> {
+  private async withScreen(v: SessionView, recordSeen: boolean): Promise<SessionView> {
     const now = this.deps.clock.now();
     let state = v.state;
     let changedAt: number | undefined;
@@ -264,7 +336,7 @@ export class SessionService {
     // Past the trust prompt: a live session not at the prompt that has had a turn. A blank
     // screen right after launch reads as running before the prompt is drawn, so the screen alone never counts.
     const seen = ((state === "running" && read) || state === "needs-attention" || state === "exited") && hadTurn(record, v.record.startedAt);
-    const marked = seen ? await this.markLeftTrust(v.record) : v.record;
+    const marked = seen && recordSeen ? await this.markLeftTrust(v.record) : v.record;
     const mtime = await transcriptMtime(record?.transcriptPath);
     const activity = deriveActivity({
       tmux: state,
@@ -535,6 +607,55 @@ export class SessionService {
     };
   }
 
+  /**
+   * Starts a registered session again whose tmux session is gone, with the
+   * command its restore built (src/sessions/restore.ts), under the sessions
+   * lock every start and stop takes. Under the lock it checks again that the
+   * record is the run the scan saw and that tmux has no session of that name;
+   * otherwise it starts nothing and returns `not-gone`. A resumed session is a
+   * new run: its record gets a new `startedAt` and no `leftTrustAt`, written
+   * only once tmux started it. Throws `LockTimeoutError` when the lock wait ends.
+   */
+  resume(name: string, startedAt: string, start: ResumeStart): Promise<ResumeOutcome> {
+    return this.locked(async () => {
+      const record = await this.deps.registry.get(name);
+      if (record === undefined || record.startedAt !== startedAt) return { kind: "not-gone" };
+      if ((await this.deps.tmux.list()).some((s) => s.name === name)) return { kind: "not-gone" };
+      const now = new Date(this.deps.clock.now()).toISOString();
+      const argv = [...start.argv, "--", start.prompt];
+      const command = this.deps.keepAwake !== undefined ? await this.deps.keepAwake(argv) : argv;
+      // Klyro's prompt, not the owner's: it must not end away mode.
+      await recordSent(this.deps.stateDir, name, start.prompt);
+      await rm(exitedFile(this.deps.stateDir, name), { force: true });
+      try {
+        await this.deps.tmux.newSession({ name, cwd: start.cwd, command, env: { ...start.env } });
+      } catch (error) {
+        return { kind: "tmux-failed", message: (error as Error).message };
+      }
+      const { leftTrustAt: _old, ...rest } = record;
+      try {
+        await this.deps.registry.put({ ...rest, startedAt: now });
+      } catch (error) {
+        return { kind: "record-failed", message: (error as Error).message };
+      }
+      return { kind: "started", startedAt: now };
+    });
+  }
+
+  /** Whether the Bash sandbox can run here, or undefined when the service has no sandbox host. */
+  async sandboxSupport(): Promise<SandboxSupport | undefined> {
+    return this.deps.sandbox?.support();
+  }
+
+  /** Claude Code's projects folder, where each session's transcripts are. */
+  projectsDir(): string {
+    return this.deps.claudeProjectsDir ?? claudeProjectsDir({}, this.deps.home ?? homedir());
+  }
+
+  get stateDir(): string {
+    return this.deps.stateDir;
+  }
+
   attachCommand(name: string): readonly string[] {
     return this.deps.tmux.attachCommand(name);
   }
@@ -631,6 +752,8 @@ export class SessionService {
     await this.deps.registry.put(record);
     // The first prompt is Klyro's, not the owner's: it must not end away mode.
     await recordSent(this.deps.stateDir, input.name, input.prompt);
+    // A new run: an earlier run's exit no longer says anything about this one.
+    await rm(exitedFile(this.deps.stateDir, input.name), { force: true });
     try {
       await this.deps.tmux.newSession({
         name: input.name,

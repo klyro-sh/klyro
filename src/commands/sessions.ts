@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
-import { type ContextDeps, createSessionService, eventBus, trackRegistry } from "../context.js";
+import { type ContextDeps, createRestore, createSessionService, eventBus, trackRegistry } from "../context.js";
+import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
 import { InvalidRequest } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
@@ -99,6 +100,18 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
       const found = await svc.find(name);
       const code = await io.interactive(svc.attachCommand(found.record.name));
       if (code !== 0) io.fail();
+    });
+
+  session
+    .command("restore")
+    .description("Start again the managers and workers a reboot or a tmux crash ended, each resuming its own conversation; the runner job runs it")
+    .option("--dry-run", "show what it would restore; start nothing and take no lock")
+    .option("--json", "print as JSON")
+    .action(async (options: { dryRun?: boolean; json?: boolean }) => {
+      const report = await (await createRestore(deps)).run({ dryRun: options.dryRun === true });
+      if (options.json) print(JSON.stringify(restoreJson(report), null, 2));
+      else for (const line of restoreLines(report)) print(line);
+      if (report.failed.length > 0) io.fail();
     });
 
   session

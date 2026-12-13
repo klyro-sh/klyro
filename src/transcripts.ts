@@ -7,6 +7,8 @@ export interface TranscriptLine {
   readonly timestamp?: string;
   readonly requestId?: string;
   readonly cwd?: string;
+  /** The Claude Code session that wrote the line; a resume keeps its id. */
+  readonly sessionId?: string;
   readonly message?: {
     readonly id?: string;
     readonly usage?: {
