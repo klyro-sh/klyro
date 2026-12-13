@@ -6,6 +6,7 @@
  * (`klyro overlaps --ticket`), and accepts a pair that may run together.
  */
 
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -240,6 +241,62 @@ interface Compared {
 /** Statuses compared at all; `review` and `held` only with the owner's open PR. */
 const COMPARED: ReadonlySet<TicketStatus> = new Set(["ready", "working", "review", "held"]);
 
+/** Statuses of a ticket in flight, the ones that hold a ready ticket; `review` and `held` only with the owner's open PR. */
+const IN_FLIGHT: ReadonlySet<TicketStatus> = new Set(["working", "review", "held"]);
+
+/** A ticket in flight, with its files as the check finds them, shared files dropped. */
+export interface InFlightTicket {
+  readonly ticket: Ticket;
+  readonly track: IssueRef;
+  /** The owner's open PR counted for it, when there is one. */
+  readonly pull?: IssueRef;
+  readonly files: ReadonlySet<string>;
+}
+
+/** What `OverlapChecker.inFlight` gives the runner. */
+export interface InFlight {
+  readonly tickets: readonly InFlightTicket[];
+  readonly accepted: readonly AcceptedPair[];
+  /** What could not be read, as `check` words it. */
+  readonly notes: readonly string[];
+}
+
+/** An unaccepted overlap that holds a ready ticket. */
+export interface Hold {
+  readonly other: OverlapSide;
+  /** Every file both name, sorted. */
+  readonly files: readonly string[];
+}
+
+/**
+ * The unaccepted overlaps of `ticket`, with `files` (its brief's), with the
+ * tickets in `flight` of its repo, sorted by the other ticket's issue number.
+ * Shared files are dropped on both sides, and `ticket` itself is skipped.
+ */
+export function heldBy(ticket: IssueRef, files: Iterable<string>, flight: Pick<InFlight, "tickets" | "accepted">): Hold[] {
+  const mine = withoutShared(files);
+  const holds: Array<Hold & { readonly number: number }> = [];
+  for (const other of flight.tickets) {
+    if (!sameRepo(other.ticket.ref, ticket) || sameIssue(other.ticket.ref, ticket)) continue;
+    const shared = [...mine].filter((f) => other.files.has(f) && !isSharedFile(f)).sort();
+    if (shared.length === 0) continue;
+    const key = pairKey(ticket, other.ticket.ref);
+    if (flight.accepted.some((e) => e.pair[0] === key[0] && e.pair[1] === key[1])) continue;
+    const side: OverlapSide = {
+      ref: formatIssueRef(other.ticket.ref),
+      status: other.ticket.status,
+      ...(other.pull !== undefined ? { pull: formatIssueRef(other.pull) } : {}),
+    };
+    holds.push({ other: side, files: shared, number: other.ticket.ref.number });
+  }
+  return holds.sort((x, y) => x.number - y.number).map(({ other, files: shared }) => ({ other, files: shared }));
+}
+
+/** The mark that ends a pair's `overlap` event: the same for both orders and any case. */
+export function overlapMark(a: IssueRef, b: IssueRef): string {
+  return `[overlap ${createHash("sha256").update(pairKey(a, b).join(" ")).digest("hex").slice(0, 16)}]`;
+}
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -259,26 +316,7 @@ export class OverlapChecker {
    */
   async check(options: { track?: IssueRef; draft?: DraftTicket } = {}): Promise<OverlapReport> {
     const notes: string[] = [];
-    const candidates: Array<{ ticket: Ticket; track: IssueRef }> = [];
-    const seen = new Set<string>();
-    for (const entry of await this.deps.registry.list()) {
-      const name = formatIssueRef(entry.ref);
-      let view;
-      try {
-        view = await this.deps.tracks.read(entry.ref);
-      } catch (error) {
-        notes.push(`${name}: the track could not be read (${message(error)}); its tickets are not compared`);
-        continue;
-      }
-      if (!view.fresh) notes.push(`${name}: GitHub is rate limited; its tickets are from the copy read at ${view.track.fetchedAt}`);
-      for (const ticket of view.track.tickets) {
-        const key = formatIssueRef(ticket.ref).toLowerCase();
-        if (ticket.closed || seen.has(key)) continue;
-        if (options.draft !== undefined && sameIssue(ticket.ref, options.draft.ticket.ref)) continue;
-        seen.add(key);
-        candidates.push({ ticket, track: entry.ref });
-      }
-    }
+    const candidates = await this.openTickets(notes, options.draft?.ticket.ref);
 
     const compared: Compared[] = [];
     if (options.draft !== undefined) {
@@ -314,6 +352,51 @@ export class OverlapChecker {
       return rx < ry ? -1 : rx > ry ? 1 : refNumber(x.a.ref) - refNumber(y.a.ref) || refNumber(x.b.ref) - refNumber(y.b.ref);
     });
     return { overlaps, notes };
+  }
+
+  /**
+   * The tickets in flight, for the runner: open `working` tickets, and
+   * `review` or `held` ones with the owner's open PR, of every registered
+   * track, each with its files as `check` finds them, plus the accepted
+   * pairs. Other statuses are dropped before any PR or brief read.
+   */
+  async inFlight(): Promise<InFlight> {
+    const notes: string[] = [];
+    const viewer = new ViewerOnce(this.deps.pulls, notes);
+    const tickets: InFlightTicket[] = [];
+    for (const { ticket, track } of await this.openTickets(notes)) {
+      if (!IN_FLIGHT.has(ticket.status)) continue;
+      const got = await this.filesOf(ticket, viewer, notes);
+      if (got !== undefined) tickets.push({ ticket, track, ...(got.pull !== undefined ? { pull: got.pull } : {}), files: withoutShared(got.files) });
+    }
+    const accepted = await this.deps.accepted.read();
+    if (accepted.problem !== undefined) notes.push(accepted.problem);
+    return { tickets, accepted: accepted.accepted, notes };
+  }
+
+  /** The open tickets of every registered track, each once, but `skip`; a track that cannot be read becomes a note. */
+  private async openTickets(notes: string[], skip?: IssueRef): Promise<Array<{ ticket: Ticket; track: IssueRef }>> {
+    const candidates: Array<{ ticket: Ticket; track: IssueRef }> = [];
+    const seen = new Set<string>();
+    for (const entry of await this.deps.registry.list()) {
+      const name = formatIssueRef(entry.ref);
+      let view;
+      try {
+        view = await this.deps.tracks.read(entry.ref);
+      } catch (error) {
+        notes.push(`${name}: the track could not be read (${message(error)}); its tickets are not compared`);
+        continue;
+      }
+      if (!view.fresh) notes.push(`${name}: GitHub is rate limited; its tickets are from the copy read at ${view.track.fetchedAt}`);
+      for (const ticket of view.track.tickets) {
+        const key = formatIssueRef(ticket.ref).toLowerCase();
+        if (ticket.closed || seen.has(key)) continue;
+        if (skip !== undefined && sameIssue(ticket.ref, skip)) continue;
+        seen.add(key);
+        candidates.push({ ticket, track: entry.ref });
+      }
+    }
+    return candidates;
   }
 
   /** A ticket's files and counted PR, or undefined when it is not compared. */
@@ -428,12 +511,20 @@ export const MAX_LISTED_FILES = 10;
 
 /** One line per pair, for the terminal: GitHub text goes through `safeText`. */
 export function overlapLine(o: Overlap): string {
-  const who = (s: OverlapSide) => `${s.ref} (${s.status}${s.pull !== undefined ? `, ${s.pull}` : ""})`;
-  const listed = o.files.slice(0, MAX_LISTED_FILES).map(safeText).join(", ");
-  const more = o.files.length > MAX_LISTED_FILES ? ` and ${o.files.length - MAX_LISTED_FILES} more` : "";
   const accepted = o.accepted !== undefined ? ` [accepted: ${safeText(o.accepted.reason)}]` : "";
   const blocked = o.blocked !== undefined ? ` [${o.blocked.ticket} is blocked by ${o.blocked.by}]` : "";
-  return `${who(o.a)} and ${who(o.b)}: ${listed}${more}${accepted}${blocked}`;
+  return `${sideLabel(o.a)} and ${sideLabel(o.b)}: ${listFiles(o.files)}${accepted}${blocked}`;
+}
+
+/** A side as a line names it: `o/r#2 (working, o/r#10)`. */
+export function sideLabel(s: OverlapSide): string {
+  return `${s.ref} (${s.status}${s.pull !== undefined ? `, ${s.pull}` : ""})`;
+}
+
+/** At most `MAX_LISTED_FILES` files, comma-separated, then how many more; each through `safeText`. */
+export function listFiles(files: readonly string[]): string {
+  const listed = files.slice(0, MAX_LISTED_FILES).map(safeText).join(", ");
+  return files.length > MAX_LISTED_FILES ? `${listed} and ${files.length - MAX_LISTED_FILES} more` : listed;
 }
 
 /** The report as the command prints it. */

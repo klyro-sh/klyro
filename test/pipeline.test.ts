@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
-import { closeIssue, fetchLinkedPulls, squashMerge } from "../src/github/pulls.js";
+import { closeIssue, fetchLinkedPulls, fetchPullFiles, squashMerge } from "../src/github/pulls.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { jobSpecs } from "../src/install.js";
 import { Inbox } from "../src/decisions/inbox.js";
@@ -15,11 +15,12 @@ import { SoftAuthenticator } from "./soft-authenticator.js";
 import { BLOCKED_REPORT_MS, Clerk, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { QUIET_MS } from "../src/sessions/activity.js";
 import { PipelineRunner } from "../src/pipeline/runner.js";
+import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
 import { ClerkStateStore } from "../src/pipeline/state.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
-import type { SessionView } from "../src/sessions/service.js";
+import { SessionService, type SessionView } from "../src/sessions/service.js";
 import { briefHash, parseBrief, withBrief } from "../src/tickets/brief.js";
 import { formatIssueRef, parseIssueRef, type IssueRef } from "../src/tickets/ref.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
@@ -38,6 +39,14 @@ const BRIEF = parseBrief(
 );
 /** A brief Klyro wrote into `ref` after its review: what the runner claims. */
 const briefed = (ref: string) => withBrief("", BRIEF, briefHash(BRIEF, parseIssueRef(ref)));
+/** A reviewed brief for `ref` whose Goal names `files`. */
+const naming = (ref: string, ...files: string[]) => {
+  const brief = parseBrief(
+    `## Goal\n\nChange ${files.map((f) => `\`${f}\``).join(", ")}.\n\n## Acceptance\n\n- \`klyro x\` prints y\n\n## Security\n\nNone: the change only rewords a help line.\n\n## Out of scope\n\nNone.\n\n## Accepted edge cases\n\nNone.`,
+    "write",
+  );
+  return withBrief("", brief, briefHash(brief, parseIssueRef(ref)));
+};
 
 /** A track o/r#1 with tickets o/r#2..; the labels Klyro needs already exist. */
 async function world(
@@ -137,8 +146,51 @@ async function world(
       return events.read(track, after);
     },
   };
+  /** The overlap check's own GitHub reads and failures, so tests can break one without the runner's reads. */
+  const flight = {
+    calls: 0,
+    error: undefined as Error | undefined,
+    viewerError: undefined as Error | undefined,
+    filesError: undefined as Error | undefined,
+    /** Tracks whose read fails inside the overlap check only. */
+    failTracks: new Set<string>(),
+    /** The tickets whose linked PRs the check read. */
+    linked: [] as string[],
+  };
+  const checker = new OverlapChecker({
+    tracks: {
+      read: async (ref) => {
+        if (flight.failTracks.has(formatIssueRef(ref))) throw new Error("Could not resolve to an Issue");
+        return tracks.read(ref);
+      },
+      readBrief: (ref) => tracks.readBrief(ref),
+    },
+    registry,
+    pulls: {
+      linked: (t) => {
+        flight.linked.push(formatIssueRef(t));
+        return fetchLinkedPulls(client, t);
+      },
+      files: async (p) => {
+        if (flight.filesError !== undefined) throw flight.filesError;
+        return fetchPullFiles(client, p);
+      },
+      viewer: async () => {
+        if (flight.viewerError !== undefined) throw flight.viewerError;
+        return "owner";
+      },
+    },
+    accepted: new OverlapStore({ stateDir: dir, clock }),
+  });
+  const overlaps = {
+    inFlight: async () => {
+      flight.calls += 1;
+      if (flight.error !== undefined) throw flight.error;
+      return checker.inFlight();
+    },
+  };
   const runner = (max = 3) =>
-    new PipelineRunner({ tracks, registry, sessions: sessionHost, events: runnerEvents, config: { maxWorkingSessions: max }, stateDir: dir, clock });
+    new PipelineRunner({ tracks, registry, sessions: sessionHost, events: runnerEvents, overlaps, config: { maxWorkingSessions: max }, stateDir: dir, clock });
   /** The track's events; pr-opened, which every PR gets once, is left out unless asked for. */
   const log = async (withOpened = false): Promise<KlyroEvent[]> =>
     (await events.read(parseIssueRef(TRACK))).filter((e) => withOpened || e.type !== "pr-opened");
@@ -151,6 +203,8 @@ async function world(
     inbox,
     passkeys,
     runner,
+    flight,
+    events,
     log,
     sessions,
     started,
@@ -185,7 +239,7 @@ describe("runner", () => {
     await expect(w.runner().claimTicket(parseIssueRef("o/r#2"))).rejects.toThrow(/o\/r#2 cannot start/);
     await expect(w.runner().claimTicket(parseIssueRef("o/r#9"))).rejects.toThrow(/not a ticket of any track here/);
     // Not the top ticket: the one the owner named.
-    expect(await w.runner().claimTicket(parseIssueRef("o/r#4"))).toEqual({ track: parseIssueRef(TRACK), ticket: parseIssueRef("o/r#4"), session: "w-4" });
+    expect(await w.runner().claimTicket(parseIssueRef("o/r#4"))).toEqual({ track: parseIssueRef(TRACK), ticket: parseIssueRef("o/r#4"), session: "w-4", notes: [] });
     expect(w.labels("o/r#4")).toEqual(["klyro:working"]);
     expect(w.labels("o/r#3")).toEqual(["klyro:ready"]);
     expect(w.startedOn).toEqual([TRACK]);
@@ -213,7 +267,7 @@ describe("runner", () => {
     w.gh.issue("o/r#2").blockedBy = ["o/r#9"];
     w.gh.addIssue("o/r#9");
     w.sessions.push({ record: { name: "x", role: "worker", ref: "o/r#3", cwd: "/", startedAt: new Date().toISOString() }, state: "running" });
-    const peek = await w.runner().peek();
+    const peek = await w.runner().peek({ overlaps: true });
     expect(peek.candidates.map((c) => c.ticket.ref.number)).toEqual([4]);
   });
 
@@ -229,7 +283,7 @@ describe("runner", () => {
 
   it("claims nothing from a cached copy while GitHub is rate limited", async () => {
     const w = await world({ "o/r#2": ["klyro:ready"] });
-    await w.runner().peek(); // caches a good copy
+    await w.runner().peek({ overlaps: true }); // caches a good copy
     w.gh.rateLimitedUntilEpochSeconds = Math.floor(w.clock.now() / 1000) + 600;
     const outcome = await w.runner().run();
     expect(outcome.kind).toBe("nothing");
@@ -286,7 +340,7 @@ describe("runner", () => {
     expect(w.eventReads()).toBe(1);
     // Later runs skip them again but say nothing new.
     await w.runner().run();
-    await w.runner().peek();
+    await w.runner().peek({ overlaps: true });
     expect((await w.log()).filter((e) => e.type === "brief-not-reviewed")).toHaveLength(2);
 
     // A new edit is a new brief text: the manager hears again.
@@ -349,6 +403,303 @@ describe("runner", () => {
     await appendFile(join(w.dir, "runner.lock"), `${process.pid}\n`);
     expect(await w.runner().run()).toEqual({ kind: "busy" });
     expect(w.labels("o/r#2")).toEqual(["klyro:ready"]);
+  });
+});
+
+describe("runner overlap hold", () => {
+  const A = "o/r#2";
+  const B = "o/r#3";
+  const C = "o/r#4";
+  const T2 = "o/r#50";
+  const ref = parseIssueRef;
+
+  /** A `working` A naming src/a.ts, then ready B naming src/a.ts and C naming src/c.ts, on o/r#1. */
+  async function abc(aStatus = "working") {
+    const w = await world({ [A]: [`klyro:${aStatus}`], [B]: ["klyro:ready"], [C]: ["klyro:ready"] });
+    w.gh.issue(A).body = naming(A, "src/a.ts");
+    w.gh.issue(B).body = naming(B, "src/a.ts");
+    w.gh.issue(C).body = naming(C, "src/c.ts");
+    return w;
+  }
+
+  /** A second track of the same repo, with tickets [ref, status, files]. */
+  async function secondTrack(w: Awaited<ReturnType<typeof world>>, track: string, tickets: Array<[string, string, string[]]>) {
+    w.gh.addIssue(track, { labels: ["klyro:track"], subIssues: tickets.map(([t]) => t) });
+    for (const [t, status, files] of tickets) w.gh.addIssue(t, { labels: [`klyro:${status}`], body: naming(t, ...files) });
+    await w.registry.add(ref(track), new Date(w.clock.now()));
+  }
+
+  const notesOf = (outcome: Awaited<ReturnType<PipelineRunner["run"]>>) => ("notes" in outcome ? outcome.notes : []);
+  const overlapEvents = async (w: Awaited<ReturnType<typeof world>>) => (await w.log()).filter((e) => e.type === "overlap");
+
+  it("holds a ready ticket that shares a file with a working one, claims the next, and tells the manager once per pair", async () => {
+    const w = await abc();
+    const outcome = await w.runner().run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+    expect(notesOf(outcome)).toContain(`${B}: not claimed: it changes the same files as ${A} (working): src/a.ts`);
+    expect(w.labels(B)).toEqual(["klyro:ready"]);
+    let told = await overlapEvents(w);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.ticket).toBe(B);
+    expect(told[0]?.pr).toBeUndefined();
+    expect(told[0]?.detail).toContain(`klyro overlaps accept ${B} ${A}`);
+    expect(told[0]?.detail.endsWith(overlapMark(ref(A), ref(B)))).toBe(true);
+
+    // The same state: held again, no second event.
+    expect(notesOf(await w.runner().run())).toContain(`${B}: not claimed: it changes the same files as ${A} (working): src/a.ts`);
+    expect(await overlapEvents(w)).toHaveLength(1);
+
+    // New shared files and a draft PR: still held, still one event.
+    w.gh.issue(B).body = naming(B, "src/a.ts", "src/b.ts");
+    const pr = w.gh.addPull("o/r#10", { closes: [A], isDraft: true, files: [{ filename: "src/a.ts", status: "modified" }, { filename: "src/b.ts", status: "modified" }] });
+    expect(notesOf(await w.runner().run())).toContain(`${B}: not claimed: it changes the same files as ${A} (working, o/r#10): src/a.ts, src/b.ts`);
+    expect(await overlapEvents(w)).toHaveLength(1);
+
+    // A in review with its PR out of draft: a new status, the same pair.
+    w.gh.issue(A).labels = ["klyro:review"];
+    pr.isDraft = false;
+    expect(notesOf(await w.runner().run())).toContain(`${B}: not claimed: it changes the same files as ${A} (review, o/r#10): src/a.ts, src/b.ts`);
+    told = await overlapEvents(w);
+    expect(told).toHaveLength(1);
+    expect(w.labels(B)).toEqual(["klyro:ready"]);
+  });
+
+  it("claims the held ticket once the other is closed, or once the pair is accepted in either order", async () => {
+    const closed = await abc();
+    closed.gh.issue(C).labels = ["klyro:new"];
+    closed.gh.issue(A).state = "CLOSED";
+    expect(await closed.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+
+    for (const [x, y] of [
+      [A, B],
+      [B, A],
+    ] as const) {
+      const w = await abc();
+      w.gh.issue(C).labels = ["klyro:new"];
+      await new OverlapStore({ stateDir: w.dir, clock: w.clock }).accept(ref(x), ref(y), "they touch separate functions");
+      expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+      expect(await overlapEvents(w)).toEqual([]);
+    }
+  });
+
+  it("compares a review ticket by its non-draft PR's files only, and by its PR's and brief's while the PR is a draft", async () => {
+    const w = await world({ [A]: ["klyro:review"], [B]: ["klyro:ready"], [C]: ["klyro:ready"] });
+    w.gh.issue(A).body = naming(A, "src/a.ts");
+    w.gh.issue(B).body = naming(B, "src/b.ts");
+    w.gh.issue(C).body = naming(C, "src/a.ts");
+    w.gh.addPull("o/r#10", { closes: [A], files: [{ filename: "src/b.ts", status: "modified" }] });
+    const outcome = await w.runner().run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+    expect(notesOf(outcome)).toContain(`${B}: not claimed: it changes the same files as ${A} (review, o/r#10): src/b.ts`);
+
+    const d = await world({ [A]: ["klyro:review"], [B]: ["klyro:ready"], [C]: ["klyro:ready"] });
+    d.gh.issue(A).body = naming(A, "src/a.ts");
+    d.gh.issue(B).body = naming(B, "src/b.ts");
+    d.gh.issue(C).body = naming(C, "src/a.ts");
+    d.gh.addPull("o/r#10", { closes: [A], isDraft: true, files: [{ filename: "src/b.ts", status: "modified" }] });
+    const drafted = await d.runner().run();
+    expect(drafted).toMatchObject({ kind: "nothing" });
+    expect(notesOf(drafted)).toEqual(
+      expect.arrayContaining([
+        `${B}: not claimed: it changes the same files as ${A} (review, o/r#10): src/b.ts`,
+        `${C}: not claimed: it changes the same files as ${A} (review, o/r#10): src/a.ts`,
+      ]),
+    );
+  });
+
+  it("counts only the owner's PRs and trusted briefs", async () => {
+    // In review with only a stranger's PR: not in flight.
+    const review = await abc("review");
+    review.gh.issue(C).labels = ["klyro:new"];
+    review.gh.addPull("o/r#10", { closes: [A], author: "stranger", files: [{ filename: "src/a.ts", status: "modified" }] });
+    expect(await review.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+
+    // Working with only a stranger's PR: its brief's files hold B.
+    const working = await abc();
+    working.gh.addPull("o/r#10", { closes: [A], author: "stranger", files: [{ filename: "src/z.ts", status: "modified" }] });
+    expect(await working.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+
+    // Held without an open PR: not in flight.
+    const held = await abc("held");
+    held.gh.issue(C).labels = ["klyro:new"];
+    expect(await held.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+
+    // Working with a brief someone else edited, and no PR: nothing to compare.
+    const untrusted = await abc();
+    untrusted.gh.issue(C).labels = ["klyro:new"];
+    untrusted.gh.issue(A).lastEditedBy = "mallory";
+    expect(await untrusted.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+  });
+
+  it("holds for a ticket on a paused, a closed or another track of the same repo, never for another repo", async () => {
+    for (const mode of ["paused", "closed", "open"] as const) {
+      const w = await world({ [B]: ["klyro:ready"] });
+      w.gh.issue(B).body = naming(B, "src/a.ts");
+      await secondTrack(w, T2, [["o/r#51", "working", ["src/a.ts"]]]);
+      if (mode === "paused") await w.registry.setSwitch(ref(T2), "paused", "true");
+      if (mode === "closed") w.gh.issue(T2).state = "CLOSED";
+      const outcome = await w.runner().run();
+      expect(outcome).toMatchObject({ kind: "nothing" });
+      expect(notesOf(outcome)).toContain(`${B}: not claimed: it changes the same files as o/r#51 (working): src/a.ts`);
+    }
+    const other = await world({ [B]: ["klyro:ready"] });
+    other.gh.issue(B).body = naming(B, "src/a.ts");
+    await secondTrack(other, "x/y#50", [["x/y#51", "working", ["src/a.ts"]]]);
+    expect(await other.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+  });
+
+  it("does not hold for shared files only", async () => {
+    const w = await world({ [A]: ["klyro:working"], [B]: ["klyro:ready"] });
+    w.gh.issue(A).body = naming(A, "changes/x.md");
+    w.gh.issue(B).body = naming(B, "changes/x.md");
+    w.gh.addPull("o/r#10", { closes: [A], files: [{ filename: "SPEC.md", status: "modified" }, { filename: "changes/x.md", status: "added" }] });
+    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(await overlapEvents(w)).toEqual([]);
+  });
+
+  it("holds a ticket that overlaps one picked earlier in the run with a note only, unless the pair is accepted", async () => {
+    const w = await world({ [B]: ["klyro:ready"] });
+    w.gh.issue(B).body = naming(B, "src/a.ts");
+    await secondTrack(w, T2, [["o/r#52", "ready", ["src/a.ts"]]]);
+    const peek = await w.runner().peek({ overlaps: true });
+    expect(peek.held.map((h) => [formatIssueRef(h.ticket), formatIssueRef(h.other), h.picked])).toEqual([["o/r#52", B, true]]);
+    const outcome = await w.runner().run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(notesOf(outcome)).toContain(`o/r#52: not claimed: it changes the same files as ${B} (picked in this run): src/a.ts`);
+    expect(await w.events.read(ref(T2))).toEqual([]);
+    expect(await overlapEvents(w)).toEqual([]);
+
+    const accepted = await world({ [B]: ["klyro:ready"] });
+    accepted.gh.issue(B).body = naming(B, "src/a.ts");
+    await secondTrack(accepted, T2, [["o/r#52", "ready", ["src/a.ts"]]]);
+    await new OverlapStore({ stateDir: accepted.dir, clock: accepted.clock }).accept(ref("o/r#52"), ref(B), "separate functions");
+    expect(await accepted.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B), ref("o/r#52")] });
+  });
+
+  /** A (o/r#51) working on T2 with the owner's PR o/r#60 on src/a.ts; B (src/a.ts) and C (src/c.ts) ready on o/r#1. */
+  async function split() {
+    const w = await world({ [B]: ["klyro:ready"], [C]: ["klyro:ready"] });
+    w.gh.issue(B).body = naming(B, "src/a.ts");
+    w.gh.issue(C).body = naming(C, "src/c.ts");
+    await secondTrack(w, T2, [["o/r#51", "working", ["src/a.ts"]]]);
+    w.gh.addPull("o/r#60", { closes: ["o/r#51"], files: [{ filename: "src/a.ts", status: "modified" }] });
+    return w;
+  }
+
+  it("never lets what cannot be read stop a claim", async () => {
+    const track = await split();
+    track.flight.failTracks.add(T2);
+    let outcome = await track.runner().run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(notesOf(outcome)).toContain(`overlap check: ${T2}: the track could not be read (Could not resolve to an Issue); its tickets are not compared`);
+
+    const login = await split();
+    login.flight.viewerError = new Error("Bad credentials");
+    outcome = await login.runner().run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+    expect(notesOf(outcome)).toContain("overlap check: the GitHub login could not be read (Bad credentials); tickets are compared by their briefs' files");
+
+    const files = await split();
+    files.flight.filesError = new Error("Server Error");
+    outcome = await files.runner().run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+    expect(notesOf(outcome)).toContain("overlap check: o/r#51: the files of o/r#60 could not be read (Server Error); its brief's files are compared");
+
+    const thrown = await split();
+    thrown.flight.error = new Error("disk full");
+    outcome = await thrown.runner().run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(notesOf(outcome)).toContain("overlap check failed (disk full); tickets are claimed without it");
+  });
+
+  it("reads the tickets in flight only when a ticket passed its brief check and a slot is free, once per run", async () => {
+    const none = await abc();
+    none.gh.issue(B).body = "Just a title.";
+    none.gh.issue(C).body = "Just a title.";
+    await none.runner().run();
+    expect(none.flight.calls).toBe(0);
+
+    const two = await world({ [B]: ["klyro:ready"] });
+    two.gh.issue(B).body = naming(B, "src/b.ts");
+    await secondTrack(two, T2, [["o/r#52", "ready", ["src/x.ts"]]]);
+    expect(await two.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B), ref("o/r#52")] });
+    expect(two.flight.calls).toBe(1);
+    // A ready ticket's PRs are never read.
+    expect(two.flight.linked).not.toContain("o/r#52");
+
+    const full = await abc();
+    full.sessions.push({ record: { name: "x", role: "worker", ref: "o/r#7", cwd: "/", startedAt: new Date().toISOString() }, state: "running" });
+    expect(await full.runner(1).run()).toEqual({ kind: "full", working: 1, limit: 1 });
+    expect(full.flight.calls).toBe(0);
+    expect(await overlapEvents(full)).toEqual([]);
+  });
+
+  it("ignores accepted pairs that name unknown tickets, and accepts none from a broken overlaps.json", async () => {
+    const w = await abc();
+    await writeFile(
+      join(w.dir, "overlaps.json"),
+      JSON.stringify({
+        version: 1,
+        accepted: [
+          { pair: ["o/r#3", "o/r#999"], at: "2026-12-01T00:00:00.000Z", reason: "stale" },
+          { pair: ["o/r#3", "x/y#2"], at: "2026-12-01T00:00:00.000Z", reason: "other repo" },
+        ],
+      }),
+    );
+    let outcome = await w.runner().run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+    expect(notesOf(outcome).filter((n) => n.includes("overlaps.json") || n.includes("999"))).toEqual([]);
+
+    const broken = await abc();
+    await writeFile(join(broken.dir, "overlaps.json"), '{"version": 1, "accepted": [{"pair": ["o/r#2", "o/r#3"]');
+    outcome = await broken.runner().run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+    expect(notesOf(outcome).some((n) => n.startsWith("overlap check: ") && n.includes(join(broken.dir, "overlaps.json")))).toBe(true);
+  });
+
+  it("does not compare a ready brief someone else edited, on a track that does not require review", async () => {
+    const w = await world({ [A]: ["klyro:working"], [B]: ["klyro:ready"] }, { requireBriefReview: "false" });
+    w.gh.issue(A).body = naming(A, "src/a.ts");
+    w.gh.issue(B).body = naming(B, "src/a.ts");
+    w.gh.issue(B).lastEditedBy = "mallory";
+    const outcome = await w.runner().run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(notesOf(outcome)).toContain(`overlap check: ${B}: its brief was last edited by someone other than the owner; its files are not compared`);
+  });
+
+  it("names only the ready brief's paths in the event, never a PR's file names", async () => {
+    const w = await abc();
+    w.gh.addPull("o/r#10", { closes: [A], files: [{ filename: "src/a.ts", status: "modified" }, { filename: "src/\u001b[31mx.ts", status: "added" }] });
+    await w.runner().run();
+    const told = await overlapEvents(w);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.detail).not.toContain("\u001b");
+  });
+});
+
+describe("heldBy and overlapMark", () => {
+  const side = (ref: string, files: string[]) => ({ ticket: { ref: parseIssueRef(ref), status: "working" as const } as never, track: parseIssueRef(TRACK), files: new Set(files) });
+
+  it("gives every shared file, sorted, and the note lists ten and counts the rest", () => {
+    const many = Array.from({ length: 12 }, (_, i) => `src/f${String(11 - i).padStart(2, "0")}.ts`);
+    const holds = heldBy(parseIssueRef("o/r#3"), many, { tickets: [side("o/r#2", many)], accepted: [] });
+    expect(holds).toHaveLength(1);
+    expect(holds[0]?.files).toEqual([...many].sort());
+    expect(listFiles(holds[0]?.files ?? [])).toBe(`${[...many].sort().slice(0, 10).join(", ")} and 2 more`);
+  });
+
+  it("skips the ticket itself, other repos and accepted pairs, and sorts by the other's number", () => {
+    const flight = {
+      tickets: [side("o/r#9", ["src/a.ts"]), side("O/R#3", ["src/a.ts"]), side("x/y#2", ["src/a.ts"]), side("o/r#4", ["src/a.ts"]), side("o/r#5", ["src/a.ts"])],
+      accepted: [{ pair: ["o/r#3", "o/r#5"] as [string, string], at: "2026-12-01T00:00:00.000Z", reason: "fine" }],
+    };
+    expect(heldBy(parseIssueRef("o/r#3"), ["src/a.ts"], flight).map((h) => h.other.ref)).toEqual(["o/r#4", "o/r#9"]);
+  });
+
+  it("marks a pair the same in either order and any case", () => {
+    const mark = overlapMark(parseIssueRef("o/r#2"), parseIssueRef("o/r#3"));
+    expect(overlapMark(parseIssueRef("o/r#3"), parseIssueRef("O/R#2"))).toBe(mark);
+    expect(mark).toMatch(/^\[overlap [0-9a-f]{16}\]$/);
   });
 });
 
@@ -1604,6 +1955,118 @@ describe("runner CLI", () => {
       expect(json.failed).toBe(1);
     } finally {
       run.mockRestore();
+    }
+  });
+});
+
+describe("runner CLI overlap hold", () => {
+  /** A working o/r#2 naming src/a.ts (and o/r#5 naming src/b.ts when `two`), ready o/r#3 naming both, on o/r#1. */
+  async function setup(two = false) {
+    const gh = new FakeGitHub();
+    for (const name of ["new", "ready", "working", "review", "held", "done", "track"]) {
+      gh.repoLabels.set("o/r", (gh.repoLabels.get("o/r") ?? new Set()).add(`klyro:${name}`));
+    }
+    const paths = await tempPaths();
+    const clock = new FakeClock();
+    const tickets = two ? ["o/r#2", "o/r#3", "o/r#5"] : ["o/r#2", "o/r#3"];
+    gh.addIssue(TRACK, { labels: ["klyro:track"], subIssues: tickets });
+    gh.addIssue("o/r#2", { labels: ["klyro:working"], body: naming("o/r#2", "src/a.ts") });
+    gh.addIssue("o/r#3", { labels: ["klyro:ready"], body: naming("o/r#3", "src/a.ts", "src/b.ts") });
+    if (two) gh.addIssue("o/r#5", { labels: ["klyro:working"], body: naming("o/r#5", "src/b.ts") });
+    await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseIssueRef(TRACK), new Date(clock.now()));
+    const klyro = async (...args: string[]) => {
+      let output = "";
+      let failed = 0;
+      const program = buildProgram({
+        env: { GITHUB_TOKEN: "t" },
+        paths,
+        clock,
+        run: async () => ({ code: 127, stdout: "", stderr: "" }),
+        out: (t: string) => {
+          output += t;
+        },
+        fail: () => {
+          failed += 1;
+        },
+        interactive: async () => 0,
+        github: { fetch: gh.fetch, throttle: false },
+      });
+      program.exitOverride();
+      try {
+        await program.parseAsync(["node", "klyro", ...args]);
+      } catch (error) {
+        return { output, failed: failed + 1, error: (error as Error).message };
+      }
+      return { output, failed, error: undefined };
+    };
+    const events = () => new EventBus({ dir: join(paths.stateDir, "events"), clock }).read(parseIssueRef(TRACK));
+    return { gh, klyro, events };
+  }
+
+  const view = (ref: IssueRef): SessionView => ({
+    record: { name: `w-${ref.number}`, role: "worker", ref: formatIssueRef(ref), cwd: "/w", startedAt: "2026-12-10T12:00:00.000Z" },
+    state: "running",
+  });
+
+  it("refuses a held ticket with --ticket, names each pair's accept command, and writes no event", async () => {
+    const list = vi.spyOn(SessionService.prototype, "list").mockResolvedValue([]);
+    const start = vi.spyOn(SessionService.prototype, "startWorker").mockImplementation(async (ref) => view(ref));
+    try {
+      const one = await setup();
+      const refused = await one.klyro("runner", "--ticket", "o/r#3");
+      expect(refused.failed).toBe(1);
+      expect(refused.error).toBe(
+        'o/r#3 is not claimed: it changes the same files as o/r#2 (working): src/a.ts. If they can run together: `klyro overlaps accept o/r#3 o/r#2 --reason "<why>"`',
+      );
+      expect(one.gh.issue("o/r#3").labels).toEqual(["klyro:ready"]);
+      expect(await one.events()).toEqual([]);
+
+      const two = await setup(true);
+      const both = await two.klyro("runner", "--ticket", "o/r#3");
+      expect(both.error).toBe(
+        "o/r#3 is not claimed: it changes the same files as o/r#2 (working): src/a.ts; it changes the same files as o/r#5 (working): src/b.ts. " +
+          'If they can run together: `klyro overlaps accept o/r#3 o/r#2 --reason "<why>"` and `klyro overlaps accept o/r#3 o/r#5 --reason "<why>"`',
+      );
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      list.mockRestore();
+      start.mockRestore();
+    }
+  });
+
+  it("claims with --ticket when the overlap check fails, and prints its note", async () => {
+    const list = vi.spyOn(SessionService.prototype, "list").mockResolvedValue([]);
+    const start = vi.spyOn(SessionService.prototype, "startWorker").mockImplementation(async (ref) => view(ref));
+    const inFlight = vi.spyOn(OverlapChecker.prototype, "inFlight").mockRejectedValue(new Error("disk full"));
+    try {
+      const w = await setup();
+      const claimed = await w.klyro("runner", "--ticket", "o/r#3");
+      expect(claimed).toEqual({
+        output: "claimed o/r#3 on o/r#1; its worker w-3 started\n  overlap check failed (disk full); tickets are claimed without it\n",
+        failed: 0,
+        error: undefined,
+      });
+      expect(w.gh.issue("o/r#3").labels).toEqual(["klyro:working"]);
+    } finally {
+      list.mockRestore();
+      start.mockRestore();
+      inFlight.mockRestore();
+    }
+  });
+
+  it("shows a held ticket with --peek and lists it in --json, writing no event", async () => {
+    const list = vi.spyOn(SessionService.prototype, "list").mockResolvedValue([]);
+    try {
+      const w = await setup();
+      w.gh.issue("o/r#3").body = naming("o/r#3", "src/a.ts");
+      const peek = await w.klyro("runner", "--peek");
+      expect(peek.output).not.toContain("CLAIMABLE o/r#3");
+      expect(peek.output).toContain("\n  o/r#3: not claimed: it changes the same files as o/r#2 (working): src/a.ts\n");
+      const json = JSON.parse((await w.klyro("runner", "--peek", "--json")).output) as { held: unknown };
+      expect(json.held).toEqual([{ track: "o/r#1", ticket: "o/r#3", other: "o/r#2", files: ["src/a.ts"] }]);
+      expect(await w.events()).toEqual([]);
+    } finally {
+      list.mockRestore();
     }
   });
 });

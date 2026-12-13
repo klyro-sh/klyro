@@ -25,6 +25,8 @@ export const EVENT_TYPES = [
   "decision-answered",
   /** The runner skipped a ready ticket whose brief is not reviewed as it stands; once per ticket and brief text. */
   "brief-not-reviewed",
+  /** The runner held a ready ticket that changes the same files as a ticket in flight; once per pair. */
+  "overlap",
   /** A worker asked its manager with `klyro worker ask`. */
   "worker-question",
   /** A worker waits on a permission prompt or a question in its own screen. */

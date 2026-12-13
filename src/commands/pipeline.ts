@@ -26,7 +26,10 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
         if (options.peek) throw new Error("--ticket claims a ticket; it cannot be combined with --peek");
         const ref = parseIssueRef(options.ticket);
         const claimed = await claimTicket(deps, ref);
-        return print(options.json ? JSON.stringify({ claimed: formatIssueRef(ref), track: claimed.track, session: claimed.session }, null, 2) : claimed.text);
+        if (options.json) return print(JSON.stringify({ claimed: formatIssueRef(ref), track: claimed.track, session: claimed.session, notes: claimed.notes }, null, 2));
+        print(claimed.text);
+        for (const note of claimed.notes) print(`  ${safeText(note)}`);
+        return;
       }
       const result = await runnerOnce(deps, { peek: options.peek === true });
       if (options.json) print(JSON.stringify(result.json, null, 2));

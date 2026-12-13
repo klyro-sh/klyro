@@ -43,6 +43,7 @@ It blocks, costing nothing, until events arrive, then prints them and exits. Han
 | `worker-gone` | Check `klyro session list`. Start a new worker with `klyro session start worker <ticket>` only if the owner asked you to; otherwise set the ticket back to ready (`klyro ticket status <ticket> ready`) so the runner picks it up. |
 | `ready-low` | Brief more tickets (next section). |
 | `brief-not-reviewed` | The runner skips this ready ticket: its brief fails the write checks, was never reviewed, or changed after its review. Check and review it, then write it with `--reviewed` (see "Briefs"). |
+| `overlap` | The runner holds this ready ticket because a ticket in flight changes the same files; the detail names both and the files. If it can wait, do nothing: it is claimed once the other merges. If the order matters, add a GitHub "blocked by" dependency. If they can run together, `klyro overlaps accept <ticket> <other> --reason "<why>"`. Record which, and why, in `current-state.md`. |
 | `worker-question` | A worker asked you with `klyro worker ask`; the detail is its question. Answer it (see "Answering workers"). |
 | `worker-waiting` | A worker waits on a Claude Code prompt in its own screen. Read it (`klyro session peek <session>`) and clear it (see "Answering workers"). |
 | `worker-idle` | A worker ended its turn while its ticket has no ready PR. Peek at its last lines, then tell it what to do next with `klyro session send`. |

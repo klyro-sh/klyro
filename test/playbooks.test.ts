@@ -1015,6 +1015,8 @@ describe("quality gate reviewer agents", () => {
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
     expect(manager).toContain("| `quality-gate-missing` |");
     expect(manager).toContain("| `scenario-missing` |");
+    // The runner's overlap hold, right after brief-not-reviewed.
+    expect(manager).toMatch(/\| `brief-not-reviewed` \|[^\n]*\n\| `overlap` \| The runner holds this ready ticket[^\n]*klyro overlaps accept <ticket> <other>/);
     expect(worker).toContain("klyro check report --kind scenario");
   });
 });

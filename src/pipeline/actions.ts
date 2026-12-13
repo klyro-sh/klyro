@@ -17,13 +17,14 @@ import { safeText } from "../text.js";
 export async function runnerOnce(deps: ContextDeps, options: { peek: boolean }): Promise<{ lines: string[]; json: object; failed: boolean }> {
   const runner = await createRunner(deps);
   if (options.peek) {
-    const peek = await runner.peek();
+    const peek = await runner.peek({ overlaps: true });
     const lines: string[] = [];
     for (const c of peek.candidates) lines.push(`CLAIMABLE ${formatIssueRef(c.ticket.ref)} ${formatIssueRef(c.track)}`);
     if (peek.candidates.length === 0) lines.push("NOTHING READY");
     for (const note of peek.notes) lines.push(`  ${safeText(note)}`);
     const candidates = peek.candidates.map((c) => ({ track: formatIssueRef(c.track), ticket: formatIssueRef(c.ticket.ref) }));
-    return { lines, json: { ...peek, candidates }, failed: false };
+    const held = peek.held.map((h) => ({ track: formatIssueRef(h.track), ticket: formatIssueRef(h.ticket), other: formatIssueRef(h.other), files: h.files }));
+    return { lines, json: { ...peek, candidates, held }, failed: false };
   }
   const outcome = await runner.run();
   const lines = outcomeLines(outcome);
@@ -49,10 +50,15 @@ function outcomeLines(outcome: RunnerOutcome): string[] {
 }
 
 /** Claims one ready ticket through the runner's own checks and starts its worker (`klyro runner --ticket`). */
-export async function claimTicket(deps: ContextDeps, ref: IssueRef): Promise<{ text: string; track: string; session: string }> {
+export async function claimTicket(deps: ContextDeps, ref: IssueRef): Promise<{ text: string; track: string; session: string; notes: string[] }> {
   const claimed = await (await createRunner(deps)).claimTicket(ref);
   const track = formatIssueRef(claimed.track);
-  return { text: `claimed ${formatIssueRef(claimed.ticket)} on ${track}; its worker ${claimed.session} started`, track, session: claimed.session };
+  return {
+    text: `claimed ${formatIssueRef(claimed.ticket)} on ${track}; its worker ${claimed.session} started`,
+    track,
+    session: claimed.session,
+    notes: claimed.notes,
+  };
 }
 
 /** One clerk run, then the janitor's sweep when it is due, as `klyro clerk` does. */

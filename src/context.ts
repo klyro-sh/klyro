@@ -101,8 +101,13 @@ export async function createOverlapChecker(deps: ContextDeps): Promise<{ checker
   await loadConfig(deps.paths.configFile);
   const client = await signIn(deps);
   const tracks = trackServiceFor(deps, client);
+  return { checker: overlapCheckerFor(deps, client, tracks), tracks };
+}
+
+/** The overlap check over one signed-in client and track service; `klyro overlaps` and the runner share it. */
+function overlapCheckerFor(deps: ContextDeps, client: GitHubClient, tracks: TrackService): OverlapChecker {
   let login: string | undefined;
-  const checker = new OverlapChecker({
+  return new OverlapChecker({
     tracks,
     registry: trackRegistry(deps.paths),
     pulls: {
@@ -112,7 +117,6 @@ export async function createOverlapChecker(deps: ContextDeps): Promise<{ checker
     },
     accepted: overlapStore(deps),
   });
-  return { checker, tracks };
 }
 
 /** Away mode, read from the state directory and the config. */
@@ -337,9 +341,12 @@ export function eventBus(deps: Pick<ContextDeps, "paths" | "clock">): EventBus {
 export async function createRunner(deps: ContextDeps): Promise<PipelineRunner> {
   const clock = deps.clock ?? systemClock;
   const { config } = await loadConfig(deps.paths.configFile);
+  const client = await signIn(deps);
+  const tracks = trackServiceFor(deps, client);
   return new PipelineRunner({
-    tracks: trackServiceFor(deps, await signIn(deps)),
+    tracks,
     registry: trackRegistry(deps.paths),
+    overlaps: overlapCheckerFor(deps, client, tracks),
     sessions: await createSessionService(deps),
     events: eventBus(deps),
     config,

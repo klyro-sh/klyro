@@ -10,6 +10,7 @@ import { Refusal } from "../refusal.js";
 import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue } from "../tickets/ref.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
+import { briefFiles, type Hold, heldBy, type InFlight, type InFlightTicket, listFiles, type OverlapChecker, overlapMark } from "./overlaps.js";
 
 /** States in which a worker holds a working slot (as SessionService counts them). */
 const LIVE: ReadonlySet<SessionState> = new Set(["running", "needs-trust", "needs-attention"]);
@@ -19,9 +20,18 @@ export interface RunnerDeps {
   readonly registry: Pick<TrackRegistry, "list">;
   readonly sessions: Pick<SessionService, "list" | "startWorker">;
   readonly events: Pick<EventBus, "append" | "read">;
+  readonly overlaps: Pick<OverlapChecker, "inFlight">;
   readonly config: { readonly maxWorkingSessions: number };
   readonly stateDir: string;
   readonly clock: Clock;
+}
+
+export interface Peek {
+  readonly candidates: Candidate[];
+  readonly notes: string[];
+  readonly working: number;
+  readonly unreviewed: Unreviewed[];
+  readonly held: Held[];
 }
 
 export interface Candidate {
@@ -36,6 +46,49 @@ interface Unreviewed {
   readonly why: string;
   /** sha256 of the brief text as it is on GitHub; any edit gives a new one. */
   readonly textHash: string;
+}
+
+/** A ready ticket not claimed because it changes the same files as a ticket in flight, or one picked earlier in the run. */
+export interface Held {
+  readonly track: IssueRef;
+  readonly ticket: IssueRef;
+  readonly other: IssueRef;
+  /** `(working, o/r#10)` for a ticket in flight; `(picked in this run)` for one picked earlier in this run, which gets no event. */
+  readonly otherLabel: string;
+  readonly picked: boolean;
+  /** Every shared file, sorted. */
+  readonly files: readonly string[];
+}
+
+type BriefRead = Awaited<ReturnType<TrackService["readBrief"]>>;
+
+/** The note on a failed overlap check; the only one without the `overlap check: ` prefix. */
+function overlapFailed(error: unknown): string {
+  return `overlap check failed (${(error as Error).message}); tickets are claimed without it`;
+}
+
+/** The files a ready ticket's brief names, for the overlap check; none, with a note, when its brief is `untrusted`. */
+function readyFiles(ref: IssueRef, read: BriefRead, notes: string[]): string[] {
+  if (read.brief === undefined) return [];
+  if (read.review === "untrusted") {
+    notes.push(`overlap check: ${formatIssueRef(ref)}: its brief was last edited by someone other than the owner; its files are not compared`);
+    return [];
+  }
+  return briefFiles(read.brief);
+}
+
+function clause(h: Pick<Held, "otherLabel" | "files" | "other">): string {
+  return `it changes the same files as ${formatIssueRef(h.other)} ${h.otherLabel}: ${listFiles(h.files)}`;
+}
+
+function acceptCommand(ticket: IssueRef, other: IssueRef): string {
+  return `\`klyro overlaps accept ${formatIssueRef(ticket)} ${formatIssueRef(other)} --reason "<why>"\``;
+}
+
+function asHeld(track: IssueRef, ticket: IssueRef, hold: Hold, picked: boolean): Held {
+  const { status, pull } = hold.other;
+  const otherLabel = picked ? "(picked in this run)" : `(${status}${pull !== undefined ? `, ${pull}` : ""})`;
+  return { track, ticket, other: parseIssueRef(hold.other.ref), otherLabel, picked, files: hold.files };
 }
 
 export type RunnerOutcome =
@@ -57,10 +110,36 @@ export class PipelineRunner {
    * track; a track GitHub could not answer for right now is skipped, never
    * claimed from a cached copy.
    */
-  async peek(): Promise<{ candidates: Candidate[]; notes: string[]; working: number; unreviewed: Unreviewed[] }> {
+  async peek(options: { overlaps: boolean }): Promise<Peek> {
+    return this.peekWith(await this.liveWorkers(), options);
+  }
+
+  private async liveWorkers() {
+    return (await this.deps.sessions.list()).filter((v) => v.record.role === "worker" && LIVE.has(v.state));
+  }
+
+  /**
+   * With `overlaps`, a ticket that passed its brief check is held while it
+   * changes the same files as a ticket in flight, or one picked earlier in
+   * this call; the tickets in flight are read at most once per call.
+   */
+  private async peekWith(live: Awaited<ReturnType<PipelineRunner["liveWorkers"]>>, options: { overlaps: boolean }): Promise<Peek> {
     const notes: string[] = [];
     const unreviewed: Unreviewed[] = [];
-    const live = (await this.deps.sessions.list()).filter((v) => v.record.role === "worker" && LIVE.has(v.state));
+    const held: Held[] = [];
+    const picked: InFlightTicket[] = [];
+    let flight: InFlight | null | undefined;
+    const readFlight = async (): Promise<InFlight | null> => {
+      if (flight !== undefined) return flight;
+      try {
+        flight = await this.deps.overlaps.inFlight();
+        notes.push(...flight.notes.map((n) => `overlap check: ${n}`));
+      } catch (error) {
+        flight = null;
+        notes.push(overlapFailed(error));
+      }
+      return flight;
+    };
     const busy = live.map((v) => parseIssueRef(v.record.ref));
     const candidates: Candidate[] = [];
     for (const entry of await this.deps.registry.list()) {
@@ -88,18 +167,35 @@ export class PipelineRunner {
       for (const t of view.track.tickets) {
         if (!isStartable(t) || busy.some((b) => sameIssue(b, t.ref))) continue;
         // A ready label set by hand skips `klyro brief write`; a worker cannot deliver without a brief.
-        const problem = await this.briefProblem(t.ref, entry.switches.requireBriefReview);
-        if (problem === undefined) {
-          ticket = t;
-          break;
+        const checked = await this.briefProblem(t.ref, entry.switches.requireBriefReview);
+        if ("why" in checked) {
+          notes.push(`${formatIssueRef(t.ref)}: not claimed: ${checked.why}`);
+          if (checked.textHash !== undefined) unreviewed.push({ track: entry.ref, ticket: t.ref, why: checked.why, textHash: checked.textHash });
+          continue;
         }
-        notes.push(`${formatIssueRef(t.ref)}: not claimed: ${problem.why}`);
-        if (problem.textHash !== undefined) unreviewed.push({ track: entry.ref, ticket: t.ref, why: problem.why, textHash: problem.textHash });
+        const files = options.overlaps ? readyFiles(t.ref, checked.read, notes) : [];
+        if (files.length > 0) {
+          const inFlight = await readFlight();
+          if (inFlight !== null) {
+            const holds = [
+              ...heldBy(t.ref, files, inFlight).map((h) => asHeld(entry.ref, t.ref, h, false)),
+              ...heldBy(t.ref, files, { tickets: picked, accepted: inFlight.accepted }).map((h) => asHeld(entry.ref, t.ref, h, true)),
+            ];
+            if (holds.length > 0) {
+              for (const h of holds) notes.push(`${formatIssueRef(t.ref)}: not claimed: ${clause(h)}`);
+              held.push(...holds);
+              continue;
+            }
+          }
+          picked.push({ ticket: t, track: entry.ref, files: new Set(files) });
+        }
+        ticket = t;
+        break;
       }
       if (ticket === undefined) notes.push(`${name}: nothing startable`);
       else candidates.push({ track: entry.ref, ticket });
     }
-    return { candidates, notes, working: live.length, unreviewed };
+    return { candidates, notes, working: live.length, unreviewed, held };
   }
 
   /**
@@ -125,7 +221,7 @@ export class PipelineRunner {
    * track's switches want it, then the ready-to-working claim and its
    * `claimed` event. Each refusal says why.
    */
-  async claimTicket(ref: IssueRef): Promise<{ track: IssueRef; ticket: IssueRef; session: string }> {
+  async claimTicket(ref: IssueRef): Promise<{ track: IssueRef; ticket: IssueRef; session: string; notes: string[] }> {
     try {
       return await withLock(join(this.deps.stateDir, "runner.lock"), { clock: this.deps.clock, waitMs: 0 }, () => this.claimTicketLocked(ref));
     } catch (error) {
@@ -134,7 +230,7 @@ export class PipelineRunner {
     }
   }
 
-  private async claimTicketLocked(ref: IssueRef): Promise<{ track: IssueRef; ticket: IssueRef; session: string }> {
+  private async claimTicketLocked(ref: IssueRef): Promise<{ track: IssueRef; ticket: IssueRef; session: string; notes: string[] }> {
     const name = formatIssueRef(ref);
     const live = (await this.deps.sessions.list()).filter((v) => v.record.role === "worker" && LIVE.has(v.state));
     if (live.some((v) => sameIssue(parseIssueRef(v.record.ref), ref))) throw new Refusal(`${name} already has a running worker`);
@@ -158,11 +254,31 @@ export class PipelineRunner {
       if (view.track.closed) throw new Refusal(`the track ${track} is closed`);
       const why = whyNotStartable(ticket);
       if (why !== undefined) throw new Refusal(`${name} cannot start: ${why}`);
-      const problem = await this.briefProblem(ticket.ref, entry.switches.requireBriefReview);
-      if (problem !== undefined) throw new Refusal(`${name} is not claimed: ${problem.why}`);
+      const checked = await this.briefProblem(ticket.ref, entry.switches.requireBriefReview);
+      if ("why" in checked) throw new Refusal(`${name} is not claimed: ${checked.why}`);
+      const notes: string[] = [];
+      const files = readyFiles(ticket.ref, checked.read, notes);
+      if (files.length > 0) {
+        let inFlight: InFlight | undefined;
+        try {
+          inFlight = await this.deps.overlaps.inFlight();
+          notes.push(...inFlight.notes.map((n) => `overlap check: ${n}`));
+        } catch (error) {
+          notes.push(overlapFailed(error));
+        }
+        if (inFlight !== undefined) {
+          const flight = inFlight;
+          const holds = heldBy(ticket.ref, files, flight).map((h) => asHeld(entry.ref, ticket.ref, h, false));
+          if (holds.length > 0) {
+            throw new Refusal(
+              `${name} is not claimed: ${holds.map(clause).join("; ")}. If they can run together: ${holds.map((h) => acceptCommand(ticket.ref, h.other)).join(" and ")}`,
+            );
+          }
+        }
+      }
       const result = await this.claim({ track: entry.ref, ticket });
       if ("failed" in result) throw new Refusal(`${name}: ${result.failed}`);
-      return { track: entry.ref, ticket: ticket.ref, session: result.session };
+      return { track: entry.ref, ticket: ticket.ref, session: result.session, notes };
     }
     if (unread.length > 0) throw new Refusal(`${name} was not found: ${unread.join("; ")}`);
     throw new Refusal(`${name} is not a ticket of any track here`);
@@ -170,8 +286,10 @@ export class PipelineRunner {
 
   private async runLocked(): Promise<RunnerOutcome> {
     const limit = this.deps.config.maxWorkingSessions;
-    const { candidates, notes, working, unreviewed } = await this.peek();
+    const live = await this.liveWorkers();
+    const { candidates, notes, working, unreviewed, held } = await this.peekWith(live, { overlaps: live.length < limit });
     await this.tellUnreviewed(unreviewed);
+    await this.tellOverlaps(held.filter((h) => !h.picked));
     if (working >= limit) return { kind: "full", working, limit };
     if (candidates.length === 0) return { kind: "nothing", notes };
     const claimed: IssueRef[] = [];
@@ -190,9 +308,10 @@ export class PipelineRunner {
    * brief must be reviewed as it stands: its marker matches it, and the owner
    * last edited the issue. A reviewed brief is not judged again here, so a
    * later tightening of the write checks never stalls reviewed tickets. Such a
-   * skip has `textHash`, so its manager hears.
+   * skip has `textHash`, so its manager hears. A brief that passes comes
+   * back as read, so the overlap check reads it no second time.
    */
-  private async briefProblem(ref: IssueRef, requireReview: boolean): Promise<{ why: string; textHash?: string } | undefined> {
+  private async briefProblem(ref: IssueRef, requireReview: boolean): Promise<{ why: string; textHash?: string } | { read: BriefRead }> {
     let brief;
     try {
       brief = await this.deps.tracks.readBrief(ref);
@@ -200,7 +319,7 @@ export class PipelineRunner {
       return { why: `its brief could not be read (${(error as Error).message})` };
     }
     if (brief.brief === undefined) return { why: brief.problem ?? "it has no brief" };
-    if (!requireReview || brief.review === "current") return undefined;
+    if (!requireReview || brief.review === "current") return { read: brief };
     const textHash = createHash("sha256").update(brief.text ?? "").digest("hex");
     if (brief.review === "stale") return { why: "brief not reviewed: it changed after its review", textHash };
     if (brief.review === "untrusted") return { why: "brief not reviewed: someone other than the owner last edited the issue", textHash };
@@ -240,6 +359,39 @@ export class PipelineRunner {
           type: "brief-not-reviewed",
           ticket: ref,
           detail: `${ref} is ready but not claimed: ${why}. Check and review the brief (the klyro:brief skill), then \`klyro brief write ${ref} --file <file> --reviewed <record> --note "<why>"\`. ${mark}`,
+        });
+      }
+    }
+  }
+
+  /**
+   * Tells each manager about its held tickets once per pair, for as long as
+   * its event log keeps the event: the mark depends only on the pair, so new
+   * shared files or a new status of the other ticket send nothing new.
+   */
+  private async tellOverlaps(held: readonly Held[]): Promise<void> {
+    const byTrack = new Map<string, Held[]>();
+    for (const h of held) byTrack.set(formatIssueRef(h.track), [...(byTrack.get(formatIssueRef(h.track)) ?? []), h]);
+    for (const group of byTrack.values()) {
+      const track = group[0]?.track;
+      if (track === undefined) continue;
+      let past: Awaited<ReturnType<RunnerDeps["events"]["read"]>> = [];
+      try {
+        past = await this.deps.events.read(track);
+      } catch {
+        // An unreadable log: tell() reports the write failure, if any.
+      }
+      const told = new Set<string>();
+      for (const h of group) {
+        const mark = overlapMark(h.ticket, h.other);
+        if (told.has(mark) || past.some((e) => e.type === "overlap" && e.detail.endsWith(mark))) continue;
+        told.add(mark);
+        const ref = formatIssueRef(h.ticket);
+        const other = formatIssueRef(h.other);
+        await this.tell(track, {
+          type: "overlap",
+          ticket: ref,
+          detail: `${ref} is ready but not claimed: ${clause(h)}. It is claimed once ${other} merges. To make the order explicit add a "blocked by" dependency; if they can run together, ${acceptCommand(h.ticket, h.other)}. ${mark}`,
         });
       }
     }
