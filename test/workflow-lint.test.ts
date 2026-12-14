@@ -199,6 +199,15 @@ describe(".github/zizmor.yml", () => {
     expect(() => ignores("rules:\n  x:\n    ignore: a.yml:1\n")).toThrow("is not a list of entries");
   });
 
+  it("finds no inline zizmor ignore comment in any workflow or Dependabot's config", async () => {
+    const dir = new URL("../.github/workflows/", import.meta.url);
+    const files = (await readdir(dir)).filter((f) => /\.ya?ml$/.test(f)).map((f) => `.github/workflows/${f}`);
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of [...files, ".github/dependabot.yml"]) {
+      expect(await read(file), file).not.toMatch(/zizmor\s*:\s*ignore/i);
+    }
+  });
+
   it("ignores only ai-review.yml's two triggers, each by file and line", async () => {
     const text = await read(".github/zizmor.yml");
     expect(text).not.toMatch(/\bignore:\s*\[/);
