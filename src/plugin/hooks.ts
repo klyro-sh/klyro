@@ -91,8 +91,7 @@ export function guardBash(command: string, role: string | undefined, context: Gu
 /** How deep command substitutions may nest: text at this depth is checked, a substitution in it is refused. */
 const MAX_SUBSTITUTION_DEPTH = 8;
 
-export const SUBSTITUTION_REASON =
-  "The guard could not read every command substitution ($(…), backticks, <(…) or >(…)) in this call to its end, so it refuses the call: close each one, nest them at most 8 deep, keep case statements and heredocs it cannot read away from them, or put the text in single quotes.";
+export const SUBSTITUTION_REASON = `The guard could not read every command substitution ($(…), backticks, <(…) or >(…)) in this call to its end, so it refuses the call: close each one, nest them at most ${MAX_SUBSTITUTION_DEPTH} deep, keep case statements and heredocs it cannot read away from them, or put the text in single quotes.`;
 
 /**
  * guardBash on a command found at `depth` substitutions deep. The bound keeps
@@ -119,16 +118,21 @@ function guardAt(command: string, role: string | undefined, context: GuardContex
 const HEREDOC_OPENER = /(?<!<)<<(?!<)/;
 /** A command substitution opener. */
 const SUBSTITUTION_OPENER = /\$\(|`|[<>]\(/;
+/** `<<` split by line continuations, which bash joins into an opener the heredoc reader does not see. */
+const SPLIT_HEREDOC_OPENER = /<(?:\\\n)+</;
 
 /**
  * The text of each command substitution in a command and in its unquoted
  * heredoc bodies, or undefined when the guard cannot read them all.
  */
 function substitutionTexts(command: string): string[] | undefined {
-  const heredocs = readHeredocsExactly(command);
+  const heredocs = SPLIT_HEREDOC_OPENER.test(command) ? undefined : readHeredocsExactly(command);
   if (heredocs === undefined) {
-    // The heredoc reader was unsure: body text could pass for command text.
-    if (HEREDOC_OPENER.test(command) && SUBSTITUTION_OPENER.test(command)) return undefined;
+    // The heredoc reader was unsure, or could not see an opener: body text
+    // could pass for command text. The openers are looked for with every
+    // line continuation dropped, which can only find more of them.
+    const joined = command.replaceAll("\\\n", "");
+    if (HEREDOC_OPENER.test(joined) && SUBSTITUTION_OPENER.test(joined)) return undefined;
     return readSubstitutions(command);
   }
   // The reader's `<<HEREDOC` placeholder must not be read as an opener again

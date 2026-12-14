@@ -1387,6 +1387,9 @@ describe("command substitutions, checked as their own commands", () => {
     ["cat <<EOF\n`echo \\\"'\\\" '$(gh pr merge 1)'\\\"'\\\"`\nEOF", "gh pr merge 1"],
     // A backslash in a `'` string is text.
     ["echo 'a\\' $(gh pr merge 1) 'b\\'", "gh pr merge 1"],
+    // Bash runs a process substitution in an unquoted `${…}`.
+    ["echo ${x:-<(gh pr merge 1)}", "gh pr merge 1"],
+    ["echo ${x:->(gh pr merge 1)}", "gh pr merge 1"],
   ];
 
   it.each(refused)("refuses %j with the reason for %j, for every role", (command, plain) => {
@@ -1415,6 +1418,13 @@ describe("command substitutions, checked as their own commands", () => {
     "echo `date` <<EOF\n'\nEOF\necho $(true)",
     // A heredoc with no closing line.
     "cat <<EOF\ndon't\n$(gh pr merge 1)",
+    // A `<<` split by a line continuation, which bash joins into an opener.
+    "cat <\\\n<EOF\ndon't\nEOF\necho $(gh pr merge 1) #'",
+    "cat <\\\n\\\n<EOF\ndon't\nEOF\necho `gh pr merge 1` #'",
+    "cat <\\\n<EOF\ndon't\n$(gh pr merge 1)\nit's\nEOF",
+    // An opener split by a line continuation still counts as one.
+    "[[ x =~ a|#' ]]\n' ]]; echo $\\\n(gh pr merge 1)\n#'",
+    "cat <<EOF\ndon't\n$\\\n(gh pr merge 1)",
     // A `'` or a `#` comment in arithmetic.
     "echo $(( 1 ' $(gh pr merge 1) ' ))",
     "echo $((1 #$(gh pr merge 1)\n))",
@@ -1471,6 +1481,8 @@ describe("command substitutions, checked as their own commands", () => {
       "echo $((16#ff))",
       "echo $[1+2] $(( (1+2) * 3 )) $((a<(b)))",
       'echo "${x:-$((1))}"',
+      // In double quotes, `<(` in a `${…}` is text.
+      'echo "${x:-<(gh pr merge 1)}"',
       // A quote open at the end, but no opener.
       "echo 'it''s",
       // The common multi-line form.
