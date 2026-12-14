@@ -72,7 +72,9 @@ export interface ZizmorBuild {
 export function zizmorBuild(platform: string, arch: string): ZizmorBuild {
   const key = `${platform}-${arch}`;
   const build = (ZIZMOR.builds as Record<string, ZizmorBuild | undefined>)[key];
-  if (build === undefined) throw new Error(`zizmor: no pinned build for ${key}`);
+  if (build === undefined) {
+    throw new Error(`zizmor: no pinned build for ${key}; CI's "Workflow lint (zizmor)" job runs the lint on Linux x64`);
+  }
   return build;
 }
 

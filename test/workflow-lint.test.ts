@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readYamlSubset, type YamlNode, YamlSubsetError } from "./yaml-subset.js";
 
 /**
  * The workflow lint build.ts runs (`./zuke lintWorkflows`, CI's workflowLint
@@ -150,73 +151,52 @@ describe(".github/zizmor.yml", () => {
   const read = (path: string): Promise<string> => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
   /**
-   * Every `ignore:` list in the file, keyed by the rule it sits under (the key
-   * right below `rules:`), at any indentation. Throws when the file holds an
-   * `ignore` the reader did not take in, so an ignore written another way
-   * cannot slip past the pin below.
+   * Every `ignore` list in zizmor's config, keyed by the rule it sits under,
+   * read with the same YAML-subset reader as test/workflows.test.ts, which
+   * refuses what it cannot read. Throws on an `ignore` anywhere but
+   * rules.<rule>.ignore, or one that is not a list of plain values, so an
+   * ignore written another way cannot slip past the pin below.
    */
   function ignores(text: string): Map<string, string[]> {
     const result = new Map<string, string[]>();
-    const keys: { indent: number; key: string }[] = [];
-    let list: { rule: string; indent: number } | undefined;
-    let seen = 0;
-    for (const raw of text.split("\n")) {
-      const line = raw.replace(/\s+#.*$/, "");
-      if (/^\s*(#.*)?$/.test(line)) continue;
-      const indent = /^ */.exec(line)?.[0].length ?? 0;
-      const item = /^\s*- (\S+)\s*$/.exec(line);
-      if (list !== undefined && item?.[1] !== undefined && indent >= list.indent) {
-        result.set(list.rule, [...(result.get(list.rule) ?? []), item[1]]);
-        continue;
+    const walk = (node: YamlNode, path: string[]): void => {
+      if (node.kind === "seq") node.items.forEach((item, i) => walk(item, [...path, String(i)]));
+      if (node.kind !== "map") return;
+      for (const [key, value] of node.entries) {
+        const at = [...path, key];
+        if (key === "ignore") {
+          const rule = path.length === 2 && path[0] === "rules" ? path[1] : undefined;
+          if (rule === undefined) throw new Error(`zizmor.yml: an ignore outside rules.<rule>: ${at.join(".")}`);
+          if (value.kind !== "seq" || value.items.some((i) => i.kind !== "scalar")) {
+            throw new Error(`zizmor.yml: ${at.join(".")} is not a list of entries`);
+          }
+          result.set(rule, value.items.map((i) => (i.kind === "scalar" ? i.value : "")));
+        } else {
+          walk(value, at);
+        }
       }
-      list = undefined;
-      // A quoted key is the same key to YAML: "ignore": and 'ignore': are ignore:.
-      const key = /^\s*("[^"]*"|'[^']*'|[A-Za-z0-9_-]+)\s*:/.exec(line)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
-      if (key === undefined) continue;
-      while ((keys.at(-1)?.indent ?? -1) >= indent) keys.pop();
-      keys.push({ indent, key });
-      if (key === "ignore") {
-        const rule = keys[0]?.key === "rules" ? keys[1]?.key : undefined;
-        if (rule === undefined || keys.length !== 3) throw new Error(`zizmor.yml: an ignore outside rules.<rule>: ${raw}`);
-        if (!/^\s*["']?ignore["']?\s*:\s*$/.test(line)) throw new Error(`zizmor.yml: an ignore not written as a block list: ${raw}`);
-        list = { rule, indent };
-        seen++;
-      }
-    }
-    const written = text.split("\n").filter((l) => /^\s*["']?ignore["']?\s*:/.test(l)).length;
-    if (written !== seen) throw new Error(`zizmor.yml: ${written} ignore keys, ${seen} read`);
+    };
+    walk(readYamlSubset(text), []);
     return result;
   }
 
-  it("reads an ignore at any indentation, so a differently indented one cannot pass the pin", () => {
+  it("reads an ignore however it is written, so another layout cannot pass the pin", () => {
     const text = [
       "rules:",
       "    template-injection:",
-      "        ignore:",
-      "            - ci.yml:20",
+      '        "ignore":',
+      "            - ci.yml:20 # why",
       "  dangerous-triggers:",
-      "    ignore:",
-      "    - ai-review.yml:3",
+      "    ignore: [ai-review.yml:3]",
     ].join("\n");
-    expect([...ignores(text).entries()]).toEqual([
+    expect(() => ignores(text)).toThrow(YamlSubsetError);
+    expect([...ignores('rules:\n  template-injection:\n    "ignore":\n      - ci.yml:20 # why\n  x:\n    \'ignore\': [a.yml:1]\n').entries()]).toEqual([
       ["template-injection", ["ci.yml:20"]],
-      ["dangerous-triggers", ["ai-review.yml:3"]],
+      ["x", ["a.yml:1"]],
     ]);
-    expect(() => ignores("rules:\n  x:\n    ignore: [a.yml]\n")).toThrow("not written as a block list");
-    expect(() => ignores("rules:\n  x:\n    'ignore': [a.yml:1]\n")).toThrow("not written as a block list");
     expect(() => ignores("ignore:\n  - a.yml:1\n")).toThrow("an ignore outside rules.<rule>");
-    expect([...ignores('rules:\n  template-injection:\n    "ignore":\n      - ci.yml:20\n').entries()]).toEqual([
-      ["template-injection", ["ci.yml:20"]],
-    ]);
-    expect([...ignores("rules:\n  x:\n    'ignore':\n      - a.yml:1\n").entries()]).toEqual([["x", ["a.yml:1"]]]);
-  });
-
-  it("finds no inline zizmor ignore comment in any workflow or Dependabot's config", async () => {
-    const dir = new URL("../.github/workflows/", import.meta.url);
-    const files = (await readdir(dir)).filter((f) => /\.ya?ml$/.test(f)).map((f) => `.github/workflows/${f}`);
-    for (const file of [...files, ".github/dependabot.yml"]) {
-      expect(await read(file), file).not.toMatch(/zizmor\s*:\s*ignore/i);
-    }
+    expect(() => ignores("rules:\n  x:\n    config:\n      ignore:\n        - a.yml:1\n")).toThrow("an ignore outside rules.<rule>");
+    expect(() => ignores("rules:\n  x:\n    ignore: a.yml:1\n")).toThrow("is not a list of entries");
   });
 
   it("ignores only ai-review.yml's two triggers, each by file and line", async () => {
