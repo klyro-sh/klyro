@@ -46,6 +46,18 @@ export const REPORT_AFTER_MS = 2 * 60_000;
  */
 export const ESCALATE_MS = 20 * 60_000;
 
+/** The session name on an escalation the clerk raises itself; worker names start with `klyro-`. */
+export const CLERK_SESSION = "clerk";
+
+/** The longest error reason the clerk shows the owner, in UTF-16 units. */
+const MAX_REASON = 300;
+
+/** An error's message on one line, escaped and cut to MAX_REASON. */
+export function errorReason(error: unknown): string {
+  const line = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim();
+  return safeText(line.length > MAX_REASON ? `${line.slice(0, MAX_REASON)}…` : line);
+}
+
 /**
  * Activity states in which a manager will act on events. A quiet one may be in
  * a long step and reads its events after; its own health check tells the owner.
@@ -152,6 +164,8 @@ export class Clerk {
 
   private async runLocked(): Promise<ClerkReport> {
     const state = await this.deps.state.read();
+    // This run rebuilds the clerk's own entries; the session watch keeps the workers' ones.
+    for (const [key, entry] of Object.entries(state.escalated)) if (entry.session === CLERK_SESSION) delete state.escalated[key];
     const report: ClerkReport = { busy: false, actions: [], notes: [], events: 0 };
     if (this.deps.dryRun !== true) await this.sendOutbox(state, report);
     const sessions = await this.deps.sessions.list();
@@ -262,7 +276,8 @@ export class Clerk {
   private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[]): Promise<void> {
     const now = this.deps.clock.now();
     const pending = new Map<string, Array<{ key: string; event: NewEvent }>>();
-    state.escalated = {};
+    // The worker entries are rebuilt below; the clerk's own (a merge question that failed) stay.
+    for (const [key, entry] of Object.entries(state.escalated)) if (entry.session !== CLERK_SESSION) delete state.escalated[key];
     for (const worker of sessions) {
       const activity = worker.activity;
       if (worker.record.role !== "worker" || !LIVE.has(worker.state) || activity === undefined) continue;
@@ -709,6 +724,8 @@ class TrackRun {
    * Asks the owner in the inbox whether to merge this PR at this head, and
    * reads the answer. Returns true when a settled answer says merge (signed,
    * where the track requires it); otherwise the ticket is held and waits.
+   * A question the inbox refuses is raised to the owner (the Now page) and to
+   * the manager, and is asked again next run; the ticket is then not held.
    */
   private async askInbox(ticket: Ticket, pull: LinkedPull, dependencies: readonly string[], scenarioPassed: boolean): Promise<boolean> {
     const inbox = this.deps.inbox;
@@ -750,10 +767,40 @@ class TrackRun {
         risk = read;
       }
       this.act(`ask in the inbox whether to merge ${pr}`);
-      if (!this.dry) decision = (await inbox.post(this.mergeQuestion(ticket, pull, base, dependencies, scenarioPassed, risk), { fresh: askAgain })).decision;
+      try {
+        if (!this.dry) decision = (await inbox.post(this.mergeQuestion(ticket, pull, base, dependencies, scenarioPassed, risk), { fresh: askAgain })).decision;
+      } catch (error) {
+        this.questionFailed(t, pr, pull, errorReason(error));
+        return false;
+      }
     }
     await this.askOwner(ticket, pull, decision?.posted.id, dependencies);
     return false;
+  }
+
+  /**
+   * A merge question the inbox refused: noted in the log, told to the manager
+   * once per head, and raised to the owner until a run posts it. No approval
+   * and no hold follow from it, so a PR can never merge on a failed question.
+   */
+  private questionFailed(t: string, pr: string, pull: LinkedPull, reason: string): void {
+    this.report.notes.push(`${pr}: the merge question could not be posted (${reason}); asked again next run`);
+    const text = `${pr}: the merge question for ${t} could not be posted to the inbox (${reason})`;
+    this.emit(`merge-blocked:question:${pr.toLowerCase()}:${pull.headSha}`, {
+      type: "merge-blocked",
+      ticket: t,
+      pr,
+      detail: `${text}; the clerk asks again each run`,
+    });
+    this.state.escalated[`merge-question:${pr.toLowerCase()}:${pull.headSha}`] = {
+      track: formatIssueRef(this.track),
+      ticket: t,
+      session: CLERK_SESSION,
+      state: "merge-question-failed",
+      since: this.now,
+      at: this.now,
+      text,
+    };
   }
 
   /**

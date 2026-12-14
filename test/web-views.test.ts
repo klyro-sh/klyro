@@ -203,6 +203,23 @@ describe("Now view", () => {
     expect((await w.views.now()).needsYou.filter((n) => n.kind === "session")).toEqual([]);
   });
 
+  it("lists a merge question the clerk could not post, though no session is named clerk", async () => {
+    const w = await world();
+    const since = w.clock.now() - 40 * 60_000;
+    const moved = { ...session("klyro-worker-o-r-7", "worker", "o/r#7", "running"), activity: { state: "working" as const, since: w.clock.now() } };
+    w.setSessions([moved]);
+    const text = "o/r#10: the merge question for o/r#2 could not be posted to the inbox (x)";
+    w.setEscalations([
+      { track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "merge-question-failed", since: 0, at: 0, text },
+      // A worker that moved on since the clerk raised it still shows nothing.
+      { track: "o/r#1", ticket: "o/r#7", session: "klyro-worker-o-r-7", state: "quiet", since, at: w.clock.now(), text: "o/r#7: worker quiet for 40 min" },
+    ]);
+    const needs = (await w.views.now()).needsYou;
+    const raised = needs.filter((n) => n.text.startsWith(text));
+    expect(raised).toEqual([{ kind: "ticket", text: `${text}. Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`, link: "/decisions" }]);
+    expect(needs.some((n) => n.text.startsWith("o/r#7: worker quiet"))).toBe(false);
+  });
+
   it("warns at once when the manager itself waits on a prompt or went quiet", async () => {
     const w = await world();
     w.setSessions([

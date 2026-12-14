@@ -18,7 +18,7 @@ import { QUIET_MS } from "../src/sessions/activity.js";
 import { PipelineRunner } from "../src/pipeline/runner.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
-import { ClerkStateStore } from "../src/pipeline/state.js";
+import { type ClerkState, ClerkStateStore } from "../src/pipeline/state.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
 import { SessionRestore } from "../src/sessions/restore.js";
@@ -27,7 +27,7 @@ import { briefHash, parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/
 import { formatIssueRef, parseIssueRef, type IssueRef } from "../src/tickets/ref.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
-import { depLine, isDependencyFact, packageJsonPatch, shownDependencies } from "./dependency-fixtures.js";
+import { depLine, depLines, isDependencyFact, packageJsonPatch, shownDependencies } from "./dependency-fixtures.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -251,6 +251,7 @@ async function world(
     clock,
     registry,
     clerk,
+    state,
     inbox,
     passkeys,
     runner,
@@ -1469,6 +1470,100 @@ describe("clerk", () => {
     it("gives each of 7 dependencies its own fact, as before", async () => {
       const { facts } = await ask(7);
       expect(facts.filter(isDependencyFact)).toEqual(Array.from({ length: 7 }, (_, i) => `Dependency: ${depLine(i + 1)}`));
+    });
+
+    it("posts a question for 20 dependencies on default switches, listing what does not get its own fact", async () => {
+      const { w } = await ask(20);
+      const [decision] = await w.inbox.store.list({ pr: "o/r#10" });
+      const evidence = decision?.posted.evidence ?? [];
+      const facts = evidence.map((e) => e.fact);
+      // Three fixed facts and the quality gate's: room for eight dependency facts.
+      expect(facts).toHaveLength(12);
+      expect(facts.slice(4, 11)).toEqual(Array.from({ length: 7 }, (_, i) => `Dependency: ${depLine(i + 1)}`));
+      expect(facts[11]).toBe(`Dependencies: ${Array.from({ length: 13 }, (_, i) => depLine(i + 8)).join("; ")}`);
+      expect(shownDependencies(facts)).toEqual({ lines: depLines(20), more: 0 });
+      for (const e of evidence.filter((e) => isDependencyFact(e.fact))) expect(e.source).toMatch(/\/files$/);
+    });
+  });
+
+  describe("a merge question the inbox refuses", () => {
+    const REFUSED = "the decision is not complete:\n- evidence: Too big: expected array to have <=12 items";
+    const NOTE = "o/r#10: the merge question could not be posted (the decision is not complete: - evidence: Too big: expected array to have <=12 items); asked again next run";
+    const files = async (): Promise<PullFile[]> => [{ filename: "package.json", status: "modified", patch: packageJsonPatch(1) }];
+    const questionKeys = async (w: Awaited<ReturnType<typeof world>>) => Object.keys((await w.state.read()).escalated).filter((k) => k.startsWith("merge-question:o/r#10"));
+
+    it("raises a merge question the inbox refuses to the owner and the manager, never holds or merges, and clears it once posted", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" }, { inbox: true, files });
+      const pull = w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      const post = w.inbox.post.bind(w.inbox);
+      w.inbox.post = async () => {
+        throw new Error(REFUSED);
+      };
+      const blocked = async () => (await w.log()).filter((e) => e.type === "merge-blocked" && e.ticket === "o/r#2" && e.detail?.includes("could not be posted to the inbox"));
+      const untouched = () => {
+        expect(pull.state).toBe("OPEN");
+        expect(w.gh.merges.filter((m) => m.pull === "o/r#10")).toEqual([]);
+        expect(w.labels("o/r#2")).not.toContain("klyro:held");
+      };
+
+      await w.clerk().run();
+      untouched();
+      w.clock.advance(SETTLE_MS);
+      for (let run = 2; run <= 3; run++) {
+        const report = await w.clerk().run();
+        expect(report.notes).toContain(NOTE);
+        expect(await blocked()).toHaveLength(1);
+        untouched();
+        // Read back with today's schema: an older web build parses it too.
+        const state = await new ClerkStateStore(join(w.dir, "clerk.json")).read();
+        expect(state.escalated[`merge-question:o/r#10:${HEAD}`]).toEqual(expect.objectContaining({ session: "clerk", ticket: "o/r#2", state: "merge-question-failed" }));
+      }
+
+      w.inbox.post = post;
+      await w.clerk().run();
+      expect(await w.inbox.store.list({ pr: "o/r#10" })).toHaveLength(1);
+      expect(await questionKeys(w)).toEqual([]);
+    });
+
+    it("keeps worker escalations beside a merge question, through a mid-run save", async () => {
+      const w = await world(
+        { "o/r#4": ["klyro:working"], "o/r#3": ["klyro:review"], "o/r#2": ["klyro:review"] },
+        { autoMerge: "true", readyFloor: "0" },
+        { inbox: true, files },
+      );
+      w.gh.addPull("o/r#11", { closes: ["o/r#3"] });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      // No manager listens: the quiet worker is raised to the owner on the first run.
+      w.sessions.push({
+        record: { name: "w-4", role: "worker", ref: "o/r#4", cwd: "/w", startedAt: new Date(0).toISOString() },
+        state: "running",
+        activity: { state: "quiet", since: w.clock.now() - QUIET_MS - REPORT_AFTER_MS },
+      });
+      const post = w.inbox.post.bind(w.inbox);
+      w.inbox.post = async (input, options) => {
+        if ((input as { pr?: string }).pr === "o/r#10") throw new Error(REFUSED);
+        return post(input, options);
+      };
+      await w.clerk().run();
+      const workerKeys = Object.entries((await w.state.read()).escalated).filter(([, e]) => e.session === "w-4").map(([k]) => k);
+      expect(workerKeys).toHaveLength(1);
+      const workerKey = workerKeys[0] ?? "";
+
+      const snapshots: ClerkState[] = [];
+      const write = w.state.write.bind(w.state);
+      w.state.write = async (state, at) => {
+        snapshots.push(structuredClone(state));
+        return write(state, at);
+      };
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.labels("o/r#3")).toEqual(["klyro:held"]);
+      const mid = snapshots.slice(0, -1).find((s) => s.heldForMerge["o/r#3"] !== undefined);
+      expect(mid).toBeDefined();
+      expect(Object.keys(mid?.escalated ?? {})).toContain(workerKey);
+      const last = Object.keys(snapshots.at(-1)?.escalated ?? {});
+      expect(last).toContain(workerKey);
+      expect(last.some((k) => k.startsWith("merge-question:o/r#10:"))).toBe(true);
     });
   });
 
