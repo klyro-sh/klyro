@@ -162,7 +162,8 @@ async function launch(): Promise<Browser> {
 }
 
 async function open(browser: Browser, theme: Theme, width: number): Promise<{ context: BrowserContext; page: Page; errors: string[] }> {
-  const context = await browser.newContext({ colorScheme: theme, reducedMotion: "reduce", viewport: { width, height: HEIGHT } });
+  // A fixed locale and time zone, so dates the views format, and selectors that quote them, match on any machine.
+  const context = await browser.newContext({ colorScheme: theme, reducedMotion: "reduce", viewport: { width, height: HEIGHT }, locale: "en-US", timezoneId: "UTC" });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));

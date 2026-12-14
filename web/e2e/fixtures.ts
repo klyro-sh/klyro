@@ -19,7 +19,7 @@ import type {
   TicketCard,
   UpdatesView,
 } from "../../src/web/shared.ts";
-import type { ConfigView, HealthView, ImproveView, JobsRun, RemoteView } from "../../src/web/shared-admin.ts";
+import type { ConfigView, HealthView, ImproveView, JobsRun, MemoryDigestView, RemoteView } from "../../src/web/shared-admin.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
@@ -309,6 +309,28 @@ export const improve = {
   ],
 } satisfies ImproveView;
 
+export const memoryDigest = {
+  enabled: true,
+  at: "06:00",
+  digest: {
+    file: "reports/memory-2026-12-14.md",
+    date: "2026-12-14",
+    repos: [
+      {
+        repo: LONG_REPO,
+        since: "2026-12-13 06:00 UTC",
+        added: 2,
+        retired: 1,
+        recalls: 7,
+        lines: [`- added: ${LONG_TITLE}`, `- retired: the branch ${LONG_BRANCH} is gone`],
+        moreAdded: 0,
+        moreRetired: 0,
+      },
+      { repo: "klyro-sh/klyro", since: "the first fact", added: 1, retired: 0, recalls: 0, lines: ["- added: Run one test file with npx vitest run"], moreAdded: 3, moreRetired: 0 },
+    ],
+  },
+} satisfies MemoryDigestView;
+
 export const config = {
   configFile: "~/.config/klyro/config.json",
   stateDir: "~/.local/state/klyro",
@@ -367,6 +389,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/health": health,
   "/api/health/jobs": healthJobs,
   "/api/improve": improve,
+  "/api/improve/memory-digest": memoryDigest,
   "/api/admin/config": config,
   "/api/admin/remote": remote,
 };

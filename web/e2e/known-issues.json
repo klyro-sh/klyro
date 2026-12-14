@@ -1,1 +1,146 @@
-[]
+[
+  {
+    "path": "/now",
+    "check": "overlap",
+    "selector": "a.ticket \"#4242 Make the settings page explain eve\"",
+    "reason": "The ticket card's menu button sits over the card's link (styles.css .ticket-menu is absolutely positioned inside .ticket-wrap), so the two tap targets overlap."
+  },
+  {
+    "path": "/now",
+    "check": "overlap",
+    "selector": "a.ticket \"#201 Add a short ticketworking\"",
+    "reason": "The ticket card's menu button sits over the card's link (styles.css .ticket-menu is absolutely positioned inside .ticket-wrap), so the two tap targets overlap."
+  },
+  {
+    "path": "/now",
+    "check": "overlap",
+    "selector": "a.ticket \"#202 Add a short ticketworking\"",
+    "reason": "The ticket card's menu button sits over the card's link (styles.css .ticket-menu is absolutely positioned inside .ticket-wrap), so the two tap targets overlap."
+  },
+  {
+    "path": "/now",
+    "check": "overlap",
+    "selector": "a.ticket \"#203 Add a short ticketworking\"",
+    "reason": "The ticket card's menu button sits over the card's link (styles.css .ticket-menu is absolutely positioned inside .ticket-wrap), so the two tap targets overlap."
+  },
+  {
+    "path": "/now",
+    "check": "overlap",
+    "selector": "a.ticket \"#204 Add a short ticketworking\"",
+    "reason": "The ticket card's menu button sits over the card's link (styles.css .ticket-menu is absolutely positioned inside .ticket-wrap), so the two tap targets overlap."
+  },
+  {
+    "path": "/now",
+    "check": "overlap",
+    "selector": "a.ticket \"#205 Add a short ticketworking\"",
+    "reason": "The ticket card's menu button sits over the card's link (styles.css .ticket-menu is absolutely positioned inside .ticket-wrap), so the two tap targets overlap."
+  },
+  {
+    "path": "/now",
+    "check": "overlap",
+    "selector": "a.ticket \"#206 Add a short ticketworking\"",
+    "reason": "The ticket card's menu button sits over the card's link (styles.css .ticket-menu is absolutely positioned inside .ticket-wrap), so the two tap targets overlap."
+  },
+  {
+    "path": "/now",
+    "check": "overlap",
+    "selector": "a.ticket \"#301 Add a short ticketworking\"",
+    "reason": "The ticket card's menu button sits over the card's link (styles.css .ticket-menu is absolutely positioned inside .ticket-wrap), so the two tap targets overlap."
+  },
+  {
+    "path": "/now",
+    "check": "overlap",
+    "selector": "a.ticket \"#302 Add a short ticketworking\"",
+    "reason": "The ticket card's menu button sits over the card's link (styles.css .ticket-menu is absolutely positioned inside .ticket-wrap), so the two tap targets overlap."
+  },
+  {
+    "path": "/now",
+    "check": "overlap",
+    "selector": "a.ticket \"#303 Add a short ticketworking\"",
+    "reason": "The ticket card's menu button sits over the card's link (styles.css .ticket-menu is absolutely positioned inside .ticket-wrap), so the two tap targets overlap."
+  },
+  {
+    "path": "/now",
+    "check": "overlap",
+    "selector": "a.ticket \"#304 Add a short ticketworking\"",
+    "reason": "The ticket card's menu button sits over the card's link (styles.css .ticket-menu is absolutely positioned inside .ticket-wrap), so the two tap targets overlap."
+  },
+  {
+    "path": "/now",
+    "check": "overlap",
+    "selector": "a.ticket \"#305 Add a short ticketworking\"",
+    "reason": "The ticket card's menu button sits over the card's link (styles.css .ticket-menu is absolutely positioned inside .ticket-wrap), so the two tap targets overlap."
+  },
+  {
+    "path": "/now",
+    "check": "overlap",
+    "selector": "a.ticket \"#306 Add a short ticketworking\"",
+    "reason": "The ticket card's menu button sits over the card's link (styles.css .ticket-menu is absolutely positioned inside .ticket-wrap), so the two tap targets overlap."
+  },
+  {
+    "path": "/now",
+    "check": "page-scroll",
+    "selector": "section.column.column-done \"done 2#206 Add a short ticketworking…#42\"",
+    "reason": "At 360px the track board's columns do not wrap or scroll inside their own box, so the page scrolls sideways."
+  },
+  {
+    "path": "/now",
+    "check": "escapes",
+    "selector": "table.table \"SessionRoleIssueStateStartedActionsklyro\"",
+    "reason": "The sessions table is wider than a phone screen and has no scrolling wrapper, so it runs past the page's right edge."
+  },
+  {
+    "path": "/sessions",
+    "check": "page-scroll",
+    "selector": "table.table \"SessionRoleIssueStateStartedActionsklyro\"",
+    "reason": "At 360px the sessions table is wider than the screen, so the page scrolls sideways."
+  },
+  {
+    "path": "/sessions",
+    "check": "escapes",
+    "selector": "table.table \"SessionRoleIssueStateStartedActionsklyro\"",
+    "reason": "The sessions table is wider than a phone screen and has no scrolling wrapper, so it runs past the page's right edge."
+  },
+  {
+    "path": "/improve",
+    "check": "page-scroll",
+    "selector": "table.table \"FindingWhere and whatSeenF1low · klyro-s\"",
+    "reason": "At 360px the findings table is wider than the screen, so the page scrolls sideways."
+  },
+  {
+    "path": "/improve",
+    "check": "escapes",
+    "selector": "table.table \"FindingWhere and whatSeenF1low · klyro-s\"",
+    "reason": "The findings table is wider than a phone screen and has no scrolling wrapper."
+  },
+  {
+    "path": "/improve",
+    "check": "escapes",
+    "selector": "table.table \"EntryWhat failedWorkaround and causeOutc\"",
+    "reason": "The friction table is wider than a phone screen and has no scrolling wrapper."
+  },
+  {
+    "path": "/improve",
+    "check": "escapes",
+    "selector": "table.table \"StartedWaitedHandledSpent12/14/2026, 9:3\"",
+    "reason": "The triage runs table is 2px wider than a 360px screen and has no scrolling wrapper."
+  },
+  {
+    "path": "/decisions",
+    "check": "axe",
+    "selector": "p.meta \"klyro-worker-an-unbroken-repository-name\"",
+    "reason": "An answered decision's card is dimmed (styles.css .card.done opacity 0.75), which takes its text below WCAG AA contrast."
+  },
+  {
+    "path": "/decisions",
+    "check": "axe",
+    "selector": "button.secondary.small-button \"Show details or change answer\"",
+    "reason": "An answered decision's card is dimmed (styles.css .card.done opacity 0.75), which takes its text below WCAG AA contrast."
+  },
+  {
+    "path": "/decisions",
+    "check": "axe",
+    "selector": "span.badge.agree \"signed\"",
+    "reason": "An answered decision's card is dimmed (styles.css .card.done opacity 0.75), which takes its text below WCAG AA contrast."
+  }
+]

@@ -68,7 +68,11 @@ export function escapes(): Problem[] {
   return out;
 }
 
-/** `clipped`: an element that hides its own sideways overflow, unless it ends the text with an ellipsis. */
+/**
+ * `clipped`: an element that hides its own sideways overflow, unless it ends
+ * the text with an ellipsis. A box of 1x1px or less is the visually-hidden
+ * pattern (`.sr-only`), which hides its text on purpose, and is skipped.
+ */
 export function clipped(): Problem[] {
   const name = (el: Element): string => {
     if (el.id !== "") return `#${el.id}`;
@@ -81,6 +85,7 @@ export function clipped(): Problem[] {
     const style = getComputedStyle(el);
     if (style.overflowX !== "hidden" && style.overflowX !== "clip") continue;
     if (style.textOverflow === "ellipsis") continue;
+    if (el.clientWidth <= 1 && el.clientHeight <= 1) continue;
     if (el.scrollWidth > el.clientWidth + 1) {
       out.push({ selector: name(el), detail: `scrollWidth ${el.scrollWidth} > clientWidth ${el.clientWidth}` });
     }
