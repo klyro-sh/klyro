@@ -14,6 +14,7 @@ const fault = vi.hoisted(() => ({
   write: undefined as ((file: string) => Promise<void>) | undefined,
   readdir: undefined as ((dir: string) => void) | undefined,
   readFile: undefined as ((file: string) => void) | undefined,
+  rm: undefined as ((path: string) => void) | undefined,
 }));
 
 vi.mock("../src/fsutil.js", async (importOriginal) => {
@@ -37,13 +38,19 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     fault.readFile?.(String(args[0]));
     return (real.readFile as (...a: unknown[]) => Promise<unknown>)(...args);
   }) as typeof real.readFile;
-  return { ...real, default: { ...real, readdir: readdirFaulty, readFile: readFileFaulty }, readdir: readdirFaulty, readFile: readFileFaulty };
+  const rmFaulty = (async (...args: Parameters<typeof real.rm>) => {
+    fault.rm?.(String(args[0]));
+    return real.rm(...args);
+  }) as typeof real.rm;
+  const faulty = { readdir: readdirFaulty, readFile: readFileFaulty, rm: rmFaulty };
+  return { ...real, default: { ...real, ...faulty }, ...faulty };
 });
 
 afterEach(() => {
   fault.write = undefined;
   fault.readdir = undefined;
   fault.readFile = undefined;
+  fault.rm = undefined;
   vi.restoreAllMocks();
 });
 
@@ -629,6 +636,28 @@ describe("klyro memory-digest", () => {
     const text = await k.report();
     expect(text.split("\n").some((l) => l.startsWith("## o/evil"))).toBe(false);
     expect(text).toContain('"x\\n## o/evil"');
+  });
+
+  it("notes a removal that fails without failing the digest, and removes it on a later run", async () => {
+    const k = await setup();
+    const old = join(k.paths.stateDir, "reports", "memory-2026-11-25.md");
+    await mkdir(join(k.paths.stateDir, "reports"), { recursive: true });
+    await writeFile(old, "old");
+    await k.writeMemory("o/a", added(3));
+    fault.rm = (path) => {
+      if (path === old) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    };
+    const out = await k.klyro("memory-digest", "--if-due");
+    expect(out.trimEnd().split("\n").at(-1)).toBe(
+      `memory digest: wrote ${digestFile(k.paths.stateDir, "2026-12-10")} for 1 repo; old digests could not be removed: EACCES: permission denied`,
+    );
+    expect(k.io.fails).toBe(0);
+    expect(await k.report()).toContain("## o/a");
+    expect(await k.state()).toMatchObject({ checkedOn: "2026-12-10", repos: { "o/a": { sentAt: new Date(NOW).toISOString() } } });
+    expect(await k.reports()).toContain("memory-2026-11-25.md");
+    fault.rm = undefined;
+    expect(await k.klyro("memory-digest")).toBe("memory digest: no repo reached 3 (most activity: 0 in o/a)\n");
+    expect(await k.reports()).not.toContain("memory-2026-11-25.md");
   });
 
   it("removes only memory digests more than 14 days old, written or not", async () => {

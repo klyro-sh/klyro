@@ -89,8 +89,12 @@ async function run(deps: DigestDeps, ifDue: boolean): Promise<DigestResult> {
     digestLocked(deps, ifDue),
   );
   if (result === undefined) return { line: "memory digest: already checked today" };
-  await prune(deps.stateDir, today);
-  return result;
+  // The digest and its state are written by now: a cleanup that fails is noted, not reported as a failed digest.
+  const note = await prune(deps.stateDir, today).then(
+    () => "",
+    (error: unknown) => `; old digests could not be removed: ${safeText((error as Error).message)}`,
+  );
+  return { ...result, line: `${result.line}${note}` };
 }
 
 /** The part of a run that reads and writes the state and the day's report; no result when already checked today. */
