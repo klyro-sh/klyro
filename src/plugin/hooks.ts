@@ -509,14 +509,14 @@ function ghSentFiles(part: string): string[] {
 const RESULT_TEXT = "klyro:result";
 export const GH_RESULT_REASON = 'A worker posts its result only with klyro worker report (write "klyro result" to mention the marker).';
 
-/** Whether a file's real path is outside the session's real root; a file that does not exist yet counts as outside. */
-function leavesRoot(path: string, root: string | undefined): boolean {
-  if (root === undefined) return false;
+/** Where a file's real path is against the session's real root; `missing` when it cannot be resolved (it may not exist yet). */
+function realPlace(path: string, root: string | undefined): "inside" | "outside" | "missing" {
+  if (root === undefined) return "inside";
   try {
     const inside = relative(realpathSync(root), realpathSync(path));
-    return inside.startsWith("..") || isAbsolute(inside);
+    return inside.startsWith("..") || isAbsolute(inside) ? "outside" : "inside";
   } catch {
-    return true;
+    return "missing";
   }
 }
 
@@ -563,7 +563,10 @@ function ghResultReason(command: string, stripped: string, part: string, afterPi
     const path = base === undefined ? file : resolve(base, file);
     // The hook runs outside the sandbox: never read through a symlink that
     // leaves the worktree, into a file the deny rules hide.
-    const found = leavesRoot(path, context.root) ? ({ kind: "unreadable" } as const) : read(path);
+    const where = realPlace(path, context.root);
+    // gh follows the link and uploads a file from outside the worktree: refused like any other.
+    if (where === "outside") return GH_FILE_REASON;
+    const found = where === "missing" ? ({ kind: "unreadable" } as const) : read(path);
     if (found.kind === "text") {
       if (found.text.includes(RESULT_TEXT)) return GH_RESULT_REASON;
     } else if (comment) {

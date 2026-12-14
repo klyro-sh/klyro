@@ -75,8 +75,15 @@ describe("the guard keeps the result marker to klyro worker report", () => {
     await symlink(outside, join(root, "link.md"));
     const read: string[] = [];
     const recording: GuardContext = { root, readFile: (path) => (read.push(path), readGuardFile(path)) };
-    expect(guardBash("gh pr comment 5 --body-file link.md", "worker", recording)).toBe(REASON);
-    expect(guardBash("gh pr create --body-file link.md", "worker", recording)).toBeUndefined();
+    const WORKTREE = /uploads only files in your own worktree/;
+    for (const command of [
+      "gh pr comment 5 --body-file link.md",
+      "gh pr create --body-file link.md",
+      "gh api graphql -F query=@link.md",
+      "gh api graphql --input link.md",
+    ]) {
+      expect(guardBash(command, "worker", recording), command).toMatch(WORKTREE);
+    }
     expect(read).toEqual([]);
   });
 
