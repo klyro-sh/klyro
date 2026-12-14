@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
-import { withLock } from "./lock.js";
+import { LockTimeoutError, withLock } from "./lock.js";
 import { cleanText, hasUnsafeChar, safeText } from "./text.js";
 import { parseRepoName } from "./tickets/ref.js";
 
@@ -21,6 +21,8 @@ export const MAX_FACT = 240;
 export const MAX_FACTS = 200;
 /** The most `seen` entries one fact keeps; past it the oldest after the first writer goes. */
 export const MAX_SEEN = 50;
+/** The highest recall count one fact keeps; past it the count stays and only `at` moves. */
+export const MAX_RECALLS = 1_000_000;
 
 const MEMORY_LOCK = { waitMs: 60_000, retryMs: 100 } as const;
 
@@ -34,6 +36,11 @@ const factSchema = z.strictObject({
   seen: z.array(seenSchema).min(1).max(MAX_SEEN),
   /** Set by `klyro forget`: the fact stays as the record, and `recall` leaves it out unless asked for all. */
   retired: z.strictObject({ at: z.iso.datetime(), by: z.string().min(1), reason: z.string().min(1) }).optional(),
+  /**
+   * Raised by a `klyro recall` with words that printed the fact live: how often
+   * and when last. A label like `seen`, never a vote; it changes no order.
+   */
+  recalled: z.strictObject({ count: z.number().int().min(1).max(MAX_RECALLS), at: z.iso.datetime() }).optional(),
 });
 const fileSchema = z.strictObject({ version: z.literal(1), repo: z.string().min(1), facts: z.array(factSchema) });
 
@@ -177,18 +184,45 @@ export class MemoryStore {
 
   /**
    * The repo's live facts, newest first, or only those whose text holds every
-   * term; with `all`, retired ones too. Reads without the lock and writes nothing.
+   * term; with `all`, retired ones too. A recall with terms and without `all`
+   * that matches a live fact counts it in `recalled`, under the lock, from a
+   * re-read; the count is best effort and is skipped silently where Klyro's
+   * state cannot be written (a worker's sandbox) or the lock is held too long.
+   * Any other recall reads without the lock and writes nothing.
    */
   async recall(repoText: string, terms: readonly string[] = [], options: { all?: boolean } = {}): Promise<{ repo: string; facts: Fact[] }> {
     const repo = parseRepoName(repoText);
-    const facts = (await this.read(repo))
-      .filter((f) => options.all === true || f.retired === undefined)
-      .filter((f) => {
-        const text = f.text.toLowerCase();
-        return terms.every((t) => text.includes(t));
-      })
-      .sort(newestFirst);
-    return { repo, facts };
+    const all = options.all === true;
+    const pick = (facts: readonly Fact[]) =>
+      facts
+        .filter((f) => all || f.retired === undefined)
+        .filter((f) => {
+          const text = f.text.toLowerCase();
+          return terms.every((t) => text.includes(t));
+        })
+        .sort(newestFirst);
+    const found = pick(await this.read(repo));
+    if (terms.length === 0 || all || found.length === 0) return { repo, facts: found };
+    const file = memoryFile(this.deps.stateDir, repo);
+    try {
+      return await withLock(join(this.deps.stateDir, "memory.lock"), { clock: this.deps.clock, ...MEMORY_LOCK }, async () => {
+        const facts = await this.read(repo);
+        const matched = pick(facts);
+        if (matched.length === 0) return { repo, facts: matched };
+        const at = new Date(this.deps.clock.now()).toISOString();
+        for (const fact of matched) fact.recalled = { count: Math.min((fact.recalled?.count ?? 0) + 1, MAX_RECALLS), at };
+        await this.write(file, repo, facts);
+        return { repo, facts: matched };
+      });
+    } catch (error) {
+      if (error instanceof LockTimeoutError || isNoWrite(error)) return { repo, facts: found };
+      throw error;
+    }
+  }
+
+  /** Every fact as stored, retired ones included, in file order. No lock, no write, no count. */
+  async facts(repoText: string): Promise<Fact[]> {
+    return this.read(parseRepoName(repoText));
   }
 
   private async write(file: string, repo: string, facts: readonly Fact[]): Promise<void> {
@@ -219,6 +253,12 @@ export class MemoryStore {
     if (parsed.data.repo !== repo) throw broken(`it holds the facts of ${parsed.data.repo}, not ${repo}`);
     return parsed.data.facts;
   }
+}
+
+/** A write the file system refused, as in a worker's sandbox. */
+function isNoWrite(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EPERM" || code === "EACCES" || code === "EROFS";
 }
 
 function newId(facts: readonly Fact[]): string {

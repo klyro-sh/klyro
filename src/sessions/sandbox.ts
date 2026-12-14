@@ -219,7 +219,7 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   "klyro friction *",
   // Only `add`: `list` needs no credentials, and a worker never dismisses or promotes a finding.
   "klyro finding add *",
-  // Write the repo memory in Klyro's state folder; `klyro recall` only reads, so it stays sandboxed.
+  // Write the repo memory in Klyro's state folder; `klyro recall` writes only a best-effort recall count, which the sandbox blocks, so it stays sandboxed.
   "klyro remember *",
   "klyro forget *",
   // The track's switches are in Klyro's config folder, which the sandbox closes.
