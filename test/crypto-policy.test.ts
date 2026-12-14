@@ -242,11 +242,11 @@ function checkPolicyTable(markdown: string, inventory: readonly CryptoAlgorithm[
   const lines = markdown.split("\n");
   const header = lines.findIndex((l) => /^\|\s*Algorithm\s*\|\s*Primitive\s*\|\s*Used in\s*\|\s*Quantum-safe\s*\|\s*$/.test(l));
   if (header === -1) return ["docs/security/crypto-policy.md has no `Algorithm | Primitive | Used in | Quantum-safe` table"];
-  const rows = new Map<string, { primitive: string; quantumSafe: string }>();
+  const rows = new Map<string, { primitive: string; usedIn: string; quantumSafe: string }>();
   for (const line of lines.slice(header + 2)) {
     if (!line.startsWith("|")) break;
     const cells = line.split("|").slice(1, -1).map((c) => c.trim().replace(/^`|`$/g, ""));
-    rows.set(cells[0] ?? "", { primitive: cells[1] ?? "", quantumSafe: cells[3] ?? "" });
+    rows.set(cells[0] ?? "", { primitive: cells[1] ?? "", usedIn: cells[2] ?? "", quantumSafe: cells[3] ?? "" });
   }
   const errors: string[] = [];
   for (const entry of inventory) {
@@ -256,6 +256,12 @@ function checkPolicyTable(markdown: string, inventory: readonly CryptoAlgorithm[
       continue;
     }
     if (row.primitive !== entry.primitive) errors.push(`the policy's allowlist table says ${entry.name} is ${row.primitive}; the inventory says ${entry.primitive}`);
+    // "Used in" names the one file, or starts with the exact count of files.
+    const [only] = entry.usedIn;
+    const usedIn = entry.usedIn.length === 1 && only !== undefined ? only : `${entry.usedIn.length} files`;
+    if (!(entry.usedIn.length === 1 ? row.usedIn.includes(usedIn) : row.usedIn.startsWith(`${usedIn}:`))) {
+      errors.push(`the policy's allowlist table's Used in for ${entry.name} does not say ${usedIn}; src/crypto/inventory.ts lists ${entry.usedIn.length}`);
+    }
     const safe = entry.quantumSafe ? "yes" : "no";
     if (row.quantumSafe !== safe) errors.push(`the policy's allowlist table says ${entry.name} is quantum-safe "${row.quantumSafe}"; the inventory says "${safe}"`);
   }
@@ -395,6 +401,8 @@ describe("the policy check refuses", () => {
     const policy = await readFile(POLICY, "utf8");
     const withoutRs256 = policy.split("\n").filter((l) => !l.startsWith("| RS256 |")).join("\n");
     expect(checkPolicyTable(withoutRs256)).toEqual(["the policy's allowlist table has no row for RS256"]);
+    const staleCount = policy.replace("| sha256 | hash | 18 files:", "| sha256 | hash | 17 files:");
+    expect(checkPolicyTable(staleCount)).toEqual(["the policy's allowlist table's Used in for sha256 does not say 18 files; src/crypto/inventory.ts lists 18"]);
     expect(checkPolicyTable("# No table here")).toEqual(["docs/security/crypto-policy.md has no `Algorithm | Primitive | Used in | Quantum-safe` table"]);
   });
 });
