@@ -71,15 +71,20 @@ const WORD_BREAK = " \t\n;&|<>";
  * only `$` and backticks expand. Undefined when the text ends with a frame or
  * quote still open and holds a substitution opener, or when it meets syntax
  * the reader refuses to model.
+ *
+ * `holdsOpener` says the whole call holds a substitution opener, where
+ * `text` is only part of it (the heredoc reader's command, without the
+ * bodies it removed): the refusals that depend on an opener then apply even
+ * when the opener is in a removed body.
  */
-export function readSubstitutions(text: string, mode: "command" | "body" = "command"): string[] | undefined {
+export function readSubstitutions(text: string, mode: "command" | "body" = "command", holdsOpener = false): string[] | undefined {
   const s: Scanner = {
     text,
     n: text.length,
     mode,
     // Looked for with every line continuation dropped, as the loop reads
     // `$`+pair+`(` as `$(`; that can only find more openers.
-    hasOpener: OPENER.test(text.replaceAll("\\\n", "")),
+    hasOpener: holdsOpener || OPENER.test(text.replaceAll("\\\n", "")),
     i: 0,
     stack: [],
     texts: [],

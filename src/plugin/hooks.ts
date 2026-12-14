@@ -127,7 +127,9 @@ const SUBSTITUTION_OPENER = /\$\(|`|[<>]\(/;
  * It is looked for in the reader's command, without the bodies it removed: a
  * pair that misleads the reader comes before the opener it hides or makes up,
  * so it stays there, and a pair inside a body (a markdown line break in a
- * quoted PR body) refuses nothing.
+ * quoted PR body) refuses nothing. The one exception is a pair the reader
+ * takes for comment text (it writes its backslash as "·"): where bash reads
+ * no comment there, readSubstitutions refuses the `#` (see holdsOpener).
  */
 const SPLIT_HEREDOC_OPENER = /[^\s\\](?:\\\\)*\\\n/;
 
@@ -148,7 +150,11 @@ function substitutionTexts(command: string): string[] | undefined {
   }
   // The reader's `<<HEREDOC` placeholder must not be read as an opener again
   // when an inner text is checked: "‹" is a `<` that is text.
-  const found = readSubstitutions(heredocs.command.replaceAll("<<HEREDOC", "‹‹HEREDOC"));
+  // The reader read a comment where bash may read none (`|#`, `(#`, `))#`)
+  // and wrote its quotes as "·": those refusals count an opener anywhere
+  // in the call, bodies included.
+  const holdsOpener = SUBSTITUTION_OPENER.test(command.replaceAll("\\\n", ""));
+  const found = readSubstitutions(heredocs.command.replaceAll("<<HEREDOC", "‹‹HEREDOC"), "command", holdsOpener);
   if (found === undefined) return undefined;
   const texts = [...found];
   for (const body of heredocs.bodies) {

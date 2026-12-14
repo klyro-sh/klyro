@@ -1421,6 +1421,9 @@ describe("command substitutions, checked as their own commands", () => {
     "cat <\\\n<EOF\ndon't\n$(gh pr merge 1)\nit's\nEOF",
     // `$`+pair+`'` is a `$'` string to bash, so the `<<` after it is an opener.
     "echo $\\\n'\\'' <<EOF\ndon't\n$(gh pr merge 1)\nEOF\necho x #'",
+    // A `#` bash reads as text, before a quoted heredoc whose body holds the opener.
+    "[[ x =~ a|#'\ncat <<'EOF'\n' ]]; echo $(gh pr merge 1)\nEOF",
+    "[[ x =~ a|#\\\ncat <<'EOF'\n$(gh pr merge 1)\nEOF",
     // An opener split by a line continuation still counts as one.
     "[[ x =~ a|#' ]]\n' ]]; echo $\\\n(gh pr merge 1)\n#'",
     "cat <<EOF\ndon't\n$\\\n(gh pr merge 1)",
