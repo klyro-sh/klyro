@@ -31,3 +31,16 @@
 #grey {
   color: #999999;
 }
+
+/*
+ * Wider than #wide, but it scrolls inside #scroller, so it cannot scroll the
+ * page: page-scroll and escapes must still name #wide, not this.
+ */
+#scroller {
+  width: 100px;
+  overflow-x: auto;
+}
+
+#scroller-content {
+  width: 3000px;
+}
