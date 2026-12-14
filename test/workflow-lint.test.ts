@@ -170,19 +170,20 @@ describe(".github/zizmor.yml", () => {
         continue;
       }
       list = undefined;
-      const key = /^\s*("[^"]*"|[A-Za-z0-9_-]+):/.exec(line)?.[1];
+      // A quoted key is the same key to YAML: "ignore": and 'ignore': are ignore:.
+      const key = /^\s*("[^"]*"|'[^']*'|[A-Za-z0-9_-]+)\s*:/.exec(line)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
       if (key === undefined) continue;
       while ((keys.at(-1)?.indent ?? -1) >= indent) keys.pop();
       keys.push({ indent, key });
       if (key === "ignore") {
         const rule = keys[0]?.key === "rules" ? keys[1]?.key : undefined;
         if (rule === undefined || keys.length !== 3) throw new Error(`zizmor.yml: an ignore outside rules.<rule>: ${raw}`);
-        if (!/^\s*ignore:\s*$/.test(line)) throw new Error(`zizmor.yml: an ignore not written as a block list: ${raw}`);
+        if (!/^\s*["']?ignore["']?\s*:\s*$/.test(line)) throw new Error(`zizmor.yml: an ignore not written as a block list: ${raw}`);
         list = { rule, indent };
         seen++;
       }
     }
-    const written = text.split("\n").filter((l) => /^\s*ignore\s*:/.test(l)).length;
+    const written = text.split("\n").filter((l) => /^\s*["']?ignore["']?\s*:/.test(l)).length;
     if (written !== seen) throw new Error(`zizmor.yml: ${written} ignore keys, ${seen} read`);
     return result;
   }
@@ -202,7 +203,20 @@ describe(".github/zizmor.yml", () => {
       ["dangerous-triggers", ["ai-review.yml:3"]],
     ]);
     expect(() => ignores("rules:\n  x:\n    ignore: [a.yml]\n")).toThrow("not written as a block list");
+    expect(() => ignores("rules:\n  x:\n    'ignore': [a.yml:1]\n")).toThrow("not written as a block list");
     expect(() => ignores("ignore:\n  - a.yml:1\n")).toThrow("an ignore outside rules.<rule>");
+    expect([...ignores('rules:\n  template-injection:\n    "ignore":\n      - ci.yml:20\n').entries()]).toEqual([
+      ["template-injection", ["ci.yml:20"]],
+    ]);
+    expect([...ignores("rules:\n  x:\n    'ignore':\n      - a.yml:1\n").entries()]).toEqual([["x", ["a.yml:1"]]]);
+  });
+
+  it("finds no inline zizmor ignore comment in any workflow or Dependabot's config", async () => {
+    const dir = new URL("../.github/workflows/", import.meta.url);
+    const files = (await readdir(dir)).filter((f) => /\.ya?ml$/.test(f)).map((f) => `.github/workflows/${f}`);
+    for (const file of [...files, ".github/dependabot.yml"]) {
+      expect(await read(file), file).not.toMatch(/zizmor\s*:\s*ignore/i);
+    }
   });
 
   it("ignores only ai-review.yml's two triggers, each by file and line", async () => {
