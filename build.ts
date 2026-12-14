@@ -70,6 +70,9 @@ class KlyroBuild extends Build {
           matrix: { os: ["macos-latest", "ubuntu-latest"] },
           failFast: false,
           timeoutMinutes: 20,
+          // The job's own token reads and nothing more; test/workflows.test.ts
+          // fails a job without a permissions block of its own.
+          permissions: { contents: "read" },
         },
       ],
     },
