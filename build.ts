@@ -102,8 +102,8 @@ class KlyroBuild extends Build {
       await assertFileExists("dist/ui/index.html");
       // The theme script must run before first paint (docs/design.md): before every stylesheet and module script.
       await assertFileExists("dist/ui/theme.js");
-      const rules = (await import("./test/design-rules" + ".ts")) as typeof import("./test/design-rules.js");
-      const problem = rules.themeScriptOrderProblem(await FileTasks.readText("dist/ui/index.html"));
+      const order = (await import("./web/theme-order" + ".ts")) as typeof import("./web/theme-order.js");
+      const problem = order.themeScriptOrderProblem(await FileTasks.readText("dist/ui/index.html"));
       if (problem !== undefined) throw new Error(`dist/ui/index.html: ${problem}`);
     });
 

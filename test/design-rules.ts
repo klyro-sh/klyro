@@ -2,7 +2,7 @@
  * The web app's design rules (docs/design.md) as plain functions: the literal
  * rule for stylesheets and components, WCAG contrast, and the order that
  * keeps the theme from flashing. test/design.test.ts runs them over the
- * sources; build.ts runs the order check over the built dist/ui/index.html.
+ * sources. The theme script's order check is web/theme-order.ts, which the build runs too.
  */
 
 /** The CSS Color 4 named colours (https://www.w3.org/TR/css-color-4/#named-colors). */
@@ -144,20 +144,4 @@ export function contrast(a: string, b: string): number {
   for (const colour of [a, b]) if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(colour)) throw new Error(`not a #rgb or #rrggbb colour: "${colour}"`);
   const [x, y] = [luminance(a), luminance(b)];
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
-}
-
-/**
- * Why the theme script would not run before first paint, or undefined when it does:
- * a plain <script src="/theme.js"> in <head>, before every stylesheet and module script.
- */
-export function themeScriptOrderProblem(html: string): string | undefined {
-  const theme = /<script src="\/theme\.js"><\/script>/.exec(html);
-  if (theme === null) return 'no plain <script src="/theme.js"></script>';
-  const headEnd = html.indexOf("</head>");
-  if (headEnd < 0 || theme.index > headEnd) return "/theme.js is not in <head>";
-  const stylesheet = /<link\b[^>]*rel="stylesheet"/.exec(html);
-  if (stylesheet !== null && stylesheet.index < theme.index) return "a stylesheet loads before /theme.js";
-  const module = /<script\b[^>]*type="module"/.exec(html);
-  if (module !== null && module.index < theme.index) return "a module script loads before /theme.js";
-  return undefined;
 }

@@ -2,7 +2,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { contrast, CSS_NAMED_COLOURS, cssViolations, themeScriptOrderProblem, tsxStyleViolations } from "./design-rules.js";
+import { themeScriptOrderProblem } from "../web/theme-order.js";
+import { contrast, CSS_NAMED_COLOURS, cssViolations, tsxStyleViolations } from "./design-rules.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const WEB_SRC = join(ROOT, "web", "src");
