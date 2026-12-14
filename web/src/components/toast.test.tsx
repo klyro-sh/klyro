@@ -81,6 +81,20 @@ describe("ToastHost", () => {
     expect(toasts()).toHaveLength(0);
   });
 
+  it("waits while only the pointer is over a toast", () => {
+    vi.useFakeTimers();
+    const { show } = host();
+    show("Saved", "good");
+    fireEvent.pointerEnter(toasts()[0] as HTMLElement);
+    act(() => vi.advanceTimersByTime(10000));
+    expect(toasts()).toHaveLength(1);
+    fireEvent.pointerLeave(toasts()[0] as HTMLElement);
+    act(() => vi.advanceTimersByTime(4999));
+    expect(toasts()).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(1));
+    expect(toasts()).toHaveLength(0);
+  });
+
   it("keeps at most 3 toasts, dropping the oldest", () => {
     const { show } = host();
     for (const m of ["one", "two", "three", "four"]) show(m);
