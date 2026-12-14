@@ -465,6 +465,56 @@ describe("klyro mcp", () => {
     expect(shellQuote("/x/$(id)")).toBe("'/x/$(id)'");
   });
 
+  it("serves on the given streams, flushes its output, then exits with the exit code kept", async () => {
+    const paths = await tempPaths();
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const events: string[] = [];
+    let text = "";
+    output.on("data", (chunk: Buffer) => {
+      text += chunk.toString("utf8");
+    });
+    const write = output.write.bind(output) as (chunk: string, done?: () => void) => boolean;
+    output.write = ((chunk: string, done?: () => void) =>
+      write(chunk, () => {
+        events.push(chunk === "" ? "flushed" : "wrote");
+        done?.();
+      })) as never;
+    const stdout = vi.spyOn(process.stdout, "write");
+    const out = vi.fn();
+    const before = process.exitCode;
+    process.exitCode = 3;
+    try {
+      const program = buildProgram({
+        env: {},
+        paths,
+        clock: new FakeClock(),
+        run: fakeRunner(() => undefined).run,
+        out,
+        fail: () => {},
+        interactive: async () => 0,
+        mcpStdio: { input, output, exit: (code) => events.push(`exit:${code}`) },
+      });
+      program.exitOverride();
+      const running = program.parseAsync(["node", "klyro", "mcp"]);
+      const send = (message: unknown) => input.write(`${JSON.stringify(message)}\n`);
+      send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } });
+      send({ jsonrpc: "2.0", method: "notifications/initialized" });
+      send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "tracks_list", arguments: {} } });
+      input.end();
+      await running;
+    } finally {
+      process.exitCode = before;
+    }
+    expect(events.slice(-2)).toEqual(["flushed", "exit:3"]);
+    expect(events.filter((e) => e.startsWith("exit"))).toHaveLength(1);
+    const lines = text.split("\n").filter((l) => l !== "");
+    expect(lines.map((l) => (JSON.parse(l) as { id: number }).id)).toEqual([1, 2]);
+    for (const l of lines) expect((JSON.parse(l) as { jsonrpc: string }).jsonrpc).toBe("2.0");
+    expect(out).not.toHaveBeenCalled();
+    expect(stdout).not.toHaveBeenCalled();
+  });
+
   it("--install prints the claude mcp add line and writes no file", async () => {
     const { result, out, paths } = await run({}, "--install");
     await result;

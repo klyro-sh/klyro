@@ -20,7 +20,7 @@ import { registerOverlapCommands } from "./commands/overlaps.js";
 import { registerJanitorCommands } from "./commands/janitor.js";
 import { registerRoleCommands } from "./commands/roles.js";
 import { registerRemoteCommands } from "./commands/remote.js";
-import { registerMcpCommands } from "./commands/mcp.js";
+import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
 import { openApiText } from "./web/api.js";
 import { runProcess } from "./exec.js";
 import { resolvePaths } from "./paths.js";
@@ -47,6 +47,8 @@ export interface ProgramDeps extends ContextDeps {
   readonly install?: InstallDeps;
   /** Reads standard input; tests pass the text. */
   readonly stdin?: () => Promise<string>;
+  /** Where `klyro mcp` serves and how it exits; tests pass streams and a fake exit. Defaults to the process's. */
+  readonly mcpStdio?: McpStdio;
   /** Keeps `klyro inbox serve` running; tests resolve it at once. */
   readonly untilStopped?: () => Promise<void>;
 }
@@ -197,7 +199,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
   registerMemoryCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerOverlapCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerRemoteCommands(program, deps, { out: deps.out, fail: deps.fail });
-  registerMcpCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerMcpCommands(program, deps, { out: deps.out, fail: deps.fail, ...(deps.mcpStdio !== undefined ? { stdio: deps.mcpStdio } : {}) });
   program
     .command("api")
     .description("Klyro's HTTP API")
