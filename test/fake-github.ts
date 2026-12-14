@@ -68,6 +68,20 @@ export interface FakePull {
   gate: "pass" | "none";
   /** The files `GET /repos/{owner}/{repo}/pulls/{n}/files` lists. */
   files: Array<{ filename: string; status: string; previous_filename?: string; patch?: string }>;
+  /**
+   * Check suites on the last commit, as GraphQL's `Commit.checkSuites.nodes`
+   * lists them (null nodes and a null `app` allowed). Served only when the
+   * query's `withChecks` variable is true; the fake does not filter by App.
+   */
+  checkSuites?: Array<FakeCheckSuite | null>;
+  /** The oid of the PR's last commit; the head (`headRefOid`) when missing. */
+  lastCommitOid?: string;
+}
+
+/** A check suite as GraphQL returns it, with its latest runs. */
+export interface FakeCheckSuite {
+  app: { databaseId: number } | null;
+  checkRuns: { nodes: Array<{ databaseId: number; name: string; status: string; conclusion: string | null } | null> };
 }
 
 /** A commit status as set through `POST /repos/{owner}/{repo}/statuses/{sha}`. */
@@ -84,6 +98,8 @@ export interface FakeRequest {
   readonly method: string;
   readonly path: string;
   readonly operation?: string;
+  /** The variables a GraphQL request sent. */
+  readonly variables?: Record<string, unknown>;
 }
 
 export class FakeGitHub {
@@ -217,7 +233,7 @@ export class FakeGitHub {
 
   private graphql(body: { query: string; variables: Record<string, unknown> }): Response {
     const operation = /query (\w+)/.exec(body.query)?.[1] ?? (body.query.includes("viewer {") ? "viewer" : "unknown");
-    this.requests.push({ method: "POST", path: "/graphql", operation });
+    this.requests.push({ method: "POST", path: "/graphql", operation, variables: body.variables ?? {} });
     if (operation === "viewer") {
       return json(200, { data: { viewer: { login: this.login }, rateLimit: { remaining: 5000, limit: 5000, resetAt: "2026-12-10T13:00:00Z" } } });
     }
@@ -345,9 +361,11 @@ export class FakeGitHub {
             nodes: [
               {
                 commit: {
-                  oid: p.headRefOid,
+                  oid: p.lastCommitOid ?? p.headRefOid,
                   statusCheckRollup: p.checks === null ? null : { state: p.checks },
                   status: { contexts: this.contextsOf(p) },
+                  // @include(if: $withChecks): GitHub leaves the field out when it is false.
+                  ...(body.variables["withChecks"] === true ? { checkSuites: { nodes: p.checkSuites ?? [] } } : {}),
                 },
               },
             ],

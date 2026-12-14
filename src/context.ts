@@ -432,7 +432,8 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     sessions: await createSessionService(deps),
     events: eventBus(deps),
     pulls: {
-      linked: (ticket) => fetchLinkedPulls(client, ticket),
+      // Only the clerk reads check runs, and only from the owner's own App.
+      linked: (ticket) => fetchLinkedPulls(client, ticket, { checksApp: config.github.checksApp.id }),
       merge: (pull, sha) => squashMerge(client, pull, sha),
       closeIssue: (ref) => closeIssue(client, ref),
       files: (pull) => fetchPullFiles(client, pull),
@@ -444,6 +445,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     stateDir: deps.paths.stateDir,
     clock,
     watchdog: config.watchdog,
+    checksApp: config.github.checksApp.id,
     ...(options.dryRun ? { dryRun: true } : {}),
   });
 }

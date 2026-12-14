@@ -194,6 +194,12 @@ export const configSchema = z.strictObject({
        * Every other gap in the branch's rules still warns.
        */
       acceptedBypass: z.array(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "must be owner/repo")).default([]),
+      /**
+       * The owner's own Klyro GitHub App. With its numeric App id set, the clerk
+       * also counts that App's newest check run on a PR's head for each quality
+       * gate context, and the run then decides alone (SPEC "Quality gate").
+       */
+      checksApp: z.strictObject({ id: z.number().int().positive().nullable().default(null) }).prefault({}),
     })
     .prefault({}),
   watchdog: z

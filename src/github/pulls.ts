@@ -20,6 +20,22 @@ export interface CommitStatus {
   readonly description: string;
 }
 
+/**
+ * A check run on the head commit from the App the clerk was told to read
+ * (`github.checksApp.id`): the latest run per name in each of that App's suites.
+ */
+export interface CheckRunSummary {
+  readonly name: string;
+  /** The numeric id of the GitHub App whose suite holds the run. */
+  readonly appId: number;
+  /** The run's numeric id; a newer run has a higher one. */
+  readonly id: number;
+  /** GitHub's run status, lowercased, such as `queued`, `in_progress` or `completed`. */
+  readonly status: string;
+  /** GitHub's conclusion, lowercased, such as `success` or `failure`; null until the run completes. */
+  readonly conclusion: string | null;
+}
+
 /** A pull request that closes a ticket when it merges. */
 export interface LinkedPull {
   readonly ref: IssueRef;
@@ -48,12 +64,21 @@ export interface LinkedPull {
   readonly conflicting: boolean;
   /** Commit statuses on the head commit; empty when the head has none. */
   readonly statuses: readonly CommitStatus[];
+  /**
+   * Check runs on the head commit from the App `fetchLinkedPulls` was given;
+   * empty without one, and empty when the last commit is not the head.
+   */
+  readonly checkRuns: readonly CheckRunSummary[];
 }
+
+/** How many of the App's suites, and latest runs per suite, are read; a run not read is not counted. */
+const CHECK_SUITES_PER_HEAD = 10;
+const CHECK_RUNS_PER_SUITE = 20;
 
 const PULLS_PER_TICKET = 10;
 
 const LINKED_PULLS_QUERY = `
-query KlyroLinkedPulls($owner: String!, $repo: String!, $number: Int!) {
+query KlyroLinkedPulls($owner: String!, $repo: String!, $number: Int!, $withChecks: Boolean!, $checksApp: Int) {
   repository(owner: $owner, name: $repo) {
     issue(number: $number) {
       closedByPullRequestsReferences(first: ${PULLS_PER_TICKET}, includeClosedPrs: true) {
@@ -61,7 +86,10 @@ query KlyroLinkedPulls($owner: String!, $repo: String!, $number: Int!) {
           number url state isDraft mergedAt headRefName headRefOid baseRefName mergeable mergeStateStatus reviewDecision
           author { login }
           repository { nameWithOwner defaultBranchRef { name } }
-          commits(last: 1) { nodes { commit { oid statusCheckRollup { state } status { contexts { context state description creator { login } } } } } }
+          commits(last: 1) { nodes { commit { oid statusCheckRollup { state } status { contexts { context state description creator { login } } }
+            checkSuites(first: ${CHECK_SUITES_PER_HEAD}, filterBy: {appId: $checksApp}) @include(if: $withChecks) {
+              nodes { app { databaseId } checkRuns(first: ${CHECK_RUNS_PER_SUITE}, filterBy: {checkType: LATEST}) { nodes { databaseId name status conclusion } } }
+            } } } }
           closingIssuesReferences(first: 1) { totalCount }
           latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { state author { login } commit { oid } } }
         }
@@ -90,6 +118,7 @@ interface GqlPull {
         oid: string;
         statusCheckRollup: { state: string } | null;
         status?: { contexts: Array<{ context: string; state: string; description?: string | null; creator: { login: string } | null }> } | null;
+        checkSuites?: { nodes: Array<GqlCheckSuite | null> | null } | null;
       };
     } | null> | null;
   };
@@ -99,11 +128,32 @@ interface GqlPull {
   } | null;
 }
 
-/** Every pull request that closes `ticket` on merge, open ones first. */
-export async function fetchLinkedPulls(client: GitHubClient, ticket: IssueRef): Promise<LinkedPull[]> {
+interface GqlCheckSuite {
+  app: { databaseId: number | null } | null;
+  checkRuns: {
+    nodes: Array<{ databaseId: number | null; name: string; status: string; conclusion: string | null } | null> | null;
+  } | null;
+}
+
+/**
+ * Every pull request that closes `ticket` on merge, open ones first. With
+ * `checksApp`, each also carries that App's check runs on its head.
+ */
+export async function fetchLinkedPulls(
+  client: GitHubClient,
+  ticket: IssueRef,
+  options: { checksApp?: number | null } = {},
+): Promise<LinkedPull[]> {
+  const checksApp = typeof options.checksApp === "number" ? options.checksApp : null;
   const data = await client.graphql<{
     repository: { issue: { closedByPullRequestsReferences: { nodes: Array<GqlPull | null> | null } } | null } | null;
-  }>(LINKED_PULLS_QUERY, { owner: ticket.owner, repo: ticket.repo, number: ticket.number });
+  }>(LINKED_PULLS_QUERY, {
+    owner: ticket.owner,
+    repo: ticket.repo,
+    number: ticket.number,
+    withChecks: checksApp !== null,
+    checksApp,
+  });
   const nodes = data.repository?.issue?.closedByPullRequestsReferences.nodes ?? [];
   const order = { open: 0, merged: 1, closed: 2 } as const;
   return nodes
@@ -149,7 +199,29 @@ function toPull(node: GqlPull): LinkedPull {
             description: c.description ?? "",
           }))
         : [],
+    // Runs on another commit than the head say nothing about the head.
+    checkRuns: head?.oid === node.headRefOid ? checkRuns(head.checkSuites?.nodes ?? []) : [],
   };
+}
+
+/** The runs of every suite whose App GitHub names; a suite with no App, or a run with no id, is dropped. */
+function checkRuns(suites: ReadonlyArray<GqlCheckSuite | null>): CheckRunSummary[] {
+  const runs: CheckRunSummary[] = [];
+  for (const suite of suites) {
+    const appId = suite?.app?.databaseId;
+    if (typeof appId !== "number") continue;
+    for (const run of suite?.checkRuns?.nodes ?? []) {
+      if (run === null || typeof run.databaseId !== "number") continue;
+      runs.push({
+        name: run.name,
+        appId,
+        id: run.databaseId,
+        status: run.status.toLowerCase(),
+        conclusion: run.conclusion === null ? null : run.conclusion.toLowerCase(),
+      });
+    }
+  }
+  return runs;
 }
 
 const STATUS_STATES: ReadonlyArray<CommitStatus["state"]> = ["success", "pending", "failure", "error"];

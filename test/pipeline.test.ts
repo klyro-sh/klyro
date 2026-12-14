@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { appendFile, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
+import { createClerk } from "../src/context.js";
 import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue, fetchLinkedPulls, fetchPullFiles, readPull, squashMerge } from "../src/github/pulls.js";
@@ -30,7 +31,7 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
 import { depLine, depLines, isDependencyFact, packageJsonPatch, shownDependencies } from "./dependency-fixtures.js";
 import { FakeGitHub } from "./fake-github.js";
-import { FakeClock, tempDir, tempPaths } from "./helpers.js";
+import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const TRACK = "o/r#1";
 const HEAD = "a".repeat(40);
@@ -59,7 +60,7 @@ const naming = (ref: string, ...files: string[]) => {
 async function world(
   tickets: Record<string, string[]> = {},
   switches: Record<string, string> = {},
-  options: { inbox?: boolean; files?: (pull: IssueRef) => Promise<PullFile[]> } = {},
+  options: { inbox?: boolean; files?: (pull: IssueRef) => Promise<PullFile[]>; checksApp?: number | null } = {},
 ) {
   const gh = new FakeGitHub();
   for (const name of ["new", "ready", "working", "review", "held", "done", "track", "ask-before-merge"]) {
@@ -154,7 +155,7 @@ async function world(
       sessions: sessionHost,
       events,
       pulls: {
-        linked: (t) => fetchLinkedPulls(client, t),
+        linked: (t) => fetchLinkedPulls(client, t, options.checksApp !== undefined ? { checksApp: options.checksApp } : {}),
         merge: (p, sha) => squashMerge(client, p, sha),
         closeIssue: async (r) => {
           if (clerkFail.close !== undefined) throw clerkFail.close;
@@ -175,6 +176,7 @@ async function world(
       clock,
       dryRun,
       ...(options.inbox === true ? { inbox } : {}),
+      ...(options.checksApp !== undefined ? { checksApp: options.checksApp } : {}),
       // These suites test the session watch; test/watchdog.test.ts covers the stall watchdog, kept out of the way here.
       watchdog: parseConfig({ watchdog: { thresholdMinutes: 240 } }).watchdog,
     });
@@ -983,7 +985,7 @@ describe("clerk", () => {
         w.clock.advance(SETTLE_MS);
       }
       expect(w.gh.merges).toEqual([]);
-      expect(qualityGateGaps({ statuses: [{ context: "klyro/security", state: "success", creator: "", description: "" }] }, "")).toEqual([
+      expect(qualityGateGaps({ statuses: [{ context: "klyro/security", state: "success", creator: "", description: "" }], checkRuns: [] }, "")).toEqual([
         "klyro/security cannot be checked: the GitHub login is unknown",
         "klyro/review cannot be checked: the GitHub login is unknown",
         "klyro/proof cannot be checked: the GitHub login is unknown",
@@ -3096,6 +3098,177 @@ describe("linked pull requests", () => {
     const pulls = await fetchLinkedPulls(client, parseIssueRef("o/r#2"));
     expect(pulls.map((p) => [p.ref.number, p.state])).toEqual([[10, "open"], [11, "closed"]]);
     expect(pulls[0]).toMatchObject({ checks: "none", approvedAtHead: false, mergeState: "unknown", author: "owner", defaultBranch: "main" });
+  });
+});
+
+describe("check runs from the owner's Klyro GitHub App", () => {
+  const APP = 123;
+  const run = (name: string, id: number, conclusion: string | null = "success", appId = APP, status = "completed") => ({ name, appId, id, status, conclusion });
+  const owner = (context: string, state: "success" | "failure" = "success", creator = "owner") => ({ context, state, creator, description: "" });
+  const ALL = ["klyro/security", "klyro/review", "klyro/proof"];
+  const notSecurity = ["klyro/review", "klyro/proof"].map((c, i) => run(c, 100 + i));
+
+  describe("qualityGateGaps", () => {
+    it("passes on three completed success runs from the App and no statuses", () => {
+      expect(qualityGateGaps({ statuses: [], checkRuns: ALL.map((c, i) => run(c, i + 1)) }, "owner", APP)).toEqual([]);
+    });
+
+    it("never counts a run from GitHub Actions or another App", () => {
+      for (const other of [15368, 999]) {
+        expect(qualityGateGaps({ statuses: [], checkRuns: [run("klyro/security", 1, "success", other), ...notSecurity] }, "owner", APP)).toEqual([
+          "klyro/security not reported",
+        ]);
+      }
+    });
+
+    it("counts no run without the setting", () => {
+      expect(qualityGateGaps({ statuses: [], checkRuns: [run("klyro/security", 1), ...notSecurity] }, "owner", null)).toEqual(
+        ALL.map((c) => `${c} not reported`),
+      );
+      expect(qualityGateGaps({ statuses: [owner("klyro/review"), owner("klyro/proof")], checkRuns: [run("klyro/security", 1)] }, "owner")).toEqual([
+        "klyro/security not reported",
+      ]);
+    });
+
+    it("lets the run with the highest id decide, in any node order", () => {
+      const older = run("klyro/security", 5, "success");
+      const newer = run("klyro/security", 9, "failure");
+      for (const runs of [[older, newer], [newer, older]]) {
+        expect(qualityGateGaps({ statuses: [], checkRuns: [...runs, ...notSecurity] }, "owner", APP)).toEqual(["klyro/security check run is failure"]);
+      }
+      const failed = run("klyro/security", 5, "failure");
+      const passed = run("klyro/security", 9, "success");
+      for (const runs of [[failed, passed], [passed, failed]]) {
+        expect(qualityGateGaps({ statuses: [], checkRuns: [...runs, ...notSecurity] }, "owner", APP)).toEqual([]);
+      }
+    });
+
+    it("reads no owner status once the App ran: a failing or unfinished run is a gap", () => {
+      const statuses = ALL.map((c) => owner(c));
+      expect(qualityGateGaps({ statuses, checkRuns: [run("klyro/security", 9, "failure")] }, "owner", APP)).toEqual(["klyro/security check run is failure"]);
+      expect(qualityGateGaps({ statuses, checkRuns: [run("klyro/security", 9, null, APP, "in_progress")] }, "owner", APP)).toEqual([
+        "klyro/security check run is in_progress",
+      ]);
+    });
+
+    it("passes only a success conclusion: neutral is a gap", () => {
+      expect(qualityGateGaps({ statuses: [], checkRuns: [run("klyro/security", 9, "neutral"), ...notSecurity] }, "owner", APP)).toEqual([
+        "klyro/security check run is neutral",
+      ]);
+    });
+
+    it("still passes on the owner's statuses without App runs, and still refuses another login's status", () => {
+      const statuses = ALL.map((c) => owner(c));
+      expect(qualityGateGaps({ statuses, checkRuns: [] }, "owner", APP)).toEqual([]);
+      expect(qualityGateGaps({ statuses, checkRuns: [] }, "owner", null)).toEqual([]);
+      const mallory = [owner("klyro/security", "success", "mallory"), owner("klyro/review"), owner("klyro/proof")];
+      for (const app of [APP, null]) {
+        expect(qualityGateGaps({ statuses: mallory, checkRuns: [] }, "owner", app)).toEqual(["klyro/security was set by mallory, not owner"]);
+      }
+    });
+  });
+
+  const suite = (runs: Array<{ name: string; id: number; status?: string; conclusion?: string | null }>, appId: number | null = APP) => ({
+    app: appId === null ? null : { databaseId: appId },
+    checkRuns: {
+      nodes: runs.map((r) => ({ databaseId: r.id, name: r.name, status: (r.status ?? "completed").toUpperCase(), conclusion: r.conclusion === undefined ? "SUCCESS" : r.conclusion === null ? null : r.conclusion.toUpperCase() })),
+    },
+  });
+  const appRuns = (review: { status?: string; conclusion?: string | null } = {}) =>
+    suite([{ name: "klyro/security", id: 1 }, { name: "klyro/review", id: 2, ...review }, { name: "klyro/proof", id: 3 }]);
+
+  describe("fetchLinkedPulls", () => {
+    it("returns the App's runs on the head, drops a suite with no App and null nodes, and reads none from an older commit", async () => {
+      const gh = new FakeGitHub();
+      gh.addIssue("o/r#2");
+      gh.addPull("o/r#10", {
+        closes: ["o/r#2"],
+        checkSuites: [null, appRuns(), suite([{ name: "klyro/security", id: 7, conclusion: "failure" }], null), { app: { databaseId: APP }, checkRuns: { nodes: [null] } }],
+      });
+      gh.addIssue("o/r#3");
+      gh.addPull("o/r#11", { closes: ["o/r#3"], lastCommitOid: "f".repeat(40), checkSuites: [appRuns()] });
+      const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
+      const [pull] = await fetchLinkedPulls(client, parseIssueRef("o/r#2"), { checksApp: APP });
+      expect(pull?.checkRuns).toEqual([
+        { name: "klyro/security", appId: APP, id: 1, status: "completed", conclusion: "success" },
+        { name: "klyro/review", appId: APP, id: 2, status: "completed", conclusion: "success" },
+        { name: "klyro/proof", appId: APP, id: 3, status: "completed", conclusion: "success" },
+      ]);
+      expect(gh.requests.at(-1)?.variables).toMatchObject({ withChecks: true, checksApp: APP });
+      const [old] = await fetchLinkedPulls(client, parseIssueRef("o/r#3"), { checksApp: APP });
+      expect(old?.checkRuns).toEqual([]);
+      expect(old?.statuses).toEqual([]);
+    });
+
+    it("asks for no check suites without the App, and returns no runs", async () => {
+      const gh = new FakeGitHub();
+      gh.addIssue("o/r#2");
+      gh.addPull("o/r#10", { closes: ["o/r#2"], checkSuites: [appRuns()] });
+      const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
+      for (const options of [undefined, {}, { checksApp: null }]) {
+        const [pull] = await fetchLinkedPulls(client, parseIssueRef("o/r#2"), options);
+        const request = gh.requests.at(-1);
+        expect(request?.operation).toBe("KlyroLinkedPulls");
+        expect(request?.variables).toMatchObject({ withChecks: false, checksApp: null });
+        expect(pull?.checkRuns).toEqual([]);
+      }
+    });
+  });
+
+  describe("the clerk", () => {
+    it("records changes requested when the App's klyro/review run completes without success, and not while it runs", async () => {
+      for (const [review, expected] of [
+        [{ conclusion: "failure" }, true],
+        [{ conclusion: "neutral" }, true],
+        [{ status: "in_progress", conclusion: null }, false],
+      ] as const) {
+        const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" }, { checksApp: APP });
+        w.gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none", reviewDecision: "REVIEW_REQUIRED", checkSuites: [appRuns(review)] });
+        await w.clerk().run();
+        expect((await w.state.read()).tickets["o/r#2"]?.pull?.changesRequested).toBe(expected);
+      }
+    });
+
+    it("reads the App's runs from github.checksApp.id when createClerk builds it", async () => {
+      for (const [id, expected] of [
+        [APP, { withChecks: true, checksApp: APP }],
+        [null, { withChecks: false, checksApp: null }],
+      ] as const) {
+        const gh = new FakeGitHub();
+        const paths = await tempPaths();
+        const clock = new FakeClock();
+        await mkdir(paths.configDir, { recursive: true });
+        await writeFile(paths.configFile, JSON.stringify({ github: { checksApp: { id } } }));
+        gh.addIssue(TRACK, { labels: ["klyro:track"], subIssues: ["o/r#2"] });
+        gh.addIssue("o/r#2", { labels: ["klyro:review"], body: briefed("o/r#2") });
+        gh.addPull("o/r#10", { closes: ["o/r#2"] });
+        await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseIssueRef(TRACK), new Date(clock.now()));
+        const clerk = await createClerk({ env: { GITHUB_TOKEN: "t" }, paths, run: fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run, github: { fetch: gh.fetch, throttle: false }, clock });
+        await clerk.run();
+        const linked = gh.requests.filter((r) => r.operation === "KlyroLinkedPulls");
+        expect(linked.length).toBeGreaterThan(0);
+        for (const request of linked) expect(request.variables).toMatchObject(expected);
+      }
+    });
+
+    it("asks the merge question on the App's runs alone, and holds the same PR without the setting", async () => {
+      const ask = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" }, { inbox: true, checksApp: APP });
+      ask.gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none", checkSuites: [appRuns()] });
+      await ask.clerk().run();
+      ask.clock.advance(SETTLE_MS);
+      await ask.clerk().run();
+      expect(await ask.inbox.store.list({ pr: "o/r#10" })).toHaveLength(1);
+      expect(ask.gh.merges).toEqual([]);
+
+      const held = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" }, { inbox: true, checksApp: null });
+      held.gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none", checkSuites: [appRuns()] });
+      for (let i = 0; i < 2; i++) {
+        await held.clerk().run();
+        held.clock.advance(SETTLE_MS);
+      }
+      expect(await held.inbox.store.list({ pr: "o/r#10" })).toEqual([]);
+      expect((await held.log()).map((e) => e.detail).join("\n")).toContain("klyro/security not reported");
+    });
   });
 });
 

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
-import type { LinkedPull, ReviewDecision } from "../github/pulls.js";
+import type { CheckRunSummary, LinkedPull, ReviewDecision } from "../github/pulls.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity } from "../sessions/activity.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
@@ -158,6 +158,12 @@ export interface ClerkDeps {
   readonly inbox?: Pick<Inbox, "post" | "viewOf" | "store" | "url">;
   /** The stall watchdog's settings; the schema's defaults when missing. */
   readonly watchdog?: KlyroConfig["watchdog"];
+  /**
+   * The owner's Klyro GitHub App (`github.checksApp.id`): its newest check run
+   * on a head decides a quality gate context alone. Null or missing: only the
+   * owner's own statuses count.
+   */
+  readonly checksApp?: number | null;
 }
 
 export interface ClerkReport {
@@ -592,10 +598,14 @@ export class TrackRun {
     const known = this.state.tickets[t.toLowerCase()];
     if (known !== undefined) {
       known.ciPending = open.checks === "pending";
-      // The stall watchdog reads whether a reviewer asked for changes on this head: GitHub's decision, or the owner's own klyro/review status failing.
-      const reviewFailed = open.statuses.some(
-        (s) => s.context === "klyro/review" && s.creator.toLowerCase() === this.viewer.toLowerCase() && (s.state === "failure" || s.state === "error"),
-      );
+      // The stall watchdog reads whether a reviewer asked for changes on this head: GitHub's decision, the owner's own klyro/review status
+      // failing, or the configured App's decisive klyro/review run completed without success (fails closed, like the gate).
+      const reviewRun = decisiveCheckRun(open, "klyro/review", this.deps.checksApp ?? null);
+      const reviewFailed =
+        (reviewRun !== undefined && reviewRun.status === "completed" && reviewRun.conclusion !== "success") ||
+        open.statuses.some(
+          (s) => s.context === "klyro/review" && s.creator.toLowerCase() === this.viewer.toLowerCase() && (s.state === "failure" || s.state === "error"),
+        );
       known.pull = { pr: formatChangeRef(toChangeRef(open.ref)), head: open.headSha, approved: open.approvedAtHead, changesRequested: open.reviewDecision === "changes_requested" || reviewFailed };
     }
     if (open.draft) return;
@@ -660,7 +670,7 @@ export class TrackRun {
       pull.approvedAtHead && (pull.reviewDecision === "approved" || pull.reviewDecision === "none");
     const green = pull.checks === "success";
     const mergeable = pull.mergeState === "clean" || pull.mergeState === "has_hooks";
-    const gateGaps = this.switches.qualityGate ? qualityGateGaps(pull, this.viewer) : [];
+    const gateGaps = this.switches.qualityGate ? qualityGateGaps(pull, this.viewer, this.deps.checksApp ?? null) : [];
     // The brief is read only where the answer matters: the switch is on and the head is green.
     const scenario: ScenarioCheck = this.switches.scenarioBeforeMerge && green ? await this.scenario(ticket, pull, false) : { state: "not-needed" };
     this.watchGate(t, pr, pull, gateGaps, green, workerBusy);
@@ -1309,15 +1319,41 @@ function managerHint(cause: Exclude<WorkerCause, "worker-question">, name: strin
 export const QUALITY_CONTEXTS = ["klyro/security", "klyro/review", "klyro/proof"] as const;
 
 /**
- * What keeps a PR from passing the quality gate, one line per status. Only a
- * status the owner's login set counts: anyone with write access, or an app,
- * could set one with the same name.
+ * The check run that decides `context` on a PR's head: the one with the
+ * highest id among the runs named `context` from the App `checksApp`, whatever
+ * order GitHub returned them in. Runs from any other App, or from GitHub
+ * Actions, never count; with `checksApp` null, none does.
  */
-export function qualityGateGaps(pull: Pick<LinkedPull, "statuses">, viewer: string): string[] {
+export function decisiveCheckRun(pull: Pick<LinkedPull, "checkRuns">, context: string, checksApp: number | null): CheckRunSummary | undefined {
+  if (checksApp === null) return undefined;
+  let decisive: CheckRunSummary | undefined;
+  for (const run of pull.checkRuns) {
+    if (run.appId !== checksApp || run.name !== context) continue;
+    if (decisive === undefined || run.id > decisive.id) decisive = run;
+  }
+  return decisive;
+}
+
+/**
+ * What keeps a PR from passing the quality gate, one line per context. With
+ * `checksApp` set, the newest check run from that App for a context decides
+ * it alone, and passes only completed with success. Otherwise only a status
+ * the owner's login set counts: anyone with write access, or an app, could set
+ * one with the same name.
+ */
+export function qualityGateGaps(pull: Pick<LinkedPull, "statuses" | "checkRuns">, viewer: string, checksApp: number | null = null): string[] {
   // Without the owner's login no creator can be checked, so nothing passes.
   if (viewer.trim() === "") return QUALITY_CONTEXTS.map((context) => `${context} cannot be checked: the GitHub login is unknown`);
   const gaps: string[] = [];
   for (const context of QUALITY_CONTEXTS) {
+    const run = decisiveCheckRun(pull, context, checksApp);
+    if (run !== undefined) {
+      // The App's run decides alone: an owner status for the same context is not read.
+      if (run.status !== "completed" || run.conclusion !== "success") {
+        gaps.push(`${context} check run is ${run.status === "completed" ? (run.conclusion ?? "without a conclusion") : run.status}`);
+      }
+      continue;
+    }
     const status = pull.statuses.find((s) => s.context === context);
     if (status === undefined) gaps.push(`${context} not reported`);
     else if (status.creator.toLowerCase() !== viewer.toLowerCase()) gaps.push(`${context} was set by ${status.creator || "an unknown account"}, not ${viewer}`);

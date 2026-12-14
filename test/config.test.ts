@@ -54,6 +54,14 @@ describe("config", () => {
     await expect(loadConfig(paths.configFile)).rejects.toThrow(/must hold a JSON object/);
   });
 
+  it("takes a positive whole App id or null for github.checksApp.id, and defaults it to null", () => {
+    expect(parseConfig({}).github.checksApp.id).toBeNull();
+    expect(parseConfig({ github: {} }).github.checksApp.id).toBeNull();
+    expect(parseConfig({ github: { checksApp: { id: 123 } } }).github.checksApp.id).toBe(123);
+    expect(parseConfig({ github: { checksApp: { id: null } } }).github.checksApp.id).toBeNull();
+    for (const id of [0, -1, 1.5, "abc"]) expect(() => parseConfig({ github: { checksApp: { id } } }), String(id)).toThrow(ConfigError);
+  });
+
   it("rejects unknown keys, so a typo is not silently ignored", () => {
     expect(() => parseConfig({ maxWorkingSesions: 4 })).toThrow(ConfigError);
   });
