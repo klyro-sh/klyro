@@ -3,6 +3,7 @@ import { open, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import type { Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
+import { SECRET_PATTERNS } from "../secrets.js";
 import type { TrackService } from "../tracks/service.js";
 import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
 import { SessionRegistry } from "./registry.js";
@@ -36,8 +37,6 @@ export interface ReportDeps {
   readonly fs?: ResultFileSystem;
 }
 
-/** Text that looks like a GitHub token or a private key. */
-export const SECRET_PATTERNS = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "PRIVATE KEY-----"] as const;
 
 function inside(root: string, path: string): boolean {
   const rel = relative(root, path);

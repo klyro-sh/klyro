@@ -6,9 +6,9 @@ import { MAX_FACT } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
 import type { EventBus } from "../events/bus.js";
 import type { SessionActivity } from "../sessions/activity.js";
-import { cut, promptBox, screenRows } from "../sessions/screen-redact.js";
+import { promptBox, screenRows } from "../sessions/screen-redact.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
-import { safeText } from "../text.js";
+import { cut, safeText } from "../text.js";
 import { parseIssueRef } from "../tickets/ref.js";
 import type { ClerkState, StallCause, StallEntry } from "./state.js";
 

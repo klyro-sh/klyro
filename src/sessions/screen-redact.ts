@@ -1,5 +1,5 @@
-import { SECRET_PATTERNS } from "./report.js";
-import { safeText } from "../text.js";
+import { SECRET_PATTERNS } from "../secrets.js";
+import { cut, safeText } from "../text.js";
 
 /**
  * Reading a session's screen for the owner: where Claude Code's input box is,
@@ -56,15 +56,6 @@ export const SCREEN_SECRET_PATTERNS: readonly { test(line: string): boolean }[] 
 
 /** The narrowest screen a wrapped row is looked for on: sessions start 200 columns wide. */
 const WRAP_MIN_WIDTH = 80;
-
-/** `text` cut to `max` UTF-16 units, ending with U+2026 when cut, never in the middle of a surrogate pair. */
-export function cut(text: string, max: number): string {
-  if (text.length <= max) return text;
-  let head = text.slice(0, max - 1);
-  const last = head.charCodeAt(head.length - 1);
-  if (last >= 0xd800 && last <= 0xdbff) head = head.slice(0, -1);
-  return `${head}…`;
-}
 
 /**
  * The last 10 non-blank lines of a screen, for the owner: the input box, any
