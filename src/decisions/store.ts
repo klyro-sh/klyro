@@ -25,6 +25,14 @@ export class DecisionError extends Error {
   }
 }
 
+/** No decision has this id. */
+export class DecisionNotFoundError extends DecisionError {
+  constructor(id: string) {
+    super(`no decision ${id}`);
+    this.name = "DecisionNotFoundError";
+  }
+}
+
 export interface DecisionStoreDeps {
   /** `<state>/decisions`: one JSON file per decision. */
   readonly dir: string;
@@ -98,7 +106,7 @@ export class DecisionStore {
 
   async get(id: string): Promise<Decision> {
     const decision = await this.read(id);
-    if (decision === undefined) throw new DecisionError(`no decision ${id}`);
+    if (decision === undefined) throw new DecisionNotFoundError(id);
     return decision;
   }
 

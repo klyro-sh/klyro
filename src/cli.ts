@@ -20,6 +20,7 @@ import { registerOverlapCommands } from "./commands/overlaps.js";
 import { registerJanitorCommands } from "./commands/janitor.js";
 import { registerRoleCommands } from "./commands/roles.js";
 import { registerRemoteCommands } from "./commands/remote.js";
+import { registerMcpCommands } from "./commands/mcp.js";
 import { openApiText } from "./web/api.js";
 import { runProcess } from "./exec.js";
 import { resolvePaths } from "./paths.js";
@@ -196,6 +197,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
   registerMemoryCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerOverlapCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerRemoteCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerMcpCommands(program, deps, { out: deps.out, fail: deps.fail });
   program
     .command("api")
     .description("Klyro's HTTP API")

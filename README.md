@@ -195,6 +195,10 @@ Then watch the Now page. Questions wait under Decisions, and each PR merges once
 
 The same server exposes a versioned JSON API (`/api/v1`) with an OpenAPI document in [`api/openapi.json`](api/openapi.json) and a live event stream, for clients such as a mobile app.
 
+### Connect an MCP client
+
+Your own Claude Code, or another MCP client you start, can read Klyro through a read-only MCP server over stdio. Run `klyro mcp --install`: it prints the `claude mcp add` command to run, and changes nothing itself. The five tools read your tracks and their switches, a track's tickets, one ticket with its brief, the decision inbox, and one decision. Klyro's own sessions cannot start it; they read the same with the CLI.
+
 ## Your phone, over Tailscale
 
 Remote access is off by default. To reach Klyro from your phone:

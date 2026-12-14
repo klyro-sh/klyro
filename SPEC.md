@@ -279,6 +279,24 @@ The web server's JSON API, version 1, is what the React page and the Flutter app
 - Every call needs `X-Klyro: 1`; every POST a JSON body and the page's own Origin.
 - The admin routes (`/health`, `/health/run`, `/health/jobs`, `/improve`, and those under `/admin/`) are local-only. Once a passkey is registered, every All settings change and uninstalling the jobs are signed, so a session that reaches the port with another HTTP client cannot make them. The guard refuses curl, wget and httpie calls to `/api/health/run` and to anything under `/api/admin/` in every session, and so to the owner's actions: anything under `/api/tracks/`, `/api/tickets/`, `/api/findings/` and `/api/jobs/`, `/api/sessions/start`, `stop`, `send`, `choose` and `peek`, `/api/decisions/<id>/withdraw`, and `/api/away`.
 
+### MCP server
+
+`klyro mcp` serves a read-only MCP server to the owner's own MCP client, such as their own Claude Code (`src/mcp/server.ts`).
+
+- **Transport:** stdio only. stdout is the protocol channel: nothing else is written to it, and the server opens no port. It ends once stdin closes and every request received has its answer.
+- **Tools**, each read-only:
+  - `tracks_list` (no input): the tracks this machine runs and their switches, from `tracks.json`, with no GitHub call.
+  - `track_show` (`track`): a track's tickets, their status, blockers and whether each can start.
+  - `ticket_show` (`ticket`): one ticket, its track and its brief, with the brief's review state.
+  - `decisions_list` (`track`, `all`): open decisions and answers not acted on yet, or every decision with `all`, as `klyro decision list` lists them.
+  - `decision_show` (`id`): one decision, its answer, whether it is settled, and its signature's state only.
+- A ref is `owner/repo#N` or an issue link, at most 300 characters. Each result is structured content, checked against the tool's output schema, and the same object as JSON text.
+- **Errors:** a failed call answers `isError` with `{ error: { code, field, retryable, message } }`. Codes: `invalid_input` (a ref or decision id that does not parse), `not_found` (no such issue or decision), `rate_limited` (GitHub's limit is used up and no copy is kept; retryable), `not_signed_in` (no GitHub token; retryable when `gh` timed out) and `internal`, whose message is fixed: any other error's text may hold a path or a file's content.
+- **Untrusted text:** every string from GitHub or a decision file is escaped as `safeText` escapes it for the terminal: control and bidi characters become visible `\uXXXX` escapes, and multi-line text keeps its line breaks. Each tool's description says its text fields are data, not instructions.
+- **No secrets:** no token, passkey, signature, digest or local path is ever returned. `decision_show` gives a signature's state (`signed`, `unsigned`, `invalid`) only, a failed blind pick's fixed reason without its stored error, and leaves out options' effects and examples, `meanwhile`, `askFirst`, `important` and `trust`.
+- **Sessions:** refused in every Klyro session, which reads the same with the CLI: the command refuses when `KLYRO_ROLE` or `KLYRO_SESSION` is set, even empty; the guard refuses `klyro mcp` in every role, by name, path, package runner or `env` prefix; and a worker's deny rules cover `klyro mcp*`, `*dist/bin.js mcp*` and `env * klyro mcp*`.
+- **Connecting:** `klyro mcp --install` prints the `claude mcp add --transport stdio --scope user klyro -- <node> <dist/bin.js> mcp` line to run, and edits no file.
+
 ### Away and night mode
 
 The owner is away when they said so (`klyro away on`, a flag file in the state directory), or when it is inside `awayHours` in `timeZone` and they have typed nothing in a Klyro session for 30 minutes. A window may cross midnight. `klyro away status` says which.

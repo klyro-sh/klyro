@@ -28,6 +28,7 @@ import { Tmux } from "./sessions/tmux.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import { TrackRegistry } from "./tracks/registry.js";
 import { TrackService } from "./tracks/service.js";
+import type { McpServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
 import { detectPlatform, type Platform } from "./platform/index.js";
@@ -240,6 +241,33 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     clock: deps.clock ?? systemClock,
     escalations: async () => Object.values((await new ClerkStateStore(klyroFiles.clerk(deps.paths.stateDir)).read()).escalated),
   });
+}
+
+/**
+ * What `klyro mcp`'s tools read. The track service and the inbox are each built
+ * on first use and kept; a failure is dropped, so the next call tries again.
+ * Starting the server signs in to nothing, and `tracks_list` never does.
+ */
+export function mcpServices(deps: ContextDeps): McpServices {
+  let tracks: Promise<TrackService> | undefined;
+  let inbox: Promise<Inbox> | undefined;
+  return {
+    registry: trackRegistry(deps.paths),
+    tracks: () => {
+      tracks ??= createTrackService(deps);
+      return tracks.catch((error: unknown) => {
+        tracks = undefined;
+        throw error;
+      });
+    },
+    inbox: () => {
+      inbox ??= createInbox(deps).then((made) => made.inbox);
+      return inbox.catch((error: unknown) => {
+        inbox = undefined;
+        throw error;
+      });
+    },
+  };
 }
 
 /** Builds the services a command needs, signed in to GitHub. */

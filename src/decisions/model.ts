@@ -17,7 +17,8 @@ export const ASK_FIRST = ["merge", "production", "delete-data", "message-people"
 export type AskFirst = (typeof ASK_FIRST)[number];
 
 export const DECISION_ID = /^[a-z0-9][a-z0-9._-]{0,119}$/;
-const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** An option id; the MCP server returns one that matches it unescaped. */
+export const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 const issueRef = z.string().refine(
   (text) => {

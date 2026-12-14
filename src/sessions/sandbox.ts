@@ -267,6 +267,10 @@ export const WORKER_DENY: readonly string[] = [
   "Bash(klyro clerk*)",
   "Bash(klyro role *)",
   "Bash(klyro janitor*)",
+  // The MCP server is for the owner's own client; a session reads the same with the CLI.
+  "Bash(klyro mcp*)",
+  "Bash(*dist/bin.js mcp*)",
+  "Bash(env * klyro mcp*)",
   // Claude Code runs the plugin's hooks itself, not through Bash: only a worker writing another session's activity matches.
   "Bash(klyro hook*)",
 ];
