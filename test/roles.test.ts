@@ -467,6 +467,11 @@ describe("worker.small", () => {
     const { svc, stored } = await settings();
     await svc.setRole("worker.small", "effort", "low", "page");
     expect((await stored()).sessions.worker.small?.effort).toBe("low");
+    // Blank text unsets the model, and a padded name is stored trimmed, as the page sends it.
+    expect((await svc.setRole("worker.small", "model", "  ", "cli")).command).toBe("klyro role set worker.small model default");
+    expect((await stored()).sessions.worker.small?.model).toBeNull();
+    expect((await svc.setRole("worker.small", "model", " haiku ", "cli")).command).toBe("klyro role set worker.small model haiku");
+    expect((await stored()).sessions.worker.small?.model).toBe("haiku");
   });
 
   it("refuses another key or an unknown effort without touching the config or the log", async () => {

@@ -94,10 +94,12 @@ export class SettingsService {
   /**
    * `worker.small`: the model and effort of a worker started on a `size: small`
    * brief (`sessions.worker.small`). Its other settings are the worker's, and
-   * "default", "null" or "" stores null, which uses the worker's value.
+   * "default", "null" or "" stores null, which uses the worker's value. The value is
+   * trimmed first, as the Settings page trims it, so blank text unsets it too.
    */
-  private async setSmallWorker(key: string, value: string, by: ChangeSource): Promise<{ command: string }> {
+  private async setSmallWorker(key: string, given: string, by: ChangeSource): Promise<{ command: string }> {
     if (key !== "model" && key !== "effort") throw new RoleError(`${SMALL_WORKER} has only a model and an effort; its other settings are the worker's`);
+    const value = given.trim();
     const unset = value === "default" || value === "null" || value === "";
     if (key === "effort" && !unset && !(EFFORT_LEVELS as readonly string[]).includes(value)) {
       throw new RoleError(`${SMALL_WORKER}'s effort is one of ${EFFORT_LEVELS.join(", ")} or default`);

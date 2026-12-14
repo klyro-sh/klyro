@@ -244,12 +244,6 @@ function AwayHours({ current, apply }: { current: WebSettings["awayHours"]; appl
 }
 
 export function RoleSettings({ role, values, apply }: { role: "manager" | "worker" | "triage"; values: RoleValues & { readonly small?: SmallWorkerValues }; apply: Apply }) {
-  const [model, setModel] = useDraft(values.model ?? "");
-  const [effort, setEffort] = useDraft(values.effort ?? "");
-  const modelChange: SettingsChange | undefined =
-    model.trim() !== (values.model ?? "") ? { kind: "config", key: `sessions.${role}.model`, value: model.trim() === "" ? "null" : model.trim() } : undefined;
-  const effortChange: SettingsChange | undefined =
-    effort !== (values.effort ?? "") ? { kind: "config", key: `sessions.${role}.effort`, value: effort === "" ? "null" : effort } : undefined;
   const savedCompact = values.autoCompactPercent === null ? "" : String(values.autoCompactPercent);
   const [compact, setCompact] = useDraft(savedCompact);
   const [remote, setRemote] = useDraft(values.remoteControl);
@@ -260,19 +254,7 @@ export function RoleSettings({ role, values, apply }: { role: "manager" | "worke
   const fallback = role === "triage" ? "The manager's" : "Claude Code's default";
   return (
     <>
-      <Row label="Model" htmlFor={`setting-${role}-model`} {...(modelChange ? { change: modelChange } : {})} onSave={() => modelChange && void apply(modelChange)}>
-        <input id={`setting-${role}-model`} aria-label={`${title} model`} type="text" placeholder={fallback} value={model} onChange={(e) => setModel(e.target.value)} />
-      </Row>
-      <Row label="Effort" htmlFor={`setting-${role}-effort`} {...(effortChange ? { change: effortChange } : {})} onSave={() => effortChange && void apply(effortChange)}>
-        <select id={`setting-${role}-effort`} aria-label={`${title} effort`} value={effort} onChange={(e) => setEffort(e.target.value)}>
-          <option value="">{fallback}</option>
-          {EFFORTS.map((level) => (
-            <option key={level} value={level}>
-              {level}
-            </option>
-          ))}
-        </select>
-      </Row>
+      <ModelEffortRows id={`setting-${role}`} title={title} keys={{ model: `sessions.${role}.model`, effort: `sessions.${role}.effort` }} fallback={fallback} values={values} apply={apply} />
       <Row label="Auto-compact at (%)" htmlFor={`setting-${role}-compact`} {...(compactChange ? { change: compactChange } : {})} onSave={() => compactChange && void apply(compactChange)}>
         <input id={`setting-${role}-compact`} aria-label={`${title} auto-compact at (%)`} type="number" min={1} max={100} placeholder="Claude Code's default" value={compact} onChange={(e) => setCompact(e.target.value)} />
       </Row>
@@ -282,29 +264,56 @@ export function RoleSettings({ role, values, apply }: { role: "manager" | "worke
           <option value="owner">Your Claude Code setting</option>
         </select>
       </Row>
-      {role === "worker" && values.small !== undefined && <SmallWorkerSettings values={values.small} apply={apply} />}
+      {role === "worker" && values.small !== undefined && (
+        <>
+          <h4>Small tickets</h4>
+          <p className="muted">For a ticket whose brief says size: small. Empty uses the worker's.</p>
+          <ModelEffortRows
+            id="setting-worker-small"
+            title="Small tickets"
+            keys={{ model: "sessions.worker.small.model", effort: "sessions.worker.small.effort" }}
+            fallback="The worker's"
+            values={values.small}
+            apply={apply}
+          />
+        </>
+      )}
     </>
   );
 }
 
-/** The worker's model and effort for a ticket whose brief says `size: small` (`sessions.worker.small`). */
-function SmallWorkerSettings({ values, apply }: { values: SmallWorkerValues; apply: Apply }) {
+/**
+ * A model row and an effort row, for a session role or the worker's small
+ * tickets: an emptied field saves "null", which falls back on `fallback`.
+ */
+function ModelEffortRows({
+  id,
+  title,
+  keys,
+  fallback,
+  values,
+  apply,
+}: {
+  id: string;
+  title: string;
+  keys: { model: WebConfigKey; effort: WebConfigKey };
+  fallback: string;
+  values: SmallWorkerValues;
+  apply: Apply;
+}) {
   const [model, setModel] = useDraft(values.model ?? "");
   const [effort, setEffort] = useDraft(values.effort ?? "");
   const modelChange: SettingsChange | undefined =
-    model.trim() !== (values.model ?? "") ? { kind: "config", key: "sessions.worker.small.model", value: model.trim() === "" ? "null" : model.trim() } : undefined;
-  const effortChange: SettingsChange | undefined =
-    effort !== (values.effort ?? "") ? { kind: "config", key: "sessions.worker.small.effort", value: effort === "" ? "null" : effort } : undefined;
+    model.trim() !== (values.model ?? "") ? { kind: "config", key: keys.model, value: model.trim() === "" ? "null" : model.trim() } : undefined;
+  const effortChange: SettingsChange | undefined = effort !== (values.effort ?? "") ? { kind: "config", key: keys.effort, value: effort === "" ? "null" : effort } : undefined;
   return (
     <>
-      <h4>Small tickets</h4>
-      <p className="muted">For a ticket whose brief says size: small. Empty uses the worker's.</p>
-      <Row label="Model" htmlFor="setting-worker-small-model" {...(modelChange ? { change: modelChange } : {})} onSave={() => modelChange && void apply(modelChange)}>
-        <input id="setting-worker-small-model" aria-label="Small tickets model" type="text" placeholder="The worker's" value={model} onChange={(e) => setModel(e.target.value)} />
+      <Row label="Model" htmlFor={`${id}-model`} {...(modelChange ? { change: modelChange } : {})} onSave={() => modelChange && void apply(modelChange)}>
+        <input id={`${id}-model`} aria-label={`${title} model`} type="text" placeholder={fallback} value={model} onChange={(e) => setModel(e.target.value)} />
       </Row>
-      <Row label="Effort" htmlFor="setting-worker-small-effort" {...(effortChange ? { change: effortChange } : {})} onSave={() => effortChange && void apply(effortChange)}>
-        <select id="setting-worker-small-effort" aria-label="Small tickets effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
-          <option value="">The worker's</option>
+      <Row label="Effort" htmlFor={`${id}-effort`} {...(effortChange ? { change: effortChange } : {})} onSave={() => effortChange && void apply(effortChange)}>
+        <select id={`${id}-effort`} aria-label={`${title} effort`} value={effort} onChange={(e) => setEffort(e.target.value)}>
+          <option value="">{fallback}</option>
           {EFFORTS.map((level) => (
             <option key={level} value={level}>
               {level}
