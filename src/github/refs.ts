@@ -1,7 +1,8 @@
 /**
  * GitHub's refs: an issue or a pull request, keyed `owner/repo#n`. The only
- * place that reads that text. It imports nothing from node, so the web app
- * reads refs with the same rules.
+ * place that reads that text. Like src/refs.ts, it imports nothing from node
+ * (its one import, src/text.ts, has none), so the web app reads refs with the
+ * same rules.
  */
 import type { RefCodec } from "../refs.js";
 import { safeText } from "../text.js";
