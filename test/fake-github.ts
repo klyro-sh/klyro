@@ -74,6 +74,8 @@ export interface FakePull {
    * query's `withChecks` variable is true; the fake does not filter by App.
    */
   checkSuites?: Array<FakeCheckSuite | null>;
+  /** GitHub's count of the App's suites on the last commit; the fixtures' length when missing. */
+  checkSuitesTotal?: number;
   /** The oid of the PR's last commit; the head (`headRefOid`) when missing. */
   lastCommitOid?: string;
 }
@@ -81,7 +83,8 @@ export interface FakePull {
 /** A check suite as GraphQL returns it, with its latest runs. */
 export interface FakeCheckSuite {
   app: { databaseId: number } | null;
-  checkRuns: { nodes: Array<{ databaseId: number; name: string; status: string; conclusion: string | null } | null> };
+  /** `totalCount` is GitHub's count of latest runs in the suite; the nodes' length when missing. */
+  checkRuns: { totalCount?: number; nodes: Array<{ databaseId: number; name: string; status: string; conclusion: string | null } | null> };
 }
 
 /** A commit status as set through `POST /repos/{owner}/{repo}/statuses/{sha}`. */
@@ -365,7 +368,7 @@ export class FakeGitHub {
                   statusCheckRollup: p.checks === null ? null : { state: p.checks },
                   status: { contexts: this.contextsOf(p) },
                   // @include(if: $withChecks): GitHub leaves the field out when it is false.
-                  ...(body.variables["withChecks"] === true ? { checkSuites: { nodes: p.checkSuites ?? [] } } : {}),
+                  ...(body.variables["withChecks"] === true ? { checkSuites: this.checkSuitesOf(p) } : {}),
                 },
               },
             ],
@@ -381,6 +384,14 @@ export class FakeGitHub {
       return json(200, { data: { repository: { issue: { closedByPullRequestsReferences: { nodes } } } } });
     }
     return json(200, { errors: [{ message: `fake: unknown operation ${operation}` }] });
+  }
+
+  /** The fixtures as GraphQL's `checkSuites` connection, with each count GitHub would send. */
+  private checkSuitesOf(p: FakePull) {
+    const nodes = (p.checkSuites ?? []).map((s) =>
+      s === null ? null : { ...s, checkRuns: { totalCount: s.checkRuns.totalCount ?? s.checkRuns.nodes.length, nodes: s.checkRuns.nodes } },
+    );
+    return { totalCount: p.checkSuitesTotal ?? nodes.length, nodes };
   }
 
   /** The newest status per context on the PR's head, as GitHub's `Commit.status.contexts` lists them. */

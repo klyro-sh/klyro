@@ -170,6 +170,7 @@ const pull = (n: number, extra: Partial<LinkedPull> = {}): LinkedPull => ({
   conflicting: false,
   statuses: [],
   checkRuns: [],
+  checkRunsTruncated: false,
   ...extra,
 });
 

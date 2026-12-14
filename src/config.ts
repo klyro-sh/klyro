@@ -44,6 +44,9 @@ const workerSettings = z
   })
   .prefault({});
 
+/** The numeric id of the GitHub Actions App, whose check runs any workflow in a PR can create. */
+export const GITHUB_ACTIONS_APP_ID = 15368;
+
 export const configSchema = z.strictObject({
   version: z.literal(1).default(1),
   /** IANA time zone for away hours and daily jobs. Defaults to the machine's. */
@@ -199,7 +202,18 @@ export const configSchema = z.strictObject({
        * also counts that App's newest check run on a PR's head for each quality
        * gate context, and the run then decides alone (SPEC "Quality gate").
        */
-      checksApp: z.strictObject({ id: z.number().int().positive().nullable().default(null) }).prefault({}),
+      checksApp: z
+        .strictObject({
+          id: z
+            .number()
+            .int()
+            .positive()
+            // GitHub Actions' own App: a PR's workflow could post its runs, so it can never be the trusted App.
+            .refine((id) => id !== GITHUB_ACTIONS_APP_ID, "must be your own Klyro GitHub App's id, not GitHub Actions' (15368)")
+            .nullable()
+            .default(null),
+        })
+        .prefault({}),
     })
     .prefault({}),
   watchdog: z

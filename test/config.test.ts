@@ -59,6 +59,7 @@ describe("config", () => {
     expect(parseConfig({ github: {} }).github.checksApp.id).toBeNull();
     expect(parseConfig({ github: { checksApp: { id: 123 } } }).github.checksApp.id).toBe(123);
     expect(parseConfig({ github: { checksApp: { id: null } } }).github.checksApp.id).toBeNull();
+    expect(() => parseConfig({ github: { checksApp: { id: 15368 } } })).toThrow(/not GitHub Actions' \(15368\)/);
     for (const id of [0, -1, 1.5, "abc"]) expect(() => parseConfig({ github: { checksApp: { id } } }), String(id)).toThrow(ConfigError);
   });
 

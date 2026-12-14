@@ -30,7 +30,7 @@ import { formatIssueRef, parseIssueRef, type IssueRef } from "../src/tickets/ref
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
 import { depLine, depLines, isDependencyFact, packageJsonPatch, shownDependencies } from "./dependency-fixtures.js";
-import { FakeGitHub } from "./fake-github.js";
+import { FakeGitHub, type FakePull } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const TRACK = "o/r#1";
@@ -3151,6 +3151,15 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       ]);
     });
 
+    it("passes nothing while GitHub holds more of the App's suites or runs than were read", () => {
+      const pull = { statuses: ALL.map((c) => owner(c)), checkRuns: ALL.map((c, i) => run(c, i + 1)), checkRunsTruncated: true };
+      expect(qualityGateGaps(pull, "owner", APP)).toEqual(
+        ALL.map((c) => `${c} cannot be checked: the head has more check suites or runs from the App than Klyro reads`),
+      );
+      // Without the setting no run is read, so the owner's statuses decide as before.
+      expect(qualityGateGaps(pull, "owner", null)).toEqual([]);
+    });
+
     it("passes only a success conclusion: neutral is a gap", () => {
       expect(qualityGateGaps({ statuses: [], checkRuns: [run("klyro/security", 9, "neutral"), ...notSecurity] }, "owner", APP)).toEqual([
         "klyro/security check run is neutral",
@@ -3198,6 +3207,27 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       const [old] = await fetchLinkedPulls(client, parseIssueRef("o/r#3"), { checksApp: APP });
       expect(old?.checkRuns).toEqual([]);
       expect(old?.statuses).toEqual([]);
+    });
+
+    it("marks the runs truncated when GitHub counts more suites, or more runs in a suite, than it returned", async () => {
+      const gh = new FakeGitHub();
+      const cases: Array<[number, Partial<FakePull>]> = [
+        [2, { checkSuites: [appRuns()] }],
+        [3, { checkSuites: [appRuns()], checkSuitesTotal: 11 }],
+        [4, { checkSuites: [{ ...appRuns(), checkRuns: { ...appRuns().checkRuns, totalCount: 21 } }] }],
+        [5, { checkSuites: [appRuns()], checkSuitesTotal: 11, lastCommitOid: "f".repeat(40) }],
+      ];
+      for (const [n, fields] of cases) {
+        gh.addIssue(`o/r#${n}`);
+        gh.addPull(`o/r#${10 + n}`, { closes: [`o/r#${n}`], ...fields });
+      }
+      const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
+      const read = async (n: number, options = { checksApp: APP }) => (await fetchLinkedPulls(client, parseIssueRef(`o/r#${n}`), options))[0]?.checkRunsTruncated;
+      expect(await read(2)).toBe(false);
+      expect(await read(3)).toBe(true);
+      expect(await read(4)).toBe(true);
+      // Runs on an older commit are not read at all, so nothing is cut.
+      expect(await read(5)).toBe(false);
     });
 
     it("asks for no check suites without the App, and returns no runs", async () => {

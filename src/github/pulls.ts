@@ -69,6 +69,11 @@ export interface LinkedPull {
    * empty without one, and empty when the last commit is not the head.
    */
   readonly checkRuns: readonly CheckRunSummary[];
+  /**
+   * GitHub holds more of the App's suites, or more latest runs in a suite,
+   * than were read: an unread run may be newer than every one read.
+   */
+  readonly checkRunsTruncated: boolean;
 }
 
 /** How many of the App's suites, and latest runs per suite, are read; a run not read is not counted. */
@@ -88,7 +93,8 @@ query KlyroLinkedPulls($owner: String!, $repo: String!, $number: Int!, $withChec
           repository { nameWithOwner defaultBranchRef { name } }
           commits(last: 1) { nodes { commit { oid statusCheckRollup { state } status { contexts { context state description creator { login } } }
             checkSuites(first: ${CHECK_SUITES_PER_HEAD}, filterBy: {appId: $checksApp}) @include(if: $withChecks) {
-              nodes { app { databaseId } checkRuns(first: ${CHECK_RUNS_PER_SUITE}, filterBy: {checkType: LATEST}) { nodes { databaseId name status conclusion } } }
+              totalCount
+              nodes { app { databaseId } checkRuns(first: ${CHECK_RUNS_PER_SUITE}, filterBy: {checkType: LATEST}) { totalCount nodes { databaseId name status conclusion } } }
             } } } }
           closingIssuesReferences(first: 1) { totalCount }
           latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { state author { login } commit { oid } } }
@@ -118,7 +124,7 @@ interface GqlPull {
         oid: string;
         statusCheckRollup: { state: string } | null;
         status?: { contexts: Array<{ context: string; state: string; description?: string | null; creator: { login: string } | null }> } | null;
-        checkSuites?: { nodes: Array<GqlCheckSuite | null> | null } | null;
+        checkSuites?: { totalCount?: number | null; nodes: Array<GqlCheckSuite | null> | null } | null;
       };
     } | null> | null;
   };
@@ -131,6 +137,7 @@ interface GqlPull {
 interface GqlCheckSuite {
   app: { databaseId: number | null } | null;
   checkRuns: {
+    totalCount?: number | null;
     nodes: Array<{ databaseId: number | null; name: string; status: string; conclusion: string | null } | null> | null;
   } | null;
 }
@@ -201,7 +208,16 @@ function toPull(node: GqlPull): LinkedPull {
         : [],
     // Runs on another commit than the head say nothing about the head.
     checkRuns: head?.oid === node.headRefOid ? checkRuns(head.checkSuites?.nodes ?? []) : [],
+    checkRunsTruncated: head?.oid === node.headRefOid && truncated(head.checkSuites),
   };
+}
+
+/** Whether GitHub counts more suites, or more runs in a suite read, than it returned. */
+function truncated(suites: { totalCount?: number | null; nodes: Array<GqlCheckSuite | null> | null } | null | undefined): boolean {
+  if (suites === null || suites === undefined) return false;
+  const nodes = suites.nodes ?? [];
+  if ((suites.totalCount ?? 0) > nodes.length) return true;
+  return nodes.some((suite) => suite !== null && (suite.checkRuns?.totalCount ?? 0) > (suite.checkRuns?.nodes ?? []).length);
 }
 
 /** The runs of every suite whose App GitHub names; a suite with no App, or a run with no id, is dropped. */
