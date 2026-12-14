@@ -72,7 +72,9 @@ export function repoTrustQuestion(repo: string, track: string, now: number) {
     ],
     recommended: STANDING,
     recommendedBecause: "You chose standing approvals per repository (decision repo-level-folder-trust); every folder still passes the per-folder checks.",
-    meanwhile: "The clerk asks you for each worker folder, as before.",
+    // The manager's ruling on PR #113 (finding vlzkbzf546u2); klyro-sh/klyro#110 drops the second sentence when it ships.
+    meanwhile:
+      "The clerk asks you for each worker folder, as before. It does not use this approval until klyro-sh/klyro#110 ships, and the 30 days run from when this was asked.",
   };
 }
 

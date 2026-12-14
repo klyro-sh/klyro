@@ -92,6 +92,9 @@ describe("klyro repo-trust ask", () => {
     expect(json.posted.options.map((o: { id: string }) => o.id)).toEqual(["standing", "ask-each-time"]);
     expect(json.posted.options[0].effect).toBe(SIGNED_EFFECT);
     expect(STANDING_EFFECT).toBe(SIGNED_EFFECT);
+    expect(json.posted.meanwhile).toBe(
+      "The clerk asks you for each worker folder, as before. It does not use this approval until klyro-sh/klyro#110 ships, and the 30 days run from when this was asked.",
+    );
   });
 
   it("is always signed, even on a track that turned signatures off", async () => {
