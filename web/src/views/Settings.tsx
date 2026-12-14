@@ -298,7 +298,7 @@ function ModelEffortRows({
   title: string;
   keys: { model: WebConfigKey; effort: WebConfigKey };
   fallback: string;
-  values: SmallWorkerValues;
+  values: Pick<RoleValues, "model" | "effort">;
   apply: Apply;
 }) {
   const [model, setModel] = useDraft(values.model ?? "");
