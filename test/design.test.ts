@@ -282,11 +282,22 @@ function componentSafetyViolations(source: string, file: string): string[] {
   const checks: Array<[RegExp, string]> = [
     [/\btabIndex=(\{\s*-|"-)/g, "a negative tabIndex"],
     [/style=\{\{/g, "a style attribute"],
+    [/setAttribute\(\s*["'`]style["'`]/g, "a style attribute"],
     [/dangerouslySetInnerHTML/g, "dangerouslySetInnerHTML"],
     [/\b(href|src)=/g, "an href or src attribute"],
   ];
   for (const [pattern, why] of checks) {
     for (const m of source.matchAll(pattern)) found.push(`${file}:${line(m.index)} ${why}`);
+  }
+  // Tabs' roving tabindex computes -1; only tabs.tsx may, and never as a literal.
+  if (file !== "tabs.tsx") {
+    for (const m of source.matchAll(/\btabIndex=\{(?!\s*-)[^}]*-\s*\d/g)) found.push(`${file}:${line(m.index)} a negative tabIndex`);
+  }
+  // Only menu.tsx writes a style, and only the top and left placePopover computes.
+  for (const m of source.matchAll(/\.style\./g)) {
+    const rest = source.slice(m.index);
+    if (file === "menu.tsx" && /^\.style\.setProperty\("(top|left)", /.test(rest)) continue;
+    found.push(`${file}:${line(m.index)} a style write other than top or left`);
   }
   return found;
 }
@@ -296,7 +307,7 @@ describe("the components", async () => {
   const css = await readFile(join(COMPONENTS, "components.css"), "utf8");
 
   it("give every focusable class its own focus outline", () => {
-    for (const cls of ["k-button", "k-icon-button", "k-input", "k-checkbox", "k-toggle", "k-table-wrap"]) {
+    for (const cls of ["k-button", "k-icon-button", "k-input", "k-checkbox", "k-toggle", "k-table-wrap", "k-tab", "k-tabpanel", "k-menu-item"]) {
       const decls = declsFor(css, `.${cls}:focus-visible`);
       expect(decls.outline, cls).toBe("2px solid var(--accent)");
       expect(decls["outline-offset"], cls).toBe("2px");
@@ -346,6 +357,11 @@ describe("the components", async () => {
       "<button onClick={go} tabIndex={0} />",
       "<div onKeyDown={(e) => f(e)} onClick={go} />",
       "<span title={a > b ? \"x\" : \"y\"}>{(e) => e}</span>",
+      'el.style.color = "red";',
+      'el.style.setProperty("width", w);',
+      'el.setAttribute("style", s);',
+      "<button tabIndex={a ? 0 : -1} />",
+      'el.style.setProperty("top", t);',
     ].join("\n");
     expect(componentSafetyViolations(sample, "x.tsx").sort()).toEqual(
       [
@@ -358,7 +374,21 @@ describe("the components", async () => {
         "x.tsx:7 an href or src attribute",
         "x.tsx:8 an href or src attribute",
         "x.tsx:10 onClick on a div or span",
+        "x.tsx:12 a style write other than top or left",
+        "x.tsx:13 a style write other than top or left",
+        "x.tsx:14 a style attribute",
+        "x.tsx:15 a negative tabIndex",
+        "x.tsx:16 a style write other than top or left",
       ].sort(),
     );
+    // menu.tsx may set top and left, and tabs.tsx may compute a -1 tabIndex; nothing else changes for them.
+    const menu = componentSafetyViolations(sample, "menu.tsx");
+    expect(menu).toContain("menu.tsx:13 a style write other than top or left");
+    expect(menu).toContain("menu.tsx:15 a negative tabIndex");
+    expect(menu).not.toContain("menu.tsx:16 a style write other than top or left");
+    const tabs = componentSafetyViolations(sample, "tabs.tsx");
+    expect(tabs).toContain("tabs.tsx:3 a negative tabIndex");
+    expect(tabs).toContain("tabs.tsx:16 a style write other than top or left");
+    expect(tabs).not.toContain("tabs.tsx:15 a negative tabIndex");
   });
 });

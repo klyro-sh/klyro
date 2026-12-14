@@ -8,7 +8,7 @@
 .k-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Sizes count padding and border, as styles.css sets for the page, so a 100% field fits its container. */
-.k-button, .k-icon-button, .k-field, .k-input, .k-checkbox, .k-toggle, .k-toggle::after, .k-badge, .k-card, .k-table-wrap, .k-table, .k-table th, .k-table td, .k-empty, .k-loading, .k-error-state { box-sizing: border-box; }
+.k-button, .k-icon-button, .k-field, .k-input, .k-checkbox, .k-toggle, .k-toggle::after, .k-badge, .k-card, .k-table-wrap, .k-table, .k-table th, .k-table td, .k-empty, .k-loading, .k-error-state, .k-dialog, .k-menu, .k-menu-item, .k-tab, .k-tabpanel, .k-toast-region, .k-toast { box-sizing: border-box; }
 
 /* Button. */
 .k-button { font: inherit; font-size: var(--text-md); line-height: 1.5; border: 1px solid transparent; border-radius: var(--radius-sm); padding: var(--space-3) var(--space-6); margin: 0; cursor: pointer; }
@@ -79,3 +79,35 @@ textarea.k-input { margin: 0; min-height: 4rem; resize: vertical; }
 .k-loading { color: var(--muted); font-size: var(--text-sm); margin: 0; }
 .k-error-state { background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad); border-radius: var(--radius); padding: var(--space-5); }
 .k-error-state > p { margin: 0 0 var(--space-2); }
+
+/* Dialog: a modal native <dialog>, in the top layer while open. */
+.k-dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-2); padding: var(--space-6) var(--space-7); z-index: var(--z-dialog); width: 100%; max-width: 40rem; }
+.k-dialog::backdrop { background: var(--backdrop); }
+.k-dialog-title { font-size: var(--text-lg); font-weight: 600; margin: 0 0 var(--space-5); }
+.k-dialog-body { display: grid; gap: var(--space-5); }
+.k-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-4); margin: var(--space-6) 0 0; }
+
+/* Menu: a popover placed by placePopover's top and left; margin and inset undo the popover's centring. */
+.k-menu-root { display: inline-block; }
+.k-menu { position: fixed; inset: auto; margin: 0; display: grid; min-width: 10rem; max-width: 20rem; padding: var(--space-2); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: var(--shadow-1); z-index: var(--z-sticky); }
+.k-menu-item { font: inherit; font-size: var(--text-sm); text-align: left; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); margin: 0; cursor: pointer; }
+.k-menu-item:hover, .k-menu-item:focus { background: var(--bg); }
+.k-menu-item-danger { color: var(--bad); }
+.k-menu-item[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.k-menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Tabs: the selected tab is marked by the accent. */
+.k-tablist { display: flex; flex-wrap: wrap; gap: var(--space-2); border-bottom: 1px solid var(--line); margin: 0 0 var(--space-5); }
+.k-tab { font: inherit; font-size: var(--text-sm); color: var(--muted); background: transparent; border: none; border-bottom: 2px solid transparent; padding: var(--space-3) var(--space-5); margin: 0; cursor: pointer; }
+.k-tab:hover { color: var(--text); }
+.k-tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+.k-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-tabpanel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Toast: a polite live region at the bottom right; outside the top layer, so under an open modal dialog. */
+.k-toast-region { position: fixed; left: var(--space-6); right: var(--space-6); bottom: var(--space-6); z-index: var(--z-toast); display: grid; gap: var(--space-4); max-width: 20rem; margin: 0 0 0 auto; pointer-events: none; }
+.k-toast { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); font-size: var(--text-sm); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-2); padding: var(--space-4) var(--space-5); pointer-events: auto; }
+.k-toast-message { overflow-wrap: anywhere; }
+.k-toast-neutral { background: var(--panel); color: var(--text); }
+.k-toast-good { background: var(--good-soft); color: var(--good); }
+.k-toast-bad { background: var(--bad-soft); color: var(--bad); }
