@@ -51,11 +51,11 @@ export function dependencyChanges(files: readonly PullFile[]): string[] {
     const detector = DETECTORS.find((d) => d.match.test(file.filename));
     if (detector === undefined) continue;
     if (file.status === "removed") {
-      if (detector.removalCounts === true) out.push(`${file.filename}: removed${HAND_CHECK}`);
+      if (detector.removalCounts === true) out.push(`${file.filename}: ${REMOVED_LINE}`);
       continue;
     }
     if (file.patch === undefined || file.patch === "") {
-      out.push(`${file.filename}: changed, but GitHub sent no diff to read (too large)${HAND_CHECK}`);
+      out.push(`${file.filename}: ${NO_DIFF_LINE}`);
       continue;
     }
     for (const change of detector.read(file.filename, file.patch)) out.push(`${file.filename}: ${change}`);
@@ -81,7 +81,15 @@ export function moreCount(line: string): number | undefined {
 }
 
 /** The ends of a line that asks the owner to check it by hand, and of a package resolved from an unusual host. */
-const HAND_CHECK = "; check it by hand";
+export const HAND_CHECK = "; check it by hand";
+/** The lines the detectors write for a hand check, after the file; `markerTail` reads the same texts. */
+export const REMOVED_LINE = `removed${HAND_CHECK}`;
+export const NO_DIFF_LINE = `changed, but GitHub sent no diff to read (too large)${HAND_CHECK}`;
+export const touchedLine = (plus: number, minus: number): string => `changed (${plus} lines added, ${minus} removed)${HAND_CHECK}`;
+export const scriptLine = (name: string): string => `script "${name}" changed${HAND_CHECK}`;
+
+/** A text as a regex that matches only itself. */
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const RESOLVED_FROM = ", resolved from ";
 
 /** Whether `dependencyChanges` marked the line as needing a look: a hand check or an unusual registry. */
@@ -90,8 +98,9 @@ function isRisky(line: string): boolean {
 }
 
 /** The hand-check line forms only `touched` and `packageJson` write. */
-const TOUCHED_LINE = /^changed \(\d+ lines added, \d+ removed\); check it by hand$/;
-const SCRIPT_LINE = /^script "[^"]*" changed; check it by hand$/;
+// Built from the writers themselves, with a stand-in for the parts that vary.
+const TOUCHED_LINE = new RegExp(`^${literal(touchedLine(0, 1)).replace("0", "\\d+").replace("1", "\\d+")}$`);
+const SCRIPT_LINE = new RegExp(`^${literal(scriptLine("\u0000")).replace("\u0000", '[^"]*')}$`);
 
 /**
  * A line's file and the rest: the shortest start, up to a ": ", that a
@@ -116,8 +125,8 @@ export function markerTail(line: string): string | undefined {
   const parts = lineParts(line);
   if (parts === undefined) return undefined;
   const { detector, rest } = parts;
-  if (rest === `changed, but GitHub sent no diff to read (too large)${HAND_CHECK}`) return HAND_CHECK;
-  if (rest === `removed${HAND_CHECK}` && detector.removalCounts === true) return HAND_CHECK;
+  if (rest === NO_DIFF_LINE) return HAND_CHECK;
+  if (rest === REMOVED_LINE && detector.removalCounts === true) return HAND_CHECK;
   if (detector.read === touched && TOUCHED_LINE.test(rest)) return HAND_CHECK;
   if (detector.read === packageJson && SCRIPT_LINE.test(rest)) return HAND_CHECK;
   // A lockfile is the PR's own text: a host named in it counts wherever packageLock put it.
@@ -250,7 +259,7 @@ function packageJson(_file: string, patch: string): string[] {
     (line.kind === "+" ? added : removed).push([name, spec]);
   }
   const changedScripts = [...scripts].filter(([, [before, after]]) => after !== undefined && after !== before).map(([name]) => name);
-  return [...describe(added, removed), ...changedScripts.map((name) => `script "${name}" changed${HAND_CHECK}`)];
+  return [...describe(added, removed), ...changedScripts.map(scriptLine)];
 }
 
 /** Where npm and Yarn packages come from; a `resolved` URL elsewhere is named. */
@@ -332,7 +341,7 @@ function touched(_file: string, patch: string): string[] {
   const lines = diffLines(patch);
   const plus = lines.filter((l) => l.kind === "+").length;
   const minus = lines.filter((l) => l.kind === "-").length;
-  return plus + minus === 0 ? [] : [`changed (${plus} lines added, ${minus} removed)${HAND_CHECK}`];
+  return plus + minus === 0 ? [] : [touchedLine(plus, minus)];
 }
 
 function requirementsTxt(_file: string, patch: string): string[] {
