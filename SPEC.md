@@ -453,6 +453,8 @@ Every run, from the terminal or the page, writes its status to `<state>/update/s
 
 ## Threat model
 
+Each attack path, its defence and its proof, with the gaps still open: [docs/security/threat-model.md](docs/security/threat-model.md).
+
 Klyro runs on the owner's own machine, and every session on it is trusted. Findings that need a hostile local process or a hand-forged state file are out of scope. In scope: secrets in the repo or logs, file and network permissions, and anything reachable from outside the machine, including input from GitHub.
 
 The web terminal types into sessions, so it is served on the loopback listener only, to the localhost page only (Host and Origin checked on the WebSocket upgrade), and only for sessions in Klyro's registry; over Tailscale a session's screen can be read but nothing can be typed (see "API"). Only the localhost Sessions page's HTML (`/sessions`, which the app loads as a page of its own) carries a Content-Security-Policy that allows inline styles (`style-src-elem` and `style-src-attr`), which xterm.js needs: it sizes its cells with `<style>` elements and colours 24-bit text with style attributes. Scripts still come only from the page's own origin. Every other page and answer, and the Tailscale page, keep the strict policy with `style-src 'self'`; the Tailscale page shows a session's screen as plain text, without xterm.js.

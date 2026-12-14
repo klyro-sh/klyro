@@ -222,7 +222,7 @@ Klyro assumes your machine and every session on it are yours. What it guards aga
 - **Only the clerk merges,** and only what is green, approved by someone other than its author, and settled. With `requireSignature` on, a merge needs your passkey-signed answer.
 - **`klyro doctor` checks your branch protection.** It names each repo whose default branch does not require a pull request, an approval and a status check, or lets admins bypass them. To keep a bypass on purpose, press Keep the bypass on the Health page, or run `klyro config set github.acceptedBypass '["owner/repo"]'`.
 
-The full threat model is in [SPEC.md](SPEC.md#threat-model).
+The full threat model is in [SPEC.md](SPEC.md#threat-model). [docs/security/threat-model.md](docs/security/threat-model.md) lists each attack path with its defence and the gaps still open, [docs/security/evidence.md](docs/security/evidence.md) links each defence to the test or setting that proves it, and [SECURITY.md](SECURITY.md) says how to report a vulnerability.
 
 ## Configuration
 
