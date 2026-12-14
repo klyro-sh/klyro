@@ -7,7 +7,6 @@ import { NpmTasks } from "@zuke/npm";
 import { TscTasks } from "@zuke/tsc";
 import { ViteTasks } from "@zuke/vite";
 import { VitestTasks } from "@zuke/vitest";
-import { readFile } from "node:fs/promises";
 
 /**
  * The branch a pull request merges into (GITHUB_BASE_REF on a pull_request
@@ -80,11 +79,11 @@ class KlyroBuild extends Build {
   proof = target()
     .description("Run the tests klyro prove runs: every suite but those in test/local-port-suites.json, which bind a local port")
     .executes(async () => {
-      const suites: unknown = JSON.parse(await readFile("test/local-port-suites.json", "utf8"));
-      if (!Array.isArray(suites) || !suites.every((f): f is string => typeof f === "string" && f !== "")) {
-        throw new Error("test/local-port-suites.json must be a JSON array of test file paths");
-      }
-      await VitestTasks.run((s) => s.args(...suites.flatMap((f) => ["--exclude", f])));
+      // One "--exclude" per suite in test/local-port-suites.json; test/proof.test.ts unit-tests the argv.
+      // Node runs build.ts with type stripping, which needs the .ts suffix; tsc reads the types through the .js path.
+      const suites = (await import("./test/local-port-suites" + ".ts")) as typeof import("./test/local-port-suites.js");
+      const excludes = suites.proofExcludeArgs(await suites.readLocalPortSuites());
+      await VitestTasks.run((s) => s.args(...excludes));
     });
 
   compile = target()

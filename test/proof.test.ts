@@ -27,6 +27,7 @@ import {
 import { isTestPath } from "../src/quality/report.js";
 import { EXCLUDED_COMMANDS, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { FakeClock, tempPaths } from "./helpers.js";
+import { proofExcludeArgs, readLocalPortSuites } from "./local-port-suites.js";
 
 const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 
@@ -663,7 +664,7 @@ describe("Klyro's own proof settings", () => {
   let tests: string[] = [];
 
   beforeAll(async () => {
-    listed = JSON.parse(await readFile(join(REPO, "test", "local-port-suites.json"), "utf8")) as string[];
+    listed = await readLocalPortSuites();
     const parsed = parseProofSettings(await readFile(join(REPO, ".klyro", "proof.json"), "utf8"));
     if (!("settings" in parsed)) throw new Error(parsed.problem);
     tests = parsed.settings.tests ?? [];
@@ -711,5 +712,14 @@ describe("Klyro's own proof settings", () => {
     const build = await readFile(join(REPO, "build.ts"), "utf8");
     expect(build).toContain("test/local-port-suites.json");
     expect(build).toContain('"--exclude"');
+    expect(build).toContain("suites.proofExcludeArgs(await suites.readLocalPortSuites())");
+    expect(build).toContain("s.args(...excludes)");
+  });
+
+  it("passes vitest one --exclude per listed suite, and nothing else", () => {
+    expect(proofExcludeArgs(["test/a.test.ts", "test/b.test.ts"])).toEqual(["--exclude", "test/a.test.ts", "--exclude", "test/b.test.ts"]);
+    expect(proofExcludeArgs([])).toEqual([]);
+    expect(proofExcludeArgs(listed)).toEqual(listed.flatMap((suite) => ["--exclude", suite]));
+    expect(proofExcludeArgs(listed)).toHaveLength(10);
   });
 });
