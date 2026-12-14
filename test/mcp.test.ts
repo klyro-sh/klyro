@@ -228,6 +228,18 @@ describe("the MCP server's tools", () => {
     expect(JSON.stringify(result)).not.toMatch(/[\u{E0000}-\u{E007F}️]/u);
   });
 
+  it("escapes hidden characters in fallbacks too: an answer that is no option id, and an error echoing the input", async () => {
+    const hidden = "\u{E0041}";
+    const odd = decision({ id: "d3" }, { status: "answered", answer: { chosen: `x${hidden}`, note: "", at: "2026-12-10T12:05:00.000Z", by: "cli" } });
+    const store = { list: async () => [{ ...odd, rawPosted: {} }] } as unknown as DecisionStore;
+    const client = await connect(fakes({ store }).services);
+    const listed = await call(client, "decisions_list", {});
+    expect((listed.structuredContent?.decisions as Array<{ answered: string }>)[0]?.answered).toBe("x\\u{e0041}");
+    const bad = await call(client, "ticket_show", { ticket: `nope${hidden}` });
+    expect(errorOf(bad).message).toContain("nope\\u{e0041}");
+    expect(JSON.stringify([listed, bad])).not.toMatch(/[\u{E0000}-\u{E007F}]/u);
+  });
+
   it("decision_show escapes session text, hides a failed blind pick's error and leaves out local fields", async () => {
     const failed = decision({ id: "d1", session: `w${RLO}1`, important: true }, { blindPick: { state: "failed", error: "spawn /Users/x/claude ENOENT" } });
     const client = await connect(fakes({ views: { d1: view(failed) } }).services);

@@ -55,11 +55,11 @@ function ref(value: IssueRef | string): string {
   try {
     return formatIssueRef(parseIssueRef(value));
   } catch {
-    return safeText(value);
+    return line(value);
   }
 }
 
-const optionId = (id: string): string => (OPTION_ID.test(id) ? id : safeText(id));
+const optionId = (id: string): string => (OPTION_ID.test(id) ? id : line(id));
 
 // Output schemas: what each tool returns, checked before it is sent.
 
@@ -183,7 +183,7 @@ class InputError extends Error {}
 const INTERNAL = "internal error; run the same read with the klyro CLI to see why";
 
 function firstLine(error: Error): string {
-  return safeText(error.message.split("\n")[0] ?? "");
+  return line(error.message.split("\n")[0] ?? "");
 }
 
 function toolError(error: unknown, field: string | null): ToolError {
