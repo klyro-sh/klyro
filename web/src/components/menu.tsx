@@ -109,7 +109,9 @@ export function Menu({ label, icon, items, className }: MenuProps) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const panel = event.currentTarget;
     if (event.key === "Escape") {
+      // Stopped here, so a Menu inside a Dialog closes only itself.
       event.preventDefault();
+      event.stopPropagation();
       close();
       return;
     }
@@ -137,6 +139,13 @@ export function Menu({ label, icon, items, className }: MenuProps) {
     "aria-controls": open ? menuId : undefined,
     onPointerDown: () => {
       openAtPress.current = open;
+    },
+    // A press that ends without a click must not leave its record for the next keyboard click.
+    onPointerCancel: () => {
+      openAtPress.current = undefined;
+    },
+    onKeyDown: () => {
+      openAtPress.current = undefined;
     },
     onClick: () => {
       const wasOpen = openAtPress.current ?? open;

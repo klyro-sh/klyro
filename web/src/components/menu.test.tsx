@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type AnchorRect, Menu, type MenuItem, placePopover, type Size } from "./index";
+import { type AnchorRect, Dialog, Menu, type MenuItem, placePopover, type Size } from "./index";
 
 const PHONE: Size = { width: 360, height: 640 };
 const DESKTOP: Size = { width: 1280, height: 800 };
@@ -201,6 +201,36 @@ describe("Menu", () => {
     fireEvent.pointerDown(trigger());
     fireEvent.click(trigger());
     expect(screen.queryByRole("menu")).not.toBeNull();
+  });
+
+  it("opens on a keyboard click after a press that ended without a click", () => {
+    render(<Menu label="Actions" items={items()} />);
+    openMenu();
+    fireEvent.pointerDown(trigger());
+    const toggle = new Event("toggle");
+    Object.defineProperty(toggle, "newState", { value: "closed" });
+    fireEvent(screen.getByRole("menu"), toggle);
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.keyDown(trigger(), { key: "Enter" });
+    fireEvent.click(trigger());
+    expect(screen.queryByRole("menu")).not.toBeNull();
+    expect(trigger().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("closes only itself on Escape inside a Dialog", () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog open title="Ticket" onClose={onClose}>
+        <Menu label="Actions" items={items()} />
+      </Dialog>,
+    );
+    openMenu();
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    fireEvent(item("Pause"), escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Ticket" })).not.toBeNull();
   });
 
   it("closes on a second trigger click", () => {
