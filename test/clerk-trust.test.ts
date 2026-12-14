@@ -1370,8 +1370,8 @@ describe("the texts", () => {
     expect(spec).not.toContain("asks once per repo");
     expect(spec).not.toContain("only from the owner's passkey-signed answer to the clerk's trust decision");
     expect(spec).not.toContain("Klyro never answers that prompt");
-    const changes = await readdir(join(root, "changes"));
-    const entries = await Promise.all(changes.filter((f) => f.endsWith(".md") && f !== "README.md").map((f) => readFile(join(root, "changes", f), "utf8")));
-    expect(entries.some((e) => e.includes("klyro repo-trust ask") && /^type: feature$/m.test(e))).toBe(true);
+    const entry = await readFile(join(root, "changes", "klyro-110.md"), "utf8");
+    expect(entry).toMatch(/^type: feature$/m);
+    expect(entry).toContain("no longer stop at Claude Code's folder-trust prompt");
   });
 });
