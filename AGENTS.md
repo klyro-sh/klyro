@@ -69,7 +69,7 @@ flowchart LR
 | `src/tracks/`, `src/tickets/` | The track registry (`tracks.json`) and service; ticket refs, statuses, briefs and their review hash. |
 | `src/pipeline/` | The runner, the clerk, `clerk.json` state, dependency checks on PR heads, and the overlap check (`overlaps.ts`: tickets of one repo whose briefs or PRs name the same files, and `overlaps.json`); `actions.ts` holds the runner and clerk runs, merge approval and status moves that the CLI and the page share. |
 | `src/sessions/` | Starting, messaging and stopping sessions under tmux; worktrees; the session registry and activity watch; the per-session settings file and sandbox (`sandbox.ts`); git that runs outside the sandbox safely (`safe-git.ts`). |
-| `src/plugin/` | The code behind the plugin's hooks: the guard (`hooks.ts`, `guard-hook.ts`) and activity records. |
+| `src/plugin/` | The code behind the plugin's hooks: the guard (`hooks.ts`, `guard-hook.ts`, and `heredocs.ts`, which finds the heredoc bodies the shell reads) and activity records. |
 | `src/decisions/` | The decision store and inbox, the blind pick, local and remote passkeys (WebAuthn). |
 | `src/events/` | The per-track event bus (`events/*.jsonl`) with counted ids, wait and ack. |
 | `src/quality/` | The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result; the scenario result that sets `klyro/scenario` (`scenario.ts`); the revert check behind `klyro prove` (`proof.ts`). |

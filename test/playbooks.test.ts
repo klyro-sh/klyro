@@ -1268,6 +1268,9 @@ describe("heredocs, read as the shell reads them", () => {
     for (const command of ["cat <<A ".repeat(20000) + "\ngh pr merge 1", "cat <<A\n".repeat(20000) + "gh pr merge 1"]) {
       expect(readHeredocs(command).command).toContain("gh pr merge 1");
     }
+    // Many openers waiting on one line, then many closing parens: each close is one check, not one per opener.
+    const parens = "cat " + "<<A ".repeat(20000) + "()".repeat(20000) + "\ngh pr merge 1";
+    expect(readHeredocs(parens).command).toContain("gh pr merge 1");
     const reason = guardBash("gh pr merge 1", "worker");
     expect(guardBash("cat <<A ".repeat(2000) + "\ngh pr merge 1", "worker")).toBe(reason);
     expect(guardBash("cat <<A\n".repeat(2000) + "gh pr merge 1", "worker")).toBe(reason);
