@@ -324,6 +324,13 @@ describe("brief lines", () => {
     expect(parseBrief(`ships: none\n\n${WRITABLE}`, "write").ships).toBe("none");
   });
 
+  it("leaves no write-mode refusal of ships: none in any source file", async () => {
+    const root = join(pluginDir(), "..", "src");
+    const files = (await readdir(root, { recursive: true })).filter((f) => /\.tsx?$/.test(f));
+    expect(files.length).toBeGreaterThan(10);
+    for (const file of files) expect(await readFile(join(root, file), "utf8"), file).not.toContain("cannot be written yet");
+  });
+
   it("refuses ships: none with a scenario, in both modes", () => {
     const withScenario = `ships: none\n\n${WRITABLE}\n## Scenario\n\n1. Run \`x\`\n`;
     for (const mode of ["read", "write"] as const) {

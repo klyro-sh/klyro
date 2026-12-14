@@ -54,6 +54,13 @@ describe("the guard keeps the result marker to klyro worker report", () => {
     for (const command of refusedCalls()) expect(guardBash(command, "worker", context), command).toBe(REASON);
   });
 
+  it("reads a -F body file written straight after the flag", () => {
+    expect(guardBash("gh pr comment 5 -Fr.md", "worker", context)).toBe(REASON);
+    expect(guardBash("gh issue comment 2 -F=r.md", "worker", context)).toBe(REASON);
+    expect(guardBash("gh pr comment 5 -Fnote.md", "worker", context)).toBeUndefined();
+    expect(guardBash("gh pr comment 5 -F/etc/hosts", "worker", context)).toMatch(/uploads only files in your own worktree/);
+  });
+
   it("refuses a file it cannot check on a comment-posting call", () => {
     expect(guardBash("gh pr comment 5 --body-file f", "worker", special())).toBe(REASON);
     expect(guardBash("gh pr comment 5 --body-file big.md", "worker", special())).toBe(REASON);

@@ -498,7 +498,7 @@ function ghSentFiles(part: string): string[] {
     // `-F key=@file` and `--field key=@file` read the file; `--body-file f` and `--input f` read it whole.
     const at = /^[^=]*=@(.*)$/.exec(value);
     if (at !== null) files.push(at[1] ?? "");
-    else if (/^(?:--body-file|--input)/.test(word) || (word === "-F" && !/^gh\s+api\b/.test(part.replace(new RegExp(`^(?:\\S+=\\S*\\s+)*`), "")))) {
+    else if (/^(?:--body-file|--input)/.test(word) || (/^-F/.test(word) && !/^gh\s+api\b/.test(part.replace(new RegExp(`^(?:\\S+=\\S*\\s+)*`), "")))) {
       if (!value.includes("=")) files.push(value);
     }
   }
