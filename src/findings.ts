@@ -89,7 +89,7 @@ export function findingState(finding: LoggedFinding): "open" | "dismissed" | "pr
 
 /** Dismissed, or promoted with the issue linked. */
 export function isClosed(finding: LoggedFinding): boolean {
-  return finding.dismissed !== undefined || finding.promoted?.at !== undefined;
+  return findingState(finding) !== "open";
 }
 
 /** Reads `--priority`. */

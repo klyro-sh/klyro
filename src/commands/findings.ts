@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { type ContextDeps, findingPromoteDeps, findingStore } from "../context.js";
-import { findingState as standing, type LoggedFinding, parsePriority, parseWhere } from "../findings.js";
+import { findingState, type LoggedFinding, parsePriority, parseWhere } from "../findings.js";
 import { InvalidRequest } from "../refusal.js";
 import { promoteFinding, promotedText, seenTimes } from "../findings-promote.js";
 import { formatIssueRef, parseIssueRef, parseRepoName } from "../tickets/ref.js";
@@ -15,10 +15,10 @@ function safeLines(text: string): string {
 
 function findingLine(f: LoggedFinding): string {
   const where = f.line === undefined ? f.file : `${f.file}:${f.line}`;
-  return `${[f.id, f.priority, f.repo, where, seenTimes(f), f.what].join("  ")}${findingState(f)}`;
+  return `${[f.id, f.priority, f.repo, where, seenTimes(f), f.what].join("  ")}${findingNote(f)}`;
 }
 
-function findingState(f: LoggedFinding): string {
+function findingNote(f: LoggedFinding): string {
   if (f.dismissed !== undefined) return `  [dismissed: ${f.dismissed.reason}]`;
   if (f.promoted === undefined) return "";
   if (f.promoted.at !== undefined) return `  [promoted: ${f.promoted.issue ?? f.promoted.track}]`;
@@ -78,7 +78,7 @@ export function registerFindingCommands(program: Command, deps: ContextDeps, io:
       const added = await addFinding(deps, { repo, priority: options.priority, where: options.where, what }, session, ticket);
       const { id, dismissed, promoted } = added.finding;
       if (!added.repeat) return print(`Recorded ${id}.`);
-      const shown = standing(added.finding);
+      const shown = findingState(added.finding);
       const state = shown === "dismissed" ? ` (dismissed: ${dismissed?.reason ?? ""})` : shown === "promoted" ? ` (promoted: ${promoted?.issue ?? promoted?.track ?? ""})` : "";
       print(`Already recorded as ${id}, ${seenTimes(added.finding)}${state}.`);
     });
