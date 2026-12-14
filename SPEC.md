@@ -6,7 +6,7 @@ This document records what v1 is and why. It is the source of truth for scope. A
 
 ## Goals
 
-- One person and their repos on GitHub. No other tracker.
+- One person and their repos. Klyro works through two providers (see "Providers"): a tracker, where tracks and tickets live, and a code host, where branches, changes, checks and reviews live. GitHub Issues is the only tracker implementation and GitHub the only code host implementation.
 - Written in TypeScript only. No Python, anywhere.
 - Runs on macOS or on a Linux box, through one platform adapter (see "Platform layer").
 - Cheap to leave running: shell-level waiting and checking, not model calls.
@@ -14,7 +14,7 @@ This document records what v1 is and why. It is the source of truth for scope. A
 ## Non-goals for v1
 
 - Deploys, release sessions, QA sessions, staging review, production checks. A ticket is done when its PR merges.
-- Any tracker other than GitHub Issues.
+- A tracker or code host other than GitHub. The provider interfaces are in scope; implementations other than GitHub Issues and GitHub are not.
 - GitHub Projects v2. Status lives in labels.
 - Several Claude organizations, session sync between organizations.
 - A user-programmable flow engine. Klyro has one fixed pipeline with per-track switches.
@@ -23,18 +23,76 @@ This document records what v1 is and why. It is the source of truth for scope. A
 
 ## Vocabulary
 
-| Term | Meaning |
+| Term | Meaning | GitHub mapping |
+| --- | --- | --- |
+| Track | A unit of work in the tracker that groups tickets in order. Its tickets are the track's tickets. | A parent issue with the `klyro:track` label. |
+| Ticket | One item of a track, in the same tracker, keyed by the tracker and resolved to exactly one repo. One ticket becomes one change. | A sub-issue of the track, keyed `owner/repo#number`. |
+| Change | A proposed set of commits on a branch, opened on the code host for review, checks and merge. | A pull request. |
+| Brief | What a ticket must do and how it is checked, kept in the ticket's body. | A section of the issue body. |
+| Manager | One Claude Code session per track. It writes briefs, answers what it can, and starts workers. | |
+| Worker | One Claude Code session per ticket. It delivers one change and works through review findings. | |
+| Runner | A scheduled job that first restores the sessions a reboot or a tmux crash ended, then claims the top ready ticket and starts a worker for it. | |
+| Clerk | A scheduled job that follows changes and checks, merges what is green and approved, and wakes managers. | |
+| Decision inbox | A local page where questions for the owner wait, so no session blocks on chat. | |
+
+## Providers
+
+Klyro reaches the outside world through two providers. The rest of this document describes what Klyro does in their terms; "GitHub model" describes the only implementation of each.
+
+- **Tracker:** where tracks and tickets live. GitHub Issues is the only implementation.
+- **Code host:** where branches, changes, checks, reviews and branch protection live. GitHub is the only implementation.
+
+**Where each is chosen.** The tracker is chosen per track: a track lives in exactly one tracker, and all its tickets live there too. The code host is chosen per repo: each repo Klyro works in has exactly one code host. Today both are GitHub and there is no setting for either; klyro-sh/klyro#161 adds the configuration.
+
+**Mixed providers.** Any pairing of a tracker and a code host is allowed, such as GitHub Issues with GitHub, or a future Jira tracker with a GitHub code host. Every ticket resolves to exactly one repo: the repo its change is opened in. With GitHub Issues that is the issue's own repo. A tracker whose tickets do not live in a repo must give each ticket a repo; how it does so is that tracker's own design. Linking a change back to its ticket is the code host's job (today `Closes owner/repo#n` in the pull request body). Where the code host cannot close the ticket when the change merges, Klyro sets the ticket's state to done after the merge.
+
+**No speculation.** This document specifies no field, API, auth scheme or setting of any provider other than GitHub Issues and GitHub until an implementation of it exists. Jira, GitLab and Azure DevOps are named here only as examples of what the interfaces make possible.
+
+### Tracker
+
+| Operation | Semantics |
 | --- | --- |
-| Track | A parent GitHub issue. Its sub-issues are the track's tickets. |
-| Ticket | A sub-issue of a track, keyed `owner/repo#number`. One ticket becomes one PR. |
-| Brief | What a ticket must do and how it is checked, kept in the ticket's issue body. |
-| Manager | One Claude Code session per track. It writes briefs, answers what it can, and starts workers. |
-| Worker | One Claude Code session per ticket. It delivers one PR and works through review findings. |
-| Runner | A scheduled job that first restores the sessions a reboot or a tmux crash ended, then claims the top ready ticket and starts a worker for it. |
-| Clerk | A scheduled job that follows PRs and CI, merges what is green and approved, and wakes managers. |
-| Decision inbox | A local page where questions for the owner wait, so no session blocks on chat. |
+| Identify the owner and obtain credentials | The tracker knows the owner's identity, the account Klyro writes with, and how its credentials are obtained. The last-editor rule compares against that owner. |
+| Read a track and its tickets | Returns the track and its tickets in the track's order. |
+| Read and write a ticket's body | Reads and writes the whole body. Klyro writes only its brief block, between `<!-- klyro:brief -->` and `<!-- /klyro:brief -->`; text outside the markers is left alone. |
+| Read the body's last editor | Returned in the same read as the body. An editor the tracker cannot name counts as not the owner. |
+| Read and set a ticket's state | Exactly one Klyro state per ticket: new, ready, working, review, held or done. Klyro sets and reads it. |
+| Comment on a ticket | Adds a comment, such as a brief revision note or a `ships: none` result. |
+| Create a ticket under a track | Creates a ticket that belongs to the track, in the track's tracker. |
+| Read and add "blocked by" dependencies | A ticket may be blocked by other tickets, possibly in other repos. A ticket is startable only when every ticket that blocks it is done. |
+
+Guarantees Klyro relies on:
+
+- The owner's identity and how the tracker's credentials are obtained are known.
+- The last editor of a ticket's body is readable in the same read as the body, and an unknown editor counts as not the owner, so a brief counts as reviewed only while the owner last edited it (see "GitHub model", Brief review). A tracker that cannot give the last editor cannot be used on a track with `require_brief_review` on.
+- Each ticket has exactly one Klyro state, which Klyro sets and reads.
+- Text outside the brief markers is left alone.
+- "Blocked by" dependencies between tickets, possibly across repos.
+
+### Code host
+
+| Operation | Semantics |
+| --- | --- |
+| Obtain credentials | How the host's credentials are obtained. Today: `GITHUB_TOKEN`, then `GH_TOKEN`, then `gh auth token` (`src/github/token.ts`). |
+| Open a change from a branch | Opens a change from a worker's branch to the repo's default branch, with a title and body. |
+| Read a change | Returns its head commit, state (open, closed, merged, draft), whether it can merge, and its body. |
+| Read checks and reviews for a commit | Returns the checks and reviews that apply to a given commit, read for the change's head commit. |
+| Set a commit status | Sets a named status on a commit: Klyro sets `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario`. |
+| Merge with an expected head | Merges a change only if its head is still the commit named; a push after the check is not merged. |
+| Read branch protection | Returns the rules that guard the default branch (branch protection or the host's equivalent), so `klyro doctor` can check them. |
+| Search changes | Finds changes by text, such as the ones whose body closes a ticket. |
+
+Guarantees Klyro relies on:
+
+- A change's head commit, its checks and its reviews are read for the head commit.
+- The merge names the head it expects, so a push after the check is not merged.
+- Only the clerk merges a change, and only at the head it checked.
+- Klyro sets the commit statuses `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario`, and reads them back for the head.
+- Branch protection, or the host's equivalent, is readable, so `klyro doctor` can check it.
 
 ## GitHub model
+
+This section describes the GitHub Issues tracker and the GitHub code host, the only implementations of the interfaces in "Providers".
 
 - **Track:** a parent issue in any repo the owner can write to. Klyro marks it with the `klyro:track` label.
 - **Ticket:** each sub-issue of the track. A ticket may live in a different repo than its parent.

@@ -9,8 +9,8 @@ Klyro runs Claude Code sessions on the owner's own machine and takes GitHub issu
 ## What Klyro is
 
 - One person, their repos on GitHub, and their own Mac or Linux box. Nothing is hosted and no other service calls Klyro, except the owner's own devices over Tailscale when remote access is on.
-- GitHub Issues is the only tracker. A **track** is a parent issue labelled `klyro:track`; its sub-issues are **tickets**, keyed `owner/repo#number`, and a ticket's status is one `klyro:*` label. A ticket's **brief** is the `<!-- klyro:brief -->` section of its issue body. One ticket becomes one PR.
-- One fixed pipeline with per-track switches, not a flow engine. SPEC.md's "Non-goals for v1" lists what is left out on purpose: deploys, release and QA sessions, other trackers, Projects v2, several Claude organizations.
+- GitHub Issues is the only tracker implementation, behind the tracker provider SPEC.md's "Providers" describes, and GitHub the only code host. A **track** is a parent issue labelled `klyro:track`; its sub-issues are **tickets**, keyed `owner/repo#number`, and a ticket's status is one `klyro:*` label. A ticket's **brief** is the `<!-- klyro:brief -->` section of its issue body. One ticket becomes one PR.
+- One fixed pipeline with per-track switches, not a flow engine. SPEC.md's "Non-goals for v1" lists what is left out on purpose: deploys, release and QA sessions, a tracker or code host other than GitHub, Projects v2, several Claude organizations.
 - Written in TypeScript only. No Python, anywhere.
 
 ## Architecture
