@@ -544,7 +544,7 @@ export class TrackRun {
     const open = pulls.find((p) => p.state === "open");
     const merged = pulls.find((p) => p.state === "merged");
     // This run read the ticket's PRs and none is open: a closed PR's head and review must not outlive it.
-    // Only a run that could not reach GitHub keeps the last pull (state.ts).
+    // Clerk.run already rebuilds a read track's tickets without a pull; this keeps TrackRun right on its own.
     if (open === undefined) delete this.state.tickets[t.toLowerCase()]?.pull;
 
     // A merged PR finishes the ticket, unless the ticket was reopened and set

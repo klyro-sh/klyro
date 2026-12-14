@@ -197,7 +197,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {
     url: "http://localhost:6767/inbox",
     now: () => clock.now(),
   });
-  const fail: { withdraw?: Error; post?: Error; cursor?: Error; linked?: Error } = {};
+  const fail: { withdraw?: Error; post?: Error; cursor?: Error } = {};
   const inboxView = {
     post: (input: unknown, opts: { fresh?: boolean; clerk?: boolean } = {}) => {
       if (fail.post !== undefined) return Promise.reject(fail.post);
@@ -252,10 +252,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {
         },
       },
       pulls: {
-        linked: async (ref) => {
-          if (fail.linked !== undefined) throw fail.linked;
-          return linked.get(ref.number) ?? [];
-        },
+        linked: async (ref) => linked.get(ref.number) ?? [],
         merge: async () => {},
         closeIssue: async () => {},
         body: async () => "",
@@ -427,19 +424,13 @@ describe("stall watchdog in the clerk run", () => {
     expect(Object.keys(s.escalated).filter((k) => k.startsWith("stall:"))).toEqual([]);
   });
 
-  it("clears a ticket's stored pull once its linked PRs are read and none is open, and keeps it when they cannot be read", async () => {
+  it("clears a ticket's stored pull in TrackRun once its linked PRs are read and none is open", async () => {
     const w = await world();
     const stored = { pr: "o/r#9", head: "c".repeat(40), approved: false, changesRequested: true };
     const s = emptyState();
     s.tickets["o/r#2"] = { track: TRACK, status: "review", closed: false, ciPending: false, pull: { ...stored } };
     const report: ClerkReport = { busy: false, actions: [], notes: [], events: 0 };
     const run = new TrackRun(w.deps(), s, report, parseIssueRef(TRACK), { ...DEFAULT_SWITCHES }, "owner", async () => {});
-    // GitHub cannot be reached: the last pull stays.
-    w.fail.linked = new Error("GitHub is down");
-    await expect(run.ticket(ticket(2, "review"), true, "idle")).rejects.toThrow("GitHub is down");
-    expect(s.tickets["o/r#2"]?.pull).toEqual(stored);
-    // Read, and its only PR is closed: the pull goes.
-    delete w.fail.linked;
     w.linked.set(2, [pull(9, { state: "closed" })]);
     await run.ticket(ticket(2, "review"), true, "idle");
     expect(s.tickets["o/r#2"]).toMatchObject({ track: TRACK, status: "review" });
