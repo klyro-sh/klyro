@@ -197,6 +197,8 @@ describe("klyro remember", () => {
 
   it("keeps both facts of two writes at once", async () => {
     const k = await cli();
+    // A wait lets the other writes go on, and time never runs out while one holds the lock.
+    k.clock.sleep = () => new Promise<void>((resolve) => setImmediate(resolve));
     await Promise.all([k.remember("fact one", "w1"), k.remember("fact two", "w2"), k.remember("fact three", "w3")]);
     expect((await k.stored()).facts.map((f) => f.text).sort()).toEqual(["fact one", "fact three", "fact two"]);
   });

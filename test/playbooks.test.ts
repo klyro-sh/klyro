@@ -915,6 +915,9 @@ describe("guardBash", () => {
       expect(guardBash('klyro remember o/r "$(id)"', "worker")).toBe(REASON);
       expect(guardBash("klyro remember o/r 'x' ; id", "worker")).toBe(REASON);
       expect(guardBash("klyro remember o/r 'Run ./zuke test'", "worker")).toBeUndefined();
+      expect(guardBash("klyro recall o/r zuke", "worker")).toBeUndefined();
+      // The message a refused klyro command gets names both memory commands among what a worker may run.
+      expect(guardBash("klyro config get x", "worker")).toMatch(/^A worker runs only .*`klyro remember`, `klyro recall`/);
     });
 
     it("joins a line continued with a backslash, as the shell does", () => {
