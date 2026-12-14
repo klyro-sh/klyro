@@ -39,5 +39,6 @@
     }
   },
   "trust": {},
-  "watchdog": {}
+  "watchdog": {},
+  "stallFixes": []
 }

@@ -34,7 +34,9 @@ import {
   type MemoryDigestView,
   type PasskeyStatus,
   type RemoteView,
+  type StallFixRow,
 } from "./shared-admin.js";
+import { ClerkStateStore, type StallFix } from "../pipeline/state.js";
 import { Refusal } from "../refusal.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 
@@ -76,6 +78,8 @@ const JOBS_BUSY_MS = 2 * 60_000;
 const JOBS_LOCK = "jobs.lock";
 const FRICTION_SHOWN = 200;
 const SCORECARD_MAX = 200_000;
+/** The stall watchdog fixes the Health page lists. */
+const STALL_FIX_ROWS = 20;
 
 /**
  * What the Health and Improve pages and the admin sections of Settings read
@@ -89,7 +93,29 @@ export class AdminService {
   async health(refresh: boolean): Promise<HealthView> {
     const checks = await this.deps.health(refresh);
     const { registered } = await this.passkey();
-    return { at: new Date(this.deps.clock.now()).toISOString(), checks, passkey: registered };
+    return { at: new Date(this.deps.clock.now()).toISOString(), checks, passkey: registered, fixes: await this.stallFixes() };
+  }
+
+  /** The stall watchdog's last 20 fixes from clerk.json, newest first; none when the file cannot be read. */
+  private async stallFixes(): Promise<StallFixRow[]> {
+    let fixes: StallFix[];
+    try {
+      ({ stallFixes: fixes } = await new ClerkStateStore(join(this.deps.stateDir, "clerk.json")).read());
+    } catch {
+      return [];
+    }
+    return fixes
+      .slice(-STALL_FIX_ROWS)
+      .reverse()
+      .map((f) => ({
+        at: new Date(f.at).toISOString(),
+        session: f.session,
+        track: f.track,
+        ...(f.ticket !== undefined ? { ticket: f.ticket } : {}),
+        cause: f.cause,
+        what: f.what,
+        outcome: f.outcome,
+      }));
   }
 
   /** Runs one Health action; a failure is reported in its lines, not thrown. */

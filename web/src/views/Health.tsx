@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, HealthView, JobsRun } from "../../../src/web/shared-admin";
-import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS } from "../../../src/web/shared-admin";
+import type { StallFixRow } from "../../../src/web/shared-admin";
+import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS, STALL_FIX_OUTCOME_LABELS } from "../../../src/web/shared-admin";
 import { ago, api } from "../api";
 import { usePoll } from "../usePoll";
 import { saveConfig, signChange } from "./Admin";
@@ -114,6 +115,7 @@ export function Health() {
           </ul>
         </section>
       )}
+      {view !== undefined && <Fixes fixes={view.fixes} />}
       <section aria-labelledby="maintenance">
         <h2 id="maintenance">Maintenance</h2>
         <div className="card">
@@ -158,6 +160,26 @@ interface Does {
   readonly busy: boolean;
   readonly run: (action: HealthAction) => Promise<void>;
   readonly set: (fix: SettingFix) => Promise<void>;
+}
+
+/** The stall watchdog's last messages, reports and raises, as plain text. */
+function Fixes({ fixes }: { fixes: readonly StallFixRow[] }) {
+  return (
+    <section aria-labelledby="fixes">
+      <h2 id="fixes">Automatic fixes</h2>
+      {fixes.length === 0 ? (
+        <p className="muted">No automatic fixes yet.</p>
+      ) : (
+        <ul className="card">
+          {fixes.map((f, i) => (
+            <li key={`${f.at}-${f.session}-${i}`}>
+              {`${ago(f.at)} ${f.session} (${f.ticket ?? f.track}) ${f.cause}: ${f.what}; ${STALL_FIX_OUTCOME_LABELS[f.outcome]}`}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
 }
 
 function Check({ check, ...does }: Does & { check: HealthCheck }) {

@@ -5,21 +5,24 @@ import { configSchema, type KlyroConfig } from "../config.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { MAX_FACT, type postSchema } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
-import type { EventBus } from "../events/bus.js";
+import type { EventBus, NewEvent } from "../events/bus.js";
 import type { SessionActivity } from "../sessions/activity.js";
 import { promptBox, screenRows, withoutPromptMark } from "../sessions/screen-redact.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
 import { parseIssueRef } from "../tickets/ref.js";
-import type { ClerkState, StallCause, StallEntry } from "./state.js";
+import type { ClerkState, StallCause, StallEntry, StallFix } from "./state.js";
 
 /**
  * The stall watchdog (SPEC "Stall watchdog"): once per clerk run it decides
  * which worker and manager sessions should be working, and names why each
- * one is not. Code only: no model call, no GitHub call, no key typed into a
- * session and no event. It acts only where the owner alone can help, or
- * where nothing can be named: a "Needs you" item, one decision per short
- * track, or a health issue. The automatic fixes come later (klyro-sh/klyro#142).
+ * one is not. Code only: no model call and no GitHub call. It raises what only
+ * the owner can clear as a "Needs you" item, asks one decision per short
+ * track, and records a health issue for what it cannot name. For a worker idle
+ * on a review that asks for changes it sends one fixed message, within caps and
+ * a stop rule, and it tells the manager of that cause and of a worker's unsent
+ * line with a `stall` event. Each message, report and raise goes to the fix log
+ * (`stallFixes`).
  */
 
 /** Why a session that should be working is not; the list lives with the clerk's state schema, which stores it. */
@@ -138,6 +141,13 @@ function needsYouText(cause: StallCause, session: string, minutes: number): stri
   }
 }
 
+/** The owner's "Needs you" text once automatic messages did not clear a review-finding. */
+function stopText(session: string, pr: string, n: number): string {
+  return `${session} stayed idle on ${pr} with changes requested after ${n} automatic message(s); check whether a re-review is due, or open its terminal and tell it what to do next`;
+}
+
+type StallPull = NonNullable<StallTicket["pull"]>;
+
 /** What a track read this run says about its startable tickets. */
 export interface TrackFacts {
   readonly closed: boolean;
@@ -155,8 +165,8 @@ export interface WatchedTrack {
 }
 
 export interface WatchdogDeps {
-  readonly sessions: Pick<SessionService, "readScreen">;
-  readonly events: Pick<EventBus, "read" | "cursor">;
+  readonly sessions: Pick<SessionService, "readScreen" | "send">;
+  readonly events: Pick<EventBus, "read" | "cursor" | "append">;
   readonly inbox?: Pick<Inbox, "post" | "store">;
   readonly clock: Clock;
   readonly dryRun?: boolean;
@@ -166,6 +176,8 @@ export interface WatchdogDeps {
 export interface WatchdogReport {
   readonly actions: string[];
   readonly notes: string[];
+  /** Events written this run. */
+  events: number;
 }
 
 const LIVE: ReadonlySet<SessionState> = new Set(["running", "needs-trust", "needs-attention"]);
@@ -208,6 +220,7 @@ export async function watchStalls(
 
 class Watchdog {
   private readonly thresholdMs: number;
+  private readonly settings: KlyroConfig["watchdog"];
 
   constructor(
     private readonly deps: WatchdogDeps,
@@ -217,8 +230,8 @@ class Watchdog {
     private readonly tracks: readonly WatchedTrack[],
     private readonly facts: ReadonlyMap<string, TrackFacts>,
   ) {
-    const settings = deps.watchdog ?? configSchema.shape.watchdog.parse(undefined);
-    this.thresholdMs = settings.thresholdMinutes * 60_000;
+    this.settings = deps.watchdog ?? configSchema.shape.watchdog.parse(undefined);
+    this.thresholdMs = this.settings.thresholdMinutes * 60_000;
   }
 
   private get now(): number {
@@ -239,6 +252,7 @@ class Watchdog {
   }
 
   async run(): Promise<void> {
+    this.clearFixes();
     const kept = new Set<string>();
     for (const session of this.sessions) await this.watchSession(session, kept);
     for (const key of Object.keys(this.state.watchdog)) if (key.startsWith("session:") && !kept.has(key)) delete this.state.watchdog[key];
@@ -300,21 +314,35 @@ class Watchdog {
     if (role === "manager" && MANAGER_SHOWN.has(activity.state)) return;
     const text = stall.ownerOnly ? needsYouText(stall.cause, record.name, Math.floor((this.now - entry.since) / 60_000)) : undefined;
     if (text !== undefined) return this.raise(entry, session, activity, text);
+    if (role === "worker" && stall.cause === "review-finding" && ticket?.pull !== undefined) {
+      // The message goes first, so the event can say whether it went out.
+      const sent = await this.fixReviewFinding(entry, session, activity, ticket.pull);
+      await this.reportStall(entry, record.name, ticket.pull, sent);
+      return;
+    }
+    if (role === "worker" && stall.cause === "unsent-prompt") {
+      await this.reportStall(entry, record.name, undefined, false);
+      return;
+    }
     if (stall.cause === "unclassified" && entry.health === undefined) {
       entry.health = { at: this.now, state: activity.state };
       this.act(`record ${record.name} as stalled (unclassified)`);
     }
   }
 
-  /** Writes the session's one "Needs you" item, replacing the session watch's for it. Written again on every run while the cause stands. */
-  private raise(entry: StallEntry, session: SessionView, activity: SessionActivity, text: string): void {
+  /**
+   * Writes the session's one "Needs you" item, replacing the session watch's for it. Written again on every run while the cause stands.
+   * A string `action` is the run's action line instead of the default one, which is added only on the run that sets `raisedAt`; null adds none.
+   */
+  private raise(entry: StallEntry, session: SessionView, activity: SessionActivity, text: string, action?: string | null): void {
     const name = session.record.name;
     const key = `stall:${entry.cause}:${name.toLowerCase()}`;
     for (const [k, e] of Object.entries(this.state.escalated)) if (k !== key && e.session === name) delete this.state.escalated[k];
-    if (entry.raisedAt === undefined) {
-      entry.raisedAt = this.now;
-      this.act(`raise ${name} (${entry.cause}) to Needs you`);
-    }
+    const first = entry.raisedAt === undefined;
+    const at = entry.raisedAt ?? this.now;
+    entry.raisedAt = at;
+    if (typeof action === "string") this.act(action);
+    else if (action === undefined && first) this.act(`raise ${name} (${entry.cause}) to Needs you`);
     this.state.escalated[key] = {
       kind: "stall",
       track: entry.track,
@@ -322,9 +350,172 @@ class Watchdog {
       session: name,
       state: activity.state,
       since: activity.since,
-      at: entry.raisedAt,
+      at,
       text,
     };
+  }
+
+  /**
+   * Settles each review-finding message and raise still open: `ended` once
+   * its session is gone, `cleared` once its ticket is closed, out of review or
+   * no longer has changes requested. A ticket the clerk never read leaves it
+   * as it is. A dry run changes nothing.
+   */
+  private clearFixes(): void {
+    if (this.dry) return;
+    for (const fix of this.state.stallFixes) {
+      if (fix.cause !== "review-finding" || (fix.outcome !== "pending" && fix.outcome !== "raised")) continue;
+      const live = this.sessions.some((s) => s.record.name.toLowerCase() === fix.session.toLowerCase() && LIVE.has(s.state));
+      let outcome: StallFix["outcome"] | undefined;
+      if (!live) outcome = "ended";
+      else {
+        const ticket = fix.ticket === undefined ? undefined : this.state.tickets[fix.ticket.toLowerCase()];
+        if (ticket !== undefined && (ticket.closed || ticket.status !== "review" || ticket.pull?.changesRequested !== true)) outcome = "cleared";
+      }
+      if (outcome !== undefined) {
+        fix.outcome = outcome;
+        fix.outcomeAt = this.now;
+      }
+    }
+  }
+
+  /** The fix log entries of one session and cause. */
+  private fixesOf(session: string, cause: StallCause): StallFix[] {
+    return this.state.stallFixes.filter((f) => f.session.toLowerCase() === session.toLowerCase() && f.cause === cause);
+  }
+
+  private pendingMessages(session: string): StallFix[] {
+    return this.fixesOf(session, "review-finding").filter((f) => f.action === "message" && f.outcome === "pending");
+  }
+
+  private log(fix: StallFix): void {
+    if (!this.dry) this.state.stallFixes.push(fix);
+  }
+
+  private fixFields(entry: StallEntry, session: string, pull: StallPull | undefined): Pick<StallFix, "at" | "session" | "track" | "ticket" | "pr" | "head"> {
+    return {
+      at: this.now,
+      session,
+      track: entry.track,
+      ...(entry.ticket !== undefined ? { ticket: entry.ticket } : {}),
+      ...(pull !== undefined ? { pr: pull.pr, head: pull.head } : {}),
+    };
+  }
+
+  /**
+   * A worker idle past the threshold on a review that asks for changes: one
+   * fixed message per head, within the hourly cap, until `stopAfter` messages
+   * did not clear it; then it is raised to the owner and gets no more.
+   * Returns whether the message went out (or would, in a dry run).
+   */
+  private async fixReviewFinding(entry: StallEntry, session: SessionView, activity: SessionActivity, pull: StallPull): Promise<boolean> {
+    const name = session.record.name;
+    const fixes = this.fixesOf(name, "review-finding");
+    const raised = fixes.findLast((f) => f.action === "raise" && f.outcome === "raised");
+    if (raised !== undefined) {
+      this.raise(entry, session, activity, stopText(name, pull.pr, raised.count ?? 1), null);
+      return false;
+    }
+    const pending = this.pendingMessages(name);
+    if (pending.length >= this.settings.stopAfter) {
+      const n = pending.length;
+      if (!this.dry) {
+        for (const fix of pending) {
+          fix.outcome = "not-cleared";
+          fix.outcomeAt = this.now;
+        }
+      }
+      this.log({
+        ...this.fixFields(entry, name, pull),
+        cause: "review-finding",
+        action: "raise",
+        what: `raised ${name} to Needs you after ${n} automatic message(s)`,
+        outcome: "raised",
+        count: n,
+      });
+      this.raise(entry, session, activity, stopText(name, pull.pr, n), `raise ${name} (review-finding) to Needs you after ${n} automatic message(s)`);
+      return false;
+    }
+    if (!this.settings.autoFix) return false;
+    // One message per head, whatever came of it.
+    if (fixes.some((f) => f.action === "message" && f.head === pull.head)) return false;
+    const lastHour = fixes.filter((f) => f.action === "message" && f.at > this.now - 60 * 60_000);
+    if (lastHour.length >= this.settings.capPerHour) return false;
+    // Someone may have typed since the classification: the message would send their line with it.
+    const screen = await this.deps.sessions.readScreen(name);
+    if (screen === undefined || typedPromptText(screen) !== undefined) {
+      this.report.notes.push(`${name}: its screen could not be read or shows a typed line; no message sent`);
+      return false;
+    }
+    const sha7 = pull.head.slice(0, 7);
+    const minutes = Math.floor((this.now - entry.since) / 60_000);
+    // Fixed words, refs and a SHA only: no GitHub text reaches the worker's prompt.
+    const text = `Klyro: ${pull.pr} has changes requested on ${sha7}, and you have been idle for ${minutes} minutes. Settle each open review finding: fix it and push, or contest it in its thread, or in a PR comment quoting its id when it has no thread. Then carry on with your ticket.`;
+    if (!this.dry) {
+      try {
+        await this.deps.sessions.send(name, text);
+      } catch (error) {
+        this.report.notes.push(`${name}: the message could not be sent (${(error as Error).message}); tried again next run`);
+        return false;
+      }
+      this.log({
+        ...this.fixFields(entry, name, pull),
+        cause: "review-finding",
+        action: "message",
+        what: `sent ${name} a message to settle the review findings on ${pull.pr} at ${sha7}`,
+        outcome: "pending",
+      });
+      entry.lastFixAt = this.now;
+      entry.fixes = this.pendingMessages(name).length;
+    }
+    this.act(`send ${name} a message to settle the review findings on ${pull.pr}`);
+    return true;
+  }
+
+  /**
+   * Tells the track's manager of a worker's review-finding (once per head,
+   * and not when the clerk's review-stuck event already named that head) or
+   * unsent line (once per episode). The detail holds Klyro-made names, refs
+   * and SHAs only, never the typed text.
+   */
+  private async reportStall(entry: StallEntry, name: string, pull: StallPull | undefined, sent: boolean): Promise<void> {
+    const cause = entry.cause;
+    let key = `stall:unsent-prompt:${name.toLowerCase()}:${entry.since}`;
+    if (pull !== undefined) {
+      key = `stall:review-finding:${name.toLowerCase()}:${pull.head}`;
+      if (this.state.sent[`review-stuck:${pull.pr.toLowerCase()}:${pull.head}`] !== undefined) return;
+    }
+    if (this.state.sent[key] !== undefined) return;
+    const minutes = Math.floor((this.now - entry.since) / 60_000);
+    const who = `${name} (${entry.ticket ?? entry.track})`;
+    const peek = `\`klyro session peek ${name}\``;
+    let detail: string;
+    if (pull === undefined) {
+      detail = `${who} has been idle ${minutes} min with a line typed in its prompt and not sent. Klyro never sends or shows someone else's typing. Peek with ${peek} and ask the owner to send or clear the line; a \`klyro session send\` now would join that line.`;
+    } else {
+      const on = `${who} has been idle ${minutes} min on ${pull.pr}, which has changes requested on ${pull.head.slice(0, 7)}.`;
+      detail = sent
+        ? `${on} Klyro sent it one message to settle each finding. If it stays idle, peek with ${peek} and send it its next step.`
+        : `${on} Klyro sent it no message. Peek with ${peek}, then tell it to settle each finding with \`klyro session send ${name} "<text>"\`.`;
+    }
+    const event: NewEvent = {
+      type: "stall",
+      ...(entry.ticket !== undefined ? { ticket: entry.ticket } : {}),
+      ...(pull !== undefined ? { pr: pull.pr } : {}),
+      session: name,
+      detail,
+    };
+    this.act(`tell the manager of ${entry.track} that ${name} is stalled (${cause})`);
+    if (this.dry) return;
+    this.state.sent[key] = this.now;
+    try {
+      await this.deps.events.append(parseIssueRef(entry.track), [event]);
+      this.report.events += 1;
+    } catch (error) {
+      this.state.outbox.push({ track: entry.track, event: { ...event } });
+      this.report.notes.push(`${entry.track}: the stall event for ${name} could not be written (${(error as Error).message}); retried next run`);
+    }
+    this.log({ ...this.fixFields(entry, name, pull), cause, action: "report", what: `told the manager of ${entry.track} that ${name} is stalled (${cause})`, outcome: "reported" });
   }
 
   private async watchTrack(track: WatchedTrack): Promise<void> {

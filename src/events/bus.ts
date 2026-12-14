@@ -54,6 +54,8 @@ export const EVENT_TYPES = [
   "result-blocked",
   /** The clerk trusted a worker folder under the owner's standing approval for its repository; nothing to do. */
   "repo-trust-used",
+  /** The stall watchdog found a worker idle on a review that asks for changes, or with a line typed and not sent; once per cause and head. */
+  "stall",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

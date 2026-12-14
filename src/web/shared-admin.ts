@@ -67,11 +67,38 @@ export interface HealthCheck {
   readonly fixes?: readonly CheckFix[];
 }
 
+/** How a stall watchdog fix turned out (`stallFixes` in clerk.json). */
+export const STALL_FIX_OUTCOMES = ["pending", "cleared", "not-cleared", "raised", "ended", "reported"] as const;
+export type StallFixOutcome = (typeof STALL_FIX_OUTCOMES)[number];
+
+/** Each outcome as the Health page words it. */
+export const STALL_FIX_OUTCOME_LABELS: Readonly<Record<StallFixOutcome, string>> = {
+  pending: "waiting to see if it clears",
+  cleared: "cleared",
+  "not-cleared": "did not clear; raised to you",
+  raised: "raised to you",
+  ended: "the session ended",
+  reported: "reported",
+};
+
+/** One row of the Health page's Automatic fixes section: a message, report or raise of the stall watchdog. */
+export interface StallFixRow {
+  readonly at: string;
+  readonly session: string;
+  readonly track: string;
+  readonly ticket?: string;
+  readonly cause: string;
+  readonly what: string;
+  readonly outcome: StallFixOutcome;
+}
+
 export interface HealthView {
   readonly at: string;
   readonly checks: readonly HealthCheck[];
   /** Whether a passkey is registered: then uninstalling the jobs is signed. */
   readonly passkey: boolean;
+  /** The stall watchdog's last fixes, at most 20, newest first. */
+  readonly fixes: readonly StallFixRow[];
 }
 
 /** What a Health action did: the command it ran and its output, line by line. */

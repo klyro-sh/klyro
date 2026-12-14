@@ -161,7 +161,7 @@ describe("over Tailscale with remote.full", () => {
   const FULL_NAV = ["Now", "Decisions", "Sessions", "Shipped", "Settings", "Updates", "Health", "Improve"];
   const NOT_SERVED = "not served over Tailscale; use the localhost page on Klyro's machine";
   const navLinks = () => within(screen.getByRole("navigation", { name: "Views" })).getAllByRole("link").map((a) => a.textContent);
-  const health: HealthView = { at: new Date().toISOString(), passkey: false, checks: [{ name: "config", status: "ok", detail: "valid" }] };
+  const health: HealthView = { at: new Date().toISOString(), passkey: false, checks: [{ name: "config", status: "ok", detail: "valid" }], fixes: [] };
   const sessions = { sessions: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] };
   /** Clicks a link and says whether the page took the click over (preventDefault), stopping the browser's own navigation either way. */
   const clickTakenOver = (link: HTMLElement) => {
@@ -1174,6 +1174,7 @@ describe("Health", () => {
   const health: HealthView = {
     at: new Date().toISOString(),
     passkey: false,
+    fixes: [],
     checks: [
       { name: "config", status: "ok", detail: "valid" },
       { name: "jobs", status: "warn", detail: "runner not scheduled", fixes: [{ kind: "action", action: "install", label: "Install the scheduled jobs", command: "klyro install" }] },
@@ -1192,6 +1193,33 @@ describe("Health", () => {
     // The page's own logo is the only image.
     expect(container.querySelector('img[src="x"], img[onerror]')).toBeNull();
     expect([...container.querySelectorAll("img")].map((i) => i.getAttribute("alt"))).toEqual(["Klyro"]);
+  });
+
+  it("lists the automatic fixes as text, never as markup, with each outcome's words", async () => {
+    at("/health");
+    const at2 = new Date(Date.now() - 5 * 60_000).toISOString();
+    routes["GET /api/health"] = {
+      ...health,
+      fixes: [
+        { at: at2, session: "klyro-worker-o-r-2", track: "o/r#1", ticket: "o/r#2", cause: "review-finding", what: "<img src=x onerror=1>", outcome: "pending" },
+        { at: at2, session: "klyro-worker-o-r-3", track: "o/r#1", cause: "unsent-prompt", what: "told the manager", outcome: "not-cleared" },
+      ],
+    } satisfies HealthView;
+    routes["GET /api/health/jobs"] = {};
+    const { container } = render(<App />);
+    expect(await screen.findByRole("heading", { name: "Automatic fixes" })).toBeTruthy();
+    expect(screen.getByText("5 minutes ago klyro-worker-o-r-2 (o/r#2) review-finding: <img src=x onerror=1>; waiting to see if it clears")).toBeTruthy();
+    expect(screen.getByText(/klyro-worker-o-r-3 \(o\/r#1\) unsent-prompt: told the manager; did not clear; raised to you/)).toBeTruthy();
+    expect(container.querySelector('img[src="x"], img[onerror]')).toBeNull();
+  });
+
+  it("says there are no automatic fixes yet", async () => {
+    at("/health");
+    routes["GET /api/health"] = health;
+    routes["GET /api/health/jobs"] = {};
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Automatic fixes" })).toBeTruthy();
+    expect(screen.getByText("No automatic fixes yet.")).toBeTruthy();
   });
 
   it("links a check's fix to the section of Settings that does it", async () => {

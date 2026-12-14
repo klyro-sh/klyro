@@ -7,22 +7,24 @@ import { postSchema } from "../src/decisions/model.js";
 import { PasskeyStore } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { runDoctor } from "../src/doctor.js";
-import { EventBus } from "../src/events/bus.js";
+import { EVENT_TYPES, EventBus } from "../src/events/bus.js";
 import type { LinkedPull } from "../src/github/pulls.js";
 import { Clerk, type ClerkDeps, type ClerkReport, TrackRun } from "../src/pipeline/clerk.js";
-import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
+import { ClerkStateStore, emptyState, type StallFix } from "../src/pipeline/state.js";
 import {
   classifyStall,
   readyShortBase,
   STALL_CAUSES,
   type StallInput,
   typedPromptText,
+  watchStalls,
 } from "../src/pipeline/watchdog.js";
 import type { SessionActivity } from "../src/sessions/activity.js";
 import { promptBox, screenLines } from "../src/sessions/screen-redact.js";
 import type { SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
+import { AdminService, type AdminDeps } from "../src/web/admin.js";
 import { DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -176,7 +178,7 @@ const WORKER = "klyro-worker-o-r-2";
 const MANAGER = "klyro-manager-o-r-1";
 
 /** A clerk over a fake track and sessions, with a real event bus, decision store and state file. */
-async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {}) {
+async function world(options: { inbox?: boolean; thresholdMinutes?: number; watchdog?: Record<string, unknown> } = {}) {
   const dir = await tempDir();
   const clock = new FakeClock();
   const t0 = clock.now();
@@ -197,7 +199,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {
     url: "http://localhost:6767/inbox",
     now: () => clock.now(),
   });
-  const fail: { withdraw?: Error; post?: Error; cursor?: Error } = {};
+  const fail: { withdraw?: Error; post?: Error; cursor?: Error; send?: Error; append?: Error } = {};
   const inboxView = {
     post: (input: unknown, opts: { fresh?: boolean; clerk?: boolean } = {}) => {
       if (fail.post !== undefined) return Promise.reject(fail.post);
@@ -212,6 +214,9 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {
   const appended: string[] = [];
   const state = new ClerkStateStore(join(dir, "clerk.json"));
   const screenReads: string[] = [];
+  const sent: Array<{ name: string; text: string }> = [];
+  /** Screens returned by the next readScreen calls, before `screens`: the recheck before a send reads one. */
+  const nextScreens: Array<string | undefined> = [];
   const deps = (dryRun = false): ClerkDeps => ({
       tracks: {
         read: async (ref) => {
@@ -237,11 +242,18 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {
         answerTrust: async () => {},
         readScreen: async (name: string) => {
           screenReads.push(name);
+          if (nextScreens.length > 0) return nextScreens.shift();
           return screens.get(name);
+        },
+        send: async (name: string, text: string) => {
+          if (fail.send !== undefined) throw fail.send;
+          sent.push({ name, text });
+          return {} as never;
         },
       },
       events: {
         append: async (ref, list) => {
+          if (fail.append !== undefined) throw fail.append;
           for (const e of list) appended.push(e.type);
           return events.append(ref, list);
         },
@@ -263,7 +275,9 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {
       clock,
       dryRun,
       ...(options.inbox === false ? {} : { inbox: inboxView }),
-      ...(options.thresholdMinutes !== undefined ? { watchdog: parseConfig({ watchdog: { thresholdMinutes: options.thresholdMinutes } }).watchdog } : {}),
+      ...(options.thresholdMinutes !== undefined || options.watchdog !== undefined
+        ? { watchdog: parseConfig({ watchdog: { ...(options.thresholdMinutes !== undefined ? { thresholdMinutes: options.thresholdMinutes } : {}), ...options.watchdog } }).watchdog }
+        : {}),
   });
   const clerk = (dryRun = false) => new Clerk(deps(dryRun));
   const addSession = (name: string, role: "worker" | "manager", ref: string, activity: SessionActivity | undefined, screen?: string) => {
@@ -287,6 +301,8 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {
     events,
     appended,
     screenReads,
+    sent,
+    nextScreens,
     dir,
     setSwitches: (next: Partial<TrackSwitches>) => {
       switches = { ...switches, ...next };
@@ -388,7 +404,6 @@ describe("stall watchdog in the clerk run", () => {
     ["menu", { state: "waiting-input", since: 0, detail: "Which cache?" } as SessionActivity, "Which cache?"],
     ["owner-error", { state: "stalled", since: 0, failure: { retries: 0, runAt: 7, ownerOnly: true } } as SessionActivity, "Invalid API key"],
     ["api-error", { state: "stalled", since: 0, failure: { retries: 3, runAt: 7, ownerOnly: false } } as SessionActivity, "API Error: 529"],
-    ["unsent-prompt", { state: "idle", since: 0 } as SessionActivity, boxed(["> push it"])],
   ])("records a worker's %s past 2M and adds no item, decision, health or event", async (cause, activity, screen) => {
     const w = await world();
     w.worker({ ...activity, since: w.t0 - MIN }, screen);
@@ -419,7 +434,7 @@ describe("stall watchdog in the clerk run", () => {
     await w.run();
     const s = await w.state();
     expect(s.tickets["o/r#2"]?.pull).toEqual({ pr: "o/r#9", head: "c".repeat(40), approved: false, changesRequested: true });
-    expect(s.watchdog[`session:${WORKER}`]).toMatchObject({ cause: "review-finding", head: "c".repeat(40), fixes: 0 });
+    expect(s.watchdog[`session:${WORKER}`]).toMatchObject({ cause: "review-finding", head: "c".repeat(40), fixes: 1 });
     expect(Object.keys(s.escalated).filter((k) => k.startsWith("stall:"))).toEqual([]);
   });
 
@@ -664,6 +679,439 @@ describe("stall watchdog in the clerk run", () => {
   });
 });
 
+const HEAD = "c".repeat(40);
+const HEAD2 = "d".repeat(40);
+const HEAD3 = "e".repeat(40);
+
+const fixMessage = (minutes: number, sha = HEAD) =>
+  `Klyro: o/r#9 has changes requested on ${sha.slice(0, 7)}, and you have been idle for ${minutes} minutes. Settle each open review finding: fix it and push, or contest it in its thread, or in a PR comment quoting its id when it has no thread. Then carry on with your ticket.`;
+const sentDetail = (minutes: number, sha = HEAD) =>
+  `${WORKER} (o/r#2) has been idle ${minutes} min on o/r#9, which has changes requested on ${sha.slice(0, 7)}. Klyro sent it one message to settle each finding. If it stays idle, peek with \`klyro session peek ${WORKER}\` and send it its next step.`;
+const noMessageDetail = (minutes: number, sha = HEAD) =>
+  `${WORKER} (o/r#2) has been idle ${minutes} min on o/r#9, which has changes requested on ${sha.slice(0, 7)}. Klyro sent it no message. Peek with \`klyro session peek ${WORKER}\`, then tell it to settle each finding with \`klyro session send ${WORKER} "<text>"\`.`;
+const stopItem = (n: number) =>
+  `${WORKER} stayed idle on o/r#9 with changes requested after ${n} automatic message(s); check whether a re-review is due, or open its terminal and tell it what to do next`;
+
+/** A worker idle in review on o/r#9 with changes requested on HEAD; its stall entry starts at t0. */
+async function reviewWorld(options: Parameters<typeof world>[0] = {}) {
+  const w = await world(options);
+  w.track.tickets = [ticket(2, "review")];
+  w.linked.set(2, [pull(9)]);
+  w.worker({ state: "idle", since: w.t0 - MIN }, "all done");
+  await w.run();
+  return w;
+}
+
+const stallEvents = async (w: World) => (await w.events.read(parseIssueRef(TRACK))).filter((e) => e.type === "stall");
+
+/** Moves the PR to a new head; the stall entry starts over at the next run. */
+const newHead = (w: World, sha: string) => w.linked.set(2, [pull(9, { headSha: sha })]);
+
+/** Writes fix log entries into clerk.json between runs. */
+async function seedFixes(w: World, fixes: Array<Partial<StallFix>>) {
+  const s = await w.state();
+  for (const f of fixes) {
+    s.stallFixes.push({
+      at: w.clock.now(),
+      session: WORKER,
+      track: TRACK,
+      ticket: "o/r#2",
+      pr: "o/r#9",
+      head: HEAD,
+      cause: "review-finding",
+      action: "message",
+      what: "seeded",
+      outcome: "pending",
+      ...f,
+    });
+  }
+  await new ClerkStateStore(join(w.dir, "clerk.json")).write(s, w.clock.now());
+}
+
+describe("stall watchdog automatic fixes", () => {
+  it("messages a worker idle on changes requested at the threshold, not a minute before, tells the manager and logs both", async () => {
+    const w = await reviewWorld();
+    w.at(M - MIN);
+    await w.run();
+    expect(w.sent).toEqual([]);
+    expect(await stallEvents(w)).toEqual([]);
+    expect((await w.state()).stallFixes).toEqual([]);
+    w.at(M);
+    const report = await w.run();
+    expect(w.sent).toEqual([{ name: WORKER, text: fixMessage(15) }]);
+    const events = await stallEvents(w);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: "stall", ticket: "o/r#2", pr: "o/r#9", session: WORKER, detail: sentDetail(15) });
+    const s = await w.state();
+    expect(s.stallFixes).toEqual([
+      {
+        at: w.t0 + M,
+        session: WORKER,
+        track: TRACK,
+        ticket: "o/r#2",
+        pr: "o/r#9",
+        head: HEAD,
+        cause: "review-finding",
+        action: "message",
+        what: `sent ${WORKER} a message to settle the review findings on o/r#9 at ccccccc`,
+        outcome: "pending",
+      },
+      {
+        at: w.t0 + M,
+        session: WORKER,
+        track: TRACK,
+        ticket: "o/r#2",
+        pr: "o/r#9",
+        head: HEAD,
+        cause: "review-finding",
+        action: "report",
+        what: `told the manager of ${TRACK} that ${WORKER} is stalled (review-finding)`,
+        outcome: "reported",
+      },
+    ]);
+    expect(s.watchdog[`session:${WORKER}`]).toMatchObject({ fixes: 1, lastFixAt: w.t0 + M });
+    expect(report.actions).toContain(`send ${WORKER} a message to settle the review findings on o/r#9`);
+    expect(s.sent[`stall:review-finding:${WORKER}:${HEAD}`]).toBe(w.t0 + M);
+  });
+
+  it("sends one message per head, also after the worker worked and went idle again", async () => {
+    const w = await reviewWorld();
+    w.at(M);
+    await w.run();
+    w.at(2 * M);
+    await w.run();
+    expect(w.sent).toHaveLength(1);
+    expect(await stallEvents(w)).toHaveLength(1);
+    w.setActivity(WORKER, { state: "working", since: w.t0 + 2 * M });
+    w.at(2 * M + MIN);
+    await w.run();
+    expect((await w.state()).watchdog[`session:${WORKER}`]).toBeUndefined();
+    w.setActivity(WORKER, { state: "idle", since: w.t0 + 2 * M + 2 * MIN });
+    w.at(2 * M + 2 * MIN);
+    await w.run();
+    w.at(3 * M + 2 * MIN);
+    await w.run();
+    expect(w.sent).toHaveLength(1);
+    expect(await stallEvents(w)).toHaveLength(1);
+  });
+
+  it.each([
+    [1, 1],
+    [2, 2],
+  ])("with capPerHour %i, sends %i message(s) when a new head stalls 30 minutes after the first", async (capPerHour, count) => {
+    const w = await reviewWorld({ watchdog: { capPerHour } });
+    w.at(M);
+    await w.run();
+    w.at(M + 30 * MIN);
+    newHead(w, HEAD2);
+    await w.run();
+    w.at(2 * M + 30 * MIN);
+    await w.run();
+    expect(w.sent).toHaveLength(count);
+    if (count === 2) expect(w.sent[1]?.text).toBe(fixMessage(15, HEAD2));
+    // The manager hears of the new head either way.
+    expect((await stallEvents(w)).map((e) => e.detail)).toEqual([sentDetail(15), count === 2 ? sentDetail(15, HEAD2) : noMessageDetail(15, HEAD2)]);
+  });
+
+  /** Two messages on two heads that did not clear, then a third head idle past M. */
+  async function stopped() {
+    const w = await reviewWorld({ watchdog: { capPerHour: 6, stopAfter: 2 } });
+    w.at(M);
+    await w.run();
+    w.at(M + MIN);
+    newHead(w, HEAD2);
+    await w.run();
+    w.at(2 * M + MIN);
+    await w.run();
+    w.at(2 * M + 2 * MIN);
+    newHead(w, HEAD3);
+    await w.run();
+    w.at(3 * M + 2 * MIN);
+    const report = await w.run();
+    return { w, report };
+  }
+
+  it("stops after stopAfter messages that did not clear and raises the worker to Needs you", async () => {
+    const { w, report } = await stopped();
+    expect(w.sent.map((m) => m.text)).toEqual([fixMessage(15), fixMessage(15, HEAD2)]);
+    const s = await w.state();
+    expect(s.escalated[`stall:review-finding:${WORKER}`]).toMatchObject({ kind: "stall", session: WORKER, ticket: "o/r#2", text: stopItem(2) });
+    const messages = s.stallFixes.filter((f) => f.action === "message");
+    expect(messages.map((f) => [f.head, f.outcome, f.outcomeAt])).toEqual([
+      [HEAD, "not-cleared", w.t0 + 3 * M + 2 * MIN],
+      [HEAD2, "not-cleared", w.t0 + 3 * M + 2 * MIN],
+    ]);
+    const raises = s.stallFixes.filter((f) => f.action === "raise");
+    expect(raises).toEqual([
+      expect.objectContaining({ outcome: "raised", count: 2, head: HEAD3, pr: "o/r#9", what: `raised ${WORKER} to Needs you after 2 automatic message(s)` }),
+    ]);
+    const first = s.escalated[`stall:review-finding:${WORKER}`];
+    // Later runs send nothing, keep the item with the same text, and add no second raise line.
+    w.at(3 * M + 12 * MIN);
+    const later = await w.run();
+    w.at(4 * M + 12 * MIN);
+    newHead(w, "f".repeat(40));
+    await w.run();
+    w.at(5 * M + 12 * MIN);
+    const last = await w.run();
+    expect(w.sent).toHaveLength(2);
+    const after = await w.state();
+    expect(after.escalated[`stall:review-finding:${WORKER}`]?.text).toBe(first?.text);
+    const raiseLines = [...report.actions, ...later.actions, ...last.actions].filter((a) => /^raise .* after \d+ automatic message\(s\)$/.test(a));
+    expect(raiseLines).toEqual([`raise ${WORKER} (review-finding) to Needs you after 2 automatic message(s)`]);
+    expect(after.stallFixes.filter((f) => f.action === "raise")).toHaveLength(1);
+  });
+
+  it.each([
+    ["changes are no longer requested", (w: World) => w.linked.set(2, [pull(9, { reviewDecision: "review_required" })])],
+    ["the ticket moves to ready", (w: World) => {
+      w.track.tickets = [ticket(2, "ready")];
+    }],
+  ])("clears pending and raised entries once %s", async (_, change) => {
+    const w = await reviewWorld();
+    await seedFixes(w, [{ outcome: "pending" }, { action: "raise", outcome: "raised", count: 1 }, { action: "message", outcome: "not-cleared" }]);
+    change(w);
+    w.at(5 * MIN);
+    await w.run();
+    expect((await w.state()).stallFixes.map((f) => [f.outcome, f.outcomeAt])).toEqual([
+      ["cleared", w.t0 + 5 * MIN],
+      ["cleared", w.t0 + 5 * MIN],
+      ["not-cleared", undefined],
+    ]);
+  });
+
+  it("clears an entry logged with a ticket ref in another case", async () => {
+    const w = await reviewWorld();
+    await seedFixes(w, [{ ticket: "O/R#2" }]);
+    w.linked.set(2, [pull(9, { reviewDecision: "review_required" })]);
+    await w.run();
+    expect((await w.state()).stallFixes[0]?.outcome).toBe("cleared");
+  });
+
+  it("ends the entries of a session that is gone", async () => {
+    const w = await reviewWorld();
+    await seedFixes(w, [{ outcome: "pending" }, { action: "raise", outcome: "raised", count: 1 }]);
+    w.sessions.splice(0);
+    await w.run();
+    expect((await w.state()).stallFixes.map((f) => f.outcome)).toEqual(["ended", "ended"]);
+  });
+
+  it("leaves entries unchanged for a ticket the clerk never read, and for a new head with changes still requested", async () => {
+    const w = await reviewWorld();
+    await seedFixes(w, [{ ticket: "o/r#77" }, { outcome: "pending" }]);
+    newHead(w, HEAD2);
+    await w.run();
+    expect((await w.state()).stallFixes.map((f) => [f.outcome, f.outcomeAt])).toEqual([
+      ["pending", undefined],
+      ["pending", undefined],
+    ]);
+  });
+
+  it("sends nothing with autoFix off, and still tells the manager", async () => {
+    const w = await reviewWorld({ watchdog: { autoFix: false } });
+    w.at(M);
+    await w.run();
+    expect(w.sent).toEqual([]);
+    expect((await w.state()).stallFixes.map((f) => f.action)).toEqual(["report"]);
+    expect((await stallEvents(w)).map((e) => e.detail)).toEqual([noMessageDetail(15)]);
+  });
+
+  it("sends nothing when the screen read again shows a typed line, and keeps the line out of everything", async () => {
+    const w = await reviewWorld();
+    w.at(M);
+    w.nextScreens.push("all done", boxed(["> secret plan"]));
+    const report = await w.run();
+    expect(w.sent).toEqual([]);
+    expect(report.notes).toContain(`${WORKER}: its screen could not be read or shows a typed line; no message sent`);
+    expect((await stallEvents(w)).map((e) => e.detail)).toEqual([noMessageDetail(15)]);
+    expect(JSON.stringify([report, await w.state(), await stallEvents(w)])).not.toContain("secret plan");
+  });
+
+  it("sends nothing when the screen cannot be read again", async () => {
+    const w = await reviewWorld();
+    w.at(M);
+    w.nextScreens.push("all done", undefined);
+    const report = await w.run();
+    expect(w.sent).toEqual([]);
+    expect(report.notes).toContain(`${WORKER}: its screen could not be read or shows a typed line; no message sent`);
+  });
+
+  it("notes a failed send, logs no message, and sends on the next run", async () => {
+    const w = await reviewWorld();
+    w.at(M);
+    w.fail.send = new Error("tmux is gone");
+    const report = await w.run();
+    expect(report.notes).toContain(`${WORKER}: the message could not be sent (tmux is gone); tried again next run`);
+    expect((await w.state()).stallFixes.filter((f) => f.action === "message")).toEqual([]);
+    delete w.fail.send;
+    w.at(M + 10 * MIN);
+    await w.run();
+    expect(w.sent).toEqual([{ name: WORKER, text: fixMessage(25) }]);
+  });
+
+  it("tells the manager nothing when review-stuck already named the head, and still messages the worker", async () => {
+    const w = await reviewWorld();
+    const s = await w.state();
+    s.sent[`review-stuck:o/r#9:${HEAD}`] = w.t0;
+    await new ClerkStateStore(join(w.dir, "clerk.json")).write(s, w.t0);
+    w.at(M);
+    await w.run();
+    expect(await stallEvents(w)).toEqual([]);
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("tells the manager once of a worker's unsent line, never sending to it or keeping the line", async () => {
+    const w = await world();
+    w.worker({ state: "idle", since: w.t0 - MIN }, boxed(["> secret plan"]));
+    await w.run();
+    w.at(M);
+    const report = await w.run();
+    const events = await stallEvents(w);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "stall",
+      ticket: "o/r#2",
+      session: WORKER,
+      detail: `${WORKER} (o/r#2) has been idle 15 min with a line typed in its prompt and not sent. Klyro never sends or shows someone else's typing. Peek with \`klyro session peek ${WORKER}\` and ask the owner to send or clear the line; a \`klyro session send\` now would join that line.`,
+    });
+    expect(events[0]?.pr).toBeUndefined();
+    expect(w.sent).toEqual([]);
+    const s = await w.state();
+    expect(s.stallFixes).toEqual([
+      {
+        at: w.t0 + M,
+        session: WORKER,
+        track: TRACK,
+        ticket: "o/r#2",
+        cause: "unsent-prompt",
+        action: "report",
+        what: `told the manager of ${TRACK} that ${WORKER} is stalled (unsent-prompt)`,
+        outcome: "reported",
+      },
+    ]);
+    w.at(M + 10 * MIN);
+    const second = await w.run();
+    expect(await stallEvents(w)).toHaveLength(1);
+    const written = await readFile(join(w.dir, "clerk.json"), "utf8");
+    expect(JSON.stringify([events, report.actions, report.notes, second.actions, second.notes, written])).not.toContain("secret plan");
+  });
+
+  it("never messages a manager or tells of one with a stall event", async () => {
+    const w = await world();
+    w.track.tickets = [];
+    await w.events.append(parseIssueRef(TRACK), [{ type: "ready-low", detail: "x" }]);
+    w.manager({ state: "idle", since: w.t0 - MIN }, boxed(["> brief o/r#3"]));
+    await w.run();
+    w.at(2 * M);
+    await w.run();
+    w.setActivity(MANAGER, { state: "idle", since: w.t0 });
+    w.screens.set(MANAGER, "plain output");
+    w.at(4 * M);
+    await w.run();
+    expect(w.sent).toEqual([]);
+    expect(await stallEvents(w)).toEqual([]);
+    expect((await w.state()).stallFixes).toEqual([]);
+  });
+
+  it.each(["review-finding", "unsent-prompt"])("does nothing for a %s worker on a paused track", async (cause) => {
+    const w = cause === "review-finding" ? await reviewWorld() : await world();
+    if (cause === "unsent-prompt") {
+      w.worker({ state: "idle", since: w.t0 - MIN }, boxed(["> push it"]));
+      await w.run();
+    }
+    w.setSwitches({ paused: true });
+    w.at(M);
+    await w.run();
+    w.at(2 * M);
+    await w.run();
+    expect(w.sent).toEqual([]);
+    expect(await stallEvents(w)).toEqual([]);
+    expect((await w.state()).stallFixes).toEqual([]);
+  });
+
+  it("keeps a stall event it could not write in the outbox, with a note, and marks it sent", async () => {
+    const w = await reviewWorld();
+    w.at(M);
+    w.fail.append = new Error("disk full");
+    const report = await w.run();
+    const s = await w.state();
+    expect(s.outbox.filter((o) => o.event.type === "stall")).toEqual([{ track: TRACK, event: expect.objectContaining({ type: "stall", detail: sentDetail(15) }) }]);
+    expect(report.notes).toContain(`${TRACK}: the stall event for ${WORKER} could not be written (disk full); retried next run`);
+    expect(s.sent[`stall:review-finding:${WORKER}:${HEAD}`]).toBe(w.t0 + M);
+  });
+
+  it("only says what it would do in a dry run", async () => {
+    const w = await reviewWorld();
+    w.at(M);
+    const report = await w.run(true);
+    expect(w.sent).toEqual([]);
+    expect(await stallEvents(w)).toEqual([]);
+    expect((await w.state()).stallFixes).toEqual([]);
+    expect(report.actions).toContain(`would send ${WORKER} a message to settle the review findings on o/r#9`);
+    expect(report.actions).toContain(`would tell the manager of ${TRACK} that ${WORKER} is stalled (review-finding)`);
+  });
+
+  it("changes no log outcome in a dry run whose clearing rules would clear it", async () => {
+    const w = await reviewWorld();
+    await seedFixes(w, [{ outcome: "pending" }]);
+    const s = await w.state();
+    const pullNow = s.tickets["o/r#2"]?.pull;
+    if (pullNow !== undefined) pullNow.changesRequested = false;
+    const report = { actions: [] as string[], notes: [] as string[], events: 0 };
+    await watchStalls(w.deps(true), s, report, w.sessions, [{ name: TRACK, paused: false }], new Map());
+    expect(s.stallFixes.map((f) => [f.outcome, f.outcomeAt])).toEqual([["pending", undefined]]);
+    // The same run for real clears it.
+    await watchStalls(w.deps(), s, report, w.sessions, [{ name: TRACK, paused: false }], new Map());
+    expect(s.stallFixes[0]?.outcome).toBe("cleared");
+  });
+
+  it("keeps the fix log to 7 days and the newest 100 entries", async () => {
+    const dir = await tempDir();
+    const now = 1_000 * 24 * 60 * MIN;
+    const s = emptyState();
+    const entry = (at: number, what: string): StallFix => ({ at, session: WORKER, track: TRACK, cause: "unsent-prompt", action: "report", what, outcome: "reported" });
+    for (let i = 0; i < 5; i += 1) s.stallFixes.push(entry(now - 8 * 24 * 60 * MIN, `old ${i}`));
+    for (let i = 0; i < 120; i += 1) s.stallFixes.push(entry(now - (120 - i) * MIN, `new ${i}`));
+    const store = new ClerkStateStore(join(dir, "clerk.json"));
+    await store.write(s, now);
+    const read = await store.read();
+    expect(read.stallFixes).toHaveLength(100);
+    expect(read.stallFixes[0]?.what).toBe("new 20");
+    expect(read.stallFixes[99]?.what).toBe("new 119");
+  });
+
+  it("gives the Health page the last 20 fixes, newest first, and none when clerk.json is missing or cannot be read", async () => {
+    const dir = await tempDir();
+    const clock = new FakeClock();
+    const admin = new AdminService({ clock, stateDir: dir, health: async () => [], passkeys: { read: async () => undefined } } as unknown as AdminDeps);
+    expect((await admin.health(false)).fixes).toEqual([]);
+    const s = emptyState();
+    for (let i = 0; i < 25; i += 1) {
+      s.stallFixes.push({ at: clock.now() - (25 - i) * MIN, session: WORKER, track: TRACK, ticket: "o/r#2", cause: "review-finding", action: "message", what: `fix ${i}`, outcome: "pending" });
+    }
+    await new ClerkStateStore(join(dir, "clerk.json")).write(s, clock.now());
+    const fixes = (await admin.health(false)).fixes;
+    expect(fixes.map((f) => f.what)).toEqual(Array.from({ length: 20 }, (_, i) => `fix ${24 - i}`));
+    expect(fixes[0]).toEqual({ at: new Date(clock.now() - MIN).toISOString(), session: WORKER, track: TRACK, ticket: "o/r#2", cause: "review-finding", what: "fix 24", outcome: "pending" });
+    // A folder where the file should be: the read throws.
+    const broken = await tempDir();
+    await mkdir(join(broken, "clerk.json"));
+    const other = new AdminService({ clock, stateDir: broken, health: async () => [], passkeys: { read: async () => undefined } } as unknown as AdminDeps);
+    expect((await other.health(false)).fixes).toEqual([]);
+  });
+
+  it("reads a clerk.json written without stallFixes, losing nothing else", async () => {
+    const dir = await tempDir();
+    const old = { ...emptyState(), watchdog: { [`session:${WORKER}`]: { cause: "unclassified", ownerOnly: false, track: TRACK, since: 1, fixes: 0 } }, approvals: { "o/r#9@abc": 5 } } as Record<string, unknown>;
+    delete old.stallFixes;
+    await writeFile(join(dir, "clerk.json"), JSON.stringify(old));
+    const read = await new ClerkStateStore(join(dir, "clerk.json")).read();
+    expect(read.stallFixes).toEqual([]);
+    expect(read.watchdog[`session:${WORKER}`]).toEqual({ cause: "unclassified", ownerOnly: false, track: TRACK, since: 1, fixes: 0 });
+    expect(read.approvals).toEqual({ "o/r#9@abc": 5 });
+  });
+});
+
 describe("ready-short decision", () => {
   /** A track with nothing startable and `o/r#3` new, and an idle manager with nothing waiting. */
   async function short(options: { inbox?: boolean } = {}) {
@@ -877,14 +1325,22 @@ describe("watchdog settings, inbox guard and doctor check", () => {
     const section = spec.slice(spec.indexOf("### Stall watchdog"), spec.indexOf("### Quality gate"));
     expect(section.length).toBeGreaterThan(100);
     for (const cause of STALL_CAUSES) expect(section).toContain(`\`${cause}\``);
+    for (const key of ["stallFixes", "autoFix", "capPerHour", "stopAfter"]) expect(section).toContain(key);
+  });
+
+  it("has a stall event, and the manager skill says what to do with it", async () => {
+    expect(EVENT_TYPES).toContain("stall");
+    const skill = await readFile(join(import.meta.dirname, "..", "plugin", "skills", "manager", "SKILL.md"), "utf8");
+    expect(skill).toMatch(/^\| `stall` \| /m);
   });
 
   it("has its defaults and refuses values out of range", () => {
-    expect(parseConfig({}).watchdog).toEqual({ thresholdMinutes: 15 });
+    expect(parseConfig({}).watchdog).toEqual({ autoFix: true, thresholdMinutes: 15, capPerHour: 1, stopAfter: 2 });
     expect(() => parseConfig({ watchdog: { thresholdMinutes: 4 } })).toThrow();
     expect(() => parseConfig({ watchdog: { thresholdMinutes: 241 } })).toThrow();
-    // The automatic fixes' settings come with the fixes (klyro-sh/klyro#142).
-    expect(() => parseConfig({ watchdog: { autoFix: true } })).toThrow();
+    for (const bad of [{ capPerHour: 0 }, { capPerHour: 7 }, { stopAfter: 0 }, { stopAfter: 11 }, { autoFix: "yes" }]) {
+      expect(() => parseConfig({ watchdog: bad })).toThrow();
+    }
   });
 
   it("refuses a stall-ready- decision from anyone but the clerk", async () => {

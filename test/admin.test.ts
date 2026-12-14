@@ -12,6 +12,7 @@ import { FindingStore, findingsFile, type LoggedFinding } from "../src/findings.
 import { FrictionLog } from "../src/friction.js";
 import { MemoryStore, memoryFile } from "../src/memory.js";
 import { DIGEST_COST, digestFile, memoryDigest } from "../src/memory-digest.js";
+import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import { reportsDir } from "../src/scorecard.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
 import { SettingsService } from "../src/settings.js";
@@ -179,6 +180,20 @@ describe("Health", () => {
     const failed = await s.api("/api/health/run", { action: "snapshot" });
     expect(failed.body).toEqual({ command: "klyro snapshot", ok: false, lines: ["snapshots.dir is inside Klyro's state"] });
     expect((await s.api("/api/health/run", { action: "rm -rf" })).status).toBe(400);
+  });
+
+  it("lists the stall watchdog's last 20 fixes, newest first, and none without a clerk.json", async () => {
+    const s = await serve();
+    expect(healthSchema.parse((await s.api("/api/health")).body).fixes).toEqual([]);
+    const state = emptyState();
+    for (let i = 0; i < 25; i += 1) {
+      state.stallFixes.push({ at: s.clock.now() - (25 - i) * 60_000, session: "klyro-worker-o-r-2", track: "o/r#1", ticket: "o/r#2", pr: "o/r#9", head: "c".repeat(40), cause: "review-finding", action: "message", what: `fix ${i}`, outcome: "pending" });
+    }
+    await new ClerkStateStore(join(s.stateDir, "clerk.json")).write(state, s.clock.now());
+    const fixes = healthSchema.parse((await s.api("/api/health?refresh=1")).body).fixes;
+    expect(fixes).toHaveLength(20);
+    expect(fixes.map((f) => f.what)).toEqual(Array.from({ length: 20 }, (_, i) => `fix ${24 - i}`));
+    expect(fixes[0]).toEqual({ at: new Date(s.clock.now() - 60_000).toISOString(), session: "klyro-worker-o-r-2", track: "o/r#1", ticket: "o/r#2", cause: "review-finding", what: "fix 24", outcome: "pending" });
   });
 
   it("starts install apart from the server and shows its output", async () => {
@@ -359,6 +374,9 @@ describe("All settings", () => {
     expect(byKey.get("awayHours")).toMatchObject({ type: "object", nullable: true, signed: false });
     expect(byKey.get("sessions.agents")?.readOnly).toBeDefined();
     expect(byKey.get("janitor.warnGb")).toMatchObject({ type: "number", group: "janitor" });
+    expect(byKey.get("watchdog.autoFix")).toMatchObject({ type: "boolean", set: false, value: "true" });
+    expect(byKey.get("watchdog.capPerHour")).toMatchObject({ type: "integer", min: 1, max: 6, set: false, value: "1" });
+    expect(byKey.get("watchdog.stopAfter")).toMatchObject({ type: "integer", min: 1, max: 10, set: false, value: "2" });
   });
 
   it("marks the keys that weaken a safety check", () => {

@@ -11,6 +11,7 @@ import {
   type MemoryDigestView,
   type PasskeyStatus,
   type RemoteView,
+  STALL_FIX_OUTCOMES,
 } from "./shared-admin.js";
 
 /**
@@ -33,7 +34,20 @@ export const checkFixSchema = z
 const healthCheck = z
   .strictObject({ name: z.string(), status: z.enum(["ok", "warn", "fail"]), detail: z.string(), fixes: z.array(checkFixSchema).optional() })
   .meta({ id: "HealthCheck" });
-export const healthSchema = z.strictObject({ at: iso, checks: z.array(healthCheck), passkey: z.boolean() }).meta({ id: "HealthView" });
+const stallFixRow = z
+  .strictObject({
+    at: iso,
+    session: z.string(),
+    track: z.string(),
+    ticket: z.string().optional(),
+    cause: z.string(),
+    what: z.string(),
+    outcome: z.enum(STALL_FIX_OUTCOMES),
+  })
+  .meta({ id: "StallFixRow" });
+export const healthSchema = z
+  .strictObject({ at: iso, checks: z.array(healthCheck), passkey: z.boolean(), fixes: z.array(stallFixRow).max(20) })
+  .meta({ id: "HealthView" });
 
 /** One Health action; uninstalling the jobs carries an assertion once a passkey is registered. */
 export const healthActionBody = z.strictObject({ action: z.enum(HEALTH_ACTIONS), assertion: webauthnResponse.optional() }).meta({ id: "HealthActionRequest" });

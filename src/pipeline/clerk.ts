@@ -143,7 +143,7 @@ type RiskOutcome = { readonly level: "medium" | "high"; readonly rollback: boole
 export interface ClerkDeps {
   readonly tracks: Pick<TrackService, "read" | "setStatus" | "readBrief" | "readResult">;
   readonly registry: Pick<TrackRegistry, "list">;
-  readonly sessions: Pick<SessionService, "list" | "stop" | "trustProblems" | "answerTrust" | "readScreen">;
+  readonly sessions: Pick<SessionService, "list" | "stop" | "trustProblems" | "answerTrust" | "readScreen" | "send">;
   readonly events: Pick<EventBus, "append" | "read" | "cursor">;
   readonly pulls: PullHost;
   readonly state: ClerkStateStore;

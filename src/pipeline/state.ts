@@ -76,7 +76,7 @@ const stallSchema = z.strictObject({
   since: z.number(),
   /** What keeps it the same stall: an API error run, a ready-short digest, or the PR's head. */
   head: z.string().optional(),
-  /** Automatic fixes tried; always 0 until the fixes land (klyro-sh/klyro#142). */
+  /** Automatic messages sent for this cause that are still waiting to clear (`stallFixes`). */
   fixes: z.number().int().min(0).default(0),
   lastFixAt: z.number().optional(),
   /** When its "Needs you" item was first written. */
@@ -91,6 +91,31 @@ const stallSchema = z.strictObject({
 });
 
 export type StallEntry = z.infer<typeof stallSchema>;
+
+/** One automatic fix or report of the stall watchdog, in `stallFixes` (src/pipeline/watchdog.ts). Holds Klyro-made names, refs and SHAs only. */
+const stallFixSchema = z.strictObject({
+  /** The clerk run's `now`. */
+  at: z.number(),
+  session: z.string(),
+  track: z.string(),
+  ticket: z.string().optional(),
+  pr: z.string().optional(),
+  head: z.string().optional(),
+  cause: z.enum(STALL_CAUSES),
+  action: z.enum(["message", "report", "raise"]),
+  /** One of the watchdog's fixed texts. */
+  what: z.string(),
+  outcome: z.enum(["pending", "cleared", "not-cleared", "raised", "ended", "reported"]),
+  outcomeAt: z.number().optional(),
+  /** On a `raise` entry: the number of messages that did not clear. */
+  count: z.number().int().min(1).optional(),
+});
+
+export type StallFix = z.infer<typeof stallFixSchema>;
+
+/** Fix log entries older than this are dropped, and at most STALL_FIXES_KEPT of the newest are kept. */
+export const STALL_FIX_RETENTION_MS = 7 * 24 * 60 * 60_000;
+export const STALL_FIXES_KEPT = 100;
 
 const stateSchema = z.strictObject({
   version: z.literal(1),
@@ -153,6 +178,8 @@ const stateSchema = z.strictObject({
   trust: z.record(z.string(), trustEntrySchema).default({}),
   /** The stall watchdog's entries (src/pipeline/watchdog.ts). */
   watchdog: z.record(z.string(), stallSchema).default({}),
+  /** The stall watchdog's fix log, oldest first: messages, reports and raises, with how each turned out. */
+  stallFixes: z.array(stallFixSchema).default([]),
 });
 
 export type ClerkState = z.infer<typeof stateSchema>;
@@ -161,7 +188,7 @@ export type ClerkState = z.infer<typeof stateSchema>;
 export const SENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export function emptyState(): ClerkState {
-  return { version: 1, sent: {}, readySince: {}, blockedSince: {}, gateMissingSince: {}, heldForMerge: {}, workerMissing: {}, outbox: [], approvals: {}, escalated: {}, tickets: {}, dependencies: {}, scenarios: {}, scenarioTold: {}, pullHeads: {}, trust: {}, watchdog: {} };
+  return { version: 1, sent: {}, readySince: {}, blockedSince: {}, gateMissingSince: {}, heldForMerge: {}, workerMissing: {}, outbox: [], approvals: {}, escalated: {}, tickets: {}, dependencies: {}, scenarios: {}, scenarioTold: {}, pullHeads: {}, trust: {}, watchdog: {}, stallFixes: [] };
 }
 
 /**
@@ -207,6 +234,7 @@ export class ClerkStateStore {
     }
     for (const [key, entry] of Object.entries(state.pullHeads)) if (now - entry.at > SENT_RETENTION_MS) delete state.pullHeads[key];
     for (const [key, entry] of Object.entries(state.trust)) if (now - entry.at > SENT_RETENTION_MS) delete state.trust[key];
+    state.stallFixes = state.stallFixes.filter((f) => now - f.at <= STALL_FIX_RETENTION_MS).slice(-STALL_FIXES_KEPT);
     await writeFileAtomic(this.file, `${JSON.stringify(state, null, 2)}\n`);
   }
 }

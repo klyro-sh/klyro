@@ -96,6 +96,7 @@ async function world(
     trustProblems: async () => [{ check: "c" as const, text: "(c) no prompt" }],
     answerTrust: async () => {},
     readScreen: async () => undefined,
+    send: async () => ({}) as never,
     stop: async (name: string, options: { keepWorktree?: boolean } = {}) => {
       if (stopError) throw stopError;
       const at = sessions.findIndex((s) => s.record.name === name);

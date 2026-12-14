@@ -137,6 +137,7 @@ async function world(options: { home?: string } = {}) {
     trustProblems: svc.trustProblems.bind(svc),
     answerTrust: svc.answerTrust.bind(svc),
     readScreen: svc.readScreen.bind(svc),
+    send: svc.send.bind(svc),
     stop: async (name: string, options: { keepWorktree?: boolean } = {}) => {
       stops.push({ name, keepWorktree: options.keepWorktree === true });
       if (fail.stop !== undefined) throw fail.stop;

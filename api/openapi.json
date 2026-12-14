@@ -3796,12 +3796,20 @@
           },
           "passkey": {
             "type": "boolean"
+          },
+          "fixes": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StallFixRow"
+            }
           }
         },
         "required": [
           "at",
           "checks",
-          "passkey"
+          "passkey",
+          "fixes"
         ],
         "additionalProperties": false
       },
@@ -5208,6 +5216,50 @@
         "required": [
           "model",
           "effort"
+        ],
+        "additionalProperties": false
+      },
+      "StallFixRow": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "session": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "cleared",
+              "not-cleared",
+              "raised",
+              "ended",
+              "reported"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "session",
+          "track",
+          "cause",
+          "what",
+          "outcome"
         ],
         "additionalProperties": false
       },
