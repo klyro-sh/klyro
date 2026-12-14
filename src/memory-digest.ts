@@ -489,8 +489,10 @@ export function parseDigest(text: string, date: string): DigestRepo[] {
     if (current[key] !== undefined) fail(i, "And line repeated");
     current[key] = count(n as string, i);
   }
-  if (fence !== undefined) fail(lines.length - 1, "facts block not closed");
-  if (current === undefined) fail(lines.length - 1, "no repo section");
-  finish(lines.length - 1);
+  // The file's last line: the writer ends it with a newline, which split leaves as an empty last element.
+  const last = Math.max(0, text.endsWith("\n") ? lines.length - 2 : lines.length - 1);
+  if (fence !== undefined) fail(last, "facts block not closed");
+  if (current === undefined) fail(last, "no repo section");
+  finish(last);
   return repos;
 }

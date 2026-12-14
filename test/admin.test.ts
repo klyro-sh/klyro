@@ -33,7 +33,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
 });
 
-async function serve() {
+async function serve(options: { stateName?: string } = {}) {
   const dir = await tempDir();
   const clock = new FakeClock();
   const registry = new TrackRegistry(join(dir, "tracks.json"));
@@ -51,7 +51,7 @@ async function serve() {
   });
   const configFile = join(dir, "config.json");
   await writeFile(configFile, JSON.stringify({ timeZone: "UTC" }));
-  const stateDir = join(dir, "state");
+  const stateDir = join(dir, options.stateName ?? "state");
   await mkdir(stateDir, { recursive: true });
   const settings = new SettingsService({ configFile, registry, logFile: join(stateDir, "settings.log"), clock, configDir: dir, pluginDir: pluginDir() });
   const views = new WebViews({
@@ -712,6 +712,20 @@ describe("GET /api/improve/memory-digest", () => {
     const broken = await fetchText(s, "/api/improve/memory-digest");
     noControl(broken);
     expect(memoryDigestSchema.parse(JSON.parse(broken)).error).toContain("could not be shown");
+  });
+
+  it("escapes a control character that reaches the error and the file through the state path", async () => {
+    const esc = String.fromCharCode(27);
+    const s = await serve({ stateName: `state${esc}` });
+    const valid = [...head, "## o/a", "", "Since the first fact: 1 added, 0 retired, 0 recalls.", "", "No facts to list."];
+    await handWritten(s, valid);
+    const good = await fetchText(s, "/api/improve/memory-digest");
+    noControl(good);
+    expect(memoryDigestSchema.parse(JSON.parse(good)).digest?.file).toContain("state\\u001b");
+    await handWritten(s, [...valid, "", "hello"], "2026-12-11");
+    const bad = await fetchText(s, "/api/improve/memory-digest");
+    noControl(bad);
+    expect(memoryDigestSchema.parse(JSON.parse(bad)).error).toContain("state\\u001b");
   });
 });
 

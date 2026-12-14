@@ -780,8 +780,9 @@ describe("parseDigest", () => {
     // Lines: 1-4 head, 5-9 o/a, 10 blank, 11 hello.
     expect(lineError(text(...head, ...ok, "", "hello", "", ...section("o/b", ["No facts to list."])))).toMatch(/^line 11: /);
     expect(lineError(text(...head, "## o/a", "", "No facts to list."))).toMatch(/^line 7: /);
-    expect(lineError(text(...head, ...section("o/a", ["```text", "a line"])))).toMatch(/^line \d+: facts block not closed$/);
-    expect(lineError(text(...head))).toMatch(/^line \d+: no repo section$/);
+    // The file's last line: 10 and 4.
+    expect(lineError(text(...head, ...section("o/a", ["```text", "a line"])))).toBe("line 10: facts block not closed");
+    expect(lineError(text(...head))).toBe("line 4: no repo section");
     // The second heading is line 11.
     expect(lineError(text(...head, ...ok, "", ...ok))).toBe("line 11: repo heading repeated");
     expect(lineError(text(...head, "## o/a", "", "Since the first fact: 12345678901234567890 added, 0 retired, 0 recalls."))).toBe("line 7: count too large");
