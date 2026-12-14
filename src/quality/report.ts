@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { RunResult } from "../exec.js";
 import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
 import { isBlocking, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
+import { jsonProblem, schemaProblems } from "./problems.js";
 
 export const CHECK_KINDS = ["security", "review", "proof", "scenario"] as const;
 export type CheckKind = (typeof CHECK_KINDS)[number];
@@ -83,10 +84,10 @@ export function parseFindings(text: string): { file?: FindingsFile; problems: st
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    return { problems: [`not valid JSON (${(error as Error).message})`] };
+    return { problems: [jsonProblem(error)] };
   }
   const result = findingsFileSchema.safeParse(raw);
-  if (!result.success) return { problems: [z.prettifyError(result.error)] };
+  if (!result.success) return { problems: [schemaProblems(result.error)] };
   return { file: result.data, problems: [] };
 }
 

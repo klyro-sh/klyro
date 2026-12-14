@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Runner } from "../exec.js";
 import type { RemoteControl } from "../web/shared.js";
+import { CREDENTIAL_PATHS, klyroSecretPaths } from "./protected-paths.js";
 import type { Role } from "./registry.js";
 
 /**
@@ -97,24 +98,7 @@ import type { Role } from "./registry.js";
 /** Claude Code version that has every key used here (blockWritesOutsideWorkingDirectories). */
 export const MIN_CLAUDE_VERSION: readonly [number, number, number] = [2, 1, 314];
 
-/** Credential locations under the home directory, kept from every session's file tools and from sandboxed commands. */
-export const CREDENTIAL_PATHS: readonly string[] = [
-  "~/.ssh",
-  "~/.aws",
-  "~/.gnupg",
-  "~/.config/gh",
-  "~/.config/gcloud",
-  "~/.azure",
-  "~/.kube",
-  "~/.docker/config.json",
-  "~/.netrc",
-  "~/.git-credentials",
-  "~/.config/git/credentials",
-  "~/.pypirc",
-  "~/.vault-token",
-  "~/.terraform.d/credentials.tfrc.json",
-  "~/.claude/.credentials.json",
-];
+export { CREDENTIAL_PATHS };
 
 /** Files a worker may read but must never change: a token in them reaches every later build. */
 const PROTECTED_WRITES: readonly string[] = ["~/.npmrc", "~/.yarnrc.yml", "~/.gitconfig", "~/.config/git"];
@@ -321,12 +305,8 @@ export function buildSessionSettings(input: SessionSettingsInput): Record<string
   // Each Klyro path by the name it was given and, behind a symlink, by its real one: the sandbox matches real paths.
   const both = (dir: string) => unique([dir, input.realPaths?.[dir] ?? dir]).map(trimSlash);
   const states = both(input.stateDir);
-  const klyroSecrets = [
-    ...states.flatMap((d) => [`//${d}/decisions/**`, `//${d}/passkey.json`, `//${d}/remote-keys.json`, `//${d}/remote-enroll.json`, `//${d}/remote-serve.json`, `//${d}/clerk.json`]),
-    // How each session started (launch.json), the registry and the restore list: a session that edits them could widen its next start.
-    ...states.flatMap((d) => [`//${d}/sessions/**`, `//${d}/sessions.json`, `//${d}/restore.json`]),
-    ...both(input.configDir).map((d) => `//${d}/**`),
-  ];
+  // One list with `klyro check report`'s read refusal (protected-paths.ts), so the two cannot drift.
+  const klyroSecrets = klyroSecretPaths(input.stateDir, input.configDir, input.realPaths).map((s) => `//${trimSlash(s.path)}${s.folder ? "/**" : ""}`);
   const credentials = CREDENTIAL_PATHS.flatMap((p) => [p, `${p}/**`]);
   const deny = [
     ...credentials.map((p) => `Read(${p})`),

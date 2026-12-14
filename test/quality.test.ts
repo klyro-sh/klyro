@@ -1,5 +1,5 @@
-import { access, mkdir, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { access, link, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -829,8 +829,10 @@ describe("hasRollbackSection", () => {
 });
 
 describe("klyro check report", () => {
-  async function world(options: { localHead?: string; issue?: string; dirty?: string; hidden?: string; proof?: ProofGit; body?: string } = {}) {
+  async function world(options: { localHead?: string; issue?: string; dirty?: string; hidden?: string; proof?: ProofGit; body?: string; home?: string } = {}) {
     const gh = new FakeGitHub();
+    // Never the owner's own home: the protected-path checks read it.
+    const home = options.home ?? (await tempDir());
     gh.addIssue("o/r#2", { body: options.issue ?? "" });
     gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none", body: options.body ?? "Adds X.\n\nCloses o/r#2\n\n## What existing users lose\n\nNothing." });
     const paths = await tempPaths();
@@ -874,6 +876,7 @@ describe("klyro check report", () => {
         interactive: async () => 0,
         github: { fetch: gh.fetch, throttle: false },
         clock: new FakeClock(),
+        home,
       });
       program.exitOverride();
       await program.parseAsync(["node", "klyro", ...argv]);
@@ -898,7 +901,7 @@ describe("klyro check report", () => {
       return path;
     };
     const proof = (path: string) => report("proof", path);
-    return { gh, paths, calls, gitDirs, report, file, scenario, scenarioFile, proofFile, proof };
+    return { gh, paths, calls, gitDirs, report, file, scenario, scenarioFile, proofFile, proof, home, dir, worktree };
   }
 
   it("records settled findings in the PR body and sets the status on the head", async () => {
@@ -917,6 +920,128 @@ describe("klyro check report", () => {
     expect(body).toContain("Scanners: gitleaks ran (0 findings) · osv-scanner not-installed (not installed; brew install osv-scanner) · semgrep ran (0 findings).");
     expect(body).toContain("Fixed in ddddddd.");
     expect(body).toContain("No review findings after the verify pass.");
+  });
+
+  describe("the --file it reads", () => {
+    const MARKER = "MARKER-7f3c9e-secret";
+    const PROTECTED = /is a protected Klyro or credential path; klyro check reads only the worker's own files/;
+
+    /** Runs the report and returns its error and output, which must not hold the marker. */
+    async function refusal(w: Awaited<ReturnType<typeof world>>, kind: string, path: string): Promise<string> {
+      let message = "";
+      try {
+        await w.report(kind, path);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).not.toBe("");
+      expect(message).not.toContain(MARKER);
+      expect(w.gh.requests).toEqual([]);
+      expect(w.gh.statuses).toEqual([]);
+      return message;
+    }
+
+    async function plant(path: string): Promise<string> {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, `{"${MARKER}": "${MARKER}"`);
+      return path;
+    }
+
+    it("refuses Klyro's secrets, the config folder and credentials, for every kind, before reading a byte", async () => {
+      const w = await world();
+      const { stateDir, configDir } = w.paths;
+      const secrets = [
+        join(stateDir, "passkey.json"),
+        join(stateDir, "decisions", "d-1.json"),
+        join(stateDir, "remote-keys.json"),
+        join(stateDir, "clerk.json"),
+        join(configDir, "config.json"),
+        join(w.home, ".ssh", "id_x"),
+      ];
+      for (const path of secrets) expect(await refusal(w, "security", await plant(path))).toMatch(PROTECTED);
+      for (const kind of ["scenario", "proof", "review"]) expect(await refusal(w, kind, join(stateDir, "passkey.json"))).toMatch(PROTECTED);
+    });
+
+    it("refuses a symlink to a secret, and a credential folder reached through its real path", async () => {
+      const w = await world();
+      const passkey = await plant(join(w.paths.stateDir, "passkey.json"));
+      const link = join(w.worktree, "findings.json");
+      await symlink(passkey, link);
+      expect(await refusal(w, "security", link)).toMatch(PROTECTED);
+
+      const dotfiles = join(w.home, "dotfiles", "ssh");
+      const key = await plant(join(dotfiles, "id_x"));
+      await symlink(dotfiles, join(w.home, ".ssh"));
+      expect(await refusal(w, "security", key)).toMatch(PROTECTED);
+    });
+
+    it("refuses a hard link, a folder and a file over 1 MiB", async () => {
+      const w = await world();
+      const original = await plant(join(w.dir, "original.json"));
+      const hard = join(w.worktree, "hard.json");
+      await link(original, hard);
+      expect(await refusal(w, "security", hard)).toMatch(/has other hard links/);
+      const folder = join(w.worktree, "folder");
+      await mkdir(folder);
+      expect(await refusal(w, "security", folder)).toMatch(/is not a regular file/);
+      const big = join(w.worktree, "big.json");
+      await writeFile(big, `${"x".repeat(1024 * 1024)}${MARKER}`);
+      expect(await refusal(w, "security", big)).toMatch(/is over 1 MiB/);
+    });
+
+    it("refuses a FIFO at once instead of waiting on it", { timeout: 1000 }, async () => {
+      const w = await world();
+      const fifo = join(w.worktree, "fifo.json");
+      expect((await runProcess("mkfifo", [fifo])).code).toBe(0);
+      expect(await refusal(w, "security", fifo)).toMatch(/is not a regular file/);
+    });
+
+    it("refuses a secret named in other letter case on a case-insensitive Mac volume", async (context) => {
+      if (process.platform !== "darwin") return context.skip();
+      const probe = await tempDir();
+      await writeFile(join(probe, "Probe"), "");
+      const insensitive = await access(join(probe, "probe")).then(
+        () => true,
+        () => false,
+      );
+      if (!insensitive) return context.skip();
+      const w = await world();
+      await plant(join(w.paths.stateDir, "passkey.json"));
+      const state = w.paths.stateDir;
+      const at = state.length - 1;
+      const flipped = state.slice(0, at) + (state[at] === state[at]?.toUpperCase() ? state[at]?.toLowerCase() : state[at]?.toUpperCase());
+      expect(flipped).not.toBe(state);
+      expect(await refusal(w, "security", join(flipped, "passkey.json"))).toMatch(PROTECTED);
+    });
+
+    it("never prints a file's text in a parse or schema error", async () => {
+      const w = await world();
+      const malformed = join(w.worktree, "malformed.json");
+      await writeFile(malformed, `{"version": 1, "findings": [${MARKER}]}`);
+      const badEnum = join(w.worktree, "enum.json");
+      await writeFile(badEnum, JSON.stringify({ version: 1, reviewedHead: HEAD, findings: [{ ...REVIEW_FINDING, severity: MARKER }] }));
+      for (const [kind, path] of [
+        ["security", malformed],
+        ["security", badEnum],
+        ["scenario", malformed],
+        ["proof", malformed],
+      ] as const) {
+        const result = await w.report(kind, path);
+        expect(result.failed).toBe(true);
+        expect(result.output).toMatch(/not valid JSON|findings\[0\]\.severity/);
+        expect(result.output).not.toContain(MARKER);
+      }
+      expect(w.gh.statuses).toEqual([]);
+    });
+
+    it("still reads a valid findings file in the worktree", async () => {
+      const w = await world();
+      await saveScan(w.paths.stateDir, scan(ALL_RAN));
+      const path = join(w.worktree, "security.json");
+      await writeFile(path, JSON.stringify({ version: 1, reviewedHead: HEAD, findings: [REVIEW_FINDING] }));
+      expect((await w.report("security", path)).failed).toBe(false);
+      expect(w.gh.statuses.map((s) => [s.context, s.state])).toEqual([["klyro/security", "success"]]);
+    });
   });
 
   it("refuses a PR body with a duplicated or misplaced marker and writes nothing", async () => {

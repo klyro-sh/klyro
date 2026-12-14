@@ -6,6 +6,7 @@ import { type After, type Clock, realAfter, systemClock } from "../clock.js";
 import type { Runner, RunResult } from "../exec.js";
 import { safeText } from "../text.js";
 import { defuseMarkers, inline, isTestPath, sha } from "./report.js";
+import { jsonProblem, schemaProblems } from "./problems.js";
 
 /**
  * The revert check (SPEC "Quality gate", Proof): `klyro prove` runs the repo's
@@ -43,10 +44,10 @@ export function parseProofSettings(text: string): { settings: ProofSettings } | 
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    return { problem: `not valid JSON (${(error as Error).message})` };
+    return { problem: jsonProblem(error) };
   }
   const result = settingsSchema.safeParse(raw);
-  if (!result.success) return { problem: z.prettifyError(result.error).replaceAll("\n", " ") };
+  if (!result.success) return { problem: schemaProblems(result.error).replaceAll("\n", " ") };
   return { settings: result.data };
 }
 
@@ -239,7 +240,7 @@ export async function readJournal(file: string, top: string): Promise<Journal | 
     throw refuse(`not valid JSON: ${(error as Error).message}`);
   }
   const parsed = journalSchema.safeParse(raw);
-  if (!parsed.success) throw refuse(z.prettifyError(parsed.error).replaceAll("\n", " "));
+  if (!parsed.success) throw refuse(schemaProblems(parsed.error).replaceAll("\n", " "));
   const realTop = await realpath(top);
   for (const path of parsed.data.paths) {
     const problem = await journalPathProblem(top, realTop, path);
@@ -350,10 +351,10 @@ export function parseProofResult(text: string): { result: ProofResult } | { prob
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    return { problems: [`not valid JSON (${(error as Error).message})`] };
+    return { problems: [jsonProblem(error)] };
   }
   const parsed = proofResultSchema.safeParse(raw);
-  if (!parsed.success) return { problems: [z.prettifyError(parsed.error)] };
+  if (!parsed.success) return { problems: [schemaProblems(parsed.error)] };
   const { reason, runs, ...rest } = parsed.data;
   return {
     result: {

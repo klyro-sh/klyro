@@ -75,6 +75,8 @@ export interface ContextDeps {
   readonly cwd?: string;
   /** Whether the owner types in a terminal; tests stand in for it. */
   readonly isTerminal?: () => boolean;
+  /** The home folder the sessions' `~/` deny rules mean; tests pass their own. Defaults to `os.homedir()`. */
+  readonly home?: string;
 }
 
 /** The sessions Klyro started, `<state>/sessions.json`. */

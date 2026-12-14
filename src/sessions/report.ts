@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open, realpath, stat } from "node:fs/promises";
+import { lstat, open, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import type { Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
@@ -21,11 +21,17 @@ export interface ResultFileHandle {
 /** The file reads `klyro worker report` makes; `node:fs/promises` by default, a fake in tests. */
 export interface ResultFileSystem {
   realpath(path: string): Promise<string>;
+  lstat(path: string): Promise<{ isFile(): boolean }>;
   open(path: string, flags: number): Promise<ResultFileHandle>;
   stat(path: string): Promise<{ dev: number; ino: number }>;
 }
 
-export const nodeResultFileSystem: ResultFileSystem = { realpath: (path) => realpath(path), open: (path, flags) => open(path, flags), stat: (path) => stat(path) };
+export const nodeResultFileSystem: ResultFileSystem = {
+  realpath: (path) => realpath(path),
+  lstat: (path) => lstat(path),
+  open: (path, flags) => open(path, flags),
+  stat: (path) => stat(path),
+};
 
 /** The services `reportResult` uses. */
 export interface ReportDeps {
@@ -66,9 +72,17 @@ export async function readResultFile(worktree: string, file: string, fs: ResultF
     throw new Refusal(`${file} does not exist; write the result to a file in this worker's worktree`);
   }
   if (!inside(root, real)) throw outside();
+  // A FIFO, socket or device is refused before the open, so the open never waits on one; O_NONBLOCK covers a swap in between.
+  let regular: boolean;
+  try {
+    regular = (await fs.lstat(real)).isFile();
+  } catch {
+    throw changed();
+  }
+  if (!regular) throw new Refusal(`${file} is not a regular file`);
   let handle: ResultFileHandle;
   try {
-    handle = await fs.open(real, constants.O_RDONLY | constants.O_NOFOLLOW);
+    handle = await fs.open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if ((error as { code?: string }).code === "ELOOP") throw changed();
     throw new Refusal(`${file} could not be opened (${(error as { code?: string }).code ?? "error"})`);

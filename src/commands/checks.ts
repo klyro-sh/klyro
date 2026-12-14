@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
@@ -13,6 +14,7 @@ import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } f
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
 import { filterHint, isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
 import { Workspaces } from "../sessions/git.js";
+import { protectedReadPaths, readCheckFile } from "../sessions/protected-paths.js";
 import { hiddenFromStatus, NOT_A_WORKTREE, type OpenWorktree, openWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 import { numberedSteps } from "../tickets/brief.js";
 import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js";
@@ -109,7 +111,16 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     .action(async (options: { kind: string; file: string; ticket?: string; dir?: string }) => {
       if (!(CHECK_KINDS as readonly string[]).includes(options.kind)) throw new Error(`--kind must be one of ${CHECK_KINDS.join(", ")}, not "${options.kind}"`);
       const kind = options.kind as CheckKind;
-      const text = await readFile(options.file, "utf8");
+      // This runs outside the worker's sandbox as the owner: never read for it what its deny rules keep from it.
+      const realOf = async (path: string) => realpath(path).catch(() => path);
+      const { stateDir, configDir } = deps.paths;
+      const list = await protectedReadPaths({
+        stateDir,
+        configDir,
+        home: deps.home ?? homedir(),
+        realPaths: { [stateDir]: await realOf(stateDir), [configDir]: await realOf(configDir) },
+      });
+      const text = await readCheckFile(options.file, list);
       const ticketText = options.ticket ?? deps.env.KLYRO_REF;
       const ticket = () => {
         if (ticketText === undefined || ticketText === "") throw new Error("name the ticket with --ticket owner/repo#n");

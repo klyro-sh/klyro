@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { CHECK_CONTEXT, inline } from "./report.js";
 import type { CommitStatus } from "../github/pulls.js";
+import { jsonProblem, schemaProblems } from "./problems.js";
 
 /**
  * The scenario gate (SPEC "Scenario before merge"): a fresh helper of the
@@ -33,10 +34,10 @@ export function parseScenarioFile(text: string): { file?: ScenarioFile; problems
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    return { problems: [`not valid JSON (${(error as Error).message})`] };
+    return { problems: [jsonProblem(error)] };
   }
   const result = scenarioFileSchema.safeParse(raw);
-  if (!result.success) return { problems: [z.prettifyError(result.error)] };
+  if (!result.success) return { problems: [schemaProblems(result.error)] };
   return { file: result.data, problems: [] };
 }
 
