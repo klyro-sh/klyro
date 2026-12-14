@@ -5236,7 +5236,21 @@
             "type": "string"
           },
           "cause": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "folder-trust",
+              "permission-prompt",
+              "menu",
+              "owner-error",
+              "api-error",
+              "usage-limit",
+              "gh-login",
+              "passkey",
+              "unsent-prompt",
+              "review-finding",
+              "ready-short",
+              "unclassified"
+            ]
           },
           "what": {
             "type": "string"

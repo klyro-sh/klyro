@@ -11,8 +11,10 @@ import {
   type MemoryDigestView,
   type PasskeyStatus,
   type RemoteView,
+  STALL_FIX_CAUSES,
   STALL_FIX_OUTCOMES,
 } from "./shared-admin.js";
+import type { STALL_CAUSES } from "../pipeline/state.js";
 
 /**
  * Bodies and answers of the admin routes (Health, Improve, and the All
@@ -40,7 +42,7 @@ const stallFixRow = z
     session: z.string(),
     track: z.string(),
     ticket: z.string().optional(),
-    cause: z.string(),
+    cause: z.enum(STALL_FIX_CAUSES),
     what: z.string(),
     outcome: z.enum(STALL_FIX_OUTCOMES),
   })
@@ -221,4 +223,6 @@ export type AdminSchemaChecks = [
   Assert<Matches<z.infer<typeof configViewSchema>, ConfigView>>,
   Assert<Matches<z.infer<typeof remoteViewSchema>, RemoteView>>,
   Assert<Matches<z.infer<typeof passkeyStatus>, PasskeyStatus>>,
+  // The Health page's cause list is the clerk's own.
+  Assert<Matches<(typeof STALL_FIX_CAUSES)[number], (typeof STALL_CAUSES)[number]>>,
 ];

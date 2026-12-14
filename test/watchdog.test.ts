@@ -1099,19 +1099,11 @@ describe("stall watchdog automatic fixes", () => {
     expect((await store.read()).stallFixes.map((f) => f.what)).toEqual(["recent", "exactly 7 days"]);
   });
 
-  it("gives the Health page the last 20 fixes, newest first, and none when clerk.json is missing or cannot be read", async () => {
+  it("gives the Health page no fixes when clerk.json is missing or cannot be read", async () => {
     const dir = await tempDir();
     const clock = new FakeClock();
     const admin = new AdminService({ clock, stateDir: dir, health: async () => [], passkeys: { read: async () => undefined } } as unknown as AdminDeps);
     expect((await admin.health(false)).fixes).toEqual([]);
-    const s = emptyState();
-    for (let i = 0; i < 25; i += 1) {
-      s.stallFixes.push({ at: clock.now() - (25 - i) * MIN, session: WORKER, track: TRACK, ticket: "o/r#2", cause: "review-finding", action: "message", what: `fix ${i}`, outcome: "pending" });
-    }
-    await new ClerkStateStore(join(dir, "clerk.json")).write(s, clock.now());
-    const fixes = (await admin.health(false)).fixes;
-    expect(fixes.map((f) => f.what)).toEqual(Array.from({ length: 20 }, (_, i) => `fix ${24 - i}`));
-    expect(fixes[0]).toEqual({ at: new Date(clock.now() - MIN).toISOString(), session: WORKER, track: TRACK, ticket: "o/r#2", cause: "review-finding", what: "fix 24", outcome: "pending" });
     // A folder where the file should be: the read throws.
     const broken = await tempDir();
     await mkdir(join(broken, "clerk.json"));

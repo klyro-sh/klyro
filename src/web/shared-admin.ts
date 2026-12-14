@@ -81,13 +81,29 @@ export const STALL_FIX_OUTCOME_LABELS: Readonly<Record<StallFixOutcome, string>>
   reported: "reported",
 };
 
+/** The stall causes a fix row names: the same list as STALL_CAUSES in src/pipeline/state.ts, which a type check in schemas-admin.ts keeps equal. */
+export const STALL_FIX_CAUSES = [
+  "folder-trust",
+  "permission-prompt",
+  "menu",
+  "owner-error",
+  "api-error",
+  "usage-limit",
+  "gh-login",
+  "passkey",
+  "unsent-prompt",
+  "review-finding",
+  "ready-short",
+  "unclassified",
+] as const;
+
 /** One row of the Health page's Automatic fixes section: a message, report or raise of the stall watchdog. */
 export interface StallFixRow {
   readonly at: string;
   readonly session: string;
   readonly track: string;
   readonly ticket?: string;
-  readonly cause: string;
+  readonly cause: (typeof STALL_FIX_CAUSES)[number];
   readonly what: string;
   readonly outcome: StallFixOutcome;
 }
