@@ -378,22 +378,25 @@ const NOTE_MAX = 200;
  * Where a held ticket waits for the owner's merge approval, or undefined when
  * it does not. Only the clerk's own record (clerk.json heldForMerge) makes a
  * ticket wait: any session can post a decision that looks like the clerk's
- * merge question. The newest such question names the link, unless the owner
- * answered it "hold"; with none open, the link is the PR the clerk recorded.
+ * merge question. Only a question about the PR the clerk recorded for this
+ * hold can name the link; the newest one does, unless the owner answered it
+ * "hold". With none open, the link is that PR.
  */
 function mergeWait(t: TicketCard, holds: ReadonlyMap<string, string | undefined>, decisions: readonly Decision[]): string | undefined {
   const key = t.ref.toLowerCase();
   if (!holds.has(key)) return undefined;
+  const pr = holds.get(key);
   let newest: Decision | undefined;
   for (const d of decisions) {
     if (!isClerkMergeQuestion(d) || d.posted.ticket?.toLowerCase() !== key) continue;
+    // A look-alike about another PR, or a hold with no PR recorded, never names the link.
+    if (pr === undefined || d.posted.pr?.toLowerCase() !== pr.toLowerCase()) continue;
     if (newest === undefined || d.postedAt > newest.postedAt || (d.postedAt === newest.postedAt && d.posted.id > newest.posted.id)) newest = d;
   }
   if (newest !== undefined) {
     if (newest.status === "open" || (newest.status === "answered" && newest.acted === undefined)) return `/decisions?id=${encodeURIComponent(newest.posted.id)}`;
     if (newest.status === "answered" && newest.acted !== undefined && newest.acted.chosen !== "merge") return undefined;
   }
-  const pr = holds.get(key);
   if (pr === undefined) return t.url;
   try {
     return changeUrl(parseChangeRef(pr));

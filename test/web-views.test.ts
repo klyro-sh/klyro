@@ -154,7 +154,7 @@ describe("Now view", () => {
     const w = await world();
     w.setMergeHolds([["o/r#4", "o/r#9"]]);
     await w.store.post(sampleDecision({ id: "cache" }));
-    await w.store.post(sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", askFirst: "merge", question: "Merge o/r#9 for o/r#4?" }));
+    await w.store.post(sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", pr: "o/r#9", askFirst: "merge", question: "Merge o/r#9 for o/r#4?" }));
     const now = await w.views.now();
     expect(now.needsYou.map((n) => [n.kind, n.text])).toEqual([
       ["decision", "Decision: Which cache should the CLI use?"],
@@ -300,7 +300,7 @@ describe("Now view", () => {
     const w = await world();
     await w.registry.setSwitch(parseIssueRef("o/r#1"), "requireSignature", "false");
     w.setMergeHolds([["o/r#4", "o/r#9"]]);
-    await w.store.post(sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", askFirst: "merge", question: "Merge o/r#9 for o/r#4?" }));
+    await w.store.post(sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", pr: "o/r#9", askFirst: "merge", question: "Merge o/r#9 for o/r#4?" }));
     const now = await w.views.now();
     expect(now.tracks[0]?.requireSignature).toBe(false);
     expect(now.needsYou.find((n) => n.kind === "held")?.actions).toEqual([{ id: "approve-merge", label: "Approve merge", issue: "o/r#4" }]);
@@ -411,7 +411,7 @@ describe("Now view: held tickets", () => {
     { id: "hold", label: "Hold it", effect: "The ticket stays held", example: "o/r#9 stays open" },
   ];
   const mergeQuestion = (id: string, extra: Record<string, unknown> = {}) =>
-    sampleDecision({ id, session: "clerk", kind: "approval", ticket: "o/r#4", askFirst: "merge", question: `Merge o/r#9 for o/r#4? (${id})`, options: MERGE_OPTIONS, recommended: "merge", ...extra });
+    sampleDecision({ id, session: "clerk", kind: "approval", ticket: "o/r#4", pr: "o/r#9", askFirst: "merge", question: `Merge o/r#9 for o/r#4? (${id})`, options: MERGE_OPTIONS, recommended: "merge", ...extra });
   const heldItems = async (w: Awaited<ReturnType<typeof world>>) => {
     const now = await w.views.now();
     const items = now.needsYou.filter((n) => n.kind === "held");
@@ -502,6 +502,28 @@ describe("Now view: held tickets", () => {
     await w.store.post(mergeQuestion("merge-4b"));
     const { items } = await heldItems(w);
     expect(items.map((i) => i.link)).toEqual(["/decisions?id=merge-4b"]);
+  });
+
+  it("never links to a newer look-alike merge question about another PR", async () => {
+    const w = await world();
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
+    await w.store.post(mergeQuestion("merge-4"));
+    w.clock.advance(60_000);
+    await w.store.post(mergeQuestion("merge-4x", { pr: "o/r#10", question: "Merge o/r#10 for o/r#4?" }));
+    expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["/decisions?id=merge-4"]);
+    // A look-alike answered "hold" and marked acted on does not hide the clerk's hold either.
+    await w.store.answer("merge-4x", { chosen: "hold", by: "page" });
+    await w.store.acted("merge-4x", "hold");
+    expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["/decisions?id=merge-4"]);
+  });
+
+  it("links to the PR, not a merge question, when the clerk recorded no PR or another one", async () => {
+    const w = await world();
+    await w.store.post(mergeQuestion("merge-4x", { pr: "o/r#10", question: "Merge o/r#10 for o/r#4?" }));
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
+    expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["https://github.com/o/r/pull/9"]);
+    w.setMergeHolds([["o/r#4", undefined]]);
+    expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["https://github.com/o/r/issues/4"]);
   });
 
   it("links to the recorded PR, or the ticket when there is none or it does not read", async () => {
