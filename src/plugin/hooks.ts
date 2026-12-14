@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import type { Env } from "../paths.js";
 import { readHeredocs } from "./heredocs.js";
 
-export { readHeredocs, type HeredocBody } from "./heredocs.js";
+export { readHeredocs, type HeredocBody, type HeredocResult } from "./heredocs.js";
 
 /** Klyro's Claude Code plugin, shipped beside dist/ in the package. */
 export function pluginDir(): string {

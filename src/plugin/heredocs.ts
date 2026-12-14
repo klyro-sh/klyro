@@ -37,6 +37,9 @@ const CONTEXT_KINDS: ReadonlySet<FrameKind> = new Set(["$(", "<(", ">("]);
 const DELIMITER_END = " \t\n;&|<>()";
 const EXTGLOB = "?*+@!";
 
+/** What readHeredocs returns: the command as the guard checks it, and the bodies it removed. */
+export type HeredocResult = { command: string; bodies: readonly HeredocBody[] };
+
 /**
  * Finds the heredocs the shell would read in a command, in one left-to-right
  * pass, and returns the command with each `<<WORD` turned into `<<HEREDOC`
@@ -55,7 +58,7 @@ const EXTGLOB = "?*+@!";
  * The guard uses only `command`; `bodies` is for klyro-sh/klyro#100 (see
  * HeredocBody).
  */
-export function readHeredocs(command: string): { command: string; bodies: readonly HeredocBody[] } {
+export function readHeredocs(command: string): HeredocResult {
   const s: Scanner = { command, n: command.length, i: 0, out: "", inDouble: false, wordStart: true, arithOpen: 0, lastExt: false, stack: [], pending: [], bodies: [] };
   const unsure: HeredocResult = { command, bodies: [] };
 
@@ -203,7 +206,6 @@ export function readHeredocs(command: string): { command: string; bodies: readon
   return { command: s.out, bodies: s.bodies };
 }
 
-type HeredocResult = { command: string; bodies: readonly HeredocBody[] };
 
 /** The reader's state, which the loop and its steps share. */
 interface Scanner {
@@ -326,7 +328,7 @@ function stepLess(s: Scanner): typeof UNSURE | typeof HANDLED | typeof NOT_MINE 
     if (s.command.charAt(j) === "-") j += 1;
     while (s.command.charAt(j) === " " || s.command.charAt(j) === "\t") j += 1;
     const word = readDelimiter(s.command, j);
-    if (word === "unsure") return UNSURE;
+    if (word === UNSURE) return UNSURE;
     if (word === undefined) {
       s.out += "<<";
       s.i += 2;
@@ -375,9 +377,9 @@ function stepClose(s: Scanner, top: Frame | undefined): typeof UNSURE | HeredocR
 
 /**
  * The delimiter word of a heredoc opener at `start`: undefined when there is
- * none, "unsure" for a word the reader does not model.
+ * none, UNSURE for a word the reader does not model.
  */
-function readDelimiter(command: string, start: number): { delim: string; expands: boolean; end: number } | "unsure" | undefined {
+function readDelimiter(command: string, start: number): { delim: string; expands: boolean; end: number } | typeof UNSURE | undefined {
   let k = start;
   let delim = "";
   let quoted = false;
@@ -386,28 +388,28 @@ function readDelimiter(command: string, start: number): { delim: string; expands
     if (DELIMITER_END.includes(ch)) break;
     if (ch === "'" || ch === '"') {
       const close = command.indexOf(ch, k + 1);
-      if (close === -1) return "unsure";
+      if (close === -1) return UNSURE;
       const inner = command.slice(k + 1, close);
       // Bash keeps a backslash inside the quotes of a delimiter word.
-      if (inner.includes("\\")) return "unsure";
+      if (inner.includes("\\")) return UNSURE;
       delim += inner;
       quoted = true;
       k = close + 1;
     } else if (ch === "\\") {
       const next = command.charAt(k + 1);
-      if (next === "" || next === "\n") return "unsure";
+      if (next === "" || next === "\n") return UNSURE;
       delim += next;
       quoted = true;
       k += 2;
     } else if (ch === "`") {
-      return "unsure";
+      return UNSURE;
     } else {
       delim += ch;
       k += 1;
     }
   }
   if (k === start) return undefined;
-  if (/\$['"(\[{]/.test(command.slice(start, k))) return "unsure";
+  if (/\$['"(\[{]/.test(command.slice(start, k))) return UNSURE;
   return { delim, expands: !quoted, end: k };
 }
 
