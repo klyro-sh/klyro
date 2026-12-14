@@ -339,7 +339,7 @@ describe("readCheckFile", () => {
     await expect(readCheckFile("/w/closed.json", list, fsWith({ realpath: failing("EACCES") }), "linux")).rejects.toThrow("/w/closed.json could not be opened (EACCES)");
   });
 
-  function swapping(second: string, ino: number): CheckFileSystem {
+  function swapping(second: string, ino: number, checkedIno = 1): CheckFileSystem {
     let calls = 0;
     const handle: CheckFileHandle = {
       stat: async () => ({ isFile: () => true, nlink: 1, size: 2, dev: 1, ino: 1 }),
@@ -351,7 +351,7 @@ describe("readCheckFile", () => {
         calls += 1;
         return calls === 1 ? path : second;
       },
-      lstat: async () => ({ isFile: () => true }),
+      lstat: async () => ({ isFile: () => true, dev: 1, ino: checkedIno }),
       open: async () => handle,
       stat: async () => ({ dev: 1, ino }),
     };
@@ -360,6 +360,8 @@ describe("readCheckFile", () => {
   it("refuses a file swapped between the check and the read", async () => {
     await expect(readCheckFile("/w/f.json", list, swapping("/w/other.json", 1), "linux")).rejects.toThrow("/w/f.json changed while Klyro read it");
     await expect(readCheckFile("/w/f.json", list, swapping("/w/f.json", 2), "linux")).rejects.toThrow("/w/f.json changed while Klyro read it");
+    // A folder in the path swapped between the check and the open: the opened file is not the checked one.
+    await expect(readCheckFile("/w/f.json", list, swapping("/w/f.json", 1, 3), "linux")).rejects.toThrow("/w/f.json changed while Klyro read it");
     expect(await readCheckFile("/w/f.json", list, swapping("/w/f.json", 1), "linux")).toBe("");
   });
 

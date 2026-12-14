@@ -1,8 +1,9 @@
-import { constants } from "node:fs";
-import { lstat, open, realpath, stat } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
+import { nodeSafeFileSystem, readVerified, type SafeFileHandle, type SafeFileSystem } from "./safe-read.js";
 
 /**
  * The one list of paths no session may read: the credentials under the home
@@ -132,27 +133,26 @@ export function isProtectedPath(realPath: string, list: readonly string[], platf
 /** The most bytes `klyro check report` reads from a file. */
 export const MAX_CHECK_FILE_BYTES = 1024 * 1024;
 
-/** What `readCheckFile` needs from an open file: its own stat, reads and close. */
-export interface CheckFileHandle {
-  stat(): Promise<{ isFile(): boolean; nlink: number; size: number; dev: number; ino: number }>;
-  read(buffer: Uint8Array, offset: number, length: number, position: number): Promise<{ bytesRead: number }>;
-  close(): Promise<void>;
-}
+/** The file calls `readCheckFile` makes; the shared safe read's. */
+export type CheckFileHandle = SafeFileHandle;
+export type CheckFileSystem = SafeFileSystem;
+export const nodeCheckFileSystem: CheckFileSystem = nodeSafeFileSystem;
 
-/** The file reads `readCheckFile` makes; `node:fs/promises` by default, a fake in tests. */
-export interface CheckFileSystem {
-  realpath(path: string): Promise<string>;
-  lstat(path: string): Promise<{ isFile(): boolean }>;
-  open(path: string, flags: number): Promise<CheckFileHandle>;
-  stat(path: string): Promise<{ dev: number; ino: number }>;
+/**
+ * The read-protected list for a command that runs outside the sandbox:
+ * Klyro's state and config folders by both names, and the home folder the
+ * deny rules' `~/` means (`os.homedir()` unless given).
+ */
+export async function protectedReadPathsFor(input: { readonly stateDir: string; readonly configDir: string; readonly home?: string }): Promise<string[]> {
+  const realOf = async (path: string) => realpath(path).catch(() => path);
+  const { stateDir, configDir } = input;
+  return protectedReadPaths({
+    stateDir,
+    configDir,
+    home: input.home ?? homedir(),
+    realPaths: { [stateDir]: await realOf(stateDir), [configDir]: await realOf(configDir) },
+  });
 }
-
-export const nodeCheckFileSystem: CheckFileSystem = {
-  realpath: (path) => realpath(path),
-  lstat: (path) => lstat(path),
-  open: (path, flags) => open(path, flags),
-  stat: (path) => stat(path),
-};
 
 function codeOf(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
@@ -162,19 +162,15 @@ function codeOf(error: unknown): string {
 /**
  * Reads a file `klyro check report` was given, from outside the worker's
  * sandbox, once. A path whose real path is protected is refused before any
- * byte is read; so is anything but a regular file (a FIFO never blocks: it is
- * refused before the open, and the open does not wait), a file with other
- * hard links, and a file over MAX_CHECK_FILE_BYTES. The file is opened by its
- * checked real path without following a symlink, and must still be the same
- * file under the same real path after the open. Every refusal quotes the path
- * as given, never the file's content.
+ * byte is read, also when its real path cannot be resolved. The rest is the
+ * shared safe read (safe-read.ts): a regular file before and after the open,
+ * the same file that was checked, one link, at most MAX_CHECK_FILE_BYTES, and
+ * the same real path after the open. Every refusal quotes the path as given,
+ * never the file's content.
  */
 export async function readCheckFile(path: string, list: readonly string[], fs: CheckFileSystem = nodeCheckFileSystem, platform: NodeJS.Platform = process.platform): Promise<string> {
   const named = safeText(path);
   const guarded = () => new Refusal(`${named} is a protected Klyro or credential path; klyro check reads only the worker's own files`);
-  const changed = () => new Refusal(`${named} changed while Klyro read it`);
-  const notRegular = () => new Refusal(`${named} is not a regular file`);
-  const tooBig = () => new Refusal(`${named} is over 1 MiB; klyro check reads only small result files`);
   let real: string;
   try {
     real = await fs.realpath(path);
@@ -185,50 +181,20 @@ export async function readCheckFile(path: string, list: readonly string[], fs: C
     throw new Refusal(`${named} could not be opened (${code})`);
   }
   if (isProtectedPath(real, list, platform)) throw guarded();
-  try {
-    if (!(await fs.lstat(real)).isFile()) throw notRegular();
-  } catch (error) {
-    if (error instanceof Refusal) throw error;
-    throw changed();
-  }
-  let handle: CheckFileHandle;
-  try {
-    handle = await fs.open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (error) {
-    const code = codeOf(error);
-    if (code === "ELOOP" || code === "ENOENT") throw changed();
-    throw new Refusal(`${named} could not be opened (${code})`);
-  }
-  try {
-    const info = await handle.stat();
-    if (!info.isFile()) throw notRegular();
-    if (info.nlink > 1) throw new Refusal(`${named} has other hard links; klyro check reads only a file with one name`);
-    if (info.size > MAX_CHECK_FILE_BYTES) throw tooBig();
-    let again: string;
-    try {
-      again = await fs.realpath(path);
-    } catch {
-      throw changed();
-    }
-    if (again !== real) throw changed();
-    let now: { dev: number; ino: number };
-    try {
-      now = await fs.stat(again);
-    } catch {
-      throw changed();
-    }
-    if (now.dev !== info.dev || now.ino !== info.ino) throw changed();
-    // Read one byte past the limit, so a file that grew after the check is refused, not cut.
-    const buffer = new Uint8Array(MAX_CHECK_FILE_BYTES + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
-      if (bytesRead === 0) break;
-      length += bytesRead;
-    }
-    if (length > MAX_CHECK_FILE_BYTES) throw tooBig();
-    return Buffer.from(buffer.subarray(0, length)).toString("utf8");
-  } finally {
-    await handle.close();
-  }
+  return readVerified(
+    {
+      path,
+      real,
+      maxBytes: MAX_CHECK_FILE_BYTES,
+      stillAllowed: (again) => again === real,
+      refuse: {
+        changed: () => new Refusal(`${named} changed while Klyro read it`),
+        notRegular: () => new Refusal(`${named} is not a regular file`),
+        hardLinks: () => new Refusal(`${named} has other hard links; klyro check reads only a file with one name`),
+        tooBig: () => new Refusal(`${named} is over 1 MiB; klyro check reads only small result files`),
+        openFailed: (code) => new Refusal(`${named} could not be opened (${code})`),
+      },
+    },
+    fs,
+  );
 }

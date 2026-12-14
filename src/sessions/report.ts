@@ -1,5 +1,3 @@
-import { constants } from "node:fs";
-import { lstat, open, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import type { Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
@@ -7,31 +5,15 @@ import { SECRET_PATTERNS } from "../secrets.js";
 import type { TrackService } from "../tracks/service.js";
 import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
 import { SessionRegistry } from "./registry.js";
+import { nodeSafeFileSystem, readVerified, type SafeFileHandle, type SafeFileSystem } from "./safe-read.js";
 
 /** The most bytes a result may hold. */
 export const MAX_RESULT_BYTES = 60_000;
 
-/** What `klyro worker report` needs from an open file: its own stat, reads and close. */
-export interface ResultFileHandle {
-  stat(): Promise<{ isFile(): boolean; nlink: number; size: number; dev: number; ino: number }>;
-  read(buffer: Uint8Array, offset: number, length: number, position: number): Promise<{ bytesRead: number }>;
-  close(): Promise<void>;
-}
-
-/** The file reads `klyro worker report` makes; `node:fs/promises` by default, a fake in tests. */
-export interface ResultFileSystem {
-  realpath(path: string): Promise<string>;
-  lstat(path: string): Promise<{ isFile(): boolean }>;
-  open(path: string, flags: number): Promise<ResultFileHandle>;
-  stat(path: string): Promise<{ dev: number; ino: number }>;
-}
-
-export const nodeResultFileSystem: ResultFileSystem = {
-  realpath: (path) => realpath(path),
-  lstat: (path) => lstat(path),
-  open: (path, flags) => open(path, flags),
-  stat: (path) => stat(path),
-};
+/** The file calls `klyro worker report` makes; the shared safe read's. */
+export type ResultFileHandle = SafeFileHandle;
+export type ResultFileSystem = SafeFileSystem;
+export const nodeResultFileSystem: ResultFileSystem = nodeSafeFileSystem;
 
 /** The services `reportResult` uses. */
 export interface ReportDeps {
@@ -72,53 +54,23 @@ export async function readResultFile(worktree: string, file: string, fs: ResultF
     throw new Refusal(`${file} does not exist; write the result to a file in this worker's worktree`);
   }
   if (!inside(root, real)) throw outside();
-  // A FIFO, socket or device is refused before the open, so the open never waits on one; O_NONBLOCK covers a swap in between.
-  let regular: boolean;
-  try {
-    regular = (await fs.lstat(real)).isFile();
-  } catch {
-    throw changed();
-  }
-  if (!regular) throw new Refusal(`${file} is not a regular file`);
-  let handle: ResultFileHandle;
-  try {
-    handle = await fs.open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (error) {
-    if ((error as { code?: string }).code === "ELOOP") throw changed();
-    throw new Refusal(`${file} could not be opened (${(error as { code?: string }).code ?? "error"})`);
-  }
-  try {
-    const info = await handle.stat();
-    if (!info.isFile()) throw new Refusal(`${file} is not a regular file`);
-    if (info.nlink > 1) throw new Refusal(`${file} has other hard links; write the result to a new file`);
-    if (info.size > MAX_RESULT_BYTES) throw new Refusal(`${file} is over 60,000 bytes; shorten the result`);
-    let again: string;
-    try {
-      again = await fs.realpath(requested);
-    } catch {
-      throw changed();
-    }
-    if (!inside(root, again)) throw changed();
-    let now: { dev: number; ino: number };
-    try {
-      now = await fs.stat(again);
-    } catch {
-      throw changed();
-    }
-    if (now.dev !== info.dev || now.ino !== info.ino) throw changed();
-    // Read one byte past the limit, so a file that grew after the check is refused, not cut.
-    const buffer = new Uint8Array(MAX_RESULT_BYTES + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
-      if (bytesRead === 0) break;
-      length += bytesRead;
-    }
-    if (length > MAX_RESULT_BYTES) throw new Refusal(`${file} is over 60,000 bytes; shorten the result`);
-    return Buffer.from(buffer.subarray(0, length)).toString("utf8");
-  } finally {
-    await handle.close();
-  }
+  const tooBig = () => new Refusal(`${file} is over 60,000 bytes; shorten the result`);
+  return readVerified(
+    {
+      path: requested,
+      real,
+      maxBytes: MAX_RESULT_BYTES,
+      stillAllowed: (again) => inside(root, again),
+      refuse: {
+        changed,
+        notRegular: () => new Refusal(`${file} is not a regular file`),
+        hardLinks: () => new Refusal(`${file} has other hard links; write the result to a new file`),
+        tooBig,
+        openFailed: (code) => new Refusal(`${file} could not be opened (${code})`),
+      },
+    },
+    fs,
+  );
 }
 
 /**
