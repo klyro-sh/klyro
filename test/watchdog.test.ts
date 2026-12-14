@@ -581,6 +581,7 @@ describe("stall watchdog in the clerk run", () => {
     const health = (await w.state()).watchdog[`session:${WORKER}`]?.health;
     expect(report.actions).toContain(`record ${WORKER} as stalled (unclassified)`);
     expect(health?.at).toBe(w.t0 + M);
+    expect(health?.state).toBe("quiet");
     const lines = health?.lines.split(" | ") ?? [];
     expect(lines).toHaveLength(10);
     expect(lines).toContain("\\u001b[2J");
@@ -594,7 +595,7 @@ describe("stall watchdog in the clerk run", () => {
     const doctor = await doctorAt(paths, w.t0 + M + 3 * MIN);
     const stalls = doctor.find((c) => c.name === "stalls");
     expect(stalls?.status).toBe("warn");
-    expect(stalls?.detail).toContain(`1 stalled session(s): ${WORKER} (o/r#2): idle with nothing Klyro can name for 18 min; last lines: `);
+    expect(stalls?.detail).toContain(`1 stalled session(s): ${WORKER} (o/r#2): quiet with nothing Klyro can name for 18 min; last lines: `);
     expect(stalls?.detail).not.toContain("secret plan");
 
     w.screens.set(WORKER, "something else");
@@ -978,11 +979,14 @@ describe("watchdog settings, inbox guard and doctor check", () => {
     for (let i = 1; i <= 7; i++) {
       state.watchdog[`session:s${i}`] = { cause: "unclassified", ownerOnly: false, track: TRACK, session: `s${i}`, ticket: `o/r#${i}`, since: now - 20 * MIN, fixes: 0, health: { at: now, lines: "a | b" } };
     }
+    // An entry from before the state was recorded reads as idle; a recorded state is printed as it is.
+    state.watchdog["session:s2"] = { ...state.watchdog["session:s2"]!, health: { at: now, lines: "c", state: "stalled" } };
     await writeFile(join(paths.stateDir, "clerk.json"), JSON.stringify(state));
     const check = (await doctor()).find((c) => c.name === "stalls");
     expect(check?.status).toBe("warn");
     expect(check?.detail.startsWith("7 stalled session(s): s1 (o/r#1): idle with nothing Klyro can name for 20 min; last lines: a | b; ")).toBe(true);
-    expect(check?.detail.match(/idle with nothing/g)).toHaveLength(5);
+    expect(check?.detail).toContain("; s2 (o/r#2): stalled with nothing Klyro can name for 20 min; last lines: c; ");
+    expect(check?.detail.match(/idle with nothing/g)).toHaveLength(4);
     expect(check?.detail.endsWith("; and 2 more")).toBe(true);
   });
 });

@@ -405,7 +405,7 @@ class Watchdog {
     const text = stall.ownerOnly ? needsYouText(stall.cause, record.name, Math.floor((this.now - entry.since) / 60_000)) : undefined;
     if (text !== undefined) return this.raise(entry, session, activity, text);
     if (stall.cause === "unclassified" && entry.health === undefined) {
-      entry.health = { at: this.now, lines: screenLines(screen) };
+      entry.health = { at: this.now, lines: screenLines(screen), state: activity.state };
       this.act(`record ${record.name} as stalled (unclassified)`);
     }
   }

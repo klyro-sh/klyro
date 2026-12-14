@@ -418,7 +418,7 @@ async function checkRestore(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
 const STALL_ITEMS = 5;
 
 /**
- * Sessions the clerk's stall watchdog found idle with nothing it could name,
+ * Sessions the clerk's stall watchdog found stalled with nothing it could name,
  * past its threshold (SPEC "Stall watchdog"). Their last lines were escaped,
  * cut and stripped of anything secret-looking when the clerk stored them.
  */
@@ -429,7 +429,7 @@ async function checkStalls(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
   if (stalled.length === 0) return { status: "ok", detail: "no stalled sessions" };
   const items = stalled.slice(0, STALL_ITEMS).map((e) => {
     const minutes = Math.floor((now - e.since) / 60_000);
-    return `${safeText(e.session ?? e.track)} (${safeText(e.ticket ?? e.track)}): idle with nothing Klyro can name for ${minutes} min; last lines: ${e.health?.lines ?? ""}`;
+    return `${safeText(e.session ?? e.track)} (${safeText(e.ticket ?? e.track)}): ${e.health?.state ?? "idle"} with nothing Klyro can name for ${minutes} min; last lines: ${e.health?.lines ?? ""}`;
   });
   const more = stalled.length > STALL_ITEMS ? `; and ${stalled.length - STALL_ITEMS} more` : "";
   return { status: "warn", detail: `${stalled.length} stalled session(s): ${items.join("; ")}${more}` };

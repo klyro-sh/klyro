@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { ACTIVITY_STATES } from "../sessions/activity.js";
 
 const headSince = z.strictObject({ head: z.string(), since: z.number() });
 
@@ -82,8 +83,8 @@ const stallSchema = z.strictObject({
   raisedAt: z.number().optional(),
   /** The id of the decision posted for it. */
   decision: z.string().optional(),
-  /** When it became a health issue, and the screen lines shown, with anything secret-looking hidden. */
-  health: z.strictObject({ at: z.number(), lines: z.string() }).optional(),
+  /** When it became a health issue, the session's activity state then, and the screen lines shown, with anything secret-looking hidden. */
+  health: z.strictObject({ at: z.number(), lines: z.string(), state: z.enum(ACTIVITY_STATES).optional() }).optional(),
 });
 
 export type StallEntry = z.infer<typeof stallSchema>;
