@@ -75,13 +75,8 @@ async function autoFileExists(stateDir: string): Promise<boolean> {
 }
 
 function stripUndefined(data: z.infer<typeof autoStateSchema>): AutoState {
-  return {
-    skips: data.skips,
-    ...(data.lastCheckAt !== undefined ? { lastCheckAt: data.lastCheckAt } : {}),
-    ...(data.last !== undefined ? { last: data.last } : {}),
-    ...(data.skipReason !== undefined ? { skipReason: data.skipReason } : {}),
-    ...(data.failed !== undefined ? { failed: data.failed } : {}),
-  };
+  // zod gives an absent key as undefined; AutoState leaves it out (exactOptionalPropertyTypes).
+  return Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)) as unknown as AutoState;
 }
 
 /**
@@ -218,7 +213,11 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
   return { line: `auto update: ${redactUrl(last?.message ?? "")}`, ...(last !== undefined ? { outcome: last.outcome } : {}) };
 }
 
-/** Steps 3 to 8 of the tick: the outcome, or the commit to update to. */
+/**
+ * Decides one tick: an outcome, or the commit to update to. It checks, in order, for an update
+ * already running, a blocked clone, a failed fetch, a clone that is current with its upstream and
+ * files left in .klyro-previous/, and then reads the commit @{u} points at.
+ */
 async function decide(deps: AutoUpdateDeps): Promise<{ outcome: AutoOutcome; message: string; target?: string; uncounted?: true }> {
   const alive = deps.alive;
   if (await updateRunning(deps.stateDir, alive)) return { outcome: "skipped", message: RUNNING_MESSAGE, uncounted: true };
