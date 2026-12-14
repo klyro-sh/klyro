@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { KlyroConfig } from "./config.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
+import { withLock } from "./lock.js";
 import type { Fact, MemoryStore } from "./memory.js";
 import { reportsDir } from "./scorecard.js";
 import { localDate } from "./snapshot.js";
@@ -27,6 +28,8 @@ const MAX_RECALLED = 5;
 /** Digest files older than this many days before today are removed. */
 const KEEP_DAYS = 14;
 const DAY = 24 * 60 * 60_000;
+/** How long a run waits for another to finish, as the memory store's lock does. */
+const DIGEST_LOCK = { waitMs: 60_000, retryMs: 100 } as const;
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const stateSchema = z.strictObject({
@@ -84,9 +87,22 @@ async function run(deps: DigestDeps, ifDue: boolean): Promise<DigestResult> {
   const zone = deps.config.timeZone;
   const today = localDate(start, zone);
   if (ifDue && localTime(start, zone) < settings.at) return { line: `memory digest: not due before ${settings.at}` };
+  // Two runs (the hourly step and a manual one) never interleave from reading the state to writing it,
+  // so neither run's report sections nor its sentAt are lost.
+  const result = await withLock(join(deps.stateDir, "memory-digest.lock"), { clock: deps.clock, ...DIGEST_LOCK }, () =>
+    digestLocked(deps, ifDue, start, today),
+  );
+  if (result === undefined) return { line: "memory digest: already checked today" };
+  await prune(deps.stateDir, today);
+  return result;
+}
+
+/** The part of a run that reads and writes the state and the day's report; undefined when already checked today. */
+async function digestLocked(deps: DigestDeps, ifDue: boolean, start: number, today: string): Promise<DigestResult | undefined> {
+  const settings = deps.config.memoryDigest;
   const stateFile = digestStateFile(deps.stateDir);
   const state = await readState(stateFile);
-  if (ifDue && state.checkedOn === today) return { line: "memory digest: already checked today" };
+  if (ifDue && state.checkedOn === today) return undefined;
 
   const { repos, unreadable } = await readMemory(deps);
   const sections = repos.map((r) => section(r, stateOf(state, r.repo)));
@@ -121,7 +137,6 @@ async function run(deps: DigestDeps, ifDue: boolean): Promise<DigestResult> {
     };
     await writeFileAtomic(stateFile, `${JSON.stringify(next, null, 2)}\n`, 0o600);
   }
-  await prune(deps.stateDir, today);
   return result;
 }
 

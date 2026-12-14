@@ -255,6 +255,43 @@ describe("klyro memory-digest", () => {
     expect(await k.report()).toContain('"written during the run"');
   });
 
+  it("lets a second run start only after the first wrote its state, so neither loses sections or sentAt", async () => {
+    const k = await setup();
+    await k.writeMemory("o/a", added(3));
+    // The second run waits on the lock through the clock; it may retry only once the first has finished.
+    let release = () => {};
+    const firstDone = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    k.clock.sleep = async (ms) => {
+      await firstDone;
+      k.clock.advance(ms);
+    };
+    let second: Promise<string> | undefined;
+    fault.write = async (file) => {
+      if (!file.includes("/reports/memory-")) return;
+      fault.write = undefined;
+      // Mid-write of the first run: o/b reaches the threshold and a second run starts.
+      await k.writeMemory("o/b", added(3, 10));
+      k.clock.advance(1);
+      second = k.klyro("memory-digest");
+      // Give the second run every chance to read the state and the day's file before the first writes them.
+      for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
+    };
+    const first = await k.klyro("memory-digest");
+    release();
+    const out = await second;
+    expect(first).toMatch(/wrote .* for 1 repo\n$/);
+    expect(out).toMatch(/wrote .* for 1 repo\n$/);
+    const text = await k.report();
+    expect(text.match(/^## o\/a$/gm)).toHaveLength(1);
+    expect(text.match(/^## o\/b$/gm)).toHaveLength(1);
+    expect((await k.state()).repos).toEqual({
+      "o/a": { sentAt: new Date(NOW).toISOString(), recalls: 0 },
+      "o/b": { sentAt: new Date(NOW + 1).toISOString(), recalls: 0 },
+    });
+  });
+
   it("stores the recall sum read before the report, and counts a recall made during the write next", async () => {
     const k = await setup();
     await k.writeMemory("o/a", [fact(1, "zuke runs tests", "2026-12-01T00:00:00.000Z", { recalled: { count: 3, at: "2026-12-09T00:00:00.000Z" } })]);
