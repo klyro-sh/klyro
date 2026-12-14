@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type GuardContext, type GuardFileRead, FREE_TEXT_COMMANDS, guardBash, readGuardFile } from "../src/plugin/hooks.js";
@@ -67,6 +67,26 @@ describe("the guard keeps the result marker to klyro worker report", () => {
     // A file the same call writes does not exist yet when the hook reads it.
     expect(guardBash("cp r.md post.md && gh issue comment 2 --body-file post.md", "worker", context)).toBe(REASON);
     expect(guardBash("gh api repos/o/r/issues/2/comments -F body=@later.md", "worker", context)).toBe(REASON);
+  });
+
+  it("never reads through a symlink that leaves the worktree", async () => {
+    const outside = join(await tempDir(), "hosts.yml");
+    await writeFile(outside, `${M}\n`);
+    await symlink(outside, join(root, "link.md"));
+    const read: string[] = [];
+    const recording: GuardContext = { root, readFile: (path) => (read.push(path), readGuardFile(path)) };
+    expect(guardBash("gh pr comment 5 --body-file link.md", "worker", recording)).toBe(REASON);
+    expect(guardBash("gh pr create --body-file link.md", "worker", recording)).toBeUndefined();
+    expect(read).toEqual([]);
+  });
+
+  it("knows a quoted endpoint or GraphQL mutation posts a comment", () => {
+    for (const command of [
+      "cp r.md r2.md && gh api graphql -f query='mutation($b:String!){addComment(input:{subjectId:\"x\",body:$b}){clientMutationId}}' -F b=@r2.md",
+      "cp r.md r2.md && gh api 'repos/o/r/issues/2/comments' -F body=@r2.md",
+    ]) {
+      expect(guardBash(command, "worker", context), command).toBe(REASON);
+    }
   });
 
   it("refuses a real FIFO without blocking", async () => {

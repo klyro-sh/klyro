@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -509,6 +509,17 @@ function ghSentFiles(part: string): string[] {
 const RESULT_TEXT = "klyro:result";
 export const GH_RESULT_REASON = 'A worker posts its result only with klyro worker report (write "klyro result" to mention the marker).';
 
+/** Whether a file's real path is outside the session's real root; a file that does not exist yet counts as outside. */
+function leavesRoot(path: string, root: string | undefined): boolean {
+  if (root === undefined) return false;
+  try {
+    const inside = relative(realpathSync(root), realpathSync(path));
+    return inside.startsWith("..") || isAbsolute(inside);
+  } catch {
+    return true;
+  }
+}
+
 /** A gh part that posts or edits an issue or PR comment. */
 function postsComment(part: string): boolean {
   const call = part.replace(new RegExp(`^(?:\\S+=\\S*\\s+)*`), "");
@@ -549,7 +560,10 @@ function ghResultReason(command: string, stripped: string, part: string, afterPi
       continue;
     }
     if (!isAbsolute(file) && base === undefined) continue;
-    const found = read(base === undefined ? file : resolve(base, file));
+    const path = base === undefined ? file : resolve(base, file);
+    // The hook runs outside the sandbox: never read through a symlink that
+    // leaves the worktree, into a file the deny rules hide.
+    const found = leavesRoot(path, context.root) ? ({ kind: "unreadable" } as const) : read(path);
     if (found.kind === "text") {
       if (found.text.includes(RESULT_TEXT)) return GH_RESULT_REASON;
     } else if (comment) {
