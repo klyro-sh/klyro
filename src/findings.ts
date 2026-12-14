@@ -81,6 +81,12 @@ export function promoteLockFile(stateDir: string, id: string): string {
   return join(stateDir, `findings-promote-${id}.lock`);
 }
 
+/** Where a finding stands: dismissed, promoted with the issue linked, or still open. The CLI and the MCP server both read it. */
+export function findingState(finding: LoggedFinding): "open" | "dismissed" | "promoted" {
+  if (finding.dismissed !== undefined) return "dismissed";
+  return finding.promoted?.at !== undefined ? "promoted" : "open";
+}
+
 /** Dismissed, or promoted with the issue linked. */
 export function isClosed(finding: LoggedFinding): boolean {
   return finding.dismissed !== undefined || finding.promoted?.at !== undefined;

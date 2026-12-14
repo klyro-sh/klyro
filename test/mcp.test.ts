@@ -498,13 +498,6 @@ describe("the MCP server's write tools", () => {
     expect((await call(o.client, "friction_add", { what: `  ${"x".repeat(500)}  ` })).isError).toBeUndefined();
   });
 
-
-
-
-
-
-
-
   it("hides an unknown write failure's text behind a fixed message", async () => {
     const leak = () => Promise.reject(new Error("/Users/x/secret path"));
     const client = await connect(fakes({ writes: { addFinding: leak, addFriction: leak } }).services);
@@ -531,7 +524,6 @@ describe("the MCP server's imports", () => {
     for (const i of commands) expect(i.text).toMatch(/^import type \{/);
   });
 });
-
 
 describe("mcpServices", () => {
   it("retries the real factory after a failed sign-in", async () => {

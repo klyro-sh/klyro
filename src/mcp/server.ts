@@ -14,7 +14,7 @@ import { NoTokenError, TokenTimeoutError } from "../github/token.js";
 import type { FrictionInput } from "../commands/extras.js";
 import type { FindingInput } from "../commands/findings.js";
 import type { LoggedFinding } from "../findings.js";
-import { FINDING_PRIORITIES } from "../findings.js";
+import { FINDING_PRIORITIES, findingState } from "../findings.js";
 import { FRICTION_STATUSES, HANDLES } from "../friction.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { renderBrief } from "../tickets/brief.js";
@@ -421,8 +421,7 @@ export function createMcpServer(services: McpServices): McpServer {
     ({ repo, what, priority, where }) =>
       answer(findingAddOutput, null, WRITE_INTERNAL, async () => {
         const { finding, repeat } = await services.addFinding({ repo, what, priority, where });
-        const state = finding.dismissed !== undefined ? "dismissed" : finding.promoted?.at !== undefined ? "promoted" : "open";
-        return { id: finding.id, repeat, state };
+        return { id: finding.id, repeat, state: findingState(finding) };
       }),
   );
 
@@ -451,7 +450,6 @@ export function createMcpServer(services: McpServices): McpServer {
         return { id, hint: hint ?? null };
       }),
   );
-
 
   return server;
 }

@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { type ContextDeps, findingPromoteDeps, findingStore } from "../context.js";
-import { type LoggedFinding, parsePriority, parseWhere } from "../findings.js";
+import { findingState as standing, type LoggedFinding, parsePriority, parseWhere } from "../findings.js";
 import { InvalidRequest } from "../refusal.js";
 import { promoteFinding, promotedText, seenTimes } from "../findings-promote.js";
 import { formatIssueRef, parseIssueRef, parseRepoName } from "../tickets/ref.js";
@@ -78,8 +78,8 @@ export function registerFindingCommands(program: Command, deps: ContextDeps, io:
       const added = await addFinding(deps, { repo, priority: options.priority, where: options.where, what }, session, ticket);
       const { id, dismissed, promoted } = added.finding;
       if (!added.repeat) return print(`Recorded ${id}.`);
-      const state =
-        dismissed !== undefined ? ` (dismissed: ${dismissed.reason})` : promoted?.at !== undefined ? ` (promoted: ${promoted.issue ?? promoted.track})` : "";
+      const shown = standing(added.finding);
+      const state = shown === "dismissed" ? ` (dismissed: ${dismissed?.reason ?? ""})` : shown === "promoted" ? ` (promoted: ${promoted?.issue ?? promoted?.track ?? ""})` : "";
       print(`Already recorded as ${id}, ${seenTimes(added.finding)}${state}.`);
     });
   finding

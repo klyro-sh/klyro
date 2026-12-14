@@ -40,8 +40,7 @@ const processStdio = (): McpStdio => ({ input: process.stdin, output: process.st
 
 /**
  * `klyro mcp`: the MCP server for the owner's own MCP client, over stdio. Its tools
- * read tracks, tickets and decisions, and write only findings, friction entries
- * and friction entries.
+ * read tracks, tickets and decisions, and write only findings and friction entries.
  */
 export function registerMcpCommands(program: Command, deps: ContextDeps, io: CommandIo & { readonly stdio?: McpStdio }): void {
   program
