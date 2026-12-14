@@ -4,7 +4,7 @@ Klyro's GitHub workflows hold secrets: the AI review's `CLAUDE_CODE_OAUTH_TOKEN`
 
 **Finding: no job that holds a secret checks out or runs the pull request's head code.** Nothing was exposed, so no secret needs rotating.
 
-[`test/workflows.test.ts`](../../test/workflows.test.ts) keeps it that way. It reads every workflow file and fails when an action is not pinned to a commit, when a workflow or job has no permissions block, when a job token gets `write` outside a short allowlist, when a job on a trigger that holds secrets checks out or fetches another ref, or when a job on `pull_request` names a secret. It runs inside `./zuke`, which CI runs on every pull request.
+[`test/workflows.test.ts`](../../test/workflows.test.ts) keeps it that way. It reads every workflow file and fails when an action is not pinned to a commit, when a workflow or job has no permissions block, when a job token gets `write` outside a short allowlist, when a job on a trigger that holds secrets passes a `ref`, uses `actions/checkout` directly, or has a `run:` step with a known head-checkout pattern (`pull/`, `gh pr checkout`, `head.sha`, `head.ref`, `git checkout`, `git switch`, `git reset`, `git worktree`, `git fetch`, `FETCH_HEAD`), or when a job on `pull_request` names a secret. It runs inside `./zuke`, which CI runs on every pull request. The `run:` check matches patterns: it is a seatbelt against the usual ways to bring the head in, not a proof that no script ever does. The proof for today's workflows is the job-by-job reading below.
 
 ## How to read it
 

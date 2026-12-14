@@ -28,7 +28,18 @@ const WRITE_ALLOWLIST: Record<string, Record<string, readonly string[]>> = {
 };
 
 /** Text in a `run:` step that checks out or fetches the pull request's head. */
-const HEAD_CHECKOUT = ["pull/", "gh pr checkout", "head.sha", "head.ref", "git checkout"];
+const HEAD_CHECKOUT = [
+  "pull/",
+  "gh pr checkout",
+  "head.sha",
+  "head.ref",
+  "git checkout",
+  "git switch",
+  "git reset",
+  "git worktree",
+  "git fetch",
+  "FETCH_HEAD",
+];
 
 const PINNED_USES = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[^@\s]+)?@[0-9a-f]{40}$/;
 const VERSION_COMMENT = /^v\d+(?:\.\d+)*\S*$/;
@@ -324,6 +335,19 @@ describe("rule (d): no head checkout on a secret-bearing trigger", () => {
     ]);
   });
 
+  it.each([
+    ["git switch", 'git switch "$BRANCH"'],
+    ["git reset", "git reset --hard origin/x"],
+    ["git worktree", "git worktree add ../head x"],
+    ["git fetch", 'git fetch origin "$BRANCH"'],
+    ["FETCH_HEAD", "cp -r FETCH_HEAD ."],
+  ])("refuses a run step with %s on pull_request_target", (pattern, run) => {
+    const steps = `      - uses: ${ZUKE}\n      - run: ${run}`;
+    expect(checkWorkflow("t.yml", workflow("\n  pull_request_target:", steps))).toEqual([
+      `t.yml: job build step 2: run has "${pattern}" on pull_request_target`,
+    ]);
+  });
+
   it("refuses pull_request_target with run: gh pr checkout", () => {
     const steps = `      - uses: ${ZUKE}\n      - run: gh pr checkout 1`;
     expect(checkWorkflow("t.yml", workflow("\n  pull_request_target:", steps))).toEqual([
@@ -348,6 +372,8 @@ describe("rule (d): no head checkout on a secret-bearing trigger", () => {
     expect(checkWorkflow("t.yml", workflow(" {pull_request_target: {types: [opened]}}", steps))).toEqual([
       't.yml: job build step 2: run has "pull/" on pull_request_target',
       't.yml: job build step 2: run has "git checkout" on pull_request_target',
+      't.yml: job build step 2: run has "git fetch" on pull_request_target',
+      't.yml: job build step 2: run has "FETCH_HEAD" on pull_request_target',
     ]);
   });
 
