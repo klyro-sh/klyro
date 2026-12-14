@@ -654,7 +654,7 @@ describe("GET /api/improve/memory-digest", () => {
       expect(res.status).toBe(200);
       const body = memoryDigestSchema.parse(res.body);
       expect(body.digest).toBeUndefined();
-      expect(body.error).toMatch(new RegExp(`^${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} could not be shown: `));
+      expect(body.error?.startsWith(`${file} could not be shown: `), body.error).toBe(true);
       return body.error as string;
     };
     const valid = [...head, "## o/a", "", "Since the first fact: 1 added, 0 retired, 0 recalls.", "", "No facts to list."];
