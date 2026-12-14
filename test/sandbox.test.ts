@@ -54,6 +54,24 @@ describe("buildSessionSettings", () => {
     }
   });
 
+  it("keeps every role's file tools from editing the repo memory, by both names, and leaves it readable", () => {
+    const state = base.stateDir.slice(1);
+    for (const role of ["manager", "worker", "triage"] as const) {
+      const deny = (buildSessionSettings({ ...base, role, sandbox: role === "worker", failIfUnavailable: role === "worker" }).permissions as { deny: string[] }).deny;
+      expect(deny).toContain(`Edit(//${state}/memory/**)`);
+      expect(deny.some((rule) => rule.startsWith("Read(") && rule.includes("/memory"))).toBe(false);
+      const linked = (
+        buildSessionSettings({ ...base, role, sandbox: false, failIfUnavailable: false, realPaths: { [base.stateDir]: "/private/state" } }).permissions as { deny: string[] }
+      ).deny;
+      for (const dir of [state, "private/state"]) expect(linked).toContain(`Edit(//${dir}/memory/**)`);
+    }
+  });
+
+  it("runs klyro remember outside a worker's sandbox and keeps klyro recall inside it", () => {
+    expect(EXCLUDED_COMMANDS).toContain("klyro remember *");
+    expect(EXCLUDED_COMMANDS.some((c) => c.startsWith("klyro recall"))).toBe(false);
+  });
+
   it("refuses a Read and an Edit of a launch record, sessions.json and restore.json for every role", () => {
     // No matcher for Claude Code's Read/Edit rules exists here: each concrete path names the rule that covers it.
     // `sessions/**` is a gitignore pattern that matches every file under sessions/, launch.json included.

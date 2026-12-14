@@ -219,6 +219,8 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   "klyro friction *",
   // Only `add`: `list` needs no credentials, and a worker never dismisses or promotes a finding.
   "klyro finding add *",
+  // Writes the repo memory in Klyro's state folder; `klyro recall` only reads, so it stays sandboxed.
+  "klyro remember *",
   // The track's switches are in Klyro's config folder, which the sandbox closes.
   // No `*`: it needs no arguments, and `klyro track add|remove|set` stay denied.
   "klyro track list",
@@ -327,6 +329,8 @@ export function buildSessionSettings(input: SessionSettingsInput): Record<string
     ...PROTECTED_WRITES.map((p) => `Edit(${p})`),
     // Accepted overlaps change only through `klyro overlaps accept`, which a worker may not run.
     ...states.map((d) => `Edit(//${d}/overlaps.json)`),
+    // Repo memory changes only through `klyro remember`, under its lock.
+    ...states.map((d) => `Edit(//${d}/memory/**)`),
     // The generated plugin copies (src/roles.ts) hold the hooks every later session runs.
     `Edit(//${trimSlash(input.stateDir)}/role-plugin/**)`,
     ...(input.role === "worker" ? WORKER_DENY : []),

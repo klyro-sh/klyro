@@ -40,6 +40,7 @@ import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
 import { claudeProjectsDir, triageResumedFile, triageRunsFile } from "./triage-cost.js";
 import { FindingStore, findingsFile } from "./findings.js";
+import { MemoryStore } from "./memory.js";
 import type { PromoteDeps } from "./findings-promote.js";
 import { OverlapChecker, OverlapStore } from "./pipeline/overlaps.js";
 import { frictionFile } from "./friction.js";
@@ -92,6 +93,11 @@ export function trackRegistry(paths: KlyroPaths): TrackRegistry {
 /** The small problems sessions noticed outside their ticket. */
 export function findingStore(deps: Pick<ContextDeps, "paths" | "clock">): FindingStore {
   return new FindingStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
+}
+
+/** The facts sessions remember about each repo. */
+export function memoryStore(deps: Pick<ContextDeps, "paths" | "clock">): MemoryStore {
+  return new MemoryStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
 }
 
 /** What `promoteFinding` needs, for the CLI and the page alike; `by` is who promotes: the session, or `owner`. */
