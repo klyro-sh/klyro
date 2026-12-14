@@ -91,12 +91,12 @@ export function trackRegistry(paths: KlyroPaths): TrackRegistry {
   return new TrackRegistry(klyroFiles.tracks(paths.configDir));
 }
 
-/** The small problems sessions noticed outside their ticket. */
 /** The clerk's state file, clerk.json: one place builds its store for the clerk, the janitor, the inbox and the Health page. */
 export function clerkStateStore(deps: { readonly paths: Pick<ContextDeps["paths"], "stateDir"> }): ClerkStateStore {
   return new ClerkStateStore(klyroFiles.clerk(deps.paths.stateDir));
 }
 
+/** The small problems sessions noticed outside their ticket. */
 export function findingStore(deps: Pick<ContextDeps, "paths" | "clock">): FindingStore {
   return new FindingStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
 }
