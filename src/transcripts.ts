@@ -78,13 +78,15 @@ export function parseTranscriptLine(line: string): TranscriptLine | undefined {
 export const TRANSCRIPT_SCAN_BYTES = 2 * 1024 * 1024;
 /** One backward read: the size of `TAIL_BYTES` in `src/quality/proof.ts`. */
 const SCAN_CHUNK_BYTES = 64 * 1024;
+/** The `progress` kinds that report the session's own work. */
+const WORK_PROGRESS: ReadonlySet<string> = new Set(["bash_progress", "agent_progress", "mcp_progress"]);
 /** Text Claude Code writes as a user line for a slash command or bash mode (`!`): not the session's work. */
 const NOT_WORK_TEXT = /^\s*<(command-|local-command-|bash-)/;
 
 /**
  * Whether a line is the session's own work, with a usable time: a model
- * reply, a typed message or tool result, or a progress report other than a
- * hook's. Every other line (hook output, a
+ * reply, a typed message or tool result, or a tool's, helper's or MCP
+ * server's progress report. Every other line (hook output, a
  * compaction's attachments and summary, bookkeeping) is not.
  */
 export function isActivityEntry(line: TranscriptLine): boolean {
@@ -97,9 +99,11 @@ export function isActivityEntry(line: TranscriptLine): boolean {
     return Array.isArray(content) || (typeof content === "string" && !NOT_WORK_TEXT.test(content));
   }
   if (line.type === "progress") {
-    // A hook's progress is not work: a compaction runs the SessionStart hooks, and hooks also run while the session is idle.
+    // Only a tool's, a helper's or an MCP server's progress is work. A hook's is not (a compaction runs the
+    // SessionStart hooks, and hooks run while the session is idle), and neither is a kind Klyro does not know.
     const data: unknown = line.data;
-    return !(typeof data === "object" && data !== null && (data as { type?: unknown }).type === "hook_progress");
+    const kind = typeof data === "object" && data !== null ? (data as { type?: unknown }).type : undefined;
+    return typeof kind === "string" && WORK_PROGRESS.has(kind);
   }
   return false;
 }

@@ -294,8 +294,14 @@ describe("the transcript's last activity entry", () => {
       entry("assistant", T0) +
       entry("progress", T0 + MIN, { data: { type: "hook_progress", hookEvent: "Notification" } }) +
       entry("progress", T0 + 3 * HOUR, { data: { type: "hook_progress", hookEvent: "PreCompact" } }) +
-      entry("progress", T0 + 3 * HOUR, { data: { type: "hook_progress", hookEvent: "SessionStart" } });
+      entry("progress", T0 + 3 * HOUR, { data: { type: "hook_progress", hookEvent: "SessionStart" } }) +
+      // A progress kind Klyro does not know, or one with no kind, is not work either.
+      entry("progress", T0 + 3 * HOUR, { data: { type: "keep_alive_progress" } }) +
+      entry("progress", T0 + 3 * HOUR, {});
     expect(await transcriptWrittenAt(await transcript(hooks, T0 + 3 * HOUR))).toBe(T0);
+    for (const type of ["agent_progress", "mcp_progress"]) {
+      expect(await transcriptWrittenAt(await transcript(entry("assistant", T0) + entry("progress", T0 + MIN, { data: { type } }), T0 + MIN))).toBe(T0 + MIN);
+    }
   });
 
   it("reads one 64 KiB chunk from the end when the last line is an entry", async () => {
