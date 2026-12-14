@@ -323,7 +323,7 @@ function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | und
       setResult({ text: `Ran: ${answer.command}`, error: false });
       await reload();
     } catch (e) {
-      setResult({ text: `Not done: ${(e as Error).message}`, error: true });
+      setResult({ text: `Not changed: ${(e as Error).message}`, error: true });
     }
   };
 

@@ -1337,6 +1337,13 @@ describe("Settings admin", () => {
       expect(configPosts()).toEqual([]);
     });
 
+    it("says what the server refused, as the page's other settings do", async () => {
+      const { row } = await open({ ...remote, full: true });
+      routes["POST /api/admin/config"] = fail(403, "remote.full is refused");
+      await act(async () => fireEvent.click(row.getByRole("button", { name: "Turn off" })));
+      expect(await screen.findByText("Not changed: remote.full is refused")).toBeTruthy();
+    });
+
     it("shows no row while remote access is off", async () => {
       at("/settings?section=access");
       routes["GET /api/settings"] = settingsView;
