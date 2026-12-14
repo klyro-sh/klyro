@@ -439,11 +439,12 @@ export function parseDigest(text: string, date: string): DigestRepo[] {
     });
   };
 
-  for (let i = 1; i < lines.length; i += 1) {
-    const line = lines[i] as string;
+  for (const [i, line] of lines.entries()) {
+    if (i === 0) continue;
     if (fence !== undefined) {
       if (line === fence) {
-        (current as Draft).lines = block;
+        if (current === undefined) fail(i, "facts block outside a section");
+        current.lines = block;
         fence = undefined;
       } else {
         block.push(line);
