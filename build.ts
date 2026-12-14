@@ -55,9 +55,17 @@ class KlyroBuild extends Build {
     },
   });
 
+  /**
+   * Fails on a dependency with a high or critical vulnerability, then on an
+   * installed package whose registry signature is missing or invalid.
+   * test/dependency-policy.test.ts checks that both calls stay here.
+   */
   audit = target()
-    .description("Fail on dependencies with high or critical vulnerabilities")
-    .executes(() => NpmTasks.audit((s) => s.auditLevel("high")));
+    .description("Fail on dependencies with high or critical vulnerabilities, or a missing or invalid registry signature")
+    .executes(async () => {
+      await NpmTasks.audit((s) => s.auditLevel("high"));
+      await NpmTasks.audit((s) => s.signatures());
+    });
 
   typecheck = target()
     .description("Type-check sources, tests, the web app and the build itself")

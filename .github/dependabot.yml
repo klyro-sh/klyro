@@ -1,0 +1,13 @@
+# Dependabot proposes npm updates once a week, and only for versions published
+# at least 7 days earlier (AGENTS.md's rule for new dependencies). No
+# github-actions entry: .github/workflows/ci.yml is generated from build.ts,
+# so workflow actions are updated there.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
