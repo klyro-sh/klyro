@@ -3003,6 +3003,47 @@ describe("clerk", () => {
       expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
       expect(Object.keys((await w.saved()).gateMissingSince)).not.toContain("o/r#10#review");
     });
+
+    describe("restarts after new review activity on the same head", () => {
+      const R_AT = "2026-12-10T10:00:00Z";
+      const cases: Array<[string, (pull: ReturnType<FakeGitHub["addPull"]>) => void, Parameters<FakeGitHub["addPull"]>[1]]> = [
+        ["a new review", (pull) => {
+          pull.reviews = [{ state: "CHANGES_REQUESTED", oid: HEAD, by: "alice", id: "R2", at: R_AT }];
+        }, {}],
+        ["a new Bot thread", (pull) => {
+          pull.threads = [{ id: "T2", resolved: false, by: "klyro-worker-bee", type: "Bot" }];
+        }, {}],
+        ["a reopened thread", (pull) => {
+          pull.threads = [{ id: "T1", resolved: false, by: "klyro-worker-bee", type: "Bot" }];
+        }, { threads: [{ id: "T1", resolved: true, by: "klyro-worker-bee", type: "Bot" }] }],
+      ];
+      for (const [name, change, fields] of cases) {
+        it(`after ${name}`, async () => {
+          const w = await setup("idle", fields);
+          await w.clerk().run();
+          w.clock.advance(REVIEW_STUCK_MS);
+          await w.clerk().run();
+          expect(await w.stuck()).toHaveLength(1);
+
+          w.clock.advance(60_000);
+          change(w.pull);
+          await w.clerk().run();
+          const markAt = w.clock.now();
+          expect((await w.saved()).reviewSeen["o/r#10"]?.markAt).toBe(markAt);
+          w.clock.advance(REVIEW_STUCK_MS - 1);
+          await w.clerk().run();
+          expect(await w.stuck()).toHaveLength(1);
+          w.clock.advance(1);
+          await w.clerk().run();
+          await w.clerk().run();
+          expect(await w.stuck()).toHaveLength(2);
+          expect(Object.keys((await w.saved()).sent).filter((k) => k.startsWith("review-stuck:"))).toEqual([
+            `review-stuck:o/r#10:${HEAD}`,
+            `review-stuck:o/r#10:${HEAD}:${markAt}`,
+          ]);
+        });
+      }
+    });
   });
 
   it("changes nothing on a dry run", async () => {
@@ -3013,6 +3054,195 @@ describe("clerk", () => {
     expect(w.labels("o/r#2")).toEqual(["klyro:working"]);
     expect(await w.log()).toEqual([]);
     await expect(readFile(join(w.dir, "clerk.json"))).rejects.toThrow();
+  });
+});
+
+describe("clerk: review activity on the same head", () => {
+  const T0 = "2026-12-10T10:00:00Z";
+  const T1 = "2026-12-10T11:00:00Z";
+  const idle: SessionView = {
+    record: { name: "w-2", role: "worker", ref: "o/r#2", cwd: "/w", startedAt: new Date(0).toISOString() },
+    state: "running",
+    activity: { state: "idle", since: 0 } as NonNullable<SessionView["activity"]>,
+  };
+  const bot = (id: string, resolved = false) => ({ id, resolved, by: "klyro-worker-bee", type: "Bot" as const });
+  const setup = async (fields: Parameters<FakeGitHub["addPull"]>[1] = {}, ref = "o/r#10") => {
+    const w = await world({ "o/r#2": ["klyro:review"] });
+    const pull = w.gh.addPull(ref, {
+      closes: ["o/r#2"],
+      reviewDecision: "CHANGES_REQUESTED",
+      reviews: [{ state: "CHANGES_REQUESTED", oid: HEAD, by: "alice", id: "R1", at: T0 }],
+      checks: "PENDING",
+      ...fields,
+    });
+    w.sessions.push(idle);
+    const changes = async () => (await w.log()).filter((e) => e.type === "changes-requested");
+    const keys = async () =>
+      Object.keys((await new ClerkStateStore(join(w.dir, "clerk.json")).read()).sent).filter((k) => k.startsWith("changes-requested:"));
+    /** Advances a minute and runs the clerk; returns the run's time. */
+    const run = async () => {
+      w.clock.advance(60_000);
+      await w.clerk().run();
+      return w.clock.now();
+    };
+    return { ...w, pull, changes, keys, run };
+  };
+
+  it("wakes on a newer writer change request on the same head, once", async () => {
+    const w = await setup();
+    await w.run();
+    expect(await w.keys()).toEqual([`changes-requested:o/r#10:${HEAD}:R1`]);
+    w.pull.reviews = [
+      { state: "CHANGES_REQUESTED", oid: HEAD, by: "alice", id: "R1", at: T0 },
+      { state: "CHANGES_REQUESTED", oid: HEAD, by: "bob", id: "R2", at: T1 },
+    ];
+    await w.run();
+    expect(await w.changes()).toHaveLength(2);
+    expect(await w.keys()).toEqual([`changes-requested:o/r#10:${HEAD}:R1`, `changes-requested:o/r#10:${HEAD}:R2`]);
+    expect((await w.changes())[1]?.detail).toBe("o/r#10: a reviewer asked for changes");
+    await w.run();
+    expect(await w.changes()).toHaveLength(2);
+  });
+
+  it("does not wake when an approval exposes an older change request", async () => {
+    const w = await setup({
+      reviews: [
+        { state: "CHANGES_REQUESTED", oid: HEAD, by: "alice", id: "RA", at: T0 },
+        { state: "CHANGES_REQUESTED", oid: HEAD, by: "bob", id: "RB", at: T1 },
+      ],
+    });
+    await w.run();
+    expect(await w.changes()).toHaveLength(1);
+    w.pull.reviews = [
+      { state: "CHANGES_REQUESTED", oid: HEAD, by: "alice", id: "RA", at: T0 },
+      { state: "APPROVED", oid: HEAD, by: "bob", id: "RC", at: "2026-12-10T12:00:00Z" },
+    ];
+    await w.run();
+    expect(await w.changes()).toHaveLength(1);
+  });
+
+  it("wakes once on a new Bot thread on the same head, with only a comment review", async () => {
+    const w = await setup({ threads: [bot("T1")] });
+    await w.run();
+    w.pull.threads = [bot("T1"), bot("T2")];
+    const at = await w.run();
+    const events = await w.changes();
+    expect(events).toHaveLength(2);
+    expect((await w.keys())[1]).toBe(`changes-requested:o/r#10:activity:${at}`);
+    expect(events[1]?.detail).toBe("o/r#10: review threads need the worker on aaaaaaa: new T2; fix each or contest it in its thread");
+    await w.run();
+    expect(await w.changes()).toHaveLength(2);
+  });
+
+  it("sends one event naming every new thread of a run", async () => {
+    const w = await setup({ threads: [bot("T1")] });
+    await w.run();
+    w.pull.threads = [bot("T1"), bot("T2"), bot("T3"), bot("T4")];
+    await w.run();
+    const events = await w.changes();
+    expect(events).toHaveLength(2);
+    expect(events[1]?.detail).toContain("new T2, T3, T4;");
+  });
+
+  it("ignores a thread the clerk's own login started, in any letter case", async () => {
+    const w = await setup({ threads: [bot("T1")] });
+    await w.run();
+    w.pull.threads = [bot("T1"), { id: "T2", resolved: false, by: "OWNER", type: "User" }];
+    await w.run();
+    expect(await w.changes()).toHaveLength(1);
+  });
+
+  it("ignores a thread by a user with no review on the PR, and wakes on one by a writer reviewer", async () => {
+    const w = await setup({ threads: [bot("T1")] });
+    await w.run();
+    w.pull.threads = [bot("T1"), { id: "T2", resolved: false, by: "stranger", type: "User" }];
+    await w.run();
+    expect(await w.changes()).toHaveLength(1);
+
+    for (const state of ["CHANGES_REQUESTED", "APPROVED"]) {
+      const v = await setup({ threads: [bot("T1")], reviewDecision: "REVIEW_REQUIRED", reviews: [{ state, oid: HEAD, by: "Alice", id: "R1", at: T0 }] });
+      await v.run();
+      v.pull.threads = [bot("T1"), { id: "T2", resolved: false, by: "alice", type: "User" }];
+      await v.run();
+      expect(await v.changes()).toHaveLength(1);
+      expect((await v.changes())[0]?.detail).toContain("new T2");
+    }
+  });
+
+  it("records a new thread on a new head without an event", async () => {
+    const w = await setup({ threads: [bot("T1")] });
+    await w.run();
+    w.pull.headRefOid = NEW_HEAD;
+    w.pull.reviewDecision = "REVIEW_REQUIRED";
+    w.pull.threads = [bot("T1"), bot("T2")];
+    await w.run();
+    await w.run();
+    expect(await w.changes()).toHaveLength(1);
+    expect((await w.state.read()).reviewSeen["o/r#10"]?.threads).toEqual(["T1", "T2"]);
+  });
+
+  it("sends only the review event when a new review and a new thread come in the same run", async () => {
+    const w = await setup({ threads: [bot("T1")] });
+    await w.run();
+    w.pull.reviews = [{ state: "CHANGES_REQUESTED", oid: HEAD, by: "alice", id: "R2", at: T1 }];
+    w.pull.threads = [bot("T1"), bot("T2")];
+    await w.run();
+    expect(await w.keys()).toEqual([`changes-requested:o/r#10:${HEAD}:R1`, `changes-requested:o/r#10:${HEAD}:R2`]);
+  });
+
+  it("sends nothing for threads on the first run that sees a PR", async () => {
+    const w = await setup({ reviewDecision: "REVIEW_REQUIRED", reviews: [], threads: [bot("T1"), bot("T2")] });
+    await w.run();
+    await w.run();
+    expect(await w.changes()).toEqual([]);
+  });
+
+  it("wakes once each time a thread it saw resolved is reopened", async () => {
+    const w = await setup({ reviewDecision: "REVIEW_REQUIRED", reviews: [], threads: [bot("T")] });
+    w.pull.threads = [bot("T", true)];
+    await w.run();
+    w.pull.threads = [bot("T")];
+    const first = await w.run();
+    expect((await w.changes()).map((e) => e.detail)).toEqual(["o/r#10: review threads need the worker on aaaaaaa: reopened T; fix each or contest it in its thread"]);
+    expect(await w.keys()).toEqual([`changes-requested:o/r#10:activity:${first}`]);
+    await w.run();
+    expect(await w.changes()).toHaveLength(1);
+    w.pull.threads = [bot("T", true)];
+    await w.run();
+    w.pull.threads = [bot("T")];
+    const second = await w.run();
+    expect(await w.keys()).toEqual([`changes-requested:o/r#10:activity:${first}`, `changes-requested:o/r#10:activity:${second}`]);
+  });
+
+  it("wakes on threads whatever GitHub's review decision", async () => {
+    for (const decision of ["REVIEW_REQUIRED", "APPROVED"]) {
+      const w = await setup({ reviewDecision: decision, reviews: [{ state: "APPROVED", oid: HEAD, by: "alice", id: "R1", at: T0 }], threads: [bot("T1", true)] });
+      await w.run();
+      w.pull.threads = [bot("T1"), bot("T2")];
+      await w.run();
+      const events = await w.changes();
+      expect(events).toHaveLength(1);
+      expect(events[0]?.detail).toContain("new T2; reopened T1;");
+    }
+  });
+
+  it("keys events by the lowercased PR ref", async () => {
+    const w = await setup({ threads: [bot("T1")] }, "O/R#10");
+    await w.run();
+    w.pull.threads = [bot("T1"), bot("T2")];
+    await w.run();
+    const keys = await w.keys();
+    expect(keys).toHaveLength(2);
+    for (const k of keys) expect(k.startsWith("changes-requested:o/r#10:")).toBe(true);
+  });
+
+  it("leaves the watchdog's changes-requested alone for a reopened thread", async () => {
+    const w = await setup({ reviewDecision: "REVIEW_REQUIRED", reviews: [], threads: [bot("T", true)] });
+    await w.run();
+    w.pull.threads = [bot("T")];
+    await w.run();
+    expect(await w.changes()).toHaveLength(1);
+    expect((await w.state.read()).tickets["o/r#2"]?.pull?.changesRequested).toBe(false);
   });
 });
 
@@ -3031,6 +3261,26 @@ describe("ClerkStateStore", () => {
     expect(Object.keys(back.sent)).toEqual(["b"]);
     expect(Object.keys(back.readySince)).toEqual(["y"]);
     expect(back.blockedSince).toEqual({});
+  });
+
+  it("drops review activity a month old", async () => {
+    const dir = await tempDir();
+    const store = new ClerkStateStore(join(dir, "clerk.json"));
+    const now = Date.UTC(2026, 11, 10);
+    const old = now - 31 * 24 * 60 * 60_000;
+    const state = await store.read();
+    const entry = { head: "h", review: "", reviewAt: "", threads: [], resolved: {}, markAt: 0 };
+    state.reviewSeen = { "o/r#1": { ...entry, at: old }, "o/r#2": { ...entry, at: now } };
+    await store.write(state, now);
+    expect(Object.keys((await store.read()).reviewSeen)).toEqual(["o/r#2"]);
+  });
+
+  it("loads a state file saved before reviewSeen existed", async () => {
+    const dir = await tempDir();
+    await writeFile(join(dir, "clerk.json"), JSON.stringify({ version: 1, sent: { a: 1 } }));
+    const back = await new ClerkStateStore(join(dir, "clerk.json")).read();
+    expect(back.sent).toEqual({ a: 1 });
+    expect(back.reviewSeen).toEqual({});
   });
 });
 
@@ -3101,6 +3351,70 @@ describe("linked pull requests", () => {
     const pulls = await fetchLinkedPulls(client, parseTicketRef("o/r#2"));
     expect(pulls.map((p) => [githubParts(p.ref).number, p.state])).toEqual([[10, "open"], [11, "closed"]]);
     expect(pulls[0]).toMatchObject({ checks: "none", approvedAtHead: false, mergeState: "unknown", author: "owner", defaultBranch: "main" });
+  });
+
+  const read = async (fields: Parameters<FakeGitHub["addPull"]>[1]) => {
+    const gh = new FakeGitHub();
+    gh.addIssue("o/r#2");
+    gh.addPull("o/r#10", { closes: ["o/r#2"], ...fields });
+    const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
+    const [pull] = await fetchLinkedPulls(client, parseIssueRef("o/r#2"));
+    if (pull === undefined) throw new Error("no pull");
+    return pull;
+  };
+
+  it("reads the newest writer change request and each review thread by id", async () => {
+    const pull = await read({
+      reviews: [
+        { state: "CHANGES_REQUESTED", oid: HEAD, by: "Alice", id: "R2", at: "2026-12-10T11:00:00Z" },
+        { state: "CHANGES_REQUESTED", oid: HEAD, by: "bob", id: "R1", at: "2026-12-10T10:00:00Z" },
+        { state: "COMMENTED", oid: HEAD, by: "nobody", writer: false, id: "R3", at: "2026-12-10T12:00:00Z" },
+      ],
+      threads: [
+        { id: "T1", resolved: false, by: "klyro-worker-bee", type: "Bot" },
+        { id: "T2", resolved: true, by: "alice", type: "User" },
+        { id: "T3", resolved: false, by: "stranger", type: "User" },
+        { id: "T4", resolved: false },
+      ],
+    });
+    expect(pull.lastChangesReview).toEqual({ id: "R2", at: "2026-12-10T11:00:00Z" });
+    expect(pull.reviewThreads).toEqual([
+      { id: "T1", resolved: false, author: "klyro-worker-bee", trusted: true },
+      { id: "T2", resolved: true, author: "alice", trusted: true },
+      { id: "T3", resolved: false, author: "stranger", trusted: false },
+      { id: "T4", resolved: false, author: "", trusted: false },
+    ]);
+  });
+
+  it("leaves out ids that could change a key or a detail", async () => {
+    const pull = await read({
+      reviews: [
+        { state: "CHANGES_REQUESTED", oid: HEAD, by: "alice", id: "bad id", at: "2026-12-10T12:00:00Z" },
+        { state: "CHANGES_REQUESTED", oid: HEAD, by: "bob", id: "R1", at: "2026-12-10T10:00:00Z" },
+      ],
+      threads: [
+        { id: "T 1", resolved: false, by: "klyro-worker-bee", type: "Bot" },
+        { id: "T:2", resolved: false, by: "klyro-worker-bee", type: "Bot" },
+        { id: "PRRT_kw-DO=_3", resolved: false, by: "klyro-worker-bee", type: "Bot" },
+      ],
+    });
+    expect(pull.lastChangesReview).toEqual({ id: "R1", at: "2026-12-10T10:00:00Z" });
+    expect(pull.reviewThreads?.map((t) => t.id)).toEqual(["PRRT_kw-DO=_3"]);
+
+    const none = await read({ reviews: [{ state: "CHANGES_REQUESTED", oid: HEAD, by: "alice", id: "x".repeat(101), at: "2026-12-10T12:00:00Z" }] });
+    expect(none.lastChangesReview).toBeUndefined();
+    expect(none.reviewThreads).toBeUndefined();
+  });
+
+  it("still blocks an approval behind a change request whose id is not safe", async () => {
+    const pull = await read({
+      reviews: [
+        { state: "APPROVED", oid: HEAD, by: "alice", id: "A1", at: "2026-12-10T12:00:00Z" },
+        { state: "CHANGES_REQUESTED", oid: HEAD, by: "bob", id: "bad:id", at: "2026-12-10T10:00:00Z" },
+      ],
+    });
+    expect(pull.approvedAtHead).toBe(false);
+    expect(pull.lastChangesReview).toBeUndefined();
   });
 });
 

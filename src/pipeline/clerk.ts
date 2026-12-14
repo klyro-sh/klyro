@@ -629,6 +629,7 @@ export class TrackRun {
     const pr = formatChangeRef(pull.ref);
     const key = pr.toLowerCase();
     const atHead = `${key}:${pull.headSha}`;
+    const activity = this.reviewActivity(key, pull);
 
     if (pull.closesCount > 1) {
       this.emit(`merge-blocked:several:${key}`, {
@@ -659,12 +660,28 @@ export class TrackRun {
     if (pull.checks === "failure") {
       this.emit(`ci-failed:${atHead}`, { type: "ci-failed", ticket: t, pr, detail: `${pr}: checks failed on ${pull.headSha.slice(0, 7)}` });
     }
+    // Keyed by the newest writer's changes-requested review seen too, so a new one on the same head wakes the worker again.
+    const reviewKey = `changes-requested:${atHead}:${this.state.reviewSeen[key]?.review || "-"}`;
+    const reviewNew = pull.reviewDecision === "changes_requested" && this.state.sent[reviewKey] === undefined && !this.pending.some((p) => p.key === reviewKey);
     if (pull.reviewDecision === "changes_requested") {
-      this.emit(`changes-requested:${atHead}`, {
+      this.emit(reviewKey, {
         type: "changes-requested",
         ticket: t,
         pr,
         detail: `${pr}: a reviewer asked for changes`,
+      });
+    }
+    // New or reopened review threads wake the worker whatever GitHub's decision, unless the review event above already does.
+    if (!reviewNew && (activity.added.length > 0 || activity.reopened.length > 0)) {
+      const parts = [
+        ...(activity.added.length > 0 ? [`new ${activity.added.join(", ")}`] : []),
+        ...(activity.reopened.length > 0 ? [`reopened ${activity.reopened.join(", ")}`] : []),
+      ];
+      this.emit(`changes-requested:${key}:activity:${this.state.reviewSeen[key]?.markAt ?? this.now}`, {
+        type: "changes-requested",
+        ticket: t,
+        pr,
+        detail: `${pr}: review threads need the worker on ${pull.headSha.slice(0, 7)}: ${parts.join("; ")}; fix each or contest it in its thread`,
       });
     }
 
@@ -1091,9 +1108,13 @@ export class TrackRun {
     }
     this.reviewWaits.add(timer);
     let since = this.state.gateMissingSince[timer];
-    if (since === undefined || since.head !== pull.headSha) since = this.state.gateMissingSince[timer] = { head: pull.headSha, since: this.now };
+    // New review activity on the same head (a review, a thread, a reopen) restarts the wait, so it can be told again.
+    const markAt = this.state.reviewSeen[key]?.markAt ?? 0;
+    if (since === undefined || since.head !== pull.headSha || since.since < markAt) {
+      since = this.state.gateMissingSince[timer] = { head: pull.headSha, since: this.now };
+    }
     if (workerBusy) return;
-    const sentKey = `review-stuck:${key}:${pull.headSha}`;
+    const sentKey = markAt === 0 ? `review-stuck:${key}:${pull.headSha}` : `review-stuck:${key}:${pull.headSha}:${markAt}`;
     const sha7 = pull.headSha.slice(0, 7);
     const review = REVIEW_WORDS[pull.reviewDecision];
     if (this.now - since.since >= REVIEW_STUCK_MS) {
@@ -1117,6 +1138,60 @@ export class TrackRun {
         text: reviewStuckText(pr, t, sha7, review, { approvedOnHead: pull.approvedAtHead }),
       };
     }
+  }
+
+  /**
+   * Compares this run's review activity on a PR with the last run's, in
+   * `reviewSeen`, and records it. Reports a new writer changes-requested
+   * review, and the ids of new trusted threads on the same head and of
+   * threads reopened since they were seen resolved. The first run that sees
+   * a PR reports nothing, so a fresh state does not flood events.
+   */
+  private reviewActivity(key: string, pull: LinkedPull): { review: boolean; added: string[]; reopened: string[] } {
+    const threads = pull.reviewThreads ?? [];
+    const last = pull.lastChangesReview;
+    const entry = this.state.reviewSeen[key];
+    const result = { review: false, added: [] as string[], reopened: [] as string[] };
+    if (entry === undefined) {
+      const resolved: Record<string, number> = {};
+      for (const th of threads) if (th.resolved) resolved[th.id] = this.now;
+      this.state.reviewSeen[key] = {
+        at: this.now,
+        head: pull.headSha,
+        review: last?.id ?? "",
+        reviewAt: last?.at ?? "",
+        threads: threads.map((th) => th.id),
+        resolved,
+        markAt: 0,
+      };
+      return result;
+    }
+    // An id change with an older or equal time is a writer's newer verdict exposing an older review, not a new one.
+    if (last !== undefined && last.id !== entry.review && laterThan(last.at, entry.reviewAt)) result.review = true;
+    const seen = new Set(entry.threads);
+    const viewer = this.viewer.toLowerCase();
+    for (const th of threads) {
+      if (!seen.has(th.id)) {
+        if (!th.resolved && th.trusted && th.author.toLowerCase() !== viewer && pull.headSha === entry.head) result.added.push(th.id);
+        seen.add(th.id);
+      }
+      if (th.resolved) {
+        entry.resolved[th.id] ??= this.now;
+      } else if (entry.resolved[th.id] !== undefined) {
+        result.reopened.push(th.id);
+        delete entry.resolved[th.id];
+      }
+    }
+    if (result.review || result.added.length > 0 || result.reopened.length > 0) entry.markAt = this.now;
+    entry.threads = [...seen];
+    entry.at = this.now;
+    entry.head = pull.headSha;
+    // Keep the newest review seen: an approval that exposes an older change request must not key a new event.
+    if (result.review && last !== undefined) {
+      entry.review = last.id;
+      entry.reviewAt = last.at;
+    }
+    return result;
   }
 
   private notReady(key: string, keepBlocked = false): void {
@@ -1458,4 +1533,12 @@ export function mergeQuestionId(pull: Pick<LinkedPull, "ref" | "headSha">): stri
   const change: ChangeRef = pull.ref;
   const repo = createHash("sha256").update(changeIdentity(change)).digest("hex").slice(0, 10);
   return `merge-${changeShortId(change)}-${repo}-${pull.headSha.slice(0, 12).toLowerCase()}`;
+}
+
+/** `a` is a later ISO time than `b`; any valid time beats "". */
+function laterThan(a: string, b: string): boolean {
+  const ta = Date.parse(a);
+  if (Number.isNaN(ta)) return false;
+  const tb = Date.parse(b);
+  return Number.isNaN(tb) || ta > tb;
 }

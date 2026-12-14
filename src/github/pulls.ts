@@ -75,11 +75,34 @@ export interface LinkedPull {
    * than were read: an unread run may be newer than every one read.
    */
   readonly checkRunsTruncated: boolean;
+  /**
+   * The newest `CHANGES_REQUESTED` review, by `submittedAt`, among the
+   * writers' reviews above, whose id passes `SAFE_ID`. Undefined when none.
+   */
+  readonly lastChangesReview?: { readonly id: string; readonly at: string };
+  /** The PR's review threads whose id passes `SAFE_ID`; undefined means none. */
+  readonly reviewThreads?: readonly ReviewThread[];
 }
 
 /** How many of the App's suites, and latest runs per suite, are read; a run not read is not counted. */
 const CHECK_SUITES_PER_HEAD = 10;
 const CHECK_RUNS_PER_SUITE = 20;
+
+/** A review thread, by id only: Klyro never reads its text. */
+export interface ReviewThread {
+  readonly id: string;
+  readonly resolved: boolean;
+  /** Login of the thread's first comment; "" when GitHub gives none. */
+  readonly author: string;
+  /** The author is a Bot, or a writer with a review on the PR. */
+  readonly trusted: boolean;
+}
+
+/**
+ * The only GitHub ids that reach Klyro's state keys or event text: no space,
+ * colon or other character that could change a key's or a detail's meaning.
+ */
+export const SAFE_ID = /^[A-Za-z0-9_=-]{1,100}$/;
 
 const PULLS_PER_TICKET = 10;
 
@@ -98,7 +121,8 @@ query KlyroLinkedPulls($owner: String!, $repo: String!, $number: Int!, $withChec
               nodes { app { databaseId } checkRuns(first: ${CHECK_RUNS_PER_SUITE}, filterBy: {checkType: LATEST}) { totalCount nodes { databaseId name status conclusion } } }
             } } } }
           closingIssuesReferences(first: 1) { totalCount }
-          latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { state author { login } commit { oid } } }
+          latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { id submittedAt state author { login } commit { oid } } }
+          reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { author { __typename login } } } } }
         }
       }
     }
@@ -131,7 +155,20 @@ interface GqlPull {
   };
   closingIssuesReferences: { totalCount: number } | null;
   latestOpinionatedReviews: {
-    nodes: Array<{ state: string; author: { login: string } | null; commit: { oid: string } | null } | null> | null;
+    nodes: Array<{
+      id?: string | null;
+      submittedAt?: string | null;
+      state: string;
+      author: { login: string } | null;
+      commit: { oid: string } | null;
+    } | null> | null;
+  } | null;
+  reviewThreads?: {
+    nodes: Array<{
+      id: string;
+      isResolved: boolean;
+      comments: { nodes: Array<{ author: { __typename?: string; login: string } | null } | null> | null } | null;
+    } | null> | null;
   } | null;
 }
 
@@ -175,6 +212,8 @@ function toPull(node: GqlPull): LinkedPull {
   const reviews = (node.latestOpinionatedReviews?.nodes ?? []).filter(
     (r) => r !== null && r.author !== null && r.author.login.toLowerCase() !== author.toLowerCase(),
   );
+  const lastChangesReview = newestChangesReview(reviews);
+  const reviewThreads = threadsOf(node, new Set(reviews.map((r) => r?.author?.login.toLowerCase() ?? "")));
   return {
     ref: changeFromParts(refFromNameWithOwner(node.repository.nameWithOwner, node.number)),
     url: node.url,
@@ -208,6 +247,8 @@ function toPull(node: GqlPull): LinkedPull {
     // Runs on another commit than the head say nothing about the head.
     checkRuns: head?.oid === node.headRefOid ? checkRuns(head.checkSuites?.nodes ?? []) : [],
     checkRunsTruncated: head?.oid === node.headRefOid && truncated(head.checkSuites),
+    ...(lastChangesReview !== undefined ? { lastChangesReview } : {}),
+    ...(reviewThreads.length > 0 ? { reviewThreads } : {}),
   };
 }
 
@@ -237,6 +278,35 @@ function checkRuns(suites: ReadonlyArray<GqlCheckSuite | null>): CheckRunSummary
     }
   }
   return runs;
+}
+
+type GqlReview = NonNullable<NonNullable<GqlPull["latestOpinionatedReviews"]>["nodes"]>[number];
+
+/** The newest writer `CHANGES_REQUESTED` review with a safe id and a submit time. */
+function newestChangesReview(reviews: readonly GqlReview[]): { id: string; at: string } | undefined {
+  let best: { id: string; at: string; ms: number } | undefined;
+  for (const r of reviews) {
+    if (r?.state !== "CHANGES_REQUESTED") continue;
+    const id = r.id ?? "";
+    const at = r.submittedAt ?? "";
+    const ms = Date.parse(at);
+    if (!SAFE_ID.test(id) || Number.isNaN(ms)) continue;
+    if (best === undefined || ms > best.ms) best = { id, at, ms };
+  }
+  return best === undefined ? undefined : { id: best.id, at: best.at };
+}
+
+/** Review threads with a safe id; a writer reviewer or a Bot starting one is trusted. */
+function threadsOf(node: GqlPull, writers: ReadonlySet<string>): ReviewThread[] {
+  const threads: ReviewThread[] = [];
+  for (const t of node.reviewThreads?.nodes ?? []) {
+    if (t === null || typeof t.id !== "string" || !SAFE_ID.test(t.id)) continue;
+    const first = t.comments?.nodes?.[0]?.author ?? null;
+    const login = first?.login ?? "";
+    const trusted = first !== null && (first.__typename === "Bot" || (login !== "" && writers.has(login.toLowerCase())));
+    threads.push({ id: t.id, resolved: t.isResolved === true, author: login, trusted });
+  }
+  return threads;
 }
 
 const STATUS_STATES: ReadonlyArray<CommitStatus["state"]> = ["success", "pending", "failure", "error"];

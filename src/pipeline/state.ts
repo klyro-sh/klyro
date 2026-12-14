@@ -123,6 +123,22 @@ export type StallFix = z.infer<typeof stallFixSchema>;
 export const STALL_FIX_RETENTION_MS = 7 * 24 * 60 * 60_000;
 export const STALL_FIXES_KEPT = 100;
 
+const reviewSeenSchema = z.strictObject({
+  /** When this entry was last updated. */
+  at: z.number(),
+  /** The head seen last run. */
+  head: z.string(),
+  /** Id and submittedAt of the newest writer changes-requested review seen ("" for none). */
+  review: z.string(),
+  reviewAt: z.string(),
+  /** Every review thread id seen on this PR. */
+  threads: z.array(z.string()),
+  /** Thread ids seen resolved, with the run time each was first seen resolved. */
+  resolved: z.record(z.string(), z.number()),
+  /** When the clerk last saw a new review, a new thread or a reopen on this PR; 0 for never. */
+  markAt: z.number(),
+});
+
 const stateSchema = z.strictObject({
   version: z.literal(1),
   /** Dedupe keys of events already written, with when, so each is sent once. */
@@ -186,7 +202,15 @@ const stateSchema = z.strictObject({
   watchdog: z.record(z.string(), stallSchema).default({}),
   /** The stall watchdog's fix log, oldest first: messages, reports and raises, with how each turned out. */
   stallFixes: z.array(stallFixSchema).default([]),
+  /**
+   * Per PR, keyed by its lowercased ref: the review activity seen last run,
+   * so a new changes-requested review, a new review thread or a reopened one
+   * on the same head wakes the worker. Ids only, never review text.
+   */
+  reviewSeen: z.record(z.string(), reviewSeenSchema).default({}),
 });
+
+export type ReviewSeen = z.infer<typeof reviewSeenSchema>;
 
 export type ClerkState = z.infer<typeof stateSchema>;
 
@@ -194,7 +218,7 @@ export type ClerkState = z.infer<typeof stateSchema>;
 export const SENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export function emptyState(): ClerkState {
-  return { version: 1, sent: {}, readySince: {}, blockedSince: {}, gateMissingSince: {}, heldForMerge: {}, workerMissing: {}, outbox: [], approvals: {}, escalated: {}, tickets: {}, dependencies: {}, scenarios: {}, scenarioTold: {}, pullHeads: {}, trust: {}, watchdog: {}, stallFixes: [] };
+  return { version: 1, sent: {}, readySince: {}, blockedSince: {}, gateMissingSince: {}, heldForMerge: {}, workerMissing: {}, outbox: [], approvals: {}, escalated: {}, tickets: {}, dependencies: {}, scenarios: {}, scenarioTold: {}, pullHeads: {}, trust: {}, watchdog: {}, stallFixes: [], reviewSeen: {} };
 }
 
 /**
@@ -245,6 +269,7 @@ export class ClerkStateStore {
     const settled = state.stallFixes.filter((f) => !open(f) && now - f.at <= STALL_FIX_RETENTION_MS);
     const kept = new Set(openCount >= STALL_FIXES_KEPT ? [] : settled.slice(-(STALL_FIXES_KEPT - openCount)));
     state.stallFixes = state.stallFixes.filter((f) => open(f) || kept.has(f));
+    for (const [key, entry] of Object.entries(state.reviewSeen)) if (now - entry.at > SENT_RETENTION_MS) delete state.reviewSeen[key];
     await writeFileAtomic(this.file, `${JSON.stringify(state, null, 2)}\n`);
   }
 }

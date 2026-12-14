@@ -57,7 +57,9 @@ export interface FakePull {
   /** Rollup state of the head commit; null when no checks reported. */
   checks: string | null;
   /** Each reviewer's newest verdict, with the commit it was given on. */
-  reviews: Array<{ state: string; oid: string; by?: string; writer?: boolean }>;
+  reviews: Array<{ state: string; oid: string; by?: string; writer?: boolean; id?: string; at?: string }>;
+  /** Review threads, by id: who started each, and whether it is resolved. */
+  threads?: Array<{ id: string; resolved: boolean; by?: string; type?: "User" | "Bot" }>;
   closes: string[];
   body: string;
   /**
@@ -378,7 +380,20 @@ export class FakeGitHub {
             nodes: p.reviews
               // GitHub drops reviewers without write access when writersOnly is set.
               .filter((r) => r.writer !== false || !body.query.includes("writersOnly: true"))
-              .map((r) => ({ state: r.state, author: { login: r.by ?? "reviewer" }, commit: { oid: r.oid } })),
+              .map((r) => ({
+                id: r.id ?? null,
+                submittedAt: r.at ?? null,
+                state: r.state,
+                author: { login: r.by ?? "reviewer" },
+                commit: { oid: r.oid },
+              })),
+          },
+          reviewThreads: {
+            nodes: (p.threads ?? []).map((t) => ({
+              id: t.id,
+              isResolved: t.resolved,
+              comments: { nodes: t.by === undefined ? [] : [{ author: { __typename: t.type ?? "User", login: t.by } }] },
+            })),
           },
         }));
       return json(200, { data: { repository: { issue: { closedByPullRequestsReferences: { nodes } } } } });
