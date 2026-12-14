@@ -162,7 +162,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
       const auto = autoSha !== undefined;
       const others = [options.force === true, options.fromPage === true, scheduled, auto].filter(Boolean).length;
       if ((scheduled || auto) && others > 1) {
-        deps.out("klyro update: pick one of --scheduled, --auto, --from-page\n");
+        deps.out("klyro update: pick one of --scheduled, --auto, --from-page, and use --force without --scheduled or --auto\n");
         return deps.fail();
       }
       // A full commit id: SHA-1 (40) or SHA-256 (64) hex, as `git rev-parse @{u}` prints it.
