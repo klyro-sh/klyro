@@ -7,7 +7,7 @@ import { type FindingStore, isClosed, type LoggedFinding } from "./findings.js";
 import type { FrictionEntry, FrictionLog } from "./friction.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { localDate } from "./snapshot.js";
-import { sharesWords } from "./text.js";
+import { safeText, sharesWords } from "./text.js";
 import { readTokenCost, tokenCostLines } from "./token-cost.js";
 import type { TrackRegistry } from "./tracks/registry.js";
 import { describeRun, type TriageRun } from "./triage-cost.js";
@@ -220,7 +220,7 @@ export async function writeScorecard(deps: ScorecardDeps, options: { days?: numb
     "",
     ...(notHeld.length === 0
       ? ["None."]
-      : notHeld.map((r) => `- ${r.verdict}: ${r.fixed.id} (${r.fixed.what}) came back as ${r.later.id} on ${r.later.at} (${r.later.what}).`)),
+      : notHeld.map((r) => `- ${r.verdict}: ${r.fixed.id} (${safeText(r.fixed.what)}) came back as ${r.later.id} on ${safeText(r.later.at)} (${safeText(r.later.what)}).`)),
     "",
     "## Findings",
     "",

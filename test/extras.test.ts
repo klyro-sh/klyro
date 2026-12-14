@@ -245,6 +245,35 @@ describe("scorecard", () => {
     expect((await writeScorecard(deps, { ifDue: true })).file).toContain("scorecard-2026-12-17.md");
   });
 
+  it("escapes control and bidi characters in friction text", async () => {
+    const esc = String.fromCharCode(0x1b);
+    const rlo = String.fromCharCode(0x202e);
+    const what = `gh pr checks hung${esc}[2J${rlo}x`;
+    const entries = [
+      entry({ id: "F-aaaaaa", at: "2026-12-08 10:00", what }),
+      entry({ id: "F-bbbbbb", at: "2026-12-08 11:00", what: "handles F-aaaaaa", status: "fixed", handles: "F-aaaaaa" }),
+      entry({ id: "F-cccccc", at: `2026-12-09 10:00${esc}[2J`, what }),
+    ];
+    const stateDir = await tempDir();
+    const { text = "" } = await writeScorecard({
+      registry: { list: async () => [] },
+      events: { read: async () => [] },
+      decisions: { list: async () => [] },
+      friction: { read: async () => entries },
+      findings: { list: async () => [] },
+      clock: new FakeClock(),
+      stateDir,
+      timeZone: "UTC",
+    });
+    expect(text.split("\n")).toContain(
+      "- recurred: F-aaaaaa (gh pr checks hung\\u001b[2J\\u202ex) came back as F-cccccc on 2026-12-09 10:00\\u001b[2J (gh pr checks hung\\u001b[2J\\u202ex).",
+    );
+    expect(text).not.toContain(esc);
+    expect(text).not.toContain(rlo);
+    const notHeld = text.split("## Fixes that did not hold")[1]?.split("## ")[0] ?? "";
+    expect(notHeld).not.toContain("None.");
+  });
+
   describe("findings", () => {
     async function scorecard(findingsJson?: string) {
       const stateDir = await tempDir();
