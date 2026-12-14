@@ -218,14 +218,14 @@ describe("the MCP server's tools", () => {
     const hidden = "\u{E0041}\u{E0042}";
     const tracks = async (): Promise<TrackReads> => ({
       ...fakeTracks(),
-      readTicket: async () => ({ ticket: ticket(5, { title: `Fix${hidden} it️` }), parent: TRACK.ref }),
+      readTicket: async () => ({ ticket: ticket(5, { title: `Fix${hidden} it\uFE0F` }), parent: TRACK.ref }),
       readBrief: async () => ({ text: `## Goal\n\nDo it${hidden}`, problem: "x", status: "new" }),
     });
     const client = await connect(fakes({ tracks }).services);
     const result = await call(client, "ticket_show", { ticket: "o/r#5" });
     expect(result.structuredContent?.title).toBe("Fix\\u{e0041}\\u{e0042} it\\u{fe0f}");
     expect((result.structuredContent?.brief as { text: string }).text).toBe("## Goal\n\nDo it\\u{e0041}\\u{e0042}");
-    expect(JSON.stringify(result)).not.toMatch(/[\u{E0000}-\u{E007F}️]/u);
+    expect(JSON.stringify(result)).not.toMatch(/[\u{E0000}-\u{E007F}\uFE0F]/u);
   });
 
   it("escapes hidden characters in fallbacks too: an answer that is no option id, and an error echoing the input", async () => {
