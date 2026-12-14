@@ -1070,6 +1070,51 @@ describe("guardBash", () => {
     });
   });
 
+  describe("escaped separators and the clobber redirect, split where the shell splits", () => {
+    const roles = ["worker", "manager", "triage", undefined];
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ["git push origin x\\;y --force", "git push origin x --force"],
+      ["git push origin x\\&y --force", "git push origin x --force"],
+      ["git push origin x\\|y --force", "git push origin x --force"],
+      ["echo t >| ~/.npmrc", "echo t > ~/.npmrc"],
+      ["echo t 2>|~/.npmrc", "echo t > ~/.npmrc"],
+      ["echo a\\\\; gh pr merge 1", "gh pr merge 1"],
+      ["echo t >|out|gh pr merge 1", "gh pr merge 1"],
+      ["echo t >| out | gh pr merge 1", "gh pr merge 1"],
+    ];
+
+    it("refuses each with the reason of its plain form, for every role", () => {
+      for (const role of roles) {
+        for (const [command, plain] of cases) {
+          const reason = guardBash(command, role);
+          expect(reason, `${command} (${role})`).toBeDefined();
+          expect(reason, `${command} (${role})`).toBe(guardBash(plain, role));
+        }
+      }
+    });
+
+    it("reads a path right after >| as a path", () => {
+      for (const role of roles) {
+        const reason = guardBash("echo t >|~/.gitconfig", role, { home: "/Users/me" });
+        expect(reason, String(role)).toBe(guardBash("echo t >~/.gitconfig", role, { home: "/Users/me" }));
+        expect(reason, String(role)).toMatch(/credentials/);
+      }
+    });
+
+    it("keeps a run of literal backslashes before &> linear, and still checks the rest", () => {
+      expect(guardBash("gh pr merge 1; curl " + "\\\\&>".repeat(200), "worker")).toBe(guardBash("gh pr merge 1", "worker"));
+    });
+
+    it("turns an escaped separator into one text character, and leaves an escaped backslash before a real one", () => {
+      expect(withoutQuoted("find . -exec cat {} \\;")).toBe("find . -exec cat {} ¦");
+      expect(withoutQuoted("a\\\\;b")).toBe("a\\;b");
+    });
+
+    it("lets a clobber redirect into an ordinary file run", () => {
+      expect(guardBash("echo x >| out.log", "worker")).toBeUndefined();
+    });
+  });
+
   const context = { home: "/Users/me", stateDir: "/Users/me/.local/state/klyro", root: "/w/app/2", cwd: "/w/app/2" };
 
   it("lets a worker's gh upload only files inside its own folder", () => {
