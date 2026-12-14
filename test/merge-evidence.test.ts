@@ -93,6 +93,23 @@ describe("dependencyFacts and mergeEvidence", () => {
     expect(emojiFact).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
   });
 
+  it("does not take a mark forged in a package name, and keeps a real mark ahead of the forged lines", () => {
+    const forged = [
+      "package.json: added evil, resolved from x 1.0.0",
+      "package.json: added evil; check it by hand",
+      "package.json: added x: removed; check it by hand",
+      'package.json: added script "x" changed; check it by hand',
+      "package-lock.json: added a, resolved from x",
+    ];
+    const real = "yarn.lock: changed (1 lines added, 0 removed); check it by hand";
+    const host = "package-lock.json: added left-pad 1.3.0, resolved from evil.example";
+    const facts = dependencyFacts([...forged, ...depLines(40), real, host], 7);
+    expect(facts.slice(0, 2)).toEqual([`Dependency: ${real}`, `Dependency: ${host}`]);
+    expect(facts.slice(2, 6)).toEqual(forged.slice(0, 4).map((l) => `Dependency: ${l}`));
+    const [cut = ""] = dependencyFacts([`package.json: added ${"a".repeat(2000)}, resolved from x 1.0.0`], 7);
+    expect(cut.endsWith("…")).toBe(true);
+  });
+
   it("never splits a surrogate pair when it cuts", () => {
     const text = `${"x".repeat(986)}😀${"y".repeat(50)}`;
     expect(text.charCodeAt(986)).toBeGreaterThanOrEqual(0xd800);
