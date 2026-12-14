@@ -10,6 +10,9 @@ import { DecisionNotFoundError } from "../decisions/store.js";
 import { IssueNotFoundError } from "../github/issues.js";
 import { GitHubUnavailableError } from "../github/search-cache.js";
 import { NoTokenError, TokenTimeoutError } from "../github/token.js";
+// Types only: erased at compile time, so the server loads none of the commands' file, GitHub or environment code.
+import type { FrictionInput } from "../commands/extras.js";
+import type { FindingInput } from "../commands/findings.js";
 import type { LoggedFinding } from "../findings.js";
 import { FINDING_PRIORITIES } from "../findings.js";
 import { FRICTION_STATUSES, HANDLES } from "../friction.js";
@@ -33,31 +36,13 @@ export interface McpReadServices {
   inbox(): Promise<Pick<Inbox, "view" | "store">>;
 }
 
-/** A new finding as `finding_add` takes it; the service reads it by the CLI's rules. */
-export interface McpFindingInput {
-  readonly repo: string;
-  readonly what: string;
-  readonly priority: string;
-  readonly where: string;
-}
-
-/** A new friction entry as `friction_add` takes it. */
-export interface McpFrictionInput {
-  readonly what: string;
-  readonly workaround?: string | undefined;
-  readonly cause?: string | undefined;
-  readonly status?: string | undefined;
-  readonly detail?: string | undefined;
-  readonly byOwner?: boolean | undefined;
-}
-
 /**
  * The writes the server's write tools make, each the same function as its CLI
  * command, recorded as session `owner`.
  */
 export interface McpWriteServices {
-  addFinding(input: McpFindingInput): Promise<{ finding: LoggedFinding; repeat: boolean }>;
-  addFriction(input: McpFrictionInput): Promise<{ id: string; hint: string | undefined }>;
+  addFinding(input: FindingInput): Promise<{ finding: LoggedFinding; repeat: boolean }>;
+  addFriction(input: FrictionInput): Promise<{ id: string; hint: string | undefined }>;
   /** Withdraws an open decision; refuses (`Refusal`) one that has an answer. */
   withdrawDecision(id: string, reason: string): Promise<void>;
 }

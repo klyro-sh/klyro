@@ -629,6 +629,17 @@ describe("the MCP server's write tools", () => {
   });
 });
 
+describe("the MCP server's imports", () => {
+  it("imports nothing from src/web/, and the command modules for types only", async () => {
+    const source = await readFile(join(import.meta.dirname, "..", "src", "mcp", "server.ts"), "utf8");
+    const imports = source.split("\n").filter((l) => /^import\b/.test(l));
+    expect(imports.filter((l) => l.includes("/web/"))).toEqual([]);
+    const commands = imports.filter((l) => l.includes("/commands/"));
+    expect(commands.length).toBeGreaterThan(0);
+    for (const l of commands) expect(l).toMatch(/^import type \{/);
+  });
+});
+
 describe("withdraw", () => {
   it("with answerAt undefined, refuses an answered decision under the store's lock", async () => {
     const dir = join(await tempDir(), "decisions");
