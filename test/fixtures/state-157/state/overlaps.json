@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "accepted": [
+    {
+      "pair": [
+        "acme/lib#5",
+        "acme/lib#7"
+      ],
+      "at": "2026-12-10T12:00:00.000Z",
+      "reason": "tests only"
+    },
+    {
+      "pair": [
+        "zed/app#10",
+        "zed/app#11"
+      ],
+      "at": "2026-12-10T12:00:00.000Z",
+      "reason": "one renames"
+    }
+  ]
+}

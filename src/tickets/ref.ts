@@ -1,71 +1,51 @@
-import { safeText } from "../text.js";
+import { formatGitHubRef, parseGitHubRef } from "../github/refs.js";
+import { type ChangeRef, sameTicket, type TicketRef } from "../refs.js";
 
-/** A GitHub issue, keyed `owner/repo#number`. Tracks and tickets are both issues. */
+export { IssueRefError, parseRepo, parseRepoName, refFromNameWithOwner } from "../github/refs.js";
+
+/**
+ * A GitHub issue, keyed `owner/repo#number`. Tracks and tickets are both issues.
+ * Kept in memory until the model moves to `TicketRef` and `ChangeRef`
+ * (src/refs.ts); new code reads and builds refs through those helpers.
+ */
 export interface IssueRef {
   readonly owner: string;
   readonly repo: string;
   readonly number: number;
 }
 
-// GitHub names never start with "-", and refusing one keeps it from reading as a flag.
-const NAME = "[A-Za-z0-9_.][A-Za-z0-9_.-]*";
-const SHORT = new RegExp(`^(${NAME})/(${NAME})#(\\d+)$`);
-const REPO = new RegExp(`^${NAME}/${NAME}$`);
-const URL_FORM = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/issues/(\\d+)/?(?:[?#].*)?$`);
-
-export class IssueRefError extends Error {
-  constructor(text: string) {
-    super(`"${text}" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link`);
-    this.name = "IssueRefError";
-  }
-}
-
 /** Reads `owner/repo#123` or a github.com issue link. */
 export function parseIssueRef(text: string): IssueRef {
-  const trimmed = text.trim();
-  const match = SHORT.exec(trimmed) ?? URL_FORM.exec(trimmed);
-  if (match === null) throw new IssueRefError(text);
-  const [, owner = "", repo = "", digits = ""] = match;
-  const number = Number(digits);
-  if (!Number.isSafeInteger(number) || number < 1 || owner === "." || owner === ".." || repo === "." || repo === "..") {
-    throw new IssueRefError(text);
-  }
-  return { owner, repo, number };
+  return parseGitHubRef(text);
 }
 
 export function formatIssueRef(ref: IssueRef): string {
-  return `${ref.owner}/${ref.repo}#${ref.number}`;
+  return formatGitHubRef(ref);
 }
 
 /** GitHub owner and repo names are case-insensitive. */
 export function sameIssue(a: IssueRef, b: IssueRef): boolean {
-  return (
-    a.number === b.number &&
-    a.owner.toLowerCase() === b.owner.toLowerCase() &&
-    a.repo.toLowerCase() === b.repo.toLowerCase()
-  );
+  return sameTicket(toTicketRef(a), toTicketRef(b));
 }
 
-/** Reads `owner/repo`, by the same name rules as an issue, in lower case: GitHub's names ignore case. */
-export function parseRepoName(text: string): string {
-  if (!REPO.test(text) || text.split("/").some((name) => name === "." || name === "..")) {
-    throw new Error(`"${safeText(text)}" is not a repository: use owner/repo`);
-  }
-  return text.toLowerCase();
+// Temporary, until the last caller of IssueRef moves to TicketRef and ChangeRef (#157, part 3).
+
+/** The issue as a ticket ref. Temporary until part 3 of #157. */
+export function toTicketRef(issue: IssueRef): TicketRef {
+  return { kind: "ticket", provider: "github", key: formatIssueRef(issue) };
 }
 
-/** Reads `owner/repo` by the same name rules, keeping its case for GitHub calls. */
-export function parseRepo(text: string): { owner: string; repo: string } {
-  parseRepoName(text.trim());
-  const [owner = "", repo = ""] = text.trim().split("/");
-  return { owner, repo };
+/** The ticket ref as an issue. Temporary until part 3 of #157. */
+export function fromTicketRef(ticket: TicketRef): IssueRef {
+  return parseIssueRef(ticket.key);
 }
 
-/** Splits `owner/repo` as GitHub's `nameWithOwner` gives it. */
-export function refFromNameWithOwner(nameWithOwner: string, number: number): IssueRef {
-  const slash = nameWithOwner.indexOf("/");
-  if (slash <= 0 || slash === nameWithOwner.length - 1) {
-    throw new Error(`Unexpected repository name from GitHub: "${nameWithOwner}"`);
-  }
-  return { owner: nameWithOwner.slice(0, slash), repo: nameWithOwner.slice(slash + 1), number };
+/** The pull request as a change ref. Temporary until part 3 of #157. */
+export function toChangeRef(pull: IssueRef): ChangeRef {
+  return { kind: "change", provider: "github", key: formatIssueRef(pull) };
+}
+
+/** The change ref as a pull request. Temporary until part 3 of #157. */
+export function fromChangeRef(change: ChangeRef): IssueRef {
+  return parseIssueRef(change.key);
 }

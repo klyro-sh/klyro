@@ -1,0 +1,138 @@
+/**
+ * Every cryptographic algorithm Klyro's own code uses or accepts, the
+ * machine-readable half of docs/security/crypto-policy.md. The policy's
+ * allowlist table lists the same entries, `./zuke cbom` turns them into
+ * dist/cbom.cdx.json, and test/crypto-policy.test.ts fails when a file under
+ * src/ or web/src/ uses an algorithm that is not here, or when an entry's
+ * `usedIn` stops matching the files that use it.
+ *
+ * No imports, so build.ts can load this file directly with Node's type
+ * stripping.
+ */
+
+/** A CycloneDX 1.6 cryptographic primitive (`algorithmProperties.primitive`). */
+export type CryptoPrimitive =
+  | "drbg"
+  | "mac"
+  | "block-cipher"
+  | "stream-cipher"
+  | "signature"
+  | "hash"
+  | "pke"
+  | "xof"
+  | "kdf"
+  | "key-agree"
+  | "kem"
+  | "ae"
+  | "combiner"
+  | "other"
+  | "unknown";
+
+export interface CryptoAlgorithm {
+  /** The name the policy's allowlist table shows in its Algorithm column. */
+  readonly name: string;
+  readonly primitive: CryptoPrimitive;
+  /** Every file under src/ and web/src/ that uses it, sorted. */
+  readonly usedIn: readonly string[];
+  /** Whether it resists an attacker with a large quantum computer. */
+  readonly quantumSafe: boolean;
+  /** Its object identifier, where one exists. */
+  readonly oid?: string;
+  /** Its COSE algorithm id, for an algorithm a WebAuthn passkey signs with. */
+  readonly coseId?: number;
+}
+
+export const CRYPTO_INVENTORY = [
+  {
+    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code hashes.
+    name: "sha256",
+    primitive: "hash",
+    oid: "2.16.840.1.101.3.4.2.1",
+    quantumSafe: true,
+    usedIn: [
+      "src/away.ts",
+      "src/decisions/model.ts",
+      "src/decisions/passkey.ts",
+      "src/decisions/remote-keys.ts",
+      "src/findings-promote.ts",
+      "src/github/search-cache.ts",
+      "src/pipeline/acceptance.ts",
+      "src/pipeline/clerk.ts",
+      "src/pipeline/overlaps.ts",
+      "src/pipeline/repo-trust.ts",
+      "src/pipeline/runner.ts",
+      "src/pipeline/trust.ts",
+      "src/quality/scenario.ts",
+      "src/roles.ts",
+      "src/sessions/activity.ts",
+      "src/sessions/service.ts",
+      "src/tickets/brief.ts",
+      "src/tracks/service.ts",
+    ],
+  },
+  {
+    // The OS CSPRNG through randomBytes, randomInt, randomUUID or crypto.getRandomValues.
+    name: "CSPRNG",
+    primitive: "drbg",
+    quantumSafe: true,
+    usedIn: [
+      "src/decisions/passkey.ts",
+      "src/decisions/remote-keys.ts",
+      "src/doctor.ts",
+      "src/findings.ts",
+      "src/friction.ts",
+      "src/fsutil.ts",
+      "src/memory.ts",
+      "src/roles.ts",
+      "src/sessions/tmux.ts",
+    ],
+  },
+  {
+    // Constant-time comparison of an enrollment code's hash.
+    name: "timingSafeEqual",
+    primitive: "other",
+    quantumSafe: true,
+    usedIn: ["src/decisions/remote-keys.ts"],
+  },
+  {
+    // The passkey algorithms Klyro offers and accepts, verified only: an authenticator signs.
+    name: "ML-DSA-44",
+    primitive: "signature",
+    oid: "2.16.840.1.101.3.4.3.17",
+    coseId: -48,
+    quantumSafe: true,
+    usedIn: ["src/decisions/passkey.ts"],
+  },
+  {
+    name: "EdDSA",
+    primitive: "signature",
+    oid: "1.3.101.112",
+    coseId: -8,
+    quantumSafe: false,
+    usedIn: ["src/decisions/passkey.ts"],
+  },
+  {
+    name: "ES256",
+    primitive: "signature",
+    oid: "1.2.840.10045.4.3.2",
+    coseId: -7,
+    quantumSafe: false,
+    usedIn: ["src/decisions/passkey.ts"],
+  },
+  {
+    name: "RS256",
+    primitive: "signature",
+    oid: "1.2.840.113549.1.1.11",
+    coseId: -257,
+    quantumSafe: false,
+    usedIn: ["src/decisions/passkey.ts"],
+  },
+] as const satisfies readonly CryptoAlgorithm[];
+
+/**
+ * The COSE algorithm ids a passkey may use, in the inventory's order, which is
+ * the order Klyro offers them in: ML-DSA-44, EdDSA, ES256, RS256.
+ */
+export const WEBAUTHN_ALGORITHM_IDS: readonly number[] = CRYPTO_INVENTORY.flatMap((entry: CryptoAlgorithm) =>
+  entry.coseId === undefined ? [] : [entry.coseId],
+);

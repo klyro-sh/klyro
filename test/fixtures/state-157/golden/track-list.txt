@@ -1,0 +1,44 @@
+[
+  {
+    "ref": "o/r#1",
+    "addedAt": "2026-12-10T12:00:00.000Z",
+    "switches": {
+      "autoMerge": true,
+      "requireSignature": true,
+      "scenarioBeforeMerge": false,
+      "requireBriefReview": true,
+      "paused": false,
+      "readyFloor": 2,
+      "qualityGate": true,
+      "holdNewDependencies": true
+    }
+  },
+  {
+    "ref": "Zed/App#1",
+    "addedAt": "2026-12-10T12:00:00.000Z",
+    "switches": {
+      "autoMerge": false,
+      "requireSignature": true,
+      "scenarioBeforeMerge": false,
+      "requireBriefReview": true,
+      "paused": false,
+      "readyFloor": 3,
+      "qualityGate": true,
+      "holdNewDependencies": true
+    }
+  },
+  {
+    "ref": "acme/Lib#1",
+    "addedAt": "2026-12-10T12:00:00.000Z",
+    "switches": {
+      "autoMerge": false,
+      "requireSignature": true,
+      "scenarioBeforeMerge": false,
+      "requireBriefReview": true,
+      "paused": false,
+      "readyFloor": 2,
+      "qualityGate": true,
+      "holdNewDependencies": true
+    }
+  }
+]

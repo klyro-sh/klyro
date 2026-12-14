@@ -4,6 +4,7 @@ import { z } from "zod";
 import { type Clock, systemClock } from "../clock.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
+import { parseTicketRef } from "../refs.js";
 import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue } from "../tickets/ref.js";
 
 /**
@@ -42,7 +43,7 @@ export const SWITCH_NAMES = Object.keys(DEFAULT_SWITCHES) as SwitchName[];
 const entrySchema = z.strictObject({
   ref: z.string().refine((text) => {
     try {
-      parseIssueRef(text);
+      parseTicketRef(text);
       return true;
     } catch {
       return false;

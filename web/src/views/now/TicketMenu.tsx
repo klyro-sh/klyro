@@ -1,13 +1,17 @@
 import { useState } from "react";
+import { parseTicketRef, ticketChangesUrl, ticketShortId } from "../../../../src/refs";
 import type { TicketCard, TicketStatusName, TrackBoard } from "../../../../src/web/shared";
 import { useActions } from "../../action-dialog";
 import { specs } from "../../action-specs";
 
 /** A ticket's PR, found by the branch its worker pushes (`klyro/<n>`). */
 function pullsLink(card: TicketCard): string {
-  const match = /^([^/]+)\/([^#]+)#(\d+)$/.exec(card.ref);
-  if (match === null) return card.url;
-  return `https://github.com/${match[1]}/${match[2]}/pulls?q=${encodeURIComponent(`is:pr head:klyro/${match[3]}`)}`;
+  try {
+    const ticket = parseTicketRef(card.ref);
+    return ticketChangesUrl(ticket, `klyro/${ticketShortId(ticket)}`);
+  } catch {
+    return card.url;
+  }
 }
 
 /** The small menu on each card: status, start a worker, approve the merge, open the issue or its PR. */

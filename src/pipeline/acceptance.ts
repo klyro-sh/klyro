@@ -5,7 +5,8 @@ import type { Inbox } from "../decisions/inbox.js";
 import type { Decision } from "../decisions/model.js";
 import type { Ticket } from "../tickets/model.js";
 import { type Brief, RESULT_MARKER } from "../tickets/brief.js";
-import { formatIssueRef, type IssueRef } from "../tickets/ref.js";
+import { ticketIdentity, ticketShortId } from "../refs.js";
+import { formatIssueRef, type IssueRef, toTicketRef } from "../tickets/ref.js";
 import type { BriefReview, TrackService } from "../tracks/service.js";
 import type { PullHost } from "./clerk.js";
 
@@ -313,6 +314,7 @@ export function isClerkAcceptQuestion(decision: Pick<Decision, "posted">): boole
  * always refers to the exact text the clerk read.
  */
 export function acceptQuestionId(ticket: IssueRef, result: { id: number; sha256: string }): string {
-  const repo = createHash("sha256").update(formatIssueRef(ticket).toLowerCase()).digest("hex").slice(0, 10);
-  return `accept-${ticket.number}-${repo}-${result.id}-${result.sha256.slice(0, 12).toLowerCase()}`;
+  const ref = toTicketRef(ticket);
+  const repo = createHash("sha256").update(ticketIdentity(ref)).digest("hex").slice(0, 10);
+  return `accept-${ticketShortId(ref)}-${repo}-${result.id}-${result.sha256.slice(0, 12).toLowerCase()}`;
 }

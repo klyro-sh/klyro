@@ -1,0 +1,141 @@
+/**
+ * Refs to tickets and changes, whatever tracker or code host holds them.
+ * Klyro keeps a ref as its provider and a key the provider wrote; every rule
+ * about the key's text lives in the provider's codec (GitHub's in
+ * src/github/refs.ts), and code elsewhere reads and builds refs only through
+ * the helpers here. It imports nothing from node, so the web app uses it too.
+ *
+ * Text from outside (a CLI argument, a request body, an issue) is always read
+ * as GitHub's: no provider prefix is syntax.
+ */
+import { githubRefs } from "./github/refs.js";
+
+export type ProviderId = "github";
+
+/** A ticket: an issue, for GitHub. */
+export interface TicketRef {
+  readonly kind: "ticket";
+  readonly provider: ProviderId;
+  readonly key: string;
+}
+
+/** A change: a pull request, for GitHub. */
+export interface ChangeRef {
+  readonly kind: "change";
+  readonly provider: ProviderId;
+  readonly key: string;
+}
+
+/** What a provider knows about its keys. Each function takes a key its own parser wrote. */
+export interface RefCodec {
+  /** The key of ticket text; throws on text that is not one. */
+  parseTicket(text: string): string;
+  /** The key of change text; throws on text that is not one. */
+  parseChange(text: string): string;
+  /** The string two refs are equal by. */
+  identity(key: string): string;
+  /** The repository as written. */
+  repo(key: string): string;
+  /** The string two repositories are equal by. */
+  repoKey(key: string): string;
+  /** The short id within its repository, such as a number. */
+  shortId(key: string): string;
+  /** Orders two refs of one repository. */
+  compare(a: string, b: string): number;
+  /** The folder names a ref's working folders are made of. */
+  pathSegments(key: string): string[];
+  /** The key `pathSegments` made, or undefined for folder names the parser would refuse. */
+  fromPathSegments(segments: readonly string[]): string | undefined;
+  ticketUrl(key: string): string;
+  changeUrl(key: string): string;
+  /** Where the changes from one branch are listed. */
+  changesUrl(key: string, branch: string): string;
+}
+
+const CODECS: Readonly<Record<ProviderId, RefCodec>> = { github: githubRefs };
+
+function codec(ref: { readonly provider: ProviderId }): RefCodec {
+  return CODECS[ref.provider];
+}
+
+/** Reads ticket text as GitHub's: `owner/repo#123` or an issue link. */
+export function parseTicketRef(text: string): TicketRef {
+  return { kind: "ticket", provider: "github", key: githubRefs.parseTicket(text) };
+}
+
+/** Reads change text as GitHub's: `owner/repo#123`, the same text as a ticket. */
+export function parseChangeRef(text: string): ChangeRef {
+  return { kind: "change", provider: "github", key: githubRefs.parseChange(text) };
+}
+
+/** The ref as Klyro writes it in stored files and output: the bare key. */
+export function formatTicketRef(ref: TicketRef): string {
+  return ref.key;
+}
+
+export function formatChangeRef(ref: ChangeRef): string {
+  return ref.key;
+}
+
+export function ticketIdentity(ref: TicketRef): string {
+  return codec(ref).identity(ref.key);
+}
+
+export function changeIdentity(ref: ChangeRef): string {
+  return codec(ref).identity(ref.key);
+}
+
+export function sameTicket(a: TicketRef, b: TicketRef): boolean {
+  return a.provider === b.provider && ticketIdentity(a) === ticketIdentity(b);
+}
+
+export function sameChange(a: ChangeRef, b: ChangeRef): boolean {
+  return a.provider === b.provider && changeIdentity(a) === changeIdentity(b);
+}
+
+/** The ticket's repository as written. */
+export function ticketRepo(ref: TicketRef): string {
+  return codec(ref).repo(ref.key);
+}
+
+/** The string two tickets' repositories are equal by. */
+export function ticketRepoKey(ref: TicketRef): string {
+  return codec(ref).repoKey(ref.key);
+}
+
+export function ticketShortId(ref: TicketRef): string {
+  return codec(ref).shortId(ref.key);
+}
+
+export function changeShortId(ref: ChangeRef): string {
+  return codec(ref).shortId(ref.key);
+}
+
+/** Orders two tickets of one repository. */
+export function compareTickets(a: TicketRef, b: TicketRef): number {
+  return codec(a).compare(a.key, b.key);
+}
+
+/** The folder names of a ticket's working folders, such as its worktree. */
+export function ticketPathSegments(ref: TicketRef): string[] {
+  return codec(ref).pathSegments(ref.key);
+}
+
+/** The ticket whose `ticketPathSegments` these are, or undefined for names the parser refuses. */
+export function ticketFromPathSegments(provider: ProviderId, segments: readonly string[]): TicketRef | undefined {
+  const key = CODECS[provider].fromPathSegments(segments);
+  return key === undefined ? undefined : { kind: "ticket", provider, key };
+}
+
+export function ticketUrl(ref: TicketRef): string {
+  return codec(ref).ticketUrl(ref.key);
+}
+
+export function changeUrl(ref: ChangeRef): string {
+  return codec(ref).changeUrl(ref.key);
+}
+
+/** Where the changes pushed from `branch` for this ticket are listed. */
+export function ticketChangesUrl(ref: TicketRef, branch: string): string {
+  return codec(ref).changesUrl(ref.key, branch);
+}
