@@ -33,3 +33,18 @@ jobs:
           fetch-depth: "2"
       - name: Build
         run: ./zuke
+  workflowLint:
+    name: "Workflow lint (zizmor)"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Harden and check out with Zuke
+        uses: zuke-build/zuke@7a62523bb4569e4d90e972dee74bf9cf09cd436f # v1.0.1
+        with:
+          egress-policy: audit
+          persist-credentials: "false"
+          fetch-depth: "2"
+      - name: Lint the workflows
+        run: ./zuke lintWorkflows

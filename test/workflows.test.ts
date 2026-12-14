@@ -18,14 +18,34 @@ import { readYamlSubset, scalar, type YamlMap, type YamlNode, YamlSubsetError } 
 /** The events the zuke-build/zuke action lets pass a `ref` (its action.yml:98-112). */
 const SAFE_EVENTS = new Set(["pull_request", "push", "merge_group", "workflow_dispatch", "schedule", "release"]);
 
-/** The only `write` grants a job token may hold, per workflow file and job (ai-review.yml:18-20,48-50,75-77). */
+/**
+ * The only `write` grants a job token may hold, per workflow file and job
+ * (ai-review.yml:18-20,48-50,75-77; scorecard.yml's analysis job signs the
+ * result it publishes with an OIDC token).
+ */
 const WRITE_ALLOWLIST: Record<string, Record<string, readonly string[]>> = {
   "ai-review.yml": {
     review: ["pull-requests"],
     commandPreflight: ["pull-requests"],
     commandReview: ["pull-requests"],
   },
+  "scorecard.yml": { analysis: ["id-token"] },
 };
+
+/** The action rule (f) applies to. */
+const SCORECARD_ACTION = "ossf/scorecard-action";
+
+/**
+ * The only actions a Scorecard job may use: with publish_results on, the
+ * Scorecard API refuses a result from a job that uses anything else.
+ */
+const SCORECARD_APPROVED = new Set([
+  "actions/checkout",
+  "actions/upload-artifact",
+  "github/codeql-action/upload-sarif",
+  "step-security/harden-runner",
+  SCORECARD_ACTION,
+]);
 
 /** Text in a `run:` step that checks out or fetches the pull request's head. */
 const HEAD_CHECKOUT = [
@@ -69,6 +89,60 @@ function referencesSecret(node: YamlNode): boolean {
     if (referencesSecret(value)) return true;
   }
   return false;
+}
+
+/** The text of a step's `uses` before `@`, or undefined when the step has none. */
+function actionName(step: YamlMap): string | undefined {
+  const uses = scalarValue(step.entries.get("uses"));
+  return uses === undefined ? undefined : uses.split("@")[0];
+}
+
+function stepsOf(job: YamlMap): YamlMap[] {
+  const steps = job.entries.get("steps");
+  return steps?.kind === "seq" ? steps.items.flatMap((s) => (s.kind === "map" ? [s] : [])) : [];
+}
+
+/**
+ * (f): a job that runs the OpenSSF Scorecard runs it alone, as the Scorecard
+ * API requires of a published result: approved actions only, no shell, no
+ * environment or container of its own, on a GitHub-hosted Ubuntu runner, and
+ * the only job in its workflow that may mint an OIDC token.
+ */
+function checkScorecard(file: string, root: YamlMap, jobs: YamlMap, errors: string[]): void {
+  const scorecardJobs = [...jobs.entries].flatMap(([name, node]) => {
+    const job = asMap(node);
+    return job && stepsOf(job).some((s) => actionName(s) === SCORECARD_ACTION) ? [[name, job] as const] : [];
+  });
+  if (scorecardJobs.length === 0) return;
+  for (const key of ["env", "defaults"]) {
+    if (root.entries.has(key)) errors.push(`${file}: (f) a Scorecard workflow has a top-level ${key}`);
+  }
+  for (const [name, job] of scorecardJobs) {
+    const where = `job ${name}`;
+    for (const key of ["env", "defaults", "container", "services"]) {
+      if (job.entries.has(key)) errors.push(`${file}: ${where}: (f) a Scorecard job has ${key}`);
+    }
+    const runsOn = scalarValue(job.entries.get("runs-on")) ?? "";
+    if (!runsOn.startsWith("ubuntu-")) errors.push(`${file}: ${where}: (f) a Scorecard job runs on "${runsOn}", not ubuntu-*`);
+    stepsOf(job).forEach((step, index) => {
+      const at = `${where} step ${index + 1}`;
+      if (step.entries.has("run")) errors.push(`${file}: ${at}: (f) a Scorecard job has a run: step`);
+      const action = actionName(step);
+      if (action !== undefined && !SCORECARD_APPROVED.has(action)) {
+        errors.push(`${file}: ${at}: (f) a Scorecard job uses "${action}", which the Scorecard API does not approve`);
+      }
+      if (action === SCORECARD_ACTION && scalarValue(asMap(step.entries.get("with"))?.entries.get("publish_results")) !== "true") {
+        errors.push(`${file}: ${at}: (f) publish_results is not "true"`);
+      }
+    });
+  }
+  const scorecardNames = new Set(scorecardJobs.map(([name]) => name));
+  for (const [name, node] of jobs.entries) {
+    if (scorecardNames.has(name)) continue;
+    if (scalarValue(asMap(asMap(node)?.entries.get("permissions"))?.entries.get("id-token")) === "write") {
+      errors.push(`${file}: job ${name}: (f) holds id-token: write beside a Scorecard job`);
+    }
+  }
 }
 
 function checkUses(file: string, where: string, node: YamlNode | undefined, errors: string[]): void {
@@ -184,6 +258,7 @@ function checkWorkflow(file: string, text: string): string[] {
       errors.push(`${file}: ${where}: references a secret on a pull_request trigger`);
     }
   }
+  checkScorecard(file, root, jobs, errors);
   return errors;
 }
 
@@ -195,8 +270,8 @@ const WORKFLOWS = new URL("../.github/workflows/", import.meta.url);
 const workflowFiles = readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"));
 
 describe("the repository's workflows", () => {
-  it("finds both generated workflows", () => {
-    expect(workflowFiles).toEqual(expect.arrayContaining(["ai-review.yml", "ci.yml"]));
+  it("finds every generated workflow", () => {
+    expect(workflowFiles).toEqual(expect.arrayContaining(["ai-review.yml", "ci.yml", "scorecard.yml"]));
   });
 
   it.each(workflowFiles)("%s passes every rule", (file) => {
@@ -222,6 +297,31 @@ describe("the repository's workflows", () => {
     const check = asMap(asMap(root.entries.get("jobs"))?.entries.get("check"));
     const permissions = asMap(check?.entries.get("permissions"));
     expect([...(permissions?.entries ?? [])]).toEqual([["contents", scalar("read")]]);
+  });
+
+  it("reads ci.yml's workflowLint job, which runs ./zuke lintWorkflows", () => {
+    const root = readYamlSubset(readFileSync(new URL("ci.yml", WORKFLOWS), "utf8"));
+    const lint = asMap(asMap(root.entries.get("jobs"))?.entries.get("workflowLint"));
+    expect(scalarValue(lint?.entries.get("name"))).toBe("Workflow lint (zizmor)");
+    expect(stepsOf(lint ?? { kind: "map", entries: new Map() }).map((s) => scalarValue(s.entries.get("run")))).toContain(
+      "./zuke lintWorkflows",
+    );
+  });
+
+  it("reads scorecard.yml's analysis job: two pinned steps, contents: read and id-token: write", () => {
+    const root = readYamlSubset(readFileSync(new URL("scorecard.yml", WORKFLOWS), "utf8"));
+    const jobs = asMap(root.entries.get("jobs"));
+    expect([...(jobs?.entries.keys() ?? [])]).toEqual(["analysis"]);
+    const analysis = asMap(jobs?.entries.get("analysis"));
+    const permissions = asMap(analysis?.entries.get("permissions"));
+    expect([...(permissions?.entries ?? [])]).toEqual([
+      ["contents", scalar("read")],
+      ["id-token", scalar("write")],
+    ]);
+    expect(stepsOf(analysis ?? { kind: "map", entries: new Map() }).map((s) => s.entries.get("uses"))).toEqual([
+      scalar("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "v7.0.1"),
+      scalar("ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5", "v2.6.0"),
+    ]);
   });
 });
 
@@ -308,6 +408,19 @@ describe("rule (c): write grants stay inside the allowlist", () => {
   it("refuses issues: write on review", () => {
     const text = workflow(PUSH, `      - uses: ${ZUKE}`, grant("        issues: write")).replace("  build:", "  review:");
     expect(checkWorkflow("ai-review.yml", text)).toEqual(['ai-review.yml: job review: grants "issues: write" outside the allowlist']);
+  });
+
+  it("allows id-token: write on scorecard.yml's analysis job only", () => {
+    const text = workflow(PUSH, `      - uses: ${ZUKE}`, grant("        id-token: write")).replace("  build:", "  analysis:");
+    expect(checkWorkflow("scorecard.yml", text)).toEqual([]);
+  });
+
+  it("refuses id-token: write on a job outside the allowlist", () => {
+    const text = workflow(PUSH, `      - uses: ${ZUKE}`, grant("        id-token: write"));
+    expect(checkWorkflow("scorecard.yml", text)).toEqual(['scorecard.yml: job build: grants "id-token: write" outside the allowlist']);
+    expect(checkWorkflow("ci.yml", text.replace("  build:", "  analysis:"))).toEqual([
+      'ci.yml: job analysis: grants "id-token: write" outside the allowlist',
+    ]);
   });
 
   it("refuses pull-requests: write on a job in a new workflow", () => {
@@ -421,6 +534,70 @@ describe("rule (e): no secret on a pull_request trigger", () => {
   it("allows a secret on pull_request_target, where rule (d) keeps the head out", () => {
     const steps = `      - uses: ${ZUKE}\n      - run: ./zuke review\n        env:\n          X: "\${{ secrets.X }}"`;
     expect(checkWorkflow("t.yml", workflow("\n  pull_request_target:", steps))).toEqual([]);
+  });
+});
+
+describe("rule (f): a Scorecard job runs the Scorecard alone", () => {
+  const CHECKOUT = `actions/checkout@${SHA} # v7.0.1`;
+  const SCORECARD = `ossf/scorecard-action@${SHA} # v2.6.0`;
+  const scorecardStep = (publish = '          publish_results: "true"\n'): string =>
+    `      - uses: ${SCORECARD}\n        with:\n          results_format: sarif\n${publish}`;
+  const good = `      - uses: ${CHECKOUT}\n${scorecardStep()}`;
+  const job = (extra = ""): string => `      permissions:\n        contents: read\n        id-token: write\n${extra}`;
+  /** A Scorecard workflow whose job is `analysis`, as scorecard.yml's is. */
+  const scorecard = (steps: string, extra = ""): string => workflow(PUSH, steps, job(extra)).replace("  build:", "  analysis:");
+
+  it("passes a job with a checkout and the Scorecard", () => {
+    expect(checkWorkflow("scorecard.yml", scorecard(good))).toEqual([]);
+  });
+
+  it.each([
+    ["a run: step", `${good}      - run: echo hi\n`, "scorecard.yml: job analysis step 3: (f) a Scorecard job has a run: step"],
+    [
+      "a zuke-build/zuke step",
+      `      - uses: ${ZUKE}\n${scorecardStep()}`,
+      'scorecard.yml: job analysis step 1: (f) a Scorecard job uses "zuke-build/zuke", which the Scorecard API does not approve',
+    ],
+    [
+      "an actions/setup-node step",
+      `      - uses: actions/setup-node@${SHA} # v4.0.0\n${scorecardStep()}`,
+      'scorecard.yml: job analysis step 1: (f) a Scorecard job uses "actions/setup-node", which the Scorecard API does not approve',
+    ],
+    ["no publish_results", `      - uses: ${CHECKOUT}\n${scorecardStep("")}`, 'scorecard.yml: job analysis step 2: (f) publish_results is not "true"'],
+  ])("refuses %s", (_, steps, message) => {
+    expect(checkWorkflow("scorecard.yml", scorecard(steps))).toEqual([message]);
+  });
+
+  it.each([
+    ["env", "      env:\n        X: y\n"],
+    ["defaults", "      defaults:\n        run:\n          shell: bash\n"],
+    ["container", "      container:\n        image: node\n"],
+    ["services", "      services:\n        db:\n          image: postgres\n"],
+  ])("refuses a job %s", (key, extra) => {
+    expect(checkWorkflow("scorecard.yml", scorecard(good, extra))).toEqual([`scorecard.yml: job analysis: (f) a Scorecard job has ${key}`]);
+  });
+
+  it.each([
+    ["env", "env:\n  X: y\njobs:"],
+    ["defaults", "defaults:\n  run:\n    shell: bash\njobs:"],
+  ])("refuses a top-level %s", (key, text) => {
+    expect(checkWorkflow("scorecard.yml", scorecard(good).replace("jobs:", text))).toEqual([
+      `scorecard.yml: (f) a Scorecard workflow has a top-level ${key}`,
+    ]);
+  });
+
+  it("refuses runs-on: macos-latest", () => {
+    expect(checkWorkflow("scorecard.yml", scorecard(good).replace("runs-on: ubuntu-latest", "runs-on: macos-latest"))).toEqual([
+      'scorecard.yml: job analysis: (f) a Scorecard job runs on "macos-latest", not ubuntu-*',
+    ]);
+  });
+
+  it("refuses id-token: write on a second job", () => {
+    const second = ["  other:", "    runs-on: ubuntu-latest", "    permissions:", "      id-token: write", "    steps:", `      - uses: ${ZUKE}`].join("\n");
+    expect(checkWorkflow("scorecard.yml", `${scorecard(good)}\n${second}\n`)).toEqual([
+      'scorecard.yml: job other: grants "id-token: write" outside the allowlist',
+      "scorecard.yml: job other: (f) holds id-token: write beside a Scorecard job",
+    ]);
   });
 });
 

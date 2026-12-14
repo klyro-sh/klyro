@@ -1,3 +1,6 @@
+import { createHash, randomUUID } from "node:crypto";
+import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { aiReviewWorkflow, budget, genericReviewer, type Reviewer, securityReviewer } from "@zuke/ai";
 import { assertFileExists, Build, cicd, EnvTasks, FileTasks, parameter, ProcessTasks, run, target } from "@zuke/core";
 import { GhTasks } from "@zuke/gh";
@@ -40,6 +43,132 @@ export async function auditDependencies(githubActions: string | undefined): Prom
 }
 
 /**
+ * zizmor, the workflow security linter the `lintWorkflows` target runs: one
+ * release, and the SHA-256 of each release archive it may run, keyed
+ * `<platform>-<arch>` as Node names them. Each archive holds one file,
+ * `zizmor`. Dependabot cannot track this pin: a bump is an edit here that the
+ * owner approves, as is any new ignore in .github/zizmor.yml.
+ */
+export const ZIZMOR = {
+  version: "1.33.1",
+  builds: {
+    "linux-x64": {
+      asset: "zizmor-x86_64-unknown-linux-gnu.tar.gz",
+      sha256: "3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43",
+    },
+    "darwin-arm64": {
+      asset: "zizmor-aarch64-apple-darwin.tar.gz",
+      sha256: "68516d45723aac36e9c87c47d56e8418009fcb919c6ceb44514d85b9d0c1c011",
+    },
+  },
+} as const;
+
+export interface ZizmorBuild {
+  asset: string;
+  sha256: string;
+}
+
+/** The pinned zizmor build for this platform and architecture; throws for any other pair. */
+export function zizmorBuild(platform: string, arch: string): ZizmorBuild {
+  const key = `${platform}-${arch}`;
+  const build = (ZIZMOR.builds as Record<string, ZizmorBuild | undefined>)[key];
+  if (build === undefined) throw new Error(`zizmor: no pinned build for ${key}`);
+  return build;
+}
+
+/** Throws unless `bytes` hash to `expected` (lowercase hex SHA-256); `name` says which file. */
+export function checkSha256(bytes: Uint8Array, expected: string, name: string): void {
+  const actual = createHash("sha256").update(bytes).digest("hex");
+  if (actual !== expected) throw new Error(`zizmor: ${name} has SHA-256 ${actual}, expected ${expected}`);
+}
+
+/** What lintWorkflows reads and runs, so test/workflow-lint.test.ts can run it with fakes. */
+export interface LintWorkflowsDeps {
+  root: string;
+  platform: string;
+  arch: string;
+  download(url: string): Promise<Uint8Array>;
+  exec(command: string, args: string[]): Promise<{ code: number }>;
+}
+
+/**
+ * The default download: curl, which honours the proxy a worker's sandbox sets
+ * (Node's fetch does not, so it fails there). -f fails on an HTTP error.
+ */
+async function curlBytes(url: string): Promise<Uint8Array> {
+  const out = await ProcessTasks.run("curl", (s) => s.args("-fsSL", url).stdout("piped"));
+  if (out.code !== 0) throw new Error(`zizmor: download of ${url} failed (curl exit ${out.code})`);
+  return out.stdout;
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The `lintWorkflows` target's body: fetches the pinned zizmor build into
+ * .zuke/tools (once), checks its SHA-256 on every run before anything is
+ * extracted, unpacks it into an emptied bin/, and runs zizmor offline on the
+ * workflows and Dependabot's config. It fails on any finding zizmor reports.
+ */
+export async function lintWorkflows(deps: Partial<LintWorkflowsDeps> = {}): Promise<void> {
+  const root = deps.root ?? process.cwd();
+  const platform = deps.platform ?? process.platform;
+  const arch = deps.arch ?? process.arch;
+  const download = deps.download ?? curlBytes;
+  // ProcessTasks.run throws only when the command cannot start; a non-zero exit comes back in `code`.
+  const exec =
+    deps.exec ?? (async (command: string, args: string[]) => ProcessTasks.run(command, (s) => s.args(...args).cwd(root)));
+
+  const build = zizmorBuild(platform, arch);
+  const cache = join(root, ".zuke", "tools", `zizmor-${ZIZMOR.version}`);
+  const archive = join(cache, build.asset);
+  await mkdir(cache, { recursive: true });
+
+  if (!(await exists(archive))) {
+    const url = `https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR.version}/${build.asset}`;
+    const bytes = await download(url);
+    const temp = join(cache, `${build.asset}.${randomUUID()}.tmp`);
+    await writeFile(temp, bytes);
+    try {
+      checkSha256(bytes, build.sha256, build.asset);
+    } catch (error) {
+      await rm(temp, { force: true });
+      throw error;
+    }
+    await rename(temp, archive);
+  }
+
+  // The cached archive is checked again on every run, before anything is extracted from it.
+  try {
+    checkSha256(await readFile(archive), build.sha256, build.asset);
+  } catch (error) {
+    await rm(archive, { force: true });
+    throw error;
+  }
+
+  const bin = join(cache, "bin");
+  await rm(bin, { recursive: true, force: true });
+  await mkdir(bin, { recursive: true });
+  const untar = await exec("tar", ["-xzf", archive, "-C", bin]);
+  if (untar.code !== 0) throw new Error(`zizmor: tar could not extract ${build.asset} (exit ${untar.code})`);
+
+  const { code } = await exec(join(bin, "zizmor"), [
+    "--offline",
+    "--config",
+    ".github/zizmor.yml",
+    ".github/workflows",
+    ".github/dependabot.yml",
+  ]);
+  if (code !== 0) throw new Error(`zizmor found problems (exit ${code})`);
+}
+
+/**
  * Klyro's whole build. The ./zuke launcher installs the exact dependencies in
  * package-lock.json (npm ci) before the build starts, and only again when the
  * lockfile changes, so no target installs them.
@@ -73,6 +202,65 @@ class KlyroBuild extends Build {
           // The job's own token reads and nothing more; test/workflows.test.ts
           // fails a job without a permissions block of its own.
           permissions: { contents: "read" },
+        },
+        {
+          // The workflow security lint (zizmor), on its own: it downloads a
+          // pinned binary, so the full check, which runs offline, leaves it out.
+          id: "workflowLint",
+          name: "Workflow lint (zizmor)",
+          runsOn: "ubuntu-latest",
+          timeoutMinutes: 10,
+          permissions: { contents: "read" },
+          steps: [{ name: "Lint the workflows", run: "./zuke lintWorkflows" }],
+        },
+      ],
+    },
+  });
+
+  /**
+   * Writes .github/workflows/scorecard.yml: the OpenSSF Scorecard, which
+   * scores the repository's supply-chain practices and publishes the score the
+   * README's badge shows. It runs on main and weekly, never on a pull request.
+   * With publish_results on, the Scorecard API accepts a run only when its job
+   * uses nothing but a few approved actions, so the job checks out with
+   * actions/checkout instead of the Zuke prelude, runs no build, and alone
+   * holds `id-token: write`, which signs the published result.
+   * test/workflows.test.ts rule (f) holds it to that.
+   */
+  scorecardWorkflow = cicd({
+    provider: "github",
+    pipeline: {
+      name: "Scorecard",
+      triggers: { push: ["main"], schedule: [{ cron: "30 3 * * 1" }] },
+      permissions: { contents: "read" },
+      concurrency: { group: "scorecard-${{ github.ref }}", cancelInProgress: true },
+      jobs: [
+        {
+          id: "analysis",
+          name: "Scorecard analysis",
+          runsOn: "ubuntu-latest",
+          timeoutMinutes: 15,
+          permissions: { contents: "read", "id-token": "write" },
+          harden: false,
+          checkout: false,
+          bootstrap: false,
+          steps: [
+            {
+              name: "Check out",
+              uses: { ref: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", version: "v7.0.1" },
+              with: { "persist-credentials": "false" },
+            },
+            {
+              name: "Run the Scorecard and publish its result",
+              uses: { ref: "ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5", version: "v2.6.0" },
+              with: {
+                results_file: "results.sarif",
+                results_format: "sarif",
+                publish_results: "true",
+                fail_on_publish_error: "true",
+              },
+            },
+          ],
         },
       ],
     },
@@ -351,6 +539,14 @@ class KlyroBuild extends Build {
       await FileTasks.createDirectory("dist");
       await FileTasks.writeText("dist/cbom.cdx.json", `${JSON.stringify(bom, null, 2)}\n`);
     });
+
+  /**
+   * The workflow security lint CI's workflowLint job runs. It downloads a
+   * pinned zizmor build, so it is not part of the full check.
+   */
+  lintWorkflows = target()
+    .description("Lint .github/workflows and Dependabot's config with zizmor (downloads a pinned, hash-checked build)")
+    .executes(() => lintWorkflows());
 
   /** The full check: what CI runs on every push and pull request. */
   default = target()

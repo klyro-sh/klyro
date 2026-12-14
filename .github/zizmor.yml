@@ -1,0 +1,21 @@
+# zizmor's settings for `./zuke lintWorkflows` (build.ts), which CI's
+# workflowLint job runs on every push and pull request.
+#
+# Every ignore names a file and a line, never a whole file, and
+# test/workflow-lint.test.ts pins the list: a new ignore is a reviewer's
+# sign-off, as is a change to zizmor's pin in build.ts.
+rules:
+  # Every action is pinned to a full commit SHA: the lint job checks it on its
+  # own, next to test/workflows.test.ts rule (a).
+  unpinned-uses:
+    config:
+      policies:
+        "*": hash-pin
+  # ai-review.yml runs on pull_request_target and issue_comment on purpose: it
+  # runs the base's build, never the pull request's code, with the PR read as
+  # data. docs/security/ci-audit.md records why, and test/workflows.test.ts
+  # rule (d) keeps the PR's head out of it.
+  dangerous-triggers:
+    ignore:
+      - ai-review.yml:3
+      - ai-review.yml:9

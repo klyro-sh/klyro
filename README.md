@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/klyro-sh/klyro/actions/workflows/ci.yml"><img src="https://github.com/klyro-sh/klyro/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/klyro-sh/klyro"><img src="https://api.scorecard.dev/projects/github.com/klyro-sh/klyro/badge" alt="OpenSSF Scorecard"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/node-%E2%89%A526-339933.svg" alt="Node 26 or newer">
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey.svg" alt="macOS and Linux">
