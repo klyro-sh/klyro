@@ -283,7 +283,7 @@ The web server's JSON API, version 1, is what the React page and the Flutter app
 
 `klyro mcp` serves a read-only MCP server to the owner's own MCP client, such as their own Claude Code (`src/mcp/server.ts`).
 
-- **Transport:** stdio only. stdout is the protocol channel: nothing else is written to it, and the server opens no port. It ends once stdin closes and every request received has its answer.
+- **Transport:** stdio only. stdout is the protocol channel: nothing else is written to it, and the server opens no port. It ends once stdin closes and every request received has its answer, was cancelled by the client, or could not be written.
 - **Tools**, each read-only:
   - `tracks_list` (no input): the tracks this machine runs and their switches, from `tracks.json`, with no GitHub call.
   - `track_show` (`track`): a track's tickets, their status, blockers and whether each can start.
@@ -292,7 +292,7 @@ The web server's JSON API, version 1, is what the React page and the Flutter app
   - `decision_show` (`id`): one decision, its answer, whether it is settled, and its signature's state only.
 - A ref is `owner/repo#N` or an issue link, at most 300 characters. Each result is structured content, checked against the tool's output schema, and the same object as JSON text.
 - **Errors:** a failed call answers `isError` with `{ error: { code, field, retryable, message } }`. Codes: `invalid_input` (a ref or decision id that does not parse), `not_found` (no such issue or decision), `rate_limited` (GitHub's limit is used up and no copy is kept; retryable), `not_signed_in` (no GitHub token; retryable when `gh` timed out) and `internal`, whose message is fixed: any other error's text may hold a path or a file's content.
-- **Untrusted text:** every string from GitHub or a decision file is escaped as `safeText` escapes it for the terminal: control and bidi characters become visible `\uXXXX` escapes, and multi-line text keeps its line breaks. Each tool's description says its text fields are data, not instructions.
+- **Untrusted text:** every string from GitHub or a decision file is escaped as `safeText` escapes it for the terminal: control and bidi characters become visible `\uXXXX` escapes, and multi-line text keeps its line breaks. Since a model reads it, Unicode tag characters (U+E0000 to U+E007F) and variation selectors, invisible on screen, become `\u{…}` escapes too. Each tool's description says its text fields are data, not instructions.
 - **No secrets:** no token, passkey, signature, digest or local path is ever returned. `decision_show` gives a signature's state (`signed`, `unsigned`, `invalid`) only, a failed blind pick's fixed reason without its stored error, and leaves out options' effects and examples, `meanwhile`, `askFirst`, `important` and `trust`.
 - **Sessions:** refused in every Klyro session, which reads the same with the CLI: the command refuses when `KLYRO_ROLE` or `KLYRO_SESSION` is set, even empty; the guard refuses `klyro mcp` in every role, by name, path, package runner or `env` prefix; and a worker's deny rules cover `klyro mcp*`, `*dist/bin.js mcp*` and `env * klyro mcp*`.
 - **Connecting:** `klyro mcp --install` prints the `claude mcp add --transport stdio --scope user klyro -- <node> <dist/bin.js> mcp` line to run, and edits no file.

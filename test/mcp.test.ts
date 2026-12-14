@@ -213,6 +213,20 @@ describe("the MCP server's tools", () => {
     expect(text).not.toContain(RLO);
   });
 
+  it("escapes invisible tag characters and variation selectors a model could read", async () => {
+    const hidden = "\u{E0041}\u{E0042}";
+    const tracks = async (): Promise<TrackReads> => ({
+      ...fakeTracks(),
+      readTicket: async () => ({ ticket: ticket(5, { title: `Fix${hidden} it️` }), parent: TRACK.ref }),
+      readBrief: async () => ({ text: `## Goal\n\nDo it${hidden}`, problem: "x", status: "new" }),
+    });
+    const client = await connect(fakes({ tracks }).services);
+    const result = await call(client, "ticket_show", { ticket: "o/r#5" });
+    expect(result.structuredContent?.title).toBe("Fix\\u{e0041}\\u{e0042} it\\u{fe0f}");
+    expect((result.structuredContent?.brief as { text: string }).text).toBe("## Goal\n\nDo it\\u{e0041}\\u{e0042}");
+    expect(JSON.stringify(result)).not.toMatch(/[\u{E0000}-\u{E007F}️]/u);
+  });
+
   it("decision_show escapes session text, hides a failed blind pick's error and leaves out local fields", async () => {
     const failed = decision({ id: "d1", session: `w${RLO}1`, important: true }, { blindPick: { state: "failed", error: "spawn /Users/x/claude ENOENT" } });
     const client = await connect(fakes({ views: { d1: view(failed) } }).services);
@@ -345,6 +359,26 @@ describe("runMcpServer", () => {
     for (const message of messages) expect(message.jsonrpc).toBe("2.0");
     expect(log).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it("resolves once input ends when the client cancelled a request still running", async () => {
+    // A track read that never finishes: only the cancel lets the server close.
+    const stuck = fakes({ tracks: () => new Promise<TrackReads>(() => {}) });
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const ids: number[] = [];
+    output.on("data", (chunk: Buffer) => {
+      for (const l of chunk.toString("utf8").split("\n").filter((x) => x !== "")) ids.push((JSON.parse(l) as { id: number }).id);
+    });
+    const running = runMcpServer(createMcpServer(stuck.services), input, output);
+    const send = (message: unknown) => input.write(`${JSON.stringify(message)}\n`);
+    send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } });
+    send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "track_show", arguments: { track: "o/r#1" } } });
+    send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } });
+    input.end();
+    await running;
+    expect(ids).toEqual([1]);
   });
 });
 

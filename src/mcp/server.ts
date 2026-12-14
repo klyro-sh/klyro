@@ -36,11 +36,18 @@ const UNTRUSTED =
 /** The longest ref or id a tool accepts. */
 const MAX_INPUT = 300;
 
-/** A one-line string from GitHub or a decision file, with control and bidi characters escaped. */
-const line = (text: string): string => safeText(text);
+/**
+ * Invisible characters a model may still read: Unicode tag characters (which can
+ * spell out a hidden instruction) and variation selectors. `safeText` is made for
+ * the terminal and leaves them; text sent to a model escapes them too.
+ */
+const HIDDEN = /[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}\u{FE00}-\u{FE0F}]/gu;
+
+/** A one-line string from GitHub or a decision file, with control, bidi and hidden characters escaped. */
+const line = (text: string): string => safeText(text).replace(HIDDEN, (char) => `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}`);
 
 /** Multi-line text: line breaks stay, every other unsafe character is escaped. */
-const lines = (text: string): string => text.split("\n").map(safeText).join("\n");
+const lines = (text: string): string => text.split("\n").map(line).join("\n");
 
 /** A ref as `owner/repo#N`; one that does not parse is escaped as text. */
 function ref(value: IssueRef | string): string {
@@ -366,6 +373,13 @@ function requestId(message: JSONRPCMessage): string | number | undefined {
   return "method" in message && "id" in message ? message.id : undefined;
 }
 
+/** The request a `notifications/cancelled` message cancels. */
+function cancelledId(message: JSONRPCMessage): string | number | undefined {
+  if (!("method" in message) || message.method !== "notifications/cancelled" || "id" in message) return undefined;
+  const id = (message.params as { requestId?: unknown } | undefined)?.requestId;
+  return typeof id === "string" || typeof id === "number" ? id : undefined;
+}
+
 /** Whether a message is a response (or error response) to a request. */
 function responseId(message: JSONRPCMessage): string | number | undefined {
   return !("method" in message) && "id" in message ? message.id : undefined;
@@ -389,6 +403,9 @@ class CountingTransport implements Transport {
       const id = requestId(message);
       if (id !== undefined) this.pending.add(id);
       this.onmessage?.(message);
+      // The SDK sends no response to a request the client cancelled: it waits for none.
+      const cancelled = cancelledId(message);
+      if (cancelled !== undefined) this.settle(cancelled);
     };
     this.inner.onerror = (error) => this.onerror?.(error);
     this.inner.onclose = () => this.onclose?.();
@@ -396,9 +413,17 @@ class CountingTransport implements Transport {
   }
 
   async send(message: JSONRPCMessage, _options?: TransportSendOptions): Promise<void> {
-    await this.inner.send(message);
     const id = responseId(message);
-    if (id !== undefined && this.pending.delete(id)) this.checkIdle();
+    try {
+      await this.inner.send(message);
+    } finally {
+      // A response that could not be written is not waited for either.
+      if (id !== undefined) this.settle(id);
+    }
+  }
+
+  private settle(id: string | number): void {
+    if (this.pending.delete(id)) this.checkIdle();
   }
 
   close(): Promise<void> {
