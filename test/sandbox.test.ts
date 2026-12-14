@@ -320,6 +320,9 @@ describe("protectedReadPaths", () => {
   it("ignores letter case only on darwin", () => {
     expect(isProtectedPath("/Users/Me/.SSH/id", ["/Users/me/.ssh"], "darwin")).toBe(true);
     expect(isProtectedPath("/Users/Me/.SSH/id", ["/Users/me/.ssh"], "linux")).toBe(false);
+    expect(isProtectedPath("/System/Volumes/Data/Users/me/.ssh/id", ["/Users/me/.ssh"], "darwin")).toBe(true);
+    expect(isProtectedPath("/Users/me/.ssh/id", ["/System/Volumes/Data/Users/me/.ssh"], "darwin")).toBe(true);
+    expect(isProtectedPath("/System/Volumes/Database/x", ["/x"], "darwin")).toBe(false);
   });
 });
 

@@ -989,11 +989,20 @@ describe("klyro check report", () => {
       expect(await refusal(w, "security", big)).toMatch(/is over 1 MiB/);
     });
 
-    it("refuses a FIFO at once instead of waiting on it", { timeout: 1000 }, async () => {
+    it("refuses a FIFO at once instead of waiting on it", async () => {
       const w = await world();
       const fifo = join(w.worktree, "fifo.json");
       expect((await runProcess("mkfifo", [fifo])).code).toBe(0);
-      expect(await refusal(w, "security", fifo)).toMatch(/is not a regular file/);
+      // Only the report is timed: a read that waited on the FIFO would never return.
+      const started = performance.now();
+      let timer: NodeJS.Timeout | undefined;
+      const watchdog = new Promise<string>((done) => {
+        timer = setTimeout(() => done("timed out"), 1000);
+      });
+      const refused = await Promise.race([refusal(w, "security", fifo), watchdog]);
+      clearTimeout(timer);
+      expect(refused).toMatch(/is not a regular file/);
+      expect(performance.now() - started).toBeLessThan(1000);
     });
 
     it("refuses a secret named in other letter case on a case-insensitive Mac volume", async (context) => {

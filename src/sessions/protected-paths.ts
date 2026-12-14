@@ -118,11 +118,13 @@ export async function protectedReadPaths(input: ProtectedPathsInput): Promise<st
 
 /**
  * Whether a real path is one of `list` or inside one. Both sides are real
- * paths. On macOS the comparison ignores letter case: the default APFS
- * volume does.
+ * paths. On macOS the comparison ignores letter case, as the default APFS
+ * volume does, and a `/System/Volumes/Data` prefix, the data volume's
+ * firmlink to the same files.
  */
 export function isProtectedPath(realPath: string, list: readonly string[], platform: NodeJS.Platform = process.platform): boolean {
-  const fold = (path: string) => (platform === "darwin" ? path.toLowerCase() : path);
+  // The data volume's firmlink names the same files under /System/Volumes/Data, and realpath keeps that name.
+  const fold = (path: string) => (platform === "darwin" ? path.toLowerCase().replace(/^\/system\/volumes\/data(?=\/)/, "") : path);
   const path = fold(trimEnd(realPath));
   return list.some((entry) => {
     const e = fold(trimEnd(entry));
