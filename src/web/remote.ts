@@ -156,7 +156,11 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
   if (full) {
     // The same checks as every request, then the ts.net page's own Origin (a browser cannot send X-Klyro on a WebSocket).
     server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-      upgrade(req, socket, head).catch(() => socket.destroy());
+      upgrade(req, socket, head).catch((error: unknown) => {
+        // The details stay in Klyro's log, as for a failed request.
+        deps.log?.(`remote terminal ${req.url ?? "?"} failed: ${(error as Error).message}`);
+        socket.destroy();
+      });
     });
   } else {
     // No WebSocket over Tailscale without remote.full: typing into a session is for the localhost page only.
