@@ -1156,11 +1156,12 @@ class TrackRun {
   private async finishAccepted(ticket: Ticket, decision: Decision): Promise<void> {
     const t = formatIssueRef(ticket.ref);
     const inbox = this.deps.inbox;
-    if (!this.dry && inbox !== undefined && decision.acted === undefined) await inbox.store.acted(decision.posted.id, "accept");
     if (!ticket.closed) {
       this.act(`close ${t} (you accepted its result in ${decision.posted.id})`);
       if (!this.dry) await this.deps.pulls.closeIssue(ticket.ref);
     }
+    // Marked only once the ticket is closed: an acted accept on an open ticket means it was reopened.
+    if (!this.dry && inbox !== undefined && decision.acted === undefined) await inbox.store.acted(decision.posted.id, "accept");
     this.act(`move ${t} to done`);
     if (!this.dry) {
       await this.deps.tracks.setStatus(ticket.ref, "done");

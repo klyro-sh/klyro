@@ -128,7 +128,7 @@ async function world(
     now: () => clock.now(),
   });
   /** Failures the clerk's own brief and PR body reads hit, so a test can break one without the runner's reads. */
-  const clerkFail = { readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined };
+  const clerkFail = { readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, close: undefined as Error | undefined };
   const clerkTracks = {
     read: (ref: IssueRef) => tracks.read(ref),
     setStatus: async (...args: Parameters<TrackService["setStatus"]>) => {
@@ -154,7 +154,10 @@ async function world(
       pulls: {
         linked: (t) => fetchLinkedPulls(client, t),
         merge: (p, sha) => squashMerge(client, p, sha),
-        closeIssue: (r) => closeIssue(client, r),
+        closeIssue: async (r) => {
+          if (clerkFail.close !== undefined) throw clerkFail.close;
+          return closeIssue(client, r);
+        },
         body: async (p) => {
           if (clerkFail.body !== undefined) throw clerkFail.body;
           return (await readPull(client, p)).body;
@@ -1880,6 +1883,23 @@ describe("clerk", () => {
         // The scenario, ships and risk checks share one read.
         expect(reads() - before).toBe(1);
         expect(await w.inbox.store.list({ pr: "o/r#10" })).toHaveLength(1);
+      });
+
+      it("closes the ticket on the next run when closing it failed after an accept, without asking again", async () => {
+        const w = await noPr();
+        await w.clerk().run();
+        const [question] = await w.questions();
+        const id = question?.posted.id ?? "";
+        await w.inbox.answer(id, { chosen: "accept", by: "cli" });
+        w.clerkFail.close = new Error("GitHub is down");
+        await w.clerk().run();
+        expect(w.gh.issue("o/r#2").state).toBe("OPEN");
+        expect((await w.inbox.store.get(id)).acted).toBeUndefined();
+        w.clerkFail.close = undefined;
+        await w.clerk().run();
+        expect(w.gh.issue("o/r#2").state).toBe("CLOSED");
+        expect(w.labels("o/r#2")).toEqual(["klyro:done"]);
+        expect(await w.questions()).toHaveLength(1);
       });
 
       it("applies a hold on the next run when moving the ticket to held failed", async () => {
