@@ -285,7 +285,7 @@ export async function recordRun(stateDir: string, clock: Clock, record: RunRecor
         return { ...rest, skips: 0 };
       }
       case "failed":
-        return { ...current, failed: { commit: record.commit, at: new Date(clock.now()).toISOString(), message: firstLine(record.message) } };
+        return { ...current, failed: { commit: record.commit, at: new Date(clock.now()).toISOString(), message: firstLine(record.message).replace(/:$/, "") } };
       case "skipped":
         return withOutcome(current, "skipped", firstLine(record.message), true);
       case "locked":

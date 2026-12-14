@@ -415,7 +415,7 @@ describe("auto update's state", () => {
     const failed = await checkAutoUpdate({ paths: on });
     expect(failed).toEqual({
       status: "warn",
-      detail: "the update to abc1234 failed: the build of abc1234 failed, so nothing changed:; auto update waits for a newer commit or `klyro update`",
+      detail: "the update to abc1234 failed: the build of abc1234 failed, so nothing changed; auto update waits for a newer commit or `klyro update`",
       fixes: [{ kind: "page", page: "/updates", label: "Update on the Updates page", command: "klyro update" }],
     });
     expect(await checkAutoUpdate({ paths: await pathsFor(stateDir, "{ not json") })).toEqual({ status: "warn", detail: "not checked: the config cannot be read" });
