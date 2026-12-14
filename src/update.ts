@@ -71,6 +71,11 @@ export interface UpdateDeps {
   readonly quiet: <T>(fn: () => Promise<T>) => Promise<T>;
   /** Rebuild even when the clone and its build are current. */
   readonly force?: boolean;
+  /**
+   * The commit to update to (auto update): the run refuses when the fetched
+   * tracked branch points elsewhere, so it builds exactly this commit.
+   */
+  readonly expect?: string;
   /** The environment of every git command; the unattended auto update passes one that never waits on a prompt. */
   readonly env?: NodeJS.ProcessEnv;
 }
@@ -110,6 +115,9 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
   await git.read(["fetch", "--quiet"]);
   const head = await git.read(["rev-parse", "HEAD"]);
   const target = await git.read(["rev-parse", "@{u}"]);
+  if (deps.expect !== undefined && deps.expect !== target) {
+    throw new UpdateError(`${upstream} moved to ${short(target)} after the check that started this update to ${short(deps.expect)}; the next check updates to it`);
+  }
   const stamp = await readBuildStamp(deps.root);
   if (head === target && stamp?.commit === head && !stamp.dirty && deps.force !== true) {
     deps.out(`already up to date at ${short(head)}`);

@@ -638,6 +638,26 @@ describe("klyro update --scheduled and --auto", () => {
     expect((notStarting as UpdateError).kind).toBe("build");
   });
 
+  it("refuses, without recording a failed commit, when a push lands between the tick and the run", async () => {
+    const paths = await tempPaths();
+    const { root, target } = await behindClone();
+    const newer = await pushCommit();
+    let built = 0;
+    const run = await cli(root, paths, ["--auto", target], {
+      answer: (program) => {
+        if (program.endsWith("zuke")) built += 1;
+        return undefined;
+      },
+    });
+    expect(run.failed).toBe(true);
+    expect(run.out).toContain(`origin/main moved to ${newer.slice(0, 7)} after the check that started this update to ${target.slice(0, 7)}`);
+    expect(built).toBe(0);
+    const state = await readAutoState(paths.stateDir);
+    expect(state.failed).toBeUndefined();
+    expect(state).toMatchObject({ last: { outcome: "skipped" }, skips: 1 });
+    expect(await git(root, "rev-parse", "HEAD")).not.toBe(newer);
+  });
+
   it("passes the quiet git environment only on the auto run", async () => {
     const { root, target } = await behindClone();
     const auto = await cli(root, await tempPaths(), ["--auto", target], { answer: (program) => (program.endsWith("zuke") ? { code: 1, stdout: "", stderr: "" } : undefined) });

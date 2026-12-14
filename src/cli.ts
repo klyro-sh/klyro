@@ -158,7 +158,8 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
     .action(async (options: { force?: boolean; fromPage?: boolean; scheduled?: boolean; auto?: string }) => {
       const clock = deps.clock ?? systemClock;
       const scheduled = options.scheduled === true;
-      const auto = options.auto !== undefined;
+      const autoSha = options.auto;
+      const auto = autoSha !== undefined;
       const others = [options.force === true, options.fromPage === true, scheduled, auto].filter(Boolean).length;
       if ((scheduled || auto) && others > 1) {
         deps.out("klyro update: pick one of --scheduled, --auto, --from-page\n");
@@ -225,7 +226,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
             },
             ...(options.force === true ? { force: true } : {}),
             // Unattended: never wait on a password, passphrase or host-key prompt.
-            ...(auto ? { env: QUIET_GIT_ENV } : {}),
+            ...(autoSha !== undefined ? { env: QUIET_GIT_ENV, expect: autoSha } : {}),
           }).catch(async (error: unknown) => {
             // Recorded while the lock is held, so a run that starts next never has its status overwritten.
             await record.finish("failed", { message: (error as Error).message });
@@ -237,13 +238,13 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
         await recordAuto({ kind: "succeeded" });
         if (result.doctorFailed) deps.fail();
       } catch (error) {
-        if (auto && options.auto !== undefined) {
+        if (autoSha !== undefined) {
           const message = error instanceof Error ? error.message : String(error);
           await recordAuto(
             error instanceof LockTimeoutError && !held
               ? { kind: "locked" }
               : error instanceof UpdateError && error.kind === "build"
-                ? { kind: "failed", commit: options.auto, message }
+                ? { kind: "failed", commit: autoSha, message }
                 : { kind: "skipped", message },
           );
         }
