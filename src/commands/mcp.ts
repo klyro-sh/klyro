@@ -35,7 +35,7 @@ export function mcpWriteServices(deps: ContextDeps, inbox: () => Promise<Pick<In
       if (decision.status === "withdrawn") return;
       if (decision.answer !== undefined) throw new Refusal(ANSWERED_REFUSAL);
       try {
-        await withdraw(box, id, reason, { answerAt: undefined });
+        await withdraw(box, id, reason, { refuseAnswered: true });
       } catch (error) {
         if (error instanceof DecisionError && !(error instanceof DecisionNotFoundError) && (await box.store.get(id)).answer !== undefined) {
           throw new Refusal(ANSWERED_REFUSAL);

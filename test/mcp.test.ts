@@ -643,20 +643,20 @@ describe("the MCP server's imports", () => {
 });
 
 describe("withdraw", () => {
-  it("with answerAt undefined, refuses an answered decision under the store's lock", async () => {
+  it("with refuseAnswered, refuses an answered decision under the store's lock", async () => {
     const dir = join(await tempDir(), "decisions");
     const store = new DecisionStore({ dir, clock: new FakeClock() });
     await store.post(sampleDecision({ id: "answered-one" }));
     await store.answer("answered-one", { chosen: "disk", by: "cli" });
     const file = join(dir, "answered-one.json");
     const before = await readFile(file, "utf8");
-    const refused = withdraw({ store }, "answered-one", "r", { answerAt: undefined });
+    const refused = withdraw({ store }, "answered-one", "r", { refuseAnswered: true });
     await expect(refused).rejects.toBeInstanceOf(DecisionError);
     await expect(refused).rejects.toThrow("was answered since it was read");
     expect(await readFile(file, "utf8")).toBe(before);
   });
 
-  it("without options, passes no answerAt, so the CLI still withdraws an answered decision", async () => {
+  it("without refuseAnswered, passes no answerAt, so the CLI still withdraws an answered decision", async () => {
     const o = await owner();
     await o.store.post(sampleDecision({ id: "answered-one" }));
     await o.store.answer("answered-one", { chosen: "disk", by: "cli" });
@@ -672,6 +672,9 @@ describe("withdraw", () => {
     await withdraw({ store: spy }, "d1", "r");
     expect(seen).toBeDefined();
     expect("answerAt" in (seen ?? {})).toBe(false);
+    seen = undefined;
+    await withdraw({ store: spy }, "d1", "r", { refuseAnswered: false });
+    expect(seen).toEqual({ keepDeclined: true });
   });
 });
 
