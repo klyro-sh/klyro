@@ -288,6 +288,17 @@ describe("klyro repo-trust revoke", () => {
     await expect(w.klyro("repo-trust", "ask", "o/r")).rejects.toThrow("you chose to be asked for each folder");
   });
 
+  it("checks the declined answer under the store's lock, on the answer as it is then", async () => {
+    const w = await world();
+    await w.klyro("repo-trust", "ask", "o/r");
+    // The answer lands after a caller read the decision as open: the store still sees it.
+    await w.sign(ID, "ask-each-time");
+    await expect(w.store.withdraw(ID, "x", { keepDeclined: true })).rejects.toThrow(`${ID}: the owner chose to be asked for each folder`);
+    expect((await w.store.get(ID)).status).toBe("answered");
+    // Without the option the store withdraws as before.
+    expect((await w.store.withdraw(ID, "x")).status).toBe("withdrawn");
+  });
+
   it("finds an id's base", () => {
     expect(repoTrustBase(ID)).toBe(ID);
     expect(repoTrustBase(`${ID}-12`)).toBe(ID);
