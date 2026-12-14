@@ -196,6 +196,8 @@ export const SIGNED_CONFIG_PREFIXES = [
 
 /** A key is signed when it is a signed key, lies under one, or holds one (setting `sessions` whole replaces `sessions.sandbox`). */
 export function configChangeSigned(key: string): boolean {
+  // Opening the full portal over Tailscale is not signed for now (SPEC "Remote access"); the owner hardens it in a follow-up.
+  if (key === "remote.full") return false;
   return SIGNED_CONFIG_PREFIXES.some((p) => {
     const base = p.endsWith(".") ? p.slice(0, -1) : p;
     return key === base || key.startsWith(`${base}.`) || base.startsWith(`${key}.`);

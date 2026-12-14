@@ -78,7 +78,17 @@ export class SessionTerminals {
     const host = (req.headers.host ?? "").toLowerCase();
     if (host !== `localhost:${port}` && host !== `127.0.0.1:${port}`) return refuseUpgrade(socket, 421, "this server answers only as localhost");
     if (req.headers.origin !== `http://${host}`) return refuseUpgrade(socket, 403, "a terminal opens only from Klyro's own page");
-    const url = new URL(req.url ?? "/", `http://${host}`);
+    return this.attach(req, socket, head, `http://${host}`);
+  }
+
+  /**
+   * Takes an upgrade whose listener already checked who sent it (the
+   * localhost listener above, or the Tailscale listener with `remote.full`
+   * on): only a WebSocket to /api[/v1]/sessions/<name>/terminal, within
+   * MAX_TERMINALS. `base` is the page's origin, to read the request's path.
+   */
+  async attach(req: IncomingMessage, socket: Duplex, head: Buffer, base: string): Promise<void> {
+    const url = new URL(req.url ?? "/", base);
     const path = apiPath(url.pathname);
     const match = path === undefined ? undefined : matchRoute("GET", path);
     if (match?.route === undefined || match.route.id !== "getSessionTerminal" || (req.headers.upgrade ?? "").toLowerCase() !== "websocket") {

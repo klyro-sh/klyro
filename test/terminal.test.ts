@@ -21,6 +21,7 @@ import { screenSchema } from "../src/web/schemas-terminal.js";
 import { LOCAL_PAGE_CSP, type RunningInboxServer, SECURITY_HEADERS, startInboxServer } from "../src/web/server.js";
 import { MAX_INPUT_BYTES, MAX_TERMINALS, SessionTerminals } from "../src/web/terminal.js";
 import { WebViews } from "../src/web/views.js";
+import type { Peer } from "../src/remote/tailscale.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 const SESSION = "klyro-worker-o-r-2-abc123";
@@ -550,8 +551,15 @@ describe("session screen route", () => {
 
 describe("web terminal over Tailscale", () => {
   const HOST = "mac.tail1234.ts.net";
-  async function remote() {
+  async function remote(options: { full?: boolean; peer?: Peer } = {}) {
     const s = await setup();
+    // With remote.full on, the localhost server runs beside it and hands over its handlers of the local-only routes.
+    let localServer: RunningInboxServer | undefined;
+    if (options.full === true) {
+      localServer = await startInboxServer({ inbox: s.inbox, passkeys: s.passkeys, clock: s.clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal: s.terminal });
+      inboxServers.push(localServer);
+    }
+    const httpsPort = options.full === true ? 8443 : 443;
     const server = await startRemoteServer({
       inbox: s.inbox,
       views: {
@@ -567,14 +575,15 @@ describe("web terminal over Tailscale", () => {
       clock: s.clock,
       port: 0,
       host: HOST,
-      httpsPort: 443,
+      httpsPort,
       login: "owner@example.com",
-      whois: async () => ({ login: "owner@example.com", tagged: false }),
+      whois: async () => options.peer ?? { login: "owner@example.com", tagged: false },
       isTailnet: () => true,
       uiDir: s.uiDir,
+      ...(localServer !== undefined ? { full: localServer.fullRemote } : {}),
     });
     remoteServers.push(server);
-    const headers = { Host: HOST, "X-Forwarded-For": "100.64.0.9", "Tailscale-User-Login": "owner@example.com", "X-Klyro": "1" };
+    const headers = { Host: httpsPort === 443 ? HOST : `${HOST}:${httpsPort}`, "X-Forwarded-For": "100.64.0.9", "Tailscale-User-Login": "owner@example.com", "X-Klyro": "1" };
     const get = (path: string) =>
       new Promise<{ status: number; body: string }>((resolve, reject) => {
         const req = request({ host: "127.0.0.1", port: server.port, path, headers }, (res) => {
@@ -585,7 +594,7 @@ describe("web terminal over Tailscale", () => {
         req.on("error", reject);
         req.end();
       });
-    return { ...s, server, headers, get };
+    return { ...s, server, headers, get, localServer };
   }
 
   it("serves the screen read-only and refuses the terminal socket, with or without an upgrade", async () => {
@@ -607,6 +616,64 @@ describe("web terminal over Tailscale", () => {
     });
     expect(page).toBe(SECURITY_HEADERS["Content-Security-Policy"]);
     expect(page).not.toContain("unsafe-inline");
+  });
+
+  it("with remote.full, streams a registered session to the owner's own ts.net page", async () => {
+    const { server, headers, tmux } = await remote({ full: true });
+    const t = await open(server.port, `/api/v1/sessions/${SESSION}/terminal`, { ...headers, Origin: `https://${HOST}:8443` });
+    t.ws.send(JSON.stringify({ cols: 90, rows: 3 }));
+    await t.next(1);
+    expect(t.messages[0]?.text).toContain("old 2");
+    expect(tmux.spawned[0]?.args).toEqual(["-L", "klyro", "-C", "attach-session", "-t", `=${SESSION}`]);
+    t.ws.send(Buffer.from("y\r"), { binary: true });
+    while (!tmux.lines.includes("send-keys -t %3 -H 79 0d")) await tick();
+    t.ws.close();
+  });
+
+  it("with remote.full, refuses an upgrade from another page, another login, a tagged node or another name, before any tmux client", async () => {
+    const path = `/api/v1/sessions/${SESSION}/terminal`;
+    const own = `https://${HOST}:8443`;
+    const { server, headers, tmux } = await remote({ full: true });
+    await expect(open(server.port, path, { ...headers, Origin: "https://evil.example" })).rejects.toMatchObject({ status: 403 });
+    await expect(open(server.port, path, headers)).rejects.toMatchObject({ status: 403 });
+    await expect(open(server.port, path, { ...headers, Origin: `http://localhost:${server.port}` })).rejects.toMatchObject({ status: 403 });
+    await expect(open(server.port, path, { ...headers, Origin: own, "Tailscale-User-Login": "someone@else.com" })).rejects.toMatchObject({ status: 403 });
+    await expect(open(server.port, path, { ...headers, Origin: own, Host: `evil.example:8443` })).rejects.toMatchObject({ status: 421 });
+    expect(tmux.spawned).toHaveLength(0);
+    const tagged = await remote({ full: true, peer: { login: "owner@example.com", tagged: true } });
+    await expect(open(tagged.server.port, path, { ...tagged.headers, Origin: own })).rejects.toMatchObject({ status: 403 });
+    const other = await remote({ full: true, peer: { login: "someone@else.com", tagged: false } });
+    await expect(open(other.server.port, path, { ...other.headers, Origin: own })).rejects.toMatchObject({ status: 403 });
+    expect([tagged.tmux.spawned, other.tmux.spawned]).toEqual([[], []]);
+  });
+
+  it("with remote.full, closing the listener ends its terminals and leaves the localhost page's open", async () => {
+    const { server, headers, localServer } = await remote({ full: true });
+    const path = `/api/v1/sessions/${SESSION}/terminal`;
+    const far = await open(server.port, path, { ...headers, Origin: `https://${HOST}:8443` });
+    const port = localServer?.port ?? 0;
+    const near = await open(port, path, { Host: `localhost:${port}`, Origin: `http://localhost:${port}` });
+    await server.close();
+    remoteServers.splice(remoteServers.indexOf(server), 1);
+    await far.closed;
+    await tick();
+    expect(near.ws.readyState).toBe(WebSocket.OPEN);
+    near.ws.close();
+  });
+
+  it("with remote.full, serves the whole app, and the Sessions page with the terminal's policy", async () => {
+    const { server, headers, get } = await remote({ full: true });
+    expect((await get("/now")).body).toBe("<!doctype html>app");
+    expect((await get("/health")).body).toBe("<!doctype html>app");
+    const csp = await new Promise<string | undefined>((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port: server.port, path: "/sessions", headers }, (res) => {
+        res.resume();
+        resolve(res.headers["content-security-policy"] as string | undefined);
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    expect(csp).toBe(LOCAL_PAGE_CSP);
   });
 
   it("documents the routes' remote rules in the OpenAPI document", () => {

@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Duplex } from "node:stream";
 import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
@@ -12,7 +13,7 @@ import type { UpdatesService } from "../updates.js";
 import { apiPath, assertHandlers, type Handlers, openApiText, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import type { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, passkeyOptionsBody, registerBody, settingsBody, signChallengeBody, updateRunBody } from "./schemas.js";
-import { close, DEFAULT_UI_DIR, dispatch, HttpError, listen, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, withdraw } from "./server.js";
+import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, LOCAL_PAGE_CSP, listen, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, withdraw } from "./server.js";
 import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, withdrawBody } from "./schemas-actions.js";
 import type { AwayControl } from "./actions.js";
@@ -36,8 +37,14 @@ export interface RemoteServerDeps {
   readonly remoteKeys: RemoteKeyStore;
   readonly enrollment: Pick<EnrollmentStore, "take">;
   readonly feed?: LiveFeed;
-  /** Sessions' screens, read-only; the terminal's WebSocket and typing are never served here. */
-  readonly terminal?: Pick<SessionTerminals, "screen">;
+  /** Sessions' screens, read-only; with `full`, also the terminal's WebSocket, after this listener's own checks. */
+  readonly terminal?: Pick<SessionTerminals, "screen" | "attach">;
+  /**
+   * The inbox server's handlers of the local-only routes (its `fullRemote`),
+   * present only while `remote.full` is on: the listener then serves every
+   * route but the local-always ones, the whole app, and the terminal's WebSocket.
+   */
+  readonly full?: Handlers;
   /** Away mode; absent, its routes answer 404. */
   readonly away?: AwayControl;
   readonly clock: Clock;
@@ -59,6 +66,8 @@ export interface RemoteServerDeps {
 
 export interface RunningRemoteServer {
   readonly port: number;
+  /** The address it listens on: always 127.0.0.1, behind tailscale serve. */
+  readonly address: string;
   /** The page as a phone opens it: https://<machine>.ts.net[:port]/decisions. */
   readonly url: string;
   close(): Promise<void>;
@@ -83,8 +92,10 @@ export interface RunningRemoteServer {
 export async function startRemoteServer(deps: RemoteServerDeps): Promise<RunningRemoteServer> {
   const origin = serveOrigin(deps.host, deps.httpsPort);
   const signer = new Signer({ clock: deps.clock, origin, remoteKeys: deps.remoteKeys, passkeys: deps.inbox.passkeys });
-  const handlers = remoteHandlers(deps, signer);
-  assertHandlers(handlers, "remote");
+  const full = deps.full !== undefined;
+  const side = full ? "remote-full" : "remote";
+  const handlers = { ...remoteHandlers(deps, signer), ...deps.full };
+  assertHandlers(handlers, side);
   const allowed = new Map<string, number>();
   // One whois per device at a time: requests that arrive together share it.
   const asking = new Map<string, Promise<string | undefined>>();
@@ -119,23 +130,69 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
 
   const hosts = new Set([deps.httpsPort === 443 ? deps.host : `${deps.host}:${deps.httpsPort}`, `${deps.host}:${deps.httpsPort}`].map((h) => h.toLowerCase()));
   const server: Server = createServer((req, res) => {
-    handle(req, res, { deps, admit, hosts, origin, handlers }).catch((error: unknown) => {
+    handle(req, res, { deps, admit, hosts, origin, handlers, side }).catch((error: unknown) => {
       // The details stay in Klyro's log; the other device hears only that it failed.
       deps.log?.(`remote request ${req.method ?? "?"} ${req.url ?? "?"} failed: ${(error as Error).message}`);
       if (!res.headersSent) send(res, 500, { error: "something went wrong on Klyro's machine; its inbox log has the details" });
     });
   });
-  // No WebSocket over Tailscale: typing into a session is for the localhost page only.
-  server.on("upgrade", (_req, socket) => refuseUpgrade(socket, 403, "not served over Tailscale; use the localhost page on Klyro's machine"));
+  // Remote terminal sockets: closing this listener ends each, and leaves the localhost page's terminals open.
+  const terminals = new Set<Duplex>();
+  const upgrade = async (req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> => {
+    const refused = await gate(req, { admit, hosts });
+    if (refused !== undefined) return refuseUpgrade(socket, refused.status, refused.error);
+    if (req.headers.origin !== origin) return refuseUpgrade(socket, 403, "a terminal opens only from Klyro's own page");
+    if (deps.terminal === undefined) return refuseUpgrade(socket, 404, "not found");
+    terminals.add(socket);
+    socket.once("close", () => terminals.delete(socket));
+    await deps.terminal.attach(req, socket, head, origin);
+  };
+  if (full) {
+    // The same checks as every request, then the ts.net page's own Origin (a browser cannot send X-Klyro on a WebSocket).
+    server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+      upgrade(req, socket, head).catch(() => socket.destroy());
+    });
+  } else {
+    // No WebSocket over Tailscale without remote.full: typing into a session is for the localhost page only.
+    server.on("upgrade", (_req, socket) => refuseUpgrade(socket, 403, "not served over Tailscale; use the localhost page on Klyro's machine"));
+  }
   await listen(server, deps.port, "127.0.0.1");
-  const port = (server.address() as { port: number }).port;
+  const { port, address } = server.address() as { port: number; address: string };
   return {
     port,
+    address,
     url: `${origin}/decisions`,
     close: async () => {
+      for (const socket of terminals) socket.destroy();
+      terminals.clear();
       await close(server);
     },
   };
+}
+
+/**
+ * Who may reach this listener, checked for every request and WebSocket
+ * upgrade: the connection is tailscale serve's on the loopback, the device is
+ * the owner's (admit), and the Host names this machine. Undefined when let in.
+ */
+async function gate(
+  req: IncomingMessage,
+  h: { readonly admit: (req: IncomingMessage) => Promise<string | undefined>; readonly hosts: ReadonlySet<string> },
+): Promise<{ status: 403 | 421; error: string } | undefined> {
+  const local = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+  if (local !== "127.0.0.1") return { status: 403, error: "only tailscale serve on this machine connects here" };
+  const refused = await h.admit(req);
+  if (refused !== undefined) return { status: 403, error: refused };
+  const host = (req.headers.host ?? "").toLowerCase();
+  // tailscaled keeps the device's Host. Should a version send its backend address instead, only that exact
+  // address counts, with the name in X-Forwarded-Host: a page that rebinds its own name to 127.0.0.1 sends
+  // its own name as Host and is refused.
+  const forwardedHost = typeof req.headers["x-forwarded-host"] === "string" ? req.headers["x-forwarded-host"].toLowerCase() : "";
+  const backendHost = `127.0.0.1:${req.socket.localPort ?? 0}`;
+  if (!h.hosts.has(host) && !(host === backendHost && h.hosts.has(forwardedHost))) {
+    return { status: 421, error: "this server answers only as this machine's Tailscale name" };
+  }
+  return undefined;
 }
 
 /** The device's address: tailscale serve sets X-Forwarded-For; anything a device sent before it comes first. */
@@ -151,34 +208,26 @@ interface Handling {
   readonly hosts: ReadonlySet<string>;
   readonly origin: string;
   readonly handlers: Handlers;
+  readonly side: "remote" | "remote-full";
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): Promise<void> {
-  const local = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
-  if (local !== "127.0.0.1") return send(res, 403, { error: "only tailscale serve on this machine connects here" });
-  const refused = await h.admit(req);
-  if (refused !== undefined) return send(res, 403, { error: refused });
-  const host = (req.headers.host ?? "").toLowerCase();
-  // tailscaled keeps the device's Host. Should a version send its backend address instead, only that exact
-  // address counts, with the name in X-Forwarded-Host: a page that rebinds its own name to 127.0.0.1 sends
-  // its own name as Host and is refused.
-  const forwardedHost = typeof req.headers["x-forwarded-host"] === "string" ? req.headers["x-forwarded-host"].toLowerCase() : "";
-  const backendHost = `127.0.0.1:${req.socket.localPort ?? 0}`;
-  if (!h.hosts.has(host) && !(host === backendHost && h.hosts.has(forwardedHost))) {
-    return send(res, 421, { error: "this server answers only as this machine's Tailscale name" });
-  }
+  const refused = await gate(req, h);
+  if (refused !== undefined) return send(res, refused.status, { error: refused.error });
   const url = new URL(req.url ?? "/", h.origin);
   const method = req.method ?? "GET";
 
   if (method === "GET" && apiPath(url.pathname) === undefined) {
     if (url.pathname === "/" || url.pathname === "/inbox") return redirect(res, "/decisions");
+    // With remote.full on, the whole app, and the Sessions page's terminal policy as on the localhost page.
+    if (h.side === "remote-full") return serveApp(res, url.pathname, h.deps.uiDir ?? DEFAULT_UI_DIR, APP_ROUTES, url.pathname === "/sessions" ? LOCAL_PAGE_CSP : undefined);
     return serveApp(res, url.pathname, h.deps.uiDir ?? DEFAULT_UI_DIR, REMOTE_ROUTES);
   }
   if (req.headers["x-klyro"] !== "1") return send(res, 403, { error: "missing X-Klyro header" });
   const origin = req.headers.origin;
   if (origin !== undefined && origin !== h.origin) return send(res, 403, { error: "requests from other pages are refused" });
   try {
-    return await dispatch(req, res, url, h.handlers, "remote");
+    return await dispatch(req, res, url, h.handlers, h.side);
   } catch (error) {
     if (error instanceof EnrollmentError) return send(res, 403, { error: error.message });
     throw error;

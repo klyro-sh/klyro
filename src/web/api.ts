@@ -87,10 +87,11 @@ export const API_PREFIX = `/api/v${API_VERSION}`;
  * - read: answered as it is;
  * - allowed: answered; a decision answer that needs a signature still needs one, from a passkey bound to the Tailscale page;
  * - signed: refused unless the body carries a remote passkey's assertion for exactly this action;
- * - local-only: refused over Tailscale;
+ * - local-only: refused over Tailscale unless `remote.full` is on;
+ * - local-always: refused over Tailscale, even with `remote.full` on (the local passkey and enrollment codes);
  * - remote-only: refused on the localhost page.
  */
-export type RemotePolicy = "read" | "allowed" | "signed" | "local-only" | "remote-only";
+export type RemotePolicy = "read" | "allowed" | "signed" | "local-only" | "local-always" | "remote-only";
 
 export interface ApiRoute {
   readonly id: string;
@@ -124,7 +125,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postSettings", method: "POST", path: "/settings", summary: "Change one setting or track switch; over Tailscale it must be signed", body: settingsBody, response: settingsResult, remote: "signed" },
   { id: "getRoles", method: "GET", path: "/roles", summary: "Each role's settings, shipped prompt and the owner's additions", response: rolesSchema, remote: "local-only" },
   { id: "postRoleSet", method: "POST", path: "/roles", summary: "Set a role's model, effort, auto-compact percentage or Remote Control", body: roleSetBody, response: roleSetResult, remote: "local-only" },
-  { id: "postPromptChallenge", method: "POST", path: "/roles/prompt/challenge", summary: "Passkey options to sign one change of a role's prompt additions", body: promptChallengeBody, response: webauthnOptionsSchema, remote: "local-only" },
+  { id: "postPromptChallenge", method: "POST", path: "/roles/prompt/challenge", summary: "Passkey options to sign one change of a role's prompt additions", body: promptChallengeBody, response: webauthnOptionsSchema, remote: "local-always" },
   { id: "postPrompt", method: "POST", path: "/roles/prompt", summary: "Set a role's prompt additions; once a passkey is registered it must be signed", body: promptBody, response: promptResult, remote: "local-only" },
   { id: "postUpdatesCheck", method: "POST", path: "/updates/check", summary: "Fetch the tracked branch now", body: emptyBody, response: updatesSchema, remote: "local-only" },
   { id: "postUpdatesRun", method: "POST", path: "/updates/run", summary: "Start `klyro update`; over Tailscale it must be signed", body: updateRunBody, response: updatesSchema, status: 202, remote: "signed" },
@@ -152,7 +153,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
   { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read" },
   { id: "postAway", method: "POST", path: "/away", summary: "Turn away mode on or off (`klyro away on|off`); over Tailscale it must be signed", body: awayBody, response: awayResultSchema, remote: "signed" },
-  // ---- admin: Health, Improve, and the All settings, Passkey and Remote access sections of Settings; all local-only ----
+  // ---- admin: Health, Improve, and the All settings, Passkey and Remote access sections of Settings; local-only or local-always ----
   { id: "getHealth", method: "GET", path: "/health", summary: "Every setup check with its status, detail and fixes", query: { refresh: "1 runs the checks again now" }, response: healthSchema, remote: "local-only" },
   { id: "postHealthAction", method: "POST", path: "/health/run", summary: "Run one maintenance action: the same code as its klyro command; uninstall is signed once a passkey is registered", body: healthActionBody, response: healthActionResultSchema, remote: "local-only" },
   { id: "getHealthJobs", method: "GET", path: "/health/jobs", summary: "The last `klyro install` or `uninstall` the page started, and its output", response: jobsRunSchema, remote: "local-only" },
@@ -160,10 +161,10 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getConfig", method: "GET", path: "/admin/config", summary: "Every config key with its type, value and default, and where the config and state live", response: configViewSchema, remote: "local-only" },
   { id: "postConfig", method: "POST", path: "/admin/config", summary: "Set one config key; signed once a passkey is registered, and a key that weakens a safety check needs one registered first", body: configSetBody, response: configSetResult, remote: "local-only" },
   { id: "getRemote", method: "GET", path: "/admin/remote", summary: "Remote access, its addresses, the remote passkeys and the local passkey", response: remoteViewSchema, remote: "local-only" },
-  { id: "postAdminChallenge", method: "POST", path: "/admin/sign", summary: "Passkey options to sign one admin action, config key or track switch on this page", body: adminChallengeBody, response: webauthnOptionsSchema, remote: "local-only" },
+  { id: "postAdminChallenge", method: "POST", path: "/admin/sign", summary: "Passkey options to sign one admin action, config key or track switch on this page", body: adminChallengeBody, response: webauthnOptionsSchema, remote: "local-always" },
   { id: "postAdminAction", method: "POST", path: "/admin/action", summary: "Set up or turn off remote access, or remove a remote passkey; signed once a passkey is registered", body: adminActionBody, response: adminResultSchema, remote: "local-only" },
-  { id: "postPasskeyReplace", method: "POST", path: "/admin/passkey/replace", summary: "Options to register a new passkey in place of the current one, which signs this first", body: signedBody, response: passkeyReplaceResult, remote: "local-only" },
-  { id: "postRemoteEnroll", method: "POST", path: "/admin/remote/enroll", summary: "A one-time code that lets one device register a passkey on the Tailscale page; signed with the passkey", body: signedBody, response: enrollResultSchema, remote: "local-only" },
+  { id: "postPasskeyReplace", method: "POST", path: "/admin/passkey/replace", summary: "Options to register a new passkey in place of the current one, which signs this first", body: signedBody, response: passkeyReplaceResult, remote: "local-always" },
+  { id: "postRemoteEnroll", method: "POST", path: "/admin/remote/enroll", summary: "A one-time code that lets one device register a passkey on the Tailscale page; signed with the passkey", body: signedBody, response: enrollResultSchema, remote: "local-always" },
 ];
 
 export type RouteParams = Readonly<Record<string, string>>;
@@ -229,7 +230,8 @@ const REMOTE_TEXT: Record<RemotePolicy, string> = {
   read: "Served over Tailscale.",
   allowed: "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page.",
   signed: "Over Tailscale, refused unless `assertion` signs exactly this action (see postSignChallenge).",
-  "local-only": "Refused over Tailscale.",
+  "local-only": "Refused over Tailscale unless `remote.full` is on.",
+  "local-always": "Refused over Tailscale, even with `remote.full` on.",
   "remote-only": "Served only over Tailscale.",
 };
 
@@ -258,7 +260,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
       ...(route.response === "websocket"
         ? [
             { name: "Upgrade", in: "header", required: true, schema: { type: "string", enum: ["websocket"] } },
-            { name: "Origin", in: "header", required: true, description: "The page's own origin, http://localhost:<inbox.port>", schema: { type: "string" } },
+            { name: "Origin", in: "header", required: true, description: "The page's own origin, http://localhost:<inbox.port>, or with remote.full on, the Tailscale page's https://<machine>.ts.net[:port]", schema: { type: "string" } },
           ]
         : []),
     ];
@@ -326,12 +328,22 @@ export function openApiText(): string {
   return `${JSON.stringify(buildOpenApi(), null, 2)}\n`;
 }
 
+/** Which routes a server serves: the localhost page, the Tailscale page, or the Tailscale page with `remote.full` on. */
+export type ServerSide = "local" | "remote" | "remote-full";
+
+/** Whether `side` serves `route`. */
+export function servesRoute(side: ServerSide, route: ApiRoute): boolean {
+  if (side === "local") return route.remote !== "remote-only";
+  if (side === "remote") return route.remote !== "local-only" && route.remote !== "local-always";
+  return route.remote !== "local-always";
+}
+
 /** Throws when a server lacks a handler for a route it must serve, or has one the table does not list. */
-export function assertHandlers(handlers: Handlers, side: "local" | "remote"): void {
+export function assertHandlers(handlers: Handlers, side: ServerSide): void {
   const ids = new Set(API_ROUTES.map((r) => r.id));
   for (const id of Object.keys(handlers)) if (!ids.has(id)) throw new Error(`${side} server handles ${id}, which API_ROUTES does not list`);
   for (const route of API_ROUTES) {
-    const serves = side === "local" ? route.remote !== "remote-only" : route.remote !== "local-only";
+    const serves = servesRoute(side, route);
     if (serves && handlers[route.id] === undefined) throw new Error(`${side} server has no handler for ${route.id}`);
     if (!serves && handlers[route.id] !== undefined) throw new Error(`${side} server must not handle ${route.id}`);
   }

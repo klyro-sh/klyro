@@ -9,13 +9,15 @@ export interface RemoteSettings {
   readonly login: string | null;
   readonly port: number;
   readonly httpsPort: number;
+  /** `remote.full`: serve the whole portal, not only Decisions and Sessions. */
+  readonly full: boolean;
 }
 
 /**
  * Keeps the remote listener in line with the `remote` settings and the route
  * `klyro remote setup` added to tailscale serve: started once remote access
  * is on and the route is recorded, moved when the name, port or login
- * changes, and stopped when remote access is turned off or the route is
+ * changes or `remote.full` is turned on or off, and stopped when remote access is turned off or the route is
  * forgotten.
  */
 export class RemoteAccess {
@@ -27,7 +29,7 @@ export class RemoteAccess {
       readonly settings: () => Promise<RemoteSettings>;
       /** What `klyro remote setup` recorded; absent until it ran. */
       readonly record: () => Promise<ServeRecord | undefined>;
-      readonly start: (record: ServeRecord, login: string) => Promise<RunningRemoteServer>;
+      readonly start: (record: ServeRecord, login: string, full: boolean) => Promise<RunningRemoteServer>;
       readonly log: (line: string) => void;
     },
   ) {}
@@ -56,11 +58,12 @@ export class RemoteAccess {
       this.problem("remote access is on but has no HTTPS route yet; run `klyro remote setup`");
       return;
     }
-    const key = `${record.host}|${record.port}|${record.backend}|${login.toLowerCase()}`;
+    // Turning remote.full off restarts the listener, which ends every remote terminal.
+    const key = `${record.host}|${record.port}|${record.backend}|${login.toLowerCase()}|${settings.full}`;
     if (this.running?.key === key) return;
     await this.stopServing();
     try {
-      const server = await this.deps.start(record, login);
+      const server = await this.deps.start(record, login, settings.full);
       this.running = { server, key };
       this.lastProblem = undefined;
       this.deps.log(`Serving Klyro over Tailscale at ${server.url}`);

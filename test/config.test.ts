@@ -10,6 +10,7 @@ import {
   setConfigValue,
 } from "../src/config.js";
 import { buildProgram } from "../src/cli.js";
+import { configChangeSigned } from "../src/web/shared-admin.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
 describe("config", () => {
@@ -94,6 +95,32 @@ describe("config", () => {
     expect((await loadConfig(paths.configFile)).config.sessions.worker).toEqual({
       model: "opus", effort: "high", autoCompactPercent: 80, remoteControl: "off", small: { model: "haiku", effort: null },
     });
+  });
+
+  it("sets remote.full with klyro config set, unsigned, and reads false without the key", async () => {
+    const paths = await tempPaths();
+    expect((await loadConfig(paths.configFile)).config.remote.full).toBe(false);
+    let out = "";
+    const program = buildProgram({
+      env: {},
+      paths,
+      run: async () => ({ code: 0, stdout: "", stderr: "" }),
+      out: (t) => {
+        out += t;
+      },
+      fail: () => {},
+      interactive: async () => 0,
+      clock: new FakeClock(),
+    });
+    program.exitOverride();
+    await program.parseAsync(["node", "klyro", "config", "set", "remote.full", "true"]);
+    expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toEqual({ remote: { full: true } });
+    out = "";
+    await program.parseAsync(["node", "klyro", "config", "get", "remote.full"]);
+    expect(out.trim()).toBe("true");
+    expect(configChangeSigned("remote.full")).toBe(false);
+    expect(configChangeSigned("remote.enabled")).toBe(true);
+    expect(configChangeSigned("remote")).toBe(true);
   });
 
   it("refuses keys that are not settings and does not mutate the input", () => {

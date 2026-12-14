@@ -445,7 +445,7 @@ describe("RemoteAccess", () => {
   const rec = (port: number, backend = "http://127.0.0.1:6780"): ServeRecord => ({ host: HOST, port, backend, adopted: false, addedAt: "2026-12-10T12:00:00.000Z" });
 
   it("follows the settings and the serve record without a restart, and logs each problem once", async () => {
-    let settings: RemoteSettings = { enabled: false, login: null, port: 6780, httpsPort: 8443 };
+    let settings: RemoteSettings = { enabled: false, login: null, port: 6780, httpsPort: 8443, full: false };
     let record: ServeRecord | undefined;
     const started: string[] = [];
     const closed: string[] = [];
@@ -456,7 +456,7 @@ describe("RemoteAccess", () => {
       start: async (r, login) => {
         const id = `${login}:${r.port}:${r.backend}`;
         started.push(id);
-        return { port: 6780, url: `https://${r.host}:${r.port}/decisions`, close: async () => void closed.push(id) };
+        return { port: 6780, address: "127.0.0.1", url: `https://${r.host}:${r.port}/decisions`, close: async () => void closed.push(id) };
       },
       log: (l) => log.push(l),
     });
@@ -477,6 +477,32 @@ describe("RemoteAccess", () => {
     expect(started).toEqual(["o:443:http://127.0.0.1:6780", "p:443:http://127.0.0.1:6780", "p:8443:http://127.0.0.1:6781"]);
     expect(closed).toEqual(started);
     expect(log.at(-1)).toContain("Remote access is off");
+  });
+
+  it("restarts the listener when remote.full is turned on or off, and passes the new value", async () => {
+    let settings: RemoteSettings = { enabled: true, login: "o", port: 6780, httpsPort: 8443, full: false };
+    const started: boolean[] = [];
+    let closed = 0;
+    const access = new RemoteAccess({
+      settings: async () => settings,
+      record: async () => rec(8443),
+      start: async (r, _login, full) => {
+        started.push(full);
+        return { port: 6780, address: "127.0.0.1", url: `https://${r.host}:${r.port}/decisions`, close: async () => void closed++ };
+      },
+      log: () => {},
+    });
+    await access.tick();
+    await access.tick();
+    expect([started, closed]).toEqual([[false], 0]);
+    settings = { ...settings, full: true };
+    await access.tick();
+    await access.tick();
+    expect([started, closed]).toEqual([[false, true], 1]);
+    settings = { ...settings, full: false };
+    await access.tick();
+    expect([started, closed]).toEqual([[false, true, false], 2]);
+    await access.stop();
   });
 });
 

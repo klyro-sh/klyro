@@ -11,12 +11,12 @@ import { type PasskeyStore, SignatureError, type SignedAction, Signer } from "..
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
 import { isNotFound } from "../fsutil.js";
-import type { SettingsService } from "../settings.js";
+import type { ChangeSource, SettingsService } from "../settings.js";
 import { RegistryError } from "../tracks/registry.js";
 import { IssueRefError } from "../tickets/ref.js";
 import { checkAdditions, RoleError } from "../roles.js";
 import type { RolesView } from "./shared.js";
-import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, matchRoute, openApiText, type RouteHandler, STREAMED } from "./api.js";
+import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, matchRoute, openApiText, type RouteHandler, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { withoutPaths } from "./paths-text.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
@@ -108,6 +108,8 @@ export interface InboxServerDeps {
 export interface RunningInboxServer {
   readonly port: number;
   readonly url: string;
+  /** The handlers of the local-only routes for the Tailscale listener while `remote.full` is on (fullRemoteHandlers). */
+  readonly fullRemote: Handlers;
   close(): Promise<void>;
 }
 
@@ -159,6 +161,7 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
   return {
     port,
     url: `http://localhost:${port}/now`,
+    fullRemote: fullRemoteHandlers({ ...deps, port, signer }),
     close: async () => {
       deps.terminal?.close();
       await close(v4);
@@ -184,7 +187,7 @@ export function close(server: Server): Promise<void> {
   });
 }
 
-interface Handling extends InboxServerDeps {
+export interface Handling extends InboxServerDeps {
   readonly signer: Signer;
 }
 
@@ -211,25 +214,26 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling)
   if (req.headers["x-klyro"] !== "1") return send(res, 403, { error: "missing X-Klyro header" });
   const origin = req.headers.origin;
   if (origin !== undefined && origin !== `http://${localhost}`) return send(res, 403, { error: "requests from other pages are refused" });
-  return dispatch(req, res, url, localHandlers(deps));
+  return dispatch(req, res, url, localHandlers(deps, localMode(deps)));
 }
 
 /**
  * Runs one API request through the route table: the route's method, its
  * Origin and JSON rules for a POST, its body schema, then its handler.
- * Both servers use it, with their own handlers.
+ * Both servers use it, with their own handlers. A remote side refuses the
+ * routes it does not serve (servesRoute) before anything else.
  */
-export async function dispatch(req: IncomingMessage, res: ServerResponse, url: URL, handlers: Handlers, side: "local" | "remote" = "local"): Promise<void> {
+export async function dispatch(req: IncomingMessage, res: ServerResponse, url: URL, handlers: Handlers, side: ServerSide = "local"): Promise<void> {
   const method = req.method ?? "GET";
   const path = apiPath(url.pathname);
   const match = path === undefined ? ({ status: 404 } as const) : matchRoute(method, path);
   const handler = match.route !== undefined ? handlers[match.route.id] : undefined;
-  if (side === "remote" && match.route?.remote === "local-only") return send(res, 403, { error: "not served over Tailscale; use the localhost page on Klyro's machine" });
+  if (side !== "local" && match.route !== undefined && !servesRoute(side, match.route)) return send(res, 403, { error: "not served over Tailscale; use the localhost page on Klyro's machine" });
   if (match.route === undefined || handler === undefined) {
     return send(res, match.route === undefined && match.status === 405 ? 405 : 404, { error: match.route === undefined && match.status === 405 ? "method not allowed" : "not found" });
   }
   const route = match.route;
-  const fail = (status: number, message: string) => send(res, status, { error: side === "remote" ? withoutPaths(message) : message });
+  const fail = (status: number, message: string) => send(res, status, { error: side !== "local" ? withoutPaths(message) : message });
   try {
     let body: unknown;
     if (route.method === "POST") {
@@ -256,17 +260,73 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
   }
 }
 
-function localHandlers(deps: Handling): Handlers {
+/**
+ * How the localhost handlers check and record a change: on the localhost
+ * page (localMode), or over Tailscale with `remote.full` on (remoteMode).
+ */
+interface HandlerMode {
+  /** Who the settings log records. */
+  readonly by: ChangeSource;
+  /** Checks, once a passkey is registered, that an assertion signs exactly the action. */
+  readonly signed: SignedCheck;
+  /** The same for a change of a role's prompt additions. */
+  readonly promptSigned: (role: string, text: string, assertion: unknown) => Promise<void>;
+}
+
+/** The localhost page: signed with the local passkey once one is registered. */
+function localMode(deps: Handling): HandlerMode {
+  return {
+    by: "page",
+    signed: async (action, assertion, what) => {
+      if (!(await deps.signer.registered())) return;
+      if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
+      await deps.signer.verifyAction(action, assertion as never);
+    },
+    promptSigned: async (role, text, assertion) => {
+      if (!(await deps.signer.registered())) return;
+      if (assertion === undefined) throw new SignatureError("changing a role's prompt needs your passkey");
+      await deps.signer.verifyPrompt(role, text, assertion as never);
+    },
+  };
+}
+
+/**
+ * Over Tailscale with `remote.full` on: the local passkey signs only on the
+ * localhost page, so what it guards is refused here once one is registered;
+ * with none registered, nothing is needed, as on the localhost page.
+ */
+function remoteMode(deps: Handling): HandlerMode {
+  const refuse = async (what: string): Promise<void> => {
+    if (await deps.signer.registered()) throw new SignatureError(`${what} needs your passkey, which signs only on the localhost page on Klyro's machine`);
+  };
+  return {
+    by: "remote",
+    signed: async (_action, _assertion, what) => refuse(what),
+    promptSigned: async () => refuse("changing a role's prompt"),
+  };
+}
+
+/** The route ids the Tailscale listener serves only with `remote.full` on. */
+const FULL_REMOTE_IDS: readonly string[] = API_ROUTES.filter((r) => r.remote === "local-only").map((r) => r.id);
+
+/**
+ * The handlers of exactly the local-only routes, built for the Tailscale
+ * listener with `remote.full` on: changes are recorded `by: "remote"`, and
+ * an action that needs the local passkey is refused once one is registered.
+ * Every other route keeps the Tailscale listener's own handler.
+ */
+export function fullRemoteHandlers(deps: Handling): Handlers {
+  const all = localHandlers(deps, remoteMode(deps));
+  return Object.fromEntries(FULL_REMOTE_IDS.map((id) => [id, all[id]]));
+}
+
+function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
   const updates = deps.updates;
   const roles = deps.roles;
   const none: RouteHandler = async () => {
     throw new HttpError(404, "not found");
   };
-  const signed: SignedCheck = async (action, assertion, what) => {
-    if (!(await deps.signer.registered())) return;
-    if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
-    await deps.signer.verifyAction(action, assertion as never);
-  };
+  const signed = mode.signed;
   const handlers: Handlers = {
     getNow: async ({ query }) => deps.views.now({ refresh: query.get("refresh") === "1" }),
     getShipped: async () => deps.views.shipped(),
@@ -335,8 +395,8 @@ function localHandlers(deps: Handling): Handlers {
       if (change.kind === "config" && configChangeSigned(change.key)) await signed({ kind: "settings", change }, assertion, `changing ${change.key}`);
       const result =
         change.kind === "config"
-          ? await deps.settings.setConfig(change.key, change.value, "page")
-          : await deps.settings.setSwitch(change.track, change.name, change.value, "page");
+          ? await deps.settings.setConfig(change.key, change.value, mode.by)
+          : await deps.settings.setSwitch(change.track, change.name, change.value, mode.by);
       return { command: result.command, settings: await deps.views.settings() };
     },
     getRoles: roles !== undefined ? async () => roles.view() : none,
@@ -344,7 +404,7 @@ function localHandlers(deps: Handling): Handlers {
       roles !== undefined
         ? async ({ body }) => {
             const change = body as z.infer<typeof roleSetBody>;
-            const result = await deps.settings.setRole(change.role, change.key, change.value, "page");
+            const result = await deps.settings.setRole(change.role, change.key, change.value, mode.by);
             return { command: result.command, roles: await roles.view() };
           }
         : none,
@@ -362,11 +422,8 @@ function localHandlers(deps: Handling): Handlers {
         ? async ({ body }) => {
             const input = body as z.infer<typeof promptBody>;
             const text = checkAdditions(input.text);
-            if (await deps.signer.registered()) {
-              if (input.assertion === undefined) throw new SignatureError("changing a role's prompt needs your passkey");
-              await deps.signer.verifyPrompt(input.role, text, input.assertion as never);
-            }
-            const result = await deps.settings.setPrompt(input.role, text, "page");
+            await mode.promptSigned(input.role, text, input.assertion);
+            const result = await deps.settings.setPrompt(input.role, text, mode.by);
             return { command: result.command, added: result.added, removed: result.removed, roles: await roles.view() };
           }
         : none,
@@ -397,7 +454,7 @@ function localHandlers(deps: Handling): Handlers {
       await deps.signer.register((body as z.infer<typeof registerBody>).response as never);
       return { registered: true };
     },
-    ...adminHandlers(deps, signed),
+    ...adminHandlers(deps, mode),
   };
   return handlers;
 }
@@ -472,7 +529,8 @@ type SignedCheck = (action: SignedAction, assertion: unknown, what: string) => P
  * Remote access sections of Settings. All are local-only. Each change that
  * weakens a safety check is signed with the passkey once one is registered.
  */
-function adminHandlers(deps: Handling, signed: SignedCheck): Handlers {
+function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
+  const signed = mode.signed;
   const admin = deps.admin;
   if (admin === undefined) {
     const none: RouteHandler = async () => {
@@ -519,7 +577,7 @@ function adminHandlers(deps: Handling, signed: SignedCheck): Handlers {
       if (field.readOnly !== undefined) throw new HttpError(400, `${key}: ${field.readOnly}`);
       // Every write is signed once a passkey exists; a key that weakens a safety check also needs one to exist.
       await (configChangeSigned(key) ? signedAdmin : signed)({ kind: "settings", change: { kind: "config", key, value } }, assertion, `changing ${key}`);
-      const result = await deps.settings.setConfig(key, value, "page");
+      const result = await deps.settings.setConfig(key, value, mode.by);
       return { command: result.command, config: await admin.config(await deps.signer.registered()) };
     },
     getRemote: async () => admin.remote(localUrl),

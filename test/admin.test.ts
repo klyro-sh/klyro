@@ -150,10 +150,10 @@ async function serve() {
 }
 
 describe("admin routes", () => {
-  it("are all local-only: none is served over Tailscale", () => {
+  it("are all local-only or local-always: none is served over Tailscale without remote.full", () => {
     const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll"];
     expect([...ADMIN_ROUTE_IDS].sort()).toEqual([...admin].sort());
-    for (const id of admin) expect(API_ROUTES.find((r) => r.id === id)?.remote).toBe("local-only");
+    for (const id of admin) expect(["local-only", "local-always"], id).toContain(API_ROUTES.find((r) => r.id === id)?.remote);
   });
 
   it("refuse a request from another page or without the X-Klyro header", async () => {
@@ -400,6 +400,9 @@ describe("All settings", () => {
     expect(JSON.parse(await readFile(s.configFile, "utf8")).janitor).toEqual({ intervalMinutes: 120 });
     expect(await readFile(join(s.stateDir, "settings.log"), "utf8")).toContain('"by":"page","command":"klyro config set janitor.intervalMinutes 120"');
     expect((await s.api("/api/admin/config", { key: "janitor.intervalMinutes", value: "1" })).status).toBe(400);
+    // remote.full is not signed: it is set with no passkey registered.
+    expect((await s.api("/api/admin/config", { key: "remote.full", value: "true" })).status).toBe(200);
+    expect(JSON.parse(await readFile(s.configFile, "utf8")).remote).toEqual({ full: true });
     expect((await s.api("/api/admin/config", { key: "nope", value: "1" })).status).toBe(400);
     // Roles edits the agents; this page does not.
     expect((await s.api("/api/admin/config", { key: "sessions.agents", value: "{}" })).status).toBe(400);

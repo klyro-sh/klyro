@@ -692,7 +692,7 @@ describe("Klyro's own proof settings", () => {
     expect(JSON.parse(text)).toEqual({
       version: 1,
       command: ["./zuke", "proof"],
-      tests: ["test/!(admin.test.ts|inbox-server.test.ts|portal-actions.test.ts|remote.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.tsx"],
+      tests: ["test/!(admin.test.ts|inbox-server.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.tsx"],
     });
   });
 

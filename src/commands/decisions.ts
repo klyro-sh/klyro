@@ -160,7 +160,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
         settings: async () => (await loadConfig(deps.paths.configFile)).config.remote,
         record: () => records.read(),
         log: print,
-        start: (record, login) =>
+        start: (record, login, full) =>
           startRemoteServer({
             inbox: box,
             onAnswered,
@@ -179,6 +179,8 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
             login,
             whois: (ip) => tailscale.whois(ip),
             log: print,
+            // remote.full: the inbox server's handlers of the local-only routes, and the terminal's WebSocket.
+            ...(full ? { full: running.fullRemote } : {}),
           }),
       });
       let ticking = Promise.resolve();

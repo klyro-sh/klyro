@@ -151,6 +151,15 @@ export const configSchema = z.strictObject({
       port: z.number().int().min(1024).max(65535).default(6780),
       /** The HTTPS port `klyro remote setup` uses when 443 is taken in the owner's own serve config. */
       httpsPort: z.number().int().min(1).max(65535).default(8443),
+      /**
+       * Serve the whole portal over Tailscale, not only Decisions and Sessions:
+       * every localhost route, the actions and the web terminal, to the same
+       * login on an untagged device. Registering or replacing the local passkey,
+       * enrollment codes and the local passkey challenges stay on the localhost
+       * page, and an action that needs the local passkey is refused remotely
+       * once one is registered.
+       */
+      full: z.boolean().default(false),
     })
     .prefault({}),
   qualityGate: z
