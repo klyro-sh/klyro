@@ -22,7 +22,7 @@ import {
   sessionDir,
   type SessionActivity,
   screenChangedAt,
-  transcriptMtime,
+  transcriptWrittenAt,
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
 import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
@@ -342,11 +342,11 @@ export class SessionService {
     // screen right after launch reads as running before the prompt is drawn, so the screen alone never counts.
     const seen = ((state === "running" && read) || state === "needs-attention" || state === "exited") && hadTurn(record, v.record.startedAt);
     const marked = seen && recordSeen ? await this.markLeftTrust(v.record) : v.record;
-    const mtime = await transcriptMtime(record?.transcriptPath);
+    const transcriptAt = await transcriptWrittenAt(record?.transcriptPath);
     const activity = deriveActivity({
       tmux: state,
       ...(record !== undefined ? { record } : {}),
-      ...(mtime !== undefined ? { transcriptMtime: mtime } : {}),
+      ...(transcriptAt !== undefined ? { transcriptAt } : {}),
       ...(changedAt !== undefined ? { screenChangedAt: changedAt } : {}),
       startedAt: Date.parse(v.record.startedAt),
       now,

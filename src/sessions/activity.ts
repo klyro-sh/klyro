@@ -3,14 +3,17 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { lastEntryAt } from "../transcripts.js";
 import type { ActivityJson } from "../web/shared.js";
 import { API_ERROR_WORDS, API_ERRORS, type ApiErrorWord } from "./api-errors.js";
 
 /**
  * What a session last told Klyro through its hooks. Claude Code's hooks write
  * it (`klyro hook …`), and `klyro worker ask` does too. Liveness between hooks
- * comes from the transcript's modification time (its subagents' transcripts
- * included) and from the screen changing, so no hook runs on every tool call.
+ * comes from the time of the transcript's last activity entry (its subagents'
+ * transcripts included), never later than the file's modification time, and
+ * from the screen changing, so no hook runs on every tool call. A touch, a
+ * compaction or hook output in the transcript is not a sign of life.
  */
 export const ACTIVITY_EVENTS = [
   /** SessionStart: the session began or resumed; records where its transcript is. */
@@ -36,6 +39,8 @@ const recordSchema = z.object({
   event: z.enum(ACTIVITY_EVENTS),
   at: z.iso.datetime(),
   transcriptPath: z.string().optional(),
+  /** A `start`'s SessionStart source: startup, resume, clear or compact. Missing on records written before Klyro kept it. */
+  source: z.string().optional(),
   message: z.string().optional(),
   notificationType: z.string().optional(),
   /** A worker's open question: when it was asked, carried on later records until a typed message answers it. */
@@ -132,20 +137,25 @@ export interface ActivityInput {
   readonly transcriptPath?: string;
   readonly message?: string;
   readonly notificationType?: string;
+  /** For a `start`: the SessionStart source (startup, resume, clear or compact). */
+  readonly source?: string;
   /** Set for a `stop-failure`; times as epoch milliseconds. */
   readonly failure?: { readonly error: ApiErrorWord; readonly retries: number; readonly runAt: number; readonly retryAt?: number };
 }
 
 /**
  * Records what a session just did, keeping the transcript path an earlier hook
- * gave. Four rules keep a wait from being lost:
+ * gave. Five rules keep a wait from being lost:
  * - a worker's open question (`askedAt`, `question`) is carried on every
  *   record until a typed message (the answer) or a new start replaces it;
  * - a Stop or an API error while a question is open records the worker as waiting
  *   on its manager again, from when it asked, with the time of the Stop;
  * - an idle-prompt notification does not replace a wait or a Stop already recorded;
  * - only a notification that asks for something replaces an API error, so the
- *   scheduled retry still finds its record.
+ *   scheduled retry still finds its record;
+ * - a start from a compaction keeps whatever was recorded before it (a Stop,
+ *   a wait, an API error, an open question): a compaction is not new work.
+ *   With nothing recorded yet, it is a `start` with source "compact".
  */
 export async function recordActivity(stateDir: string, session: string, input: ActivityInput, now: number): Promise<ActivityRecord> {
   const previous = await readActivity(stateDir, session).catch(() => undefined);
@@ -159,7 +169,9 @@ export async function recordActivity(stateDir: string, session: string, input: A
     asking = { askedAt: previous.askedAt, ...(previous.question !== undefined ? { question: previous.question } : {}) };
   }
   let record: ActivityRecord;
-  if ((input.event === "stop" || input.event === "stop-failure") && asking.askedAt !== undefined) {
+  if (input.event === "start" && input.source === "compact") {
+    record = previous !== undefined ? { ...previous, ...path } : { event: "start", at, ...path, source: "compact" };
+  } else if ((input.event === "stop" || input.event === "stop-failure") && asking.askedAt !== undefined) {
     record = { event: "worker-ask", at, ...path, ...asking, ...(asking.question !== undefined ? { message: asking.question } : {}) };
   } else if (
     previous !== undefined &&
@@ -188,6 +200,7 @@ export async function recordActivity(stateDir: string, session: string, input: A
       ...path,
       ...(input.message !== undefined && input.message !== "" ? { message: input.message.slice(0, 500) } : {}),
       ...(input.notificationType !== undefined ? { notificationType: input.notificationType } : {}),
+      ...(input.source !== undefined ? { source: input.source } : {}),
       ...asking,
     };
   }
@@ -200,29 +213,27 @@ function asksForSomething(notificationType: string | undefined): boolean {
 }
 
 /**
- * When the session last wrote a transcript: its own, or one of its subagents'
- * (`<project>/<session id>/subagents/*.jsonl`, written while a Task runs).
- * Undefined when none can be read.
+ * When the session last did work in a transcript: its own, or one of its
+ * subagents' (`<project>/<session id>/subagents/*.jsonl`, written while a Task
+ * runs), each from `lastEntryAt`. Undefined when none can be read.
  */
-export async function transcriptMtime(path: string | undefined): Promise<number | undefined> {
+export async function transcriptWrittenAt(path: string | undefined): Promise<number | undefined> {
   if (path === undefined) return undefined;
-  const times: number[] = [];
-  try {
-    times.push((await stat(path)).mtimeMs);
-  } catch {
-    // none yet
-  }
+  let best = await lastEntryAt(path);
   const subagents = join(dirname(path), basename(path, ".jsonl"), "subagents");
   const files = await readdir(subagents).catch((): string[] => []);
   for (const file of files) {
     if (!file.endsWith(".jsonl")) continue;
-    try {
-      times.push((await stat(join(subagents, file))).mtimeMs);
-    } catch {
-      // removed meanwhile
+    const full = join(subagents, file);
+    if (best !== undefined) {
+      // lastEntryAt is never later than the file's mtime, so a file not modified since cannot win.
+      const info = await stat(full).catch(() => undefined);
+      if (info === undefined || info.mtimeMs <= best) continue;
     }
+    const at = await lastEntryAt(full);
+    if (at !== undefined && (best === undefined || at > best)) best = at;
   }
-  return times.length > 0 ? Math.max(...times) : undefined;
+  return best;
 }
 
 /**
@@ -291,7 +302,8 @@ export interface DeriveInput {
   /** What tmux and the screen say: running, needs-trust, needs-attention (a menu), exited or gone. */
   readonly tmux: "running" | "needs-trust" | "needs-attention" | "exited" | "gone";
   readonly record?: ActivityRecord;
-  readonly transcriptMtime?: number;
+  /** When the transcript last recorded work, from transcriptWrittenAt. */
+  readonly transcriptAt?: number;
   /** When the screen last changed, from screenChangedAt; it keeps a session that prints from going quiet. */
   readonly screenChangedAt?: number;
   /** When the session started, epoch milliseconds. */
@@ -300,15 +312,16 @@ export interface DeriveInput {
 }
 
 /**
- * What a session is doing, from tmux, its screen, its last hook record and its
- * transcript's age. Pure: the caller reads the files and the clock.
+ * What a session is doing, from tmux, its screen, its last hook record and
+ * when its transcript last recorded work. Pure: the caller reads the files and the clock.
  */
 export function deriveActivity(input: DeriveInput): SessionActivity {
   const { record, now } = input;
   const recordAt = record !== undefined ? Date.parse(record.at) : undefined;
   // The last sign of life: a transcript write, the start, or a hook that begins work.
-  let lastWrite = Math.max(input.transcriptMtime ?? -Infinity, input.startedAt);
-  if (record !== undefined && recordAt !== undefined && (record.event === "start" || record.event === "prompt")) {
+  // A start from a compaction is not one: the session did no new work.
+  let lastWrite = Math.max(input.transcriptAt ?? -Infinity, input.startedAt);
+  if (record !== undefined && recordAt !== undefined && ((record.event === "start" && record.source !== "compact") || record.event === "prompt")) {
     lastWrite = Math.max(lastWrite, recordAt);
   }
   const detail = record?.message !== undefined ? { detail: record.message } : {};

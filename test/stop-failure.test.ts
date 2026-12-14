@@ -451,8 +451,8 @@ describe("how the hook is started", () => {
 
 describe("the retrying and stalled states", () => {
   const record: ActivityRecord = { event: "stop-failure", at: iso(T0), message: "a server error or overload", error: "server_error", retries: 1, runAt: iso(T0 - MIN), retryAt: iso(T0 + 3 * MIN) };
-  const derive = (now: number, extra: Partial<ActivityRecord> = {}, transcriptMtime = T0) =>
-    deriveActivity({ tmux: "running", record: { ...record, ...extra }, transcriptMtime, startedAt: T0 - 60 * MIN, now });
+  const derive = (now: number, extra: Partial<ActivityRecord> = {}, transcriptAt = T0) =>
+    deriveActivity({ tmux: "running", record: { ...record, ...extra }, transcriptAt, startedAt: T0 - 60 * MIN, now });
 
   it("is retrying until two minutes after the retry was due, then stalled", () => {
     const due = T0 + 3 * MIN + RETRY_GRACE_MS;
@@ -463,7 +463,7 @@ describe("the retrying and stalled states", () => {
 
   it("is stalled at once when no retry is coming, and says when only the owner can help", () => {
     const { retryAt: _, ...final } = record;
-    const state = deriveActivity({ tmux: "running", record: { ...final, error: "billing_error" }, transcriptMtime: T0, startedAt: 0, now: T0 });
+    const state = deriveActivity({ tmux: "running", record: { ...final, error: "billing_error" }, transcriptAt: T0, startedAt: 0, now: T0 });
     expect(state).toMatchObject({ state: "stalled", failure: { ownerOnly: true } });
   });
 
