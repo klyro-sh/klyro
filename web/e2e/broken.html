@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>webcheck self-test</title>
+    <link rel="stylesheet" href="/__webcheck/broken.css" />
+    <script src="/__webcheck/broken.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>webcheck self-test</h1>
+      <p>Each element below breaks one rule, so each check must report it.</p>
+      <div id="wide">wide</div>
+      <div id="clip">an-unbroken-token-that-is-far-too-long-for-the-narrow-box-it-sits-in</div>
+      <button id="overlap-a" type="button">First</button>
+      <button id="overlap-b" type="button">Second</button>
+      <p id="grey">Grey text on a grey background</p>
+    </main>
+  </body>
+</html>

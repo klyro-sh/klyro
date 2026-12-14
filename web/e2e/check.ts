@@ -1,0 +1,297 @@
+/**
+ * `./zuke webcheck`: opens every view of the built web app in the installed
+ * Google Chrome, in both themes at 360, 768 and 1280px, and fails on a page
+ * that scrolls sideways, an element that escapes the page or is clipped,
+ * interactive elements that overlap, an axe WCAG A/AA violation (colour
+ * contrast included), or an error the page logs.
+ *
+ * No port is bound: every http://localhost request is answered in-process
+ * through `context.route`, with dist/ui's files under the server's own
+ * headers and the API from fixtures.ts. Before the views, a self-test page
+ * (broken.html) proves that each check fires.
+ *
+ * Node runs this file with type stripping, so relative imports use `.ts`.
+ */
+
+import { readFile } from "node:fs/promises";
+import { extname } from "node:path";
+import { fileURLToPath } from "node:url";
+import axeCore from "axe-core";
+import { type Browser, type BrowserContext, chromium, type Page, type Route } from "playwright-core";
+import { z } from "zod";
+import { FIXTURES } from "./fixtures.ts";
+import { axeCheck, clipped, escapes, overlap, pageScroll, type Problem } from "./page-checks.ts";
+
+const ROOT = new URL("../../", import.meta.url);
+const UI_DIR = fileURLToPath(new URL("dist/ui/", ROOT));
+const E2E_DIR = fileURLToPath(new URL("./", import.meta.url));
+const ORIGIN = "http://localhost";
+
+const THEMES = ["light", "dark"] as const;
+const WIDTHS = [360, 768, 1280] as const;
+const HEIGHT = 900;
+type Theme = (typeof THEMES)[number];
+
+const CHECKS = ["page-scroll", "escapes", "clipped", "overlap", "axe", "console"] as const;
+type CheckName = (typeof CHECKS)[number];
+
+interface Failure {
+  readonly path: string;
+  readonly theme: Theme;
+  readonly width: number;
+  readonly check: CheckName;
+  readonly selector: string;
+  readonly detail: string;
+}
+
+const KnownIssues = z.array(
+  z.strictObject({
+    path: z.string().startsWith("/"),
+    check: z.enum(CHECKS),
+    selector: z.string().min(1),
+    reason: z.string().min(1),
+  }),
+);
+type KnownIssue = z.infer<typeof KnownIssues>[number];
+
+const TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".woff2": "font/woff2",
+  ".json": "application/json; charset=utf-8",
+  ".ico": "image/x-icon",
+};
+
+const SELF_TEST: Readonly<Record<string, string>> = {
+  "/__webcheck/broken": "broken.html",
+  "/__webcheck/broken.css": "broken.css",
+  "/__webcheck/broken.js": "broken.js",
+};
+
+/**
+ * What check.ts uses of the compiled server. It is typed here, not as
+ * `typeof import("../../src/web/server.js")`: that would type-check all of
+ * src/ under this folder's erasableSyntaxOnly, which src/'s parameter
+ * properties fail. `loadServer` checks the shape at run time instead.
+ */
+interface ServerModule {
+  readonly SECURITY_HEADERS: Record<string, string>;
+  readonly LOCAL_PAGE_CSP: string;
+  readonly APP_ROUTES: ReadonlySet<string>;
+}
+
+/** The compiled server, loaded as build.ts loads its helpers, for the headers it sends and the routes it serves. */
+async function loadServer(): Promise<ServerModule> {
+  const mod = (await import("../../dist/web/server" + ".js")) as Partial<ServerModule>;
+  if (typeof mod.SECURITY_HEADERS !== "object" || typeof mod.LOCAL_PAGE_CSP !== "string" || !(mod.APP_ROUTES instanceof Set)) {
+    throw new Error("webcheck: dist/web/server.js no longer exports SECURITY_HEADERS, LOCAL_PAGE_CSP and APP_ROUTES; update web/e2e/check.ts");
+  }
+  return mod as ServerModule;
+}
+
+const server = await loadServer();
+
+/** Problems with the run itself: an API request with no fixture, or one the views should never send. */
+const runErrors: string[] = [];
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT";
+}
+
+async function fulfilFile(route: Route, file: string, type: string, headers: Record<string, string>): Promise<void> {
+  try {
+    await route.fulfill({ status: 200, headers: { ...headers, "Content-Type": type }, body: await readFile(file) });
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+    await route.fulfill({ status: 404, headers: { ...server.SECURITY_HEADERS, "Content-Type": "application/json; charset=utf-8" }, body: '{"error":"not found"}' });
+  }
+}
+
+/** Answers one request as the local server would, from dist/ui, the self-test files and the fixtures. */
+async function answer(route: Route, page: string): Promise<void> {
+  const request = route.request();
+  const url = new URL(request.url());
+  const path = url.pathname;
+  const json = (status: number, body: unknown) =>
+    route.fulfill({ status, headers: { ...server.SECURITY_HEADERS, "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(body) });
+
+  if (path === "/api/events") return route.fulfill({ status: 204, headers: server.SECURITY_HEADERS });
+  if (path.startsWith("/api/")) {
+    if (request.method() !== "GET") {
+      runErrors.push(`webcheck: unexpected ${request.method()} ${path} (on ${page})`);
+      return json(405, { error: "webcheck sends no fixture for this" });
+    }
+    if (!Object.hasOwn(FIXTURES, path)) {
+      runErrors.push(`webcheck: no fixture for GET ${path} (on ${page}); add one to web/e2e/fixtures.ts`);
+      return json(404, { error: "no fixture" });
+    }
+    return json(200, FIXTURES[path]);
+  }
+  const selfTest = SELF_TEST[path];
+  if (selfTest !== undefined) {
+    return fulfilFile(route, `${E2E_DIR}${selfTest}`, TYPES[extname(selfTest) || ".html"] ?? "text/html; charset=utf-8", server.SECURITY_HEADERS);
+  }
+  if (request.method() === "GET" && server.APP_ROUTES.has(path)) {
+    // Only the Sessions page runs the terminal, so only it gets the looser style policy (server.ts).
+    const headers = path === "/sessions" ? { ...server.SECURITY_HEADERS, "Content-Security-Policy": server.LOCAL_PAGE_CSP } : server.SECURITY_HEADERS;
+    return fulfilFile(route, `${UI_DIR}index.html`, "text/html; charset=utf-8", headers);
+  }
+  // serveApp's file pattern: a name in dist/ui or dist/ui/assets, never a path outside it.
+  const match = /^\/(assets\/)?([A-Za-z0-9_-][A-Za-z0-9_.-]*)$/.exec(path);
+  const type = match === null ? undefined : TYPES[extname(match[2] ?? "")];
+  if (request.method() === "GET" && match !== null && type !== undefined) {
+    return fulfilFile(route, `${UI_DIR}${match[1] ?? ""}${match[2] ?? ""}`, type, server.SECURITY_HEADERS);
+  }
+  return json(404, { error: "not found" });
+}
+
+async function launch(): Promise<Browser> {
+  const channel = process.env.WEBCHECK_CHROME_CHANNEL ?? "chrome";
+  try {
+    return await chromium.launch({ channel });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/is not found|Executable doesn't exist|not found at/i.test(message)) {
+      throw new Error("webcheck: Google Chrome not found; install it to run ./zuke webcheck");
+    }
+    throw error;
+  }
+}
+
+async function open(browser: Browser, theme: Theme, width: number): Promise<{ context: BrowserContext; page: Page; errors: string[] }> {
+  const context = await browser.newContext({ colorScheme: theme, reducedMotion: "reduce", viewport: { width, height: HEIGHT } });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(`console.error: ${message.text()}`);
+  });
+  return { context, page, errors };
+}
+
+/** Loads `path`, waits for it to settle, and runs every check. */
+async function checkPage(browser: Browser, path: string, theme: Theme, width: number): Promise<Failure[]> {
+  const { context, page, errors } = await open(browser, theme, width);
+  try {
+    const label = `${path} ${theme} ${width}`;
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, label));
+    await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    const found: Array<[CheckName, Problem[]]> = [
+      ["page-scroll", await page.evaluate(pageScroll)],
+      ["escapes", await page.evaluate(escapes)],
+      ["clipped", await page.evaluate(clipped)],
+      ["overlap", await page.evaluate(overlap)],
+    ];
+    await page.evaluate(axeCore.source);
+    found.push(["axe", await page.evaluate(axeCheck)]);
+    found.push(["console", errors.map((detail) => ({ selector: "page", detail }))]);
+    return found.flatMap(([check, problems]) => problems.map((p) => ({ path, theme, width, check, selector: p.selector, detail: p.detail })));
+  } finally {
+    await context.close();
+  }
+}
+
+function line(f: Failure): string {
+  return `${f.path} ${f.theme} ${f.width} ${f.check} ${f.selector} ${f.detail}`;
+}
+
+/** What the self-test page must report: each check, and the element it must name (any for console). */
+const SELF_TEST_EXPECTS: ReadonlyArray<{ check: CheckName; selector?: string; detail?: string }> = [
+  { check: "page-scroll", selector: "#wide" },
+  { check: "escapes", selector: "#wide" },
+  { check: "clipped", selector: "#clip" },
+  { check: "overlap", selector: "#overlap-a" },
+  { check: "axe", selector: "#grey", detail: "color-contrast" },
+  { check: "console" },
+];
+
+async function selfTest(browser: Browser): Promise<string[]> {
+  const found = await checkPage(browser, "/__webcheck/broken", "light", 360);
+  return SELF_TEST_EXPECTS.filter(
+    (e) =>
+      !found.some(
+        (f) => f.check === e.check && (e.selector === undefined || f.selector === e.selector) && (e.detail === undefined || f.detail.startsWith(e.detail)),
+      ),
+  ).map((e) => `webcheck self-test: ${e.check} did not fire`);
+}
+
+/** The views, as the app's own navigation lists them. */
+async function views(browser: Browser): Promise<string[]> {
+  const { context, page } = await open(browser, "light", 1280);
+  try {
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, "/now (reading the views)"));
+    await page.goto(`${ORIGIN}/now`, { waitUntil: "networkidle" });
+    const hrefs = await page.locator('nav[aria-label="Views"] a').evaluateAll((links) => links.map((a) => a.getAttribute("href") ?? ""));
+    return hrefs.filter((h) => h.startsWith("/"));
+  } finally {
+    await context.close();
+  }
+}
+
+async function main(): Promise<number> {
+  const known: KnownIssue[] = KnownIssues.parse(JSON.parse(await readFile(`${E2E_DIR}known-issues.json`, "utf8")));
+  const used = new Set<KnownIssue>();
+  const problems: string[] = [];
+
+  const browser = await launch();
+  try {
+    const self = await selfTest(browser);
+    if (self.length > 0) {
+      for (const p of self) console.error(p);
+      return 1;
+    }
+    console.log("webcheck self-test: every check fired");
+
+    const paths = await views(browser);
+    if (paths.length === 0) problems.push('webcheck: found no views under nav[aria-label="Views"]');
+    for (const path of paths) {
+      for (const theme of THEMES) {
+        for (const width of WIDTHS) {
+          const failures = await checkPage(browser, path, theme, width);
+          let fresh = 0;
+          let allowed = 0;
+          for (const f of failures) {
+            const entry = known.find((k) => k.path === f.path && k.check === f.check && k.selector === f.selector);
+            if (entry === undefined) {
+              fresh++;
+              problems.push(line(f));
+              console.error(line(f));
+            } else {
+              allowed++;
+              used.add(entry);
+            }
+          }
+          console.log(`${path} ${theme} ${width}: ${fresh === 0 ? "ok" : `${fresh} failed`}${allowed > 0 ? `, ${allowed} known` : ""}`);
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+
+  for (const k of known) {
+    if (!used.has(k)) problems.push(`stale known issue: ${k.path} ${k.check} ${k.selector}`);
+  }
+  for (const e of runErrors) problems.push(e);
+  if (problems.length === 0) {
+    console.log("webcheck: every view passed");
+    return 0;
+  }
+  console.error(`\nwebcheck: ${problems.length} problem(s):`);
+  for (const p of problems) console.error(p);
+  return 1;
+}
+
+try {
+  process.exitCode = await main();
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+}

@@ -1,0 +1,33 @@
+/* The webcheck self-test page: each rule below breaks one check on purpose. */
+
+#wide {
+  width: 2000px;
+}
+
+#clip {
+  width: 120px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+#overlap-a,
+#overlap-b {
+  position: absolute;
+  top: 400px;
+}
+
+#overlap-a {
+  left: 20px;
+}
+
+#overlap-b {
+  left: 40px;
+}
+
+#grey {
+  background: #888888;
+}
+
+#grey {
+  color: #999999;
+}

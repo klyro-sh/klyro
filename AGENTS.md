@@ -128,7 +128,7 @@ SPEC.md "Threat model" and "Session sandbox" are the reference. In short:
 
 ## Tests
 
-- Vitest, run by `./zuke test` (happy-dom for the web app's tests). The full check runs on macOS and Ubuntu in CI.
+- Vitest, run by `./zuke test` (happy-dom for the web app's tests). The full check runs on macOS and Ubuntu in CI. `./zuke webcheck` runs the browser checks of every view (layout, overlap, axe) in their own Linux CI job ([docs/design.md](docs/design.md) "Checks in CI").
 - No test calls the real GitHub API or the owner's account: `test/fake-github.ts` stands in for it.
 - No real sleeps: use a fake clock or an event. No real servers or subprocesses only to check how arguments are wired.
 - Build a git repo once per suite where the tests can share it, not once per test.

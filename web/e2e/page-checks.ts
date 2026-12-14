@@ -1,0 +1,150 @@
+/**
+ * The layout checks `./zuke webcheck` runs inside the page. Each function is
+ * self-contained, with no closures and no imports, because `page.evaluate`
+ * sends only the function's source to the browser; helpers are declared
+ * inside each one.
+ */
+
+/** One problem a check found: the element, as a selector, and what is wrong. */
+export interface Problem {
+  readonly selector: string;
+  readonly detail: string;
+}
+
+/** `page-scroll`: the page scrolls sideways. */
+export function pageScroll(): Problem[] {
+  const root = document.documentElement;
+  if (root.scrollWidth <= root.clientWidth) return [];
+  // Name the widest element that reaches past the right edge, so the line says where to look.
+  const name = (el: Element): string => {
+    if (el.id !== "") return `#${el.id}`;
+    const classes = [...el.classList].map((c) => `.${c}`).join("");
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return `${el.tagName.toLowerCase()}${classes}${text === "" ? "" : ` "${text}"`}`;
+  };
+  let widest: Element | undefined;
+  let right = root.clientWidth;
+  for (const el of document.body.querySelectorAll("*")) {
+    const r = el.getBoundingClientRect();
+    if (r.right > right + 1) {
+      right = r.right;
+      widest = el;
+    }
+  }
+  return [{ selector: widest === undefined ? "html" : name(widest), detail: `scrollWidth ${root.scrollWidth} > clientWidth ${root.clientWidth}` }];
+}
+
+/**
+ * `escapes`: a visible element with no ancestor that clips or scrolls sideways
+ * (`overflow-x` other than `visible`), whose box goes past the page's left or
+ * right edge by more than 1px. Only the outermost escaping element of a branch
+ * is reported, so one wide box is one line.
+ */
+export function escapes(): Problem[] {
+  const name = (el: Element): string => {
+    if (el.id !== "") return `#${el.id}`;
+    const classes = [...el.classList].map((c) => `.${c}`).join("");
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return `${el.tagName.toLowerCase()}${classes}${text === "" ? "" : ` "${text}"`}`;
+  };
+  const width = document.documentElement.clientWidth;
+  const out: Problem[] = [];
+  const walk = (el: Element): void => {
+    for (const child of el.children) {
+      const style = getComputedStyle(child);
+      if (style.display === "none") continue;
+      const r = child.getBoundingClientRect();
+      const visible = style.visibility !== "hidden" && r.width > 0 && r.height > 0;
+      if (visible && (r.left < -1 || r.right > width + 1)) {
+        out.push({ selector: name(child), detail: `left ${Math.round(r.left)} right ${Math.round(r.right)} outside 0..${width}` });
+        continue;
+      }
+      // Below a box that clips or scrolls sideways, overflow is that box's business: `clipped` covers it.
+      if (style.overflowX !== "visible") continue;
+      walk(child);
+    }
+  };
+  walk(document.body);
+  return out;
+}
+
+/** `clipped`: an element that hides its own sideways overflow, unless it ends the text with an ellipsis. */
+export function clipped(): Problem[] {
+  const name = (el: Element): string => {
+    if (el.id !== "") return `#${el.id}`;
+    const classes = [...el.classList].map((c) => `.${c}`).join("");
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return `${el.tagName.toLowerCase()}${classes}${text === "" ? "" : ` "${text}"`}`;
+  };
+  const out: Problem[] = [];
+  for (const el of document.body.querySelectorAll("*")) {
+    const style = getComputedStyle(el);
+    if (style.overflowX !== "hidden" && style.overflowX !== "clip") continue;
+    if (style.textOverflow === "ellipsis") continue;
+    if (el.scrollWidth > el.clientWidth + 1) {
+      out.push({ selector: name(el), detail: `scrollWidth ${el.scrollWidth} > clientWidth ${el.clientWidth}` });
+    }
+  }
+  return out;
+}
+
+/** `overlap`: two visible interactive elements whose boxes cross by more than 1px on both axes, where neither holds the other. */
+export function overlap(): Problem[] {
+  const name = (el: Element): string => {
+    if (el.id !== "") return `#${el.id}`;
+    const classes = [...el.classList].map((c) => `.${c}`).join("");
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return `${el.tagName.toLowerCase()}${classes}${text === "" ? "" : ` "${text}"`}`;
+  };
+  const items: Array<{ el: Element; r: DOMRect }> = [];
+  for (const el of document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])')) {
+    const style = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    if (style.visibility === "hidden" || style.display === "none" || r.width === 0 || r.height === 0) continue;
+    if (el.closest("[hidden], [inert]") !== null) continue;
+    items.push({ el, r });
+  }
+  const out: Problem[] = [];
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i];
+      const b = items[j];
+      if (a === undefined || b === undefined) continue;
+      if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+      const x = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+      const y = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+      if (x > 1 && y > 1) out.push({ selector: name(a.el), detail: `overlaps ${name(b.el)} by ${Math.round(x)}x${Math.round(y)}px` });
+    }
+  }
+  return out;
+}
+
+/**
+ * `axe`: runs axe-core's WCAG 2.0 and 2.1 A and AA rules (colour contrast
+ * included) on the whole document. axe-core must already be in the page.
+ */
+export async function axeCheck(): Promise<Problem[]> {
+  interface AxeNode {
+    target: unknown[];
+  }
+  interface AxeResult {
+    violations: Array<{ id: string; help: string; nodes: AxeNode[] }>;
+  }
+  const axe = (window as unknown as { axe: { run(context: Document, options: unknown): Promise<AxeResult> } }).axe;
+  const result = await axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] } });
+  const name = (el: Element): string => {
+    if (el.id !== "") return `#${el.id}`;
+    const classes = [...el.classList].map((c) => `.${c}`).join("");
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return `${el.tagName.toLowerCase()}${classes}${text === "" ? "" : ` "${text}"`}`;
+  };
+  const out: Problem[] = [];
+  for (const violation of result.violations) {
+    for (const node of violation.nodes) {
+      const target = node.target[node.target.length - 1];
+      const el = typeof target === "string" ? document.querySelector(target) : null;
+      out.push({ selector: el === null ? String(target) : name(el), detail: `${violation.id}: ${violation.help}` });
+    }
+  }
+  return out;
+}

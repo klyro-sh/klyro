@@ -219,6 +219,16 @@ class KlyroBuild extends Build {
           permissions: { contents: "read" },
           steps: [{ name: "Lint the workflows", run: "./zuke lintWorkflows" }],
         },
+        {
+          // The browser checks (web/e2e/check.ts), on their own: they need Google
+          // Chrome, which the runner image has and a worker's sandbox may not.
+          id: "web",
+          name: "Web checks (layout and accessibility)",
+          runsOn: "ubuntu-latest",
+          timeoutMinutes: 15,
+          permissions: { contents: "read" },
+          steps: [{ name: "Web checks", run: "./zuke webcheck" }],
+        },
       ],
     },
   });
@@ -281,6 +291,7 @@ class KlyroBuild extends Build {
     .executes(async () => {
       await TscTasks.tsc((s) => s.project("tsconfig.json").noEmit());
       await TscTasks.tsc((s) => s.project("web/tsconfig.json").noEmit());
+      await TscTasks.tsc((s) => s.project("web/e2e/tsconfig.json").noEmit());
     });
 
   test = target()
@@ -340,6 +351,21 @@ class KlyroBuild extends Build {
     .executes(async () => {
       await NodeTasks.run((s) => s.script("dist/bin.js").scriptArgs("--version"));
       await NodeTasks.run((s) => s.script("dist/bin.js").scriptArgs("config", "path"));
+    });
+
+  /**
+   * The browser checks of the built web app (web/e2e/check.ts): every view in
+   * the installed Google Chrome, in both themes at three widths, served
+   * in-process with no port bound. CI's web job runs it; it is not part of the
+   * full check, because a worker's sandbox cannot be relied on to start Chrome.
+   * ProcessTasks.run returns a non-zero exit in `code` rather than throwing.
+   */
+  webcheck = target()
+    .description("Open every view in Chrome, in both themes at 360, 768 and 1280px, and fail on layout overflow, overlap, an axe violation or a page error")
+    .dependsOn(this.compile, this.ui)
+    .executes(async () => {
+      const { code } = await ProcessTasks.run(process.execPath, (s) => s.args("web/e2e/check.ts"));
+      if (code !== 0) throw new Error(`webcheck failed (exit ${code}); the lines above name each problem`);
     });
 
   /**

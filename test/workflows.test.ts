@@ -308,6 +308,18 @@ describe("the repository's workflows", () => {
     );
   });
 
+  it("reads ci.yml's web job: ubuntu-latest, contents: read only, and ./zuke webcheck after the Zuke bootstrap", () => {
+    const root = readYamlSubset(readFileSync(new URL("ci.yml", WORKFLOWS), "utf8"));
+    const web = asMap(asMap(root.entries.get("jobs"))?.entries.get("web"));
+    expect(scalarValue(web?.entries.get("name"))).toBe("Web checks (layout and accessibility)");
+    expect(scalarValue(web?.entries.get("runs-on"))).toBe("ubuntu-latest");
+    const permissions = asMap(web?.entries.get("permissions"));
+    expect([...(permissions?.entries ?? [])]).toEqual([["contents", scalar("read")]]);
+    const steps = stepsOf(web ?? { kind: "map", entries: new Map() });
+    expect(scalarValue(steps[0]?.entries.get("uses"))?.startsWith("zuke-build/zuke@")).toBe(true);
+    expect(steps.map((s) => scalarValue(s.entries.get("run")))).toContain("./zuke webcheck");
+  });
+
   it("reads scorecard.yml's analysis job: two pinned steps, contents: read and id-token: write", () => {
     const root = readYamlSubset(readFileSync(new URL("scorecard.yml", WORKFLOWS), "utf8"));
     const jobs = asMap(root.entries.get("jobs"));

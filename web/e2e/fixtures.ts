@@ -1,0 +1,372 @@
+/**
+ * The API answers `./zuke webcheck` serves the web app, keyed by pathname (the
+ * query is ignored). Each holds made-up data that stresses layout: every list
+ * has at least two items, one title per list runs past 120 characters, and
+ * refs and branch names include an unbroken 60-character token. A view that
+ * starts a new GET on load needs a fixture here, or the run fails and names
+ * its path. Each uses `satisfies` with the type the server sends, so a rename
+ * in src/web/shared*.ts fails `./zuke typecheck`.
+ */
+
+import type { AwayView } from "../../src/web/shared-actions.ts";
+import type {
+  DecisionsResponse,
+  NowView,
+  RolesView,
+  SessionsResponse,
+  SettingsView,
+  ShippedView,
+  TicketCard,
+  UpdatesView,
+} from "../../src/web/shared.ts";
+import type { ConfigView, HealthView, ImproveView, JobsRun, RemoteView } from "../../src/web/shared-admin.ts";
+
+const AT = "2026-12-14T09:30:00.000Z";
+const EARLIER = "2026-12-14T08:05:00.000Z";
+
+/** An unbroken 60-character token, for refs and branch names that cannot wrap at a space. */
+const TOKEN = "an-unbroken-repository-name-that-never-gives-the-line-a-break";
+export const LONG_REPO = `klyro-sh/${TOKEN}`;
+export const LONG_REF = `${LONG_REPO}#4242`;
+export const LONG_BRANCH = `klyro/${TOKEN}`;
+export const LONG_TITLE =
+  "Make the settings page explain every switch it shows, with the command it runs, the default it falls back to, and what changes for the owner";
+
+const REF = "klyro-sh/klyro#167";
+const TRACK = "klyro-sh/klyro#147";
+const LONG_URL = `https://github.com/${LONG_REPO}/issues/4242`;
+
+function card(ref: string, title: string, url: string): TicketCard {
+  return { ref, title, url, askBeforeMerge: false, blocked: false, activity: { state: "working", since: EARLIER } };
+}
+
+const column = (n: number): readonly TicketCard[] => [
+  card(LONG_REF, LONG_TITLE, LONG_URL),
+  card(`klyro-sh/klyro#${n}`, "Add a short ticket", `https://github.com/klyro-sh/klyro/issues/${n}`),
+];
+
+const sessions = [
+  {
+    name: `klyro-worker-${TOKEN}`,
+    role: "worker",
+    ref: LONG_REF,
+    state: "running",
+    startedAt: EARLIER,
+    attach: `tmux -L klyro attach -t klyro-worker-${TOKEN}`,
+    activity: { state: "waiting-permission", since: EARLIER, detail: LONG_TITLE },
+    track: TRACK,
+  },
+  {
+    name: "klyro-manager-klyro-sh-klyro-147",
+    role: "manager",
+    ref: TRACK,
+    state: "running",
+    startedAt: EARLIER,
+    attach: "tmux -L klyro attach -t klyro-manager-klyro-sh-klyro-147",
+    activity: { state: "working", since: EARLIER },
+    track: TRACK,
+  },
+] as const;
+
+export const away = {
+  away: false,
+  hours: { start: "22:00", end: "07:00" },
+  timeZone: "Europe/Sofia",
+} satisfies AwayView;
+
+export const now = {
+  at: AT,
+  needsYou: [
+    { kind: "decision", text: LONG_TITLE, link: "/decisions" },
+    {
+      kind: "session",
+      text: `${LONG_REF} waits for you to trust its folder`,
+      command: `tmux -L klyro attach -t klyro-worker-${TOKEN}`,
+      actions: [{ id: "open-terminal", label: "Open terminal", session: `klyro-worker-${TOKEN}` }],
+    },
+  ],
+  tracks: [
+    {
+      ref: TRACK,
+      title: LONG_TITLE,
+      url: "https://github.com/klyro-sh/klyro/issues/147",
+      paused: false,
+      requireSignature: true,
+      fresh: true,
+      fetchedAt: AT,
+      columns: { new: column(201), ready: column(202), working: column(203), review: column(204), held: column(205), done: column(206) },
+    },
+    {
+      ref: LONG_REF,
+      title: "A short track",
+      url: LONG_URL,
+      paused: true,
+      requireSignature: false,
+      fresh: false,
+      fetchedAt: EARLIER,
+      error: "GitHub rate limited the search; this is the last good copy",
+      columns: { new: column(301), ready: column(302), working: column(303), review: column(304), held: column(305), done: column(306) },
+    },
+  ],
+  sessions,
+  health: [
+    { name: "Scheduled jobs", status: "ok", detail: "runner, clerk, daily and inbox serve are installed" },
+    { name: "Clerk", status: "warn", detail: LONG_TITLE },
+  ],
+} satisfies NowView;
+
+const decision = (id: string, question: string, status: "open" | "answered") =>
+  ({
+    decision: {
+      status,
+      postedAt: EARLIER,
+      digest: `sha256-${TOKEN}`,
+      posted: {
+        id,
+        track: TRACK,
+        ticket: LONG_REF,
+        pr: `https://github.com/${LONG_REPO}/pull/4243`,
+        session: `klyro-worker-${TOKEN}`,
+        question,
+        why: "The brief pins a version published fewer than seven days ago, which the repository's rules do not allow.",
+        evidence: [
+          { fact: "playwright-core 1.66.0 was published four days ago", source: "npm view playwright-core time" },
+          { fact: LONG_TITLE, source: LONG_BRANCH },
+        ],
+        options: [
+          { id: "older", label: "Pin the older release", effect: "Meets the rule", example: "playwright-core 1.65.2" },
+          { id: "wait", label: LONG_TITLE, effect: "The ticket waits three days", example: LONG_BRANCH },
+        ],
+        recommended: "older",
+        recommendedBecause: "It meets the rule, and the API the check uses is the same.",
+        meanwhile: "The worker writes the check against the older release.",
+        important: status === "open",
+      },
+      ...(status === "answered" ? { answer: { chosen: "older", note: "", at: AT, by: "owner" } } : {}),
+    },
+    needsSignature: status === "open",
+    signature: { state: status === "answered" ? "signed" : "unsigned" },
+    settled: status === "answered",
+  }) as const;
+
+export const decisions = {
+  decisions: [decision("track-147-pin-age", LONG_TITLE, "open"), decision("track-147-short", "Pin the older release?", "answered")],
+  passkey: true,
+} satisfies DecisionsResponse;
+
+export const shipped = {
+  days: [
+    {
+      date: "2026-12-14",
+      items: [
+        { track: TRACK, ticket: LONG_REF, title: LONG_TITLE, pr: `https://github.com/${LONG_REPO}/pull/4243`, at: AT, detail: "merged" },
+        { track: TRACK, ticket: REF, title: "Short title", pr: "https://github.com/klyro-sh/klyro/pull/210", at: EARLIER, detail: "merged" },
+      ],
+    },
+    {
+      date: "2026-12-13",
+      items: [
+        { track: LONG_REF, title: LONG_TITLE, at: EARLIER, detail: "accepted" },
+        { track: TRACK, ticket: REF, at: EARLIER, detail: "merged" },
+      ],
+    },
+  ],
+  timeZone: "Europe/Sofia",
+  total: 4,
+  unread: [LONG_REF, TRACK],
+} satisfies ShippedView;
+
+const role = { model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off" } as const;
+const switches = {
+  autoMerge: false,
+  requireSignature: true,
+  scenarioBeforeMerge: true,
+  requireBriefReview: true,
+  paused: false,
+  readyFloor: 2,
+  qualityGate: true,
+  holdNewDependencies: true,
+} as const;
+
+export const settings = {
+  settings: {
+    maxWorkingSessions: 3,
+    timeZone: "Europe/Sofia",
+    awayHours: { start: "22:00", end: "07:00" },
+    manager: role,
+    worker: { ...role, small: { model: "sonnet", effort: null } },
+    triage: { ...role, model: null, effort: null },
+  },
+  tracks: [
+    { ref: LONG_REF, switches },
+    { ref: TRACK, switches: { ...switches, autoMerge: true, paused: true } },
+  ],
+  log: [
+    { at: AT, by: "page", command: `klyro track set ${LONG_REF} qualityGate true`, note: LONG_TITLE },
+    { at: EARLIER, by: "cli", command: "klyro config set maxWorkingSessions 3" },
+  ],
+} satisfies SettingsView;
+
+export const roles = {
+  roles: [
+    { name: "manager", kind: "session", model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off", shipped: LONG_TITLE, additions: "" },
+    {
+      name: "klyro-code-reviewer",
+      kind: "agent",
+      model: null,
+      shippedModel: "opus",
+      tools: "Read, Grep, Glob",
+      shipped: "Reviews one diff.",
+      additions: `Name the file and line, such as ${LONG_BRANCH}.`,
+    },
+  ],
+  maxAdditions: 4000,
+  passkey: true,
+} satisfies RolesView;
+
+export const sessionsList = { sessions } satisfies SessionsResponse;
+
+const change = (n: number, text: string) =>
+  ({ type: "change", text, file: `changes/${n === 1 ? TOKEN : "short"}.md`, commit: `${n}`.repeat(40), date: AT, pr: 200 + n }) as const;
+
+export const updates = {
+  commit: "a".repeat(40),
+  built: "a".repeat(40),
+  upstream: "origin/main",
+  behind: 2,
+  fetchedAt: AT,
+  available: [change(1, LONG_TITLE), change(2, "A short entry.")],
+  installed: [change(3, LONG_TITLE), change(4, `Branch ${LONG_BRANCH} merged.`)],
+  unlisted: 1,
+  repoUrl: "https://github.com/klyro-sh/klyro",
+  log: [`fetched ${LONG_BRANCH}`, "done"],
+} satisfies UpdatesView;
+
+export const health = {
+  at: AT,
+  checks: [
+    { name: "Scheduled jobs", status: "ok", detail: "installed" },
+    {
+      name: LONG_TITLE,
+      status: "fail",
+      detail: `The clone at ${LONG_BRANCH} is not clean.`,
+      fixes: [
+        { kind: "action", action: "janitor-run", label: "Clean up now", command: "klyro janitor run" },
+        { kind: "command", command: `git -C ~/.local/state/klyro/repos/${LONG_REPO} status`, why: "Only you can decide what to keep." },
+      ],
+    },
+  ],
+  passkey: true,
+} satisfies HealthView;
+
+export const healthJobs = {} satisfies { run?: JobsRun };
+
+export const improve = {
+  enabled: true,
+  friction: [
+    {
+      id: "f1",
+      at: AT,
+      session: `klyro-worker-${TOKEN}`,
+      what: LONG_TITLE,
+      workaround: "Pinned the older release",
+      cause: "The brief named a new release",
+      status: "open",
+      detail: "",
+    },
+    {
+      id: "f2",
+      at: EARLIER,
+      session: "klyro-manager-klyro-sh-klyro-147",
+      what: "slow: the search took a minute",
+      workaround: "Waited",
+      cause: "",
+      status: "handled",
+      detail: "",
+      handled: { outcome: "fixed", detail: "Cached the search", at: AT, by: "triage" },
+    },
+  ],
+  pending: 1,
+  runs: [
+    { startedAt: AT, pending: 2, handled: { fixed: 1 }, acted: 1, usage: { requests: 4, inputTokens: 12000, outputTokens: 800 } },
+    { startedAt: EARLIER, pending: 0, handled: {}, acted: 0 },
+  ],
+  triage: { paused: false, idleRuns: 1, stopAfter: 5 },
+  scorecard: { file: "scorecard-2026-12-14.md", text: `# Scorecard\n\n${LONG_TITLE}\n\n${LONG_BRANCH}` },
+  findings: [
+    {
+      id: "F1",
+      repo: LONG_REPO,
+      priority: "low",
+      where: `src/${TOKEN}.ts:12`,
+      what: LONG_TITLE,
+      seen: 2,
+      firstSeen: EARLIER,
+      lastSeen: AT,
+      tracks: [TRACK, LONG_REF],
+    },
+    { id: "F2", repo: "klyro-sh/klyro", priority: "unrated", where: "src/a.ts", what: "A short finding", seen: 1, firstSeen: AT, lastSeen: AT, tracks: [TRACK] },
+  ],
+} satisfies ImproveView;
+
+export const config = {
+  configFile: "~/.config/klyro/config.json",
+  stateDir: "~/.local/state/klyro",
+  fields: [
+    { key: "maxWorkingSessions", group: "general", type: "integer", nullable: false, min: 1, max: 20, value: "3", default: "2", set: true, signed: false },
+    {
+      key: "sessions.network.allow",
+      group: "sessions",
+      type: "list",
+      nullable: false,
+      value: JSON.stringify([`${TOKEN}.example.com`, "registry.npmjs.org"]),
+      default: "[]",
+      set: true,
+      signed: true,
+    },
+    {
+      key: "sessions.manager.model",
+      group: "sessions",
+      type: "enum",
+      nullable: true,
+      choices: ["haiku", "sonnet", "opus", "fable"],
+      value: '"opus"',
+      set: true,
+      signed: false,
+      readOnly: LONG_TITLE,
+    },
+  ],
+  passkey: true,
+} satisfies ConfigView;
+
+export const remote = {
+  enabled: true,
+  login: "owner@example.com",
+  localUrl: "http://localhost:4319",
+  remoteUrl: `https://${TOKEN}.tail0000.ts.net`,
+  route: { ok: true, detail: "tailscale serve routes /klyro to the listener" },
+  httpsPort: 443,
+  keys: [
+    { id: "k1", label: LONG_TITLE, origin: `https://${TOKEN}.tail0000.ts.net`, registeredAt: EARLIER },
+    { id: "k2", label: "Phone", origin: "https://box.tail0000.ts.net", registeredAt: AT },
+  ],
+  passkey: { registered: true, registeredAt: EARLIER },
+  full: false,
+} satisfies RemoteView;
+
+/** Every GET a view makes on load, by pathname. */
+export const FIXTURES: Readonly<Record<string, unknown>> = {
+  "/api/away": away,
+  "/api/now": now,
+  "/api/decisions": decisions,
+  "/api/shipped": shipped,
+  "/api/settings": settings,
+  "/api/roles": roles,
+  "/api/sessions": sessionsList,
+  "/api/updates": updates,
+  "/api/health": health,
+  "/api/health/jobs": healthJobs,
+  "/api/improve": improve,
+  "/api/admin/config": config,
+  "/api/admin/remote": remote,
+};
