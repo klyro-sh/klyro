@@ -92,6 +92,11 @@ describe("design tokens", async () => {
     expect(contrast("#000000", "#ffffff")).toBeCloseTo(21, 5);
     expect(contrast("#777777", "#ffffff")).toBeCloseTo(4.48, 2);
   });
+
+  it("refuses a colour it cannot read, so no pair passes unchecked", () => {
+    for (const unread of ["rgb(200 200 200)", "grey", "#abcd", "#11223344", ""]) expect(() => contrast(unread, "#ffffff")).toThrow(/not a #rgb or #rrggbb colour/);
+    expect(contrast("#fff", "#000")).toBeCloseTo(21, 5);
+  });
 });
 
 describe("the literal rule", () => {

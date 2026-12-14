@@ -139,8 +139,9 @@ function luminance(hex: string): number {
   return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
 }
 
-/** WCAG 2 contrast ratio of two #rgb or #rrggbb colours. */
+/** WCAG 2 contrast ratio of two #rgb or #rrggbb colours; throws on any other form, so a check never passes on a value it cannot read. */
 export function contrast(a: string, b: string): number {
+  for (const colour of [a, b]) if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(colour)) throw new Error(`not a #rgb or #rrggbb colour: "${colour}"`);
   const [x, y] = [luminance(a), luminance(b)];
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
