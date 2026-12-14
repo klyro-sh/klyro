@@ -198,6 +198,266 @@ describe("Decisions", () => {
     expect(await screen.findByText(/Not answered: this browser cannot use passkeys/)).toBeTruthy();
     expect(calls.some((c) => c.path.endsWith("/answer"))).toBe(false);
   });
+
+  describe("one signed answer to several trust decisions", () => {
+    let get: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      vi.stubGlobal("PublicKeyCredential", { parseCreationOptionsFromJSON: (o: unknown) => o, parseRequestOptionsFromJSON: (o: unknown) => o });
+      get = vi.fn(async () => ({ toJSON: () => ({ id: "cred" }) }));
+      Object.defineProperty(navigator, "credentials", { value: { get }, configurable: true });
+      at("/decisions");
+    });
+
+    afterEach(() => {
+      Reflect.deleteProperty(navigator, "credentials");
+    });
+
+    const trust = (id: string, extra: { status?: "open" | "answered" | "withdrawn"; digest?: string; answered?: boolean } = {}): DecisionViewJson => {
+      const view = decision(id, { askFirst: "trust-folder", needsSignature: true });
+      return {
+        ...view,
+        decision: {
+          ...view.decision,
+          status: extra.status ?? "open",
+          digest: extra.digest ?? view.decision.digest,
+          posted: {
+            ...view.decision.posted,
+            options: [
+              { id: "trust", label: "Trust it", effect: "The worker goes on.", example: "Starts at once." },
+              { id: "dont-trust", label: "Do not trust it", effect: "The worker stops.", example: "Waits for you." },
+            ],
+            recommended: "trust",
+          },
+          ...(extra.answered === true ? { answer: { chosen: "trust", note: "", at: "2026-12-10T10:05:00Z", by: "page" } } : {}),
+        },
+        settled: extra.answered === true,
+      };
+    };
+    const challenged = () => calls.some((c) => c.path === "/api/decision-batch/challenge");
+    const box = (id: string) => within(screen.getByRole("article", { name: `Question ${id}?` })).queryByRole("checkbox", { name: "Select for one signed answer" }) as HTMLInputElement | null;
+    const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+    const checkBoth = async () => {
+      await screen.findByRole("article", { name: "Question trust-a?" });
+      fireEvent.click(box("trust-b")!);
+      fireEvent.click(box("trust-a")!);
+      expect(screen.getByText("2 selected")).toBeTruthy();
+    };
+
+    it("offers a checkbox only on open trust decisions, and a bar with nothing selected yet", async () => {
+      routes["GET /api/decisions"] = { decisions: [trust("trust-a"), trust("trust-b"), decision("cache")], passkey: true };
+      render(<App />);
+      await screen.findByRole("article", { name: "Question trust-a?" });
+      expect(screen.getAllByRole("checkbox", { name: "Select for one signed answer" }).length).toBe(2);
+      expect(box("trust-a")).toBeTruthy();
+      expect(box("trust-b")).toBeTruthy();
+      expect(box("cache")).toBeNull();
+      const bar = screen.getByRole("group", { name: "Answer selected trust decisions" });
+      expect(within(bar).getByText("0 selected").getAttribute("aria-live")).toBe("polite");
+      expect(button("Trust selected").disabled).toBe(true);
+      expect(button("Don't trust selected").disabled).toBe(true);
+      for (const id of ["trust-a", "trust-b"]) {
+        const describedBy = box(id)!.getAttribute("aria-describedby");
+        expect(document.getElementById(describedBy!)?.textContent).toBe(`Question ${id}?`);
+      }
+    });
+
+    it("shows no bar without a trust decision", async () => {
+      routes["GET /api/decisions"] = { decisions: [decision("cache")], passkey: true };
+      render(<App />);
+      await screen.findByRole("article", { name: "Question cache?" });
+      expect(screen.queryByRole("button", { name: "Trust selected" })).toBeNull();
+      expect(screen.queryByText("0 selected")).toBeNull();
+    });
+
+    it("offers no batch over Tailscale without a passkey for the page", async () => {
+      routes["GET /api/decisions"] = { decisions: [trust("trust-a")], passkey: false, remote: true };
+      render(<App remote />);
+      await screen.findByRole("article", { name: "Question trust-a?" });
+      expect(box("trust-a")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Trust selected" })).toBeNull();
+    });
+
+    it("answers the selected decisions with one passkey prompt, sending only ids, digests and the option", async () => {
+      routes["GET /api/decisions"] = { decisions: [trust("trust-a"), trust("trust-b")], passkey: true };
+      routes["POST /api/decision-batch/challenge"] = { challenge: "abc" };
+      routes["POST /api/decision-batch/answer"] = { decisions: [trust("trust-a"), trust("trust-b")], told: true };
+      render(<App />);
+      await checkBoth();
+      await act(async () => fireEvent.click(button("Trust selected")));
+      expect(await screen.findByText("Answered 2 decisions.")).toBeTruthy();
+      const entries = [
+        { id: "trust-a", digest: "digest-trust-a" },
+        { id: "trust-b", digest: "digest-trust-b" },
+      ];
+      expect(get).toHaveBeenCalledTimes(1);
+      const challenges = calls.filter((c) => c.path === "/api/decision-batch/challenge");
+      expect(challenges.map((c) => c.body)).toEqual([{ entries, chosen: "trust" }]);
+      const answers = calls.filter((c) => c.path === "/api/decision-batch/answer");
+      expect(answers.map((c) => c.body)).toEqual([{ entries, chosen: "trust", assertion: { id: "cred" } }]);
+      expect(calls.some((c) => /^\/api\/decisions\/[^/]+\/(challenge|answer)$/.test(c.path))).toBe(false);
+      const answerAt = calls.findIndex((c) => c.path === "/api/decision-batch/answer");
+      await waitFor(() => expect(calls.slice(answerAt + 1).some((c) => c.path === "/api/decisions")).toBe(true));
+      expect(box("trust-a")!.checked).toBe(false);
+      expect(box("trust-b")!.checked).toBe(false);
+    });
+
+    it("says 1 decision while it waits for the passkey and once it is answered", async () => {
+      routes["GET /api/decisions"] = { decisions: [trust("trust-a"), trust("trust-b")], passkey: true };
+      routes["POST /api/decision-batch/challenge"] = { challenge: "abc" };
+      routes["POST /api/decision-batch/answer"] = { decisions: [trust("trust-a")], told: true };
+      let sign: (value: unknown) => void = () => undefined;
+      get.mockImplementation(() => new Promise((resolve) => (sign = resolve)));
+      render(<App />);
+      await screen.findByRole("article", { name: "Question trust-a?" });
+      fireEvent.click(box("trust-a")!);
+      await act(async () => fireEvent.click(button("Trust selected")));
+      expect(await screen.findByText("Waiting for your passkey to answer 1 decision…")).toBeTruthy();
+      await act(async () => sign({ toJSON: () => ({ id: "cred" }) }));
+      expect(await screen.findByText("Answered 1 decision.")).toBeTruthy();
+    });
+
+    it("says when the track's manager could not be told", async () => {
+      routes["GET /api/decisions"] = { decisions: [trust("trust-a"), trust("trust-b")], passkey: true };
+      routes["POST /api/decision-batch/challenge"] = { challenge: "abc" };
+      routes["POST /api/decision-batch/answer"] = { decisions: [trust("trust-a"), trust("trust-b")], told: false };
+      render(<App />);
+      await checkBoth();
+      await act(async () => fireEvent.click(button("Trust selected")));
+      expect(await screen.findByText("Answered 2 decisions; the track's manager could not be told and finds the answers when it next looks.")).toBeTruthy();
+    });
+
+    it("sends dont-trust in both requests for Don't trust selected", async () => {
+      routes["GET /api/decisions"] = { decisions: [trust("trust-a"), trust("trust-b")], passkey: true };
+      routes["POST /api/decision-batch/challenge"] = { challenge: "abc" };
+      routes["POST /api/decision-batch/answer"] = { decisions: [trust("trust-a")], told: true };
+      render(<App />);
+      await screen.findByRole("article", { name: "Question trust-a?" });
+      fireEvent.click(box("trust-a")!);
+      await act(async () => fireEvent.click(button("Don't trust selected")));
+      expect(await screen.findByText("Answered 1 decision.")).toBeTruthy();
+      const bodies = calls.filter((c) => c.path.startsWith("/api/decision-batch/")).map((c) => (c.body as { chosen: string }).chosen);
+      expect(bodies).toEqual(["dont-trust", "dont-trust"]);
+    });
+
+    it("disables every answer while the passkey prompt is open, and a second click sends nothing", async () => {
+      routes["GET /api/decisions"] = { decisions: [trust("trust-a"), trust("trust-b")], passkey: true };
+      routes["POST /api/decision-batch/challenge"] = { challenge: "abc" };
+      let sign: (value: unknown) => void = () => undefined;
+      get.mockImplementation(() => new Promise((resolve) => (sign = resolve)));
+      render(<App />);
+      await checkBoth();
+      await act(async () => fireEvent.click(button("Trust selected")));
+      expect(await screen.findByText("Waiting for your passkey to answer 2 decisions…")).toBeTruthy();
+      expect(button("Trust selected").disabled).toBe(true);
+      expect(button("Don't trust selected").disabled).toBe(true);
+      expect(box("trust-a")!.disabled).toBe(true);
+      expect(box("trust-b")!.disabled).toBe(true);
+      for (const id of ["trust-a", "trust-b"]) {
+        const signs = within(screen.getByRole("article", { name: `Question ${id}?` })).getAllByRole("button", { name: /^Sign: / }) as HTMLButtonElement[];
+        expect(signs.length).toBe(2);
+        expect(signs.every((b) => b.disabled)).toBe(true);
+      }
+      await act(async () => fireEvent.click(button("Trust selected")));
+      expect(calls.filter((c) => c.path === "/api/decision-batch/challenge").length).toBe(1);
+      await act(async () => sign({ toJSON: () => ({ id: "cred" }) }));
+    });
+
+    it("sends one batch for two clicks before the page re-renders", async () => {
+      routes["GET /api/decisions"] = { decisions: [trust("trust-a"), trust("trust-b")], passkey: true };
+      routes["POST /api/decision-batch/challenge"] = { challenge: "abc" };
+      routes["POST /api/decision-batch/answer"] = { decisions: [trust("trust-a"), trust("trust-b")], told: true };
+      render(<App />);
+      await checkBoth();
+      const trustSelected = button("Trust selected");
+      await act(async () => {
+        fireEvent.click(trustSelected);
+        fireEvent.click(trustSelected);
+      });
+      expect(await screen.findByText("Answered 2 decisions.")).toBeTruthy();
+      expect(calls.filter((c) => c.path === "/api/decision-batch/challenge").length).toBe(1);
+      expect(get).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the selection when the answer is refused, and never shows the assertion", async () => {
+      routes["GET /api/decisions"] = { decisions: [trust("trust-a"), trust("trust-b")], passkey: true };
+      routes["POST /api/decision-batch/challenge"] = { challenge: "abc" };
+      render(<App />);
+      await checkBoth();
+      await act(async () => fireEvent.click(button("Trust selected")));
+      const status = await screen.findByText("Not answered: no route POST /api/decision-batch/answer");
+      expect(status.textContent).not.toContain("cred");
+      expect(box("trust-a")!.checked).toBe(true);
+      expect(box("trust-b")!.checked).toBe(true);
+    });
+
+    it("keeps the selection when the reload after a refused answer fails too", async () => {
+      routes["GET /api/decisions"] = { decisions: [trust("trust-a"), trust("trust-b")], passkey: true };
+      routes["POST /api/decision-batch/challenge"] = { challenge: "abc" };
+      const stub = globalThis.fetch;
+      vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
+        if (path === "/api/decisions" && challenged()) {
+          calls.push({ path, headers: init.headers as Record<string, string> });
+          return new Response(JSON.stringify({ error: "down" }), { status: 500 });
+        }
+        return stub(path, init);
+      });
+      render(<App />);
+      await checkBoth();
+      await act(async () => fireEvent.click(button("Trust selected")));
+      expect(await screen.findByText("Not answered: no route POST /api/decision-batch/answer")).toBeTruthy();
+      expect(box("trust-a")!.checked).toBe(true);
+      expect(box("trust-b")!.checked).toBe(true);
+    });
+
+    it("drops a decision withdrawn meanwhile from the selection without counting it", async () => {
+      routes["GET /api/decisions"] = () => ({ decisions: [trust("trust-a", challenged() ? { status: "withdrawn" } : {}), trust("trust-b")], passkey: true });
+      routes["POST /api/decision-batch/challenge"] = { challenge: "abc" };
+      render(<App />);
+      await checkBoth();
+      await act(async () => fireEvent.click(button("Trust selected")));
+      expect(await screen.findByText("Not answered: no route POST /api/decision-batch/answer")).toBeTruthy();
+      expect(box("trust-a")).toBeNull();
+      expect(box("trust-b")!.checked).toBe(true);
+    });
+
+    it("says how many were answered when an error came partway", async () => {
+      routes["GET /api/decisions"] = () => ({ decisions: [trust("trust-a", challenged() ? { status: "answered", answered: true } : {}), trust("trust-b")], passkey: true });
+      routes["POST /api/decision-batch/challenge"] = { challenge: "abc" };
+      render(<App />);
+      await checkBoth();
+      await act(async () => fireEvent.click(button("Trust selected")));
+      expect(await screen.findByText("Answered 1 of 2 decisions before an error: no route POST /api/decision-batch/answer. The rest stay selected.")).toBeTruthy();
+      expect(box("trust-b")!.checked).toBe(true);
+      expect(within(screen.getByRole("article", { name: "Question trust-a?" })).queryByRole("checkbox")).toBeNull();
+    });
+
+    it("drops a selected decision the list no longer shows", async () => {
+      const answeredCache = () => calls.some((c) => c.path === "/api/decisions/cache/answer");
+      routes["GET /api/decisions"] = () => ({ decisions: answeredCache() ? [trust("trust-b"), decision("cache")] : [trust("trust-a"), trust("trust-b"), decision("cache")], passkey: true });
+      routes["POST /api/decisions/cache/answer"] = { told: true };
+      render(<App />);
+      await screen.findByRole("article", { name: "Question trust-a?" });
+      fireEvent.click(box("trust-a")!);
+      expect(screen.getByText("1 selected")).toBeTruthy();
+      await act(async () => fireEvent.click(within(screen.getByRole("article", { name: "Question cache?" })).getByRole("button", { name: "Choose: Cache on disk" })));
+      await waitFor(() => expect(screen.queryByRole("article", { name: "Question trust-a?" })).toBeNull());
+      expect(screen.getByText("0 selected")).toBeTruthy();
+    });
+
+    it("unchecks a decision whose question changed after it was checked", async () => {
+      const answeredCache = () => calls.some((c) => c.path === "/api/decisions/cache/answer");
+      routes["GET /api/decisions"] = () => ({ decisions: [trust("trust-a", answeredCache() ? { digest: "digest-trust-a-2" } : {}), decision("cache")], passkey: true });
+      routes["POST /api/decisions/cache/answer"] = { told: true };
+      render(<App />);
+      await screen.findByRole("article", { name: "Question trust-a?" });
+      fireEvent.click(box("trust-a")!);
+      expect(screen.getByText("1 selected")).toBeTruthy();
+      await act(async () => fireEvent.click(within(screen.getByRole("article", { name: "Question cache?" })).getByRole("button", { name: "Choose: Cache on disk" })));
+      await waitFor(() => expect(screen.getByText("0 selected")).toBeTruthy());
+      expect(box("trust-a")!.checked).toBe(false);
+    });
+  });
 });
 
 const settingsView: SettingsView = {

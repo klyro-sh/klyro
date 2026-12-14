@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import type { DecisionsResponse, DecisionViewJson } from "../../../src/web/shared";
 import { useActions } from "../action-dialog";
 import { api } from "../api";
@@ -10,12 +10,109 @@ interface Status {
   readonly error: boolean;
 }
 
+/** A batch answer that failed, kept until the list reloaded after it shows what was written. */
+interface FailedBatch {
+  readonly ids: readonly string[];
+  readonly chosen: string;
+  readonly message: string;
+}
+
+/** "1 decision", "2 decisions". */
+function decisions(n: number): string {
+  return `${n} decision${n === 1 ? "" : "s"}`;
+}
+
 export function Decisions() {
   const [all, setAll] = useState(false);
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
   const polled = usePoll(() => api<DecisionsResponse>(`/api/decisions${all ? "?all=1" : ""}`), 15_000, { key: String(all), on: ["decision"] });
+  // Trust decisions picked for one signed answer: each id with the digest its card showed when it was checked.
+  const [selected, setSelected] = useState<ReadonlyMap<string, string>>(new Map());
+  const [failed, setFailed] = useState<FailedBatch>();
+  // The double-submit guard: set before the first await, so a second click before React re-renders finds it.
+  const inFlight = useRef(false);
+
+  // A card that is no longer selectable, or whose question changed after it was checked, leaves the selection.
+  useEffect(() => {
+    const list = polled.data;
+    if (list === undefined) return;
+    const byId = new Map(list.decisions.map((v) => [v.decision.posted.id, v]));
+    setSelected((prev) => {
+      const next = new Map(
+        [...prev].filter(([id, digest]) => {
+          const view = byId.get(id);
+          return view !== undefined && selectable(view, list) && view.decision.digest === digest;
+        }),
+      );
+      return next.size === prev.size ? prev : next;
+    });
+  }, [polled.data]);
+
+  // Says what a failed batch left answered, from the list reloaded after it (or the old list when that reload failed).
+  useEffect(() => {
+    if (failed === undefined) return;
+    setFailed(undefined);
+    const list = polled.data;
+    const byId = new Map((list?.decisions ?? []).map((v) => [v.decision.posted.id, v]));
+    const stillSelectable = (id: string) => {
+      const view = byId.get(id);
+      return view !== undefined && list !== undefined && selectable(view, list);
+    };
+    const k = failed.ids.filter((id) => byId.get(id)?.decision.answer?.chosen === failed.chosen && !stillSelectable(id)).length;
+    const n = failed.ids.length;
+    // An id neither answered nor selectable any more (withdrawn, gone, answered otherwise) is dropped uncounted.
+    setSelected((prev) => {
+      const next = new Map([...prev].filter(([id]) => k !== n && (!failed.ids.includes(id) || stillSelectable(id))));
+      return next.size === prev.size ? prev : next;
+    });
+    if (k === 0) setStatus({ text: `Not answered: ${failed.message}`, error: true });
+    else if (k < n) setStatus({ text: `Answered ${k} of ${n} decisions before an error: ${failed.message}. The rest stay selected.`, error: true });
+    else setStatus({ text: `Answered ${decisions(n)}, then an error: ${failed.message}.`, error: true });
+  }, [polled.data, failed]);
+
+  const select = (view: DecisionViewJson, checked: boolean) =>
+    setSelected((prev) => {
+      const next = new Map(prev);
+      if (checked) next.set(view.decision.posted.id, view.decision.digest);
+      else next.delete(view.decision.posted.id);
+      return next;
+    });
+
+  /**
+   * Answers every selected trust decision with one passkey signature. The body
+   * holds only ids, the digests the owner saw and the option: the server reads
+   * each decision from its own file and rebuilds the list it signs.
+   */
+  const answerBatch = async (chosen: string) => {
+    if (inFlight.current || selected.size === 0) return;
+    inFlight.current = true;
+    setBusy(true);
+    // Built once: a change to the selection during the request does not touch what is signed and sent.
+    const entries = [...selected].map(([id, digest]) => ({ id, digest })).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    setStatus({ text: `Waiting for your passkey to answer ${decisions(entries.length)}…`, error: false });
+    try {
+      const options = await api("/api/decision-batch/challenge", { entries, chosen });
+      const assertion = await signWithPasskey(options);
+      const result = await api<{ decisions: readonly DecisionViewJson[]; told: boolean }>("/api/decision-batch/answer", { entries, chosen, assertion });
+      const n = result.decisions.length;
+      setStatus({
+        text: result.told ? `Answered ${decisions(n)}.` : `Answered ${decisions(n)}; the track's manager could not be told and finds the answers when it next looks.`,
+        error: false,
+      });
+      setSelected(new Map());
+      await polled.reload();
+    } catch (e) {
+      const message = (e as Error).message;
+      // reload catches its own errors, so the batch is settled on the reloaded list, or the old one when the reload failed.
+      await polled.reload();
+      setFailed({ ids: entries.map((entry) => entry.id), chosen, message });
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
 
   const registerPasskey = async () => {
     try {
@@ -59,6 +156,7 @@ export function Decisions() {
 
   const data = polled.data;
   const views = data?.decisions ?? [];
+  const anySelectable = data !== undefined && views.some((v) => selectable(v, data));
   const groups = [
     { title: undefined, views: views.filter((v) => groupOf(v) === "open") },
     { title: "Answered, not acted on yet", views: views.filter((v) => groupOf(v) === "answered") },
@@ -92,6 +190,17 @@ export function Decisions() {
           </button>
         </div>
       )}
+      {anySelectable && (
+        <div role="group" aria-label="Answer selected trust decisions" className="notice">
+          <span aria-live="polite">{selected.size} selected</span>{" "}
+          <button type="button" disabled={busy || selected.size === 0} onClick={() => void answerBatch("trust")}>
+            Trust selected
+          </button>{" "}
+          <button type="button" className="secondary" disabled={busy || selected.size === 0} onClick={() => void answerBatch("dont-trust")}>
+            Don't trust selected
+          </button>
+        </div>
+      )}
       {polled.error !== undefined && <p className="status error">Could not load decisions: {polled.error}</p>}
       {data === undefined && polled.error === undefined && <p className="muted">Loading…</p>}
       {data !== undefined && groups[0]?.views.length === 0 && <p className="empty">Nothing waits for you.</p>}
@@ -108,6 +217,9 @@ export function Decisions() {
                     busy={busy}
                     remote={data.remote === true}
                     passkey={data.passkey}
+                    selectable={selectable(view, data)}
+                    selected={selected.has(view.decision.posted.id)}
+                    onSelect={(checked) => select(view, checked)}
                     onAnswer={(chosen, note) => void answer(view, chosen, note)}
                   />
                 ))}
@@ -126,6 +238,15 @@ function groupOf(view: DecisionViewJson): "open" | "answered" | "past" {
   const d = view.decision;
   if (d.status === "withdrawn" || d.acted !== undefined) return "past";
   return view.settled ? "answered" : "open";
+}
+
+/**
+ * Whether a card can join one signed answer: an open trust decision this page
+ * can sign. Over Tailscale with no passkey registered for the page, none can.
+ */
+function selectable(view: DecisionViewJson, list: DecisionsResponse): boolean {
+  const localhostOnly = list.remote === true && !list.passkey && view.needsSignature;
+  return view.decision.posted.askFirst === "trust-folder" && groupOf(view) === "open" && !localhostOnly;
 }
 
 /** An answered decision: what was chosen and who acts on it next. */
@@ -156,6 +277,9 @@ function DecisionCard({
   busy,
   remote,
   passkey,
+  selectable,
+  selected,
+  onSelect,
   onAnswer,
 }: {
   view: DecisionViewJson;
@@ -164,6 +288,10 @@ function DecisionCard({
   remote: boolean;
   /** A passkey is registered for this page. */
   passkey: boolean;
+  /** The card can join one signed answer to several trust decisions. */
+  selectable: boolean;
+  selected: boolean;
+  onSelect: (checked: boolean) => void;
   onAnswer: (chosen: string, note: string) => void;
 }) {
   const d = view.decision;
@@ -179,11 +307,12 @@ function DecisionCard({
   const ordered = [...p.options].sort((a, b) => (a.id === p.recommended ? -1 : b.id === p.recommended ? 1 : 0));
   const signed = view.signature.state === "signed";
   const [expanded, setExpanded] = useState(false);
+  const questionId = useId();
   if (groupOf(view) === "answered" && !expanded) return <AnsweredCard view={view} onExpand={() => setExpanded(true)} />;
 
   return (
     <article className={open ? "card" : "card done"} aria-label={p.question}>
-      <h2>{p.question}</h2>
+      <h2 id={questionId}>{p.question}</h2>
       <p className="meta">
         {p.track}
         {p.ticket !== undefined && ` · ${p.ticket}`}
@@ -206,6 +335,11 @@ function DecisionCard({
         {d.acted !== undefined && <span className="badge">acted on</span>}
         {d.answer !== undefined && view.needsSignature && <span className={signed ? "badge agree" : "badge disagree"}>{signed ? "signed" : "not signed"}</span>}
       </div>
+      {selectable && (
+        <label className="toggle">
+          <input type="checkbox" checked={selected} disabled={busy} aria-describedby={questionId} onChange={(e) => onSelect(e.target.checked)} /> Select for one signed answer
+        </label>
+      )}
       <h3>Why you</h3>
       <p>{p.why}</p>
       <h3>What was checked</h3>
