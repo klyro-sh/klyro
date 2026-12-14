@@ -61,7 +61,7 @@ flowchart LR
 | Path | What lives there |
 | --- | --- |
 | `src/bin.ts`, `src/cli.ts` | The `klyro` entry point and the commander program. |
-| `src/commands/` | One file per command group: `tracks` (and `ticket`), `briefs` (and `hook`), `sessions` (and `worker`), `pipeline` (runner, clerk, events), `decisions` (decision, inbox, passkey), `checks` (quality gate), `roles`, `remote`, `janitor`, `findings`, `overlaps` (the overlap check and accepting a pair), `extras` (away, snapshot, friction, triage, scorecard, stats, daily). One exception: `admin.ts` registers no command; it builds the admin pages' service for `klyro inbox serve`. |
+| `src/commands/` | One file per command group: `tracks` (and `ticket`), `briefs` (and `hook`), `sessions` (and `worker`), `pipeline` (runner, clerk, events), `decisions` (decision, inbox, passkey), `checks` (quality gate), `roles`, `remote`, `janitor`, `findings`, `memory` (remember, recall), `overlaps` (the overlap check and accepting a pair), `extras` (away, snapshot, friction, triage, scorecard, stats, daily). One exception: `admin.ts` registers no command; it builds the admin pages' service for `klyro inbox serve`. |
 | `src/refusal.ts` | `Refusal` and `InvalidRequest`: errors the CLI prints and the server answers with 409 and 400. |
 | `src/context.ts` | Builds services from `ContextDeps`; the one place commands and the server get them. |
 | `src/config.ts`, `src/settings.ts`, `src/paths.ts` | The zod config schema, the settings service the CLI and the page share (lock and `settings.log`), and the XDG paths. |
@@ -94,7 +94,7 @@ flowchart LR
 None of it lives in the repo. SPEC.md "Data and state" lists every file; the ones a change most often touches:
 
 - `~/.config/klyro/config.json` (schema in `src/config.ts`), `tracks.json`, and `prompts/<role>.md`.
-- `~/.local/state/klyro/`: `events/`, `decisions/`, `sessions.json` and `sessions/<name>/`, `clerk.json`, `passkey.json`, `remote-*.json`, `repos/` (one clone per repo) and `worktrees/`, `friction.log`, `findings.json`, `janitor.json`, `logs/`.
+- `~/.local/state/klyro/`: `events/`, `decisions/`, `sessions.json` and `sessions/<name>/`, `clerk.json`, `passkey.json`, `remote-*.json`, `repos/` (one clone per repo) and `worktrees/`, `friction.log`, `findings.json`, `memory/` (one file per repo), `janitor.json`, `logs/`.
 - Config and `tracks.json` change under a lock, and decisions under one lock with atomic writes. A new state file gets the same care, and an owner-only mode where it holds anything sensitive.
 
 ## Security model

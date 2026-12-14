@@ -46,7 +46,7 @@ async function cli() {
     await mkdir(join(path, ".."), { recursive: true });
     await writeFile(path, content);
   };
-  return { paths, clock, file, remember, recall, stored, write };
+  return { paths, clock, file, as, remember, recall, stored, write };
 }
 
 const idOf = (out: string) => /M-[0-9a-f]{6}/.exec(out)?.[0] ?? "";
@@ -211,6 +211,20 @@ describe("klyro remember", () => {
       await expect(k.recall("o/r"), content).rejects.toThrow("cannot be read as Klyro's memory");
       expect(await readFile(k.file, "utf8")).toBe(content);
     }
+  });
+});
+
+describe("klyro remember from a worker", () => {
+  it("writes only its own ticket's repo, any case, and refuses another repo or a missing ticket", async () => {
+    const k = await cli();
+    const worker = (ref: string | undefined) => k.as({ KLYRO_SESSION: "w1", KLYRO_ROLE: "worker", ...(ref !== undefined ? { KLYRO_REF: ref } : {}) });
+    expect(await worker("O/R#7")("remember", "o/r", FACT)).toMatch(/^Remembered/);
+    await expect(worker("o/r#7")("remember", "x/y", FACT)).rejects.toThrow("a worker remembers facts only for its own ticket's repo, o/r");
+    await expect(worker(undefined)("remember", "o/r", "another fact")).rejects.toThrow("KLYRO_REF names no ticket");
+    await expect(access(memoryFile(k.paths.stateDir, "x/y"))).rejects.toThrow("ENOENT");
+    expect((await k.stored()).facts).toHaveLength(1);
+    // A manager may name any repo.
+    expect(await k.as({ KLYRO_SESSION: "m1", KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1" })("remember", "x/y", FACT)).toMatch(/^Remembered/);
   });
 });
 

@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import { type ContextDeps, memoryStore } from "../context.js";
 import { type Fact, lastSeen, MAX_FACTS, searchTerms } from "../memory.js";
-import { parseRepoName } from "../tickets/ref.js";
+import { parseIssueRef, parseRepoName } from "../tickets/ref.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 
@@ -16,6 +16,24 @@ function factLine(fact: Fact): string {
   return [fact.id, newest.at.slice(0, 10), newest.by, `seen ${fact.seen.length}`, JSON.stringify(fact.text)].join("  ");
 }
 
+/**
+ * A worker writes facts only for its own ticket's repo, which Klyro set in
+ * KLYRO_REF at launch: text injected into one repo's work cannot reach
+ * another repo's memory. Any other session may name any repo.
+ */
+function refuseOtherRepo(env: ContextDeps["env"], repo: string): void {
+  if (env.KLYRO_ROLE !== "worker") return;
+  let own: string | undefined;
+  try {
+    const ref = parseIssueRef(env.KLYRO_REF ?? "");
+    own = `${ref.owner}/${ref.repo}`.toLowerCase();
+  } catch {
+    own = undefined;
+  }
+  if (own === undefined) throw new Error("a worker remembers facts only for its own ticket's repo, and KLYRO_REF names no ticket");
+  if (parseRepoName(repo) !== own) throw new Error(`a worker remembers facts only for its own ticket's repo, ${own}`);
+}
+
 /** `klyro remember` and `klyro recall`: facts about a repo that sessions share. Plain code: no model and no GitHub call. */
 export function registerMemoryCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${safeText(text)}\n`);
@@ -28,6 +46,7 @@ export function registerMemoryCommands(program: Command, deps: ContextDeps, io: 
     // Commander's own errors repeat the arguments they refuse.
     .configureOutput({ outputError: (text, write) => write(safeLines(text)) })
     .action(async (repo: string, text: string) => {
+      refuseOtherRepo(deps.env, repo);
       const { fact, repeat, dropped } = await memoryStore(deps).remember(repo, text, by);
       if (repeat) {
         const n = fact.seen.length;
