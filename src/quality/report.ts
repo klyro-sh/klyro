@@ -268,12 +268,23 @@ type BodyLine = { kind: "heading"; level: number; text: string } | { kind: "text
 
 /** A setext underline: only `=` or only `-`, after up to 3 spaces. */
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
-const HEADING = /^(#{1,2})\s+(.+?)\s*#*\s*$/;
+// No two quantifiers here can match the same characters, so a long line from GitHub cannot backtrack for long;
+// the closing `#` run and the spaces around the text are taken off in headingText.
+const HEADING = /^(#{1,2})[ \t]+(.*)$/;
+/** A line that opens a list item or a block quote: never a setext heading's text. */
+const NOT_PARAGRAPH = /^ {0,3}(?:[-*+]|\d+[.)])(?:[ \t]|$)|^ {0,3}>/;
 /** An HTML comment's opener at the start of a line (CommonMark HTML block type 2). */
 const COMMENT_OPEN = /^ {0,3}<!--/;
 const COMMENT_CLOSE = "-->";
 /** A raw-HTML block's opener (CommonMark HTML block type 1); its content is not markdown. */
-const RAW_OPEN = /^ {0,3}<(script|style|pre|textarea)/i;
+const RAW_OPEN = /^ {0,3}<(script|style|pre|textarea)(?=[\s>]|$)/i;
+
+/** An ATX heading's text: without the closing `#` run and the spaces around it. */
+function headingText(rest: string): string {
+  let text = rest.trimEnd();
+  while (text.endsWith("#")) text = text.slice(0, -1);
+  return text.trim();
+}
 
 /**
  * Whether a PR body has a `## Rollback` section with text, as the owner sees
@@ -331,7 +342,7 @@ export function hasRollbackSection(body: string): boolean {
     const heading = HEADING.exec(line);
     const previous = lines[lines.length - 1];
     if (heading !== null) {
-      lines.push({ kind: "heading", level: (heading[1] ?? "").length, text: (heading[2] ?? "").trim() });
+      lines.push({ kind: "heading", level: (heading[1] ?? "").length, text: headingText(heading[2] ?? "") });
     } else if (SETEXT.test(line)) {
       // Right after a paragraph line it makes that line a heading; neither line counts as text.
       if (previous?.kind === "text" && previous.paragraph !== undefined) {
@@ -339,7 +350,7 @@ export function hasRollbackSection(body: string): boolean {
       }
       lines.push({ kind: "dropped" });
     } else {
-      lines.push(line.trim() === "" ? { kind: "blank" } : { kind: "text", paragraph: line.trim() });
+      lines.push(line.trim() === "" ? { kind: "blank" } : NOT_PARAGRAPH.test(line) ? { kind: "text" } : { kind: "text", paragraph: line.trim() });
     }
   }
   let inSection = false;

@@ -794,6 +794,8 @@ describe("hasRollbackSection", () => {
     expect(hasRollbackSection(lines("<script>", "## Rollback", "", "steps", "</script>"))).toBe(false);
     expect(hasRollbackSection(lines("<PRE>", "## Rollback", "", "steps"))).toBe(false);
     expect(hasRollbackSection(lines("<style>", "</STYLE>", "## Rollback", "", "steps"))).toBe(true);
+    // Only the tag name itself opens a block, as in CommonMark.
+    expect(hasRollbackSection(lines("<preview>", "## Rollback", "", "steps"))).toBe(true);
   });
 
   it("ends a section at a setext heading, which counts as no text", () => {
@@ -801,6 +803,17 @@ describe("hasRollbackSection", () => {
     expect(hasRollbackSection("## Rollback\nNext\n===")).toBe(false);
     expect(hasRollbackSection("Rollback\n---\n\nsteps")).toBe(true);
     expect(hasRollbackSection("## Rollback\n\nsteps\n\nNext\n---")).toBe(true);
+    // After a list item or a quote, the line is a thematic break, not a setext underline.
+    expect(hasRollbackSection("## Rollback\n- revert\n---")).toBe(true);
+    expect(hasRollbackSection("## Rollback\n> revert\n---")).toBe(true);
+  });
+
+  it("reads a heading's text without its closing hashes, and a long crafted line in linear time", () => {
+    expect(hasRollbackSection("## Rollback #\n\nsteps")).toBe(true);
+    expect(hasRollbackSection("##\tROLLBACK\t##  \n\nsteps")).toBe(true);
+    expect(hasRollbackSection("##Rollback\n\nsteps")).toBe(false);
+    // A backtracking heading match would take far longer than the test timeout on this line.
+    expect(hasRollbackSection(`## a${" ".repeat(100_000)}\rb\n## Rollback\n\nsteps`)).toBe(true);
   });
 });
 
