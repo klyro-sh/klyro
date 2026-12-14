@@ -1016,20 +1016,26 @@ describe("klyro check report", () => {
 
     it("never prints a file's text in a parse or schema error", async () => {
       const w = await world();
+      // Short enough that JSON.parse quotes the whole text, and so would the old error.
+      const short = "MK7Q";
       const malformed = join(w.worktree, "malformed.json");
-      await writeFile(malformed, `{"version": 1, "findings": [${MARKER}]}`);
+      await writeFile(malformed, `{"a": ${short}}`);
       const badEnum = join(w.worktree, "enum.json");
-      await writeFile(badEnum, JSON.stringify({ version: 1, reviewedHead: HEAD, findings: [{ ...REVIEW_FINDING, severity: MARKER }] }));
-      for (const [kind, path] of [
-        ["security", malformed],
-        ["security", badEnum],
-        ["scenario", malformed],
-        ["proof", malformed],
+      await writeFile(badEnum, JSON.stringify({ version: 1, reviewedHead: HEAD, findings: [{ ...REVIEW_FINDING, severity: short }] }));
+      // zod's own text names an unrecognized key; one that is not a plain name stays out.
+      const unknownKey = join(w.worktree, "key.json");
+      await writeFile(unknownKey, JSON.stringify({ version: 1, reviewedHead: HEAD, findings: [], [`${short} secret`]: 1 }));
+      for (const [kind, path, expected] of [
+        ["security", malformed, /not valid JSON/],
+        ["security", badEnum, /findings\[0\]\.severity/],
+        ["security", unknownKey, /Unrecognized key: 1 other/],
+        ["scenario", malformed, /not valid JSON/],
+        ["proof", malformed, /not valid JSON/],
       ] as const) {
         const result = await w.report(kind, path);
         expect(result.failed).toBe(true);
-        expect(result.output).toMatch(/not valid JSON|findings\[0\]\.severity/);
-        expect(result.output).not.toContain(MARKER);
+        expect(result.output).toMatch(expected);
+        expect(result.output).not.toContain(short);
       }
       expect(w.gh.statuses).toEqual([]);
     });
