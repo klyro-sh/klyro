@@ -56,266 +56,321 @@ const EXTGLOB = "?*+@!";
  * HeredocBody).
  */
 export function readHeredocs(command: string): { command: string; bodies: readonly HeredocBody[] } {
-  const unsure = { command, bodies: [] };
-  const n = command.length;
-  const bodies: HeredocBody[] = [];
-  const stack: Frame[] = [];
-  let pending: Opener[] = [];
-  let out = "";
-  let inDouble = false;
-  let wordStart = true;
-  let arithOpen = 0;
-  let lastExt = false;
-  let i = 0;
+  const s: Scanner = { command, n: command.length, i: 0, out: "", inDouble: false, wordStart: true, arithOpen: 0, lastExt: false, stack: [], pending: [], bodies: [] };
+  const unsure: HeredocResult = { command, bodies: [] };
 
-  const push = (kind: FrameKind): void => {
-    const parent = stack.at(-1);
-    const arith = ARITH_KINDS.has(kind) || (parent?.arith === true && (kind === "(" || kind === "ext"));
-    stack.push({ kind, arith, outerDouble: inDouble });
-    if (ARITH_KINDS.has(kind)) arithOpen += 1;
-  };
-  const pop = (): void => {
-    const frame = stack.pop();
-    if (frame === undefined) return;
-    if (ARITH_KINDS.has(frame.kind)) arithOpen -= 1;
-    inDouble = frame.outerDouble;
-  };
-  /** From an opener with no closing line on, the input as it was, without the bodies already removed (`cut`). */
-  const copyRest = (opener: Opener, cut?: readonly [number, number]) => ({
-    command: out.slice(0, opener.outStart) + (cut === undefined ? command.slice(opener.rawStart) : command.slice(opener.rawStart, cut[0]) + command.slice(cut[1])),
-    bodies,
-  });
-  /**
-   * After a context closes: an opener inside it has no closing line. Openers
-   * wait at a depth that never falls while their line is open, so the last one
-   * is the deepest, and only it needs a look on each close.
-   */
-  const closedEarly = (): Opener | undefined =>
-    (pending.at(-1)?.depth ?? 0) > stack.length ? pending.find((opener) => opener.depth > stack.length) : undefined;
+  // The only loop that drives the reader: each step consumes at least one
+  // character, or ends the read with a result.
+  while (s.i < s.n) {
+    const c = command.charAt(s.i);
+    const ext = s.lastExt;
+    s.lastExt = false;
 
-  while (i < n) {
-    const c = command.charAt(i);
-    const ext = lastExt;
-    lastExt = false;
-
-    if (inDouble) {
-      const top = stack.at(-1);
-      if (c === '"') {
-        inDouble = false;
-        out += c;
-        i += 1;
-      } else if (c === "\\") {
-        out += command.slice(i, i + 2);
-        i += 2;
-      } else if (c === "`") {
-        return unsure;
-      } else if (c === "$" && (command.charAt(i + 1) === "{" || command.charAt(i + 1) === "[")) {
-        return unsure;
-      } else if (c === "$" && command.charAt(i + 1) === "(") {
-        if (command.charAt(i + 2) === "(" || top?.kind === "${" || top?.kind === "$[") return unsure;
-        push("$(");
-        inDouble = false;
-        out += "$(";
-        i += 2;
-        wordStart = true;
-      } else {
-        out += c;
-        i += 1;
-      }
+    if (s.inDouble) {
+      if (stepDouble(s, c) === UNSURE) return unsure;
       continue;
     }
 
-    const top = stack.at(-1);
+    const top = s.stack.at(-1);
     const brace = top?.kind === "${" || top?.kind === "$[";
 
     if (c === "\n") {
-      out += c;
-      i += 1;
-      wordStart = true;
-      const first = pending[0];
-      if (first === undefined) continue;
-      if (arithOpen > 0) return unsure;
-      for (let k = first.depth; k < stack.length; k++) {
-        const frame = stack[k];
-        if (frame !== undefined && CONTEXT_KINDS.has(frame.kind)) return unsure;
-      }
-      const bodyStart = i;
-      for (const opener of pending) {
-        const body = readBody(command, i, opener);
-        if (body === undefined) return copyRest(opener, [bodyStart, i]);
-        bodies.push({ text: body.text, expands: opener.expands });
-        i = body.end;
-      }
-      pending = [];
+      const done = stepNewline(s);
+      if (done === UNSURE) return unsure;
+      if (done !== undefined) return done;
       continue;
     }
     if (c === "\\") {
       // A backslash and the character after it; a line continuation keeps the word state.
-      out += command.slice(i, i + 2);
-      if (command.charAt(i + 1) !== "\n") wordStart = false;
-      i += 2;
+      s.out += command.slice(s.i, s.i + 2);
+      if (command.charAt(s.i + 1) !== "\n") s.wordStart = false;
+      s.i += 2;
       continue;
     }
     if (c === "'") {
-      const close = command.indexOf("'", i + 1);
-      const end = close === -1 ? n : close + 1;
-      out += command.slice(i, end);
-      i = end;
-      wordStart = false;
+      const close = command.indexOf("'", s.i + 1);
+      const end = close === -1 ? s.n : close + 1;
+      s.out += command.slice(s.i, end);
+      s.i = end;
+      s.wordStart = false;
       continue;
     }
     if (c === '"') {
-      inDouble = true;
-      out += c;
-      i += 1;
-      wordStart = false;
+      s.inDouble = true;
+      s.out += c;
+      s.i += 1;
+      s.wordStart = false;
       continue;
     }
     if (c === "`") return unsure;
     if (c === "$") {
-      const next = command.charAt(i + 1);
+      const next = command.charAt(s.i + 1);
       if (next === "'") return unsure;
       if (next === "(") {
         if (brace) return unsure;
-        if (command.charAt(i + 2) === "(") {
-          push("$((");
-          out += "$((";
-          i += 3;
-          wordStart = false;
+        if (command.charAt(s.i + 2) === "(") {
+          push(s, "$((");
+          s.out += "$((";
+          s.i += 3;
+          s.wordStart = false;
         } else {
-          push("$(");
-          out += "$(";
-          i += 2;
-          wordStart = true;
+          push(s, "$(");
+          s.out += "$(";
+          s.i += 2;
+          s.wordStart = true;
         }
         continue;
       }
       if (next === "{" || next === "[") {
-        push(next === "{" ? "${" : "$[");
-        out += c + next;
-        i += 2;
-        wordStart = false;
+        push(s, next === "{" ? "${" : "$[");
+        s.out += c + next;
+        s.i += 2;
+        s.wordStart = false;
         continue;
       }
-      out += c;
-      i += 1;
-      wordStart = false;
+      s.out += c;
+      s.i += 1;
+      s.wordStart = false;
       continue;
     }
     if (brace) {
       // Inside `${…}` and `$[…]` parens are text, and only the matching closer acts.
-      if ((c === "<" || c === ">") && command.charAt(i + 1) === "(") return unsure;
-      if ((c === "}" && top?.kind === "${") || (c === "]" && top?.kind === "$[")) pop();
-      out += c;
-      i += 1;
-      wordStart = c === " " || c === "\t";
+      if ((c === "<" || c === ">") && command.charAt(s.i + 1) === "(") return unsure;
+      if ((c === "}" && top?.kind === "${") || (c === "]" && top?.kind === "$[")) pop(s);
+      s.out += c;
+      s.i += 1;
+      s.wordStart = c === " " || c === "\t";
       continue;
     }
-    if (c === "#" && wordStart && top?.arith !== true) {
-      let j = i;
-      while (j < n && command.charAt(j) !== "\n") {
+    if (c === "#" && s.wordStart && top?.arith !== true) {
+      let j = s.i;
+      while (j < s.n && command.charAt(j) !== "\n") {
         const ch = command.charAt(j);
-        out += ch === "'" || ch === '"' || (ch === "\\" && command.charAt(j + 1) === "\n") ? "\u00b7" : ch;
+        s.out += ch === "'" || ch === '"' || (ch === "\\" && command.charAt(j + 1) === "\n") ? "·" : ch;
         j += 1;
       }
-      i = j;
+      s.i = j;
       continue;
     }
-    if (wordStart && stack.length > 0 && command.startsWith("case", i) && (i + 4 === n || /[\s;&|()<>]/.test(command.charAt(i + 4)))) {
+    if (s.wordStart && s.stack.length > 0 && command.startsWith("case", s.i) && (s.i + 4 === s.n || /[\s;&|()<>]/.test(command.charAt(s.i + 4)))) {
       // A `case` pattern's `)` closes nothing, and the reader does not model it.
       return unsure;
     }
     if (c === "<" && top?.arith !== true) {
-      const next = command.charAt(i + 1);
-      if (next === "<" && command.charAt(i + 2) === "<") {
-        out += "<<<";
-        i += 3;
-        wordStart = true;
-        continue;
-      }
-      if (next === "<") {
-        let j = i + 2;
-        if (command.charAt(j) === "-") j += 1;
-        while (command.charAt(j) === " " || command.charAt(j) === "\t") j += 1;
-        const word = readDelimiter(command, j);
-        if (word === "unsure") return unsure;
-        if (word === undefined) {
-          out += "<<";
-          i += 2;
-          wordStart = true;
-          continue;
-        }
-        pending.push({ delim: word.delim, expands: word.expands, depth: stack.length, rawStart: i, outStart: out.length });
-        out += "<<HEREDOC";
-        i = word.end;
-        wordStart = false;
-        continue;
-      }
-      if (next === "(") {
-        push("<(");
-        out += "<(";
-        i += 2;
-        wordStart = true;
-        continue;
-      }
+      const step = stepLess(s);
+      if (step === UNSURE) return unsure;
+      if (step === HANDLED) continue;
     }
-    if (c === ">" && top?.arith !== true && command.charAt(i + 1) === "(") {
-      push(">(");
-      out += ">(";
-      i += 2;
-      wordStart = true;
+    if (c === ">" && top?.arith !== true && command.charAt(s.i + 1) === "(") {
+      push(s, ">(");
+      s.out += ">(";
+      s.i += 2;
+      s.wordStart = true;
       continue;
     }
     if (c === "(") {
       if (ext) {
-        push("ext");
-      } else if (command.charAt(i + 1) === "(") {
-        push("((");
-        out += "((";
-        i += 2;
-        wordStart = false;
+        push(s, "ext");
+      } else if (command.charAt(s.i + 1) === "(") {
+        push(s, "((");
+        s.out += "((";
+        s.i += 2;
+        s.wordStart = false;
         continue;
       } else {
-        push("(");
+        push(s, "(");
       }
-      out += c;
-      i += 1;
-      wordStart = true;
+      s.out += c;
+      s.i += 1;
+      s.wordStart = true;
       continue;
     }
     if (c === ")") {
-      if (top === undefined) {
-        out += c;
-        i += 1;
-        wordStart = true;
-        continue;
-      }
-      if (top.kind === "((" || top.kind === "$((") {
-        if (command.charAt(i + 1) !== ")") return unsure;
-        pop();
-        out += "))";
-        i += 2;
-        wordStart = top.kind === "((";
-      } else {
-        pop();
-        out += c;
-        i += 1;
-        wordStart = top.kind === "(";
-      }
-      const early = closedEarly();
-      if (early !== undefined) return copyRest(early);
+      const done = stepClose(s, top);
+      if (done === UNSURE) return unsure;
+      if (done !== undefined) return done;
       continue;
     }
-    out += c;
-    i += 1;
-    wordStart = c === " " || c === "\t" || c === ";" || c === "&" || c === "|" || c === "<" || c === ">";
-    lastExt = EXTGLOB.includes(c);
+    s.out += c;
+    s.i += 1;
+    s.wordStart = c === " " || c === "\t" || c === ";" || c === "&" || c === "|" || c === "<" || c === ">";
+    s.lastExt = EXTGLOB.includes(c);
   }
 
-  if (arithOpen > 0) return unsure;
-  const first = pending[0];
-  if (first !== undefined) return copyRest(first);
-  return { command: out, bodies };
+  if (s.arithOpen > 0) return unsure;
+  const first = s.pending[0];
+  if (first !== undefined) return copyRest(s, first);
+  return { command: s.out, bodies: s.bodies };
+}
+
+type HeredocResult = { command: string; bodies: readonly HeredocBody[] };
+
+/** The reader's state, which the loop and its steps share. */
+interface Scanner {
+  readonly command: string;
+  readonly n: number;
+  i: number;
+  out: string;
+  inDouble: boolean;
+  wordStart: boolean;
+  /** Open `((`, `$((`, `$[` and `${` frames. */
+  arithOpen: number;
+  /** The last character read was a plain `?`, `*`, `+`, `@` or `!`: a `(` after it opens an extglob group. */
+  lastExt: boolean;
+  readonly stack: Frame[];
+  pending: Opener[];
+  readonly bodies: HeredocBody[];
+}
+
+/** A step gave up on the whole command. */
+const UNSURE = "unsure";
+/** A step consumed its input; the loop goes on. */
+const HANDLED = "handled";
+/** A step did not apply; the loop reads the character as plain text. */
+const NOT_MINE = "not-mine";
+
+function push(s: Scanner, kind: FrameKind): void {
+  const parent = s.stack.at(-1);
+  const arith = ARITH_KINDS.has(kind) || (parent?.arith === true && (kind === "(" || kind === "ext"));
+  s.stack.push({ kind, arith, outerDouble: s.inDouble });
+  if (ARITH_KINDS.has(kind)) s.arithOpen += 1;
+}
+
+function pop(s: Scanner): void {
+  const frame = s.stack.pop();
+  if (frame === undefined) return;
+  if (ARITH_KINDS.has(frame.kind)) s.arithOpen -= 1;
+  s.inDouble = frame.outerDouble;
+}
+
+/** From an opener with no closing line on, the input as it was, without the bodies already removed (`cut`). */
+function copyRest(s: Scanner, opener: Opener, cut?: readonly [number, number]): HeredocResult {
+  const rest = cut === undefined ? s.command.slice(opener.rawStart) : s.command.slice(opener.rawStart, cut[0]) + s.command.slice(cut[1]);
+  return { command: s.out.slice(0, opener.outStart) + rest, bodies: s.bodies };
+}
+
+/**
+ * After a context closes: an opener inside it has no closing line. Openers
+ * wait at a depth that never falls while their line is open, so the last one
+ * is the deepest, and only it needs a look on each close.
+ */
+function closedEarly(s: Scanner): Opener | undefined {
+  return (s.pending.at(-1)?.depth ?? 0) > s.stack.length ? s.pending.find((opener) => opener.depth > s.stack.length) : undefined;
+}
+
+/** One character (or escape) inside double quotes, where only `$(` opens a context. */
+function stepDouble(s: Scanner, c: string): typeof UNSURE | undefined {
+  const top = s.stack.at(-1);
+  if (c === '"') {
+    s.inDouble = false;
+    s.out += c;
+    s.i += 1;
+  } else if (c === "\\") {
+    s.out += s.command.slice(s.i, s.i + 2);
+    s.i += 2;
+  } else if (c === "`") {
+    return UNSURE;
+  } else if (c === "$" && (s.command.charAt(s.i + 1) === "{" || s.command.charAt(s.i + 1) === "[")) {
+    return UNSURE;
+  } else if (c === "$" && s.command.charAt(s.i + 1) === "(") {
+    if (s.command.charAt(s.i + 2) === "(" || top?.kind === "${" || top?.kind === "$[") return UNSURE;
+    push(s, "$(");
+    s.inDouble = false;
+    s.out += "$(";
+    s.i += 2;
+    s.wordStart = true;
+  } else {
+    s.out += c;
+    s.i += 1;
+  }
+  return undefined;
+}
+
+/**
+ * An unquoted newline. When openers wait, it ends their line, and their
+ * bodies are read and removed here, in order.
+ */
+function stepNewline(s: Scanner): typeof UNSURE | HeredocResult | undefined {
+  s.out += "\n";
+  s.i += 1;
+  s.wordStart = true;
+  const first = s.pending[0];
+  if (first === undefined) return undefined;
+  if (s.arithOpen > 0) return UNSURE;
+  for (let k = first.depth; k < s.stack.length; k++) {
+    const frame = s.stack[k];
+    if (frame !== undefined && CONTEXT_KINDS.has(frame.kind)) return UNSURE;
+  }
+  const bodyStart = s.i;
+  for (const opener of s.pending) {
+    const body = readBody(s.command, s.i, opener);
+    if (body === undefined) return copyRest(s, opener, [bodyStart, s.i]);
+    s.bodies.push({ text: body.text, expands: opener.expands });
+    s.i = body.end;
+  }
+  s.pending = [];
+  return undefined;
+}
+
+/** An unquoted `<` outside arithmetic: `<<<`, a heredoc opener, or `<(`. Anything else is plain text. */
+function stepLess(s: Scanner): typeof UNSURE | typeof HANDLED | typeof NOT_MINE {
+  const next = s.command.charAt(s.i + 1);
+  if (next === "<" && s.command.charAt(s.i + 2) === "<") {
+    s.out += "<<<";
+    s.i += 3;
+    s.wordStart = true;
+    return HANDLED;
+  }
+  if (next === "<") {
+    let j = s.i + 2;
+    if (s.command.charAt(j) === "-") j += 1;
+    while (s.command.charAt(j) === " " || s.command.charAt(j) === "\t") j += 1;
+    const word = readDelimiter(s.command, j);
+    if (word === "unsure") return UNSURE;
+    if (word === undefined) {
+      s.out += "<<";
+      s.i += 2;
+      s.wordStart = true;
+      return HANDLED;
+    }
+    s.pending.push({ delim: word.delim, expands: word.expands, depth: s.stack.length, rawStart: s.i, outStart: s.out.length });
+    s.out += "<<HEREDOC";
+    s.i = word.end;
+    s.wordStart = false;
+    return HANDLED;
+  }
+  if (next === "(") {
+    push(s, "<(");
+    s.out += "<(";
+    s.i += 2;
+    s.wordStart = true;
+    return HANDLED;
+  }
+  return NOT_MINE;
+}
+
+/** An unquoted `)`: it closes the top frame (`))` for arithmetic), or with no frame it is text that starts a word. */
+function stepClose(s: Scanner, top: Frame | undefined): typeof UNSURE | HeredocResult | undefined {
+  if (top === undefined) {
+    s.out += ")";
+    s.i += 1;
+    s.wordStart = true;
+    return undefined;
+  }
+  if (top.kind === "((" || top.kind === "$((") {
+    if (s.command.charAt(s.i + 1) !== ")") return UNSURE;
+    pop(s);
+    s.out += "))";
+    s.i += 2;
+    s.wordStart = top.kind === "((";
+  } else {
+    pop(s);
+    s.out += ")";
+    s.i += 1;
+    s.wordStart = top.kind === "(";
+  }
+  const early = closedEarly(s);
+  return early === undefined ? undefined : copyRest(s, early);
 }
 
 /**
