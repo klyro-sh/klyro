@@ -243,10 +243,10 @@ describe("dependencyFacts and dependencyCount", () => {
   });
 
   it("escapes bidi and control characters", () => {
-    const [fact = ""] = dependencyFacts(["package.json: added evil‮ 1.0.0\u001b[2J"], 7);
+    const [fact = ""] = dependencyFacts(["package.json: added evil\u202e 1.0.0\u001b[2J"], 7);
     expect(fact).toContain("\\u202e");
     expect(fact).toContain("\\u001b");
-    expect(fact).not.toContain("‮");
+    expect(fact).not.toContain("\u202e");
     expect(fact).not.toContain("\u001b");
   });
 
