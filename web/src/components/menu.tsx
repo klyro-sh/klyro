@@ -100,7 +100,12 @@ export function Menu({ label, icon, items, className }: MenuProps) {
     (enabledItems(panel)[0] ?? allItems(panel)[0])?.focus();
 
     const onToggle = (event: Event) => {
-      if ((event as Event & { newState?: string }).newState === "closed") close();
+      if ((event as Event & { newState?: string }).newState !== "closed") return;
+      // A click outside has already moved focus where the owner clicked: keep it there.
+      const active = document.activeElement;
+      const lost = active === null || active === document.body || panel.contains(active);
+      setOpen(false);
+      if (lost) trigger()?.focus();
     };
     panel.addEventListener("toggle", onToggle);
     return () => panel.removeEventListener("toggle", onToggle);

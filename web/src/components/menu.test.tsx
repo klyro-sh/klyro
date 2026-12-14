@@ -69,11 +69,6 @@ function items(overrides: Partial<Record<number, Partial<MenuItem>>> = {}): Menu
 const trigger = () => screen.getByRole("button", { name: "Actions" });
 const item = (name: string) => screen.getByRole("menuitem", { name });
 const openMenu = () => fireEvent.click(trigger());
-/** The inline top and left the menu wrote, read through one CSSStyleDeclaration so design.test.ts's style-write rule stays simple. */
-function placed(el: HTMLElement): { top: string; left: string } {
-  const inline = el.style;
-  return { top: inline.top, left: inline.left };
-}
 
 describe("Menu", () => {
   it("opens on a trigger click: shows the popover, a menu named by its label with one item each, and focuses the first enabled item", () => {
@@ -121,7 +116,7 @@ describe("Menu", () => {
     render(<Menu label="Actions" items={items()} />);
     openMenu();
     const menu = screen.getByRole("menu");
-    const at = placed(menu);
+    const at = { top: menu.style.top, left: menu.style.left };
     const top = Number.parseFloat(at.top);
     const left = Number.parseFloat(at.left);
     expect(at.top).toMatch(/px$/);
@@ -186,6 +181,20 @@ describe("Menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     expect(trigger().getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(trigger());
+  });
+
+  it("leaves focus where a click outside put it on a light dismiss", () => {
+    const outside = document.createElement("input");
+    document.body.append(outside);
+    render(<Menu label="Actions" items={items()} />);
+    openMenu();
+    outside.focus();
+    const toggle = new Event("toggle");
+    Object.defineProperty(toggle, "newState", { value: "closed" });
+    fireEvent(screen.getByRole("menu"), toggle);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
   });
 
   it("does not reopen when a trigger press caused the light dismiss", () => {
@@ -277,7 +286,7 @@ describe("Menu", () => {
     render(<Menu label="Actions" items={items()} />);
     expect(() => openMenu()).not.toThrow();
     expect(screen.getByRole("menu")).not.toBeNull();
-    expect(placed(screen.getByRole("menu")).top).toMatch(/px$/);
+    expect(screen.getByRole("menu").style.top).toMatch(/px$/);
     expect(document.activeElement).toBe(item("Pause"));
   });
 });

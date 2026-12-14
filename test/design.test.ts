@@ -293,8 +293,8 @@ function componentSafetyViolations(source: string, file: string): string[] {
   if (file !== "tabs.tsx") {
     for (const m of source.matchAll(/\btabIndex=\{(?!\s*-)[^}]*-\s*\d/g)) found.push(`${file}:${line(m.index)} a negative tabIndex`);
   }
-  // Only menu.tsx writes a style, and only the top and left placePopover computes.
-  for (const m of source.matchAll(/\.style\./g)) {
+  // Only menu.tsx writes a style, and only the top and left placePopover computes. Tests render nothing, so they may read a style.
+  for (const m of file.endsWith(".test.tsx") ? [] : source.matchAll(/\.style\./g)) {
     const rest = source.slice(m.index);
     if (file === "menu.tsx" && /^\.style\.setProperty\("(top|left)", /.test(rest)) continue;
     found.push(`${file}:${line(m.index)} a style write other than top or left`);
@@ -390,5 +390,10 @@ describe("the components", async () => {
     expect(tabs).toContain("tabs.tsx:3 a negative tabIndex");
     expect(tabs).toContain("tabs.tsx:16 a style write other than top or left");
     expect(tabs).not.toContain("tabs.tsx:15 a negative tabIndex");
+    // A test may read an inline style; every other rule still holds for it.
+    const test = componentSafetyViolations(sample, "x.test.tsx");
+    expect(test.filter((f) => f.includes("style write"))).toEqual([]);
+    expect(test).toContain("x.test.tsx:14 a style attribute");
+    expect(test).toContain("x.test.tsx:7 an href or src attribute");
   });
 });
