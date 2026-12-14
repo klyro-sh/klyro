@@ -56,15 +56,23 @@ class KlyroBuild extends Build {
   });
 
   /**
-   * Fails on a dependency with a high or critical vulnerability, then on an
-   * installed package whose registry signature is missing or invalid.
-   * test/dependency-policy.test.ts checks that both calls stay here.
+   * Fails on a dependency with a high or critical vulnerability, then, on CI,
+   * on an installed package whose registry signature is missing or invalid.
+   * test/dependency-policy.test.ts runs this target with and without CI.
    */
   audit = target()
-    .description("Fail on dependencies with high or critical vulnerabilities, or a missing or invalid registry signature")
+    .description("Fail on dependencies with high or critical vulnerabilities, or, on CI, a missing or invalid registry signature")
     .executes(async () => {
       await NpmTasks.audit((s) => s.auditLevel("high"));
-      await NpmTasks.audit((s) => s.signatures());
+      // npm audit signatures fetches sigstore's TUF root from
+      // tuf-repo-cdn.sigstore.dev, which a worker's sandbox refuses, so only CI
+      // runs it (its check job allows the host). Not a security control:
+      // GITHUB_ACTIONS is the caller's to set, and CI is the required gate.
+      if (EnvTasks.get("GITHUB_ACTIONS") === "true") {
+        await NpmTasks.audit((s) => s.signatures());
+      } else {
+        console.log("audit: registry signatures (npm audit signatures) are checked on CI only.");
+      }
     });
 
   typecheck = target()

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
-import { NpmAuditSettings } from "@zuke/npm";
-import { describe, expect, it } from "vitest";
+import type { Build } from "@zuke/core";
+import type { NpmAuditSettings } from "@zuke/npm";
+import { describe, expect, it, vi } from "vitest";
 
 /**
  * Klyro's dependency policy, checked against the repo's own files: exact pins
@@ -8,6 +9,60 @@ import { describe, expect, it } from "vitest";
  * package-lock.json, install scripts off in the launchers, and the registry
  * signature check in the build's audit target.
  */
+
+/**
+ * build.ts runs the build when imported (`await run(KlyroBuild)`), so the
+ * mock keeps the build class instead, and npm's audit records the argv each
+ * call would run instead of running npm.
+ */
+const harness = vi.hoisted(() => ({
+  BuildClass: undefined as (new () => Build) | undefined,
+  audits: [] as string[][],
+}));
+
+vi.mock("@zuke/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@zuke/core")>()),
+  run: async (BuildClass: new () => Build) => {
+    harness.BuildClass = BuildClass;
+  },
+}));
+
+vi.mock("@zuke/npm", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@zuke/npm")>();
+  return {
+    ...original,
+    NpmTasks: {
+      audit: async (configure?: (s: NpmAuditSettings) => unknown) => {
+        const settings = new original.NpmAuditSettings();
+        configure?.(settings);
+        harness.audits.push(settings.argv().slice(1));
+      },
+    },
+  };
+});
+
+/** Runs build.ts's audit target with GITHUB_ACTIONS as given, and returns the npm audits it ran and what it printed. */
+async function runAuditTarget(githubActions: string | undefined): Promise<{ audits: string[][]; printed: string[] }> {
+  await import("../build.js");
+  const BuildClass = harness.BuildClass;
+  if (BuildClass === undefined) throw new Error("build.ts did not call run");
+  const audit = (new BuildClass() as unknown as { audit: { fn_?: (ctx: never) => unknown } }).audit;
+  const saved = process.env.GITHUB_ACTIONS;
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  harness.audits = [];
+  try {
+    if (githubActions === undefined) delete process.env.GITHUB_ACTIONS;
+    else process.env.GITHUB_ACTIONS = githubActions;
+    await audit.fn_?.(undefined as never);
+    return { audits: harness.audits, printed: log.mock.calls.map((c) => c.map(String).join(" ")) };
+  } finally {
+    log.mockRestore();
+    if (saved === undefined) delete process.env.GITHUB_ACTIONS;
+    else process.env.GITHUB_ACTIONS = saved;
+  }
+}
+
+const CI_ONLY_LINE = /signatures.*CI only/;
 
 const ALLOWED_LICENSES = new Set(["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "MPL-2.0"]);
 const REGISTRY = "https://registry.npmjs.org/";
@@ -85,13 +140,6 @@ function scriptProblems(file: string, text: string, expected: number): string[] 
   return problems;
 }
 
-/** Exposes the argv the settings render, which the base class keeps protected. */
-class InspectableAudit extends NpmAuditSettings {
-  argv(): string[] {
-    return this.subcommandArgs();
-  }
-}
-
 const readJson = async <T>(file: string): Promise<T> => JSON.parse(await readFile(file, "utf8")) as T;
 
 describe("dependency policy on the repo", () => {
@@ -115,13 +163,16 @@ describe("dependency policy on the repo", () => {
     expect([...scriptProblems("zuke", zuke, 2), ...scriptProblems("zuke.ps1", ps1, 1)]).toEqual([]);
   });
 
-  it("audits high-severity vulnerabilities and registry signatures in the build", async () => {
-    const build = await readFile("build.ts", "utf8");
-    const audit = /\n {2}audit = target\(\)[\s\S]*?\n {4}\}\);\n/.exec(build)?.[0] ?? "";
-    const calls = [...audit.matchAll(/NpmTasks\.audit\(\(s\) => (s\.[^;]*?)\);/g)].map((m) => m[1]);
-    expect(calls).toEqual(['s.auditLevel("high")', "s.signatures()"]);
-    expect(new InspectableAudit().auditLevel("high").argv()).toEqual(["audit", "--audit-level=high"]);
-    expect(new InspectableAudit().signatures().argv()).toEqual(["audit", "signatures"]);
+  it("audits only high-severity vulnerabilities outside CI, and says the signature check runs on CI only", async () => {
+    const { audits, printed } = await runAuditTarget(undefined);
+    expect(audits).toEqual([["audit", "--audit-level=high"]]);
+    expect(printed.filter((line) => CI_ONLY_LINE.test(line))).toHaveLength(1);
+  });
+
+  it("also checks registry signatures on CI, after the high-severity audit", async () => {
+    const { audits, printed } = await runAuditTarget("true");
+    expect(audits).toEqual([["audit", "--audit-level=high"], ["audit", "signatures"]]);
+    expect(printed.filter((line) => CI_ONLY_LINE.test(line))).toHaveLength(0);
   });
 });
 
