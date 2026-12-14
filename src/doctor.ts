@@ -18,7 +18,8 @@ import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
-import { readAutoState, redactUrl, SKIP_THRESHOLD } from "./autoupdate.js";
+import { AUTO_SKIP_THRESHOLD } from "./web/shared.js";
+import { readAutoState, redactUrl } from "./autoupdate.js";
 import { FrictionLog } from "./friction.js";
 import { systemClock } from "./clock.js";
 import { INSTALL_COMMANDS, SCANNERS, VERSION_ARGS } from "./quality/scan.js";
@@ -324,7 +325,7 @@ export async function checkAutoUpdate(deps: Pick<DoctorDeps, "paths">): Promise<
       fixes,
     };
   }
-  if (state.skips >= SKIP_THRESHOLD) {
+  if (state.skips >= AUTO_SKIP_THRESHOLD) {
     return { status: "warn", detail: `skipped the last ${state.skips} checks: ${redactUrl(state.skipReason ?? state.last?.message ?? "")}`, fixes };
   }
   const checked = state.lastCheckAt !== undefined ? `last checked ${state.lastCheckAt}` : "not checked yet";

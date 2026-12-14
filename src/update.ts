@@ -321,7 +321,8 @@ export function short(commit: string): string {
   return commit.slice(0, 7);
 }
 
-function firstLine(text: string): string {
+/** The first line of a command's output, for a one-line message. */
+export function firstLine(text: string): string {
   return text.trim().split("\n")[0] ?? "";
 }
 

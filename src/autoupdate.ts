@@ -4,10 +4,9 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { KlyroConfig } from "./config.js";
 import type { Runner } from "./exec.js";
-import { AUTO_SKIP_THRESHOLD } from "./web/shared.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { withLock } from "./lock.js";
-import { PREVIOUS_DIR, short } from "./update.js";
+import { firstLine, PREVIOUS_DIR, short } from "./update.js";
 import { type AutoUpdateView, type IsAlive, LAUNCH_LOG, UPDATE_FILES, updateDir, updateRunning, UpdatesService, type UpdatesDeps } from "./updates.js";
 
 /**
@@ -17,8 +16,6 @@ import { type AutoUpdateView, type IsAlive, LAUNCH_LOG, UPDATE_FILES, updateDir,
  * model runs and no GitHub API is called.
  */
 
-/** Consecutive counted skips after which `klyro doctor` warns. */
-export const SKIP_THRESHOLD = AUTO_SKIP_THRESHOLD;
 /** A tick may fire a little early; this slack keeps a 10-minute setting from skipping every other tick. */
 const DUE_SLACK_MS = 60_000;
 /** How long a writer of auto.json waits for the other one. */
@@ -103,13 +100,20 @@ export async function updateAutoState(
   });
 }
 
+/** `last` and `failed` with URL credentials taken out of their messages: what auto.json and the page hold. */
+function redactedOutcomes(state: AutoState): Pick<AutoState, "last" | "failed"> {
+  return {
+    ...(state.last !== undefined ? { last: { outcome: state.last.outcome, message: redactUrl(state.last.message) } } : {}),
+    ...(state.failed !== undefined ? { failed: { ...state.failed, message: redactUrl(state.failed.message) } } : {}),
+  };
+}
+
 async function writeAutoState(stateDir: string, state: AutoState): Promise<void> {
   const clean: AutoState = {
     ...(state.lastCheckAt !== undefined ? { lastCheckAt: state.lastCheckAt } : {}),
-    ...(state.last !== undefined ? { last: { outcome: state.last.outcome, message: redactUrl(state.last.message) } } : {}),
+    ...redactedOutcomes(state),
     skips: state.skips,
     ...(state.skips > 0 && state.skipReason !== undefined ? { skipReason: redactUrl(state.skipReason) } : {}),
-    ...(state.failed !== undefined ? { failed: { ...state.failed, message: redactUrl(state.failed.message) } } : {}),
   };
   await writeFileAtomic(autoFile(stateDir), `${JSON.stringify(clean)}\n`);
 }
@@ -286,10 +290,6 @@ export async function recordRun(stateDir: string, clock: Clock, record: RunRecor
   });
 }
 
-function firstLine(text: string): string {
-  return text.trim().split("\n")[0] ?? "";
-}
-
 /** What the Updates page shows of auto update. */
 export async function autoUpdateView(config: Pick<KlyroConfig, "updates">, stateDir: string): Promise<AutoUpdateView> {
   const { auto, intervalMinutes } = config.updates;
@@ -301,7 +301,6 @@ export async function autoUpdateView(config: Pick<KlyroConfig, "updates">, state
     skips: state.skips,
     ...(state.lastCheckAt !== undefined ? { lastCheckAt: state.lastCheckAt } : {}),
     ...(next !== undefined ? { nextCheckAt: next } : {}),
-    ...(state.last !== undefined ? { last: { outcome: state.last.outcome, message: redactUrl(state.last.message) } } : {}),
-    ...(state.failed !== undefined ? { failed: { ...state.failed, message: redactUrl(state.failed.message) } } : {}),
+    ...redactedOutcomes(state),
   };
 }
