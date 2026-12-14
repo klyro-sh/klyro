@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "sent": {
+    "merged:o/r#30": 1796904000000
+  },
+  "readySince": {},
+  "blockedSince": {},
+  "gateMissingSince": {},
+  "heldForMerge": {},
+  "workerMissing": {},
+  "outbox": [],
+  "approvals": {
+    "o/r#30@0123456789abcdef0123456789abcdef01234567": 1796904000000
+  },
+  "escalated": {},
+  "tickets": {
+    "zed/app#10": {
+      "track": "Zed/App#1",
+      "status": "working",
+      "closed": false,
+      "ciPending": true
+    },
+    "o/r#12": {
+      "track": "o/r#1",
+      "status": "done",
+      "closed": true,
+      "ciPending": false
+    }
+  },
+  "dependencies": {},
+  "scenarios": {},
+  "scenarioTold": {},
+  "pullHeads": {
+    "o/r#12": {
+      "at": 1796904000000,
+      "heads": [
+        "0123456789abcdef0123456789abcdef01234567"
+      ]
+    }
+  },
+  "trust": {}
+}

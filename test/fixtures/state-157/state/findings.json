@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "findings": [
+    {
+      "id": "N-8ddc3c",
+      "repo": "zed/app",
+      "priority": "low",
+      "file": "src/a.ts",
+      "line": 3,
+      "what": "A stale comment",
+      "seen": [
+        {
+          "at": "2026-12-10T12:00:00.000Z",
+          "session": "klyro-worker-zed-app-10-0f3a2b",
+          "ticket": "Zed/App#10"
+        }
+      ]
+    }
+  ]
+}
