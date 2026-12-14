@@ -419,7 +419,8 @@ async function readDigestFile(file: string): Promise<string> {
     const stat = await handle.stat();
     if (!stat.isFile()) throw new Error("not a regular file");
     if (stat.size > DIGEST_MAX_BYTES) throw new Error("larger than 1 MiB");
-    const buffer = Buffer.alloc(DIGEST_MAX_BYTES + 1);
+    // Sized to the file plus one byte, never past the cap plus one: a small digest does not cost 1 MiB.
+    const buffer = Buffer.alloc(Math.min(stat.size + 1, DIGEST_MAX_BYTES + 1));
     let read = 0;
     while (read < buffer.length) {
       const { bytesRead } = await handle.read(buffer, read, buffer.length - read, read);
