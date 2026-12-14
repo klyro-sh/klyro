@@ -1,14 +1,9 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/sessions"}
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { onThemeChange, setTheme } from "../../theme";
 import { LiveTerminal } from "./LiveTerminal";
-
-// The real stylesheet: its .terminal-screen rule gives the box its font from the tokens.
-const TERMINAL_CSS = readFileSync(join(import.meta.dirname, "terminal.css"), "utf8");
 
 /** The terminals LiveTerminal made, with the options it gave them. */
 const made: Array<{ options: Record<string, unknown> }> = [];
@@ -89,9 +84,8 @@ beforeEach(() => {
   style = document.createElement("style");
   style.textContent = [
     // happy-dom does not inherit custom properties, so the rules name the terminal's box; a browser inherits them from :root.
-    // The font comes from terminal.css itself; --text-sm is in rem here to prove the terminal reads the computed px.
-    TERMINAL_CSS,
-    `html .terminal-screen { --term-bg: ${LIGHT.background}; --term-fg: ${LIGHT.foreground}; --font-mono: "Test Mono", monospace; --text-sm: 0.8125rem; }`,
+    // The font lines copy terminal.css's (test/design.test.ts checks they are there); --text-sm is in rem here to prove the terminal reads the computed px.
+    `html .terminal-screen { --term-bg: ${LIGHT.background}; --term-fg: ${LIGHT.foreground}; --font-mono: "Test Mono", monospace; --text-sm: 0.8125rem; font-family: var(--font-mono); font-size: var(--text-sm); }`,
     `html[data-theme="dark"] .terminal-screen, html.os-dark .terminal-screen { --term-bg: ${DARK.background}; --term-fg: ${DARK.foreground}; }`,
   ].join("\n");
   document.head.append(style);

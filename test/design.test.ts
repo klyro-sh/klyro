@@ -164,6 +164,14 @@ describe("the literal rule", () => {
     expect(tsxStyleViolations(tsx, "x.tsx").map((v) => `${v.line} ${v.property}`)).toEqual(["1 color", "3 fontSize, marginTop"]);
   });
 
+  it("gives the live terminal's box its font from the tokens", async () => {
+    // LiveTerminal reads this box's computed font for xterm; LiveTerminal.theme.test.tsx copies these two lines.
+    const css = await readFile(join(WEB_SRC, "views", "terminal", "terminal.css"), "utf8");
+    const rule = /^\.terminal-screen \{([^}]*)\}/m.exec(css)?.[1] ?? "";
+    expect(rule).toContain("font-family: var(--font-mono);");
+    expect(rule).toContain("font-size: var(--text-sm);");
+  });
+
   it("leaves no use of the old --mono name", async () => {
     const files = [...(await filesUnder(WEB_SRC, ".css")), ...(await filesUnder(WEB_SRC, ".tsx")), ...(await filesUnder(WEB_SRC, ".ts"))];
     const users = [];
