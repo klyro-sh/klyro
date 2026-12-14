@@ -240,7 +240,7 @@ function declsFor(css: string, selector: string): Record<string, string> {
   return Object.assign({}, ...rules(css).filter((r) => r.selectors.includes(selector)).map((r) => r.decls)) as Record<string, string>;
 }
 
-/** Docs/design.md "Components", rule 7: no width, min-width or flex-basis over 20rem or 300px, and no unit but rem, px and %. */
+/** Docs/design.md "Components", rule 10: no width, min-width or flex-basis over 20rem or 300px, and no unit but rem, px and %. */
 function widthViolations(css: string): string[] {
   const found: string[] = [];
   for (const rule of rules(css)) {
@@ -272,7 +272,7 @@ function openingTag(source: string, start: number): string {
   return source.slice(start);
 }
 
-/** Docs/design.md "Components", rules 6 and 8, over one component source. */
+/** Docs/design.md "Components", rules 9 and 11, over one component source. */
 function componentSafetyViolations(source: string, file: string): string[] {
   const found: string[] = [];
   const line = (index: number) => source.slice(0, index).split("\n").length;

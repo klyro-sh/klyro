@@ -44,7 +44,7 @@ export function IconButton({ label, children, size = "md", pressed, type = "butt
       {...rest}
       type={type}
       aria-label={label}
-      aria-pressed={pressed === undefined ? undefined : pressed}
+      aria-pressed={pressed}
       className={classes("k-icon-button", size === "sm" && "k-icon-button-sm", className)}
     >
       <span aria-hidden="true">{children}</span>
