@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { After } from "../src/clock.js";
 import { buildProgram } from "../src/cli.js";
@@ -22,7 +22,9 @@ import {
   type ProveDeps,
   renderProofBlock,
   runGroup,
+  skipReason,
 } from "../src/quality/proof.js";
+import { isTestPath } from "../src/quality/report.js";
 import { EXCLUDED_COMMANDS, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
@@ -633,9 +635,81 @@ describe("the worker's sandbox", () => {
   });
 });
 
-describe("Klyro's own repo", () => {
-  it("names its test command in .klyro/proof.json", async () => {
-    const text = await readFile(join(import.meta.dirname, "..", ".klyro", "proof.json"), "utf8");
-    expect(parseProofSettings(text)).toEqual({ settings: { version: 1, command: ["./zuke", "test"] } });
+/**
+ * The suites whose text starts a real HTTP server, sorted. The pattern is
+ * written so this file's own source does not match it.
+ */
+function bindingSuites(entries: { path: string; text: string }[]): string[] {
+  const binds = /\b(startInboxServer|startRemoteServer|createServer)\(|\.listen\(/;
+  return entries
+    .filter((e) => binds.test(e.text))
+    .map((e) => e.path)
+    .sort();
+}
+
+const REPO = join(import.meta.dirname, "..");
+
+/** Every file under `dir` (relative to the repo), as repo-relative POSIX paths. */
+async function filesUnder(dir: string): Promise<string[]> {
+  const entries = await readdir(join(REPO, dir), { recursive: true, withFileTypes: true });
+  return entries
+    .filter((e) => e.isFile())
+    .map((e) => relative(REPO, join(e.parentPath, e.name)).split(sep).join("/"))
+    .sort();
+}
+
+describe("Klyro's own proof settings", () => {
+  let listed: string[] = [];
+  let tests: string[] = [];
+
+  beforeAll(async () => {
+    listed = JSON.parse(await readFile(join(REPO, "test", "local-port-suites.json"), "utf8")) as string[];
+    const parsed = parseProofSettings(await readFile(join(REPO, ".klyro", "proof.json"), "utf8"));
+    if (!("settings" in parsed)) throw new Error(parsed.problem);
+    tests = parsed.settings.tests ?? [];
+  });
+
+  it("finds an unlisted suite that starts a server", () => {
+    const fixture = "await startInbox" + "Server({";
+    expect(bindingSuites([{ path: "test/x.test.ts", text: fixture }, { path: "test/y.test.ts", text: "nothing" }])).toEqual(["test/x.test.ts"]);
+  });
+
+  it("lists exactly the suites that bind a local port, sorted", async () => {
+    const suites = [...(await filesUnder("test")).filter((f) => f.endsWith(".test.ts")), ...(await filesUnder("web/src")).filter((f) => f.endsWith(".test.tsx"))];
+    expect(suites).toContain("test/proof.test.ts");
+    const entries = await Promise.all(suites.map(async (path) => ({ path, text: await readFile(join(REPO, path), "utf8") })));
+    const found = bindingSuites(entries);
+    expect(found).not.toContain("test/proof.test.ts");
+    expect(found).toEqual(listed);
+    expect(listed).toEqual([...listed].sort());
+  });
+
+  it("runs ./zuke proof", async () => {
+    const parsed = parseProofSettings(await readFile(join(REPO, ".klyro", "proof.json"), "utf8"));
+    expect("settings" in parsed && parsed.settings.command).toEqual(["./zuke", "proof"]);
+  });
+
+  it("calls a file a test exactly when isTestPath does and it is not a listed suite", async () => {
+    const files = [...(await filesUnder("test")), ...(await filesUnder("web/src"))];
+    const expected = files.filter((f) => isTestPath(f) && !listed.includes(f));
+    const got = classify(
+      files.map((path) => ({ path, status: "M" as const })),
+      tests,
+    ).tests.map((f) => f.path);
+    expect(got).toEqual(expected);
+    expect(got).toContain("test/local-port-suites.json");
+    for (const suite of listed) expect(got).not.toContain(suite);
+  });
+
+  it("skips a PR whose only changed tests are listed suites, and proves one that changes another", () => {
+    const server = { path: "src/web/server.ts", status: "M" as const };
+    expect(skipReason(classify([server, { path: "test/inbox-server.test.ts", status: "M" }], tests))).toBe("the PR adds or changes no test file");
+    expect(skipReason(classify([server, { path: "test/inbox-server.test.ts", status: "M" }, { path: "test/pipeline.test.ts", status: "M" }], tests))).toBeUndefined();
+  });
+
+  it("excludes the listed suites in the proof target", async () => {
+    const build = await readFile(join(REPO, "build.ts"), "utf8");
+    expect(build).toContain("test/local-port-suites.json");
+    expect(build).toContain('"--exclude"');
   });
 });

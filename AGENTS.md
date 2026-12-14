@@ -87,7 +87,7 @@ flowchart LR
 | `test/` | Vitest suites, with `fake-github.ts`, a soft WebAuthn authenticator and shared helpers. |
 | `changes/` | One changelog entry per PR. |
 | `docs/assets/` | The logo (light and dark) and the mascot, used by the README. |
-| `.klyro/proof.json` | The test command `klyro prove` runs on Klyro's own PRs. |
+| `.klyro/proof.json` | The test command `klyro prove` runs on Klyro's own PRs: `./zuke proof`, every suite but those in `test/local-port-suites.json`, which bind a local port the worker sandbox refuses. CI still runs them. |
 | `build.ts`, `zuke`, `zuke.json` | The Zuke build, its launcher, and the generated `.github/workflows/ci.yml`. |
 
 ## State on disk

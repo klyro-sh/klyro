@@ -381,6 +381,13 @@ describe("brief lines", () => {
     expect(openPr).toContain("## Rollback");
   });
 
+  it("tells the worker to leave Klyro's own proof list and target alone", async () => {
+    const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+    expect(worker).toContain(
+      "do not edit `test/local-port-suites.json` or the `proof` target in `build.ts`, except to list a suite that binds a local port",
+    );
+  });
+
   it("reads a brief line inside a section as section text, in both modes", () => {
     for (const mode of ["read", "write"] as const) {
       for (const line of ["size: small", "ships: none", "risk: bogus"]) {

@@ -7,6 +7,7 @@ import { NpmTasks } from "@zuke/npm";
 import { TscTasks } from "@zuke/tsc";
 import { ViteTasks } from "@zuke/vite";
 import { VitestTasks } from "@zuke/vitest";
+import { readFile } from "node:fs/promises";
 
 /**
  * The branch a pull request merges into (GITHUB_BASE_REF on a pull_request
@@ -69,6 +70,22 @@ class KlyroBuild extends Build {
   test = target()
     .description("Run the test suite")
     .executes(() => VitestTasks.run());
+
+  /**
+   * The test command `klyro prove` runs on Klyro's own PRs (.klyro/proof.json).
+   * The suites in test/local-port-suites.json start a real HTTP server, and a
+   * worker's sandbox refuses to bind a local port, so the proof leaves them
+   * out. `test` and CI's Full check still run every suite.
+   */
+  proof = target()
+    .description("Run the tests klyro prove runs: every suite but those in test/local-port-suites.json, which bind a local port")
+    .executes(async () => {
+      const suites: unknown = JSON.parse(await readFile("test/local-port-suites.json", "utf8"));
+      if (!Array.isArray(suites) || !suites.every((f): f is string => typeof f === "string" && f !== "")) {
+        throw new Error("test/local-port-suites.json must be a JSON array of test file paths");
+      }
+      await VitestTasks.run((s) => s.args(...suites.flatMap((f) => ["--exclude", f])));
+    });
 
   compile = target()
     .description("Compile src/ to dist/ and stamp dist/build.json with the commit it was built from")
