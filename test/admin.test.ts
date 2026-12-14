@@ -466,6 +466,8 @@ describe("All settings", () => {
     expect(await readFile(s.configFile, "utf8").catch(() => "{}")).not.toContain("auto");
     expect((await s.api("/api/admin/config", { key: "updates.intervalMinutes", value: "60" })).status).toBe(200);
     const key = await s.register();
+    // Once a passkey exists every write from this page is signed, the interval too, as for maxWorkingSessions.
+    expect((await s.api("/api/admin/config", { key: "updates.intervalMinutes", value: "60" })).status).toBe(403);
     expect((await s.api("/api/admin/config", { key: "updates.auto", value: "true" })).status).toBe(403);
     const assertion = await s.sign(key, { kind: "config", key: "updates.auto", value: "true" });
     expect((await s.api("/api/admin/config", { key: "updates.auto", value: "true", assertion })).status).toBe(200);

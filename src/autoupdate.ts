@@ -124,9 +124,15 @@ export function nextCheckAt(state: AutoState, intervalMinutes: number): string |
   return new Date(last + intervalMinutes * 60_000).toISOString();
 }
 
-/** The state after one outcome of the tick: counted skips add 1, a running update leaves them, the rest reset them. */
+/**
+ * The state after one outcome of the tick: counted skips add 1, a running
+ * update leaves them, current and waiting reset them. Started leaves them
+ * too: only a run that succeeds resets them, so a run that keeps failing for
+ * a reason other than the build still reaches the doctor's threshold.
+ */
 function withOutcome(state: AutoState, outcome: AutoOutcome, message: string): AutoState {
-  const skips = outcome === "skipped" ? (message === RUNNING_MESSAGE ? state.skips : state.skips + 1) : 0;
+  const skips =
+    outcome === "skipped" ? (message === RUNNING_MESSAGE ? state.skips : state.skips + 1) : outcome === "started" ? state.skips : 0;
   return { ...state, last: { outcome, message }, skips };
 }
 
