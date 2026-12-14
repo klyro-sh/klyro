@@ -2,9 +2,11 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { Env } from "../paths.js";
-import { readHeredocs } from "./heredocs.js";
+import { readHeredocs, readHeredocsExactly } from "./heredocs.js";
+import { readSubstitutions } from "./substitutions.js";
 
-export { readHeredocs, type HeredocBody, type HeredocResult } from "./heredocs.js";
+export { readHeredocs, readHeredocsExactly, type HeredocBody, type HeredocResult } from "./heredocs.js";
+export { readSubstitutions } from "./substitutions.js";
 
 /** Klyro's Claude Code plugin, shipped beside dist/ in the package. */
 export function pluginDir(): string {
@@ -83,10 +85,64 @@ export interface GuardContext {
  * worker's Bash sandbox and deny rules (src/sessions/sandbox.ts).
  */
 export function guardBash(command: string, role: string | undefined, context: GuardContext = {}): string | undefined {
+  return guardAt(command, role, context, 0);
+}
+
+/** How deep command substitutions may nest: text at this depth is checked, a substitution in it is refused. */
+const MAX_SUBSTITUTION_DEPTH = 8;
+
+export const SUBSTITUTION_REASON =
+  "The guard could not read every command substitution ($(…), backticks, <(…) or >(…)) in this call to its end, so it refuses the call: close each one, nest them at most 8 deep, keep case statements and heredocs it cannot read away from them, or put the text in single quotes.";
+
+/**
+ * guardBash on a command found at `depth` substitutions deep. The bound keeps
+ * the recursion at most 9 calls deep: a throw would make the hook fail open.
+ */
+function guardAt(command: string, role: string | undefined, context: GuardContext, depth: number): string | undefined {
   // Two readings of the command: the heredoc reader's, and main's older one
   // with its heredoc regex. A command passes only when neither finds a
   // reason, so the reader can only add refusals, never remove one.
-  return checkReading(command, withoutQuoted(command), role, context) ?? checkReading(command, legacyWithoutQuoted(command), role, context);
+  const reason = checkReading(command, withoutQuoted(command), role, context) ?? checkReading(command, legacyWithoutQuoted(command), role, context);
+  if (reason !== undefined) return reason;
+  // Then each command substitution the shell would run, as its own command.
+  const texts = substitutionTexts(command);
+  if (texts === undefined) return SUBSTITUTION_REASON;
+  if (texts.length > 0 && depth >= MAX_SUBSTITUTION_DEPTH) return SUBSTITUTION_REASON;
+  for (const text of texts) {
+    const inner = guardAt(text, role, context, depth + 1);
+    if (inner !== undefined) return inner;
+  }
+  return undefined;
+}
+
+/** A heredoc opener that is not part of `<<<`. */
+const HEREDOC_OPENER = /(?<!<)<<(?!<)/;
+/** A command substitution opener. */
+const SUBSTITUTION_OPENER = /\$\(|`|[<>]\(/;
+
+/**
+ * The text of each command substitution in a command and in its unquoted
+ * heredoc bodies, or undefined when the guard cannot read them all.
+ */
+function substitutionTexts(command: string): string[] | undefined {
+  const heredocs = readHeredocsExactly(command);
+  if (heredocs === undefined) {
+    // The heredoc reader was unsure: body text could pass for command text.
+    if (HEREDOC_OPENER.test(command) && SUBSTITUTION_OPENER.test(command)) return undefined;
+    return readSubstitutions(command);
+  }
+  // The reader's `<<HEREDOC` placeholder must not be read as an opener again
+  // when an inner text is checked: "‹" is a `<` that is text.
+  const found = readSubstitutions(heredocs.command.replaceAll("<<HEREDOC", "‹‹HEREDOC"));
+  if (found === undefined) return undefined;
+  const texts = [...found];
+  for (const body of heredocs.bodies) {
+    if (!body.expands) continue;
+    const inBody = readSubstitutions(body.text, "body");
+    if (inBody === undefined) return undefined;
+    texts.push(...inBody);
+  }
+  return texts;
 }
 
 /** The checks guardBash runs on one reading (`stripped`) of the command. */

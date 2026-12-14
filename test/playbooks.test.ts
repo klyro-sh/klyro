@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
-import { FREE_TEXT_COMMANDS, guardBash, guardFile, pluginDir, readHeredocs, sessionStartContext, withoutQuoted } from "../src/plugin/hooks.js";
+import { FREE_TEXT_COMMANDS, guardBash, guardFile, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { GUARD_HOOKS, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService } from "../src/sessions/service.js";
@@ -1322,6 +1322,196 @@ describe("heredocs, read as the shell reads them", () => {
     ]) {
       expect(guardBash(command, "worker"), command).toBeUndefined();
     }
+  });
+});
+
+describe("command substitutions, checked as their own commands", () => {
+  const roles = ["worker", "manager", "triage", undefined] as const;
+  /** `n` nested substitutions around `inner`. */
+  const deep = (n: number, inner: string): string => "$(echo ".repeat(n - 1) + "$(" + inner + ")".repeat(n);
+
+  // Each command hides a command (or a redirect) in a substitution; the reason
+  // must be exactly the one for the plain form.
+  const refused: ReadonlyArray<readonly [string, string]> = [
+    ['echo "$(gh pr merge 1)"', "gh pr merge 1"],
+    ["echo $(gh pr merge 1)", "gh pr merge 1"],
+    ["echo `gh pr merge 1`", "gh pr merge 1"],
+    ['echo "`gh pr merge 1`"', "gh pr merge 1"],
+    ['echo "$(echo $(gh pr merge 1))"', "gh pr merge 1"],
+    ["echo `echo \\`gh pr merge 1\\``", "gh pr merge 1"],
+    ["cat <(gh pr merge 1)", "gh pr merge 1"],
+    ["echo x > >(gh pr merge 1)", "gh pr merge 1"],
+    ['echo "${x:-$(gh pr merge 1)}"', "gh pr merge 1"],
+    ["echo ${x:-$(gh pr merge 1)}", "gh pr merge 1"],
+    ['echo "$(echo t > ~/.npmrc)"', "echo t > ~/.npmrc"],
+    ["x=$(git push origin x --force)", "git push origin x --force"],
+    // Unquoted bodies; quotes in a body are text.
+    ["cat <<EOF\n$(gh pr merge 1)\nEOF", "gh pr merge 1"],
+    ["cat <<EOF\nsee `gh pr merge 1`\nEOF", "gh pr merge 1"],
+    ["cat <<EOF\ndon't \"$(gh pr merge 1)\"\nEOF", "gh pr merge 1"],
+    ["git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)$(gh pr merge 1)\"", "gh pr merge 1"],
+    // `$'…'`, a quoted `}`, a `)` in a comment inside a substitution, and an escaped space before `#`.
+    ["echo $'it\\'s' $(gh pr merge 1)", "gh pr merge 1"],
+    ["echo ${x:-'}'} $(gh pr merge 1)", "gh pr merge 1"],
+    ["echo $(echo x # )\ngh pr merge 1)", "gh pr merge 1"],
+    ["echo a\\ #$(gh pr merge 1)", "gh pr merge 1"],
+    // A `\"` inside a double-quoted backtick is unescaped.
+    ['echo "`echo \\"\' $(gh pr merge 1)\\"`"', "gh pr merge 1"],
+    // 8 levels are still checked.
+    [deep(8, "gh pr merge 1"), "gh pr merge 1"],
+    // The reader's `<<HEREDOC` placeholder is not read as an opener again.
+    ['echo "$(cat <<EOF\nx\nEOF\ngh pr merge 1\nHEREDOC\n)"', "gh pr merge 1"],
+    // `$'…'` inside an unquoted `${…}`.
+    ["echo ${x:-$'\\'}'} $(gh pr merge 1)", "gh pr merge 1"],
+    // A quoted `)` inside a substitution.
+    ["echo \"$(echo ')'; gh pr merge 1)\"", "gh pr merge 1"],
+    ['echo "$(echo ")"; gh pr merge 1)"', "gh pr merge 1"],
+    // A substitution inside arithmetic.
+    ["echo $(( $(gh pr merge 1) + 1 ))", "gh pr merge 1"],
+    ["echo $[ $(gh pr merge 1) ]", "gh pr merge 1"],
+    ["(( x = $(gh pr merge 1) ))", "gh pr merge 1"],
+    // A line continuation keeps the word start.
+    ["echo a \\\n#'\necho $(gh pr merge 1)\n#'", "gh pr merge 1"],
+    ["echo a \\\n#'\necho $(gh pr merge 1)\n#' `true`", "gh pr merge 1"],
+    // A line continuation inside an opener; both now read as a substitution.
+    ["echo $\\\n(gh pr merge 1)", "gh pr merge 1"],
+    ["cat <\\\n(gh pr merge 1)", "gh pr merge 1"],
+    // A comment ends at the first newline; its backslash is text.
+    ["echo hi # \\\necho $(gh pr merge 1)", "gh pr merge 1"],
+    // An escaped backslash before a newline is not a line continuation.
+    ["echo a\\\\\n#'\necho $(gh pr merge 1)\n#'", "gh pr merge 1"],
+    // A nested `${` takes the outer origin.
+    ["echo ${a:-${b:-'}'}} $(gh pr merge 1) ${c:-${d:-'}'}} \\'", "gh pr merge 1"],
+    ["echo ${a:-${b:-'}'}} $(gh pr merge 1)", "gh pr merge 1"],
+    // In a body, a backtick keeps `\"`.
+    ["cat <<EOF\n`echo \\\"'\\\" '$(gh pr merge 1)'\\\"'\\\"`\nEOF", "gh pr merge 1"],
+    // A backslash in a `'` string is text.
+    ["echo 'a\\' $(gh pr merge 1) 'b\\'", "gh pr merge 1"],
+  ];
+
+  it.each(refused)("refuses %j with the reason for %j, for every role", (command, plain) => {
+    for (const role of roles) {
+      const reason = guardBash(plain, role);
+      expect(reason, String(role)).toBeDefined();
+      expect(guardBash(command, role), String(role)).toBe(reason);
+    }
+  });
+
+  const unreadable: readonly string[] = [
+    // Unclosed.
+    'echo "$(gh pr merge 1"',
+    "echo `gh pr merge 1",
+    "cat <(true",
+    "echo $(echo 'x)",
+    // Too deep.
+    deep(9, "true"),
+    // `case` inside a substitution.
+    "echo $(case a in a) echo;; esac)",
+    // `'` in a double-quoted `${…}`.
+    "echo \"${x:-'a'}\" $(true)",
+    // `<<` inside a substitution in a body.
+    "cat <<EOF\n$(cat <<X\n)\nX\ngh pr merge 1)\nEOF",
+    // The heredoc reader is unsure, and a heredoc and a substitution are both present.
+    "echo `date` <<EOF\n'\nEOF\necho $(true)",
+    // A heredoc with no closing line.
+    "cat <<EOF\ndon't\n$(gh pr merge 1)",
+    // A `'` or a `#` comment in arithmetic.
+    "echo $(( 1 ' $(gh pr merge 1) ' ))",
+    "echo $((1 #$(gh pr merge 1)\n))",
+    "(( x = ' $(gh pr merge 1) ' ))",
+    "echo $[ 1 ' $(gh pr merge 1) ' ]",
+    'echo "$(( 1 \' $(gh pr merge 1) \' ))"',
+    "echo $(( 'x' ))",
+    // A `)` at count 0 in arithmetic that does not close it.
+    'echo "$((echo a) && true)"',
+    // A quote open at the end, in a text with an opener.
+    "echo $(a) 'b",
+    // A comment-start `#` after `|` or inside a plain `(`, in a text with an opener.
+    "[[ x =~ a|#b ]]; echo $(gh pr merge 1)",
+    "[[ x =~ (a #) ]]; echo $(gh pr merge 1)\ncase x in x) ;; esac",
+    // The reader step drops the pair, so `case` starts a word inside the substitution.
+    "echo $(echo; \\\ncase a in a) gh pr merge 1;; esac)",
+    "echo $(echo; ca\\\nse a in a) gh pr merge 1;; esac)",
+    // A `#` right after a `))` that closed a `((`.
+    "((1))#'\necho $(gh pr merge 1)\n#'",
+    "((1))#'\necho $(gh pr merge 1)\n#' `true`",
+    "[[ x =~ ((a))#' ]]\n' ]]; echo $(gh pr merge 1)\n#'",
+    // `|`+pair+`#` is `|#`.
+    "[[ x =~ a|\\\n#' ]]\n' ]]; echo $(gh pr merge 1)\n#'",
+    // The pair joins `$` and `'` into a `$'` string, and the last `'` is left open.
+    "echo $\\\n'\\'' $(gh pr merge 1) '",
+    // A `'` in a `${` inside arithmetic.
+    "echo $(( ${x:-'} $(gh pr merge 1) '} ))",
+  ];
+
+  it.each(unreadable)("refuses %j as unreadable, for every role", (command) => {
+    for (const role of roles) expect(guardBash(command, role), String(role)).toBe(SUBSTITUTION_REASON);
+  });
+
+  it("allows substitutions that run nothing the rules forbid", () => {
+    for (const command of [
+      "echo '$(gh pr merge 1)'",
+      'echo "\\$(gh pr merge 1)"',
+      "echo $'$(gh pr merge 1)'",
+      // Quoted bodies are not scanned.
+      "cat <<'EOF'\n$(gh pr merge 1) and `x`\nEOF",
+      "git commit -m \"$(cat <<'EOF'\nuse `x` and $(y\nEOF\n)\"",
+      "cat <<EOF\n$(date) and ${HOME}\nEOF",
+      'echo "$(date)"',
+      "diff <(ls a) <(ls b)",
+      "echo $((1+2))",
+      "echo $(( (1+2) * 3 ))",
+      "echo ${#x} $(date)",
+      'git commit -m "fix (see notes)"',
+      "echo hi # $(gh pr merge 1)",
+      "echo `date` 'x'",
+      "echo `echo \\`date\\``",
+      // The placeholder is replaced, so the inner text is not read as an unclosed heredoc.
+      "x=\"$(cat <<'EOF' | grep $(whoami)\nb\nEOF\n)\"",
+      "echo $((16#ff))",
+      "echo $[1+2] $(( (1+2) * 3 )) $((a<(b)))",
+      'echo "${x:-$((1))}"',
+      // A quote open at the end, but no opener.
+      "echo 'it''s",
+      // The common multi-line form.
+      "gh pr create --title t \\\n  --body \"$(cat <<'EOF'\nbody\nEOF\n)\"",
+    ]) {
+      expect(guardBash(command, "worker"), command).toBeUndefined();
+    }
+  });
+
+  it("reads the outermost substitutions, left to right", () => {
+    expect(readSubstitutions('a "$(b $(c))" `d` <(e)')).toEqual(["b $(c)", "d", "e"]);
+    expect(readSubstitutions("echo '$(x)'")).toEqual([]);
+    expect(readSubstitutions('echo "$(x"')).toBeUndefined();
+    expect(readSubstitutions("echo `a \\` b \\$c \\\\d`")).toEqual(["a ` b $c \\d"]);
+    expect(readSubstitutions("don't $(a) \"x\" `b`", "body")).toEqual(["a", "b"]);
+    expect(readSubstitutions("echo $(case a in a) x;; esac)")).toBeUndefined();
+    expect(readSubstitutions("$(cat <<X\n)\nX\n)", "body")).toBeUndefined();
+    expect(readSubstitutions("echo $(a) 'b")).toBeUndefined();
+    expect(readSubstitutions('echo $(a) "b')).toBeUndefined();
+    expect(readSubstitutions("echo 'it''s")).toEqual([]);
+    expect(readSubstitutions("echo $((1+2))")).toEqual([]);
+    expect(readSubstitutions("echo $(( $(a) ))")).toEqual(["a"]);
+  });
+
+  it("says when the heredoc reader was exact", () => {
+    expect(readHeredocsExactly("cat <<EOF\n$x\nEOF")).toEqual({ command: "cat <<HEREDOC\n", bodies: [{ text: "$x", expands: true }] });
+    expect(readHeredocsExactly("echo hi")).toEqual({ command: "echo hi", bodies: [] });
+    for (const command of ["echo `x`", "cat <<EOF\nx", "echo $(cat <<EOF)\nx\nEOF"]) {
+      expect(readHeredocsExactly(command), command).toBeUndefined();
+    }
+  });
+
+  it("reads in linear time", () => {
+    expect(readSubstitutions("$(".repeat(200000))).toBeUndefined();
+    expect(readSubstitutions("`".repeat(200001))).toBeUndefined();
+    expect(readSubstitutions("\"$(".repeat(100000))).toBeUndefined();
+    expect(readSubstitutions("(".repeat(200000) + ")".repeat(200000))).toEqual([]);
+    expect(readSubstitutions("'a".repeat(100000))).toEqual([]);
+    expect(readSubstitutions("\\\n".repeat(200000) + "$(a)")).toEqual(["a"]);
+    expect(readSubstitutions("$" + "\\\n".repeat(200000) + "(a)")).toEqual(["a"]);
+    expect(guardBash("echo " + "$(a) ".repeat(5000), "worker")).toBeUndefined();
   });
 });
 

@@ -6,9 +6,9 @@
 
 /**
  * One heredoc body the reader removed: its raw lines, and whether the shell
- * expands it (an unquoted delimiter). The guard does not read bodies yet: the
- * follow-up ticket klyro-sh/klyro#100, which checks command substitutions in
- * unquoted bodies, reads `readHeredocs(...).bodies` and `expands`.
+ * expands it (an unquoted delimiter). The guard checks the command
+ * substitutions in each body that expands (substitutionTexts in hooks.ts),
+ * from `readHeredocsExactly(...).bodies`.
  */
 export interface HeredocBody {
   readonly text: string;
@@ -55,10 +55,25 @@ export type HeredocResult = { command: string; bodies: readonly HeredocBody[] };
  * bodies. An opener with no closing line keeps its text, and from it on the
  * input is copied unchanged.
  *
- * The guard uses only `command`; `bodies` is for klyro-sh/klyro#100 (see
- * HeredocBody).
+ * The guard's readings use only `command`; its substitution check reads
+ * `bodies` through readHeredocsExactly (see HeredocBody).
  */
 export function readHeredocs(command: string): HeredocResult {
+  return readAll(command).result;
+}
+
+/**
+ * readHeredocs's result, only when the reader was exact: undefined when it
+ * gave up on the command, or copied the rest of it after an opener with no
+ * closing line. Then body text may still be in `command`.
+ */
+export function readHeredocsExactly(command: string): HeredocResult | undefined {
+  const { result, exact } = readAll(command);
+  return exact ? result : undefined;
+}
+
+/** The reader's loop: its result, and whether it read every heredoc to its closing line. */
+function readAll(command: string): { result: HeredocResult; exact: boolean } {
   const s: Scanner = { command, n: command.length, i: 0, out: "", inDouble: false, wordStart: true, arithOpen: 0, lastExt: false, stack: [], pending: [], bodies: [] };
   const unchanged: HeredocResult = { command, bodies: [] };
 
@@ -70,7 +85,7 @@ export function readHeredocs(command: string): HeredocResult {
     s.lastExt = false;
 
     if (s.inDouble) {
-      if (stepDouble(s, c) === UNSURE) return unchanged;
+      if (stepDouble(s, c) === UNSURE) return { result: unchanged, exact: false };
       continue;
     }
 
@@ -79,8 +94,8 @@ export function readHeredocs(command: string): HeredocResult {
 
     if (c === "\n") {
       const done = stepNewline(s);
-      if (done === UNSURE) return unchanged;
-      if (typeof done === "object") return done;
+      if (done === UNSURE) return { result: unchanged, exact: false };
+      if (typeof done === "object") return { result: done, exact: false };
       continue;
     }
     if (c === "\\") {
@@ -105,12 +120,12 @@ export function readHeredocs(command: string): HeredocResult {
       s.wordStart = false;
       continue;
     }
-    if (c === "`") return unchanged;
+    if (c === "`") return { result: unchanged, exact: false };
     if (c === "$") {
       const next = command.charAt(s.i + 1);
-      if (next === "'") return unchanged;
+      if (next === "'") return { result: unchanged, exact: false };
       if (next === "(") {
-        if (brace) return unchanged;
+        if (brace) return { result: unchanged, exact: false };
         if (command.charAt(s.i + 2) === "(") {
           push(s, "$((");
           s.out += "$((";
@@ -138,7 +153,7 @@ export function readHeredocs(command: string): HeredocResult {
     }
     if (brace) {
       // Inside `${…}` and `$[…]` parens are text, and only the matching closer acts.
-      if ((c === "<" || c === ">") && command.charAt(s.i + 1) === "(") return unchanged;
+      if ((c === "<" || c === ">") && command.charAt(s.i + 1) === "(") return { result: unchanged, exact: false };
       if ((c === "}" && top?.kind === "${") || (c === "]" && top?.kind === "$[")) pop(s);
       s.out += c;
       s.i += 1;
@@ -157,11 +172,11 @@ export function readHeredocs(command: string): HeredocResult {
     }
     if (s.wordStart && s.stack.length > 0 && command.startsWith("case", s.i) && (s.i + 4 === s.n || /[\s;&|()<>]/.test(command.charAt(s.i + 4)))) {
       // A `case` pattern's `)` closes nothing, and the reader does not model it.
-      return unchanged;
+      return { result: unchanged, exact: false };
     }
     if (c === "<" && top?.arith !== true) {
       const step = stepLess(s);
-      if (step === UNSURE) return unchanged;
+      if (step === UNSURE) return { result: unchanged, exact: false };
       if (step === HANDLED) continue;
     }
     if (c === ">" && top?.arith !== true && command.charAt(s.i + 1) === "(") {
@@ -190,8 +205,8 @@ export function readHeredocs(command: string): HeredocResult {
     }
     if (c === ")") {
       const done = stepClose(s, top);
-      if (done === UNSURE) return unchanged;
-      if (typeof done === "object") return done;
+      if (done === UNSURE) return { result: unchanged, exact: false };
+      if (typeof done === "object") return { result: done, exact: false };
       continue;
     }
     s.out += c;
@@ -200,10 +215,10 @@ export function readHeredocs(command: string): HeredocResult {
     s.lastExt = EXTGLOB.includes(c);
   }
 
-  if (s.arithOpen > 0) return unchanged;
+  if (s.arithOpen > 0) return { result: unchanged, exact: false };
   const first = s.pending[0];
-  if (first !== undefined) return copyRest(s, first);
-  return { command: s.out, bodies: s.bodies };
+  if (first !== undefined) return { result: copyRest(s, first), exact: false };
+  return { result: { command: s.out, bodies: s.bodies }, exact: true };
 }
 
 
