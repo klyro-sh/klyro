@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { access, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
@@ -7,6 +7,7 @@ import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { withLock } from "./lock.js";
 import { firstLine, PREVIOUS_DIR, short } from "./update.js";
+import { AUTO_OUTCOMES, type AutoOutcome } from "./web/shared.js";
 import { type AutoUpdateView, type IsAlive, LAUNCH_LOG, UPDATE_FILES, updateDir, updateRunning, UpdatesService, type UpdatesDeps } from "./updates.js";
 
 /**
@@ -23,7 +24,7 @@ const AUTO_LOCK_WAIT_MS = 5_000;
 /** The skip that does not count toward the threshold. */
 export const RUNNING_MESSAGE = "an update is already running";
 
-export type AutoOutcome = "current" | "started" | "skipped" | "waiting";
+export type { AutoOutcome };
 
 export interface AutoState {
   readonly lastCheckAt?: string;
@@ -36,7 +37,7 @@ export interface AutoState {
 
 const autoStateSchema = z.object({
   lastCheckAt: z.string().optional(),
-  last: z.object({ outcome: z.enum(["current", "started", "skipped", "waiting"]), message: z.string() }).optional(),
+  last: z.object({ outcome: z.enum(AUTO_OUTCOMES), message: z.string() }).optional(),
   skips: z.number().int().min(0).default(0),
   skipReason: z.string().optional(),
   failed: z.object({ commit: z.string(), at: z.string(), message: z.string() }).optional(),
@@ -67,7 +68,7 @@ export async function readAutoState(stateDir: string): Promise<AutoState> {
 }
 
 async function autoFileExists(stateDir: string): Promise<boolean> {
-  return readFile(autoFile(stateDir)).then(
+  return access(autoFile(stateDir)).then(
     () => true,
     () => false,
   );
@@ -189,14 +190,14 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
     let message = decided.message;
     if (decided.target !== undefined) {
       const target = decided.target;
+      const log = join(updateDir(deps.stateDir), LAUNCH_LOG);
       if (current.failed?.commit === target) {
         outcome = "waiting";
         message = `the update to ${short(target)} failed; waiting for a newer commit or \`klyro update\``;
       } else if (current.last?.outcome === "started" && current.lastCheckAt !== undefined && !(await ranSince(deps, current.lastCheckAt))) {
         outcome = "skipped";
-        message = `the update started at ${current.lastCheckAt} did not run; see ${join(updateDir(deps.stateDir), LAUNCH_LOG)}`;
+        message = `the update started at ${current.lastCheckAt} did not run; see ${log}`;
       } else {
-        const log = join(updateDir(deps.stateDir), LAUNCH_LOG);
         launchArgv = [deps.node, join(deps.root, "dist", "bin.js"), "update", "--auto", target];
         try {
           await writeFile(log, "", { mode: 0o600 });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
 import {
+  AUTO_OUTCOMES,
   CHANGE_TYPES,
   type DecisionsResponse,
   type DecisionViewJson,
@@ -211,7 +212,7 @@ export const updatesSchema = z
         intervalMinutes: z.number().int(),
         lastCheckAt: z.string().optional(),
         nextCheckAt: z.string().optional(),
-        last: z.strictObject({ outcome: z.enum(["current", "started", "skipped", "waiting"]), message: z.string() }).optional(),
+        last: z.strictObject({ outcome: z.enum(AUTO_OUTCOMES), message: z.string() }).optional(),
         skips: z.number().int(),
         failed: z.strictObject({ commit: z.string(), at: z.string(), message: z.string() }).optional(),
       })

@@ -430,6 +430,10 @@ export const AUTO_SKIP_THRESHOLD = 3;
 /** How often the `autoupdate` job runs its tick, in minutes (src/install.ts JOBS). */
 export const AUTO_TICK_MINUTES = 10;
 
+/** What one auto update check found (update/auto.json `last.outcome`). */
+export const AUTO_OUTCOMES = ["current", "started", "skipped", "waiting"] as const;
+export type AutoOutcome = (typeof AUTO_OUTCOMES)[number];
+
 /** Auto update's settings and state, from the config and update/auto.json. */
 export interface AutoUpdateView {
   readonly enabled: boolean;
@@ -437,7 +441,7 @@ export interface AutoUpdateView {
   readonly lastCheckAt?: string;
   /** lastCheckAt plus the interval; absent before the first check. */
   readonly nextCheckAt?: string;
-  readonly last?: { readonly outcome: "current" | "started" | "skipped" | "waiting"; readonly message: string };
+  readonly last?: { readonly outcome: AutoOutcome; readonly message: string };
   /** Consecutive skips that count toward the doctor's warning. */
   readonly skips: number;
   /** The commit whose update failed; auto update waits for a newer one. */
