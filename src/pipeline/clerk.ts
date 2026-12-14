@@ -52,6 +52,26 @@ export const CLERK_SESSION = "clerk";
 /** The longest error reason the clerk shows the owner, in UTF-16 units. */
 const MAX_REASON = 300;
 
+/**
+ * The text of the clerk's escalation for a merge question the inbox refused.
+ * It starts with the PR, which `failedQuestionPull` reads back for the Now
+ * page's link: the escalation schema has no field for it.
+ */
+export function failedQuestionText(pr: string, ticket: string, reason: string): string {
+  return `${pr}: the merge question for ${ticket} could not be posted to the inbox (${reason})`;
+}
+
+/** The PR a `failedQuestionText` names, or undefined for any other text. */
+export function failedQuestionPull(text: string): IssueRef | undefined {
+  const head = /^([^\s:]+#\d+): the merge question for /.exec(text)?.[1];
+  if (head === undefined) return undefined;
+  try {
+    return parseIssueRef(head);
+  } catch {
+    return undefined;
+  }
+}
+
 /** An error's message on one line, escaped and cut to MAX_REASON. */
 export function errorReason(error: unknown): string {
   const line = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim();
@@ -785,7 +805,7 @@ class TrackRun {
    */
   private questionFailed(t: string, pr: string, pull: LinkedPull, reason: string): void {
     this.report.notes.push(`${pr}: the merge question could not be posted (${reason}); asked again next run`);
-    const text = `${pr}: the merge question for ${t} could not be posted to the inbox (${reason})`;
+    const text = failedQuestionText(pr, t, reason);
     this.emit(`merge-blocked:question:${pr.toLowerCase()}:${pull.headSha}`, {
       type: "merge-blocked",
       ticket: t,

@@ -13,7 +13,7 @@ import { digestOf, MAX_EVIDENCE, MAX_FACT } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
-import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, errorReason, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
+import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { QUIET_MS } from "../src/sessions/activity.js";
 import { PipelineRunner } from "../src/pipeline/runner.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
@@ -1516,13 +1516,22 @@ describe("clerk", () => {
         untouched();
         // Read back with today's schema: an older web build parses it too.
         const state = await new ClerkStateStore(join(w.dir, "clerk.json")).read();
-        expect(state.escalated[`merge-question:o/r#10:${HEAD}`]).toEqual(expect.objectContaining({ session: "clerk", ticket: "o/r#2", state: "merge-question-failed" }));
+        const entry = state.escalated[`merge-question:o/r#10:${HEAD}`];
+        expect(entry).toEqual(expect.objectContaining({ session: "clerk", ticket: "o/r#2", state: "merge-question-failed" }));
+        // The Now page reads the PR back from the text for its link.
+        expect(failedQuestionPull(entry?.text ?? "")).toEqual(parseIssueRef("o/r#10"));
       }
 
       w.inbox.post = post;
       await w.clerk().run();
       expect(await w.inbox.store.list({ pr: "o/r#10" })).toHaveLength(1);
       expect(await questionKeys(w)).toEqual([]);
+    });
+
+    it("reads the PR back from a refused merge question's text, and from no other text", () => {
+      expect(failedQuestionPull(failedQuestionText("O/R#10", "o/r#2", "x: y#3: z"))).toEqual(parseIssueRef("O/R#10"));
+      expect(failedQuestionPull("o/r#7: worker quiet for 40 min")).toBeUndefined();
+      expect(failedQuestionPull("https://evil.example/o#1: the merge question for o/r#2")).toBeUndefined();
     });
 
     it("puts an error's reason on one line, escaped, and cuts it to 300 units", () => {
