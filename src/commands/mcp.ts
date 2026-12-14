@@ -28,5 +28,9 @@ export function registerMcpCommands(program: Command, deps: ContextDeps, io: Com
       }
       // stdout is the protocol channel: nothing else is written to it.
       await runMcpServer(createMcpServer(mcpServices(deps)), process.stdin, process.stdout);
+      // A read still pending past the grace wait holds a socket or a child process open; the server
+      // is closed, so the process ends here, once what it wrote to stdout has gone out.
+      await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
+      process.exit(process.exitCode ?? 0);
     });
 }
