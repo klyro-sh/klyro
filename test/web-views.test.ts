@@ -96,9 +96,9 @@ async function world() {
     setSettled: (value: boolean) => (settled = value),
     setEscalations: (e: Escalation[]) => (escalated = e),
     setMergeHolds: (entries: ReadonlyArray<readonly [string, string | undefined]>) => (holds = () => new Map(entries)),
-    failMergeHolds: () =>
+    failMergeHolds: (reason: unknown = new Error("clerk.json could not be read")) =>
       (holds = () => {
-        throw new Error("clerk.json could not be read");
+        throw reason;
       }),
     views,
     clock,
@@ -523,6 +523,16 @@ describe("Now view: held tickets", () => {
     expect(card?.heldReason).toBeUndefined();
     expect((await w.views.now()).needsYou.filter((n) => n.kind === "health").map((n) => n.text)).toContain(
       "The clerk's record (clerk.json) could not be read: clerk.json could not be read. Held tickets that wait for your merge approval do not show here until it can.",
+    );
+  });
+
+  it("still answers, and says so, when the clerk's record fails with something not an Error", async () => {
+    const w = await world();
+    w.failMergeHolds(null);
+    const now = await w.views.now();
+    expect(now.needsYou.filter((n) => n.kind === "held")).toEqual([]);
+    expect(now.needsYou.map((n) => n.text)).toContain(
+      "The clerk's record (clerk.json) could not be read: null. Held tickets that wait for your merge approval do not show here until it can.",
     );
   });
 

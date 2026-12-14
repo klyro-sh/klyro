@@ -79,7 +79,7 @@ export class WebViews {
       // A failed read counts as no hold: an unverified merge item is worse than none. The owner is told below.
       (this.deps.mergeHolds?.() ?? Promise.resolve(new Map<string, string | undefined>())).then(
         (map): { map: ReadonlyMap<string, string | undefined>; error?: string } => ({ map }),
-        (error: unknown) => ({ map: new Map<string, string | undefined>(), error: (error as Error).message }),
+        (error: unknown) => ({ map: new Map<string, string | undefined>(), error: error instanceof Error ? error.message : String(error) }),
       ),
     ]);
     const holds = holdsRead.map;
