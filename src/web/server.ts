@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { isTrustDecision, type PublicDecision } from "../decisions/model.js";
+import { isRepoTrustDecision, isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { type PasskeyStore, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
@@ -455,9 +455,15 @@ export const TRUST_ONLY_CLERK = (id: string): string =>
 /**
  * Takes back an open decision, as `klyro decision withdraw` does; both servers
  * and the CLI use it. A trust-folder decision is refused: only the clerk closes one.
+ * So is a standing folder-trust approval the owner answered "ask-each-time".
  */
 export async function withdraw(inbox: Pick<Inbox, "store">, id: string, reason: string): Promise<{ command: string; text: string }> {
-  if (isTrustDecision(await inbox.store.get(id))) throw new Refusal(TRUST_ONLY_CLERK(id));
+  const decision = await inbox.store.get(id);
+  if (isTrustDecision(decision)) throw new Refusal(TRUST_ONLY_CLERK(id));
+  // The owner declined a standing folder-trust approval; withdrawing that answer would let it be asked again.
+  if (isRepoTrustDecision(decision) && decision.status === "answered" && decision.answer?.chosen === "ask-each-time") {
+    throw new Refusal(`${id}: the owner chose to be asked for each folder; only they change that answer, in the inbox`);
+  }
   await inbox.store.withdraw(id, reason);
   return { command: actionCommand({ kind: "decision-withdraw", id, reason }), text: `Withdrew ${id}.` };
 }

@@ -282,6 +282,8 @@ describe("klyro repo-trust revoke", () => {
     await w.klyro("repo-trust", "ask", "o/r");
     await w.sign(ID, "ask-each-time");
     expect(await w.klyro("repo-trust", "revoke", "o/r")).toBe("No standing folder-trust approval for o/r to revoke.\n");
+    // Nor can klyro decision withdraw clear it, so a manager cannot ask again what the owner declined.
+    await expect(w.klyro("decision", "withdraw", ID, "--reason", "x")).rejects.toThrow(`${ID}: the owner chose to be asked for each folder; only they change that answer, in the inbox`);
     expect((await w.store.get(ID)).status).toBe("answered");
     await expect(w.klyro("repo-trust", "ask", "o/r")).rejects.toThrow("you chose to be asked for each folder");
   });
