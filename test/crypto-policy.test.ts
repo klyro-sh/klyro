@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { buildCbom, type Cbom } from "../src/crypto/cbom.js";
 import { CRYPTO_INVENTORY, type CryptoAlgorithm, WEBAUTHN_ALGORITHM_IDS } from "../src/crypto/inventory.js";
@@ -39,7 +40,18 @@ const ALGORITHM_CALLS: Record<string, number | "self"> = {
   scrypt: "self",
   scryptSync: "self",
 };
-const CSPRNG_CALLS = ["randomBytes", "randomInt", "randomUUID", "getRandomValues"];
+/**
+ * WebCrypto's SubtleCrypto methods, with the arguments that name an algorithm.
+ * The rest take one at 0. exportKey names none: its first argument is a key format.
+ */
+const SUBTLE_ALGORITHM_ARGS: Record<string, number[]> = {
+  importKey: [2],
+  exportKey: [],
+  wrapKey: [3],
+  unwrapKey: [3, 4],
+  deriveKey: [0, 2],
+};
+const CSPRNG_CALLS =["randomBytes", "randomInt", "randomUUID", "getRandomValues"];
 const FORBIDDEN = new Set(["md5", "sha1"]);
 
 interface Scan {
@@ -49,39 +61,22 @@ interface Scan {
   uses: Set<string>;
 }
 
-/** The text with comments blanked out (newlines kept), so a comment that names a call is not a call. */
-function stripComments(text: string): string {
-  let out = "";
-  let i = 0;
-  let quote: string | undefined;
-  while (i < text.length) {
-    const c = text[i]!;
-    const next = text[i + 1];
-    if (quote !== undefined) {
-      out += c;
-      if (c === "\\") {
-        out += next ?? "";
-        i += 2;
-        continue;
-      }
-      if (c === quote) quote = undefined;
-      i++;
-    } else if (c === "/" && next === "/") {
-      while (i < text.length && text[i] !== "\n") {
-        out += " ";
-        i++;
-      }
-    } else if (c === "/" && next === "*") {
-      const end = text.indexOf("*/", i + 2);
-      const stop = end === -1 ? text.length : end + 2;
-      out += text.slice(i, stop).replace(/[^\n]/g, " ");
-      i = stop;
-    } else {
-      if (c === '"' || c === "'" || c === "`") quote = c;
-      out += c;
-      i++;
-    }
-  }
+/**
+ * The text with comments blanked out (newlines kept), so a comment that names
+ * a call is not a call. The TypeScript parser finds the comments, so a regex
+ * literal or a string that holds `//` or a quote cannot confuse it.
+ */
+function stripComments(text: string, file = "scan.ts"): string {
+  const kind = file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+  const ranges = new Map<number, number>();
+  const visit = (node: ts.Node): void => {
+    for (const range of ts.getLeadingCommentRanges(text, node.pos) ?? []) ranges.set(range.pos, range.end);
+    for (const child of node.getChildren(source)) visit(child);
+  };
+  visit(source);
+  let out = text;
+  for (const [pos, end] of ranges) out = out.slice(0, pos) + text.slice(pos, end).replace(/[^\n]/g, " ") + out.slice(end);
   return out;
 }
 
@@ -149,7 +144,7 @@ function cryptoImports(text: string): { named: Map<string, string>; namespaces: 
 
 /** Checks one source file against the policy, given its path relative to the repo. */
 function scanSource(file: string, source: string, inventory: readonly CryptoAlgorithm[] = CRYPTO_INVENTORY): Scan {
-  const text = stripComments(source);
+  const text = stripComments(source, file);
   const errors: string[] = [];
   const uses = new Set<string>();
   const allowed = allowedAlgorithms(inventory);
@@ -203,9 +198,11 @@ function scanSource(file: string, source: string, inventory: readonly CryptoAlgo
   for (const m of text.matchAll(/\bsubtle\s*\.\s*(\w+)\s*\(/g)) {
     const where = `${file}:${lineOf(text, m.index)}`;
     const args = callArguments(text, m.index + m[0].length - 1);
-    const first = args[0] ?? "";
-    const name = literal(first) ?? literal(/^\{[^}]*\bname\s*:\s*([^,}]+)/.exec(first)?.[1]?.trim());
-    checkAlgorithm(where, `crypto.subtle.${m[1]}`, name);
+    for (const position of SUBTLE_ALGORITHM_ARGS[m[1]!] ?? [0]) {
+      const arg = args[position] ?? "";
+      const name = literal(arg) ?? literal(/^\{[^}]*\bname\s*:\s*([^,}]+)/.exec(arg)?.[1]?.trim());
+      checkAlgorithm(where, `crypto.subtle.${m[1]}`, name);
+    }
   }
   // The CSPRNG through the global crypto object, as the web app would reach it.
   if (csprng !== undefined && /\bcrypto\s*\.\s*(?:getRandomValues|randomUUID)\s*\(/.test(text)) uses.add(csprng);
@@ -373,6 +370,20 @@ describe("the policy check refuses", () => {
     expect(scan(`await crypto.subtle.sign({ name: algo }, key, data);`)).toEqual([
       "src/bad.ts:1: crypto.subtle.sign names its algorithm with something other than a string literal; name it literally so the policy can check it",
     ]);
+  });
+
+  it("the algorithm of crypto.subtle.importKey, not its key format", () => {
+    expect(scan(`await crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);`)).toEqual([
+      "src/bad.ts:1: crypto.subtle.importKey uses HMAC, which is not in src/crypto/inventory.ts; add it there and to the policy's allowlist, or use an algorithm that is",
+    ]);
+    expect(scan(`await crypto.subtle.exportKey("jwk", key);`)).toEqual([]);
+  });
+
+  it("a call hidden behind a regex literal that holds // or a quote", () => {
+    expect(scan(`import { createHash } from "node:crypto";\nconst re = /\\/\\//; createHash("md5");`)).toEqual([
+      "src/bad.ts:2: createHash uses md5, which the crypto policy forbids; use sha256",
+    ]);
+    expect(scan(`import { createHash } from "node:crypto";\nconst q = /"/;\n// createHash("md5")\ncreateHash("sha256");`)).toEqual([]);
   });
 
   it("Math.random in a source file", () => {
