@@ -216,8 +216,10 @@ export class DecisionStore {
    * Takes a decision back; a late answer is then refused. Refused once it was acted on.
    * With `keepDeclined`, also refused on a standing folder-trust approval the owner
    * answered "ask-each-time": withdrawing it would let the question be asked again.
+   * With `answerAt`, refused unless the answer is still the one recorded then (`undefined`:
+   * none), so a caller that decided from an earlier read never withdraws a newer answer.
    */
-  async withdraw(id: string, reason: string, options: { keepDeclined?: boolean } = {}): Promise<Decision> {
+  async withdraw(id: string, reason: string, options: { keepDeclined?: boolean; answerAt?: string | undefined } = {}): Promise<Decision> {
     return this.locked(async () => {
       const decision = await this.get(id);
       if (decision.status === "withdrawn") return decision;
@@ -225,6 +227,7 @@ export class DecisionStore {
       if (options.keepDeclined === true && isRepoTrustDecision(decision) && decision.status === "answered" && decision.answer?.chosen === REPO_TRUST_ASK_EACH_TIME) {
         throw new DecisionError(`${id}: the owner chose to be asked for each folder; only they change that answer, in the inbox`);
       }
+      if ("answerAt" in options && decision.answer?.at !== options.answerAt) throw new DecisionError(`${id} was answered since it was read; run the command again`);
       const next: Decision = { ...decision, status: "withdrawn", withdrawn: { reason, at: new Date(this.deps.clock.now()).toISOString() } };
       await this.write(next);
       return next;

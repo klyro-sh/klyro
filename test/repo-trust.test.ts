@@ -299,6 +299,34 @@ describe("klyro repo-trust revoke", () => {
     expect((await w.store.withdraw(ID, "x")).status).toBe("withdrawn");
   });
 
+  it("withdraws an ask-each-time answer whose signature no longer verifies, as not-signed, on ask and on revoke", async () => {
+    const w = await world();
+    await w.klyro("repo-trust", "ask", "o/r");
+    await w.sign(ID, "ask-each-time");
+    // As after the owner replaced the passkey that signed it.
+    const json = await w.readJson(ID);
+    json.answer.signature.credentialId = "another-key";
+    await w.writeJson(ID, json);
+    expect(await w.approval()).toMatchObject({ state: "not-signed" });
+    expect((await w.klyro("repo-trust", "ask", "o/r")).split("\n")[0]).toBe(`${ID}-2`);
+    expect((await w.store.get(ID)).withdrawn?.reason).toBe("asked again");
+
+    await w.sign(`${ID}-2`, "ask-each-time");
+    const second = await w.readJson(`${ID}-2`);
+    second.answer.signature.credentialId = "another-key";
+    await w.writeJson(`${ID}-2`, second);
+    expect(await w.klyro("repo-trust", "revoke", "o/r")).toBe(`Revoked ${ID}-2. The clerk asks you for each new worker folder of o/r again.\n`);
+  });
+
+  it("never withdraws an answer given after the caller read the decision", async () => {
+    const w = await world();
+    await w.klyro("repo-trust", "ask", "o/r");
+    const read = await w.store.get(ID);
+    await w.sign(ID, "ask-each-time");
+    await expect(w.store.withdraw(ID, "asked again", { answerAt: read.answer?.at })).rejects.toThrow(`${ID} was answered since it was read; run the command again`);
+    expect((await w.store.get(ID)).status).toBe("answered");
+  });
+
   it("finds an id's base", () => {
     expect(repoTrustBase(ID)).toBe(ID);
     expect(repoTrustBase(`${ID}-12`)).toBe(ID);

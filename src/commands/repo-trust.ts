@@ -43,7 +43,8 @@ export function registerRepoTrustCommands(program: Command, deps: ContextDeps, i
         case "not-signed":
         case "other-repo":
         case "expired":
-          await inbox.store.withdraw(current.id, "asked again", { keepDeclined: true });
+          // Only the answer this state was read from: one given since, such as "ask-each-time", stays.
+          await inbox.store.withdraw(current.id, "asked again", { answerAt: latest?.answer?.at });
           break;
         case "none":
         case "revoked":
@@ -67,7 +68,7 @@ export function registerRepoTrustCommands(program: Command, deps: ContextDeps, i
       if (latest === undefined || state === "none" || state === "revoked" || state === "ask-each-time") {
         return print(`No standing folder-trust approval for ${repo} to revoke.`);
       }
-      await inbox.store.withdraw(latest.posted.id, "revoked by the owner (klyro repo-trust revoke)", { keepDeclined: true });
+      await inbox.store.withdraw(latest.posted.id, "revoked by the owner (klyro repo-trust revoke)", { answerAt: latest.answer?.at });
       print(`Revoked ${latest.posted.id}. The clerk asks you for each new worker folder of ${repo} again.`);
     });
 
