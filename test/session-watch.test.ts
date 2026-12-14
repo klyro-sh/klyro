@@ -282,7 +282,7 @@ describe("the transcript's last activity entry", () => {
     for (const line of [result, typed]) expect(await transcriptWrittenAt(await transcript(fixture + line, T0 + 3 * HOUR))).toBe(T0 + MIN);
   });
 
-  it("stays working through a long tool run that reports progress, but not through a compaction's hook progress", async () => {
+  it("stays working through a long tool run that reports progress, but not through a hook's progress", async () => {
     let text = entry("assistant", T0, { message: { role: "assistant", content: [{ type: "tool_use", name: "Bash" }] } });
     for (let m = 1; m <= 15; m++) text += entry("progress", T0 + m * MIN, { data: { type: "bash_progress" } });
     const file = await transcript(text, T0 + 15 * MIN);
@@ -290,7 +290,11 @@ describe("the transcript's last activity entry", () => {
     expect(at).toBe(T0 + 15 * MIN);
     expect(deriveActivity({ ...base, record: rec("prompt", T0), ...(at !== undefined ? { transcriptAt: at } : {}), now: T0 + 16 * MIN }).state).toBe("working");
 
-    const hooks = entry("assistant", T0) + entry("progress", T0 + 3 * HOUR, { data: { type: "hook_progress", hookEvent: "SessionStart" } });
+    const hooks =
+      entry("assistant", T0) +
+      entry("progress", T0 + MIN, { data: { type: "hook_progress", hookEvent: "Notification" } }) +
+      entry("progress", T0 + 3 * HOUR, { data: { type: "hook_progress", hookEvent: "PreCompact" } }) +
+      entry("progress", T0 + 3 * HOUR, { data: { type: "hook_progress", hookEvent: "SessionStart" } });
     expect(await transcriptWrittenAt(await transcript(hooks, T0 + 3 * HOUR))).toBe(T0);
   });
 
@@ -515,6 +519,11 @@ describe("activity hooks", () => {
     expect(await readActivity(k.paths.stateDir, "klyro-worker-a")).toEqual({ event: "stop", at: new Date(T0).toISOString(), transcriptPath: "/t.jsonl" });
     await k.run(["hook", "session-start"], JSON.stringify({ source: 42 }));
     expect(await readActivity(k.paths.stateDir, "klyro-worker-a")).toEqual({ event: "start", at: new Date(T0).toISOString(), transcriptPath: "/t.jsonl" });
+    // Only a source Claude Code sends is kept, so no long or unknown text reaches activity.json.
+    await k.run(["hook", "session-start"], JSON.stringify({ source: "x".repeat(10_000) }));
+    expect(await readActivity(k.paths.stateDir, "klyro-worker-a")).toEqual({ event: "start", at: new Date(T0).toISOString(), transcriptPath: "/t.jsonl" });
+    await k.run(["hook", "session-start"], JSON.stringify({ source: "resume" }));
+    expect(await readActivity(k.paths.stateDir, "klyro-worker-a")).toMatchObject({ event: "start", source: "resume" });
   });
 
   it("records nothing outside a Klyro session, and only for the activity hooks", async () => {

@@ -83,8 +83,8 @@ const NOT_WORK_TEXT = /^\s*<(command-|local-command-|bash-)/;
 
 /**
  * Whether a line is the session's own work, with a usable time: a model
- * reply, a typed message or tool result, or a progress report other than the
- * SessionStart hooks a compaction runs. Every other line (hook output, a
+ * reply, a typed message or tool result, or a progress report other than a
+ * hook's. Every other line (hook output, a
  * compaction's attachments and summary, bookkeeping) is not.
  */
 export function isActivityEntry(line: TranscriptLine): boolean {
@@ -97,9 +97,9 @@ export function isActivityEntry(line: TranscriptLine): boolean {
     return Array.isArray(content) || (typeof content === "string" && !NOT_WORK_TEXT.test(content));
   }
   if (line.type === "progress") {
+    // A hook's progress is not work: a compaction runs the SessionStart hooks, and hooks also run while the session is idle.
     const data: unknown = line.data;
-    const { type, hookEvent } = typeof data === "object" && data !== null ? (data as { type?: unknown; hookEvent?: unknown }) : {};
-    return !(type === "hook_progress" && hookEvent === "SessionStart");
+    return !(typeof data === "object" && data !== null && (data as { type?: unknown }).type === "hook_progress");
   }
   return false;
 }

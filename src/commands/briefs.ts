@@ -156,8 +156,8 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .description("Print the rules and this session's role as SessionStart context")
     .action(async () => {
       const input = parseJson<SessionStartInput & HookInput>(await io.stdin());
-      // parseJson checks no types: pass the source on only when it is text.
-      await note(input, "start", typeof input.source === "string" ? { source: input.source } : {});
+      // parseJson checks no types: keep the source only when it is one Claude Code sends.
+      await note(input, "start", typeof input.source === "string" && START_SOURCES.has(input.source) ? { source: input.source } : {});
       // Started or cleared, the session no longer has the work its run of API errors was about.
       if ((input.source === "startup" || input.source === "clear") && deps.env.KLYRO_SESSION) {
         await clearFailures(deps.paths.stateDir, deps.env.KLYRO_SESSION);
@@ -266,6 +266,9 @@ function firstQuestion(questions: unknown): string {
   const text = (first as { question?: unknown }).question;
   return typeof text === "string" ? text : "";
 }
+
+/** The SessionStart sources Claude Code sends; any other value is not recorded. */
+const START_SOURCES: ReadonlySet<string> = new Set(["startup", "resume", "clear", "compact"]);
 
 /** A hook's input; anything unreadable counts as empty, so a hook never breaks a session. */
 function parseJson<T>(text: string): Partial<T> {
