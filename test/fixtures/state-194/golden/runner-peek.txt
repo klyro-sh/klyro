@@ -1,0 +1,26 @@
+{
+  "candidates": [],
+  "notes": [
+    "Zed/App#1: nothing startable",
+    "Zed/Other#4: not claimed: brief not reviewed, and it does not pass the write checks: \"## Security\" is missing or empty; list Inputs, Trust boundaries, Secrets, Authorization, Data at risk, Threats as \"- <topic>: …\" items, or write \"None: <why this change has no security surface>\"",
+    "Zed/Other#1: nothing startable"
+  ],
+  "working": 0,
+  "unreviewed": [
+    {
+      "track": {
+        "owner": "Zed",
+        "repo": "Other",
+        "number": 1
+      },
+      "ticket": {
+        "owner": "Zed",
+        "repo": "Other",
+        "number": 4
+      },
+      "why": "brief not reviewed, and it does not pass the write checks: \"## Security\" is missing or empty; list Inputs, Trust boundaries, Secrets, Authorization, Data at risk, Threats as \"- <topic>: …\" items, or write \"None: <why this change has no security surface>\"",
+      "textHash": "5eeda71dd8d3d4d7337b72d47fd18fa35a5973c47c7ff09a975b9ffc5219cd6c"
+    }
+  ],
+  "held": []
+}

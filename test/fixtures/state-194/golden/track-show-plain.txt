@@ -1,0 +1,8 @@
+Zed/App#1  App track
+  https://github.com/Zed/App/issues/1
+  switches: autoMerge=false requireSignature=true scenarioBeforeMerge=false requireBriefReview=true paused=false readyFloor=2 qualityGate=true holdNewDependencies=true
+  new 0 · ready 1 · working 0 · review 0 · held 0 · done 1
+  next: nothing startable
+   1. Zed/App#10  ready    Ten
+                  blocked by acme/Lib#5
+   2. Zed/App#11  done     Eleven

@@ -1,0 +1,41 @@
+{
+  "ticket": {
+    "ref": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 10
+    },
+    "title": "Ten",
+    "url": "https://github.com/Zed/App/issues/10",
+    "closed": false,
+    "status": "ready",
+    "labels": [
+      "klyro:ready"
+    ],
+    "blockedBy": [
+      {
+        "ref": {
+          "owner": "acme",
+          "repo": "Lib",
+          "number": 5
+        },
+        "closed": false
+      },
+      {
+        "ref": {
+          "owner": "Zed",
+          "repo": "App",
+          "number": 11
+        },
+        "closed": true
+      }
+    ],
+    "blockersUnread": 0,
+    "askBeforeMerge": false
+  },
+  "parent": {
+    "owner": "Zed",
+    "repo": "App",
+    "number": 1
+  }
+}

@@ -1,0 +1,10 @@
+Zed/Other#1  Other track
+  https://github.com/Zed/Other/issues/1
+  switches: autoMerge=false requireSignature=true scenarioBeforeMerge=false requireBriefReview=true paused=false readyFloor=2 qualityGate=true holdNewDependencies=true
+  new 0 · ready 2 · working 0 · review 1 · held 0 · done 0
+  next: Zed/Other#4
+   1. Zed/Other#2  ready    Two
+                   blocked by acme/-lib#3
+   2. Zed/Other#4  ready    Four
+                   startable
+   3. Zed/Other#5  review   Five

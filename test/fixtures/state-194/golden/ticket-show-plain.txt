@@ -1,0 +1,6 @@
+Zed/App#10  Ten
+  https://github.com/Zed/App/issues/10
+  status: ready
+  track: Zed/App#1
+  blocked by: acme/Lib#5, Zed/App#11 (closed)
+  startable: blocked by 1 open issue

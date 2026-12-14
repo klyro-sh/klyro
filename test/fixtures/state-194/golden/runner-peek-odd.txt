@@ -1,0 +1,3 @@
+NOTHING READY
+  Zed/Other#4: not claimed: brief not reviewed, and it does not pass the write checks: "## Security" is missing or empty; list Inputs, Trust boundaries, Secrets, Authorization, Data at risk, Threats as "- <topic>: …" items, or write "None: <why this change has no security surface>"
+  Zed/Other#1: nothing startable

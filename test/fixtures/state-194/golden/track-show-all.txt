@@ -1,0 +1,130 @@
+[
+  {
+    "entry": {
+      "ref": {
+        "owner": "Zed",
+        "repo": "App",
+        "number": 1
+      },
+      "addedAt": "2026-12-10T12:00:00.000Z",
+      "switches": {
+        "autoMerge": false,
+        "requireSignature": true,
+        "scenarioBeforeMerge": false,
+        "requireBriefReview": true,
+        "paused": false,
+        "readyFloor": 2,
+        "qualityGate": true,
+        "holdNewDependencies": true
+      }
+    },
+    "view": {
+      "track": {
+        "ref": {
+          "owner": "Zed",
+          "repo": "App",
+          "number": 1
+        },
+        "title": "App track",
+        "url": "https://github.com/Zed/App/issues/1",
+        "closed": false,
+        "labelled": true,
+        "tickets": [
+          {
+            "ref": {
+              "owner": "Zed",
+              "repo": "App",
+              "number": 10
+            },
+            "title": "Ten",
+            "url": "https://github.com/Zed/App/issues/10",
+            "closed": false,
+            "status": "ready",
+            "labels": [
+              "klyro:ready"
+            ],
+            "blockedBy": [
+              {
+                "ref": {
+                  "owner": "acme",
+                  "repo": "Lib",
+                  "number": 5
+                },
+                "closed": false
+              },
+              {
+                "ref": {
+                  "owner": "Zed",
+                  "repo": "App",
+                  "number": 11
+                },
+                "closed": true
+              }
+            ],
+            "blockersUnread": 0,
+            "askBeforeMerge": false
+          },
+          {
+            "ref": {
+              "owner": "Zed",
+              "repo": "App",
+              "number": 11
+            },
+            "title": "Eleven",
+            "url": "https://github.com/Zed/App/issues/11",
+            "closed": true,
+            "status": "done",
+            "labels": [
+              "klyro:done"
+            ],
+            "blockedBy": [],
+            "blockersUnread": 0,
+            "askBeforeMerge": false
+          }
+        ],
+        "ticketsTruncated": false,
+        "fetchedAt": "2026-12-10T12:00:00.000Z"
+      },
+      "fresh": true,
+      "entry": {
+        "ref": {
+          "owner": "Zed",
+          "repo": "App",
+          "number": 1
+        },
+        "addedAt": "2026-12-10T12:00:00.000Z",
+        "switches": {
+          "autoMerge": false,
+          "requireSignature": true,
+          "scenarioBeforeMerge": false,
+          "requireBriefReview": true,
+          "paused": false,
+          "readyFloor": 2,
+          "qualityGate": true,
+          "holdNewDependencies": true
+        }
+      }
+    }
+  },
+  {
+    "entry": {
+      "ref": {
+        "owner": "Zed",
+        "repo": "Gone",
+        "number": 1
+      },
+      "addedAt": "2026-12-10T12:00:00.000Z",
+      "switches": {
+        "autoMerge": false,
+        "requireSignature": true,
+        "scenarioBeforeMerge": false,
+        "requireBriefReview": true,
+        "paused": false,
+        "readyFloor": 2,
+        "qualityGate": true,
+        "holdNewDependencies": true
+      }
+    },
+    "error": "Zed/Gone#1 was not found, or this token cannot read it"
+  }
+]
