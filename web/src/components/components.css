@@ -7,6 +7,9 @@
 /* Utility. The same rules as .sr-only in styles.css. */
 .k-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+/* Sizes count padding and border, as styles.css sets for the page, so a 100% field fits its container. */
+.k-button, .k-icon-button, .k-field, .k-input, .k-checkbox, .k-toggle, .k-toggle::after, .k-badge, .k-card, .k-table-wrap, .k-table, .k-table th, .k-table td, .k-empty, .k-loading, .k-error-state { box-sizing: border-box; }
+
 /* Button. */
 .k-button { font: inherit; font-size: var(--text-md); line-height: 1.5; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-6); margin: 0; cursor: pointer; }
 .k-button-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }

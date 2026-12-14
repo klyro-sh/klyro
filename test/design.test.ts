@@ -260,18 +260,33 @@ function widthViolations(css: string): string[] {
   return found;
 }
 
+/** The opening tag that starts at `start`, up to the `>` outside any `{...}`, so an arrow's `=>` inside a prop does not end it. */
+function openingTag(source: string, start: number): string {
+  let depth = 0;
+  for (let i = start; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === "{") depth++;
+    else if (ch === "}") depth--;
+    else if (ch === ">" && depth === 0) return source.slice(start, i + 1);
+  }
+  return source.slice(start);
+}
+
 /** Docs/design.md "Components", rules 6 and 8, over one component source. */
 function componentSafetyViolations(source: string, file: string): string[] {
+  const found: string[] = [];
+  const line = (index: number) => source.slice(0, index).split("\n").length;
+  for (const m of source.matchAll(/<(div|span)\b/g)) {
+    if (/\bonClick=/.test(openingTag(source, m.index))) found.push(`${file}:${line(m.index)} onClick on a div or span`);
+  }
   const checks: Array<[RegExp, string]> = [
-    [/<(div|span)\b[^>]*\bonClick=/g, "onClick on a div or span"],
     [/\btabIndex=(\{\s*-|"-)/g, "a negative tabIndex"],
     [/style=\{\{/g, "a style attribute"],
     [/dangerouslySetInnerHTML/g, "dangerouslySetInnerHTML"],
     [/\b(href|src)=/g, "an href or src attribute"],
   ];
-  const found: string[] = [];
   for (const [pattern, why] of checks) {
-    for (const m of source.matchAll(pattern)) found.push(`${file}:${source.slice(0, m.index).split("\n").length} ${why}`);
+    for (const m of source.matchAll(pattern)) found.push(`${file}:${line(m.index)} ${why}`);
   }
   return found;
 }
@@ -296,6 +311,7 @@ describe("the components", async () => {
     expect(icon.background).toBe("transparent");
     expect(icon.border).toMatch(/\btransparent\b/);
     expect(declsFor(css, "textarea.k-input").margin).toBe("0");
+    for (const selector of [".k-input", ".k-toggle", ".k-toggle::after", ".k-button", ".k-card", ".k-table-wrap"]) expect(declsFor(css, selector)["box-sizing"], selector).toBe("border-box");
     const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
     expect(declsFor(css, ".k-sr-only")).toEqual(declsFor(styles, ".sr-only"));
   });
@@ -328,6 +344,8 @@ describe("the components", async () => {
       "<a href={url} />",
       "<img src={url} />",
       "<button onClick={go} tabIndex={0} />",
+      "<div onKeyDown={(e) => f(e)} onClick={go} />",
+      "<span title={a > b ? \"x\" : \"y\"}>{(e) => e}</span>",
     ].join("\n");
     expect(componentSafetyViolations(sample, "x.tsx").sort()).toEqual(
       [
@@ -339,6 +357,7 @@ describe("the components", async () => {
         "x.tsx:6 dangerouslySetInnerHTML",
         "x.tsx:7 an href or src attribute",
         "x.tsx:8 an href or src attribute",
+        "x.tsx:10 onClick on a div or span",
       ].sort(),
     );
   });
