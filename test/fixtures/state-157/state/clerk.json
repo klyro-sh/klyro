@@ -38,5 +38,6 @@
       ]
     }
   },
-  "trust": {}
+  "trust": {},
+  "watchdog": {}
 }
