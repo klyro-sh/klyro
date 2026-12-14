@@ -428,6 +428,8 @@ async function readDigestFile(file: string): Promise<string> {
       read += bytesRead;
     }
     if (read > DIGEST_MAX_BYTES) throw new Error("larger than 1 MiB");
+    // The buffer is one byte past the stat size, so a byte there means the file grew while it was read.
+    if (read > stat.size) throw new Error("changed while it was read");
     return buffer.subarray(0, read).toString("utf8");
   } finally {
     await handle.close();
