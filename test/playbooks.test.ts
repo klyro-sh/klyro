@@ -779,6 +779,7 @@ describe("guardBash", () => {
     ["gh issue edit 2 --body-file x", "worker"],
     ["gh issue edit 2 --add-label klyro:review", "worker"],
     ["gh api -X POST repos/o/r/statuses/abc -f state=success -f context=klyro/security", "worker"],
+    ["gh api -X POST repos/o/r/statuses/abc -f state=success -f context=klyro/proof", "worker"],
     ["curl -X POST -H 'Authorization: token x' https://api.github.com/repos/o/r/statuses/abc -d '{}'", "worker"],
     ["gh api -X DELETE repos/o/r/issues/2/labels/klyro:working", "worker"],
     ["git -C ../w push origin -f", "worker"],
@@ -1920,7 +1921,7 @@ describe("sessions load the plugin", () => {
 });
 
 describe("the proof in the worker playbook", () => {
-  it("proves after the report on every head, and holds nothing until the clerk requires klyro/proof", async () => {
+  it("proves after the report on every head, and the clerk requires klyro/proof", async () => {
     const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
     for (const phrase of [
       "klyro prove --base origin/<branch> --out",
@@ -1933,11 +1934,23 @@ describe("the proof in the worker playbook", () => {
       "6. **Prove.**",
       "declined in step 5",
       "run steps 2 to 4",
-      "Until the clerk requires klyro/proof, a failed proof does not hold the PR",
+      "Nothing in the PR can waive it",
     ]) {
       expect(worker, phrase).toContain(phrase);
     }
-    expect(worker.slice(worker.indexOf("## 7. Ready"))).toContain("both quality gate statuses");
+    for (const gone of ["does not require it yet", "a failed proof does not hold the PR", "Until the clerk requires klyro/proof"]) {
+      expect(worker, gone).not.toContain(gone);
+    }
+    const gate = worker.slice(worker.indexOf("## 6. Quality gate"));
+    const opening = gate.split("\n\n")[1] ?? "";
+    for (const context of ["klyro/security", "klyro/review", "klyro/proof"]) expect(opening, context).toContain(context);
+    const ready = worker.slice(worker.indexOf("## 7. Ready"));
+    expect(ready).toContain("all three quality gate statuses");
+    expect(ready).toContain("klyro/proof");
+    expect(ready).not.toContain("both quality gate statuses");
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    const row = manager.split("\n").find((r) => r.startsWith("| `quality-gate-missing` |")) ?? "";
+    for (const phrase of ["klyro/proof", "still running", "must not edit while it runs", "rebase"]) expect(row, phrase).toContain(phrase);
     const rules = await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8");
     expect(rules).toContain("the `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario` statuses only it sets");
   });

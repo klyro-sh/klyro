@@ -37,7 +37,7 @@ export const EVENT_TYPES = [
   "worker-quiet",
   /** A worker's turn ended on an API error and no automatic retry is coming; once per run of failures. */
   "worker-stalled",
-  /** A ready, green PR lacks a success klyro/security or klyro/review status on its head (the quality gate). */
+  /** A ready, green PR lacks a success klyro/security, klyro/review or klyro/proof status on its head (the quality gate). */
   "quality-gate-missing",
   /** On a track with scenarioBeforeMerge on: a ready, green PR whose brief's scenario has not passed on its head, or whose brief the clerk cannot trust or read. */
   "scenario-missing",

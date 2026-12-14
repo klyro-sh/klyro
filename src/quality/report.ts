@@ -8,7 +8,7 @@ export type CheckKind = (typeof CHECK_KINDS)[number];
 /** The kinds reported from a findings file; a scenario (scenario.ts) and a proof (proof.ts) have their own files. */
 export type FindingsKind = Exclude<CheckKind, "scenario" | "proof">;
 
-/** The commit status each kind sets on the PR's head; the clerk's quality gate and scenario gate read them (not klyro/proof yet). */
+/** The commit status each kind sets on the PR's head; the clerk's quality gate and scenario gate read them. */
 export const CHECK_CONTEXT: Readonly<Record<CheckKind, string>> = { security: "klyro/security", review: "klyro/review", proof: "klyro/proof", scenario: "klyro/scenario" };
 
 /** A full commit sha, as findings and proof result files name them. */

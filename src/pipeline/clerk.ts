@@ -810,7 +810,7 @@ class TrackRun {
       { fact: "A reviewer with write access approved this head, and no change request stands", source: `${pull.url}/files` },
       { fact: `GitHub reports the merge as ${pull.mergeState}, into the default branch ${pull.baseRef}`, source: pull.url },
       ...(this.switches.qualityGate
-        ? [{ fact: "Klyro's security gate and code review passed on this head (klyro/security, klyro/review)", source: `${pull.url}#security-and-review` }]
+        ? [{ fact: "Klyro's security gate, code review and proof passed on this head (klyro/security, klyro/review, klyro/proof)", source: `${pull.url}#security-and-review` }]
         : []),
       ...(scenarioPassed ? [{ fact: "The brief's scenario passed on this head (klyro/scenario)", source: `${pull.url}#security-and-review` }] : []),
       ...riskFacts,
@@ -872,7 +872,7 @@ class TrackRun {
       type: "quality-gate-missing",
       ticket: t,
       pr,
-      detail: `${pr}: the quality gate has not passed on ${pull.headSha.slice(0, 7)} (${gaps.join("; ")}); the worker runs \`klyro check scan\`, the security and code reviews, and \`klyro check report\` for this head`,
+      detail: `${pr}: the quality gate has not passed on ${pull.headSha.slice(0, 7)} (${gaps.join("; ")}); the worker runs \`klyro check scan\`, the security and code reviews, \`klyro prove\`, and \`klyro check report\` for this head`,
     });
   }
 
@@ -1107,7 +1107,7 @@ function managerHint(cause: Exclude<WorkerCause, "worker-question">, name: strin
 }
 
 /** The commit statuses the quality gate needs on a PR's head (SPEC "Quality gate"). */
-export const QUALITY_CONTEXTS = ["klyro/security", "klyro/review"] as const;
+export const QUALITY_CONTEXTS = ["klyro/security", "klyro/review", "klyro/proof"] as const;
 
 /**
  * What keeps a PR from passing the quality gate, one line per status. Only a

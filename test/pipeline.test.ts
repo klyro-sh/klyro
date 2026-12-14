@@ -921,9 +921,9 @@ describe("clerk", () => {
 
   describe("quality gate", () => {
     const pass = (sha: string, creator = "owner") =>
-      ["klyro/security", "klyro/review"].map((context) => ({ repo: "o/r", sha, context, state: "success", creator }));
+      ["klyro/security", "klyro/review", "klyro/proof"].map((context) => ({ repo: "o/r", sha, context, state: "success", creator }));
 
-    it("blocks a green, approved PR until both klyro statuses pass on its head, and tells the manager once per head", async () => {
+    it("blocks a green, approved PR until all three klyro statuses pass on its head, and tells the manager once per head", async () => {
       const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
       const pull = w.gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none" });
       w.gh.statuses.push(...pass(HEAD).slice(0, 1));
@@ -934,7 +934,7 @@ describe("clerk", () => {
       expect(w.gh.merges).toEqual([]);
       const told = (await w.log()).filter((e) => e.type === "quality-gate-missing");
       expect(told.map((e) => e.detail)).toEqual([
-        "o/r#10: the quality gate has not passed on aaaaaaa (klyro/review not reported); the worker runs `klyro check scan`, the security and code reviews, and `klyro check report` for this head",
+        "o/r#10: the quality gate has not passed on aaaaaaa (klyro/review not reported; klyro/proof not reported); the worker runs `klyro check scan`, the security and code reviews, `klyro prove`, and `klyro check report` for this head",
       ]);
 
       // A new head without statuses is told again; once both pass there, it merges after settling.
@@ -965,7 +965,7 @@ describe("clerk", () => {
       }
       expect(w.gh.merges).toEqual([]);
       expect((await w.log()).map((e) => e.detail)).toEqual([
-        "o/r#10: the quality gate has not passed on aaaaaaa (klyro/security was set by mallory, not owner; klyro/review is failure); the worker runs `klyro check scan`, the security and code reviews, and `klyro check report` for this head",
+        "o/r#10: the quality gate has not passed on aaaaaaa (klyro/security was set by mallory, not owner; klyro/review is failure; klyro/proof was set by mallory, not owner); the worker runs `klyro check scan`, the security and code reviews, `klyro prove`, and `klyro check report` for this head",
       ]);
     });
 
@@ -981,6 +981,7 @@ describe("clerk", () => {
       expect(qualityGateGaps({ statuses: [{ context: "klyro/security", state: "success", creator: "", description: "" }] }, "")).toEqual([
         "klyro/security cannot be checked: the GitHub login is unknown",
         "klyro/review cannot be checked: the GitHub login is unknown",
+        "klyro/proof cannot be checked: the GitHub login is unknown",
       ]);
     });
 
@@ -1007,6 +1008,66 @@ describe("clerk", () => {
       idle.sessions.push(worker("idle"));
       await idle.clerk().run();
       expect(await gateEvents(idle)).toBe(1);
+    });
+
+    const ownerStatus = (context: string, state = "success", creator = "owner", description = "") => ({ repo: "o/r", sha: HEAD, context, state, creator, description });
+
+    it("holds a PR whose security and review passed until klyro/proof passes, and tells the manager once", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" }, { inbox: true });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none" });
+      w.gh.statuses.push(ownerStatus("klyro/security"), ownerStatus("klyro/review"));
+      for (let i = 0; i < 3; i++) {
+        await w.clerk().run();
+        w.clock.advance(SETTLE_MS);
+      }
+      expect(w.gh.merges).toEqual([]);
+      expect(await w.inbox.store.list({ pr: "o/r#10" })).toEqual([]);
+      const told = (await w.log()).filter((e) => e.type === "quality-gate-missing");
+      expect(told.map((e) => e.detail)).toEqual([
+        "o/r#10: the quality gate has not passed on aaaaaaa (klyro/proof not reported); the worker runs `klyro check scan`, the security and code reviews, `klyro prove`, and `klyro check report` for this head",
+      ]);
+
+      // A skipped proof passes like a proof: the clerk reads only the state.
+      w.gh.statuses.push(ownerStatus("klyro/proof", "success", "owner", "Skipped: the PR adds or changes no test file"));
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
+    });
+
+    it("counts klyro/proof only when the owner set it and it passed", async () => {
+      for (const [proof, gap] of [
+        [ownerStatus("klyro/proof", "success", "mallory"), "klyro/proof was set by mallory, not owner"],
+        [ownerStatus("klyro/proof", "failure"), "klyro/proof is failure"],
+      ] as const) {
+        const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
+        w.gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none" });
+        w.gh.statuses.push(ownerStatus("klyro/security"), ownerStatus("klyro/review"), proof);
+        for (let i = 0; i < 2; i++) {
+          await w.clerk().run();
+          w.clock.advance(SETTLE_MS);
+        }
+        expect(w.gh.merges).toEqual([]);
+        expect((await w.log()).map((e) => e.detail)).toEqual([
+          `o/r#10: the quality gate has not passed on aaaaaaa (${gap}); the worker runs \`klyro check scan\`, the security and code reviews, \`klyro prove\`, and \`klyro check report\` for this head`,
+        ]);
+      }
+    });
+
+    it("names the proof in the merge question only with the gate on", async () => {
+      const fact = "Klyro's security gate, code review and proof passed on this head (klyro/security, klyro/review, klyro/proof)";
+      for (const qualityGate of ["true", "false"]) {
+        const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0", qualityGate }, { inbox: true });
+        w.gh.addPull("o/r#10", { closes: ["o/r#2"], gate: qualityGate === "true" ? "pass" : "none" });
+        await w.clerk().run();
+        w.clock.advance(SETTLE_MS);
+        await w.clerk().run();
+        const [question] = await w.inbox.store.list({ pr: "o/r#10" });
+        const facts = question?.posted.evidence.map((e) => e.fact) ?? [];
+        expect(facts.length).toBeGreaterThan(0);
+        if (qualityGate === "true") expect(facts).toContain(fact);
+        else expect(facts.filter((f) => f.includes("klyro/proof"))).toEqual([]);
+      }
     });
 
     it("is off with the track's qualityGate switch", async () => {

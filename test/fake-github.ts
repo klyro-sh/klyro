@@ -61,8 +61,8 @@ export interface FakePull {
   closes: string[];
   body: string;
   /**
-   * "pass": the head always carries success klyro/security and klyro/review
-   * statuses set by the owner, so tests about other rules pass the quality
+   * "pass": the head always carries success klyro/security, klyro/review and
+   * klyro/proof statuses set by the owner, so tests about other rules pass the quality
    * gate. "none": only statuses set through the REST route count.
    */
   gate: "pass" | "none";
@@ -369,7 +369,7 @@ export class FakeGitHub {
   private contextsOf(p: FakePull) {
     const all = [
       ...(p.gate === "pass"
-        ? ["klyro/security", "klyro/review"].map((context) => ({ context, state: "SUCCESS", creator: this.login, description: "" }))
+        ? ["klyro/security", "klyro/review", "klyro/proof"].map((context) => ({ context, state: "SUCCESS", creator: this.login, description: "" }))
         : []),
       ...this.statuses
         .filter((st) => st.repo.toLowerCase() === `${p.owner}/${p.repo}`.toLowerCase() && st.sha === p.headRefOid)
