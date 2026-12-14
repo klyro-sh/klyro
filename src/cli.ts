@@ -180,7 +180,8 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
             run: deps.run,
             clock,
             node: install.node,
-            launch: (argv, launchOptions) => detectPlatform({ platform: process.platform, run: deps.run, paths, env: deps.env }).detach(argv, launchOptions),
+            launch: (argv, launchOptions) =>
+              (deps.detach ?? detectPlatform({ platform: process.platform, run: deps.run, paths, env: deps.env }).detach)(argv, launchOptions),
           });
           deps.out(`${tick.line}\n`);
         } catch (error) {

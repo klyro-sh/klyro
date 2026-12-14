@@ -25,6 +25,7 @@ import type { KlyroPaths } from "../src/paths.js";
 import { SettingsService } from "../src/settings.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
+import type { Platform } from "../src/platform/index.js";
 import { PREVIOUS_DIR, runUpdate, STAGING_DIR, UpdateError } from "../src/update.js";
 import { WebViews } from "../src/web/views.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
@@ -453,7 +454,7 @@ describe("klyro update --scheduled and --auto", () => {
     root: string,
     paths: KlyroPaths,
     args: readonly string[],
-    options: { answer?: (program: string, args: readonly string[]) => Promise<RunResult | undefined> | RunResult | undefined; clock?: Clock } = {},
+    options: { answer?: (program: string, args: readonly string[]) => Promise<RunResult | undefined> | RunResult | undefined; clock?: Clock; detach?: Platform["detach"] } = {},
   ): Promise<CliRun & { calls: Call[] }> {
     const runner = recorder(async (program, runArgs) => {
       const answered = await options.answer?.(program, runArgs);
@@ -473,6 +474,7 @@ describe("klyro update --scheduled and --auto", () => {
       root,
       run: runner.run,
       clock: options.clock ?? new FakeClock(),
+      ...(options.detach !== undefined ? { detach: options.detach } : {}),
       out: (t) => {
         result.out += t;
       },
@@ -518,14 +520,19 @@ describe("klyro update --scheduled and --auto", () => {
 
   it("ticks from the job without taking the update lock or touching status.json", async () => {
     const paths = await pathsFor(join(await tempDir(), "state"), { updates: { auto: true } });
-    const { root } = await behindClone();
     await mkdir(join(paths.stateDir, "update"), { recursive: true });
     const status = '{"state":"succeeded","startedAt":"2026-01-01T00:00:00.000Z","by":"cli","pid":1}\n';
     await writeFile(join(paths.stateDir, "update", "status.json"), status);
-    // The platform's detach would really start a process: a launch that fails stands in for it here.
-    const run = await cli(root, paths, ["--scheduled"], { answer: (program) => (program === "launchctl" || program === "systemd-run" ? { code: 1, stdout: "", stderr: "" } : undefined) });
+    const { root, target } = await behindClone();
+    const launched: (readonly string[])[] = [];
+    const run = await cli(root, paths, ["--scheduled"], {
+      detach: async (argv) => {
+        launched.push(argv);
+      },
+    });
     expect(run.failed).toBe(false);
-    expect(run.out).toMatch(/^auto update: (started an update to|could not start the update)/);
+    expect(run.out).toBe(`auto update: started an update to ${target.slice(0, 7)}\n`);
+    expect(launched).toEqual([["/n", join(root, "dist", "bin.js"), "update", "--auto", target]]);
     expect(existsSync(join(paths.stateDir, "update.lock"))).toBe(false);
     expect(await readFile(join(paths.stateDir, "update", "status.json"), "utf8")).toBe(status);
   });
