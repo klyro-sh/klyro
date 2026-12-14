@@ -147,7 +147,7 @@ export class Acceptance {
         this.run.emit(`result-blocked:missing:${t.toLowerCase()}`, {
           type: "result-blocked",
           ticket: t,
-          detail: `${t} is in review with no PR and no result from your login; post one as a comment whose first line is ${RESULT_MARKER}`,
+          detail: `${t} is in review with no PR and no result from your login (one someone else last edited does not count until you save it again); post one as a comment whose first line is ${RESULT_MARKER}`,
         });
       }
       return;

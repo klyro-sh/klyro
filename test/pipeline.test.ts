@@ -1972,7 +1972,7 @@ describe("clerk", () => {
         newer.editedBy = "mallory";
         await w.clerk().run();
         expect(await w.questions()).toEqual([]);
-        expect((await w.typed("result-blocked")).map((e) => e.detail)).toEqual([expect.stringContaining("no result from your login")]);
+        expect((await w.typed("result-blocked")).map((e) => e.detail)).toEqual([expect.stringContaining("one someone else last edited does not count until you save it again")]);
         newer.editedBy = "owner";
         await w.clerk().run();
         expect((await w.questions()).map((d) => d.posted.evidence[0]?.source)).toEqual([newer.url]);

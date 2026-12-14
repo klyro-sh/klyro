@@ -644,8 +644,9 @@ class TrackRun {
    * could edit the issue could otherwise take the scenario out.
    *
    * Once nothing is missing on a head, later runs use what was read then.
-   * `fresh` reads the brief whatever is known: the clerk does so right before
-   * it asks for a merge and before it merges, so a later edit is still seen.
+   * `fresh` checks this run's read of the brief whatever is known: the clerk
+   * does so right before it asks for a merge and before it merges, so an edit
+   * made before this run is still seen.
    */
   private async scenario(ticket: Ticket, pull: LinkedPull, fresh: boolean): Promise<ScenarioCheck> {
     const t = formatIssueRef(ticket.ref);
@@ -678,8 +679,8 @@ class TrackRun {
   }
 
   /**
-   * The scenario of a PR that is otherwise ready to merge, with its brief read
-   * again for an edit since the last read. One that went missing is reported,
+   * The scenario of a PR that is otherwise ready to merge, checked against
+   * this run's read of the brief. One that went missing is reported,
    * and the PR starts its settle window over.
    */
   private async recheckScenario(ticket: Ticket, pull: LinkedPull, workerBusy: boolean): Promise<ScenarioCheck> {
