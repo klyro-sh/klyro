@@ -422,7 +422,7 @@ class TrackRun {
     // Closed by hand, not by a merge: the owner's call, so leave its labels.
     if (ticket.closed) {
       // A ships: none ticket closed after its result was accepted, with its status not yet written.
-      if (linked.length === 0 && !isFinished(ticket)) await this.acceptance(ticket, linked, true);
+      if (linked.length === 0 && !isFinished(ticket) && (await this.hasAcceptAnswer(ticket))) await this.acceptance(ticket, linked, true);
       for (const p of pulls) await this.withdrawStaleMergeQuestions(p, `${t} was closed`, true);
       return;
     }
@@ -1061,8 +1061,9 @@ class TrackRun {
       if (decision.acted === undefined) {
         this.act(`hold ${t}: you answered ${decision.posted.id} with "${chosen}"`);
         if (!this.dry) {
-          await inbox.store.acted(decision.posted.id, chosen);
+          // Held first: a failed label move leaves the answer unacted, so the next run tries again.
           await this.deps.tracks.setStatus(ticket.ref, "held", { from: ["review"] });
+          await inbox.store.acted(decision.posted.id, chosen);
         }
         return;
       }
@@ -1080,6 +1081,20 @@ class TrackRun {
       ticket: t,
       detail: `${t} reported its result (${result.url}) and waits for the owner's answer to ${decision.posted.id} at ${inbox.url}; read it against the brief's acceptance, and if it falls short set ${t} back to working and tell its worker`,
     });
+  }
+
+  /**
+   * Whether the inbox holds an "accept" answer to one of the clerk's
+   * acceptance questions for this ticket. Read locally, so a ticket closed by
+   * hand costs no GitHub read on each run; only such an answer can finish it.
+   */
+  private async hasAcceptAnswer(ticket: Ticket): Promise<boolean> {
+    const inbox = this.deps.inbox;
+    if (inbox === undefined) return false;
+    const t = formatIssueRef(ticket.ref).toLowerCase();
+    return (await inbox.store.list({ track: formatIssueRef(this.track), status: "answered" })).some(
+      (d) => d.posted.ticket?.toLowerCase() === t && isClerkAcceptQuestion(d) && d.answer?.chosen === "accept",
+    );
   }
 
   /** The question that asks the owner to accept a result. Only fixed words, refs, ids, URLs and a risk level go in: no comment or brief text. */

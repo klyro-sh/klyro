@@ -128,15 +128,18 @@ async function world(
     now: () => clock.now(),
   });
   /** Failures the clerk's own brief and PR body reads hit, so a test can break one without the runner's reads. */
-  const clerkFail = { readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined };
+  const clerkFail = { readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, readBriefCalls: 0, readBriefFailFrom: undefined as number | undefined };
   const clerkTracks = {
     read: (ref: IssueRef) => tracks.read(ref),
     setStatus: async (...args: Parameters<TrackService["setStatus"]>) => {
       if (args[1] === "done" && clerkFail.done !== undefined) throw clerkFail.done;
+      if (args[1] === "held" && clerkFail.held !== undefined) throw clerkFail.held;
       return tracks.setStatus(...args);
     },
     readBrief: async (ref: IssueRef) => {
       if (clerkFail.readBrief !== undefined) throw clerkFail.readBrief;
+      clerkFail.readBriefCalls += 1;
+      if (clerkFail.readBriefFailFrom !== undefined && clerkFail.readBriefCalls >= clerkFail.readBriefFailFrom) throw new Error("GitHub is down");
       return tracks.readBrief(ref);
     },
     readResult: async (ref: IssueRef) => {
@@ -1617,6 +1620,24 @@ describe("clerk", () => {
       }
     });
 
+    it("asks nothing when only the risk read of the brief fails, after the ships: line was read", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" }, { inbox: true });
+      w.gh.issue("o/r#2").body = highBrief;
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"], body: "Closes o/r#2" });
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      // The ships: read is the next call and passes; readRisk's read after it fails.
+      w.clerkFail.readBriefFailFrom = w.clerkFail.readBriefCalls + 2;
+      const report = await w.clerk().run();
+      const id = mergeQuestionId({ ref: parseIssueRef("o/r#10"), headSha: HEAD });
+      await expect(w.inbox.store.get(id)).rejects.toThrow();
+      expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+      expect(report.notes.join("\n")).toContain("could not read o/r#2's brief to check its risk");
+      w.clerkFail.readBriefFailFrom = undefined;
+      await w.clerk().run();
+      expect((await w.inbox.store.get(id)).posted.question).toBe("Merge o/r#10 for o/r#2 (risk: high) into main?");
+    });
+
     it("merges a risk: high ticket without a question on a track with auto_merge on", async () => {
       const w = await risky(highBrief, { switches: { autoMerge: "true" } });
       expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
@@ -1739,7 +1760,16 @@ describe("clerk", () => {
         const questions = async () => (await w.inbox.store.list()).filter((d) => d.posted.id.startsWith("accept-"));
         const typed = async (type: string) => (await w.log()).filter((e) => e.type === type);
         const noWorkerGone = async () => expect(await typed("worker-gone")).toEqual([]);
-        return { ...w, comment, questions, typed, noWorkerGone };
+        // No case here ever reports a lost worker: every run checks it.
+        const clerk = (dryRun = false) => {
+          const real = w.clerk(dryRun);
+          return { run: async () => {
+            const report = await real.run();
+            await noWorkerGone();
+            return report;
+          } };
+        };
+        return { ...w, clerk, comment, questions, typed, noWorkerGone };
       }
 
       it("asks the owner once, with no comment text, and keeps the ticket in review", async () => {
@@ -1840,6 +1870,34 @@ describe("clerk", () => {
         await w.clerk().run();
         expect((await w.inbox.store.get(`${id}-2`)).status).toBe("open");
         expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+      });
+
+      it("applies a hold on the next run when moving the ticket to held failed", async () => {
+        const w = await noPr();
+        await w.clerk().run();
+        const [question] = await w.questions();
+        const id = question?.posted.id ?? "";
+        await w.inbox.answer(id, { chosen: "hold", by: "cli" });
+        w.clerkFail.held = new Error("GitHub is down");
+        await w.clerk().run();
+        expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+        expect((await w.inbox.store.get(id)).acted).toBeUndefined();
+        w.clerkFail.held = undefined;
+        await w.clerk().run();
+        expect(w.labels("o/r#2")).toEqual(["klyro:held"]);
+        expect((await w.inbox.store.get(id)).acted).toMatchObject({ chosen: "hold" });
+        expect(await w.questions()).toHaveLength(1);
+      });
+
+      it("reads nothing from GitHub for a ticket closed by hand with no accept answer", async () => {
+        const w = await noPr();
+        w.gh.issue("o/r#2").state = "CLOSED";
+        const reads = () => w.gh.requests.filter((r) => r.operation === "KlyroIssueBrief" || r.operation === "KlyroResultComment").length;
+        await w.clerk().run();
+        await w.clerk().run();
+        expect(reads()).toBe(0);
+        expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+        expect(await w.questions()).toEqual([]);
       });
 
       it("asks nothing without a result from the owner's login, and says where to post one", async () => {
