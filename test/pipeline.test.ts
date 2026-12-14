@@ -1013,7 +1013,7 @@ describe("clerk", () => {
     const ownerStatus = (context: string, state = "success", creator = "owner", description = "") => ({ repo: "o/r", sha: HEAD, context, state, creator, description });
 
     it("holds a PR whose security and review passed until klyro/proof passes, and tells the manager once", async () => {
-      const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" }, { inbox: true });
+      const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
       w.gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none" });
       w.gh.statuses.push(ownerStatus("klyro/security"), ownerStatus("klyro/review"));
       for (let i = 0; i < 3; i++) {
@@ -1021,7 +1021,6 @@ describe("clerk", () => {
         w.clock.advance(SETTLE_MS);
       }
       expect(w.gh.merges).toEqual([]);
-      expect(await w.inbox.store.list({ pr: "o/r#10" })).toEqual([]);
       const told = (await w.log()).filter((e) => e.type === "quality-gate-missing");
       expect(told.map((e) => e.detail)).toEqual([
         "o/r#10: the quality gate has not passed on aaaaaaa (klyro/proof not reported); the worker runs `klyro check scan`, the security and code reviews, `klyro prove`, and `klyro check report` for this head",
@@ -1033,6 +1032,23 @@ describe("clerk", () => {
       w.clock.advance(SETTLE_MS);
       await w.clerk().run();
       expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
+    });
+
+    it("asks no merge question while klyro/proof is missing, and asks once it passes", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" }, { inbox: true });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none" });
+      w.gh.statuses.push(ownerStatus("klyro/security"), ownerStatus("klyro/review"));
+      for (let i = 0; i < 3; i++) {
+        await w.clerk().run();
+        w.clock.advance(SETTLE_MS);
+      }
+      expect(await w.inbox.store.list({ pr: "o/r#10" })).toEqual([]);
+      w.gh.statuses.push(ownerStatus("klyro/proof"));
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(await w.inbox.store.list({ pr: "o/r#10" })).toHaveLength(1);
+      expect(w.gh.merges).toEqual([]);
     });
 
     it("counts klyro/proof only when the owner set it and it passed", async () => {
