@@ -11,7 +11,7 @@ import { EventBus } from "../src/events/bus.js";
 import { FindingStore, findingsFile, type LoggedFinding } from "../src/findings.js";
 import { FrictionLog } from "../src/friction.js";
 import { MemoryStore, memoryFile } from "../src/memory.js";
-import { DIGEST_COST, digestFile, digestStateFile, memoryDigest } from "../src/memory-digest.js";
+import { DIGEST_COST, digestFile, memoryDigest } from "../src/memory-digest.js";
 import { reportsDir } from "../src/scorecard.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
 import { SettingsService } from "../src/settings.js";

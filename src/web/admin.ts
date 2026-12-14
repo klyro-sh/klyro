@@ -212,7 +212,7 @@ export class AdminService {
         digest: {
           file: safeText(latest.file),
           date: latest.date,
-          repos: repos.map((r) => ({ ...r, since: safeText(r.since), lines: r.lines.map(safeText) })),
+          repos: repos.map((r) => ({ ...r, repo: safeText(r.repo), since: safeText(r.since), lines: r.lines.map(safeText) })),
         },
       };
     } catch (error) {
