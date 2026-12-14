@@ -10,12 +10,13 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
+import { ServeRecordStore } from "../src/remote/serve.js";
 import type { Peer } from "../src/remote/tailscale.js";
 import { SettingsService } from "../src/settings.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { PortalActions } from "../src/web/actions.js";
-import { type AdminService, configFields } from "../src/web/admin.js";
+import { type AdminDeps, AdminService, configFields } from "../src/web/admin.js";
 import { API_ROUTES } from "../src/web/api.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
@@ -107,7 +108,13 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
       const { config, raw } = await loadConfig(configFile);
       return { configFile, stateDir: dir, fields: configFields(config, raw), passkey };
     },
-    remote: async () => ({}),
+    // The real Remote access view, read from the test config.
+    remote: (localUrl: string) =>
+      new AdminService({
+        remote: { config: async () => (await loadConfig(configFile)).config, records: new ServeRecordStore(join(dir, "remote-serve.json")) },
+        remoteKeys,
+        passkeys,
+      } as unknown as AdminDeps).remote(localUrl),
     remoteSetup: async () => {
       adminCalls.push("remoteSetup");
       return [];
@@ -214,6 +221,28 @@ describe("remote.full off", () => {
     const send = await r.call("/api/v1/sessions/send", { body: { session: "klyro-worker-x", text: "hi" } });
     expect([send.status, send.json().error]).toEqual([403, NOT_SERVED]);
     expect(r.seen).toEqual([]);
+  });
+});
+
+describe("the page's full-mode signal", () => {
+  it("answers full on the remote GET /decisions, and no full key on localhost", async () => {
+    const on = await serve({ full: true });
+    const remoteOn = (await on.call("/api/v1/decisions")).json();
+    expect([remoteOn.remote, remoteOn.full]).toEqual([true, true]);
+    const localOn = (await on.call("/api/v1/decisions", { port: on.local.port })).json();
+    expect("full" in localOn).toBe(false);
+    const off = await serve();
+    const remoteOff = (await off.call("/api/v1/decisions")).json();
+    expect([remoteOff.remote, remoteOff.full]).toEqual([true, false]);
+    expect("full" in (await off.call("/api/v1/decisions", { port: off.local.port })).json()).toBe(false);
+  });
+
+  it("answers full on the localhost GET /admin/remote from the config's remote.full", async () => {
+    const r = await serve();
+    expect((await r.call("/api/v1/admin/remote", { port: r.local.port })).json().full).toBe(false);
+    await writeFile(r.configFile, JSON.stringify({ timeZone: "UTC", remote: { full: true } }));
+    const view = await r.call("/api/v1/admin/remote", { port: r.local.port });
+    expect([view.status, view.json().full]).toEqual([200, true]);
   });
 });
 

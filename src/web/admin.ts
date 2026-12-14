@@ -240,6 +240,7 @@ export class AdminService {
       httpsPort: state.httpsPort,
       keys: keys.map((k) => ({ id: k.id, label: k.label, origin: k.origin, registeredAt: k.registeredAt })),
       passkey,
+      full: state.full,
     };
   }
 

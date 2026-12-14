@@ -128,6 +128,7 @@ export const remoteViewSchema = z
     httpsPort: z.number().int(),
     keys: z.array(z.strictObject({ id: z.string(), label: z.string(), origin: z.string(), registeredAt: iso })),
     passkey: passkeyStatus,
+    full: z.boolean(),
   })
   .meta({ id: "RemoteView" });
 

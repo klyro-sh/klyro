@@ -3255,6 +3255,9 @@
           },
           "remote": {
             "type": "boolean"
+          },
+          "full": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -4209,6 +4212,9 @@
           },
           "passkey": {
             "$ref": "#/components/schemas/PasskeyStatus"
+          },
+          "full": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -4217,7 +4223,8 @@
           "localUrl",
           "httpsPort",
           "keys",
-          "passkey"
+          "passkey",
+          "full"
         ],
         "additionalProperties": false
       },

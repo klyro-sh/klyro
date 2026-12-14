@@ -98,6 +98,8 @@ export interface RemoteState {
   readonly enabled: boolean;
   readonly login: string | null;
   readonly httpsPort: number;
+  /** Whether `remote.full` is on: every owner action and the web terminal are served over Tailscale. */
+  readonly full: boolean;
   /** The Tailscale page's origin, once a route is recorded. */
   readonly origin?: string;
   readonly backend?: string;
@@ -109,7 +111,7 @@ export interface RemoteState {
 export async function remoteState(deps: Pick<RemoteAdminDeps, "tailscale" | "records" | "config">): Promise<RemoteState> {
   const { remote: r } = await deps.config();
   const record = await deps.records.read();
-  const base = { enabled: r.enabled && r.login !== null, login: r.login, httpsPort: r.httpsPort };
+  const base = { enabled: r.enabled && r.login !== null, login: r.login, httpsPort: r.httpsPort, full: r.full };
   if (!base.enabled || record === undefined) return base;
   const at = { ...base, origin: serveOrigin(record.host, record.port), backend: record.backend };
   try {
@@ -123,10 +125,14 @@ export async function remoteState(deps: Pick<RemoteAdminDeps, "tailscale" | "rec
 /** The lines `klyro remote status` prints. */
 export function remoteStatusLines(state: RemoteState, keys: readonly RemoteKey[]): string[] {
   if (!state.enabled) return ["Remote access is off. `klyro remote setup` turns it on."];
-  if (state.origin === undefined) return [`Remote access is on for ${state.login ?? ""}, but has no HTTPS route yet; run \`klyro remote setup\`.`];
+  const full = state.full
+    ? "Full portal: on. Every owner action and the web terminal are served over Tailscale; `klyro config set remote.full false` turns it off."
+    : "Full portal: off. `klyro config set remote.full true` opens every owner action and the web terminal over Tailscale.";
+  if (state.origin === undefined) return [`Remote access is on for ${state.login ?? ""}, but has no HTTPS route yet; run \`klyro remote setup\`.`, full];
   return [
     `Remote access is on for ${state.login ?? ""} at ${state.origin}, served from ${state.backend ?? ""}.`,
     ...(state.route !== undefined ? [state.route.detail] : []),
     keys.length === 0 ? "No remote passkey yet: `klyro remote enroll` lets a device register one." : `${keys.length} remote passkey${keys.length === 1 ? "" : "s"}; \`klyro remote keys\` lists them.`,
+    full,
   ];
 }

@@ -121,9 +121,14 @@ describe("runDoctor", () => {
     await writeFile(d.paths.configFile, JSON.stringify({ remote: { enabled: true, login: "o@x" } }));
     await mkdir(d.paths.stateDir, { recursive: true });
     await writeFile(join(d.paths.stateDir, "remote-serve.json"), JSON.stringify({ host, port: 8443, backend: "http://127.0.0.1:6780", adopted: false, addedAt: "2026-12-10T12:00:00.000Z" }));
-    expect((await runDoctor(d)).find((r) => r.name === "remote")).toMatchObject({ status: "warn", detail: expect.stringContaining("missing") });
+    const missing = (await runDoctor(d)).find((r) => r.name === "remote");
+    expect(missing).toMatchObject({ status: "warn", detail: expect.stringContaining("missing") });
+    expect(missing?.detail.endsWith("; full portal off")).toBe(true);
     serve = { TCP: { "8443": { HTTPS: true } }, Web: { [`${host}:8443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:6780" } } } } };
-    expect((await runDoctor(d)).find((r) => r.name === "remote")).toMatchObject({ status: "ok", detail: `on for o@x: https://${host}:8443 → http://127.0.0.1:6780; no remote passkeys` });
+    expect((await runDoctor(d)).find((r) => r.name === "remote")).toMatchObject({ status: "ok", detail: `on for o@x: https://${host}:8443 → http://127.0.0.1:6780; no remote passkeys; full portal off` });
+    await writeFile(d.paths.configFile, JSON.stringify({ remote: { enabled: true, login: "o@x", full: true } }));
+    expect((await runDoctor(d)).find((r) => r.name === "remote")).toMatchObject({ status: "ok", detail: `on for o@x: https://${host}:8443 → http://127.0.0.1:6780; no remote passkeys; full portal on` });
+    await writeFile(d.paths.configFile, JSON.stringify({ remote: { enabled: true, login: "o@x" } }));
     serve = { TCP: { "8443": { HTTPS: true } }, Web: { [`${host}:8443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9000" } } } } };
     expect((await runDoctor(d)).find((r) => r.name === "remote")).toMatchObject({ status: "warn", detail: expect.stringContaining("points elsewhere") });
   });

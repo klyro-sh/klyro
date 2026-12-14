@@ -253,6 +253,8 @@ export interface RemoteView {
   readonly httpsPort: number;
   readonly keys: readonly RemoteKeyRow[];
   readonly passkey: PasskeyStatus;
+  /** Whether `remote.full` is on: every owner action and the web terminal are served over Tailscale. */
+  readonly full: boolean;
 }
 
 /** An admin action the passkey signs on the local page. */

@@ -689,15 +689,20 @@ describe("web terminal over Tailscale", () => {
     const { server, headers, get } = await remote({ full: true });
     expect((await get("/now")).body).toBe("<!doctype html>app");
     expect((await get("/health")).body).toBe("<!doctype html>app");
-    const csp = await new Promise<string | undefined>((resolve, reject) => {
-      const req = request({ host: "127.0.0.1", port: server.port, path: "/sessions", headers }, (res) => {
-        res.resume();
-        resolve(res.headers["content-security-policy"] as string | undefined);
+    const cspOf = (path: string) =>
+      new Promise<string | undefined>((resolve, reject) => {
+        const req = request({ host: "127.0.0.1", port: server.port, path, headers }, (res) => {
+          res.resume();
+          resolve(res.headers["content-security-policy"] as string | undefined);
+        });
+        req.on("error", reject);
+        req.end();
       });
-      req.on("error", reject);
-      req.end();
-    });
-    expect(csp).toBe(LOCAL_PAGE_CSP);
+    expect(await cspOf("/sessions")).toBe(LOCAL_PAGE_CSP);
+    // Only the Sessions page gets the terminal's looser policy; every other page keeps the strict one.
+    const health = await cspOf("/health");
+    expect(health).toBe(SECURITY_HEADERS["Content-Security-Policy"]);
+    expect(health).not.toBe(LOCAL_PAGE_CSP);
   });
 
   it("documents the routes' remote rules in the OpenAPI document", () => {

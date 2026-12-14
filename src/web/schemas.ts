@@ -257,6 +257,8 @@ export const decisionsSchema = z
     /** Whether a passkey that signs on this page is registered. */
     passkey: z.boolean(),
     remote: z.boolean().optional(),
+    /** Served over Tailscale: whether `remote.full` is on, so the page shows every view. */
+    full: z.boolean().optional(),
   })
   .meta({ id: "DecisionsResponse" });
 export const sessionsSchema = z.strictObject({ sessions: z.array(sessionRow), error: z.string().optional() }).meta({ id: "SessionsResponse" });

@@ -347,6 +347,8 @@ export interface DecisionsResponse {
   readonly passkey: boolean;
   /** Served over Tailscale: `passkey` then says whether a passkey is registered for the Tailscale page. */
   readonly remote?: boolean;
+  /** Served over Tailscale: whether `remote.full` is on, so the page shows every view. */
+  readonly full?: boolean;
 }
 
 export interface SessionsResponse {

@@ -179,9 +179,10 @@ async function checkRemote(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
   // Every remote key can sign, so the owner sees how many there are.
   const keys = await new RemoteKeyStore(join(deps.paths.stateDir, "remote-keys.json"), systemClock).list().catch(() => []);
   const signers = keys.length === 0 ? "no remote passkeys" : `remote passkeys: ${keys.map((k) => k.label).join(", ")}`;
+  const full = remote.full ? "full portal on" : "full portal off";
   return health.ok
-    ? { status: "ok", detail: `on for ${remote.login}: ${health.detail}; ${signers}` }
-    : { status: "warn", detail: `${health.detail}; ${signers}`, fixes: [{ kind: "page", page: "/settings", section: "access", label: "Set up remote access again in Settings", command: "klyro remote setup" }] };
+    ? { status: "ok", detail: `on for ${remote.login}: ${health.detail}; ${signers}; ${full}` }
+    : { status: "warn", detail: `${health.detail}; ${signers}; ${full}`, fixes: [{ kind: "page", page: "/settings", section: "access", label: "Set up remote access again in Settings", command: "klyro remote setup" }] };
 }
 
 /**

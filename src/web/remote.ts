@@ -265,7 +265,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer): Handlers {
       const decisions = await deps.inbox.store.list();
       const shown = all ? decisions.slice(-100) : decisions.filter((d) => d.status === "open" || (d.status === "answered" && d.acted === undefined));
       const views = await Promise.all(shown.map((d) => deps.inbox.viewOf(d)));
-      return { decisions: views.reverse(), passkey: await signer.registered(), remote: true };
+      return { decisions: views.reverse(), passkey: await signer.registered(), remote: true, full: deps.full !== undefined };
     },
     getSessions: async () => {
       const rows = await deps.views.sessionRows();

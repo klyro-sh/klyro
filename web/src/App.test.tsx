@@ -940,6 +940,7 @@ describe("Settings admin", () => {
     httpsPort: 8443,
     keys: [{ id: "phonekey123456", label: "phone", origin: "https://mac.tail1234.ts.net:8443", registeredAt: new Date().toISOString() }],
     passkey: { registered: false },
+    full: false,
   };
   const config: ConfigView = {
     configFile: "/h/.config/klyro/config.json",
