@@ -283,7 +283,7 @@ The web server's JSON API, version 1, is what the React page and the Flutter app
 
 `klyro mcp` serves a read-only MCP server to the owner's own MCP client, such as their own Claude Code (`src/mcp/server.ts`).
 
-- **Transport:** stdio only. stdout is the protocol channel: nothing else is written to it, and the server opens no port. It ends once stdin closes and every request received has its answer, was cancelled by the client, or could not be written.
+- **Transport:** stdio only. stdout is the protocol channel: nothing else is written to it, and the server opens no port. It ends once stdin closes and every request received has its answer, was cancelled by the client, or could not be written, and at most 30 seconds after stdin closes.
 - **Tools**, each read-only:
   - `tracks_list` (no input): the tracks this machine runs and their switches, from `tracks.json`, with no GitHub call.
   - `track_show` (`track`): a track's tickets, their status, blockers and whether each can start.

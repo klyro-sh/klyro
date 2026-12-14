@@ -11,7 +11,7 @@ import { parseDecision, type PublicDecision } from "../src/decisions/model.js";
 import { DecisionError, DecisionNotFoundError, DecisionStore } from "../src/decisions/store.js";
 import { GitHubUnavailableError } from "../src/github/search-cache.js";
 import { NoTokenError } from "../src/github/token.js";
-import { createMcpServer, type McpServices, runMcpServer } from "../src/mcp/server.js";
+import { createMcpServer, DRAIN_GRACE_MS, type McpServices, runMcpServer } from "../src/mcp/server.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
@@ -372,6 +372,43 @@ describe("runMcpServer", () => {
     for (const message of messages) expect(message.jsonrpc).toBe("2.0");
     expect(log).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it("closes after the grace wait when a read never answers and nobody cancels it", async () => {
+    const stuck = fakes({ tracks: () => new Promise<TrackReads>(() => {}) });
+    const input = new PassThrough();
+    const output = new PassThrough();
+    output.resume();
+    const waits: number[] = [];
+    let release = () => {};
+    const wait = (ms: number) => {
+      waits.push(ms);
+      return { done: new Promise<void>((resolve) => (release = resolve)), cancel: () => {} };
+    };
+    const server = createMcpServer(stuck.services);
+    const close = vi.spyOn(server, "close");
+    const running = runMcpServer(server, input, output, { wait });
+    const send = (message: unknown) => input.write(`${JSON.stringify(message)}\n`);
+    send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } });
+    send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "track_show", arguments: { track: "o/r#1" } } });
+    input.end();
+    await vi.waitFor(() => expect(waits).toEqual([DRAIN_GRACE_MS]));
+    expect(close).not.toHaveBeenCalled();
+    release();
+    await running;
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the server when input fails", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const server = createMcpServer(fakes().services);
+    const close = vi.spyOn(server, "close");
+    const running = runMcpServer(server, input, output);
+    input.destroy(new Error("broken pipe"));
+    await expect(running).rejects.toThrow("broken pipe");
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("resolves once input ends when the client cancelled a request still running", async () => {

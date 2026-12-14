@@ -449,10 +449,10 @@ class CountingTransport implements Transport {
 
 /**
  * Serves `server` over stdio on `input` and `output`. Once `input` ends, it
- * waits until every request received has its response, closes the server and
- * resolves. It writes nothing to `output` but protocol messages.
+ * waits until every request received has its response (at most `graceMs`),
+ * closes the server and resolves. The server is closed even when `input` fails. It writes nothing to `output` but protocol messages.
  */
-export async function runMcpServer(server: McpServer, input: Readable, output: Writable): Promise<void> {
+export async function runMcpServer(server: McpServer, input: Readable, output: Writable, options: RunOptions = {}): Promise<void> {
   const transport = new CountingTransport(new StdioServerTransport(input, output));
   const ended = new Promise<void>((resolve, reject) => {
     input.once("end", () => resolve());
@@ -460,7 +460,33 @@ export async function runMcpServer(server: McpServer, input: Readable, output: W
     input.once("error", reject);
   });
   await server.connect(transport);
-  await ended;
-  await transport.drained();
-  await server.close();
+  try {
+    await ended;
+    // A read that never answers, and that the client never cancels, must not keep the process alive.
+    const grace = (options.wait ?? waitFor)(options.graceMs ?? DRAIN_GRACE_MS);
+    try {
+      await Promise.race([transport.drained(), grace.done]);
+    } finally {
+      grace.cancel();
+    }
+  } finally {
+    await server.close();
+  }
+}
+
+/** How long, once input ends, the server waits for answers still being read. */
+export const DRAIN_GRACE_MS = 30_000;
+
+export interface RunOptions {
+  readonly graceMs?: number;
+  /** A wait the caller can cancel; tests pass one that ends at once. */
+  readonly wait?: (ms: number) => { done: Promise<void>; cancel: () => void };
+}
+
+function waitFor(ms: number): { done: Promise<void>; cancel: () => void } {
+  let timer: NodeJS.Timeout | undefined;
+  const done = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  return { done, cancel: () => clearTimeout(timer) };
 }
