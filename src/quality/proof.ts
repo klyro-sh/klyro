@@ -237,7 +237,7 @@ export async function readJournal(file: string, top: string): Promise<Journal | 
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    throw refuse(`not valid JSON: ${(error as Error).message}`);
+    throw refuse(jsonProblem(error));
   }
   const parsed = journalSchema.safeParse(raw);
   if (!parsed.success) throw refuse(schemaProblems(parsed.error).replaceAll("\n", " "));
