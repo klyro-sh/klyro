@@ -1,7 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { type ContextDeps, enrollmentStore, findingStore, remoteKeyStore, serveRecordStore, settingsService, trackRegistry } from "../context.js";
+import { type ContextDeps, enrollmentStore, findingStore, klyroFiles, remoteKeyStore, serveRecordStore, settingsService, trackRegistry } from "../context.js";
+import { ClerkStateStore } from "../pipeline/state.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import { FrictionLog } from "../friction.js";
 import { readJanitorState } from "../janitor/janitor.js";
@@ -41,6 +42,7 @@ export function createAdminService(deps: ContextDeps, views: Pick<WebViews, "che
     },
     launch: (args, log) => detectPlatform({ platform: process.platform, run: deps.run, paths: deps.paths, env: deps.env }).detach([process.execPath, bin, ...args], { log }),
     friction: () => friction.read(),
+    clerkState: () => new ClerkStateStore(klyroFiles.clerk(deps.paths.stateDir)).read(),
     findings: findingStore(deps),
     registry: trackRegistry(deps.paths),
     triage: async () => {

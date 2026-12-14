@@ -36,7 +36,7 @@ import {
   type RemoteView,
   type StallFixRow,
 } from "./shared-admin.js";
-import { ClerkStateStore, type StallFix } from "../pipeline/state.js";
+import type { StallFix } from "../pipeline/state.js";
 import { Refusal } from "../refusal.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 
@@ -68,6 +68,8 @@ export interface AdminDeps {
   readonly remoteKeys: Pick<RemoteKeyStore, "list" | "remove">;
   readonly enrollment: Pick<EnrollmentStore, "issue">;
   readonly passkeys: Pick<PasskeyStore, "read">;
+  /** The clerk's state as clerk.json holds it, for the stall watchdog's fix log. */
+  readonly clerkState: () => Promise<{ readonly stallFixes: readonly StallFix[] }>;
 }
 
 const JOBS_DIR = "admin";
@@ -98,9 +100,9 @@ export class AdminService {
 
   /** The stall watchdog's last 20 fixes from clerk.json, newest first; none when the file cannot be read. */
   private async stallFixes(): Promise<StallFixRow[]> {
-    let fixes: StallFix[];
+    let fixes: readonly StallFix[];
     try {
-      ({ stallFixes: fixes } = await new ClerkStateStore(join(this.deps.stateDir, "clerk.json")).read());
+      ({ stallFixes: fixes } = await this.deps.clerkState());
     } catch {
       return [];
     }

@@ -1100,15 +1100,20 @@ describe("stall watchdog automatic fixes", () => {
   });
 
   it("gives the Health page no fixes when clerk.json is missing or cannot be read", async () => {
-    const dir = await tempDir();
     const clock = new FakeClock();
-    const admin = new AdminService({ clock, stateDir: dir, health: async () => [], passkeys: { read: async () => undefined } } as unknown as AdminDeps);
-    expect((await admin.health(false)).fixes).toEqual([]);
+    const admin = (stateDir: string) =>
+      new AdminService({
+        clock,
+        stateDir,
+        health: async () => [],
+        passkeys: { read: async () => undefined },
+        clerkState: () => new ClerkStateStore(join(stateDir, "clerk.json")).read(),
+      } as Pick<AdminDeps, "clock" | "stateDir" | "health" | "passkeys" | "clerkState"> as AdminDeps);
+    expect((await admin(await tempDir()).health(false)).fixes).toEqual([]);
     // A folder where the file should be: the read throws.
     const broken = await tempDir();
     await mkdir(join(broken, "clerk.json"));
-    const other = new AdminService({ clock, stateDir: broken, health: async () => [], passkeys: { read: async () => undefined } } as unknown as AdminDeps);
-    expect((await other.health(false)).fixes).toEqual([]);
+    expect((await admin(broken).health(false)).fixes).toEqual([]);
   });
 
   it("reads a clerk.json written without stallFixes, losing nothing else", async () => {

@@ -104,6 +104,7 @@ async function serve(options: { stateName?: string } = {}) {
       await writeFile(log, "installed runner: every 15 minutes (launchd)\n", { flag: "a" });
     },
     friction: () => new FrictionLog({ stateDir, clock }).read(),
+    clerkState: () => new ClerkStateStore(join(stateDir, "clerk.json")).read(),
     findings: new FindingStore({ stateDir, clock }),
     registry,
     triage: async () => ({ runs: [{ startedAt: clock.now() - 60_000, pending: 2, handled: { fixed: 1, pr: 0, issue: 0, duplicate: 0, declined: 1 }, acted: 1 }], paused: false, idleRuns: 0 }),
