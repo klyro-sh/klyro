@@ -188,6 +188,12 @@ describe("screenLines", () => {
     expect(screenLines(`before\n${line}\nafter`)).toBe(`before | ${HIDDEN} | after`);
   });
 
+  it("hides both rows of a token the session's output wrapped, and leaves two plain rows alone", () => {
+    const token = ["ghp", "_abcdefghij"].join("");
+    expect(screenLines(`a\nsee ${token.slice(0, 3)}\n${token.slice(3)} here\nb`)).toBe(`a | ${HIDDEN} | ${HIDDEN} | b`);
+    expect(screenLines("build the\nproject now")).toBe("build the | project now");
+  });
+
   it("has one pattern per listed rule, and leaves ordinary words alone", () => {
     expect(SCREEN_SECRET_PATTERNS).toHaveLength(14);
     expect(screenLines("task-list\nrisk-free")).toBe("task-list | risk-free");
@@ -923,9 +929,11 @@ describe("watchdog settings, inbox guard and doctor check", () => {
   });
 
   it("has its defaults and refuses values out of range", () => {
-    expect(parseConfig({}).watchdog).toEqual({ autoFix: true, thresholdMinutes: 15, capPerHour: 1, stopAfter: 2 });
+    expect(parseConfig({}).watchdog).toEqual({ thresholdMinutes: 15 });
     expect(() => parseConfig({ watchdog: { thresholdMinutes: 4 } })).toThrow();
-    expect(() => parseConfig({ watchdog: { stopAfter: 0 } })).toThrow();
+    expect(() => parseConfig({ watchdog: { thresholdMinutes: 241 } })).toThrow();
+    // The automatic fixes' settings come with the fixes (klyro-sh/klyro#142).
+    expect(() => parseConfig({ watchdog: { autoFix: true } })).toThrow();
   });
 
   it("refuses a stall-ready- decision from anyone but the clerk", async () => {

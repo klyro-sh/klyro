@@ -198,14 +198,8 @@ export const configSchema = z.strictObject({
     .prefault({}),
   watchdog: z
     .strictObject({
-      /** Let the clerk try the automatic fixes for a stalled session; off, the watchdog still reports. Read once the fixes land (klyro-sh/klyro#142). */
-      autoFix: z.boolean().default(true),
       /** How long a session must stay stalled, or a track short of startable tickets, before the clerk acts. */
       thresholdMinutes: z.number().int().min(5).max(240).default(15),
-      /** The most automatic fixes per session in an hour. Read once the fixes land (klyro-sh/klyro#142). */
-      capPerHour: z.number().int().min(1).max(6).default(1),
-      /** Automatic fixes tried on one stall before the clerk stops trying and tells you. Read once the fixes land (klyro-sh/klyro#142). */
-      stopAfter: z.number().int().min(1).max(10).default(2),
     })
     .prefault({}),
   janitor: z

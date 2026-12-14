@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
-import { STALL_CAUSES } from "./watchdog.js";
 
 const headSince = z.strictObject({ head: z.string(), since: z.number() });
 
@@ -40,6 +39,23 @@ const trustEntrySchema = z.strictObject({
   /** When a standing press failed before any key was sent; one more try follows, then a per-folder question. */
   standingFailed: z.number().optional(),
 });
+
+/** Why a session that should be working is not (src/pipeline/watchdog.ts, SPEC "Stall watchdog"). */
+export const STALL_CAUSES = [
+  "folder-trust",
+  "permission-prompt",
+  "menu",
+  "owner-error",
+  "api-error",
+  "usage-limit",
+  "gh-login",
+  "passkey",
+  "unsent-prompt",
+  "review-finding",
+  "ready-short",
+  "unclassified",
+] as const;
+export type StallCause = (typeof STALL_CAUSES)[number];
 
 /**
  * One stall the watchdog follows (src/pipeline/watchdog.ts), keyed

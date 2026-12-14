@@ -10,7 +10,7 @@ import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
 import { changeIdentity, changeShortId, parseChangeRef } from "../refs.js";
 import { formatIssueRef, fromChangeRef, type IssueRef, parseIssueRef, sameIssue, toChangeRef } from "../tickets/ref.js";
-import type { TrackRegistry, TrackSwitches } from "../tracks/registry.js";
+import { DEFAULT_SWITCHES, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
@@ -288,7 +288,7 @@ export class Clerk {
       facts.set(name.toLowerCase(), {
         closed: view.track.closed,
         startable,
-        floor: entry.switches.readyFloor ?? 2, // the SPEC default, as readyFloor uses
+        floor: entry.switches.readyFloor ?? DEFAULT_SWITCHES.readyFloor,
         briefable: view.track.tickets.filter(isBriefable).map((t) => ({ ref: formatIssueRef(t.ref), title: t.title })),
       });
       try {
@@ -1232,7 +1232,7 @@ class TrackRun {
   /** Wakes the manager once each time startable tickets drop below the track's floor. */
   readyFloor(startable: number): void {
     const key = `ready-low:${formatIssueRef(this.track).toLowerCase()}`;
-    const floor = this.switches.readyFloor ?? 2; // the SPEC default
+    const floor = this.switches.readyFloor ?? DEFAULT_SWITCHES.readyFloor;
     if (startable >= floor) {
       delete this.state.sent[key];
       return;

@@ -10,7 +10,7 @@ import { SECRET_PATTERNS } from "../sessions/report.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { safeText } from "../text.js";
 import { parseIssueRef } from "../tickets/ref.js";
-import type { ClerkState, StallEntry } from "./state.js";
+import type { ClerkState, StallCause, StallEntry } from "./state.js";
 
 /**
  * The stall watchdog (SPEC "Stall watchdog"): once per clerk run it decides
@@ -21,22 +21,8 @@ import type { ClerkState, StallEntry } from "./state.js";
  * track, or a health issue. The automatic fixes come later (klyro-sh/klyro#142).
  */
 
-/** Why a session that should be working is not. */
-export const STALL_CAUSES = [
-  "folder-trust",
-  "permission-prompt",
-  "menu",
-  "owner-error",
-  "api-error",
-  "usage-limit",
-  "gh-login",
-  "passkey",
-  "unsent-prompt",
-  "review-finding",
-  "ready-short",
-  "unclassified",
-] as const;
-export type StallCause = (typeof STALL_CAUSES)[number];
+/** Why a session that should be working is not; the list lives with the clerk's state schema, which stores it. */
+export { STALL_CAUSES, type StallCause } from "./state.js";
 
 export interface Stall {
   readonly cause: StallCause;
@@ -209,6 +195,15 @@ export function screenLines(screen: string | undefined): string {
       continue;
     }
     out.push(SCREEN_SECRET_PATTERNS.some((p) => p.test(line)) ? HIDDEN_LINE : line);
+  }
+  // A token the session's own output wrapped across two rows: hide both rows when only their join looks secret.
+  for (let i = 0; i + 1 < out.length; i++) {
+    const [a, b] = [out[i] ?? "", out[i + 1] ?? ""];
+    if (a === HIDDEN_LINE || b === HIDDEN_LINE) continue;
+    if (SCREEN_SECRET_PATTERNS.some((p) => p.test(a + b.trimStart()))) {
+      out[i] = HIDDEN_LINE;
+      out[i + 1] = HIDDEN_LINE;
+    }
   }
   return out
     .filter((l) => l.trim() !== "")
