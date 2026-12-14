@@ -15,7 +15,9 @@ export interface Problem {
 export function pageScroll(): Problem[] {
   const root = document.documentElement;
   if (root.scrollWidth <= root.clientWidth) return [];
-  // Name the widest element that reaches past the right edge, so the line says where to look.
+  // Name the element that reaches furthest past the right edge, so the line says where to look.
+  // Below a box that clips or scrolls sideways, overflow stays in that box and cannot scroll the page,
+  // so those elements are skipped, as `escapes` skips them.
   const name = (el: Element): string => {
     if (el.id !== "") return `#${el.id}`;
     const classes = [...el.classList].map((c) => `.${c}`).join("");
@@ -24,13 +26,18 @@ export function pageScroll(): Problem[] {
   };
   let widest: Element | undefined;
   let right = root.clientWidth;
-  for (const el of document.body.querySelectorAll("*")) {
-    const r = el.getBoundingClientRect();
-    if (r.right > right + 1) {
-      right = r.right;
-      widest = el;
+  const walk = (el: Element): void => {
+    for (const child of el.children) {
+      const r = child.getBoundingClientRect();
+      if (r.right > right + 1) {
+        right = r.right;
+        widest = child;
+      }
+      if (getComputedStyle(child).overflowX !== "visible") continue;
+      walk(child);
     }
-  }
+  };
+  walk(document.body);
   return [{ selector: widest === undefined ? "html" : name(widest), detail: `scrollWidth ${root.scrollWidth} > clientWidth ${root.clientWidth}` }];
 }
 

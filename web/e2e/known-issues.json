@@ -80,8 +80,8 @@
   {
     "path": "/now",
     "check": "page-scroll",
-    "selector": "section.column.column-done \"done 2#206 Add a short ticketworking…#42\"",
-    "reason": "At 360px the track board's columns do not wrap or scroll inside their own box, so the page scrolls sideways."
+    "selector": "table.table \"SessionRoleIssueStateStartedActionsklyro\"",
+    "reason": "At 360px the sessions table on Now is wider than the screen and has no scrolling wrapper, so the page scrolls sideways."
   },
   {
     "path": "/now",
