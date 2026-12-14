@@ -346,9 +346,17 @@ export function hasRollbackSection(body: string): boolean {
     if (heading !== null) {
       lines.push({ kind: "heading", level: (heading[1] ?? "").length, text: headingText(heading[2] ?? "") });
     } else if (SETEXT.test(line)) {
-      // Right after a paragraph line it makes that line a heading; neither line counts as text.
+      // Right after a paragraph it makes the whole paragraph one heading, as in CommonMark; none of its lines counts as text.
       if (previous?.kind === "text" && previous.paragraph !== undefined) {
-        lines[lines.length - 1] = { kind: "heading", level: line.trim().startsWith("=") ? 1 : 2, text: previous.paragraph };
+        let first = lines.length - 1;
+        for (let at = first - 1; at >= 0; at--) {
+          const earlier = lines[at];
+          if (earlier?.kind !== "text" || earlier.paragraph === undefined) break;
+          first = at;
+        }
+        const words = lines.slice(first).map((l) => (l.kind === "text" ? (l.paragraph ?? "") : ""));
+        lines.splice(first, lines.length - first, ...words.slice(1).map(() => ({ kind: "dropped" as const })));
+        lines.push({ kind: "heading", level: line.trim().startsWith("=") ? 1 : 2, text: words.join(" ") });
       }
       lines.push({ kind: "dropped" });
     } else {

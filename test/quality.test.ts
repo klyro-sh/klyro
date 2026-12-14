@@ -805,6 +805,10 @@ describe("hasRollbackSection", () => {
     expect(hasRollbackSection("## Rollback\n\nsteps\n\nNext\n---")).toBe(true);
     // After a list item or a quote, the line is a thematic break, not a setext underline.
     expect(hasRollbackSection("## Rollback\n- revert\n---")).toBe(true);
+    // Every line of the paragraph above the underline is part of the heading.
+    expect(hasRollbackSection("## Rollback\nNext\nsteps\n---")).toBe(false);
+    expect(hasRollbackSection("## Rollback\n\nsteps\n\nNext\nthing\n===")).toBe(true);
+    expect(hasRollbackSection("Roll\nback\n---\n\nsteps")).toBe(false);
     expect(hasRollbackSection("## Rollback\n> revert\n---")).toBe(true);
   });
 
