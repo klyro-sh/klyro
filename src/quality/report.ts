@@ -269,8 +269,8 @@ type BodyLine = { kind: "heading"; level: number; text: string } | { kind: "text
 /** A setext underline: only `=` or only `-`, after up to 3 spaces. */
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
 // No two quantifiers here can match the same characters, so a long line from GitHub cannot backtrack for long;
-// the closing `#` run and the spaces around the text are taken off in headingText. `s` lets the text hold a lone
-// carriage return or a Unicode line separator, which GitHub keeps inside the heading line.
+// the closing `#` run and the spaces around the text are taken off in headingText. `s` lets the text hold a Unicode
+// line separator, which GitHub keeps inside the heading line.
 const HEADING = /^(#{1,2})[ \t]+(.*)$/s;
 /** A line that opens a list item or a block quote: never a setext heading's text. */
 const NOT_PARAGRAPH = /^ {0,3}(?:[-*+]|\d+[.)])(?:[ \t]|$)|^ {0,3}>/;
@@ -301,7 +301,8 @@ export function hasRollbackSection(body: string): boolean {
   const fences = new Fences();
   let comment = false;
   let rawEnd: string | undefined;
-  for (const line of text.split(/\r?\n/)) {
+  // A lone carriage return ends a line too, as in CommonMark.
+  for (const line of text.split(/\r\n?|\n/)) {
     if (comment) {
       // Every line through the closer line is dropped, and none reaches Fences.
       if (line.includes(COMMENT_CLOSE)) comment = false;
