@@ -404,9 +404,9 @@ const MORE_LINE = /^And (\d+) more (added|retired); klyro recall \S+ --all lists
  */
 export function parseDigest(text: string, date: string): DigestRepo[] {
   const lines = text.split("\n");
-  const fail = (index: number, rule: string): never => {
+  function fail(index: number, rule: string): never {
     throw new Error(`line ${index + 1}: ${rule}`);
-  };
+  }
   const count = (raw: string, index: number): number => {
     const n = Number(raw);
     if (!Number.isSafeInteger(n)) fail(index, "count too large");
@@ -430,11 +430,10 @@ export function parseDigest(text: string, date: string): DigestRepo[] {
     if (current === undefined) return;
     if (current.since === undefined) fail(index, "section has no Since line");
     if (current.lines === undefined) fail(index, "section has no facts block");
-    const s = current.since as NonNullable<Draft["since"]>;
     repos.push({
       repo: current.repo,
-      ...s,
-      lines: current.lines as string[],
+      ...current.since,
+      lines: current.lines,
       moreAdded: current.moreAdded ?? 0,
       moreRetired: current.moreRetired ?? 0,
     });
@@ -467,7 +466,7 @@ export function parseDigest(text: string, date: string): DigestRepo[] {
     if (current.since === undefined) {
       const m = SINCE_LINE.exec(line);
       if (m === null) fail(i, "expected the Since line");
-      const [, since, added, retired, recalls] = m as RegExpExecArray;
+      const [, since, added, retired, recalls] = m;
       current.since = { since: since as string, added: count(added as string, i), retired: count(retired as string, i), recalls: count(recalls as string, i) };
       continue;
     }
@@ -478,13 +477,13 @@ export function parseDigest(text: string, date: string): DigestRepo[] {
       }
       const open = OPEN_FENCE.exec(line);
       if (open === null) fail(i, "expected a facts block or No facts to list.");
-      fence = (open as RegExpExecArray)[1] as string;
+      fence = open[1] as string;
       block = [];
       continue;
     }
     const more = MORE_LINE.exec(line);
     if (more === null) fail(i, "unexpected line in a section");
-    const [, n, kind] = more as RegExpExecArray;
+    const [, n, kind] = more;
     const key = kind === "added" ? "moreAdded" : "moreRetired";
     if (current[key] !== undefined) fail(i, "And line repeated");
     current[key] = count(n as string, i);
