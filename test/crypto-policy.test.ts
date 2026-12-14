@@ -71,7 +71,10 @@ function stripComments(text: string, file = "scan.ts"): string {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
   const ranges = new Map<number, number>();
   const visit = (node: ts.Node): void => {
-    for (const range of ts.getLeadingCommentRanges(text, node.pos) ?? []) ranges.set(range.pos, range.end);
+    // Leading ranges skip a comment on the same line after the previous token; trailing ranges hold it.
+    for (const range of [...(ts.getLeadingCommentRanges(text, node.pos) ?? []), ...(ts.getTrailingCommentRanges(text, node.end) ?? [])]) {
+      ranges.set(range.pos, range.end);
+    }
     for (const child of node.getChildren(source)) visit(child);
   };
   visit(source);
@@ -384,6 +387,10 @@ describe("the policy check refuses", () => {
       "src/bad.ts:2: createHash uses md5, which the crypto policy forbids; use sha256",
     ]);
     expect(scan(`import { createHash } from "node:crypto";\nconst q = /"/;\n// createHash("md5")\ncreateHash("sha256");`)).toEqual([]);
+  });
+
+  it("nothing in a comment at the end of a code line", () => {
+    expect(scan(`import { createHash } from "node:crypto";\ncreateHash("sha256"); // was createHash("md5")\nconst n = 1; /* not Math.random */`)).toEqual([]);
   });
 
   it("Math.random in a source file", () => {
