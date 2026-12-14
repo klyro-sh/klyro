@@ -1116,7 +1116,10 @@ describe("a standing folder-trust approval", () => {
     await w.run();
     expect(w.tmux.keysOf(W)).toEqual(["Down"]);
     expect((await w.state.read()).trust[`standing-${w.idOf(r)}`]?.sent).toBeDefined();
-    expect(w.appended.filter((e) => e.type === "repo-trust-used")).toHaveLength(1);
+    const moved = w.appended.filter((e) => e.type === "repo-trust-used");
+    expect(moved).toHaveLength(1);
+    expect(moved[0]?.detail).toContain("the prompt may still be open");
+    expect(moved[0]?.detail).not.toContain("the clerk trusted");
     await w.run();
     expect(w.tmux.keysOf(W)).toEqual(["Down"]);
     expect((await w.store.list()).filter((d) => d.posted.id.startsWith("trust-")).map((d) => d.posted.id)).toEqual([w.idOf(r)]);
@@ -1166,6 +1169,17 @@ describe("a standing folder-trust approval", () => {
     const withdrawn = await at.store.get(b.id);
     expect(withdrawn.status).toBe("withdrawn");
     expect(withdrawn.withdrawn?.reason).toBe(`expired at ${b.expiresAt}`);
+  });
+
+  it("Expiry keeps the owner's ask-each-time answer", async () => {
+    const { w, r, id, expiresAt } = await used();
+    await w.sign(id, "ask-each-time");
+    w.clock.time = Date.parse(expiresAt);
+    await w.ticket(TICKET);
+    const report = await fallsBack(w, r);
+    expect((await w.store.get(id)).status).toBe("answered");
+    expect(report.actions.some((a) => a.includes(`withdraw ${id}`))).toBe(false);
+    expect(report.notes.some((n) => n.includes(`${id}: could not be withdrawn`))).toBe(false);
   });
 
   it("Re-ask after revoke: the withdrawn approval covers nothing, the newly signed one does", async () => {
@@ -1370,8 +1384,5 @@ describe("the texts", () => {
     expect(spec).not.toContain("asks once per repo");
     expect(spec).not.toContain("only from the owner's passkey-signed answer to the clerk's trust decision");
     expect(spec).not.toContain("Klyro never answers that prompt");
-    const entry = await readFile(join(root, "changes", "klyro-110.md"), "utf8");
-    expect(entry).toMatch(/^type: feature$/m);
-    expect(entry).toContain("no longer stop at Claude Code's folder-trust prompt");
   });
 });

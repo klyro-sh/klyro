@@ -3,7 +3,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { type Decision, isRepoTrustDecision, isTrustDecision, type TrustTarget } from "../decisions/model.js";
+import { type Decision, isRepoTrustDecision, isTrustDecision, REPO_TRUST_ASK_EACH_TIME, type TrustTarget } from "../decisions/model.js";
 import type { EventBus } from "../events/bus.js";
 import { StatusConflictError } from "../github/issues.js";
 import { worktreePathIn } from "../sessions/git.js";
@@ -192,7 +192,7 @@ class TrustWatch {
     }
   }
 
-  /** Withdraws each standing folder-trust approval past its `expiresAt`. */
+  /** Withdraws each standing folder-trust approval past its `expiresAt`; never the owner's ask-each-time answer, which only they change. */
   private async withdrawExpired(inbox: NonNullable<TrustDeps["inbox"]>): Promise<void> {
     let approvals: Decision[];
     try {
@@ -204,6 +204,7 @@ class TrustWatch {
     for (const decision of approvals) {
       const expiresAt = decision.posted.repoTrust?.expiresAt;
       if (decision.status === "withdrawn" || expiresAt === undefined || !(this.now >= Date.parse(expiresAt))) continue;
+      if (decision.status === "answered" && decision.answer?.chosen === REPO_TRUST_ASK_EACH_TIME) continue;
       const id = decision.posted.id;
       const reason = `expired at ${expiresAt}`;
       if (this.dry) {
@@ -211,7 +212,8 @@ class TrustWatch {
         continue;
       }
       try {
-        await inbox.store.withdraw(id, reason);
+        // keepDeclined: an ask-each-time answer given since the list was read stays.
+        await inbox.store.withdraw(id, reason, { keepDeclined: true });
         this.act(`withdraw ${id}: ${reason}`);
       } catch (error) {
         this.note(`${id}: could not be withdrawn (${(error as Error).message})`);
@@ -492,9 +494,12 @@ class TrustWatch {
     if (message === "") this.act(`press "Yes, I trust this folder" in ${record.name} (${how})`);
     else this.note(`${record.name}: the folder-trust prompt was not answered (${message})`);
     const ref = formatIssueRef(ticket);
+    const under = `under the owner's standing approval ${approval.id} for ${repo} (until ${approval.expiresAt})`;
+    const revoke = `the owner revokes it with \`klyro repo-trust revoke ${repo}\``;
     const detail =
-      `${record.name}: the clerk trusted \`${folder}\` for ${ref} under the owner's standing approval ${approval.id} for ${repo} (until ${approval.expiresAt}). ` +
-      `Nothing to do; the owner revokes it with \`klyro repo-trust revoke ${repo}\`.`;
+      message === ""
+        ? `${record.name}: the clerk trusted \`${folder}\` for ${ref} ${under}. Nothing to do; ${revoke}.`
+        : `${record.name}: the clerk sent a key at the folder-trust prompt for \`${folder}\` for ${ref} ${under}, but the prompt may still be open (${message}); the next clerk run asks the owner for this folder. Nothing to do; ${revoke}.`;
     try {
       await this.deps.events.append(parseIssueRef(track), [{ type: "repo-trust-used", ticket: ref, session: record.name, detail }]);
     } catch (error) {
@@ -551,7 +556,7 @@ class TrustWatch {
   }
 }
 
-/** Why a folder is not one the standing approval covers; undefined when it is, with its real path. */
+/** `{ reason }` when the standing approval does not cover the folder, or `{ real }`, its real path, when it does. */
 async function standingProblem(
   stateDir: string,
   state: ClerkState,
