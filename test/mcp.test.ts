@@ -304,17 +304,17 @@ describe("the MCP server's errors", () => {
     expect(errorOf(internal)).toMatchObject({ code: "internal", field: null, retryable: false });
     expect(JSON.stringify(internal)).not.toContain("/Users/x");
   });
-});
 
-describe("mcpServices", () => {
-  it("the server keeps no failure: after a factory that rejects once, the next call succeeds", async () => {
+  it("keeps no failure: after a tracks() that rejects once, the next track_show succeeds", async () => {
     let attempts = 0;
     const tracks = () => (attempts++ === 0 ? Promise.reject(new GitHubUnavailableError("k", 0)) : Promise.resolve(fakeTracks()));
     const client = await connect(fakes({ tracks }).services);
     expect((await call(client, "track_show", { track: "o/r#1" })).isError).toBe(true);
     expect((await call(client, "track_show", { track: "o/r#1" })).isError).toBeUndefined();
   });
+});
 
+describe("mcpServices", () => {
   it("retries the real factory after a failed sign-in", async () => {
     const { mcpServices } = await import("../src/context.js");
     const paths = await tempPaths();
