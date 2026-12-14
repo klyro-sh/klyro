@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
+import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { postSchema } from "../src/decisions/model.js";
 import { PasskeyStore } from "../src/decisions/passkey.js";
@@ -140,7 +141,7 @@ describe("classifyStall", () => {
 });
 
 const ticket = (n: number, status: Ticket["status"], extra: Partial<Ticket> = {}): Ticket => ({
-  ref: parseIssueRef(`o/r#${n}`),
+  ref: parseTicketRef(`o/r#${n}`),
   title: `Ticket ${n}`,
   url: `https://github.com/o/r/issues/${n}`,
   closed: false,
@@ -153,7 +154,7 @@ const ticket = (n: number, status: Ticket["status"], extra: Partial<Ticket> = {}
 });
 
 const pull = (n: number, extra: Partial<LinkedPull> = {}): LinkedPull => ({
-  ref: parseIssueRef(`o/r#${n}`),
+  ref: parseChangeRef(`o/r#${n}`),
   url: `https://github.com/o/r/pull/${n}`,
   state: "open",
   draft: false,
@@ -231,7 +232,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {
           throw new Error("not in tests");
         },
       },
-      registry: { list: async () => (registered ? [{ ref: parseIssueRef(TRACK), addedAt: new Date(t0).toISOString(), switches }] : []) },
+      registry: { list: async () => (registered ? [{ ref: parseTicketRef(TRACK), addedAt: new Date(t0).toISOString(), switches }] : []) },
       sessions: {
         list: async () => [...sessions],
         stop: async () => ({}) as never,
@@ -746,7 +747,7 @@ describe("ready-short decision", () => {
     await w.run();
     w.at(M);
     await w.run();
-    w.track.tickets = [ticket(3, "ready", { blockedBy: [{ ref: parseIssueRef("o/r#8"), closed: false }] })];
+    w.track.tickets = [ticket(3, "ready", { blockedBy: [{ ref: parseTicketRef("o/r#8"), closed: false }] })];
     await w.run();
     expect((await w.store.get(readyId)).withdrawn?.reason).toBe(`${TRACK} has no new ticket left to brief`);
   });
