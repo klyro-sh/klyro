@@ -20,6 +20,25 @@ const reviewBaseBranch = (): string => {
 };
 
 /**
+ * The audit target's body: fails on a dependency with a high or critical
+ * vulnerability, then, on CI, on an installed package whose registry signature
+ * is missing or invalid. Exported so test/dependency-policy.test.ts can run it
+ * with and without CI.
+ */
+export async function auditDependencies(): Promise<void> {
+  await NpmTasks.audit((s) => s.auditLevel("high"));
+  // npm audit signatures fetches sigstore's TUF root from
+  // tuf-repo-cdn.sigstore.dev, which a worker's sandbox refuses, so only CI
+  // runs it (its check job allows the host). Not a security control:
+  // GITHUB_ACTIONS is the caller's to set, and CI is the required gate.
+  if (EnvTasks.get("GITHUB_ACTIONS") === "true") {
+    await NpmTasks.audit((s) => s.signatures());
+  } else {
+    console.log("audit: registry signatures (npm audit signatures) are checked on CI only.");
+  }
+}
+
+/**
  * Klyro's whole build. The ./zuke launcher installs the exact dependencies in
  * package-lock.json (npm ci) before the build starts, and only again when the
  * lockfile changes, so no target installs them.
@@ -55,25 +74,9 @@ class KlyroBuild extends Build {
     },
   });
 
-  /**
-   * Fails on a dependency with a high or critical vulnerability, then, on CI,
-   * on an installed package whose registry signature is missing or invalid.
-   * test/dependency-policy.test.ts runs this target with and without CI.
-   */
   audit = target()
     .description("Fail on dependencies with high or critical vulnerabilities, or, on CI, a missing or invalid registry signature")
-    .executes(async () => {
-      await NpmTasks.audit((s) => s.auditLevel("high"));
-      // npm audit signatures fetches sigstore's TUF root from
-      // tuf-repo-cdn.sigstore.dev, which a worker's sandbox refuses, so only CI
-      // runs it (its check job allows the host). Not a security control:
-      // GITHUB_ACTIONS is the caller's to set, and CI is the required gate.
-      if (EnvTasks.get("GITHUB_ACTIONS") === "true") {
-        await NpmTasks.audit((s) => s.signatures());
-      } else {
-        console.log("audit: registry signatures (npm audit signatures) are checked on CI only.");
-      }
-    });
+    .executes(auditDependencies);
 
   typecheck = target()
     .description("Type-check sources, tests, the web app and the build itself")

@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises";
-import type { Build } from "@zuke/core";
 import type { NpmAuditSettings } from "@zuke/npm";
 import { describe, expect, it, vi } from "vitest";
 
@@ -12,19 +11,14 @@ import { describe, expect, it, vi } from "vitest";
 
 /**
  * build.ts runs the build when imported (`await run(KlyroBuild)`), so the
- * mock keeps the build class instead, and npm's audit records the argv each
- * call would run instead of running npm.
+ * mock makes run do nothing, and npm's audit records the argv each call would
+ * run instead of running npm.
  */
-const harness = vi.hoisted(() => ({
-  BuildClass: undefined as (new () => Build) | undefined,
-  audits: [] as string[][],
-}));
+const harness = vi.hoisted(() => ({ audits: [] as string[][] }));
 
 vi.mock("@zuke/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@zuke/core")>()),
-  run: async (BuildClass: new () => Build) => {
-    harness.BuildClass = BuildClass;
-  },
+  run: async () => {},
 }));
 
 vi.mock("@zuke/npm", async (importOriginal) => {
@@ -41,21 +35,16 @@ vi.mock("@zuke/npm", async (importOriginal) => {
   };
 });
 
-/** Runs build.ts's audit target with GITHUB_ACTIONS as given, and returns the npm audits it ran and what it printed. */
+/** Runs build.ts's audit target body with GITHUB_ACTIONS as given, and returns the npm audits it ran and what it printed. */
 async function runAuditTarget(githubActions: string | undefined): Promise<{ audits: string[][]; printed: string[] }> {
-  await import("../build.js");
-  const BuildClass = harness.BuildClass;
-  if (BuildClass === undefined) throw new Error("build.ts did not call run");
-  // fn_ is the target body as @zuke/core's TargetBuilder holds it: typed, but not documented as an API.
-  const body = (new BuildClass() as unknown as { audit?: { fn_?: unknown } }).audit?.fn_;
-  if (typeof body !== "function") throw new Error("build.ts's audit target has no body at fn_: @zuke/core changed how a target holds it");
+  const { auditDependencies } = await import("../build.js");
   const saved = process.env.GITHUB_ACTIONS;
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   harness.audits = [];
   try {
     if (githubActions === undefined) delete process.env.GITHUB_ACTIONS;
     else process.env.GITHUB_ACTIONS = githubActions;
-    await (body as (ctx: never) => unknown)(undefined as never);
+    await auditDependencies();
     return { audits: harness.audits, printed: log.mock.calls.map((c) => c.map(String).join(" ")) };
   } finally {
     log.mockRestore();
@@ -163,6 +152,11 @@ describe("dependency policy on the repo", () => {
     const zuke = await readFile("zuke", "utf8");
     const ps1 = await readFile("zuke.ps1", "utf8");
     expect([...scriptProblems("zuke", zuke, 2), ...scriptProblems("zuke.ps1", ps1, 1)]).toEqual([]);
+  });
+
+  it("runs auditDependencies as the audit target's body", async () => {
+    const build = await readFile("build.ts", "utf8");
+    expect(build).toMatch(/\n {2}audit = target\(\)\n[^;]*?\.executes\(auditDependencies\);/);
   });
 
   it("audits only high-severity vulnerabilities outside CI, and says the signature check runs on CI only", async () => {
