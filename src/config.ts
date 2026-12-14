@@ -270,7 +270,7 @@ export const configSchema = z.strictObject({
        * unattended, so it is off by default and signed to turn on from the page.
        */
       auto: z.boolean().default(false),
-      /** How often auto update checks the tracked branch. The job ticks every 10 minutes, so the check runs at the first tick after this. */
+      /** How often auto update checks the tracked branch. The job ticks every `AUTO_TICK_MINUTES` (src/web/shared.ts), so the check runs at the first tick after this. */
       intervalMinutes: z.number().int().min(10).max(24 * 60).default(30),
     })
     .prefault({}),
