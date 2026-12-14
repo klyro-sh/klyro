@@ -268,7 +268,7 @@ export class Acceptance {
       question: `Accept the result reported on ${t}${riskTag} and close it?`,
       why: `${t}'s brief says ships: none, so no PR is reviewed or merged; Klyro closes it only with your go-ahead.`,
       evidence: [
-        { fact: `The worker reported its result in comment ${result.id} on ${t}`, source: result.url },
+        { fact: `Result comment ${result.id} on ${t}, posted and last edited from your login`, source: result.url },
         { fact: "The brief's acceptance lists what the result must show", source: ticket.url },
         ...(brief.risk !== undefined
           ? [{ fact: `The brief marks this change risk: ${brief.risk}; it opens no PR, so no ## Rollback section is checked`, source: ticket.url }]

@@ -1763,6 +1763,7 @@ describe("clerk", () => {
         expect(question?.posted.id).toMatch(/^accept-2-/);
         expect(question?.posted).toMatchObject({ question: "Accept the result reported on o/r#2 and close it?", askFirst: "merge", session: "clerk", kind: "approval", ticket: "o/r#2" });
         expect(question?.posted.evidence[0]?.source).toBe(w.comment?.url);
+        expect(question?.posted.evidence[0]?.fact).toBe(`Result comment ${w.comment?.id} on o/r#2, posted and last edited from your login`);
         expect(question?.posted.evidence.map((e) => e.fact)).toContain("The brief's ships: none line was not reviewed (review: missing)");
         expect(JSON.stringify(question)).not.toContain("SECRET-MARKER");
         expect((await w.typed("result-needs-acceptance")).map((e) => e.detail)).toEqual([expect.stringContaining(`${question?.posted.id} at http://localhost:6767/inbox`)]);
