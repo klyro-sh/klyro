@@ -125,6 +125,11 @@ async function run(deps: DigestDeps, ifDue: boolean): Promise<DigestResult> {
   return result;
 }
 
+/** String order, ascending: the one order repos and fact ids are sorted by. */
+function compare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /** HH:MM in the owner's time zone. */
 function localTime(at: number, timeZone: string): string {
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(at));
@@ -188,7 +193,7 @@ async function readMemory(deps: DigestDeps): Promise<{ repos: RepoFacts[]; unrea
       }
     }
   }
-  repos.sort((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0));
+  repos.sort((a, b) => compare(a.repo, b.repo));
   return { repos, unreadable };
 }
 
@@ -218,7 +223,7 @@ function section({ repo, facts }: RepoFacts, previous: RepoState | undefined): S
   const recalls = Math.max(0, recallSum - (previous?.recalls ?? 0));
   const activity = added.length + retired.length + recalls;
 
-  const byIdAsc = (a: Fact, b: Fact) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const byIdAsc = (a: Fact, b: Fact) => compare(a.id, b.id);
   const firstSeen = (f: Fact) => (f.seen[0] as Fact["seen"][number]);
   added.sort((a, b) => Date.parse(firstSeen(b).at) - Date.parse(firstSeen(a).at) || byIdAsc(a, b));
   retired.sort((a, b) => Date.parse(b.retired.at) - Date.parse(a.retired.at) || byIdAsc(a.fact, b.fact));
@@ -304,7 +309,7 @@ function merge(existing: string | undefined, date: string, sections: readonly Se
     flush();
   }
   for (const s of sections) byRepo.set(s.repo, s.text);
-  const ordered = [...byRepo.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, text]) => text);
+  const ordered = [...byRepo.entries()].sort(([a], [b]) => compare(a, b)).map(([, text]) => text);
   return `${[title(date), "", DIGEST_COST, "", ...ordered.flatMap((text, i) => (i === 0 ? [text] : ["", text]))].join("\n")}\n`;
 }
 

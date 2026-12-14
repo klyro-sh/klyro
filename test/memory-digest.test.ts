@@ -343,10 +343,13 @@ describe("klyro memory-digest", () => {
     await k.configure({ memoryDigest: { at: "13:00" } });
     await k.setState({});
     expect(await k.klyro("memory-digest", "--if-due")).toBe("memory digest: not due before 13:00\n");
-    await k.configure({ memoryDigest: { enabled: false } });
-    expect(await k.klyro("memory-digest")).toBe("memory digest: memoryDigest.enabled is off\n");
-    await k.configure({});
     await k.writeMemory("o/a", added(2));
+    await k.configure({ memoryDigest: { enabled: false, minActivity: 1 } });
+    const stateBefore = await readFile(k.stateFile, "utf8");
+    expect(await k.klyro("memory-digest")).toBe("memory digest: memoryDigest.enabled is off\n");
+    expect(await k.reports()).toEqual([]);
+    expect(await readFile(k.stateFile, "utf8")).toBe(stateBefore);
+    await k.configure({});
     expect(await k.klyro("memory-digest")).toMatch(/no repo reached 3/);
     await k.writeMemory("o/a", added(3));
     expect(await k.klyro("memory-digest")).toMatch(/wrote .* for 1 repo\n$/);
@@ -369,7 +372,8 @@ describe("klyro memory-digest", () => {
     const k = await setup();
     await k.setState({});
     await k.writeMemory("o/a", added(3));
-    await k.klyro("memory-digest");
+    expect(await k.klyro("memory-digest")).toMatch(/wrote .*memory-2026-12-10\.md for 1 repo/);
+    expect(await k.report()).toContain("## o/a");
     expect((await k.state()).checkedOn).toBeNull();
 
     const fresh = await setup();
