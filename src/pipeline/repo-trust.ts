@@ -10,7 +10,7 @@ export { isRepoName } from "../decisions/model.js";
  * folders for 30 days (SPEC "Decision inbox"). It is a decision under
  * `repoTrustDecisionId(repo)`; the latest one under that id is the record.
  * Nothing here writes a file: the decision store does, and Klyro never writes
- * Claude Code's own files. The clerk does not use it yet (klyro-sh/klyro#110).
+ * Claude Code's own files. The clerk uses it in `TrustWatch.standing` (src/pipeline/trust.ts).
  */
 
 export const REPO_TRUST_DAYS = 30;
@@ -72,9 +72,8 @@ export function repoTrustQuestion(repo: string, track: string, now: number) {
     ],
     recommended: STANDING,
     recommendedBecause: "You chose standing approvals per repository (decision repo-level-folder-trust); every folder still passes the per-folder checks.",
-    // The manager's ruling on PR #113 (finding vlzkbzf546u2); klyro-sh/klyro#110 drops the second sentence when it ships.
     meanwhile:
-      "The clerk asks you for each worker folder, as before. It does not use this approval until klyro-sh/klyro#110 ships, and the 30 days run from when this was asked.",
+      "The clerk asks you for each worker folder until you sign; from then on it uses this approval, and the 30 days run from when this was asked.",
   };
 }
 

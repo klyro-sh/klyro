@@ -5,6 +5,11 @@ import { ensurePrivateDir } from "../fsutil.js";
 import type { IssueRef } from "../tickets/ref.js";
 import { checkoutTop, cloneProblem, GH_CREDENTIALS, guardRepo, readPlain, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type WorktreeGit } from "./safe-git.js";
 
+/** A ticket's worktree: `<state>/worktrees/<owner lowercased>/<repo lowercased>/<n>`. */
+export function worktreePathIn(stateDir: string, ref: IssueRef): string {
+  return join(stateDir, "worktrees", ref.owner.toLowerCase(), ref.repo.toLowerCase(), String(ref.number));
+}
+
 export class GitError extends Error {
   constructor(action: string, stderr: string) {
     super(`git could not ${action}: ${stderr.trim() || "no reason given"}`);
@@ -47,7 +52,7 @@ export class Workspaces {
   }
 
   worktreePath(ref: IssueRef): string {
-    return join(this.stateDir, "worktrees", ref.owner.toLowerCase(), ref.repo.toLowerCase(), String(ref.number));
+    return worktreePathIn(this.stateDir, ref);
   }
 
   branchFor(ref: IssueRef): string {

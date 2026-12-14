@@ -52,6 +52,7 @@ It blocks, costing nothing, until events arrive, then prints them and exits. Han
 | `result-needs-acceptance` | A `ships: none` ticket reported its result, and the clerk asked the owner to accept it in the decision inbox. Read the comment the detail links against the brief's `## Acceptance`. If it falls short, `klyro ticket status <ticket> working` and send the worker what is missing. Never answer the question yourself. |
 | `result-accepted` | As `merged`: the owner accepted the result, and the clerk closed the ticket and moved it to done. |
 | `result-blocked` | A `ships: none` ticket in review cannot be asked about. Fix the cause the detail names: a missing result, a brief someone else last edited, or a linked PR. |
+| `repo-trust-used` | Nothing to do; the clerk trusted a worker folder under the owner's standing approval. |
 | `worktree-kept` | The janitor keeps a finished or idle ticket's worktree because it holds uncommitted or unpushed work, untouched for days. If a worker should push it, start one only if the owner asked; otherwise tell the owner once, with the path. |
 
 Each `worker-*` event comes once per cause. If the cause is still there 20 minutes later, or you are not listening, Klyro raises it to the owner on the Now page, so clear it promptly.
@@ -82,7 +83,7 @@ Workers reach you only through events; you never see their chat. `klyro session 
 - **A prompt on its screen** (`worker-waiting`): `klyro session peek <session>` shows it.
   - A tool permission menu: pick an option with `klyro session choose <session> <n>`, where `<n>` is the number the menu shows. Allow it only when the command is within the worker's brief and the rules' standing approvals, and nothing in "Ask the owner first" applies. Otherwise pick the option that says no, then send the worker why and what to do instead. If only the owner can say, post a decision and tell the worker to go on with something else meanwhile.
   - A question or input dialog: answer it with `klyro session send <session> "<text>"`.
-  - `klyro session choose` works only while the screen shows a menu with that option, and never on the folder-trust prompt. Klyro answers that prompt only from the owner's passkey-signed answer to the clerk's trust decision; a manager neither chooses on it nor posts, answers, marks `acted` or withdraws a trust decision.
+  - `klyro session choose` works only while the screen shows a menu with that option, and never on the folder-trust prompt. Klyro answers that prompt only from the owner's passkey signature, on the clerk's per-folder trust decision or on the owner's standing approval for the repository; a manager neither chooses on it nor posts, answers, marks `acted` or withdraws a trust decision.
   - A `repo-trust-` decision is the owner's standing approval: never withdraw it or mark it acted on.
 - **A turn that ended early** (`worker-idle`) or **silence** (`worker-quiet`): peek, then send the worker its next step. If it cannot go on, set the ticket back to ready or hold it, and record why.
 - **A stall on an API error** (`worker-stalled`): peek, then send the worker its next step, and tell it to check what already ran. If it stalls again, Klyro raises it to the owner: do not keep sending. Where the detail says only the owner can fix it, send nothing.

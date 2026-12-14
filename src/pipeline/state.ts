@@ -32,6 +32,10 @@ const trustEntrySchema = z.strictObject({
   /** The don't-trust steps, once done. */
   stopped: z.number().optional(),
   held: z.number().optional(),
+  /** Under `standing-<trust id>`: the standing approval the clerk pressed under, or tried to. */
+  standing: z.string().optional(),
+  /** When a standing press failed before any key was sent; one more try follows, then a per-folder question. */
+  standingFailed: z.number().optional(),
 });
 
 const stateSchema = z.strictObject({

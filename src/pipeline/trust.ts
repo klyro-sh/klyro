@@ -3,12 +3,15 @@ import { lstat, realpath } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { type Decision, isTrustDecision, type TrustTarget } from "../decisions/model.js";
+import { type Decision, isRepoTrustDecision, isTrustDecision, type TrustTarget } from "../decisions/model.js";
+import type { EventBus } from "../events/bus.js";
 import { StatusConflictError } from "../github/issues.js";
+import { worktreePathIn } from "../sessions/git.js";
 import { CURSOR_MOVED, type SessionService, type SessionView, type TrustProblem, type TrustPromptTarget } from "../sessions/service.js";
-import { parseIssueRef } from "../tickets/ref.js";
+import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
 import type { TrackService } from "../tracks/service.js";
 import { isNotFound } from "../fsutil.js";
+import { standingApproval } from "./repo-trust.js";
 import { type ClerkState, type ClerkStateStore, SENT_RETENTION_MS } from "./state.js";
 
 /** Project config Claude Code may load from a trusted folder, in the order the question names them. */
@@ -62,6 +65,8 @@ export interface TrustDeps {
   readonly tracks: Pick<TrackService, "setStatus">;
   readonly inbox?: Pick<Inbox, "post" | "viewOf" | "store">;
   readonly state: Pick<ClerkStateStore, "write">;
+  /** Where a press under the owner's standing approval is reported (`repo-trust-used`). */
+  readonly events: Pick<EventBus, "append">;
   readonly stateDir: string;
   readonly clock: Clock;
   readonly dryRun?: boolean;
@@ -176,12 +181,40 @@ class TrustWatch {
         this.note(`${decision.posted.id}: ${(error as Error).message}`);
       }
     }
+    await this.withdrawExpired(inbox);
     for (const session of this.sessions) {
       if (session.state !== "needs-trust") continue;
       try {
         await this.post(session);
       } catch (error) {
         this.note(`${session.record.name}: the trust question could not be posted (${(error as Error).message})`);
+      }
+    }
+  }
+
+  /** Withdraws each standing folder-trust approval past its `expiresAt`. */
+  private async withdrawExpired(inbox: NonNullable<TrustDeps["inbox"]>): Promise<void> {
+    let approvals: Decision[];
+    try {
+      approvals = (await inbox.store.list()).filter(isRepoTrustDecision);
+    } catch (error) {
+      this.note(`standing folder-trust approvals could not be read (${(error as Error).message})`);
+      return;
+    }
+    for (const decision of approvals) {
+      const expiresAt = decision.posted.repoTrust?.expiresAt;
+      if (decision.status === "withdrawn" || expiresAt === undefined || !(this.now >= Date.parse(expiresAt))) continue;
+      const id = decision.posted.id;
+      const reason = `expired at ${expiresAt}`;
+      if (this.dry) {
+        this.act(`withdraw ${id}: ${reason}`);
+        continue;
+      }
+      try {
+        await inbox.store.withdraw(id, reason);
+        this.act(`withdraw ${id}: ${reason}`);
+      } catch (error) {
+        this.note(`${id}: could not be withdrawn (${(error as Error).message})`);
       }
     }
   }
@@ -401,6 +434,75 @@ class TrustWatch {
     return registered(info?.track ?? record.track);
   }
 
+  /**
+   * Presses the trust option for a worker at the prompt under the owner's
+   * standing approval for its repository, when every per-folder check passes.
+   * True when it handled the session; false sends it on to a per-folder question.
+   */
+  private async standing(session: SessionView, trust: TrustTarget, track: string): Promise<boolean> {
+    const record = session.record;
+    const { folder } = trust;
+    let ticket;
+    try {
+      ticket = parseIssueRef(record.ref);
+    } catch {
+      return false;
+    }
+    const repo = `${ticket.owner}/${ticket.repo}`.toLowerCase();
+    const approval = await standingApproval(this.inbox(), repo, this.now);
+    if (approval.state !== "active") return false;
+    const key = `standing-${trustDecisionId(trust)}`;
+    const entry = this.state.trust[key];
+    if (entry?.sent !== undefined) return false;
+    const covers = (reason: string) => {
+      this.note(`${record.name}: the standing approval ${approval.id} for ${repo} does not cover ${folder}: ${reason}; asking you`);
+      return false;
+    };
+    const checked = await standingProblem(this.deps.stateDir, this.state, record, folder);
+    if ("reason" in checked) return covers(checked.reason);
+    const how = `standing approval ${approval.id} for ${repo}`;
+    if (this.dry) {
+      this.act(`press "Yes, I trust this folder" in ${record.name} (${how})`);
+      return true;
+    }
+    // Right before the press, with no other await between: a branch may have added project settings since.
+    const config = await projectConfigIn(checked.real);
+    if (config.length > 0) return covers(`it holds ${config.join(", ")}`);
+    let sent = false;
+    let message = "";
+    try {
+      await this.deps.sessions.answerTrust(record.name, { folder, role: "worker", startedAt: record.startedAt });
+      sent = true;
+    } catch (error) {
+      message = (error as Error).message;
+      if (message.includes(CURSOR_MOVED)) sent = true;
+    }
+    if (!sent) {
+      if (entry?.standingFailed !== undefined) {
+        this.note(`${record.name}: the standing approval ${approval.id} was not used again (${message}); asking you`);
+        return false;
+      }
+      this.state.trust[key] = { at: this.now, session: record.name, startedAt: record.startedAt, standing: approval.id, standingFailed: this.now };
+      await this.deps.state.write(this.state, this.now);
+      this.note(`${record.name}: the standing approval ${approval.id} was not used (${message})`);
+      return true;
+    }
+    this.state.trust[key] = { at: this.now, session: record.name, startedAt: record.startedAt, sent: this.now, standing: approval.id };
+    await this.deps.state.write(this.state, this.now);
+    if (message === "") this.act(`press "Yes, I trust this folder" in ${record.name} (${how})`);
+    else this.note(`${record.name}: the folder-trust prompt was not answered (${message})`);
+    const ref = formatIssueRef(ticket);
+    const detail =
+      `${record.name}: the clerk trusted \`${folder}\` for ${ref} under the owner's standing approval ${approval.id} for ${repo} (until ${approval.expiresAt}). ` +
+      `Nothing to do; the owner revokes it with \`klyro repo-trust revoke ${repo}\`.`;
+    try {
+      await this.deps.events.append(parseIssueRef(track), [{ type: "repo-trust-used", ticket: ref, session: record.name, detail }]);
+    } catch (error) {
+      this.note(`${track}: the repo-trust-used event could not be written (${(error as Error).message})`);
+    }
+    return true;
+  }
+
   /** Posts one trust decision for a worker or manager at the real prompt, unless one already asks or was answered. */
   private async post(session: SessionView): Promise<void> {
     const record = session.record;
@@ -427,6 +529,8 @@ class TrustWatch {
     const latest = await inbox.store.latest(base);
     // A decision acted on or withdrawn in this run waits for the next one.
     if (latest !== undefined && this.touched.has(latest.posted.id)) return;
+    // Only for a session instance and folder never asked about: no session is pressed twice.
+    if (role === "worker" && latest === undefined && (await this.standing(session, trust, track))) return;
     if (latest !== undefined && latest.status !== "withdrawn") {
       if (latest.acted === undefined) return;
       if (latest.acted.chosen !== "trust" || this.retryAllowed(latest.posted.id, latest.acted.at)) return;
@@ -445,6 +549,39 @@ class TrustWatch {
     if (!created) return;
     this.act(`ask in the inbox whether to trust ${folder} for ${record.name}`);
   }
+}
+
+/** Why a folder is not one the standing approval covers; undefined when it is, with its real path. */
+async function standingProblem(
+  stateDir: string,
+  state: ClerkState,
+  record: SessionView["record"],
+  folder: string,
+): Promise<{ readonly reason: string } | { readonly real: string }> {
+  const ticket = parseIssueRef(record.ref);
+  const ref = formatIssueRef(ticket);
+  const info = state.tickets[ref.toLowerCase()];
+  if (info === undefined || info.closed || info.status !== "working") return { reason: "its ticket is not working" };
+  const expected = worktreePathIn(stateDir, ticket);
+  if (record.worktree === undefined || record.worktree.path !== expected || record.cwd !== expected) return { reason: `it is not Klyro's worktree for ${ref}` };
+  const owner = ticket.owner.toLowerCase();
+  const repo = ticket.repo.toLowerCase();
+  let real: string;
+  let root: string;
+  try {
+    root = join(await realpath(stateDir), "worktrees", owner, repo);
+    real = await realpath(folder);
+    const realExpected = await realpath(expected);
+    const realRoot = await realpath(join(stateDir, "worktrees", owner, repo));
+    if (real !== realExpected || realRoot !== root || relative(root, real) !== String(ticket.number)) {
+      return { reason: `its real path ${real} is not ${root}/${ticket.number}` };
+    }
+  } catch {
+    return { reason: `its real path ${folder} is not ${join(stateDir, "worktrees", owner, repo)}/${ticket.number}` };
+  }
+  const config = await projectConfigIn(real);
+  if (config.length > 0) return { reason: `it holds ${config.join(", ")}` };
+  return { real };
 }
 
 /** The trust decision the clerk posts for one session, with every text the owner reads. */

@@ -49,6 +49,8 @@ export const EVENT_TYPES = [
   "result-accepted",
   /** A `ships: none` ticket in review cannot be asked about: no result from the owner's login, a brief someone else edited, or a linked PR. */
   "result-blocked",
+  /** The clerk trusted a worker folder under the owner's standing approval for its repository; nothing to do. */
+  "repo-trust-used",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

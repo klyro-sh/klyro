@@ -43,10 +43,10 @@ export class SessionError extends Error {
 export type SessionState = "running" | "needs-trust" | "needs-attention" | "exited" | "gone";
 
 /**
- * Claude Code asks once per repo whether to trust a folder it has not seen,
+ * Claude Code asks whether to trust each folder it has not seen,
  * and its default answer is "No, exit". Klyro answers it only through
  * `answerTrust`, from the owner's passkey-signed answer to the clerk's trust
- * decision. Until then nothing is sent, so an Enter cannot pick the default.
+ * decision or the owner's standing approval for the repository. Until then nothing is sent, so an Enter cannot pick the default.
  */
 const TRUST_PROMPT = /Yes, I trust this folder|Do you trust the files in this folder/;
 
