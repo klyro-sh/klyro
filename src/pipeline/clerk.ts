@@ -8,10 +8,9 @@ import { activityJson, type SessionActivity } from "../sessions/activity.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
-import { type Brief, RESULT_MARKER } from "../tickets/brief.js";
 import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue } from "../tickets/ref.js";
 import type { TrackRegistry, TrackSwitches } from "../tracks/registry.js";
-import type { BriefReview, TrackService } from "../tracks/service.js";
+import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
 import { safeText } from "../text.js";
@@ -20,6 +19,9 @@ import { dependencyChanges, dependencyCount, markedFirst, markerTail, moreLine, 
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
+import { Acceptance } from "./acceptance.js";
+
+export { acceptQuestionId, isClerkAcceptQuestion } from "./acceptance.js";
 
 /** A PR must stay ready on the same head this long before it merges, so a quick follow-up push is not raced. */
 export const SETTLE_MS = 120_000;
@@ -333,8 +335,8 @@ class TrackRun {
   private readonly pending: Array<{ key: string; event: NewEvent }> = [];
   /** Each ticket's brief, read at most once per run and shared by the ships, scenario, risk and acceptance checks; a failed read fails them all. */
   private readonly briefs = new Map<string, ReturnType<TrackService["readBrief"]>>();
-  /** The clerk's acceptance questions on this track, listed from the store at most once per run. */
-  private acceptQuestions: Promise<Decision[]> | undefined;
+  /** The `ships: none` acceptance flow, sharing this run's brief reads, events and report. */
+  private readonly accepts: Acceptance;
 
   constructor(
     private readonly deps: ClerkDeps,
@@ -345,7 +347,22 @@ class TrackRun {
     private readonly viewer: string,
     /** Writes the clerk's state now, right after a change on GitHub it must not forget. */
     private readonly save: () => Promise<void>,
-  ) {}
+  ) {
+    this.accepts = new Acceptance(deps, {
+      track,
+      readBrief: (ref) => this.readBrief(ref),
+      emit: (key, event) => this.emit(key, event),
+      act: (line) => this.act(line),
+      note: (line) => this.report.notes.push(line),
+      done: (t) => {
+        if (!this.dry) {
+          delete this.state.heldForMerge[t.toLowerCase()];
+          delete this.state.workerMissing[t.toLowerCase()];
+        }
+        this.finished.add(t);
+      },
+    });
+  }
 
   private get now(): number {
     return this.deps.clock.now();
@@ -364,19 +381,6 @@ class TrackRun {
       this.briefs.set(key, read);
     }
     return read;
-  }
-
-  /**
-   * The clerk's acceptance questions for one ticket, from one listing of the
-   * track's decisions per run. A question this run withdrew may still show as
-   * open; withdrawing it again changes nothing.
-   */
-  private async acceptQuestionsOf(ticket: Ticket): Promise<Decision[]> {
-    const inbox = this.deps.inbox;
-    if (inbox === undefined) return [];
-    this.acceptQuestions ??= inbox.store.list({ track: formatIssueRef(this.track) }).then((all) => all.filter(isClerkAcceptQuestion));
-    const t = formatIssueRef(ticket.ref).toLowerCase();
-    return (await this.acceptQuestions).filter((d) => d.posted.ticket?.toLowerCase() === t);
   }
 
   /** Queues an event unless one with this key was already sent or queued. */
@@ -415,7 +419,7 @@ class TrackRun {
   async ticket(ticket: Ticket, workerLive: boolean, workerActivity?: string): Promise<void> {
     const t = formatIssueRef(ticket.ref);
     // An acceptance question counts only while its ticket is in review.
-    if (!ticket.closed && ticket.status !== "review") await this.withdrawAcceptQuestions(ticket, undefined, `${t} left review`);
+    if (!ticket.closed && ticket.status !== "review") await this.accepts.withdraw(ticket, undefined, `${t} left review`);
     // A clerk hold ends when the ticket leaves held; a later hold is the owner's.
     if (ticket.status !== "held") delete this.state.heldForMerge[t.toLowerCase()];
     const clerkHeld = this.state.heldForMerge[t.toLowerCase()] !== undefined;
@@ -450,8 +454,8 @@ class TrackRun {
     if (ticket.closed) {
       // A ships: none ticket closed after its result was accepted, with its status not yet written.
       // Closed by hand while a question waited: the close is the owner's call, so a later answer must not move it.
-      await this.withdrawAcceptQuestions(ticket, undefined, `${t} was closed`, true);
-      if (linked.length === 0 && !isFinished(ticket) && (await this.hasAcceptAnswer(ticket))) await this.acceptance(ticket, linked, true);
+      await this.accepts.withdraw(ticket, undefined, `${t} was closed`, true);
+      if (linked.length === 0 && !isFinished(ticket) && (await this.accepts.hasAcceptAnswer(ticket))) await this.accepts.check(ticket, linked, true);
       for (const p of pulls) await this.withdrawStaleMergeQuestions(p, `${t} was closed`, true);
       return;
     }
@@ -469,7 +473,7 @@ class TrackRun {
         });
       }
       if (ticket.status === "working") this.watchWorker(ticket, workerLive);
-      if (ticket.status === "review") await this.acceptance(ticket, linked, false);
+      if (ticket.status === "review") await this.accepts.check(ticket, linked, false);
       return;
     }
     await this.withdrawStaleMergeQuestions(open, `${formatIssueRef(open.ref)} has a new head, ${open.headSha.slice(0, 7)}`);
@@ -1007,202 +1011,6 @@ class TrackRun {
     this.emit(`merged:${pr.toLowerCase()}`, { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` });
   }
 
-  /**
-   * A ticket whose brief says `ships: none` finishes without a PR: the owner
-   * accepts its result comment in the inbox, and the clerk closes it. Called
-   * for an open ticket in review with no open PR, and, with `finishOnly`, for
-   * a closed ticket with no linked PR that is not done yet: that one is only
-   * finished on an accept answer already given, never asked about.
-   */
-  private async acceptance(ticket: Ticket, linked: readonly LinkedPull[], finishOnly: boolean): Promise<void> {
-    const t = formatIssueRef(ticket.ref);
-    let read;
-    try {
-      read = await this.readBrief(ticket.ref);
-    } catch (error) {
-      this.report.notes.push(`${t}: could not read its brief to check its ships: line (${(error as Error).message}); followed next run`);
-      return;
-    }
-    const brief = read.brief;
-    if (brief?.ships !== "none") return;
-    if (read.review === "untrusted") {
-      if (!finishOnly) {
-        this.emit(`result-blocked:untrusted:${t.toLowerCase()}`, {
-          type: "result-blocked",
-          ticket: t,
-          detail: `${t} is in review with no PR and its brief says ships: none, but someone other than the owner last edited the issue; check the brief and save the issue body yourself to affirm it (klyro brief write refuses ships: none for now), then the owner is asked`,
-        });
-      }
-      return;
-    }
-    const first = linked[0];
-    if (first !== undefined) {
-      if (!finishOnly) {
-        this.emit(`result-blocked:linked-pr:${t.toLowerCase()}`, {
-          type: "result-blocked",
-          ticket: t,
-          detail: `${t} has a linked PR (${formatIssueRef(first.ref)}) but its brief says ships: none; Klyro accepts a result only for a ticket with no linked PR. Remove the link, or remove the line with klyro brief write`,
-        });
-      }
-      return;
-    }
-    const inbox = this.deps.inbox;
-    // Acceptance is only the owner's answer in the inbox; without one nothing accepts.
-    if (inbox === undefined) return;
-    let result;
-    try {
-      result = await this.deps.tracks.readResult(ticket.ref);
-    } catch (error) {
-      this.report.notes.push(`${t}: could not read its result (${(error as Error).message}); followed next run`);
-      return;
-    }
-    if (result === undefined) {
-      if (!finishOnly) {
-        this.emit(`result-blocked:missing:${t.toLowerCase()}`, {
-          type: "result-blocked",
-          ticket: t,
-          detail: `${t} is in review with no PR and no result from your login; post one as a comment whose first line is ${RESULT_MARKER}`,
-        });
-      }
-      return;
-    }
-    const id = acceptQuestionId(ticket.ref, result);
-    if (!finishOnly) await this.withdrawAcceptQuestions(ticket, id, `${t} has a newer result`);
-    let decision = await inbox.store.latest(id);
-    let askAgain = false;
-    if (decision !== undefined && decision.status === "withdrawn") {
-      askAgain = true;
-    } else if (decision !== undefined && !isClerkAcceptQuestion(decision)) {
-      if (finishOnly) return;
-      this.report.notes.push(`${t}: ${decision.posted.id} was not asked by the clerk; asked again`);
-      askAgain = true;
-    } else if (decision?.status === "answered" && decision.answer !== undefined) {
-      const view = await inbox.viewOf(decision);
-      const chosen = decision.answer.chosen;
-      if (!view.settled) {
-        this.report.notes.push(
-          `${t}: the answer to ${decision.posted.id} is not signed (${view.signature.state === "invalid" ? view.signature.why : "no signature"}); answer it again on the inbox page`,
-        );
-        return;
-      }
-      // An accept already acted on, on a ticket that is open again, was reopened after it closed: ask again.
-      if (chosen === "accept" && (finishOnly || decision.acted === undefined || ticket.closed)) return this.finishAccepted(ticket, decision);
-      if (finishOnly) return;
-      if (decision.acted === undefined) {
-        this.act(`hold ${t}: you answered ${decision.posted.id} with "${chosen}"`);
-        if (!this.dry) {
-          // Held first: a failed label move leaves the answer unacted, so the next run tries again.
-          await this.deps.tracks.setStatus(ticket.ref, "held", { from: ["review"] });
-          await inbox.store.acted(decision.posted.id, chosen);
-        }
-        return;
-      }
-      // The owner set a held ticket back to review, or reopened a ticket the accept closed: ask again.
-      askAgain = true;
-    }
-    if (finishOnly) return;
-    if (decision === undefined || askAgain) {
-      this.act(`ask in the inbox whether to accept ${t}'s result`);
-      if (this.dry) return;
-      decision = (await inbox.post(this.acceptQuestion(ticket, brief, read.review, result, id), { clerk: true, ...(askAgain ? { fresh: true } : {}) })).decision;
-    }
-    this.emit(`result-asked:${decision.posted.id}`, {
-      type: "result-needs-acceptance",
-      ticket: t,
-      detail: `${t} reported its result (${result.url}) and waits for the owner's answer to ${decision.posted.id} at ${inbox.url}; read it against the brief's acceptance, and if it falls short set ${t} back to working and tell its worker`,
-    });
-  }
-
-  /**
-   * Whether the inbox holds an "accept" answer to one of the clerk's
-   * acceptance questions for this ticket. Read locally, so a ticket closed by
-   * hand costs no GitHub read on each run; only such an answer can finish it.
-   */
-  private async hasAcceptAnswer(ticket: Ticket): Promise<boolean> {
-    const inbox = this.deps.inbox;
-    if (inbox === undefined) return false;
-    return (await this.acceptQuestionsOf(ticket)).some((d) => d.status === "answered" && d.answer?.chosen === "accept");
-  }
-
-  /** The question that asks the owner to accept a result. Only fixed words, refs, ids, URLs and a risk level go in: no comment or brief text. */
-  private acceptQuestion(ticket: Ticket, brief: Brief, review: BriefReview | undefined, result: { id: number; url: string }, id: string): Record<string, unknown> {
-    const t = formatIssueRef(ticket.ref);
-    const riskTag = brief.risk === undefined ? "" : ` (risk: ${brief.risk})`;
-    return {
-      id,
-      track: formatIssueRef(this.track),
-      ticket: t,
-      session: "clerk",
-      kind: "approval",
-      question: `Accept the result reported on ${t}${riskTag} and close it?`,
-      why: `${t}'s brief says ships: none, so no PR is reviewed or merged; Klyro closes it only with your go-ahead.`,
-      evidence: [
-        { fact: `The worker reported its result in comment ${result.id} on ${t}`, source: result.url },
-        { fact: "The brief's acceptance lists what the result must show", source: ticket.url },
-        ...(brief.risk !== undefined
-          ? [{ fact: `The brief marks this change risk: ${brief.risk}; it opens no PR, so no ## Rollback section is checked`, source: ticket.url }]
-          : []),
-        ...(review !== "current" ? [{ fact: `The brief's ships: none line was not reviewed (review: ${review ?? "missing"})`, source: ticket.url }] : []),
-      ],
-      options: [
-        {
-          id: "accept",
-          label: "Accept and close",
-          effect: `The clerk closes ${t} and moves it to done on its next run.`,
-          example: `${t} moves to done within about ten minutes.`,
-        },
-        {
-          id: "hold",
-          label: "Hold it",
-          effect: `${t} stays held until you set it back to review.`,
-          example: "You read the result yourself first, then set the ticket back to klyro:review to be asked again.",
-        },
-      ],
-      recommended: "accept",
-      recommendedBecause: "The result was posted from your login on a ticket with no linked PR; accept it once it shows what the brief's acceptance lists.",
-      meanwhile: `${t} stays in review. A new or edited result withdraws this question and asks again.`,
-      askFirst: "merge",
-    };
-  }
-
-  /** The owner accepted the result: close the ticket, move it to done, and tell the manager. */
-  private async finishAccepted(ticket: Ticket, decision: Decision): Promise<void> {
-    const t = formatIssueRef(ticket.ref);
-    const inbox = this.deps.inbox;
-    if (!ticket.closed) {
-      this.act(`close ${t} (you accepted its result in ${decision.posted.id})`);
-      if (!this.dry) await this.deps.pulls.closeIssue(ticket.ref);
-    }
-    // Marked only once the ticket is closed: an acted accept on an open ticket means it was reopened.
-    if (!this.dry && inbox !== undefined && decision.acted === undefined) await inbox.store.acted(decision.posted.id, "accept");
-    this.act(`move ${t} to done`);
-    if (!this.dry) {
-      await this.deps.tracks.setStatus(ticket.ref, "done");
-      delete this.state.heldForMerge[t.toLowerCase()];
-      delete this.state.workerMissing[t.toLowerCase()];
-    }
-    this.finished.add(t);
-    this.emit(`result-accepted:${t.toLowerCase()}`, { type: "result-accepted", ticket: t, detail: `${t}'s result was accepted; ${t} is done` });
-  }
-
-  /**
-   * Withdraws the clerk's open acceptance questions for this ticket, except
-   * those under `keep` (`keep` and `keep-<n>`). An acted one stays, and with
-   * `unansweredOnly` so does an answered one.
-   */
-  private async withdrawAcceptQuestions(ticket: Ticket, keep: string | undefined, reason: string, unansweredOnly = false): Promise<void> {
-    const inbox = this.deps.inbox;
-    if (inbox === undefined) return;
-    for (const decision of await this.acceptQuestionsOf(ticket)) {
-      if (decision.status === "withdrawn" || decision.acted !== undefined) continue;
-      if (unansweredOnly && decision.status !== "open") continue;
-      const id = decision.posted.id;
-      if (keep !== undefined && (id === keep || (id.startsWith(`${keep}-`) && /^\d+$/.test(id.slice(keep.length + 1))))) continue;
-      this.act(`withdraw ${id}: ${reason}`);
-      if (!this.dry) await inbox.store.withdraw(id, reason);
-    }
-  }
-
   private workerSeen(t: string): void {
     delete this.state.sent[`worker-gone:${t.toLowerCase()}`];
     delete this.state.workerMissing[t.toLowerCase()];
@@ -1318,15 +1126,6 @@ export function qualityGateGaps(pull: Pick<LinkedPull, "statuses">, viewer: stri
 }
 
 
-/**
- * Whether the clerk asked this decision: may a `ships: none` ticket's result
- * be accepted? `Inbox.post` refuses the prefix from anyone but the clerk; the
- * session and kind are checked too, for a decision put in the store by hand.
- */
-export function isClerkAcceptQuestion(decision: Pick<Decision, "posted">): boolean {
-  return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.toLowerCase().startsWith("accept-");
-}
-
 /** Whether the clerk asked this decision: may a PR merge? */
 export function isClerkMergeQuestion(decision: Pick<Decision, "posted">): boolean {
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.startsWith("merge-");
@@ -1402,16 +1201,6 @@ export function mergeEvidence(
   const evidence = [...fixed, ...dependencyFacts(dependencies, MAX_EVIDENCE - fixed.length).map((fact) => ({ fact, source }))];
   if (evidence.length > MAX_EVIDENCE) throw new Error(`merge question has ${evidence.length} facts; the inbox allows ${MAX_EVIDENCE}`);
   return evidence;
-}
-
-/**
- * The base id of the clerk's question to accept one result of one ticket. Any
- * edit to the comment, or a newer result, gives another id, so an answer
- * always refers to the exact text the clerk read.
- */
-export function acceptQuestionId(ticket: IssueRef, result: { id: number; sha256: string }): string {
-  const repo = createHash("sha256").update(formatIssueRef(ticket).toLowerCase()).digest("hex").slice(0, 10);
-  return `accept-${ticket.number}-${repo}-${result.id}-${result.sha256.slice(0, 12).toLowerCase()}`;
 }
 
 /** The base id of the clerk's merge question for one PR at one head. */

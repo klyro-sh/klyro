@@ -67,7 +67,7 @@ flowchart LR
 | `src/config.ts`, `src/settings.ts`, `src/paths.ts` | The zod config schema, the settings service the CLI and the page share (lock and `settings.log`), and the XDG paths. |
 | `src/github/` | Octokit client: issues and sub-issues (GraphQL), pulls, branch protection, the search cache and its rate spacing, `gh auth token`. |
 | `src/tracks/`, `src/tickets/` | The track registry (`tracks.json`) and service; ticket refs, statuses, briefs and their review hash. |
-| `src/pipeline/` | The runner, the clerk, `clerk.json` state, dependency checks on PR heads, and the overlap check (`overlaps.ts`: tickets of one repo whose briefs or PRs name the same files, and `overlaps.json`); `actions.ts` holds the runner and clerk runs, merge approval and status moves that the CLI and the page share. |
+| `src/pipeline/` | The runner, the clerk, `clerk.json` state, dependency checks on PR heads, and the overlap check (`overlaps.ts`: tickets of one repo whose briefs or PRs name the same files, and `overlaps.json`); `acceptance.ts` holds the clerk's acceptance of a `ships: none` ticket's result; `actions.ts` holds the runner and clerk runs, merge approval and status moves that the CLI and the page share. |
 | `src/sessions/` | Starting, messaging and stopping sessions under tmux; worktrees; the session registry and activity watch; the per-session settings file and sandbox (`sandbox.ts`); git that runs outside the sandbox safely (`safe-git.ts`). |
 | `src/plugin/` | The code behind the plugin's hooks: the guard (`hooks.ts`, `guard-hook.ts`, and `heredocs.ts`, which finds the heredoc bodies the shell reads) and activity records. |
 | `src/decisions/` | The decision store and inbox, the blind pick, local and remote passkeys (WebAuthn). |
