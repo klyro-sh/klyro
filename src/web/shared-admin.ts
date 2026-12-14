@@ -1,8 +1,13 @@
 /**
  * Types shared by the server and the web app's admin pages: Health, Improve,
  * and the Settings page's All settings, Passkey and Remote access sections.
- * Like shared.ts, this file imports nothing, so the browser bundle can use it.
+ * Like shared.ts, this file imports only types, from files that import nothing,
+ * so the browser bundle can use it.
  */
+
+import type { MemoryDigestRepo } from "../memory-digest-types.js";
+
+export type { MemoryDigestRepo };
 
 /** What the Health page runs with a button; each is the same code its `klyro` command runs. */
 export const HEALTH_ACTIONS = ["install", "uninstall", "janitor-run", "janitor-dry-run", "janitor-status", "snapshot", "triage", "triage-resume", "scorecard"] as const;
@@ -138,20 +143,6 @@ export interface ImproveView {
   readonly findings: readonly FindingRow[];
   /** Why the findings, or the tracks they offer, could not be read. */
   readonly findingsError?: string;
-}
-
-/** One repo's section of a memory digest, as `parseDigest` reads it and the route answers it. */
-export interface MemoryDigestRepo {
-  readonly repo: string;
-  /** `the first fact`, or the last digest's time such as `2026-12-09 10:00 UTC`. */
-  readonly since: string;
-  readonly added: number;
-  readonly retired: number;
-  readonly recalls: number;
-  /** The block's lines as the file holds them; none for `No facts to list.`. The route escapes them. */
-  readonly lines: readonly string[];
-  readonly moreAdded: number;
-  readonly moreRetired: number;
 }
 
 /** The newest daily memory digest, read from `reports/memory-<date>.md`. */

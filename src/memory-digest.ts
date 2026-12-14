@@ -10,7 +10,7 @@ import { reportsDir } from "./scorecard.js";
 import { localDate } from "./snapshot.js";
 import { safeText } from "./text.js";
 import { parseRepoName } from "./tickets/ref.js";
-import type { MemoryDigestRepo } from "./web/shared-admin.js";
+import type { MemoryDigestRepo } from "./memory-digest-types.js";
 
 /**
  * The daily repo memory digest: once a day, for each repo whose memory changed

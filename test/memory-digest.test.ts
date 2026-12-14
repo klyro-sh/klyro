@@ -8,7 +8,7 @@ import { type Fact, MemoryStore, memoryFile } from "../src/memory.js";
 import { DIGEST_COST, digestDate, digestFile, digestStateFile, latestDigest, parseDigest } from "../src/memory-digest.js";
 import { type Runner, runProcess } from "../src/exec.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
-import type { MemoryDigestRepo } from "../src/web/shared-admin.js";
+import type { MemoryDigestRepo } from "../src/memory-digest-types.js";
 
 /** Faults armed by single tests: each runs before the real call and may throw. */
 const fault = vi.hoisted(() => ({
