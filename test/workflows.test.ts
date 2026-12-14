@@ -367,7 +367,9 @@ function triggersOf(on: YamlNode | undefined): string[] {
 }
 
 function referencesSecret(node: YamlNode): boolean {
-  if (node.kind === "scalar") return /\bsecrets\s*(?:\.|\[)/.test(node.value);
+  // Any use of the secrets context inside an expression: secrets.X, secrets['X'],
+  // and the whole object, as in toJSON(secrets).
+  if (node.kind === "scalar") return /\$\{\{(?:(?!\}\}).)*\bsecrets\b/s.test(node.value);
   if (node.kind === "seq") return node.items.some(referencesSecret);
   for (const [key, value] of node.entries) {
     if (key === "secrets" && scalarValue(value) === "inherit") return true;
@@ -677,6 +679,8 @@ describe("rule (e): no secret on a pull_request trigger", () => {
   it.each([
     ["secrets.X", "${{ secrets.X }}"],
     ["secrets['X']", "${{ secrets['X'] }}"],
+    ["toJSON(secrets)", "${{ toJSON(secrets) }}"],
+    ["the whole secrets context", "${{ secrets }}"],
   ])("refuses %s", (_, value) => {
     const steps = `      - uses: ${ZUKE}\n      - run: ./zuke\n        env:\n          X: "${value}"`;
     expect(checkWorkflow("t.yml", workflow("\n  pull_request:", steps))).toEqual([
@@ -699,6 +703,11 @@ describe("rule (e): no secret on a pull_request trigger", () => {
       "    secrets: inherit",
     ].join("\n");
     expect(checkWorkflow("t.yml", text)).toEqual(["t.yml: job build: references a secret on a pull_request trigger"]);
+  });
+
+  it("allows the word secrets outside an expression", () => {
+    const steps = `      - uses: ${ZUKE}\n      - run: echo no secrets here`;
+    expect(checkWorkflow("t.yml", workflow("\n  pull_request:", steps))).toEqual([]);
   });
 
   it("allows a secret on pull_request_target, where rule (d) keeps the head out", () => {
