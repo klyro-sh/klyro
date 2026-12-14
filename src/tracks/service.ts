@@ -147,17 +147,23 @@ export class TrackService {
    * the brief as it stands now was reviewed: `stale` when it changed after,
    * `untrusted` when someone other than the owner last edited the issue body
    * (anyone can recompute the marker, so only the owner's own write counts).
+   * `editedByOther` is set only when the body has no brief and someone other
+   * than the owner last edited it (or the editor is unknown): a brief someone
+   * removed. The review report and the clerk's merge question read it.
    * One GraphQL request reads the body, its last editor and the owner's login.
    */
-  async readBrief(ref: IssueRef): Promise<{ text?: string; brief?: Brief; problem?: string; review?: BriefReview; status: TicketStatus }> {
+  async readBrief(ref: IssueRef): Promise<{ text?: string; brief?: Brief; problem?: string; review?: BriefReview; status: TicketStatus; editedByOther?: true }> {
     const issue = await fetchIssueBrief(this.deps.client, ref);
     const status = readStatus(issue.labels, issue.closed).status;
     const found = extractBrief(issue.body);
-    if (found.kind === "none") return { status };
+    const byOwner = issue.editor !== undefined && issue.editor.toLowerCase() === issue.viewer.toLowerCase();
+    if (found.kind === "none") {
+      // A body with no brief, last edited by someone other than the owner, may be a brief someone removed.
+      return byOwner ? { status } : { status, editedByOther: true };
+    }
     if (found.kind === "unterminated") return { text: "", problem: new BriefMarkerError().message, status };
     try {
       const brief = parseBrief(found.text);
-      const byOwner = issue.editor !== undefined && issue.editor.toLowerCase() === issue.viewer.toLowerCase();
       const review: BriefReview = !byOwner
         ? "untrusted"
         : found.reviewed === undefined

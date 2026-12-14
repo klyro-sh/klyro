@@ -306,12 +306,14 @@ describe("brief lines", () => {
     }
   });
 
-  it("refuses risk and ships, valid or not, in both modes", () => {
-    expect(problemOf(`Risk: HIGH\n\n${WRITABLE}`)).toContain(`"risk: HIGH" is not supported yet: Klyro does not act on it, so leave the line out`);
+  it("reads risk: medium and risk: high, lowercase, and refuses other risks and ships in both modes", () => {
+    expect(parseBrief(`Risk: HIGH\n\n${WRITABLE}`, "write").risk).toBe("high");
+    expect(parseBrief(`Risk: MEDIUM\n\n${WRITABLE}`, "write").risk).toBe("medium");
+    expect(parseBrief(WRITABLE, "write").risk).toBeUndefined();
     for (const mode of ["read", "write"] as const) {
-      expect(problemOf(`risk: high\n\n${WRITABLE}`, mode)).toContain(`"risk: high" is not supported yet`);
-      expect(problemOf(`risk: medium\n\n${WRITABLE}`, mode)).toContain(`"risk: medium" is not supported yet`);
+      expect(parseBrief(`risk: high\n\n${WRITABLE}`, mode).risk).toBe("high");
       expect(problemOf(`risk: low\n\n${WRITABLE}`, mode)).toContain("leave the line out for low risk");
+      expect(problemOf(`risk: bogus\n\n${WRITABLE}`, mode)).toContain("leave the line out for low risk");
       expect(problemOf(`ships: none\n\n${WRITABLE}`, mode)).toContain(`"ships: none" is not supported yet`);
       expect(problemOf(`ships: some\n\n${WRITABLE}`, mode)).toContain(`the only value is "ships: none"`);
     }
@@ -342,10 +344,18 @@ describe("brief lines", () => {
     const githubModel = spec.slice(spec.indexOf("## GitHub model"), spec.indexOf("## Pipeline"));
     for (const text of [skill, githubModel]) {
       expect(text).toContain("size: small");
-      expect(text).toMatch(/`risk:` and `ships:`[^.]*not supported yet/);
+      expect(text).toContain("risk: high");
+      expect(text).toContain("risk: medium");
+      expect(text).not.toMatch(/`risk:`[^.]*not supported yet/);
+      expect(text).toMatch(/`ships:`[^.]*not supported yet/);
     }
     const reviewer = await readFile(join(pluginDir(), "agents", "klyro-brief-reviewer.md"), "utf8");
-    expect(reviewer.split("\n").some((line) => /^(- |\d+\. )/.test(line) && line.includes("size: small") && line.includes("medium"))).toBe(true);
+    const listLines = reviewer.split("\n").filter((line) => /^\s*(- |\d+\. )/.test(line));
+    expect(listLines.some((line) => line.includes("size: small") && line.includes("medium"))).toBe(true);
+    expect(listLines.some((line) => line.includes("risk:") && line.includes("medium"))).toBe(true);
+    const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+    const openPr = worker.slice(worker.indexOf("## 3. Open the PR"), worker.indexOf("## 4."));
+    expect(openPr).toContain("## Rollback");
   });
 
   it("reads a brief line inside a section as section text, in both modes", () => {
@@ -651,12 +661,25 @@ describe("klyro brief with brief lines", () => {
     expect(JSON.parse(await klyro("brief", "show", "o/r#2", "--json")).brief.size).toBe("small");
   });
 
-  it("refuses to write a risk: high brief and leaves the body unchanged", async () => {
+  it("writes a risk: high brief, shows its line first and its level in --json", async () => {
     const gh = briefWorld();
     const { klyro, setInput } = await cli(gh);
     setInput(`risk: high\n\n${WRITABLE}`);
-    await expect(klyro("brief", "write", "o/r#2", "--file", "-")).rejects.toThrow(/"risk: high" is not supported yet/);
-    expect(gh.issue("o/r#2").body).toBe("As a user I want X.");
+    expect(await klyro("brief", "write", "o/r#2", "--file", "-")).toBe("Wrote the brief of o/r#2.\n");
+    const shown = await klyro("brief", "show", "o/r#2");
+    expect(shown.split("\n")[0]).toBe("risk: high");
+    expect(JSON.parse(await klyro("brief", "show", "o/r#2", "--json")).brief.risk).toBe("high");
+  });
+
+  it("renders size before risk, one line each, and covers the risk line in the hash", () => {
+    const plain = parseBrief(WRITABLE, "write");
+    const both = parseBrief(`risk: high\nsize: small\n\n${WRITABLE}`, "write");
+    expect(renderBrief(both).startsWith("size: small\nrisk: high\n\n## Goal")).toBe(true);
+    expect(renderBrief(parseBrief(`risk: medium\n\n${WRITABLE}`, "write")).startsWith("risk: medium\n\n## Goal")).toBe(true);
+    expect(renderBrief(parseBrief(`size: small\n\n${WRITABLE}`, "write")).startsWith("size: small\n\n## Goal")).toBe(true);
+    expect(renderBrief(plain).startsWith("## Goal")).toBe(true);
+    const ref = parseIssueRef("o/r#2");
+    expect(briefHash({ ...plain, risk: "high" }, ref)).not.toBe(briefHash(plain, ref));
   });
 
   it("reads a reviewed body main wrote as current", async () => {

@@ -163,6 +163,7 @@ async function world() {
         linked: async () => [],
         merge: async () => {},
         closeIssue: async () => {},
+        body: async () => "",
         viewer: async () => {
           throw new Error("offline");
         },

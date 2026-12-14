@@ -6,7 +6,7 @@ import { loadConfig } from "../config.js";
 import { type ContextDeps, createTrackService, signIn } from "../context.js";
 import { fetchViewer, type GitHubClient } from "../github/client.js";
 import { fetchLinkedPulls, type LinkedPull, readPull, setCommitStatus, setPullBody } from "../github/pulls.js";
-import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
+import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type FindingsFile, type FindingsKind, hasRollbackSection, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { parseProofResult, proofPlan, proofRefusal, prove, renderProofBlock, settleProof } from "../quality/proof.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
@@ -171,9 +171,29 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     if (outcome.state !== "success") io.fail();
   };
 
+  /**
+   * The review report's check of the ticket's brief: refuses a brief that
+   * cannot be read or that someone other than the owner last edited (or
+   * removed), whatever its risk. For a `risk:` brief, the open problem when
+   * the PR body has no `## Rollback` section with text; it is fixed text and
+   * the level, never text from the brief or the body.
+   */
+  const rollbackProblem = async (ticket: IssueRef, at: { client: GitHubClient; pull: LinkedPull }): Promise<string | undefined> => {
+    const { brief, problem, review, editedByOther } = await (await createTrackService(deps)).readBrief(ticket);
+    if (problem !== undefined) throw new Error(`${formatIssueRef(ticket)} has a brief that cannot be read: ${problem}`);
+    if (review === "untrusted" || (brief === undefined && editedByOther === true)) {
+      throw new Error(`someone other than the owner last edited ${formatIssueRef(ticket)}; ask your manager with \`klyro worker ask\` before going on`);
+    }
+    if (brief?.risk === undefined) return undefined;
+    const { body } = await readPull(at.client, at.pull.ref);
+    if (hasRollbackSection(body)) return undefined;
+    return `the brief says risk: ${brief.risk}; add a "## Rollback" section to the PR body saying how to undo this change, then report again`;
+  };
+
   const reportFindings = async (kind: FindingsKind, findings: FindingsFile, ticket: IssueRef, dir: string): Promise<void> => {
     const at = await pullAtHead(ticket, dir);
     const { pull, head } = at;
+    const rollback = kind === "review" ? await rollbackProblem(ticket, at) : undefined;
     const { config } = await loadConfig(deps.paths.configFile);
     const scan = kind === "security" ? await loadScan(deps.paths.stateDir, `${pull.ref.owner}/${pull.ref.repo}`, head) : undefined;
     // The PR's own base, fresh: what the scan must cover and what review history is measured against.
@@ -187,6 +207,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       ...(scan !== undefined ? { scan } : {}),
       requiredScanners: config.qualityGate.requiredScanners,
       history: [...(await scanCoverage(git, scan, base, head)), ...(await historyProblems(git, findings, head, base))],
+      ...(rollback !== undefined ? { rollback } : {}),
     });
     await publish(at, kind, renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}) }), settlement);
   };

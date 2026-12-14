@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
-import { closeIssue, fetchLinkedPulls, fetchPullFiles, squashMerge } from "../src/github/pulls.js";
+import { closeIssue, fetchLinkedPulls, fetchPullFiles, readPull, squashMerge } from "../src/github/pulls.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { jobSpecs } from "../src/install.js";
 import { Inbox } from "../src/decisions/inbox.js";
@@ -125,9 +125,19 @@ async function world(
     url: "http://localhost:6767/inbox",
     now: () => clock.now(),
   });
+  /** Failures the clerk's own brief and PR body reads hit, so a test can break one without the runner's reads. */
+  const clerkFail = { readBrief: undefined as Error | undefined, body: undefined as Error | undefined };
+  const clerkTracks = {
+    read: (ref: IssueRef) => tracks.read(ref),
+    setStatus: (...args: Parameters<TrackService["setStatus"]>) => tracks.setStatus(...args),
+    readBrief: async (ref: IssueRef) => {
+      if (clerkFail.readBrief !== undefined) throw clerkFail.readBrief;
+      return tracks.readBrief(ref);
+    },
+  };
   const clerk = (dryRun = false) =>
     new Clerk({
-      tracks,
+      tracks: clerkTracks,
       registry,
       sessions: sessionHost,
       events,
@@ -135,6 +145,10 @@ async function world(
         linked: (t) => fetchLinkedPulls(client, t),
         merge: (p, sha) => squashMerge(client, p, sha),
         closeIssue: (r) => closeIssue(client, r),
+        body: async (p) => {
+          if (clerkFail.body !== undefined) throw clerkFail.body;
+          return (await readPull(client, p)).body;
+        },
         viewer: async () => {
           if (githubDown) throw new Error("Bad credentials");
           return "owner";
@@ -247,6 +261,7 @@ async function world(
     labels: (ref: string) => gh.issue(ref).labels.filter((l) => l !== "klyro:track"),
     tracksReadBrief: (ref: string) => tracks.readBrief(parseIssueRef(ref)),
     claimHooks,
+    clerkFail,
     eventReads: () => eventReads,
   };
 }
@@ -1440,6 +1455,83 @@ describe("clerk", () => {
       const options = await signer.answerOptions(decision, chosen, "");
       return w.inbox.answer(w.id, { chosen, by: "page", digest: decision.digest, assertion: key.sign(options) as never }, signer);
     }
+
+    /** A held ticket whose issue body, last editor and PR body are given; the clerk has run until it would ask. */
+    async function risky(issue: string, options: { editor?: string; prBody?: string; switches?: Record<string, string> } = {}) {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0", ...options.switches }, { inbox: true });
+      w.gh.issue("o/r#2").body = issue;
+      if (options.editor !== undefined) w.gh.issue("o/r#2").lastEditedBy = options.editor;
+      const pull = w.gh.addPull("o/r#10", { closes: ["o/r#2"], ...(options.prBody !== undefined ? { body: options.prBody } : {}) });
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      const report = await w.clerk().run();
+      const id = mergeQuestionId({ ref: parseIssueRef("o/r#10"), headSha: HEAD });
+      return { ...w, pull, id, report };
+    }
+    const HIGH = { ...BRIEF, risk: "high" as const };
+    const highBrief = withBrief("", HIGH, briefHash(HIGH, parseIssueRef("o/r#2")));
+    const facts = (posted: Record<string, unknown>) => (posted.evidence as { fact: string; source: string }[]).map((e) => e.fact);
+
+    it("names a brief's risk in the merge question, and whether the PR body has a ## Rollback section", async () => {
+      const w = await risky(highBrief, { prBody: "Closes o/r#2\n\n## Rollback\n\nRevert, then run x down." });
+      const { posted } = await w.inbox.store.get(w.id);
+      expect(posted.question).toBe("Merge o/r#10 for o/r#2 (risk: high) into main?");
+      const evidence = posted.evidence as { fact: string; source: string }[];
+      expect(evidence).toContainEqual({ fact: "The brief marks this change risk: high; the PR body has a ## Rollback section", source: expect.stringMatching(/\/pull\/10$/) });
+
+      const without = await risky(highBrief, { prBody: "Closes o/r#2" });
+      expect(facts((await without.inbox.store.get(without.id)).posted)).toContain("The brief marks this change risk: high; the PR body has no ## Rollback section");
+    });
+
+    it("asks as today for a ticket with no brief that the owner last edited", async () => {
+      const w = await risky("text");
+      const { posted } = await w.inbox.store.get(w.id);
+      expect(posted.question).toBe("Merge o/r#10 for o/r#2 into main?");
+      expect(facts(posted).some((f) => f.includes("risk"))).toBe(false);
+      const briefed = await risky(withBrief("", BRIEF, briefHash(BRIEF, parseIssueRef("o/r#2"))));
+      expect(facts((await briefed.inbox.store.get(briefed.id)).posted)).toEqual(facts(posted));
+    });
+
+    it("says risk unknown, with no brief text, for a brief that cannot be read or that someone else last edited or removed", async () => {
+      const unreadable = await risky("<!-- klyro:brief -->\nrisk: SECRET-MARKER\n\n## Goal\n\nG\n\n## Acceptance\n\n- a\n\n## Out of scope\n\nNone.\n\n## Accepted edge cases\n\nNone.\n<!-- /klyro:brief -->");
+      const decision = await unreadable.inbox.store.get(unreadable.id);
+      expect(decision.posted.question).toBe("Merge o/r#10 for o/r#2 (risk unknown) into main?");
+      expect(decision.posted.evidence).toContainEqual({ fact: "The brief's risk is unknown: o/r#2's brief cannot be read", source: expect.stringMatching(/\/issues\/2$/) });
+      expect(JSON.stringify(decision)).not.toContain("SECRET-MARKER");
+      for (const issue of [highBrief, withBrief("", BRIEF), "text"]) {
+        const w = await risky(issue, { editor: "mallory" });
+        const { posted } = await w.inbox.store.get(w.id);
+        expect(posted.question).toBe("Merge o/r#10 for o/r#2 (risk unknown) into main?");
+        expect(facts(posted)).toContain("The brief's risk is unknown: someone other than the owner last edited o/r#2");
+      }
+    });
+
+    it("asks nothing and holds nothing while the brief or the PR body cannot be read, and asks on the next run", async () => {
+      for (const which of ["body", "readBrief"] as const) {
+        const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" }, { inbox: true });
+        w.gh.issue("o/r#2").body = highBrief;
+        w.gh.addPull("o/r#10", { closes: ["o/r#2"], body: "Closes o/r#2" });
+        await w.clerk().run();
+        w.clock.advance(SETTLE_MS);
+        w.clerkFail[which] = new Error("GitHub is down");
+        const report = await w.clerk().run();
+        const id = mergeQuestionId({ ref: parseIssueRef("o/r#10"), headSha: HEAD });
+        await expect(w.inbox.store.get(id)).rejects.toThrow();
+        expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+        expect(report.notes.some((n) => n.includes(which === "body" ? "could not read its body to check its ## Rollback section" : "could not read o/r#2's brief to check its risk"))).toBe(true);
+        w.clerkFail[which] = undefined;
+        await w.clerk().run();
+        const { posted } = await w.inbox.store.get(id);
+        expect(posted.question).toBe("Merge o/r#10 for o/r#2 (risk: high) into main?");
+        expect(facts(posted)).toContain("The brief marks this change risk: high; the PR body has no ## Rollback section");
+      }
+    });
+
+    it("merges a risk: high ticket without a question on a track with auto_merge on", async () => {
+      const w = await risky(highBrief, { switches: { autoMerge: "true" } });
+      expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
+      await expect(w.inbox.store.get(w.id)).rejects.toThrow();
+    });
 
     it("asks in the inbox, refuses unsigned answers, and merges on a signed one", async () => {
       const w = await heldWithQuestion();

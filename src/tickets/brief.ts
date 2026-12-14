@@ -69,12 +69,18 @@ export interface Brief {
    * file and every edit. Undefined without the line, or with `size: large`.
    */
   readonly size?: "small";
+  /**
+   * From a `risk: medium` or `risk: high` line before the first section,
+   * stored lowercase: the PR needs a `## Rollback` section and the merge
+   * question names the risk. Undefined without the line (low risk).
+   */
+  readonly risk?: "medium" | "high";
 }
 
 /**
  * A brief line: `size:`, `risk:` or `ships:`, before the first `##` heading
- * and outside a code fence. Only `size` is acted on; `risk` and `ships` are
- * refused until Klyro acts on them, so a line is never silently ignored.
+ * and outside a code fence. `size` and `risk` are acted on; `ships` is
+ * refused until Klyro acts on it, so a line is never silently ignored.
  */
 // The value must start with a non-space, so `\\s*` and the value never match the same spaces:
 // overlapping, a long run of spaces before a character `.` cannot match backtracks quadratically.
@@ -106,7 +112,7 @@ function briefLineProblem(key: BriefLineKey, value: string): string | undefined 
     return `${quoted} is not a size; write "size: small" (the brief names every file and edit) or "size: large", or leave the line out`;
   }
   if (key === "risk") {
-    if (lower === "medium" || lower === "high") return `${quoted} ${NOT_SUPPORTED}`;
+    if (lower === "medium" || lower === "high") return undefined;
     return `${quoted} is not a risk; write "risk: medium" or "risk: high", or leave the line out for low risk`;
   }
   if (key === "ships") {
@@ -218,6 +224,7 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
   let seenHeading = false;
   let lines: string[] = [];
   let size: "small" | undefined;
+  let risk: "medium" | "high" | undefined;
   const briefLines = new Set<string>();
   const close = () => {
     if (current === undefined) return;
@@ -249,6 +256,7 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
       const problem = briefLineProblem(key, value);
       if (problem !== undefined) problems.push(problem);
       else if (key === "size" && value.toLowerCase() === "small") size = "small";
+      else if (key === "risk") risk = value.toLowerCase() as "medium" | "high";
     } else if (!seenHeading && line.trim() !== "") {
       if (!problems.some((p) => p.startsWith("text before"))) problems.push("text before the first section would be lost; put it under a section");
     }
@@ -272,7 +280,7 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
   }
   if (problems.length > 0) throw new BriefError(problems);
   const all = Object.fromEntries(SECTIONS.map((name) => [name, sections.get(name) ?? ""])) as Record<SectionName, string>;
-  return { sections: all, acceptance, ...(size !== undefined ? { size } : {}) };
+  return { sections: all, acceptance, ...(size !== undefined ? { size } : {}), ...(risk !== undefined ? { risk } : {}) };
 }
 
 /** Why a `## Security` section would not tell a worker and a reviewer what the change must hold against. */
@@ -352,11 +360,13 @@ function words(text: string): number {
 }
 
 /**
- * The brief as it goes between the markers: a `size: small` line when set,
- * then each section's text as written. `size: large` renders as no line.
+ * The brief as it goes between the markers: the brief lines when set, one
+ * per line (`size: small`, then `risk: <level>`), a blank line, then each
+ * section's text as written. `size: large` renders as no line.
  */
 export function renderBrief(brief: Brief): string {
-  return (brief.size === "small" ? "size: small\n\n" : "") + SECTIONS.filter((name) => !OPTIONAL.includes(name) || brief.sections[name] !== "")
+  const lines = [...(brief.size === "small" ? ["size: small"] : []), ...(brief.risk !== undefined ? [`risk: ${brief.risk}`] : [])];
+  return (lines.length > 0 ? `${lines.join("\n")}\n\n` : "") + SECTIONS.filter((name) => !OPTIONAL.includes(name) || brief.sections[name] !== "")
     .map((name) => `## ${name}\n\n${brief.sections[name]}`)
     .join("\n\n");
 }

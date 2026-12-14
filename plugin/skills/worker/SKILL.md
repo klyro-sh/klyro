@@ -45,6 +45,7 @@ Open it as a draft from your branch to the default branch:
   - what changes and why, in a few lines;
   - `Closes <owner/repo>#<n>` on its own line. The clerk links your PR to the ticket through it, so never leave it out or name another issue;
   - how you checked it: commands and what they showed;
+  - when the brief has a `risk:` line, `## Rollback`: how to undo this change once merged, beyond a revert, as steps. `klyro check report --kind review` fails without it, and the owner's merge question says whether it is there;
   - `## Reviewed decisions and accepted edge cases`: each review finding you declined or deferred, with the reason and evidence;
   - `## What existing users lose`: or `Nothing.`
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { RunResult } from "../exec.js";
 import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
+import { Fences } from "../tickets/brief.js";
 import { isBlocking, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
 
 export const CHECK_KINDS = ["security", "review", "proof", "scenario"] as const;
@@ -112,6 +113,8 @@ export function settle(input: {
   requiredScanners: readonly ScannerName[];
   /** Problems found in git: the history (historyProblems) and what the scan covered (scanCoverage). */
   history: readonly string[];
+  /** A `## Rollback` problem for a risky brief; listed after every other problem. */
+  rollback?: string;
 }): Settlement {
   const problems = [...input.history];
   const gaps: string[] = [];
@@ -137,6 +140,7 @@ export function settle(input: {
   } else if (input.file.findings.some((f) => f.source === "scanner")) {
     problems.push("scanner findings belong in the security report, not the review report");
   }
+  if (input.rollback !== undefined) problems.push(input.rollback);
   if (problems.length > 0) return { state: "failure", description: problems[0] ?? "", problems, gaps };
   const counts = countDispositions(input.file);
   const gapText = gaps.length > 0 ? `; allowed gap: ${gaps.join(", ")}` : "";
@@ -258,6 +262,99 @@ const QUALITY_START = "<!-- klyro:quality -->";
 const QUALITY_END = "<!-- /klyro:quality -->";
 const kindStart = (kind: CheckKind) => `<!-- klyro:${kind} -->`;
 const kindEnd = (kind: CheckKind) => `<!-- /klyro:${kind} -->`;
+
+/** A line's place in the rendered PR body, as hasRollbackSection reads it; `paragraph` is a plain text line's text, which a setext underline can make a heading. */
+type BodyLine = { kind: "heading"; level: number; text: string } | { kind: "text"; paragraph?: string } | { kind: "blank" } | { kind: "dropped" };
+
+/** A setext underline: only `=` or only `-`, after up to 3 spaces. */
+const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
+const HEADING = /^(#{1,2})\s+(.+?)\s*#*\s*$/;
+/** An HTML comment's opener at the start of a line (CommonMark HTML block type 2). */
+const COMMENT_OPEN = /^ {0,3}<!--/;
+const COMMENT_CLOSE = "-->";
+/** A raw-HTML block's opener (CommonMark HTML block type 1); its content is not markdown. */
+const RAW_OPEN = /^ {0,3}<(script|style|pre|textarea)/i;
+
+/**
+ * Whether a PR body has a `## Rollback` section with text, as the owner sees
+ * it on GitHub: Klyro's quality block, HTML comments, raw-HTML blocks and
+ * code fences are left out, and a setext heading ends a section. Only a
+ * level 2 heading counts; the section ends at the next level 1 or 2 heading.
+ */
+export function hasRollbackSection(body: string): boolean {
+  const qStart = body.indexOf(QUALITY_START);
+  const qEnd = qStart === -1 ? -1 : body.indexOf(QUALITY_END, qStart);
+  const text = qEnd === -1 ? body : `${body.slice(0, qStart)}${body.slice(qEnd + QUALITY_END.length)}`;
+  const lines: BodyLine[] = [];
+  const fences = new Fences();
+  let comment = false;
+  let rawEnd: string | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    if (comment) {
+      // Every line through the closer line is dropped, and none reaches Fences.
+      if (line.includes(COMMENT_CLOSE)) comment = false;
+      lines.push({ kind: "dropped" });
+      continue;
+    }
+    if (rawEnd !== undefined) {
+      if (line.toLowerCase().includes(rawEnd)) rawEnd = undefined;
+      lines.push({ kind: "dropped" });
+      continue;
+    }
+    if (!fences.open) {
+      const opener = COMMENT_OPEN.exec(line);
+      if (opener !== null) {
+        const at = opener[0].length - 4;
+        const close = line.indexOf(COMMENT_CLOSE, at + 2);
+        if (close === -1) {
+          comment = true;
+          lines.push({ kind: "dropped" });
+          continue;
+        }
+        // A one-line comment: the rest of the line stays, as text only.
+        const rest = `${line.slice(0, at)}${line.slice(close + COMMENT_CLOSE.length)}`;
+        lines.push(rest.trim() === "" ? { kind: "blank" } : { kind: "text" });
+        continue;
+      }
+      const raw = RAW_OPEN.exec(line);
+      if (raw !== null) {
+        const end = `</${(raw[1] ?? "").toLowerCase()}>`;
+        if (!line.toLowerCase().includes(end)) rawEnd = end;
+        lines.push({ kind: "dropped" });
+        continue;
+      }
+    }
+    if (fences.step(line)) {
+      lines.push(line.trim() === "" ? { kind: "blank" } : { kind: "text" });
+      continue;
+    }
+    const heading = HEADING.exec(line);
+    const previous = lines[lines.length - 1];
+    if (heading !== null) {
+      lines.push({ kind: "heading", level: (heading[1] ?? "").length, text: (heading[2] ?? "").trim() });
+    } else if (SETEXT.test(line)) {
+      // Right after a paragraph line it makes that line a heading; neither line counts as text.
+      if (previous?.kind === "text" && previous.paragraph !== undefined) {
+        lines[lines.length - 1] = { kind: "heading", level: line.trim().startsWith("=") ? 1 : 2, text: previous.paragraph };
+      }
+      lines.push({ kind: "dropped" });
+    } else {
+      lines.push(line.trim() === "" ? { kind: "blank" } : { kind: "text", paragraph: line.trim() });
+    }
+  }
+  let inSection = false;
+  let hasText = false;
+  for (const line of lines) {
+    if (line.kind === "heading") {
+      if (inSection && hasText) return true;
+      inSection = line.level === 2 && line.text.toLowerCase() === "rollback";
+      hasText = false;
+    } else if (line.kind === "text" && inSection) {
+      hasText = true;
+    }
+  }
+  return inSection && hasText;
+}
 
 /**
  * Puts one kind's block into the PR body's `## Security and review` section,

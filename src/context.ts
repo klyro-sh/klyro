@@ -12,7 +12,7 @@ import { DecisionStore } from "./decisions/store.js";
 import type { Runner } from "./exec.js";
 import { EventBus } from "./events/bus.js";
 import { createGitHubClient, fetchViewer, type GitHubClient, type GitHubClientOptions } from "./github/client.js";
-import { closeIssue, fetchLinkedPulls, fetchPullFiles, squashMerge } from "./github/pulls.js";
+import { closeIssue, fetchLinkedPulls, fetchPullFiles, readPull, squashMerge } from "./github/pulls.js";
 import { Clerk } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
@@ -402,6 +402,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
       merge: (pull, sha) => squashMerge(client, pull, sha),
       closeIssue: (ref) => closeIssue(client, ref),
       files: (pull) => fetchPullFiles(client, pull),
+      body: (pull) => readPull(client, pull).then((p) => p.body),
       viewer: async () => (login ??= (await fetchViewer(client)).login),
     },
     state: new ClerkStateStore(klyroFiles.clerk(deps.paths.stateDir)),

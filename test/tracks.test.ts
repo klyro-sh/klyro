@@ -294,6 +294,25 @@ describe("TrackService", () => {
     expect(view.fresh).toBe(false);
     expect(view.track.tickets).toHaveLength(4);
   });
+
+  it("marks a body with no brief that someone other than the owner last edited, and nothing else", async () => {
+    const gh = new FakeGitHub();
+    gh.addIssue("o/r#2", { labels: ["klyro:new"], body: "text", lastEditedBy: "mallory" });
+    const svc = await service(gh);
+    const ref = parseIssueRef("o/r#2");
+    expect(await svc.readBrief(ref)).toEqual({ status: "new", editedByOther: true });
+    gh.issue("o/r#2").lastEditedBy = "owner";
+    expect(await svc.readBrief(ref)).toEqual({ status: "new" });
+    // Never edited: the author counts as the editor, so an issue someone else opened is marked too.
+    gh.addIssue("o/r#3", { labels: ["klyro:new"], body: "text", author: "mallory" });
+    expect(await svc.readBrief(parseIssueRef("o/r#3"))).toEqual({ status: "new", editedByOther: true });
+    const brief = parseBrief("## Goal\n\nG\n\n## Acceptance\n\n- a\n\n## Out of scope\n\nNone.\n\n## Accepted edge cases\n\nNone.");
+    gh.issue("o/r#2").body = withBrief("", brief);
+    gh.issue("o/r#2").lastEditedBy = "mallory";
+    const read = await svc.readBrief(ref);
+    expect(read.review).toBe("untrusted");
+    expect(read).not.toHaveProperty("editedByOther");
+  });
 });
 
 describe("formatTrack", () => {

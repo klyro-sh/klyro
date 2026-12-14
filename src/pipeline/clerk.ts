@@ -15,6 +15,7 @@ import type { Inbox } from "../decisions/inbox.js";
 import type { Decision } from "../decisions/model.js";
 import { approvalKey, type ClerkState, type ClerkStateStore, mergeQuestionKey } from "./state.js";
 import { dependencyChanges, type PullFile } from "./dependencies.js";
+import { hasRollbackSection } from "../quality/report.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
 
@@ -57,7 +58,16 @@ export interface PullHost {
   viewer(): Promise<string>;
   /** The PR's changed files with their patches; with it, a PR that adds or changes a dependency waits for the owner. */
   files?(pull: IssueRef): Promise<PullFile[]>;
+  /** The PR's body, read fresh; the merge question says whether it has a `## Rollback` section. */
+  body(pull: IssueRef): Promise<string>;
 }
+
+/**
+ * The brief's risk as the merge question names it: a level with whether the
+ * PR body has a `## Rollback` section, unknown with a fixed reason, or
+ * undefined for no risk line.
+ */
+type RiskOutcome = { readonly level: "medium" | "high"; readonly rollback: boolean } | { readonly unknown: string } | undefined;
 
 export interface ClerkDeps {
   readonly tracks: Pick<TrackService, "read" | "setStatus" | "readBrief">;
@@ -672,11 +682,46 @@ class TrackRun {
     }
 
     if (decision === undefined || askAgain) {
+      let risk: RiskOutcome;
+      if (!this.dry) {
+        const read = await this.readRisk(ticket, pull);
+        if (read === "unread") return false;
+        risk = read;
+      }
       this.act(`ask in the inbox whether to merge ${pr}`);
-      if (!this.dry) decision = (await inbox.post(this.mergeQuestion(ticket, pull, base, dependencies, scenarioPassed), { fresh: askAgain })).decision;
+      if (!this.dry) decision = (await inbox.post(this.mergeQuestion(ticket, pull, base, dependencies, scenarioPassed, risk), { fresh: askAgain })).decision;
     }
     await this.askOwner(ticket, pull, decision?.posted.id, dependencies);
     return false;
+  }
+
+  /**
+   * The brief's risk for the merge question, read fresh. A brief that cannot
+   * be read or that someone other than the owner last edited (or removed)
+   * gives an unknown risk, whatever its text says: only a level from the
+   * closed set and fixed words reach the question. "unread" when a read
+   * failed, so nothing is asked this run.
+   */
+  private async readRisk(ticket: Ticket, pull: LinkedPull): Promise<RiskOutcome | "unread"> {
+    const t = formatIssueRef(ticket.ref);
+    const pr = formatIssueRef(pull.ref);
+    let read;
+    try {
+      read = await this.deps.tracks.readBrief(ticket.ref);
+    } catch (error) {
+      this.report.notes.push(`${pr}: could not read ${t}'s brief to check its risk (${(error as Error).message}); not asked this run`);
+      return "unread";
+    }
+    if (read.problem !== undefined) return { unknown: `${t}'s brief cannot be read` };
+    if (read.review === "untrusted" || (read.brief === undefined && read.editedByOther === true)) return { unknown: `someone other than the owner last edited ${t}` };
+    const level = read.brief?.risk;
+    if (level === undefined) return undefined;
+    try {
+      return { level, rollback: hasRollbackSection(await this.deps.pulls.body(pull.ref)) };
+    } catch (error) {
+      this.report.notes.push(`${pr}: could not read its body to check its ## Rollback section (${(error as Error).message}); not asked this run`);
+      return "unread";
+    }
   }
 
   /** Why a merge waits for the owner, as a clause. */
@@ -686,10 +731,17 @@ class TrackRun {
     return `it adds or changes ${dependencies.length === 1 ? "a dependency" : `${dependencies.length} dependencies`} (hold_new_dependencies is on)`;
   }
 
-  private mergeQuestion(ticket: Ticket, pull: LinkedPull, id: string, dependencies: readonly string[], scenarioPassed: boolean): Record<string, unknown> {
+  private mergeQuestion(ticket: Ticket, pull: LinkedPull, id: string, dependencies: readonly string[], scenarioPassed: boolean, risk: RiskOutcome): Record<string, unknown> {
     const t = formatIssueRef(ticket.ref);
     const pr = formatIssueRef(pull.ref);
     const why = this.holdReason(ticket, dependencies);
+    const riskTag = risk === undefined ? "" : "level" in risk ? ` (risk: ${risk.level})` : " (risk unknown)";
+    const riskFacts =
+      risk === undefined
+        ? []
+        : "level" in risk
+          ? [{ fact: `The brief marks this change risk: ${risk.level}; the PR body has ${risk.rollback ? "a" : "no"} ## Rollback section`, source: pull.url }]
+          : [{ fact: `The brief's risk is unknown: ${risk.unknown}`, source: ticket.url }];
     return {
       id,
       track: formatIssueRef(this.track),
@@ -697,7 +749,7 @@ class TrackRun {
       pr,
       session: "clerk",
       kind: "approval",
-      question: `Merge ${pr} for ${t} into ${pull.baseRef}?`,
+      question: `Merge ${pr} for ${t}${riskTag} into ${pull.baseRef}?`,
       why: `${why}, so Klyro merges only with your go-ahead.`,
       evidence: [
         { fact: `Checks passed on the head commit ${pull.headSha.slice(0, 7)}`, source: pull.url },
@@ -707,6 +759,7 @@ class TrackRun {
           ? [{ fact: "Klyro's security gate and code review passed on this head (klyro/security, klyro/review)", source: `${pull.url}#security-and-review` }]
           : []),
         ...(scenarioPassed ? [{ fact: "The brief's scenario passed on this head (klyro/scenario)", source: `${pull.url}#security-and-review` }] : []),
+        ...riskFacts,
         ...dependencies.map((change) => ({ fact: `Dependency: ${change}`, source: `${pull.url}/files` })),
       ],
       options: [
