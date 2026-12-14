@@ -15,7 +15,7 @@ import type { Inbox } from "../decisions/inbox.js";
 import type { Decision } from "../decisions/model.js";
 import { approvalKey, type ClerkState, type ClerkStateStore, mergeQuestionKey } from "./state.js";
 import { dependencyChanges, type PullFile } from "./dependencies.js";
-import { hasRollbackSection } from "../quality/report.js";
+import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
 

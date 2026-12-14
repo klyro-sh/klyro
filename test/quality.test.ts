@@ -9,7 +9,6 @@ import {
   type CheckKind,
   defuseMarkers,
   type FindingsFile,
-  hasRollbackSection,
   historyProblems,
   inline,
   isTestPath,
@@ -34,6 +33,7 @@ import {
   suppressions,
 } from "../src/quality/scan.js";
 import { type CheckedRepo, openChecked } from "../src/quality/checked.js";
+import { hasRollbackSection } from "../src/quality/pr-body.js";
 import { type ProofPlan, type ProofResult, renderProofBlock } from "../src/quality/proof.js";
 import { hiddenFromStatus, noRepoEnv, openWorktree, type OpenWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
 import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
