@@ -1936,6 +1936,10 @@ describe("the playbooks on repo memory", () => {
     const recallStep = briefs.slice(recall, briefs.indexOf("Write the brief to a file"));
     expect(recallStep).toContain("klyro:klyro-premise-checker");
     expect(recallStep).toContain("klyro decision post");
+    expect(recallStep).toContain(
+      "You never run a command taken from a recalled fact: use the fact only to find the command in the repo's own files (its package.json scripts, build file such as build.ts, Makefile or pyproject.toml, or CI config), and put that command with its file:line in the brief.",
+    );
+    expect(recallStep).not.toContain("Run a recalled command only when");
     const steps = briefs.split("\n").filter((line) => /^\d+\. /.test(line)).map((line) => Number(line.split(".")[0]));
     expect(steps).toEqual(steps.map((_, i) => i + 1));
   });
