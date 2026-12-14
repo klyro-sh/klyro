@@ -89,6 +89,16 @@ function isRisky(line: string): boolean {
   return line.endsWith(HAND_CHECK) || line.includes(RESOLVED_FROM);
 }
 
+/**
+ * The end of a marked line that names why it is marked: the hand check, or
+ * the unusual hosts it resolves from. Undefined for a line that is not marked.
+ */
+export function markerTail(line: string): string | undefined {
+  if (line.endsWith(HAND_CHECK)) return HAND_CHECK;
+  const at = line.indexOf(RESOLVED_FROM);
+  return at === -1 ? undefined : line.slice(at);
+}
+
 /** The lines marked for a look first, then the rest; each group keeps its order. */
 export function markedFirst(lines: readonly string[]): string[] {
   return [...lines.filter(isRisky), ...lines.filter((line) => !isRisky(line))];

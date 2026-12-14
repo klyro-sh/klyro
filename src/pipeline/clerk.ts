@@ -15,7 +15,7 @@ import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
 import { safeText } from "../text.js";
 import { approvalKey, type ClerkState, type ClerkStateStore, mergeQuestionKey } from "./state.js";
-import { dependencyChanges, dependencyCount, markedFirst, moreLine, type PullFile, splitChanges } from "./dependencies.js";
+import { dependencyChanges, dependencyCount, markedFirst, markerTail, moreLine, type PullFile, splitChanges } from "./dependencies.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
@@ -1073,15 +1073,29 @@ export function isClerkMergeQuestion(decision: Pick<Decision, "posted">): boolea
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.startsWith("merge-");
 }
 
-/** One line as its own fact, cut with `…` when it is longer than a fact may be. */
+/** The most of a marked line's tail a cut fact keeps after its `…`. */
+const MAX_MARKER_TAIL = 300;
+
+const isHighSurrogate = (unit: number) => unit >= 0xd800 && unit <= 0xdbff;
+const isLowSurrogate = (unit: number) => unit >= 0xdc00 && unit <= 0xdfff;
+
+/**
+ * One line as its own fact, cut with `…` when it is longer than a fact may
+ * be. A marked line keeps its marker tail (the hand check, or the hosts it
+ * resolves from) after the `…`, so a long name cannot hide it.
+ */
 function singleFact(line: string): string {
   const fact = `Dependency: ${line}`;
   if (fact.length <= MAX_FACT) return fact;
-  let cut = fact.slice(0, MAX_FACT - 1);
+  let tail = markerTail(line) ?? "";
+  if (tail.length > MAX_MARKER_TAIL) {
+    tail = tail.slice(-MAX_MARKER_TAIL);
+    if (isLowSurrogate(tail.charCodeAt(0))) tail = tail.slice(1);
+  }
+  let cut = fact.slice(0, MAX_FACT - 1 - tail.length);
   // Never leave half of a surrogate pair at the end.
-  const lastUnit = cut.charCodeAt(cut.length - 1);
-  if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) cut = cut.slice(0, -1);
-  return `${cut}…`;
+  if (isHighSurrogate(cut.charCodeAt(cut.length - 1))) cut = cut.slice(0, -1);
+  return `${cut}…${tail}`;
 }
 
 /** The last fact: whole lines in order, then how many are not shown. */

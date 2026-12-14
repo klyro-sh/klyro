@@ -11,26 +11,24 @@ const file = (filename: string, patch: string | undefined, status = "modified"):
 });
 
 describe("dependencyFacts and mergeEvidence", () => {
-  const line = depLine;
-  const lines = depLines;
   it("gives one fact per line while they fit", () => {
-    expect(dependencyFacts(lines(3), 7)).toEqual(lines(3).map((l) => `Dependency: ${l}`));
-    expect(dependencyFacts(lines(7), 7)).toEqual(lines(7).map((l) => `Dependency: ${l}`));
+    expect(dependencyFacts(depLines(3), 7)).toEqual(depLines(3).map((l) => `Dependency: ${l}`));
+    expect(dependencyFacts(depLines(7), 7)).toEqual(depLines(7).map((l) => `Dependency: ${l}`));
   });
 
   it("lists the lines that do not get their own fact in the last one, with no tail when all fit", () => {
-    expect(dependencyFacts(lines(7), 6)).toEqual([...lines(5).map((l) => `Dependency: ${l}`), `Dependencies: ${line(6)}; ${line(7)}`]);
+    expect(dependencyFacts(depLines(7), 6)).toEqual([...depLines(5).map((l) => `Dependency: ${l}`), `Dependencies: ${depLine(6)}; ${depLine(7)}`]);
   });
 
   it("lists as many as fit in the last fact and counts the rest", () => {
-    const facts = dependencyFacts(lines(50), 7);
+    const facts = dependencyFacts(depLines(50), 7);
     expect(facts).toHaveLength(7);
     for (const fact of facts) expect(fact.length).toBeLessThanOrEqual(MAX_FACT);
-    expect(facts.slice(0, 6)).toEqual(lines(6).map((l) => `Dependency: ${l}`));
-    expect(facts[6]?.startsWith(`Dependencies: ${line(7)}; `)).toBe(true);
+    expect(facts.slice(0, 6)).toEqual(depLines(6).map((l) => `Dependency: ${l}`));
+    expect(facts[6]?.startsWith(`Dependencies: ${depLine(7)}; `)).toBe(true);
     expect(facts[6]).toMatch(/; \+\d+ more$/);
     const { lines: listed, more } = shownDependencies(facts);
-    expect(listed).toEqual(lines(listed.length));
+    expect(listed).toEqual(depLines(listed.length));
     expect(listed.length + more).toBe(50);
   });
 
@@ -48,8 +46,8 @@ describe("dependencyFacts and mergeEvidence", () => {
   });
 
   it("shows a +K more entry that follows lines that fit as its own last fact", () => {
-    expect(dependencyFacts([...lines(3), "+5 more"], 7)).toEqual([...lines(3).map((l) => `Dependency: ${l}`), "Dependencies: +5 more"]);
-    expect(dependencyCount([...lines(3), "+5 more"])).toBe(8);
+    expect(dependencyFacts([...depLines(3), "+5 more"], 7)).toEqual([...depLines(3).map((l) => `Dependency: ${l}`), "Dependencies: +5 more"]);
+    expect(dependencyCount([...depLines(3), "+5 more"])).toBe(8);
   });
 
   it("reads a line that only contains +N more as a line", () => {
@@ -69,6 +67,23 @@ describe("dependencyFacts and mergeEvidence", () => {
     const [over] = dependencyFacts(["x".repeat(989)], 7);
     expect(over).toHaveLength(1000);
     expect(over?.endsWith("…")).toBe(true);
+  });
+
+  it("keeps a marked line's host or hand check after the ellipsis when it cuts", () => {
+    const resolved = `package-lock.json: added ${"a".repeat(2000)} 1.0.0, resolved from evil.example`;
+    const [fact = ""] = dependencyFacts([resolved], 7);
+    expect(fact).toHaveLength(1000);
+    expect(fact.startsWith("Dependency: package-lock.json: added aaa")).toBe(true);
+    expect(fact.endsWith("…, resolved from evil.example")).toBe(true);
+    const hand = `yarn.lock: changed (${"9".repeat(2000)} lines added, 0 removed); check it by hand`;
+    const [handFact = ""] = dependencyFacts([hand], 7);
+    expect(handFact).toHaveLength(1000);
+    expect(handFact.endsWith("…; check it by hand")).toBe(true);
+    // A marker tail that is itself too long keeps only its end.
+    const many = `package-lock.json: added x 1.0.0${", resolved from h.example".repeat(100)}`;
+    const [manyFact = ""] = dependencyFacts([many], 7);
+    expect(manyFact).toHaveLength(1000);
+    expect(manyFact.endsWith(", resolved from h.example")).toBe(true);
   });
 
   it("never splits a surrogate pair when it cuts", () => {
@@ -94,17 +109,17 @@ describe("dependencyFacts and mergeEvidence", () => {
 
   it("puts a line marked for a hand check first, so it gets its own fact, and keeps the others in order", () => {
     const risky = "yarn.lock: changed (3 lines added, 1 removed); check it by hand";
-    const changes = lines(50).map((l, i) => (i === 39 ? risky : l));
+    const changes = depLines(50).map((l, i) => (i === 39 ? risky : l));
     const facts = dependencyFacts(changes, 7);
     expect(facts).toHaveLength(7);
     expect(facts[0]).toBe(`Dependency: ${risky}`);
-    expect(facts.slice(1, 6)).toEqual(lines(5).map((l) => `Dependency: ${l}`));
+    expect(facts.slice(1, 6)).toEqual(depLines(5).map((l) => `Dependency: ${l}`));
     const resolved = "package-lock.json: added evil 1.0.0, resolved from evil.example";
-    expect(dependencyFacts([...lines(49), resolved], 7)[0]).toBe(`Dependency: ${resolved}`);
+    expect(dependencyFacts([...depLines(49), resolved], 7)[0]).toBe(`Dependency: ${resolved}`);
   });
 
   it("refuses to drop the dependencies when there is no room", () => {
-    expect(() => dependencyFacts([line(1)], 0)).toThrow("no room in the merge question for the dependency facts");
+    expect(() => dependencyFacts([depLine(1)], 0)).toThrow("no room in the merge question for the dependency facts");
     expect(dependencyFacts([], 0)).toEqual([]);
   });
 
@@ -112,7 +127,7 @@ describe("dependencyFacts and mergeEvidence", () => {
     const fixed = (n: number) => Array.from({ length: n }, (_, i) => ({ fact: `fact ${i}`, source: "s" }));
     expect(() => mergeEvidence(fixed(13), [], "f")).toThrow("merge question has 13 facts; the inbox allows 12");
     expect(mergeEvidence(fixed(12), [], "f")).toHaveLength(12);
-    expect(() => mergeEvidence(fixed(12), [line(1)], "f")).toThrow("no room in the merge question for the dependency facts");
-    expect(mergeEvidence(fixed(4), lines(2), "f")).toEqual([...fixed(4), ...lines(2).map((l) => ({ fact: `Dependency: ${l}`, source: "f" }))]);
+    expect(() => mergeEvidence(fixed(12), [depLine(1)], "f")).toThrow("no room in the merge question for the dependency facts");
+    expect(mergeEvidence(fixed(4), depLines(2), "f")).toEqual([...fixed(4), ...depLines(2).map((l) => ({ fact: `Dependency: ${l}`, source: "f" }))]);
   });
 });

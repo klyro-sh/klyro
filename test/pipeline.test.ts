@@ -1304,12 +1304,8 @@ describe("clerk", () => {
 
   describe("a merge question for many dependencies", () => {
     const SCENARIO = "1. Run `klyro x`.\n2. It prints y.";
-    const dep = depLine;
-    const patchOf = packageJsonPatch;
-    const isDependency = isDependencyFact;
-    const shown = shownDependencies;
     const ask = async (count: number, switches: Record<string, string> = {}, scenario = false, risk = false) => {
-      const files = async (): Promise<PullFile[]> => [{ filename: "package.json", status: "modified", patch: patchOf(count) }];
+      const files = async (): Promise<PullFile[]> => [{ filename: "package.json", status: "modified", patch: packageJsonPatch(count) }];
       const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0", ...switches }, { inbox: true, files });
       if (risk) {
         const brief = { ...BRIEF, risk: "high" as const };
@@ -1332,9 +1328,9 @@ describe("clerk", () => {
       expect(facts.length).toBeLessThanOrEqual(MAX_EVIDENCE);
       for (const fact of facts) expect(fact.length).toBeLessThanOrEqual(MAX_FACT);
       // Every dependency fact comes after every other fact.
-      const firstDependency = facts.findIndex(isDependency);
+      const firstDependency = facts.findIndex(isDependencyFact);
       expect(firstDependency).toBeGreaterThanOrEqual(0);
-      expect(facts.slice(firstDependency).every(isDependency)).toBe(true);
+      expect(facts.slice(firstDependency).every(isDependencyFact)).toBe(true);
       return { w, facts, why: decision?.posted.why ?? "" };
     };
 
@@ -1342,7 +1338,7 @@ describe("clerk", () => {
       const { facts, why } = await ask(50, { scenarioBeforeMerge: "true" }, true);
       expect(facts).toContain("The brief's scenario passed on this head (klyro/scenario)");
       expect(facts.at(-1)).toMatch(/^Dependencies: .*\+\d+ more$/);
-      const { lines, more } = shown(facts);
+      const { lines, more } = shownDependencies(facts);
       expect(lines.length + more).toBe(50);
       expect(why).toMatch(/adds or changes 50 dependencies/);
     });
@@ -1350,7 +1346,7 @@ describe("clerk", () => {
     it("posts a question for 60 dependencies and names the full count", async () => {
       const { w, facts, why } = await ask(60);
       expect(why).toMatch(/adds or changes 60 dependencies/);
-      const { lines, more } = shown(facts);
+      const { lines, more } = shownDependencies(facts);
       expect(lines.length + more).toBe(60);
       const asked = (await w.log()).find((e) => e.type === "merge-needs-approval");
       expect(asked?.detail).toMatch(/60 dependencies/);
@@ -1358,31 +1354,31 @@ describe("clerk", () => {
 
     it("posts a question for 9 dependencies on a default track, showing all of them", async () => {
       const { facts } = await ask(9);
-      const { lines, more } = shown(facts);
+      const { lines, more } = shownDependencies(facts);
       expect(more).toBe(0);
-      expect(lines).toEqual(Array.from({ length: 9 }, (_, i) => dep(i + 1)));
+      expect(lines).toEqual(Array.from({ length: 9 }, (_, i) => depLine(i + 1)));
     });
 
     it("puts the scenario fact before the dependencies when 9 change", async () => {
       const { facts } = await ask(9, { scenarioBeforeMerge: "true" }, true);
       const scenario = facts.indexOf("The brief's scenario passed on this head (klyro/scenario)");
       expect(scenario).toBeGreaterThanOrEqual(0);
-      expect(scenario).toBeLessThan(facts.findIndex(isDependency));
-      expect(shown(facts).lines).toEqual(Array.from({ length: 9 }, (_, i) => dep(i + 1)));
+      expect(scenario).toBeLessThan(facts.findIndex(isDependencyFact));
+      expect(shownDependencies(facts).lines).toEqual(Array.from({ length: 9 }, (_, i) => depLine(i + 1)));
     });
 
     it("puts a risk: high brief's risk fact before the dependencies when 50 change", async () => {
       const { facts } = await ask(50, {}, false, true);
       const risk = facts.findIndex((f) => f.startsWith("The brief marks this change risk: high"));
       expect(risk).toBeGreaterThanOrEqual(0);
-      expect(risk).toBeLessThan(facts.findIndex(isDependency));
-      const { lines, more } = shown(facts);
+      expect(risk).toBeLessThan(facts.findIndex(isDependencyFact));
+      const { lines, more } = shownDependencies(facts);
       expect(lines.length + more).toBe(50);
     });
 
     it("gives each of 7 dependencies its own fact, as before", async () => {
       const { facts } = await ask(7);
-      expect(facts.filter(isDependency)).toEqual(Array.from({ length: 7 }, (_, i) => `Dependency: ${dep(i + 1)}`));
+      expect(facts.filter(isDependencyFact)).toEqual(Array.from({ length: 7 }, (_, i) => `Dependency: ${depLine(i + 1)}`));
     });
   });
 
