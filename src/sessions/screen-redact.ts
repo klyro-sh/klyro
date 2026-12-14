@@ -13,6 +13,11 @@ const RULE = /^─{10,}$/;
 /** A prompt line, after its leading spaces: `>` or U+276F, then a space or the end of the line. */
 const PROMPT_MARK = /^[>❯](?:[  ]|$)/;
 
+/** The line without its leading prompt mark and the one space after it. */
+export function withoutPromptMark(line: string): string {
+  return line.replace(PROMPT_MARK, "");
+}
+
 /** The screen's lines, without the blank ones tmux pads its bottom with. */
 export function screenRows(screen: string): string[] {
   const rows = screen.split(/\r?\n/);

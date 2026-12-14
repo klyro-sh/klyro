@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
+import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import { configSchema, type KlyroConfig } from "../config.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { MAX_FACT } from "../decisions/model.js";
+import { MAX_FACT, type postSchema } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
 import type { EventBus } from "../events/bus.js";
 import type { SessionActivity } from "../sessions/activity.js";
-import { promptBox, screenRows } from "../sessions/screen-redact.js";
+import { promptBox, screenRows, withoutPromptMark } from "../sessions/screen-redact.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
 import { parseIssueRef } from "../tickets/ref.js";
@@ -72,7 +73,7 @@ export function typedPromptText(screen: string): string | undefined {
   const box = promptBox(screen);
   if (box === undefined) return undefined;
   const rows = screenRows(screen).slice(box.top + 1, box.bottom);
-  const first = (rows[0] ?? "").trimStart().replace(/^[>❯][  ]?/, "");
+  const first = withoutPromptMark((rows[0] ?? "").trimStart());
   const text = [first, ...rows.slice(1)]
     .map((l) => l.trim())
     .filter((l) => l !== "")
@@ -411,7 +412,7 @@ class Watchdog {
   }
 
   /** The ready-short decision: fixed words, refs, counts, a time and escaped, cut titles as evidence. */
-  private readyShortQuestion(base: string, track: string, facts: TrackFacts, manager: string, idleSince: number): Record<string, unknown> {
+  private readyShortQuestion(base: string, track: string, facts: TrackFacts, manager: string, idleSince: number): z.input<typeof postSchema> {
     const first = facts.briefable[0]?.ref ?? "";
     const minutes = Math.floor((this.now - idleSince) / 60_000);
     return {
