@@ -1,0 +1,78 @@
+/**
+ * The allowlist rule of `./zuke webcheck` (web/e2e/check.ts): a known issue
+ * matches a failure by path, check and exact selector, whatever the theme and
+ * width, and an entry that matches nothing in the run is reported as stale.
+ * The browser checks themselves are proven by the run's own self-test.
+ */
+import { describe, expect, it } from "vitest";
+
+interface Failure {
+  readonly path: string;
+  readonly theme: "light" | "dark";
+  readonly width: number;
+  readonly check: "page-scroll" | "escapes" | "clipped" | "overlap" | "axe" | "console";
+  readonly selector: string;
+  readonly detail: string;
+}
+interface KnownIssue {
+  path: string;
+  check: Failure["check"];
+  selector: string;
+  reason: string;
+}
+interface CheckModule {
+  matchKnownIssues(failures: readonly Failure[], known: readonly KnownIssue[]): { fresh: Failure[]; allowed: number; matched: Set<KnownIssue> };
+  staleKnownIssues(known: readonly KnownIssue[], matched: ReadonlySet<KnownIssue>): string[];
+}
+
+// check.ts imports its siblings with .ts suffixes for Node's type stripping, which
+// the root tsconfig does not allow, so it is loaded the way build.ts loads its helpers.
+const check = (await import("../web/e2e/check" + ".ts")) as CheckModule;
+
+const failure = (over: Partial<Failure> = {}): Failure => ({
+  path: "/now",
+  theme: "light",
+  width: 360,
+  check: "page-scroll",
+  selector: 'table.table "Sessions"',
+  detail: "scrollWidth 592 > clientWidth 360",
+  ...over,
+});
+const entry = (over: Partial<KnownIssue> = {}): KnownIssue => ({
+  path: "/now",
+  check: "page-scroll",
+  selector: 'table.table "Sessions"',
+  reason: "the table has no scrolling wrapper",
+  ...over,
+});
+
+describe("webcheck's known issues", () => {
+  it("allows a failure with the same path, check and selector, in every theme and width", () => {
+    const known = [entry()];
+    const failures = [failure(), failure({ theme: "dark", width: 768 })];
+    const result = check.matchKnownIssues(failures, known);
+    expect(result.fresh).toEqual([]);
+    expect(result.allowed).toBe(2);
+    expect([...result.matched]).toEqual(known);
+  });
+
+  it("refuses a failure whose path, check or selector differs, even by one character", () => {
+    const known = [entry()];
+    const failures = [
+      failure({ path: "/sessions" }),
+      failure({ check: "escapes" }),
+      failure({ selector: 'table.table "Session"' }),
+    ];
+    const result = check.matchKnownIssues(failures, known);
+    expect(result.fresh).toEqual(failures);
+    expect(result.allowed).toBe(0);
+    expect(result.matched.size).toBe(0);
+  });
+
+  it("reports an entry that matched nothing as stale, and no entry that matched", () => {
+    const used = entry();
+    const unused = entry({ path: "/improve", check: "escapes", selector: 'table.table "Findings"' });
+    const { matched } = check.matchKnownIssues([failure()], [used, unused]);
+    expect(check.staleKnownIssues([used, unused], matched)).toEqual(['stale known issue: /improve escapes table.table "Findings"']);
+  });
+});

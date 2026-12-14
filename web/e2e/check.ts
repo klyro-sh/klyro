@@ -35,7 +35,7 @@ type Theme = (typeof THEMES)[number];
 const CHECKS = ["page-scroll", "escapes", "clipped", "overlap", "axe", "console"] as const;
 type CheckName = (typeof CHECKS)[number];
 
-interface Failure {
+export interface Failure {
   readonly path: string;
   readonly theme: Theme;
   readonly width: number;
@@ -52,7 +52,32 @@ const KnownIssues = z.array(
     reason: z.string().min(1),
   }),
 );
-type KnownIssue = z.infer<typeof KnownIssues>[number];
+export type KnownIssue = z.infer<typeof KnownIssues>[number];
+
+/**
+ * Sorts one page's failures against the allowlist: an entry matches a failure
+ * with the same path, check and exact selector, whatever the theme and width.
+ * Returns the failures no entry matches, how many it allowed, and the entries
+ * that matched.
+ */
+export function matchKnownIssues(
+  failures: readonly Failure[],
+  known: readonly KnownIssue[],
+): { fresh: Failure[]; allowed: number; matched: Set<KnownIssue> } {
+  const fresh: Failure[] = [];
+  const matched = new Set<KnownIssue>();
+  for (const f of failures) {
+    const entry = known.find((k) => k.path === f.path && k.check === f.check && k.selector === f.selector);
+    if (entry === undefined) fresh.push(f);
+    else matched.add(entry);
+  }
+  return { fresh, allowed: failures.length - fresh.length, matched };
+}
+
+/** One `stale known issue` line per entry that matched nothing in the run. */
+export function staleKnownIssues(known: readonly KnownIssue[], matched: ReadonlySet<KnownIssue>): string[] {
+  return known.filter((k) => !matched.has(k)).map((k) => `stale known issue: ${k.path} ${k.check} ${k.selector}`);
+}
 
 const TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -258,20 +283,13 @@ async function main(): Promise<number> {
       for (const theme of THEMES) {
         for (const width of WIDTHS) {
           const failures = await checkPage(browser, path, theme, width);
-          let fresh = 0;
-          let allowed = 0;
-          for (const f of failures) {
-            const entry = known.find((k) => k.path === f.path && k.check === f.check && k.selector === f.selector);
-            if (entry === undefined) {
-              fresh++;
-              problems.push(line(f));
-              console.error(line(f));
-            } else {
-              allowed++;
-              used.add(entry);
-            }
+          const { fresh, allowed, matched } = matchKnownIssues(failures, known);
+          for (const entry of matched) used.add(entry);
+          for (const f of fresh) {
+            problems.push(line(f));
+            console.error(line(f));
           }
-          console.log(`${path} ${theme} ${width}: ${fresh === 0 ? "ok" : `${fresh} failed`}${allowed > 0 ? `, ${allowed} known` : ""}`);
+          console.log(`${path} ${theme} ${width}: ${fresh.length === 0 ? "ok" : `${fresh.length} failed`}${allowed > 0 ? `, ${allowed} known` : ""}`);
         }
       }
     }
@@ -279,9 +297,7 @@ async function main(): Promise<number> {
     await browser.close();
   }
 
-  for (const k of known) {
-    if (!used.has(k)) problems.push(`stale known issue: ${k.path} ${k.check} ${k.selector}`);
-  }
+  problems.push(...staleKnownIssues(known, used));
   for (const e of runErrors) problems.push(e);
   if (problems.length === 0) {
     console.log("webcheck: every view passed");
@@ -292,9 +308,12 @@ async function main(): Promise<number> {
   return 1;
 }
 
-try {
-  process.exitCode = await main();
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
+// Run only as the entry point, so test/webcheck.test.ts can import the matching without starting Chrome.
+if (import.meta.main) {
+  try {
+    process.exitCode = await main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }
