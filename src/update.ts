@@ -44,7 +44,11 @@ export async function entryExecutable(file: string): Promise<boolean | undefined
 }
 
 export class UpdateError extends Error {
-  /** "build": the commit itself failed (it did not build, or did not start), so auto update does not try it again. */
+  /**
+   * "build": the commit itself failed, so auto update does not try it again until a newer commit lands.
+   * It covers three cases: `./zuke` did not build it, the built `klyro --version` did not start,
+   * or `klyro install` failed after the swap. The name follows the brief of klyro-sh/klyro#140.
+   */
   readonly kind: "build" | undefined;
   constructor(message: string, kind?: "build") {
     super(message);
