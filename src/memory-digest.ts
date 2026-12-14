@@ -467,7 +467,12 @@ export function parseDigest(text: string, date: string): DigestRepo[] {
       const m = SINCE_LINE.exec(line);
       if (m === null) fail(i, "expected the Since line");
       const [, since, added, retired, recalls] = m;
-      current.since = { since: since as string, added: count(added as string, i), retired: count(retired as string, i), recalls: count(recalls as string, i) };
+      current.since = {
+        since: since ?? fail(i, "expected the Since line"),
+        added: count(added ?? fail(i, "expected the Since line"), i),
+        retired: count(retired ?? fail(i, "expected the Since line"), i),
+        recalls: count(recalls ?? fail(i, "expected the Since line"), i),
+      };
       continue;
     }
     if (current.lines === undefined) {
@@ -477,7 +482,7 @@ export function parseDigest(text: string, date: string): DigestRepo[] {
       }
       const open = OPEN_FENCE.exec(line);
       if (open === null) fail(i, "expected a facts block or No facts to list.");
-      fence = open[1] as string;
+      fence = open[1] ?? fail(i, "expected a facts block or No facts to list.");
       block = [];
       continue;
     }
@@ -486,7 +491,7 @@ export function parseDigest(text: string, date: string): DigestRepo[] {
     const [, n, kind] = more;
     const key = kind === "added" ? "moreAdded" : "moreRetired";
     if (current[key] !== undefined) fail(i, "And line repeated");
-    current[key] = count(n as string, i);
+    current[key] = count(n ?? fail(i, "unexpected line in a section"), i);
   }
   // The file's last line: the writer ends it with a newline, which split leaves as an empty last element.
   const last = Math.max(0, text.endsWith("\n") ? lines.length - 2 : lines.length - 1);
