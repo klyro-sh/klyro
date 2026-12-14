@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "Runs Claude Code sessions on your machine and takes GitHub issues from a brief to a merged pull request.",
+  "description": "An AI software factory on your own machine, run with Claude Code: tickets go in, merged changes come out.",
   "type": "module",
   "bin": {
     "klyro": "dist/bin.js"

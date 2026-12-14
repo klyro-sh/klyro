@@ -1,6 +1,6 @@
 # Klyro specification
 
-Klyro runs Claude Code sessions on your own machine and takes GitHub issues from a brief to a merged pull request. Scripts handle the routine steps. Only the decisions that need you reach you, and they wait in one local decision inbox.
+Klyro is an AI software factory on your own machine: it runs Claude Code sessions and takes tickets from a brief to a merged change, today GitHub issues to GitHub pull requests. Scripts handle the routine steps. Only the decisions that need you reach you, and they wait in one local decision inbox.
 
 This document records what v1 is and why. It is the source of truth for scope. A change that goes beyond it updates this file first.
 

@@ -1,6 +1,6 @@
 # Klyro: context for agents and reviewers
 
-Klyro runs Claude Code sessions on the owner's own machine and takes GitHub issues from a brief to a merged pull request. [README.md](README.md) says how to install and use it. [SPEC.md](SPEC.md) is the source of truth for scope: a change that goes beyond it updates SPEC.md first.
+Klyro is an AI software factory on the owner's own machine: it runs Claude Code sessions and takes tickets from a brief to a merged change, today GitHub issues to GitHub pull requests. [README.md](README.md) says how to install and use it. [SPEC.md](SPEC.md) is the source of truth for scope: a change that goes beyond it updates SPEC.md first.
 
 - Build and test only through Zuke: `./zuke` runs the full check CI runs. There are no npm scripts.
 - Every dependency is pinned to an exact version; pin a new one to a version published more than about 7 days ago. On CI, the build checks registry signatures (`npm audit signatures` in the `audit` target; a local run skips it, since a worker's sandbox cannot reach sigstore), and `test/dependency-policy.test.ts` checks exact pins, licences, that the lockfile resolves only from the npm registry, and that the launchers install with `--ignore-scripts`. Dependabot (`.github/dependabot.yml`) proposes updates weekly after a 7-day cooldown.

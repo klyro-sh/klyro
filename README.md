@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <strong>From GitHub issue to merged pull request, with Claude Code on your own machine.</strong><br>
+  <strong>An AI software factory on your own machine, run with Claude Code.</strong><br>
   Only the decisions that need you reach you.
 </p>
 
@@ -20,9 +20,9 @@
 
 ---
 
-Klyro runs Claude Code sessions on your Mac or Linux box and takes GitHub issues from a brief to a merged pull request. Scheduled scripts do the routine work without model calls: claiming tickets, following CI, merging what is green and approved. A manager session per track writes the briefs, and a worker session per ticket delivers one PR. When a session needs you, it posts a decision to a local inbox instead of waiting in a chat, and keeps working on what it can.
+Klyro runs Claude Code sessions on your Mac or Linux box and takes tickets from a brief to a merged change. Today tickets are GitHub issues and changes are GitHub pull requests. Scheduled scripts do the routine work without model calls: claiming tickets, following CI, merging what is green and approved. A manager session per track writes the briefs, and a worker session per ticket delivers one PR. When a session needs you, it posts a decision to a local inbox instead of waiting in a chat, and keeps working on what it can.
 
-**Klyro is built with Klyro.** Its own features run as a track in this repository: a Klyro manager writes the briefs, and Klyro workers open the pull requests. [The track](https://github.com/klyro-sh/klyro/issues/14) shows what it is working on.
+**Klyro is built with Klyro.** Its own features run as a track in this repository: a Klyro manager writes the briefs, and Klyro workers open the pull requests. [The track](https://github.com/klyro-sh/klyro/issues/147) shows what it is working on.
 
 <p align="center">
   <img src="docs/assets/mascot.png" alt="The Klyro bee, arms crossed, wearing a tool pack" width="180">
@@ -32,6 +32,7 @@ Klyro runs Claude Code sessions on your Mac or Linux box and takes GitHub issues
 
 - [Why Klyro](#why-klyro)
 - [How it works](#how-it-works)
+- [Providers](#providers)
 - [Features](#features)
 - [Requirements](#requirements)
 - [Install](#install)
@@ -49,7 +50,7 @@ Klyro runs Claude Code sessions on your Mac or Linux box and takes GitHub issues
 ## Why Klyro
 
 - **Your machine, your account.** Klyro runs where your code and your Claude Code sign-in already are. Nothing is hosted, and no other service calls it.
-- **GitHub is the board.** A track is a parent issue, its sub-issues are the tickets, and a ticket's status is one `klyro:*` label. There is no other tracker to keep in sync.
+- **Your tracker is the board.** With GitHub Issues, the only tracker today, a track is a parent issue, its sub-issues are the tickets, and a ticket's status is one `klyro:*` label. There is no other tracker to keep in sync.
 - **Cheap to leave running.** Waiting and checking happen in plain code: the runner exits when nothing is startable, and a manager blocks on an event file instead of polling with model calls.
 - **You stay in charge.** No session ever merges, approves its own work or answers for you. Risky answers, such as a merge, are signed with your passkey (Touch ID on a Mac).
 
@@ -78,6 +79,12 @@ flowchart LR
 | Decision inbox and web app | kept running (`klyro inbox serve`) | The local page where decisions wait, plus the Now, Shipped, Settings and Updates views, on `http://localhost:6767`. |
 | Janitor | after a clerk run, at most hourly | Removes what workers leave behind: worktrees, finished branches, session files and Klyro's own Docker resources. |
 | Claude Code plugin | inside every session | Klyro's rules, skills, helper agents and the guard hooks. |
+
+## Providers
+
+Klyro talks to two providers. The tracker is where tracks and tickets live. The code host is where branches, changes, checks and reviews live.
+
+GitHub Issues is the only tracker and GitHub the only code host. They are the only implementations, and the only ones supported. [SPEC.md "Providers"](SPEC.md#providers) describes the boundary.
 
 ## Features
 
