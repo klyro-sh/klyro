@@ -343,6 +343,25 @@ The web server's JSON API, version 1, is what the React page and the Flutter app
 - **Owner actions:** `POST /tracks/add`, `/tracks/remove`, `/sessions/start`, `/sessions/stop`, `/sessions/send`, `/sessions/choose`, `/sessions/peek`, `/tickets/status`, `/tickets/claim`, `/tickets/approve-merge`, `/findings/promote`, `/findings/dismiss`, `/jobs/runner` and `/jobs/clerk` are local-only (served over Tailscale with `remote.full` on); `POST /decisions/{id}/withdraw` is allowed over Tailscale for a decision whose answer needs no signature (403 otherwise); `GET /away` is read and `POST /away` is signed. Each answers with the `command` it stands for, its `text`, and any `lines` it printed (or the `screen` for a peek). An action the state refuses now (a merge approval a track wants signed, a brief not reviewed, a ticket not startable, tmux or git refusing) answers 409 with why, and so does any error of `POST /findings/promote` or `/findings/dismiss`, with the command's own text, such as a track of another repo or "run … again"; an input that can never work (a status that does not exist) answers 400.
 - Every call needs `X-Klyro: 1`; every POST a JSON body and the page's own Origin.
 - The admin routes (`/health`, `/health/run`, `/health/jobs`, `/improve`, and those under `/admin/`) are local-only, served over Tailscale only with `remote.full` on; `/admin/sign`, `/admin/passkey/replace` and `/admin/remote/enroll` are local-always, as is `/roles/prompt/challenge`. Once a passkey is registered, every All settings change and uninstalling the jobs are signed, so a session that reaches the port with another HTTP client cannot make them. The guard refuses curl, wget and httpie calls to `/api/health/run` and to anything under `/api/admin/` in every session, and so to the owner's actions: anything under `/api/tracks/`, `/api/tickets/`, `/api/findings/` and `/api/jobs/`, `/api/sessions/start`, `stop`, `send`, `choose` and `peek`, `/api/decisions/<id>/withdraw`, and `/api/away`.
+- **Sign-in (planned, see "Identity").** Once sign-in lands, each route group accepts these credentials and scopes. The remote rule is today's (`RemotePolicy` in `src/web/api.ts`); a scope never widens it. "Session token" is a signed-in browser's token, "OAuth token" a mobile app's or HTTP MCP client's access token.
+
+  | Route group | Remote rule | Credentials | Scope | Signature or step-up |
+  | --- | --- | --- | --- | --- |
+  | Read views: `GET /now`, `/shipped`, `/settings`, `/updates`, `/decisions`, `/sessions`, `/sessions/{name}/screen`, `/away`, `/openapi.json` | `read` | session token or OAuth token | `read` | none |
+  | Event stream: `GET /events` | `read` | session token or OAuth token | `read` | none |
+  | Decision challenges and answers: `POST /decisions/{id}/challenge`, `/decisions/{id}/answer`, `/decisions/{id}/withdraw` | `allowed` | session token or OAuth token | `answer` | per-action signature where the answer needs one (`askFirst` with `require_signature` on, trust-folder, repo-trust); a withdrawal of such a decision stays on the localhost page |
+  | Batch trust answers: `POST /decision-batch/challenge`, `/decision-batch/answer` | `allowed` | session token or OAuth token | `answer` | per-action signature, always |
+  | Settings and switches: `POST /settings` | `signed` | session token or OAuth token | `admin` | per-action signature over Tailscale; on the localhost page for a change that weakens a safety check |
+  | Away mode: `POST /away` | `signed` | session token or OAuth token | `act` | per-action signature over Tailscale |
+  | Sign challenges: `POST /sign/challenge` | `remote-only` | session token or OAuth token | the scope of the action it signs | none: it makes the challenge |
+  | Owner actions: `POST /tracks/*`, `/sessions/start`, `stop`, `send`, `choose`, `peek`, `/tickets/*`, `/findings/*`, `/jobs/*` | `local-only` | session token or OAuth token | `act` | none |
+  | Roles and prompts: `GET` and `POST /roles`, `POST /roles/prompt` | `local-only` | session token | `admin` | per-action signature on a prompt change once a passkey is registered |
+  | Admin routes: `/health`, `/health/run`, `/health/jobs`, `/improve`, `/admin/config`, `/admin/remote`, `/admin/action`, `/updates/check`, `/updates/run`, and the planned device routes | `local-only` (`/updates/run`: `signed`) | session token | `admin` | per-action signature as "Web UI" Signed changes says, and on an update over Tailscale; step-up to enroll, rename or revoke a device, approve an OAuth client, turn `remote.full` on, or sign out all sessions |
+  | `local-always` routes: `POST /admin/sign`, `/admin/passkey/replace`, `/admin/remote/enroll`, `/roles/prompt/challenge` | `local-always` | session token of the local browser | `admin` | per-action signature (they make or carry one) |
+  | Web terminal: `GET /sessions/{name}/terminal` (WebSocket) | `local-only` | session token, in the first message | `act` | none |
+  | Passkey sign-in and registration: `POST /passkey/options`, `/passkey/register`, and the planned sign-in routes | `allowed` | none: the passkey assertion, or a one-time enrollment code for a new passkey | none | the first local passkey is unauthenticated, as today |
+  | MCP HTTP endpoint (#178) | served on both listeners while remote access is on | OAuth token | `read`, `records` | none |
+  | OAuth endpoints: metadata, registration, authorization, token, revocation | served on both listeners while remote access is on | none, except authorization, whose approval needs a session token | none | step-up to approve a new client |
 
 ### MCP server
 
@@ -444,6 +463,112 @@ The `daily` job writes `klyro-snapshot-<YYYY-MM-DD>.tar.gz` once a day, dated in
 - `klyro doctor`, and through it the Health page, warns when the newest snapshot is over 2 days old, or when none exists on an install older than that; the Health page takes one at once (`klyro snapshot`).
 - To restore: stop the jobs (`klyro uninstall`), extract an archive, copy `config/` and `state/` back to their folders, then run `klyro install`.
 
+## Identity
+
+**Planned, not built.** klyro-sh/klyro#174 (passkey sign-in), #175 (step-up, the devices page and the audit log), #177 (OAuth 2.1 for the mobile app and MCP) and #178 (MCP over HTTP) implement this section. Until they land, "Decision inbox", "Remote access" and "MCP server" describe how Klyro behaves today: the local page trusts any local process that sends `X-Klyro: 1` with a localhost Host and Origin, the Tailscale listener checks only the owner's Tailscale login, and every write records only the channel it came through.
+
+### Owner and clients
+
+Klyro has one owner (see "Goals"). The owner reaches Klyro through five kinds of client:
+
+- **Local browser:** the page at `http://localhost:<inbox.port>`.
+- **Remote browser:** the Tailscale page (see "Remote access").
+- **Mobile app:** the planned Flutter app (see "Native app keys").
+- **MCP client over HTTP:** the owner's MCP client through the MCP HTTP endpoint (#178).
+- **CLI:** `klyro` in a terminal, and stdio `klyro mcp`.
+
+Each enrolled browser, mobile app or HTTP MCP client is a **device**, kept as a record with its `id`, `kind` (`local-browser`, `remote-browser`, `mobile` or `mcp`), `label`, `enrolledAt`, `lastSeenAt`, its credential's algorithm, and its scopes. The CLI is not a device.
+
+### Adversary
+
+Sign-in protects the portal against:
+
+- **Klyro sessions.** Workers and managers may follow instructions injected through GitHub text. The guard and the sandbox hold them (see "Session sandbox"), but a session that reaches the local port with an HTTP client must not act as the owner.
+- **Processes of other OS users** on the same machine, which can reach the loopback port.
+- **Other localhost listeners,** such as a dev server on another port, and the pages they serve.
+
+Processes of the owner's own OS user outside Klyro sessions stay trusted, as "Threat model" says: they can read Klyro's state files directly, so sign-in does not try to stop them.
+
+### Credentials per client
+
+- **Browsers.** Passkey sign-in (WebAuthn) creates a server-side session. Its token is an opaque random value of at least 256 bits; the server stores only its SHA-256 hash. The page keeps the token in its own origin's `localStorage` and sends it as `Authorization: Bearer <token>` on every API call. It is not a cookie: cookies on `localhost` are shared across ports, and `SameSite` does not separate ports, so every localhost listener would receive it. `localStorage` is isolated per origin, port included. The event stream is read with `fetch` (see "Web UI", Live updates), so it sends the header too. The web terminal's WebSocket cannot send headers, so the token goes in its first message, and the server closes the socket with 1008 before it accepts any key when the token is missing or invalid. A session ends after 12 hours idle or 7 days after sign-in, whichever comes first.
+- **Local sign-in host.** Sign-in happens only on Host `localhost:<inbox.port>`, the local passkey's relying party. A request for `127.0.0.1` or `[::1]` on that port is redirected to `localhost`. The local and Tailscale origins have separate sessions, each bound to the relying party its passkey was registered on.
+- **Sign-in passkeys are the existing signers.** The local passkey (`passkey.json`) signs in on the localhost page, and the remote passkeys (`remote-keys.json`) sign in on the Tailscale page. There is no second passkey store. A browser's device record points at its passkey's credential id.
+- **Mobile app and HTTP MCP clients.** OAuth 2.1 authorization code with PKCE, `S256` only. A redirect URI must match one of the client's registered URIs exactly. Clients register through dynamic client registration, and a new client gets no token until the owner approves it in a signed-in browser with step-up. Access tokens are opaque, last 1 hour, are checked on the server, and are bound to Klyro's resource with RFC 8707 resource indicators; a token issued for any other resource is refused. Refresh tokens rotate on every use and last 30 days. Using a refresh token a second time revokes that client's whole token family. No JWT access tokens. The mobile app's device key (see "Native app keys") is its passkey for step-up and signatures.
+- **Where OAuth is served.** The authorization endpoints and the MCP HTTP endpoint are served on the loopback listener, and on the Tailscale listener while remote access is on. Nothing binds a non-loopback address, as today (see "Remote access", The listener).
+- **CLI.** Trusted as the OS user, as today, with no sign-in. Stdio `klyro mcp` stays a CLI client: it keeps today's tools without scopes, and its writes record the actor `{ "client": "cli", "device": null }`.
+- **Kept checks.** `X-Klyro: 1` and the Host and Origin checks stay, as defences against CSRF and DNS rebinding. Once sign-in is on, they no longer prove who is acting; the token does.
+
+### Scopes
+
+Five scopes:
+
+- `read`: every view and the event stream;
+- `answer`: answer and withdraw decisions;
+- `act`: the owner actions on tracks, sessions, tickets, findings and jobs, away mode, and the web terminal;
+- `admin`: settings, switches, roles, prompts, passkeys, devices, remote access and updates;
+- `records`: only `finding_add` and `friction_add`.
+
+Defaults per client:
+
+| Client | Scopes |
+| --- | --- |
+| Browser session (local or remote) | `read`, `answer`, `act`, `admin` |
+| Mobile app | `read`, `answer`, `act` |
+| HTTP MCP client | `read`, `records` |
+| CLI and stdio `klyro mcp` | none: trusted as the OS user |
+
+**Scopes never widen a route's remote rule.** A `local-only` route still needs `remote.full` over Tailscale, and a `local-always` route is never served over Tailscale, whatever scope a token holds. A route answers only when both its remote rule and its scope allow it.
+
+### Step-up
+
+Some actions need a passkey assertion made on that device within the last 5 minutes:
+
+- enrolling, renaming or revoking a device;
+- approving an OAuth client;
+- turning `remote.full` on;
+- signing out all sessions.
+
+**Step-up adds to a per-action signature and never replaces it.** Every action this document signs today still needs its signature over the exact change, single-use and expiring after two minutes (see "Decision inbox", "Web UI" Signed changes, "Roles" Safety, "Remote access" and "Remote signing"), and that signature also counts as step-up. Those signed actions are:
+
+- `askFirst` answers while the track's `require_signature` is on;
+- trust-folder answers, repo-trust answers and batch trust answers;
+- settings and switch changes, including turning a safety switch off or a weakening config key;
+- role prompt changes;
+- away mode over Tailscale;
+- updates over Tailscale;
+- admin actions: replacing the passkey, setting up or turning off remote access, an enrollment code, removing a device's passkey, and uninstalling the jobs.
+
+The mobile app's device key counts as its passkey for both.
+
+### Actor on every record
+
+Every write Klyro records carries an actor:
+
+```json
+{ "client": "local-browser" | "remote-browser" | "mobile" | "mcp" | "cli", "device": "<device id>" | null }
+```
+
+Writes include the `settings.log` lines, decision answers, acted marks, withdrawals, the owner actions, and findings and friction entries written through MCP. `cli` has no device. `mcp` is only the HTTP client of #178; stdio `klyro mcp` records `cli`. The actor replaces `ChangeSource` (`src/settings.ts`, `"page" | "cli" | "remote"`) and a decision answer's `answer.by` (`src/decisions/model.ts`), which name only the channel. Records written before it, carrying only `by`, stay readable and are shown as they are.
+
+### Enrolling and recovery
+
+- **First passkey.** Enrolled on the localhost page, as today, or with a one-time code the CLI prints.
+- **Further devices.** Enrolled from a signed-in browser with step-up.
+- **Recovery from lock-out.** Runs from the CLI as the OS user: `klyro identity reset` revokes every session, OAuth token and device record, and prints a new one-time enrollment code. It does not touch `passkey.json` or `remote-keys.json`, so signed answers keep counting as signed; `klyro passkey remove` and `klyro remote keys remove` stay the way to drop a signer.
+- **Code limits.** Every enrollment code has the limits of `klyro remote enroll`'s codes: good for ten minutes, one registration and five wrong tries, and only its hash is stored (see "Remote signing").
+- **Revoking a device** ends its sessions and its access and refresh tokens at once.
+- **No session can mint a code.** `klyro identity reset` and every command that prints an enrollment code refuse to run when `KLYRO_ROLE` or `KLYRO_SESSION` is set, even empty, as `klyro mcp` does (see "MCP server"). The guard refuses them in every role, by name, path, package runner or `env` prefix, and a worker's deny rules cover them.
+
+### Crypto
+
+- Tokens and session ids are opaque random values, checked on the server, which stores only their hashes.
+- Hashes are SHA-256 or stronger.
+- No classical-signed tokens: no JWT or other self-contained signed token that a client presents without a server lookup.
+- Each credential records its algorithm: a passkey's COSE algorithm, a device key's curve and hash.
+
+These rules come from [docs/security/crypto-policy.md](docs/security/crypto-policy.md) (klyro-sh/klyro#153). Where this section and the policy differ, the policy governs.
+
 ## Platform layer
 
 Everything that differs between macOS and Linux sits behind `src/platform/`. The rest of the code never calls an OS-specific tool directly.
@@ -516,6 +641,8 @@ Every run, from the terminal or the page, writes its status to `<state>/update/s
 Each attack path, its defence and its proof, with the gaps still open: [docs/security/threat-model.md](docs/security/threat-model.md).
 
 Klyro runs on the owner's own machine, and every session on it is trusted. Findings that need a hostile local process or a hand-forged state file are out of scope. In scope: secrets in the repo or logs, file and network permissions, and anything reachable from outside the machine, including input from GitHub.
+
+**Once sign-in is on (planned, see "Identity"),** the portal no longer trusts a Klyro session, another OS user's process or another localhost listener without a signed-in device: every API call and the web terminal need a session token or an OAuth token with the route's scope. The CLI and stdio `klyro mcp` stay trusted as the OS user.
 
 The web terminal types into sessions, so it is served on the loopback listener only, to the localhost page only (Host and Origin checked on the WebSocket upgrade), and only for sessions in Klyro's registry; over Tailscale a session's screen can be read but nothing can be typed (see "API"). Only the localhost Sessions page's HTML (`/sessions`, which the app loads as a page of its own) carries a Content-Security-Policy that allows inline styles (`style-src-elem` and `style-src-attr`), which xterm.js needs: it sizes its cells with `<style>` elements and colours 24-bit text with style attributes. Scripts still come only from the page's own origin. Every other page and answer, and the Tailscale page, keep the strict policy with `style-src 'self'`; the Tailscale page shows a session's screen as plain text, without xterm.js.
 
