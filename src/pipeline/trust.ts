@@ -8,10 +8,10 @@ import type { EventBus } from "../events/bus.js";
 import { StatusConflictError } from "../github/issues.js";
 import { worktreePathIn } from "../sessions/git.js";
 import { CURSOR_MOVED, type SessionService, type SessionView, type TrustProblem, type TrustPromptTarget } from "../sessions/service.js";
-import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
+import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js";
 import type { TrackService } from "../tracks/service.js";
 import { isNotFound } from "../fsutil.js";
-import { standingApproval } from "./repo-trust.js";
+import { type StandingApproval, standingApproval } from "./repo-trust.js";
 import { type ClerkState, type ClerkStateStore, SENT_RETENTION_MS } from "./state.js";
 
 /** Project config Claude Code may load from a trusted folder, in the order the question names them. */
@@ -442,58 +442,90 @@ class TrustWatch {
    * True when it handled the session; false sends it on to a per-folder question.
    */
   private async standing(session: SessionView, trust: TrustTarget, track: string): Promise<boolean> {
+    const use = await this.standingUse(session, trust);
+    if (use === undefined) return false;
+    const checked = await standingProblem(this.deps.stateDir, this.state, use.record, trust.folder);
+    if ("reason" in checked) return this.notCovered(use, checked.reason);
+    if (this.dry) {
+      this.act(`press "Yes, I trust this folder" in ${use.record.name} (${standingHow(use)})`);
+      return true;
+    }
+    const pressed = await this.pressUnderApproval(use, checked.real);
+    if ("config" in pressed) return this.notCovered(use, `it holds ${pressed.config.join(", ")}`);
+    if (!pressed.sent) return this.recordStandingFailure(use, pressed.message);
+    await this.recordStandingPress(use, pressed.message);
+    await this.reportStandingUse(use, track, pressed.message);
+    return true;
+  }
+
+  /** The standing approval that may cover this worker session, or undefined when none is active or it was already pressed under. */
+  private async standingUse(session: SessionView, trust: TrustTarget): Promise<StandingUse | undefined> {
     const record = session.record;
-    const { folder } = trust;
-    let ticket;
+    let ticket: IssueRef;
     try {
       ticket = parseIssueRef(record.ref);
     } catch {
-      return false;
+      return undefined;
     }
     const repo = `${ticket.owner}/${ticket.repo}`.toLowerCase();
     const approval = await standingApproval(this.inbox(), repo, this.now);
-    if (approval.state !== "active") return false;
+    if (approval.state !== "active") return undefined;
     const key = `standing-${trustDecisionId(trust)}`;
     const entry = this.state.trust[key];
-    if (entry?.sent !== undefined) return false;
-    const covers = (reason: string) => {
-      this.note(`${record.name}: the standing approval ${approval.id} for ${repo} does not cover ${folder}: ${reason}; asking you`);
-      return false;
-    };
-    const checked = await standingProblem(this.deps.stateDir, this.state, record, folder);
-    if ("reason" in checked) return covers(checked.reason);
-    const how = `standing approval ${approval.id} for ${repo}`;
-    if (this.dry) {
-      this.act(`press "Yes, I trust this folder" in ${record.name} (${how})`);
-      return true;
-    }
-    // Right before the press, with no other await between: a branch may have added project settings since.
-    const config = await projectConfigIn(checked.real);
-    if (config.length > 0) return covers(`it holds ${config.join(", ")}`);
-    let sent = false;
-    let message = "";
+    // At most one standing press per session instance and folder.
+    if (entry?.sent !== undefined) return undefined;
+    return { record, folder: trust.folder, ticket, repo, approval, key, entry };
+  }
+
+  /** Notes that the approval does not cover the folder, and returns false so the owner is asked per folder. */
+  private notCovered(use: StandingUse, reason: string): false {
+    this.note(`${use.record.name}: the standing approval ${use.approval.id} for ${use.repo} does not cover ${use.folder}: ${reason}; asking you`);
+    return false;
+  }
+
+  /**
+   * Checks the project settings files once more, then presses: no other await
+   * between them, since a branch may have added project settings since.
+   * `sent` is true when a key went out (success, or CURSOR_MOVED).
+   */
+  private async pressUnderApproval(use: StandingUse, real: string): Promise<{ readonly config: string[] } | { readonly sent: boolean; readonly message: string }> {
+    const config = await projectConfigIn(real);
+    if (config.length > 0) return { config };
     try {
-      await this.deps.sessions.answerTrust(record.name, { folder, role: "worker", startedAt: record.startedAt });
-      sent = true;
+      await this.deps.sessions.answerTrust(use.record.name, { folder: use.folder, role: "worker", startedAt: use.record.startedAt });
+      return { sent: true, message: "" };
     } catch (error) {
-      message = (error as Error).message;
-      if (message.includes(CURSOR_MOVED)) sent = true;
+      const message = (error as Error).message;
+      return { sent: message.includes(CURSOR_MOVED), message };
     }
-    if (!sent) {
-      if (entry?.standingFailed !== undefined) {
-        this.note(`${record.name}: the standing approval ${approval.id} was not used again (${message}); asking you`);
-        return false;
-      }
-      this.state.trust[key] = { at: this.now, session: record.name, startedAt: record.startedAt, standing: approval.id, standingFailed: this.now };
-      await this.deps.state.write(this.state, this.now);
-      this.note(`${record.name}: the standing approval ${approval.id} was not used (${message})`);
-      return true;
+  }
+
+  /** An error before any key: one more try on the next run, then a per-folder question. True when the next run tries again. */
+  private async recordStandingFailure(use: StandingUse, message: string): Promise<boolean> {
+    const { record, approval } = use;
+    if (use.entry?.standingFailed !== undefined) {
+      this.note(`${record.name}: the standing approval ${approval.id} was not used again (${message}); asking you`);
+      return false;
     }
-    this.state.trust[key] = { at: this.now, session: record.name, startedAt: record.startedAt, sent: this.now, standing: approval.id };
+    this.state.trust[use.key] = { at: this.now, session: record.name, startedAt: record.startedAt, standing: approval.id, standingFailed: this.now };
     await this.deps.state.write(this.state, this.now);
-    if (message === "") this.act(`press "Yes, I trust this folder" in ${record.name} (${how})`);
+    this.note(`${record.name}: the standing approval ${approval.id} was not used (${message})`);
+    return true;
+  }
+
+  /** Records at once that a key was sent under the approval, so no second standing press follows. */
+  private async recordStandingPress(use: StandingUse, message: string): Promise<void> {
+    const { record, approval } = use;
+    this.state.trust[use.key] = { at: this.now, session: record.name, startedAt: record.startedAt, sent: this.now, standing: approval.id };
+    await this.deps.state.write(this.state, this.now);
+    if (message === "") this.act(`press "Yes, I trust this folder" in ${record.name} (${standingHow(use)})`);
     else this.note(`${record.name}: the folder-trust prompt was not answered (${message})`);
-    const ref = formatIssueRef(ticket);
+  }
+
+  /** Appends one `repo-trust-used` event to the worker's track; a failed append is a note, and the press stands. */
+  private async reportStandingUse(use: StandingUse, track: string, message: string): Promise<void> {
+    const { record, folder, repo, approval } = use;
+    const ref = formatIssueRef(use.ticket);
     const under = `under the owner's standing approval ${approval.id} for ${repo} (until ${approval.expiresAt})`;
     const revoke = `the owner revokes it with \`klyro repo-trust revoke ${repo}\``;
     const detail =
@@ -505,7 +537,6 @@ class TrustWatch {
     } catch (error) {
       this.note(`${track}: the repo-trust-used event could not be written (${(error as Error).message})`);
     }
-    return true;
   }
 
   /** Posts one trust decision for a worker or manager at the real prompt, unless one already asks or was answered. */
@@ -554,6 +585,24 @@ class TrustWatch {
     if (!created) return;
     this.act(`ask in the inbox whether to trust ${folder} for ${record.name}`);
   }
+}
+
+/** One worker session the owner's active standing approval may cover. */
+interface StandingUse {
+  readonly record: SessionView["record"];
+  readonly folder: string;
+  readonly ticket: IssueRef;
+  /** `owner/repo`, lowercased. */
+  readonly repo: string;
+  readonly approval: Extract<StandingApproval, { state: "active" }>;
+  /** The clerk.json trust key, `standing-<trust id>`. */
+  readonly key: string;
+  readonly entry: ClerkState["trust"][string] | undefined;
+}
+
+/** How an action names the approval it pressed under. */
+function standingHow(use: Pick<StandingUse, "approval" | "repo">): string {
+  return `standing approval ${use.approval.id} for ${use.repo}`;
 }
 
 /** `{ reason }` when the standing approval does not cover the folder, or `{ real }`, its real path, when it does. */
