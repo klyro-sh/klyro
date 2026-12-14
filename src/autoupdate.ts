@@ -181,33 +181,32 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
   const decided = await decide(deps);
   let launchArgv: readonly string[] | undefined;
   const written = await updateAutoState(deps.stateDir, deps.clock, async (current) => {
-    let outcome = decided.outcome;
-    let message = decided.message;
-    if (decided.target !== undefined) {
-      const target = decided.target;
-      const log = join(updateDir(deps.stateDir), LAUNCH_LOG);
-      if (current.failed?.commit === target) {
-        outcome = "waiting";
-        message = `the update to ${short(target)} failed; waiting for a newer commit or \`klyro update\``;
-      } else if (current.last?.outcome === "started" && current.lastCheckAt !== undefined && !(await ranSince(deps, current.lastCheckAt))) {
+    const checked = { ...current, lastCheckAt: checkedAt };
+    // Only the skip for a running update does not count.
+    if (decided.kind === "outcome") return withOutcome(checked, decided.outcome, decided.message, decided.uncounted !== true);
+    const target = decided.target;
+    let outcome: AutoOutcome;
+    let message: string;
+    const log = join(updateDir(deps.stateDir), LAUNCH_LOG);
+    if (current.failed?.commit === target) {
+      outcome = "waiting";
+      message = `the update to ${short(target)} failed; waiting for a newer commit or \`klyro update\``;
+    } else if (current.last?.outcome === "started" && current.lastCheckAt !== undefined && !(await ranSince(deps, current.lastCheckAt))) {
+      outcome = "skipped";
+      message = `the update started at ${current.lastCheckAt} did not run; see ${log}`;
+    } else {
+      launchArgv = [deps.node, join(deps.root, "dist", "bin.js"), "update", "--auto", target];
+      try {
+        await writeFile(log, "", { mode: 0o600 });
+        await deps.launch(launchArgv, { log });
+        outcome = "started";
+        message = `started an update to ${short(target)}`;
+      } catch (error) {
         outcome = "skipped";
-        message = `the update started at ${current.lastCheckAt} did not run; see ${log}`;
-      } else {
-        launchArgv = [deps.node, join(deps.root, "dist", "bin.js"), "update", "--auto", target];
-        try {
-          await writeFile(log, "", { mode: 0o600 });
-          await deps.launch(launchArgv, { log });
-          outcome = "started";
-          message = `started an update to ${short(target)}`;
-        } catch (error) {
-          outcome = "skipped";
-          message = `could not start the update: ${firstLine(error instanceof Error ? error.message : String(error))}`;
-        }
+        message = `could not start the update: ${firstLine(error instanceof Error ? error.message : String(error))}`;
       }
     }
-    // Only the skip for a running update does not count.
-    const countsAsSkip = decided.uncounted !== true;
-    return withOutcome({ ...current, lastCheckAt: checkedAt }, outcome, message, countsAsSkip);
+    return withOutcome(checked, outcome, message, true);
   });
   const last = written?.last;
   return { line: `auto update: ${redactUrl(last?.message ?? "")}`, ...(last !== undefined ? { outcome: last.outcome } : {}) };
@@ -218,9 +217,13 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
  * already running, a blocked clone, a failed fetch, a clone that is current with its upstream and
  * files left in .klyro-previous/, and then reads the commit @{u} points at.
  */
-async function decide(deps: AutoUpdateDeps): Promise<{ outcome: AutoOutcome; message: string; target?: string; uncounted?: true }> {
+type Decision =
+  | { readonly kind: "outcome"; readonly outcome: AutoOutcome; readonly message: string; readonly uncounted?: true }
+  | { readonly kind: "target"; readonly target: string };
+
+async function decide(deps: AutoUpdateDeps): Promise<Decision> {
   const alive = deps.alive;
-  if (await updateRunning(deps.stateDir, alive)) return { outcome: "skipped", message: RUNNING_MESSAGE, uncounted: true };
+  if (await updateRunning(deps.stateDir, alive)) return { kind: "outcome", outcome: "skipped", message: RUNNING_MESSAGE, uncounted: true };
   const service = new UpdatesService({
     root: deps.root,
     stateDir: deps.stateDir,
@@ -231,17 +234,17 @@ async function decide(deps: AutoUpdateDeps): Promise<{ outcome: AutoOutcome; mes
     ...(alive !== undefined ? { alive } : {}),
   });
   const view = await service.check();
-  if (view.blocked !== undefined) return { outcome: "skipped", message: view.blocked };
+  if (view.blocked !== undefined) return { kind: "outcome", outcome: "skipped", message: view.blocked };
   const upstream = view.upstream ?? "the tracked branch";
-  if (view.fetchFailed === true) return { outcome: "skipped", message: `could not fetch ${upstream}` };
-  if (view.behind === 0) return { outcome: "current", message: `up to date with ${upstream}` };
+  if (view.fetchFailed === true) return { kind: "outcome", outcome: "skipped", message: `could not fetch ${upstream}` };
+  if (view.behind === 0) return { kind: "outcome", outcome: "current", message: `up to date with ${upstream}` };
   const previous = join(deps.root, PREVIOUS_DIR);
   if ((await readdir(previous).catch(() => [])).length > 0) {
-    return { outcome: "skipped", message: `${previous} holds what an interrupted update left; see README "Update"` };
+    return { kind: "outcome", outcome: "skipped", message: `${previous} holds what an interrupted update left; see README "Update"` };
   }
   const target = await deps.run("git", ["-C", deps.root, "rev-parse", "@{u}"], { timeoutMs: 30_000 });
-  if (target.code !== 0) return { outcome: "skipped", message: `could not read ${upstream}: ${firstLine(target.stderr)}` };
-  return { outcome: "started", message: "", target: target.stdout.trim() };
+  if (target.code !== 0) return { kind: "outcome", outcome: "skipped", message: `could not read ${upstream}: ${firstLine(target.stderr)}` };
+  return { kind: "target", target: target.stdout.trim() };
 }
 
 /** Whether status.json holds a run that started at or after `since`, or an update is running now. */
@@ -283,9 +286,9 @@ export async function recordRun(stateDir: string, clock: Clock, record: RunRecor
       case "failed":
         return { ...current, failed: { commit: record.commit, at: new Date(clock.now()).toISOString(), message: firstLine(record.message) } };
       case "skipped":
-        return { ...current, last: { outcome: "skipped", message: firstLine(record.message) }, skips: current.skips + 1, skipReason: firstLine(record.message) };
+        return withOutcome(current, "skipped", firstLine(record.message), true);
       case "locked":
-        return { ...current, last: { outcome: "skipped", message: RUNNING_MESSAGE } };
+        return withOutcome(current, "skipped", RUNNING_MESSAGE, false);
     }
   });
 }
