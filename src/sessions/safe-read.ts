@@ -50,15 +50,16 @@ export interface SafeReadInput {
   readonly refuse: SafeReadRefusals;
 }
 
-function codeOf(error: unknown): string {
+/** The `code` of a file-system error, or "error" when it has none. */
+export function codeOf(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === "string" ? code : "error";
 }
 
 /**
  * Reads a checked real path once. It must be a regular file before the open
- * (`lstat`, so a FIFO is never opened), and the opened file must be that same
- * file (its dev and ino), whatever a folder in the path did in between. It is
+ * (`lstat`, so a FIFO is never opened), and the opened file must be the file
+ * that `lstat` saw (its dev and ino). It is
  * opened without following a symlink and without blocking, must have one
  * link and at most `maxBytes`, and the given path must still resolve to an
  * allowed real path naming the same file after the open. The bytes come from
@@ -84,7 +85,7 @@ export async function readVerified(input: SafeReadInput, fs: SafeFileSystem = no
   try {
     const info = await handle.stat();
     if (!info.isFile()) throw refuse.notRegular();
-    // The file opened is the file checked: an inode is unique on its device.
+    // The file opened is the file lstat saw: an inode is unique on its device.
     if (info.dev !== checked.dev || info.ino !== checked.ino) throw refuse.changed();
     if (info.nlink > 1) throw refuse.hardLinks();
     if (info.size > input.maxBytes) throw refuse.tooBig();

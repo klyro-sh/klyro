@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
-import { nodeSafeFileSystem, readVerified, type SafeFileHandle, type SafeFileSystem } from "./safe-read.js";
+import { codeOf, nodeSafeFileSystem, readVerified, type SafeFileHandle, type SafeFileSystem } from "./safe-read.js";
 
 /**
  * The one list of paths no session may read: the credentials under the home
@@ -152,11 +152,6 @@ export async function protectedReadPathsFor(input: { readonly stateDir: string; 
     home: input.home ?? homedir(),
     realPaths: { [stateDir]: await realOf(stateDir), [configDir]: await realOf(configDir) },
   });
-}
-
-function codeOf(error: unknown): string {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" ? code : "error";
 }
 
 /**
