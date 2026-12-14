@@ -52,12 +52,16 @@ export const trustSchema = z.strictObject({
 export type TrustTarget = z.infer<typeof trustSchema>;
 
 /** The repository a standing folder-trust approval covers, and when it ends (SPEC "Decision inbox"). */
+/** Whether `text` names a repository as `owner/repo`, as GitHub names allow, with a repo part other than `.` and `..`. */
+export function isRepoName(text: string): boolean {
+  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(text)) return false;
+  const repo = text.slice(text.indexOf("/") + 1);
+  return repo !== "." && repo !== "..";
+}
+
 export const repoTrustSchema = z.strictObject({
   /** `owner/repo` in lower case. */
-  repo: z
-    .string()
-    .regex(/^[a-z0-9-]+\/[a-z0-9._-]+$/, "must be owner/repo in lower case")
-    .refine((repo) => ![".", ".."].includes(repo.slice(repo.indexOf("/") + 1)), { message: "the repo part must not be . or .." }),
+  repo: z.string().refine((repo) => isRepoName(repo) && repo === repo.toLowerCase(), { message: "must be owner/repo in lower case" }),
   expiresAt: z.iso.datetime(),
 });
 export type RepoTrust = z.infer<typeof repoTrustSchema>;

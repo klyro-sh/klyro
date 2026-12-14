@@ -219,7 +219,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
     stdin: deps.stdin ?? readStdin,
     ...(deps.untilStopped !== undefined ? { untilStopped: deps.untilStopped } : {}),
   });
-  registerRepoTrustCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerRepoTrustCommands(program, deps, { out: deps.out });
 
   return program;
 }

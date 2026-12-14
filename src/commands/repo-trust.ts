@@ -2,12 +2,11 @@ import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { type ContextDeps, createInbox, trackRegistry } from "../context.js";
 import { isRepoTrustDecision } from "../decisions/model.js";
-import { approvalOf, isRepoName, repoTrustDecisionId, repoTrustQuestion, type StandingApproval } from "../pipeline/repo-trust.js";
+import { approvalOf, isRepoName, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, type StandingApproval } from "../pipeline/repo-trust.js";
 import { formatIssueRef, parseIssueRef, sameIssue } from "../tickets/ref.js";
 
 export interface RepoTrustIo {
   readonly out: (text: string) => void;
-  readonly fail: () => void;
 }
 
 /**
@@ -63,7 +62,11 @@ export function registerRepoTrustCommands(program: Command, deps: ContextDeps, i
       const repo = arg.toLowerCase();
       const { inbox } = await createInbox(deps);
       const latest = await inbox.store.latest(repoTrustDecisionId(repo));
-      if (latest === undefined || latest.status === "withdrawn") return print(`No standing folder-trust approval for ${repo} to revoke.`);
+      // The owner's own "ask-each-time" answer stays: withdrawing it would let a manager ask again what they declined.
+      const state = (await approvalOf(inbox, latest, repo, now())).state;
+      if (latest === undefined || state === "none" || state === "revoked" || state === "ask-each-time") {
+        return print(`No standing folder-trust approval for ${repo} to revoke.`);
+      }
       await inbox.store.withdraw(latest.posted.id, "revoked by the owner (klyro repo-trust revoke)");
       print(`Revoked ${latest.posted.id}. The clerk asks you for each new worker folder of ${repo} again.`);
     });
@@ -78,7 +81,7 @@ export function registerRepoTrustCommands(program: Command, deps: ContextDeps, i
       const bases = new Map<string, string>();
       for (const d of await inbox.store.list()) {
         if (!isRepoTrustDecision(d) || d.posted.repoTrust === undefined) continue;
-        const base = /^repo-trust-[0-9a-f]{16}/.exec(d.posted.id)?.[0];
+        const base = repoTrustBase(d.posted.id);
         if (base === undefined) continue;
         if (d.posted.id === base || !bases.has(base)) bases.set(base, d.posted.repoTrust.repo);
       }

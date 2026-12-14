@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import type { Inbox } from "../decisions/inbox.js";
 import type { Decision } from "../decisions/model.js";
 
+export { isRepoName } from "../decisions/model.js";
+
 /**
  * A standing folder-trust approval: the owner's signed permission for the
  * clerk to answer the folder-trust prompt in a repository's new worker
@@ -22,19 +24,14 @@ export const ASK_EACH_TIME = "ask-each-time";
 export const STANDING_EFFECT =
   "One signed answer lets the clerk answer the prompt for this repo's new worker folders for 30 days, with no new question each time. Every folder still passes all of today's checks: Klyro's own worktree, a live worker record, the real prompt. A folder that holds project settings files still asks you. You can revoke it from the inbox or the CLI. Klyro writes no Claude Code file.";
 
-/** `owner/repo`, as GitHub names allow, with a repo part other than `.` and `..`. */
-const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
-
-/** Whether `text` names a repository as `owner/repo`. */
-export function isRepoName(text: string): boolean {
-  if (!REPO.test(text)) return false;
-  const repo = text.slice(text.indexOf("/") + 1);
-  return repo !== "." && repo !== "..";
-}
-
 /** The decision id of a repository's standing approval: `repo-trust-` and 16 hex characters. */
 export function repoTrustDecisionId(repo: string): string {
   return `repo-trust-${createHash("sha256").update(repo.toLowerCase()).digest("hex").slice(0, 16)}`;
+}
+
+/** The id `repoTrustDecisionId` made that `id` continues (`<base>`, `<base>-2`, …), if it is one. */
+export function repoTrustBase(id: string): string | undefined {
+  return /^(repo-trust-[0-9a-f]{16})(?:-\d+)?$/.exec(id)?.[1];
 }
 
 /** The decision `klyro repo-trust ask` posts for `repo` on `track`, at `now`. */

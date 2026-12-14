@@ -8,7 +8,7 @@ import { digestOf, isRepoTrustDecision, postProblems } from "../src/decisions/mo
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { guardBash } from "../src/plugin/hooks.js";
-import { REPO_TRUST_MS, repoTrustDecisionId, repoTrustQuestion, STANDING_EFFECT, standingApproval } from "../src/pipeline/repo-trust.js";
+import { REPO_TRUST_MS, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, STANDING_EFFECT, standingApproval } from "../src/pipeline/repo-trust.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
 import { FakeClock, tempPaths } from "./helpers.js";
@@ -275,6 +275,22 @@ describe("klyro repo-trust revoke", () => {
   it("says so when there is nothing to revoke", async () => {
     const w = await world();
     expect(await w.klyro("repo-trust", "revoke", "o/r")).toBe("No standing folder-trust approval for o/r to revoke.\n");
+  });
+
+  it("leaves the owner's ask-each-time answer, so ask stays refused", async () => {
+    const w = await world();
+    await w.klyro("repo-trust", "ask", "o/r");
+    await w.sign(ID, "ask-each-time");
+    expect(await w.klyro("repo-trust", "revoke", "o/r")).toBe("No standing folder-trust approval for o/r to revoke.\n");
+    expect((await w.store.get(ID)).status).toBe("answered");
+    await expect(w.klyro("repo-trust", "ask", "o/r")).rejects.toThrow("you chose to be asked for each folder");
+  });
+
+  it("finds an id's base", () => {
+    expect(repoTrustBase(ID)).toBe(ID);
+    expect(repoTrustBase(`${ID}-12`)).toBe(ID);
+    expect(repoTrustBase(`${ID}x`)).toBeUndefined();
+    expect(repoTrustBase("trust-0123456789abcdef")).toBeUndefined();
   });
 });
 
