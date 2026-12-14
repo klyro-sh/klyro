@@ -2,6 +2,7 @@
 // @vitest-environment-options {"url": "http://localhost:6767/decisions"}
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { stubOs } from "./test-media";
 import { App } from "./App";
 import { appliedTheme, getTheme, onThemeChange, setTheme } from "./theme";
 
@@ -10,24 +11,6 @@ vi.mock("./views/terminal/LiveTerminal", async (original) => ({
   ...(await original<typeof import("./views/terminal/LiveTerminal")>()),
   LiveTerminal: () => <div />,
 }));
-
-/** A stubbed matchMedia for the OS's dark mode, which a test can flip. */
-function stubOs(dark: boolean) {
-  const listeners = new Set<() => void>();
-  const query = {
-    matches: dark,
-    media: "(prefers-color-scheme: dark)",
-    addEventListener: (_: string, l: () => void) => listeners.add(l),
-    removeEventListener: (_: string, l: () => void) => listeners.delete(l),
-  };
-  vi.stubGlobal("matchMedia", () => query);
-  return {
-    set(next: boolean) {
-      query.matches = next;
-      for (const l of listeners) l();
-    },
-  };
-}
 
 beforeEach(() => {
   // Node's own localStorage, off without --localstorage-file, hides happy-dom's.

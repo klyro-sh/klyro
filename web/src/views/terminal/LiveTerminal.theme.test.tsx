@@ -2,6 +2,7 @@
 // @vitest-environment-options {"url": "http://localhost:6767/sessions"}
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { stubOs } from "../../test-media";
 import { onThemeChange, setTheme } from "../../theme";
 import { LiveTerminal } from "./LiveTerminal";
 
@@ -43,22 +44,6 @@ vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
 
 const LIGHT = { background: "#fafafa", foreground: "#111111" };
 const DARK = { background: "#000000", foreground: "#eeeeee" };
-
-function stubOs(dark: boolean) {
-  const listeners = new Set<() => void>();
-  const query = {
-    matches: dark,
-    addEventListener: (_: string, l: () => void) => listeners.add(l),
-    removeEventListener: (_: string, l: () => void) => listeners.delete(l),
-  };
-  vi.stubGlobal("matchMedia", () => query);
-  return {
-    set(next: boolean) {
-      query.matches = next;
-      for (const l of listeners) l();
-    },
-  };
-}
 
 let style: HTMLStyleElement;
 let stopRestyle: () => void;

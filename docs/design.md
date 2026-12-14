@@ -36,8 +36,8 @@ Every design value lives in one file, [`web/src/tokens.css`](../web/src/tokens.c
 ### Radius, elevation, layers
 
 - `--radius-sm` (6px): buttons, inputs, small boxes. `--radius` (10px): cards, tables, the terminal. `--radius-lg` (14px): large surfaces such as a sheet. `--radius-full`: pills and dots.
-- `--shadow-1`: a surface raised a little, such as a menu. `--shadow-2`: a surface over the page, such as a dialog. Most surfaces have none: a `--line` border does the work.
-- `--z-base`, `--z-sticky` (menus and sticky bars), `--z-dialog`, `--z-toast`. Never a bare number.
+- `--shadow-1`: a surface raised a little, such as a menu. `--shadow-2`: a surface over the page, such as a dialog. Nothing uses them yet: they are for the component library (#166). Today a `--line` border does the work.
+- `--z-base`, `--z-sticky` (menus and sticky bars), `--z-dialog`, `--z-toast`. Today only the card menu uses one (`--z-sticky`); the rest are for the component library (#166). Never a bare number.
 
 ## Themes
 
