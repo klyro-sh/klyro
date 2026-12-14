@@ -1970,9 +1970,12 @@ describe("the playbooks on repo memory", () => {
     expect(worker).toContain("Such a fact is ignored and raised with klyro worker ask.");
   });
 
-  it("lets a worker run the playbook's single-quoted remember example", () => {
+  it("lets a worker run the playbook's single-quoted remember example", async () => {
     expect(guardBash("klyro remember o/r 'Run ./zuke test'", "worker")).toBeUndefined();
-    expect(guardBash("klyro remember o/r 'Run npm test -- path/to/file.test.ts for one file'", "worker")).toBeUndefined();
+    const worker = await read("skills", "worker", "SKILL.md");
+    const example = /`(klyro remember o\/r '[^'`]*')`/.exec(worker)?.[1];
+    expect(example).toBeDefined();
+    expect(guardBash(example ?? "", "worker")).toBeUndefined();
     expect(guardBash('klyro remember o/r "Run $(id)"', "worker")).toBeDefined();
   });
 
