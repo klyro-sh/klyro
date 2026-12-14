@@ -429,8 +429,10 @@ function needsClerk(ticket: Ticket): boolean {
   return ticket.statusProblem === undefined && ["working", "review", "held"].includes(ticket.status);
 }
 
-/** The clerk's work on one track in one run; events are written together at the end. */
-/** One track's part of a clerk run. Exported for tests; only `Clerk` runs it. */
+/**
+ * The clerk's work on one track in one run; events are written together at the end.
+ * Exported for tests; only `Clerk` runs it.
+ */
 export class TrackRun {
   /** Tickets this run moved to done, as `owner/repo#n`; what was read of them before still says otherwise. */
   readonly finished = new Set<string>();
