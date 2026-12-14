@@ -19,6 +19,11 @@ export type AskFirst = (typeof ASK_FIRST)[number];
 export const DECISION_ID = /^[a-z0-9][a-z0-9._-]{0,119}$/;
 const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
+/** The most evidence facts one decision holds. */
+export const MAX_EVIDENCE = 12;
+/** The longest one evidence fact may be, in UTF-16 code units. */
+export const MAX_FACT = 1000;
+
 const issueRef = z.string().refine(
   (text) => {
     try {
@@ -68,7 +73,7 @@ export const postSchema = z
     /** Why the owner has to decide this, and not the session. */
     why: text(2000),
     /** What the session checked, each fact with where it comes from. */
-    evidence: z.array(z.strictObject({ fact: text(1000), source: text(500) })).min(1).max(12),
+    evidence: z.array(z.strictObject({ fact: text(MAX_FACT), source: text(500) })).min(1).max(MAX_EVIDENCE),
     options: z.array(optionSchema).min(2).max(3),
     recommended: z.string(),
     recommendedBecause: text(2000),

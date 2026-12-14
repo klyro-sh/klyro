@@ -5,6 +5,9 @@
  * the clerk asks rather than merges.
  */
 
+import { MAX_FACT } from "../decisions/model.js";
+import { safeText } from "../text.js";
+
 /** One file of a PR, as GitHub's "list pull request files" returns it. */
 export interface PullFile {
   readonly filename: string;
@@ -61,6 +64,65 @@ export function dependencyChanges(files: readonly PullFile[]): string[] {
     for (const change of detector.read(file.filename, file.patch)) out.push(`${file.filename}: ${change}`);
   }
   return out.length > MAX_DEPENDENCY_LINES ? [...out.slice(0, MAX_DEPENDENCY_LINES), `+${out.length - MAX_DEPENDENCY_LINES} more`] : out;
+}
+
+/** The count entry `dependencyChanges` ends with when it cut the lines; only the last entry is read this way. */
+const MORE = /^\+(\d+) more$/;
+
+/** The lines of `dependencyChanges` output, and how many more it counted without listing. */
+function splitChanges(changes: readonly string[]): { lines: string[]; more: number } {
+  const last = changes.at(-1);
+  const match = last === undefined ? null : MORE.exec(last);
+  if (match === null) return { lines: [...changes], more: 0 };
+  return { lines: changes.slice(0, -1), more: Number(match[1]) };
+}
+
+/** How many dependencies `dependencyChanges` found, its `+N more` count included. */
+export function dependencyCount(changes: readonly string[]): number {
+  const { lines, more } = splitChanges(changes);
+  return lines.length + more;
+}
+
+/** One line as its own fact, cut with `…` when it is longer than a fact may be. */
+function singleFact(line: string): string {
+  const fact = `Dependency: ${line}`;
+  if (fact.length <= MAX_FACT) return fact;
+  let cut = fact.slice(0, MAX_FACT - 1);
+  // Never leave half of a surrogate pair at the end.
+  const lastUnit = cut.charCodeAt(cut.length - 1);
+  if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) cut = cut.slice(0, -1);
+  return `${cut}…`;
+}
+
+/** The last fact: whole lines in order, then how many are not shown. */
+function listFact(lines: readonly string[], notShown: number): string {
+  return `Dependencies: ${[...lines, ...(notShown > 0 ? [`+${notShown} more`] : [])].join("; ")}`;
+}
+
+/**
+ * The merge question's dependency facts, at most `room` of them, each within
+ * `MAX_FACT`. Each line is its own fact while they all fit; otherwise the
+ * last fact lists as many more whole lines as fit and how many are not
+ * shown. With dependencies and no room it throws, so the clerk never posts
+ * a question that hides them.
+ */
+export function dependencyFacts(changes: readonly string[], room: number): string[] {
+  const split = splitChanges(changes);
+  const lines = split.lines.map(safeText);
+  const more = split.more;
+  if (lines.length + more === 0) return [];
+  if (room < 1) throw new Error("no room in the merge question for the dependency facts");
+  if (more === 0 && lines.length <= room) return lines.map(singleFact);
+  const singles = Math.min(room - 1, lines.length);
+  const facts = lines.slice(0, singles).map(singleFact);
+  let listed = 0;
+  for (let i = singles; i < lines.length; i++) {
+    const notShown = lines.length - i - 1 + more;
+    if (listFact(lines.slice(singles, i + 1), notShown).length > MAX_FACT) break;
+    listed += 1;
+  }
+  facts.push(listFact(lines.slice(singles, singles + listed), lines.length - singles - listed + more));
+  return facts;
 }
 
 interface DiffLine {

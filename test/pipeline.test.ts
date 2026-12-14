@@ -8,7 +8,7 @@ import { closeIssue, fetchLinkedPulls, fetchPullFiles, readPull, squashMerge } f
 import { SearchCache } from "../src/github/search-cache.js";
 import { jobSpecs } from "../src/install.js";
 import { Inbox } from "../src/decisions/inbox.js";
-import { digestOf } from "../src/decisions/model.js";
+import { digestOf, MAX_EVIDENCE, MAX_FACT } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
@@ -1299,6 +1299,85 @@ describe("clerk", () => {
     const [decision] = await w.inbox.store.list({ pr: "o/r#10" });
     expect(decision?.posted.evidence.map((e) => e.fact)).toContain("Dependency: .github/workflows/ci.yml: added someone/action main");
     expect(decision?.posted.why).toMatch(/adds or changes a dependency/);
+  });
+
+  describe("a merge question for many dependencies", () => {
+    const SCENARIO = "1. Run `klyro x`.\n2. It prints y.";
+    const dep = (n: number) => `package.json: added dep-${String(n).padStart(2, "0")} 1.0.0`;
+    const patchOf = (count: number) =>
+      ["@@ -1,2 +1,99 @@", '   "dependencies": {', ...Array.from({ length: count }, (_, i) => `+    "dep-${String(i + 1).padStart(2, "0")}": "1.0.0",`)].join("\n");
+    const isDependency = (fact: string) => fact.startsWith("Dependency: ") || fact.startsWith("Dependencies: ");
+    /** The dependency lines the facts show, and the last fact's `+N more`. */
+    const shown = (facts: readonly string[]) => {
+      const lines = facts.filter(isDependency).flatMap((f) =>
+        f.startsWith("Dependency: ") ? [f.slice("Dependency: ".length)] : f.replace(/^Dependencies: /, "").split("; ").filter((p) => !/^\+\d+ more$/.test(p)),
+      );
+      const more = /\+(\d+) more$/.exec(facts.at(-1) ?? "");
+      return { lines, more: Number(more?.[1] ?? 0) };
+    };
+    const ask = async (count: number, switches: Record<string, string> = {}, scenario = false) => {
+      const files = async (): Promise<PullFile[]> => [{ filename: "package.json", status: "modified", patch: patchOf(count) }];
+      const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0", ...switches }, { inbox: true, files });
+      if (scenario) {
+        const brief = { ...BRIEF, sections: { ...BRIEF.sections, Scenario: SCENARIO } };
+        w.gh.issue("o/r#2").body = withBrief("", brief, briefHash(brief, parseIssueRef("o/r#2")));
+        const outcome = settleScenario({ version: 1, head: HEAD, steps: [{ step: "Run it", result: "passed", observed: "y" }] }, SCENARIO);
+        w.gh.statuses.push({ repo: "o/r", sha: HEAD, context: "klyro/scenario", state: outcome.state, description: outcome.description, creator: "owner" });
+      }
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      const report = await w.clerk().run();
+      const [decision] = await w.inbox.store.list({ pr: "o/r#10" });
+      expect(report.notes).toEqual([]);
+      expect(decision).toBeDefined();
+      const facts = decision?.posted.evidence.map((e) => e.fact) ?? [];
+      expect(facts.length).toBeLessThanOrEqual(MAX_EVIDENCE);
+      for (const fact of facts) expect(fact.length).toBeLessThanOrEqual(MAX_FACT);
+      // Every dependency fact comes after every other fact.
+      const firstDependency = facts.findIndex(isDependency);
+      expect(firstDependency).toBeGreaterThanOrEqual(0);
+      expect(facts.slice(firstDependency).every(isDependency)).toBe(true);
+      return { w, facts, why: decision?.posted.why ?? "" };
+    };
+
+    it("posts a question for 50 dependencies with the scenario and the quality gate, counting what does not fit", async () => {
+      const { facts, why } = await ask(50, { scenarioBeforeMerge: "true" }, true);
+      expect(facts).toContain("The brief's scenario passed on this head (klyro/scenario)");
+      expect(facts.at(-1)).toMatch(/^Dependencies: .*\+\d+ more$/);
+      const { lines, more } = shown(facts);
+      expect(lines.length + more).toBe(50);
+      expect(why).toMatch(/adds or changes 50 dependencies/);
+    });
+
+    it("posts a question for 60 dependencies and names the full count", async () => {
+      const { w, facts, why } = await ask(60);
+      expect(why).toMatch(/adds or changes 60 dependencies/);
+      const { lines, more } = shown(facts);
+      expect(lines.length + more).toBe(60);
+      const asked = (await w.log()).find((e) => e.type === "merge-needs-approval");
+      expect(asked?.detail).toMatch(/60 dependencies/);
+    });
+
+    it("posts a question for 9 dependencies on a default track, showing all of them", async () => {
+      const { facts } = await ask(9);
+      const { lines, more } = shown(facts);
+      expect(more).toBe(0);
+      expect(lines).toEqual(Array.from({ length: 9 }, (_, i) => dep(i + 1)));
+    });
+
+    it("puts the scenario fact before the dependencies when 9 change", async () => {
+      const { facts } = await ask(9, { scenarioBeforeMerge: "true" }, true);
+      const scenario = facts.indexOf("The brief's scenario passed on this head (klyro/scenario)");
+      expect(scenario).toBeGreaterThanOrEqual(0);
+      expect(scenario).toBeLessThan(facts.findIndex(isDependency));
+      expect(shown(facts).lines).toEqual(Array.from({ length: 9 }, (_, i) => dep(i + 1)));
+    });
+
+    it("gives each of 7 dependencies its own fact, as before", async () => {
+      const { facts } = await ask(7);
+      expect(facts.filter(isDependency)).toEqual(Array.from({ length: 7 }, (_, i) => `Dependency: ${dep(i + 1)}`));
+    });
   });
 
   it("merges without reading files when hold_new_dependencies is off, and waits when the files cannot be read", async () => {
