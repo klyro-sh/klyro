@@ -303,6 +303,17 @@ describe("Klyro's code follows the crypto policy", () => {
     expect(checkPolicyTable(await readFile(POLICY, "utf8"))).toEqual([]);
   });
 
+  it("passes the inventory's passkey algorithms to every WebAuthn registration call", async () => {
+    // On Node 26 the library's default equals the inventory, so only the source shows a missing list.
+    const text = stripComments(await readFile(join(ROOT, "src/decisions/passkey.ts"), "utf8"));
+    const calls = [...text.matchAll(/\b(generateRegistrationOptions|verifyRegistrationResponse)\s*\(/g)];
+    expect(calls.map((m) => m[1]).sort()).toEqual(["generateRegistrationOptions", "verifyRegistrationResponse"]);
+    for (const m of calls) {
+      const args = callArguments(text, m.index + m[0].length - 1).join(",");
+      expect(args, m[1]).toMatch(/\bsupportedAlgorithmIDs\s*:\s*\[\s*\.\.\.WEBAUTHN_ALGORITHM_IDS\s*\]/);
+    }
+  });
+
   it("holds the seven entries in order, with ML-DSA-44 quantum-safe", () => {
     expect(CRYPTO_INVENTORY.map((e) => e.name)).toEqual(["sha256", "CSPRNG", "timingSafeEqual", "ML-DSA-44", "EdDSA", "ES256", "RS256"]);
     expect(CRYPTO_INVENTORY.find((e) => e.name === "ML-DSA-44")?.quantumSafe).toBe(true);

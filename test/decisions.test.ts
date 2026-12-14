@@ -175,7 +175,7 @@ describe("passkey signing", () => {
     expect(at).toBeGreaterThan(0);
     const relabelled = Buffer.concat([authData.subarray(0, at), Buffer.from([0xa5, 0x01, 0x02, 0x03, 0x38, 0x22]), authData.subarray(at + es256.length)]);
     registration.response.attestationObject = Buffer.concat([att.subarray(0, head), Buffer.from([0x58, relabelled.length]), relabelled]).toString("base64url");
-    await expect(w.signer.register(registration as never)).rejects.toThrow(/not registered:.*Unexpected public key alg "-35"/);
+    await expect(w.signer.register(registration as never)).rejects.toThrow(/not registered: Unexpected public key alg "-35"/);
     expect(await w.signer.registered()).toBe(false);
   });
 

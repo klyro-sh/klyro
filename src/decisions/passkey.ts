@@ -334,7 +334,7 @@ export class Signer {
         supportedAlgorithmIDs: [...WEBAUTHN_ALGORITHM_IDS],
       });
     } catch (error) {
-      throw new SignatureError(`the passkey was not registered:${(error as Error).message}`);
+      throw new SignatureError(`the passkey was not registered: ${(error as Error).message}`);
     }
     if (!verification.verified) throw new SignatureError("the passkey was not registered: it did not verify");
     const { credential } = verification.registrationInfo;
