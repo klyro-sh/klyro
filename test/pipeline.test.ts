@@ -2843,7 +2843,13 @@ describe("clerk", () => {
       await runs(required, 3, REVIEW_STUCK_MS);
       const one = await required.stuck();
       expect(one).toHaveLength(1);
-      expect(one[0]?.detail).toContain("(review required)");
+      expect(one[0]?.detail).toContain("o/r#10 is green on aaaaaaa and approved on that head, but GitHub has not counted it as approved for 20 minutes (review required)");
+      expect(one[0]?.detail).not.toContain("no approval");
+      required.clock.advance(ESCALATE_MS);
+      await required.clerk().run();
+      const raised = Object.values((await required.saved()).escalated).map((e) => e.text);
+      expect(raised).toEqual(["o/r#10: o/r#2 waits in review, approved on aaaaaaa but not by GitHub (review required)"]);
+      expect(reviewStuckPull(raised[0] ?? "")).toEqual(parseIssueRef("o/r#10"));
 
       const changes = await setup("idle", { reviews: [{ state: "APPROVED", oid: HEAD }], reviewDecision: "CHANGES_REQUESTED" });
       await runs(changes, 3, REVIEW_STUCK_MS);

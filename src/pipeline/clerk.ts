@@ -79,13 +79,15 @@ export function failedQuestionPull(text: string): IssueRef | undefined {
  * approval on its head. It starts with the PR, which `reviewStuckPull` reads
  * back for the Now page's link. It holds no review text.
  */
-export function reviewStuckText(pr: string, ticket: string, sha7: string, review: string): string {
-  return `${pr}: ${ticket} waits in review with no approval on ${sha7} (${review})`;
+export function reviewStuckText(pr: string, ticket: string, sha7: string, review: string, approvedOnHead = false): string {
+  return approvedOnHead
+    ? `${pr}: ${ticket} waits in review, approved on ${sha7} but not by GitHub (${review})`
+    : `${pr}: ${ticket} waits in review with no approval on ${sha7} (${review})`;
 }
 
 /** The PR a `reviewStuckText` names, or undefined for any other text. */
 export function reviewStuckPull(text: string): IssueRef | undefined {
-  const head = /^([^\s:]+#\d+): \S+ waits in review with no approval on /.exec(text)?.[1];
+  const head = /^([^\s:]+#\d+): \S+ waits in review(?: with no approval on |, approved on )/.exec(text)?.[1];
   if (head === undefined) return undefined;
   try {
     return parseIssueRef(head);
@@ -629,7 +631,8 @@ class TrackRun {
     this.watchGate(t, pr, pull, gateGaps, green, workerBusy);
     // The worker runs the scenario after the quality gate, so its wait starts there.
     this.watchScenario(t, pr, pull, scenario, green && gateGaps.length === 0, workerBusy);
-    this.watchReview(t, pr, pull, ticket.status === "review" && green && !approved && !pull.conflicting && pull.mergeState !== "dirty" && gateGaps.length === 0, scenario, workerBusy);
+    const waitsOnReview = ticket.status === "review" && green && !approved && !pull.conflicting && pull.mergeState !== "dirty" && gateGaps.length === 0;
+    this.watchReview(t, pr, pull, waitsOnReview, scenario, workerBusy);
 
     if (!(approved && green && mergeable)) {
       // Blocked while green, or blocked with checks pending: a required check
@@ -1051,7 +1054,7 @@ class TrackRun {
         type: "review-stuck",
         ticket: t,
         pr,
-        detail: `${pr} is green on ${sha7} and has had no approval on that head for ${Math.round((this.now - since.since) / 60_000)} minutes (${review}); ${t}'s worker is not working on it. Have the worker fix each confirmed finding, or contest it in its thread, or in a PR comment quoting its id when it has no thread`,
+        detail: `${pr} is green on ${sha7} and ${pull.approvedAtHead ? "approved on that head, but GitHub has not counted it as approved" : "has had no approval on that head"} for ${Math.round((this.now - since.since) / 60_000)} minutes (${review}); ${t}'s worker is not working on it. Have the worker fix each confirmed finding, or contest it in its thread, or in a PR comment quoting its id when it has no thread`,
       });
     }
     // A wait that started over after the event (a hold, a draft) gets its full time again before the owner hears of it.
@@ -1064,7 +1067,7 @@ class TrackRun {
         state: "review-stuck",
         since: since.since,
         at: sentAt,
-        text: reviewStuckText(pr, t, sha7, review),
+        text: reviewStuckText(pr, t, sha7, review, pull.approvedAtHead),
       };
     }
   }
