@@ -12,9 +12,10 @@ import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue } from "../tick
 import type { TrackRegistry, TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { type Decision, MAX_EVIDENCE } from "../decisions/model.js";
+import { type Decision, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
+import { safeText } from "../text.js";
 import { approvalKey, type ClerkState, type ClerkStateStore, mergeQuestionKey } from "./state.js";
-import { dependencyChanges, dependencyCount, dependencyFacts, type PullFile } from "./dependencies.js";
+import { dependencyChanges, dependencyCount, markedFirst, moreLine, type PullFile, splitChanges } from "./dependencies.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
@@ -1070,6 +1071,49 @@ export function qualityGateGaps(pull: Pick<LinkedPull, "statuses">, viewer: stri
 /** Whether the clerk asked this decision: may a PR merge? */
 export function isClerkMergeQuestion(decision: Pick<Decision, "posted">): boolean {
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.startsWith("merge-");
+}
+
+/** One line as its own fact, cut with `…` when it is longer than a fact may be. */
+function singleFact(line: string): string {
+  const fact = `Dependency: ${line}`;
+  if (fact.length <= MAX_FACT) return fact;
+  let cut = fact.slice(0, MAX_FACT - 1);
+  // Never leave half of a surrogate pair at the end.
+  const lastUnit = cut.charCodeAt(cut.length - 1);
+  if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) cut = cut.slice(0, -1);
+  return `${cut}…`;
+}
+
+/** The last fact: whole lines in order, then how many are not shown. */
+function listFact(lines: readonly string[], notShown: number): string {
+  return `Dependencies: ${[...lines, ...(notShown > 0 ? [moreLine(notShown)] : [])].join("; ")}`;
+}
+
+/**
+ * The merge question's dependency facts, at most `room` of them, each within
+ * `MAX_FACT`. Each line is its own fact while they all fit; otherwise the
+ * last fact lists as many more whole lines as fit and how many are not
+ * shown. With dependencies and no room it throws, so the clerk never posts
+ * a question that hides them.
+ */
+export function dependencyFacts(changes: readonly string[], room: number): string[] {
+  const split = splitChanges(changes);
+  // Lines marked for a look come first, so they get their own fact; the rest keep their order.
+  const lines = markedFirst(split.lines).map(safeText);
+  const more = split.more;
+  if (lines.length + more === 0) return [];
+  if (room < 1) throw new Error("no room in the merge question for the dependency facts");
+  if (more === 0 && lines.length <= room) return lines.map(singleFact);
+  const singles = Math.min(room - 1, lines.length);
+  const facts = lines.slice(0, singles).map(singleFact);
+  let listed = 0;
+  for (let i = singles; i < lines.length; i++) {
+    const notShown = lines.length - i - 1 + more;
+    if (listFact(lines.slice(singles, i + 1), notShown).length > MAX_FACT) break;
+    listed += 1;
+  }
+  facts.push(listFact(lines.slice(singles, singles + listed), lines.length - singles - listed + more));
+  return facts;
 }
 
 /**

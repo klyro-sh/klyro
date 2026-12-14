@@ -1315,9 +1315,13 @@ describe("clerk", () => {
       const more = /\+(\d+) more$/.exec(facts.at(-1) ?? "");
       return { lines, more: Number(more?.[1] ?? 0) };
     };
-    const ask = async (count: number, switches: Record<string, string> = {}, scenario = false) => {
+    const ask = async (count: number, switches: Record<string, string> = {}, scenario = false, risk = false) => {
       const files = async (): Promise<PullFile[]> => [{ filename: "package.json", status: "modified", patch: patchOf(count) }];
       const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0", ...switches }, { inbox: true, files });
+      if (risk) {
+        const brief = { ...BRIEF, risk: "high" as const };
+        w.gh.issue("o/r#2").body = withBrief("", brief, briefHash(brief, parseIssueRef("o/r#2")));
+      }
       if (scenario) {
         const brief = { ...BRIEF, sections: { ...BRIEF.sections, Scenario: SCENARIO } };
         w.gh.issue("o/r#2").body = withBrief("", brief, briefHash(brief, parseIssueRef("o/r#2")));
@@ -1372,6 +1376,15 @@ describe("clerk", () => {
       expect(scenario).toBeGreaterThanOrEqual(0);
       expect(scenario).toBeLessThan(facts.findIndex(isDependency));
       expect(shown(facts).lines).toEqual(Array.from({ length: 9 }, (_, i) => dep(i + 1)));
+    });
+
+    it("puts a risk: high brief's risk fact before the dependencies when 50 change", async () => {
+      const { facts } = await ask(50, {}, false, true);
+      const risk = facts.findIndex((f) => f.startsWith("The brief marks this change risk: high"));
+      expect(risk).toBeGreaterThanOrEqual(0);
+      expect(risk).toBeLessThan(facts.findIndex(isDependency));
+      const { lines, more } = shown(facts);
+      expect(lines.length + more).toBe(50);
     });
 
     it("gives each of 7 dependencies its own fact, as before", async () => {
