@@ -359,7 +359,7 @@ The web server's JSON API, version 1, is what the React page and the Flutter app
   | Admin routes: `/health`, `/health/run`, `/health/jobs`, `/improve`, `/admin/config`, `/admin/remote`, `/admin/action`, `/updates/check`, `/updates/run`, and the planned device routes | `local-only` (`/updates/run`: `signed`) | session token | `admin` | per-action signature as "Web UI" Signed changes says, and on an update over Tailscale; step-up to enroll, rename or revoke a device, approve an OAuth client, turn `remote.full` on, or sign out all sessions |
   | `local-always` routes: `POST /admin/sign`, `/admin/passkey/replace`, `/admin/remote/enroll`, `/roles/prompt/challenge` | `local-always` | session token of the local browser | `admin` | per-action signature (they make or carry one) |
   | Web terminal: `GET /sessions/{name}/terminal` (WebSocket) | `local-only` | session token, in the first message | `act` | none |
-  | Passkey sign-in and registration: `POST /passkey/options`, `/passkey/register`, and the planned sign-in routes | `allowed` | none: the passkey assertion, or a one-time enrollment code for a new passkey | none | the first local passkey is unauthenticated, as today |
+  | Passkey sign-in and registration: `POST /passkey/options`, `/passkey/register`, and the planned sign-in routes | `allowed` | none: the passkey assertion, or a one-time enrollment code for a new passkey | none | while no local passkey exists, registering one needs a one-time enrollment code from `klyro identity code` (see "Enrolling and recovery") |
   | MCP HTTP endpoint (#178) | new: always on the loopback listener; on the Tailscale listener while remote access is on | MCP token | `read`, `records` | none |
   | OAuth endpoints: metadata, registration, authorization, token, revocation | new: always on the loopback listener; on the Tailscale listener while remote access is on | none, except approving a client on the authorization page, which needs a session token with `admin` and is served where the admin routes are | none | step-up bound to that client to approve it |
 
@@ -555,12 +555,13 @@ Writes include the `settings.log` lines, decision answers, acted marks, withdraw
 
 ### Enrolling and recovery
 
-- **First passkey.** Enrolled on the localhost page, as today, or with a one-time code the CLI prints.
+- **First passkey.** Once sign-in is on, while no local passkey exists (a fresh install, or after `klyro passkey remove`), the localhost page registers one only with a one-time enrollment code that `klyro identity code` prints in a terminal. The code has the limits below, and the command refuses to run in a Klyro session (see "No session can mint a code"). This replaces today's unauthenticated first registration (see "Decision inbox"): another OS user's process or a Klyro session must not become the local signer by registering first.
+- **Before the first passkey.** While sign-in is on and no local passkey exists, the portal serves only the passkey registration page, where the code is entered, and the routes it calls (`/passkey/options`, `/passkey/register`). Every other route and page is refused.
 - **Further devices.** Enrolled from a signed-in browser with step-up.
 - **Recovery from lock-out.** Runs from the CLI as the OS user: `klyro identity reset` revokes every session, OAuth token and device record, and prints a new one-time enrollment code. It does not touch `passkey.json` or `remote-keys.json`, so signed answers keep counting as signed; `klyro passkey remove` and `klyro remote keys remove` stay the way to drop a signer.
 - **Code limits.** Every enrollment code has the limits of `klyro remote enroll`'s codes: good for ten minutes, one registration and five wrong tries, and only its hash is stored (see "Remote signing").
 - **Revoking a device** ends its sessions and its access and refresh tokens at once, and its passkey no longer signs in until it is enrolled again. To stop a lost device's passkey from signing too, the owner removes it with `klyro passkey remove` or `klyro remote keys remove`.
-- **No session can mint a code.** `klyro identity reset` and every command that prints an enrollment code refuse to run when `KLYRO_ROLE` or `KLYRO_SESSION` is set, even empty, as `klyro mcp` does (see "MCP server"). The guard refuses them in every role, by name, path, package runner or `env` prefix, and a worker's deny rules cover them.
+- **No session can mint a code.** `klyro identity code`, `klyro identity reset` and every other command that prints an enrollment code refuse to run when `KLYRO_ROLE` or `KLYRO_SESSION` is set, even empty, as `klyro mcp` does (see "MCP server"). The guard refuses them in every role, by name, path, package runner or `env` prefix, and a worker's deny rules cover them.
 
 ### Crypto
 
