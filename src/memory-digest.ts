@@ -386,8 +386,17 @@ const OPEN_FENCE = /^(`{3,})text$/;
 const MORE_LINE = /^And (\d+) more (added|retired); klyro recall (\S+) --all lists them\.$/;
 
 /**
- * Reads one digest file exactly as `memoryDigest` writes it. Anything else
- * throws `line <n>: <rule>`; the message never holds the file's own text.
+ * Reads one digest file. It accepts exactly what `memoryDigest` writes, plus
+ * blank lines anywhere outside a facts block:
+ * - line 1 is the title for `date`;
+ * - before the first section, exactly one cost line (`DIGEST_COST`) and nothing else;
+ * - one or more sections, each a `## owner/repo` heading whose repo no earlier
+ *   section has, then its Since line, then `No facts to list.` or a facts block
+ *   (a fence of 3 or more backticks and `text`, its lines taken as they are, up to
+ *   the same fence), then at most one `And <n> more added` and one
+ *   `And <n> more retired` line, each naming the section's own repo;
+ * - every count a safe integer, and no facts block left open at the end.
+ * Anything else throws `line <n>: <rule>`; the message never holds the file's own text.
  */
 export function parseDigest(text: string, date: string): MemoryDigestRepo[] {
   const lines = text.split("\n");
