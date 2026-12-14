@@ -9,7 +9,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
-import { formatIssueRef, type IssueRef } from "../tickets/ref.js";
+import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js";
 import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
 import {
@@ -239,13 +239,20 @@ export class WebViews {
    * in the same state since the same time: one that moved on drops off at once.
    * The clerk's own entries (a merge question the inbox refused) match no
    * session: the clerk drops them on the first run that posts the question.
+   * They link to the PR, which their text names first, since the question
+   * never reached the Decisions page.
    */
   private async stillStuck(rows: readonly SessionRow[]): Promise<NeedItem[]> {
     const raised = await (this.deps.escalations?.() ?? Promise.resolve([])).catch((): readonly Escalation[] => []);
     const items: NeedItem[] = [];
     for (const e of raised) {
       if (e.session === CLERK_SESSION) {
-        items.push({ kind: "ticket", text: `${e.text}. Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`, link: "/decisions" });
+        const link = pullLink(e.text);
+        items.push({
+          kind: "ticket",
+          text: `${e.text}. Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
+          ...(link !== undefined ? { link } : {}),
+        });
         continue;
       }
       const row = rows.find((r) => r.name === e.session);
@@ -385,4 +392,16 @@ function emptyBoard(entry: TrackEntry, error: string): TrackBoard {
 function trackOf(record: { readonly role: string; readonly ref: string; readonly track?: string | undefined }): { track?: string } {
   const track = record.role === "manager" ? record.ref : record.track;
   return track !== undefined ? { track } : {};
+}
+
+/** The GitHub link of the PR a clerk escalation's text starts with (`owner/repo#n: …`), if it does. */
+function pullLink(text: string): string | undefined {
+  const head = /^([^\s:]+#\d+):/.exec(text)?.[1];
+  if (head === undefined) return undefined;
+  try {
+    const ref = parseIssueRef(head);
+    return `https://github.com/${ref.owner}/${ref.repo}/pull/${ref.number}`;
+  } catch {
+    return undefined;
+  }
 }

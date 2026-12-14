@@ -203,7 +203,7 @@ describe("Now view", () => {
     expect((await w.views.now()).needsYou.filter((n) => n.kind === "session")).toEqual([]);
   });
 
-  it("lists a merge question the clerk could not post, though no session is named clerk", async () => {
+  it("lists a merge question the clerk could not post, linking its PR, though no session is named clerk", async () => {
     const w = await world();
     const since = w.clock.now() - 40 * 60_000;
     const moved = { ...session("klyro-worker-o-r-7", "worker", "o/r#7", "running"), activity: { state: "working" as const, since: w.clock.now() } };
@@ -216,7 +216,7 @@ describe("Now view", () => {
     ]);
     const needs = (await w.views.now()).needsYou;
     const raised = needs.filter((n) => n.text.startsWith(text));
-    expect(raised).toEqual([{ kind: "ticket", text: `${text}. Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`, link: "/decisions" }]);
+    expect(raised).toEqual([{ kind: "ticket", text: `${text}. Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`, link: "https://github.com/o/r/pull/10" }]);
     expect(needs.some((n) => n.text.startsWith("o/r#7: worker quiet"))).toBe(false);
   });
 
