@@ -60,7 +60,7 @@ export type HeredocResult = { command: string; bodies: readonly HeredocBody[] };
  */
 export function readHeredocs(command: string): HeredocResult {
   const s: Scanner = { command, n: command.length, i: 0, out: "", inDouble: false, wordStart: true, arithOpen: 0, lastExt: false, stack: [], pending: [], bodies: [] };
-  const unsure: HeredocResult = { command, bodies: [] };
+  const unchanged: HeredocResult = { command, bodies: [] };
 
   // The only loop that drives the reader: each step consumes at least one
   // character, or ends the read with a result.
@@ -70,7 +70,7 @@ export function readHeredocs(command: string): HeredocResult {
     s.lastExt = false;
 
     if (s.inDouble) {
-      if (stepDouble(s, c) === UNSURE) return unsure;
+      if (stepDouble(s, c) === UNSURE) return unchanged;
       continue;
     }
 
@@ -79,8 +79,8 @@ export function readHeredocs(command: string): HeredocResult {
 
     if (c === "\n") {
       const done = stepNewline(s);
-      if (done === UNSURE) return unsure;
-      if (done !== undefined) return done;
+      if (done === UNSURE) return unchanged;
+      if (typeof done === "object") return done;
       continue;
     }
     if (c === "\\") {
@@ -105,12 +105,12 @@ export function readHeredocs(command: string): HeredocResult {
       s.wordStart = false;
       continue;
     }
-    if (c === "`") return unsure;
+    if (c === "`") return unchanged;
     if (c === "$") {
       const next = command.charAt(s.i + 1);
-      if (next === "'") return unsure;
+      if (next === "'") return unchanged;
       if (next === "(") {
-        if (brace) return unsure;
+        if (brace) return unchanged;
         if (command.charAt(s.i + 2) === "(") {
           push(s, "$((");
           s.out += "$((";
@@ -138,7 +138,7 @@ export function readHeredocs(command: string): HeredocResult {
     }
     if (brace) {
       // Inside `${…}` and `$[…]` parens are text, and only the matching closer acts.
-      if ((c === "<" || c === ">") && command.charAt(s.i + 1) === "(") return unsure;
+      if ((c === "<" || c === ">") && command.charAt(s.i + 1) === "(") return unchanged;
       if ((c === "}" && top?.kind === "${") || (c === "]" && top?.kind === "$[")) pop(s);
       s.out += c;
       s.i += 1;
@@ -157,11 +157,11 @@ export function readHeredocs(command: string): HeredocResult {
     }
     if (s.wordStart && s.stack.length > 0 && command.startsWith("case", s.i) && (s.i + 4 === s.n || /[\s;&|()<>]/.test(command.charAt(s.i + 4)))) {
       // A `case` pattern's `)` closes nothing, and the reader does not model it.
-      return unsure;
+      return unchanged;
     }
     if (c === "<" && top?.arith !== true) {
       const step = stepLess(s);
-      if (step === UNSURE) return unsure;
+      if (step === UNSURE) return unchanged;
       if (step === HANDLED) continue;
     }
     if (c === ">" && top?.arith !== true && command.charAt(s.i + 1) === "(") {
@@ -190,8 +190,8 @@ export function readHeredocs(command: string): HeredocResult {
     }
     if (c === ")") {
       const done = stepClose(s, top);
-      if (done === UNSURE) return unsure;
-      if (done !== undefined) return done;
+      if (done === UNSURE) return unchanged;
+      if (typeof done === "object") return done;
       continue;
     }
     s.out += c;
@@ -200,7 +200,7 @@ export function readHeredocs(command: string): HeredocResult {
     s.lastExt = EXTGLOB.includes(c);
   }
 
-  if (s.arithOpen > 0) return unsure;
+  if (s.arithOpen > 0) return unchanged;
   const first = s.pending[0];
   if (first !== undefined) return copyRest(s, first);
   return { command: s.out, bodies: s.bodies };
@@ -230,6 +230,8 @@ const UNSURE = "unsure";
 const HANDLED = "handled";
 /** A step did not apply; the loop reads the character as plain text. */
 const NOT_MINE = "not-mine";
+/** What a step returns: a signal for the loop, or the final result when the read ends early. */
+type StepResult = typeof UNSURE | typeof HANDLED | typeof NOT_MINE | HeredocResult;
 
 function push(s: Scanner, kind: FrameKind): void {
   const parent = s.stack.at(-1);
@@ -261,7 +263,7 @@ function closedEarly(s: Scanner): Opener | undefined {
 }
 
 /** One character (or escape) inside double quotes, where only `$(` opens a context. */
-function stepDouble(s: Scanner, c: string): typeof UNSURE | undefined {
+function stepDouble(s: Scanner, c: string): StepResult {
   const top = s.stack.at(-1);
   if (c === '"') {
     s.inDouble = false;
@@ -285,19 +287,19 @@ function stepDouble(s: Scanner, c: string): typeof UNSURE | undefined {
     s.out += c;
     s.i += 1;
   }
-  return undefined;
+  return HANDLED;
 }
 
 /**
  * An unquoted newline. When openers wait, it ends their line, and their
  * bodies are read and removed here, in order.
  */
-function stepNewline(s: Scanner): typeof UNSURE | HeredocResult | undefined {
+function stepNewline(s: Scanner): StepResult {
   s.out += "\n";
   s.i += 1;
   s.wordStart = true;
   const first = s.pending[0];
-  if (first === undefined) return undefined;
+  if (first === undefined) return HANDLED;
   if (s.arithOpen > 0) return UNSURE;
   for (let k = first.depth; k < s.stack.length; k++) {
     const frame = s.stack[k];
@@ -311,11 +313,11 @@ function stepNewline(s: Scanner): typeof UNSURE | HeredocResult | undefined {
     s.i = body.end;
   }
   s.pending = [];
-  return undefined;
+  return HANDLED;
 }
 
 /** An unquoted `<` outside arithmetic: `<<<`, a heredoc opener, or `<(`. Anything else is plain text. */
-function stepLess(s: Scanner): typeof UNSURE | typeof HANDLED | typeof NOT_MINE {
+function stepLess(s: Scanner): StepResult {
   const next = s.command.charAt(s.i + 1);
   if (next === "<" && s.command.charAt(s.i + 2) === "<") {
     s.out += "<<<";
@@ -352,12 +354,12 @@ function stepLess(s: Scanner): typeof UNSURE | typeof HANDLED | typeof NOT_MINE 
 }
 
 /** An unquoted `)`: it closes the top frame (`))` for arithmetic), or with no frame it is text that starts a word. */
-function stepClose(s: Scanner, top: Frame | undefined): typeof UNSURE | HeredocResult | undefined {
+function stepClose(s: Scanner, top: Frame | undefined): StepResult {
   if (top === undefined) {
     s.out += ")";
     s.i += 1;
     s.wordStart = true;
-    return undefined;
+    return HANDLED;
   }
   if (top.kind === "((" || top.kind === "$((") {
     if (s.command.charAt(s.i + 1) !== ")") return UNSURE;
@@ -372,7 +374,7 @@ function stepClose(s: Scanner, top: Frame | undefined): typeof UNSURE | HeredocR
     s.wordStart = top.kind === "(";
   }
   const early = closedEarly(s);
-  return early === undefined ? undefined : copyRest(s, early);
+  return early === undefined ? HANDLED : copyRest(s, early);
 }
 
 /**
