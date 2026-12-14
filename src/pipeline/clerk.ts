@@ -332,6 +332,8 @@ class TrackRun {
   /** Tickets this run moved to done, as `owner/repo#n`; what was read of them before still says otherwise. */
   readonly finished = new Set<string>();
   private readonly pending: Array<{ key: string; event: NewEvent }> = [];
+  /** Each ticket's brief, read at most once per run and shared by the ships, scenario, risk and acceptance checks; a failed read fails them all. */
+  private readonly briefs = new Map<string, ReturnType<TrackService["readBrief"]>>();
 
   constructor(
     private readonly deps: ClerkDeps,
@@ -350,6 +352,17 @@ class TrackRun {
 
   private get dry(): boolean {
     return this.deps.dryRun === true;
+  }
+
+  /** The ticket's brief as GitHub has it on this run: read fresh once per run, never kept across runs. */
+  private readBrief(ref: IssueRef): ReturnType<TrackService["readBrief"]> {
+    const key = formatIssueRef(ref).toLowerCase();
+    let read = this.briefs.get(key);
+    if (read === undefined) {
+      read = this.deps.tracks.readBrief(ref);
+      this.briefs.set(key, read);
+    }
+    return read;
   }
 
   /** Queues an event unless one with this key was already sent or queued. */
@@ -546,7 +559,7 @@ class TrackRun {
     // A ticket that ships nothing never merges a PR, whatever path it would take.
     let shipsRead;
     try {
-      shipsRead = await this.deps.tracks.readBrief(ticket.ref);
+      shipsRead = await this.readBrief(ticket.ref);
     } catch (error) {
       this.report.notes.push(`${pr}: could not read ${t}'s brief to check its ships: line (${(error as Error).message}); not merged this run`);
       return;
@@ -625,7 +638,7 @@ class TrackRun {
     delete this.state.scenarios[key];
     let read;
     try {
-      read = await this.deps.tracks.readBrief(ticket.ref);
+      read = await this.readBrief(ticket.ref);
     } catch (error) {
       this.report.notes.push(`${formatIssueRef(pull.ref)}: could not read ${t}'s brief to check its scenario (${(error as Error).message}); not merged this run`);
       return { state: "unread" };
@@ -733,7 +746,7 @@ class TrackRun {
     const pr = formatIssueRef(pull.ref);
     let read;
     try {
-      read = await this.deps.tracks.readBrief(ticket.ref);
+      read = await this.readBrief(ticket.ref);
     } catch (error) {
       this.report.notes.push(`${pr}: could not read ${t}'s brief to check its risk (${(error as Error).message}); not asked this run`);
       return "unread";
@@ -989,7 +1002,7 @@ class TrackRun {
     const t = formatIssueRef(ticket.ref);
     let read;
     try {
-      read = await this.deps.tracks.readBrief(ticket.ref);
+      read = await this.readBrief(ticket.ref);
     } catch (error) {
       this.report.notes.push(`${t}: could not read its brief to check its ships: line (${(error as Error).message}); followed next run`);
       return;
@@ -1056,7 +1069,8 @@ class TrackRun {
         );
         return;
       }
-      if (chosen === "accept") return this.finishAccepted(ticket, decision);
+      // An accept already acted on, on a ticket that is open again, was reopened after it closed: ask again.
+      if (chosen === "accept" && (finishOnly || decision.acted === undefined || ticket.closed)) return this.finishAccepted(ticket, decision);
       if (finishOnly) return;
       if (decision.acted === undefined) {
         this.act(`hold ${t}: you answered ${decision.posted.id} with "${chosen}"`);
@@ -1067,7 +1081,7 @@ class TrackRun {
         }
         return;
       }
-      // The owner set a held ticket back to review: ask again.
+      // The owner set a held ticket back to review, or reopened a ticket the accept closed: ask again.
       askAgain = true;
     }
     if (finishOnly) return;
