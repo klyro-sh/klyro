@@ -1072,7 +1072,6 @@ export function isClerkMergeQuestion(decision: Pick<Decision, "posted">): boolea
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.startsWith("merge-");
 }
 
-/** The base id of the clerk's merge question for one PR at one head. */
 /**
  * The merge question's evidence: the fixed facts, then the dependency facts in
  * the room left. It refuses evidence the inbox would refuse, so a fact added
@@ -1088,6 +1087,7 @@ export function mergeEvidence(
   return evidence;
 }
 
+/** The base id of the clerk's merge question for one PR at one head. */
 export function mergeQuestionId(pull: Pick<LinkedPull, "ref" | "headSha">): string {
   // A hash of the repo keeps the id short whatever its name; the PR number keeps it readable.
   const repo = createHash("sha256").update(formatIssueRef(pull.ref).toLowerCase()).digest("hex").slice(0, 10);
