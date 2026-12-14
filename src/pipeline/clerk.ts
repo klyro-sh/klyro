@@ -20,6 +20,8 @@ import { dependencyChanges, dependencyCount, markedFirst, markerTail, moreLine, 
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
+import { type TrackFacts, watchStalls } from "./watchdog.js";
+import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
 
 export { acceptQuestionId, isClerkAcceptQuestion } from "./acceptance.js";
@@ -141,8 +143,8 @@ type RiskOutcome = { readonly level: "medium" | "high"; readonly rollback: boole
 export interface ClerkDeps {
   readonly tracks: Pick<TrackService, "read" | "setStatus" | "readBrief" | "readResult">;
   readonly registry: Pick<TrackRegistry, "list">;
-  readonly sessions: Pick<SessionService, "list" | "stop" | "trustProblems" | "answerTrust">;
-  readonly events: Pick<EventBus, "append">;
+  readonly sessions: Pick<SessionService, "list" | "stop" | "trustProblems" | "answerTrust" | "readScreen">;
+  readonly events: Pick<EventBus, "append" | "read" | "cursor">;
   readonly pulls: PullHost;
   readonly state: ClerkStateStore;
   readonly stateDir: string;
@@ -154,6 +156,8 @@ export interface ClerkDeps {
    * without it, only `klyro ticket approve-merge` releases one.
    */
   readonly inbox?: Pick<Inbox, "post" | "viewOf" | "store" | "url">;
+  /** The stall watchdog's settings; the schema's defaults when missing. */
+  readonly watchdog?: KlyroConfig["watchdog"];
 }
 
 export interface ClerkReport {
@@ -235,6 +239,8 @@ export class Clerk {
     // The review waits this run kept; only a run that read every track and ticket drops the rest.
     const reviewWaits = new Set<string>();
     let readAll = viewer !== undefined;
+    /** What the stall watchdog needs of each track read this run, keyed by the lowercased track. */
+    const facts = new Map<string, TrackFacts>();
     for (const entry of entries) {
       if (viewer === undefined) break;
       const name = formatIssueRef(entry.ref);
@@ -275,9 +281,16 @@ export class Clerk {
         if (ticket === undefined || !(run.finished.has(formatIssueRef(ticket.ref)) || isFinished(ticket))) continue;
         if (await this.stopFinished(worker, formatIssueRef(ticket.ref), report)) stopped.add(worker.record.name);
       }
+      const startable = view.track.tickets.filter(isStartable).length;
       if (!entry.switches.paused && !view.track.closed) {
-        run.readyFloor(view.track.tickets.filter(isStartable).length);
+        run.readyFloor(startable);
       }
+      facts.set(name.toLowerCase(), {
+        closed: view.track.closed,
+        startable,
+        floor: entry.switches.readyFloor ?? 2, // the SPEC default, as readyFloor uses
+        briefable: view.track.tickets.filter(isBriefable).map((t) => ({ ref: formatIssueRef(t.ref), title: t.title })),
+      });
       try {
         await run.flush();
       } catch (error) {
@@ -295,6 +308,9 @@ export class Clerk {
     await this.watchSessions(state, report, left, trackNames);
     // Folder-trust questions: local inputs only, so they run when GitHub cannot be reached.
     await watchTrust(this.deps, state, report, left, trackNames);
+    // Stalled sessions: local inputs and this run's reads only, so it runs when GitHub cannot be reached.
+    const watched = entries.map((e) => ({ name: formatIssueRef(e.ref), paused: e.switches.paused }));
+    await watchStalls(this.deps, state, report, left, watched, facts);
     if (this.deps.dryRun !== true) await this.deps.state.write(state, this.deps.clock.now());
     return report;
   }
@@ -392,6 +408,11 @@ export class Clerk {
 }
 
 const ACTIVE = ["working", "review", "held"].map((s) => `klyro:${s}`);
+
+/** A ticket a manager could brief next: open and new, with no status problem and no open or unread blocker. */
+function isBriefable(ticket: Ticket): boolean {
+  return !ticket.closed && ticket.status === "new" && ticket.statusProblem === undefined && ticket.blockersUnread === 0 && !ticket.blockedBy.some((b) => !b.closed);
+}
 
 /** Closed and labelled `klyro:done`. The status alone does not tell: every closed ticket reads as done. */
 function isFinished(ticket: Ticket): boolean {
@@ -563,7 +584,14 @@ class TrackRun {
     for (const p of pulls) if (p.state === "closed") delete this.state.sent[`pr-closed:${formatIssueRef(p.ref).toLowerCase()}`];
     this.workerSeen(t);
     const known = this.state.tickets[t.toLowerCase()];
-    if (known !== undefined) known.ciPending = open.checks === "pending";
+    if (known !== undefined) {
+      known.ciPending = open.checks === "pending";
+      // The stall watchdog reads whether a reviewer asked for changes on this head: GitHub's decision, or the owner's own klyro/review status failing.
+      const reviewFailed = open.statuses.some(
+        (s) => s.context === "klyro/review" && s.creator.toLowerCase() === this.viewer.toLowerCase() && (s.state === "failure" || s.state === "error"),
+      );
+      known.pull = { pr: formatIssueRef(open.ref), head: open.headSha, approved: open.approvedAtHead, changesRequested: open.reviewDecision === "changes_requested" || reviewFailed };
+    }
     if (open.draft) return;
 
     const pr = formatIssueRef(open.ref);

@@ -435,6 +435,19 @@ export class SessionService {
     return session;
   }
 
+  /**
+   * The screen of the session named `name`, or undefined on any error. For
+   * the clerk's stall watchdog: it asks tmux only, without listing sessions
+   * again or touching the registry.
+   */
+  async readScreen(name: string): Promise<string | undefined> {
+    try {
+      return await this.deps.tmux.capture(name);
+    } catch {
+      return undefined;
+    }
+  }
+
   async capture(nameOrRef: string, lines?: number): Promise<string> {
     const session = await this.find(nameOrRef);
     if (session.state === "gone") throw new SessionError(`${session.record.name} has no tmux session left to read`);

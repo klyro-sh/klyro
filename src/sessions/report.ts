@@ -37,7 +37,7 @@ export interface ReportDeps {
 }
 
 /** Text that looks like a GitHub token or a private key. */
-const SECRET_PATTERNS = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "PRIVATE KEY-----"] as const;
+export const SECRET_PATTERNS = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "PRIVATE KEY-----"] as const;
 
 function inside(root: string, path: string): boolean {
   const rel = relative(root, path);

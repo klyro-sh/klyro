@@ -3,6 +3,7 @@ import { appendFile, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
+import { parseConfig } from "../src/config.js";
 import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue, fetchLinkedPulls, fetchPullFiles, readPull, squashMerge } from "../src/github/pulls.js";
@@ -94,6 +95,7 @@ async function world(
     // No session here shows the folder-trust prompt; test/clerk-trust.test.ts covers it.
     trustProblems: async () => [{ check: "c" as const, text: "(c) no prompt" }],
     answerTrust: async () => {},
+    readScreen: async () => undefined,
     stop: async (name: string, options: { keepWorktree?: boolean } = {}) => {
       if (stopError) throw stopError;
       const at = sessions.findIndex((s) => s.record.name === name);
@@ -173,6 +175,8 @@ async function world(
       clock,
       dryRun,
       ...(options.inbox === true ? { inbox } : {}),
+      // These suites test the session watch; test/watchdog.test.ts covers the stall watchdog, kept out of the way here.
+      watchdog: parseConfig({ watchdog: { thresholdMinutes: 240 } }).watchdog,
     });
   /** Event log reads the runner made, per track. */
   let eventReads = 0;

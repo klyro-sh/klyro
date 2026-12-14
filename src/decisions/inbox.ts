@@ -88,6 +88,9 @@ export class Inbox {
     if (options.clerk !== true && isAcceptInput(input)) {
       throw new DecisionError(`only Klyro's clerk asks the owner to accept a result; a session cannot post a decision whose id starts with "accept-"`);
     }
+    if (options.clerk !== true && isStallReadyInput(input)) {
+      throw new DecisionError(`only Klyro's clerk asks whether to brief a short track; a session cannot post a decision whose id starts with "stall-ready-"`);
+    }
     const result = await this.deps.store.post(input, options.fresh !== undefined ? { fresh: options.fresh } : {});
     // Only the post that created it runs the pick; a repeated post leaves it alone.
     if (result.created && result.decision.blindPick?.state === "pending") {
@@ -240,6 +243,13 @@ function isAcceptInput(input: unknown): boolean {
   if (input === null || typeof input !== "object") return false;
   const id = (input as Record<string, unknown>).id;
   return typeof id === "string" && id.trim().toLowerCase().startsWith("accept-");
+}
+
+/** Whether a posted decision claims the stall watchdog's ready-short id prefix, in any case. */
+function isStallReadyInput(input: unknown): boolean {
+  if (input === null || typeof input !== "object") return false;
+  const id = (input as Record<string, unknown>).id;
+  return typeof id === "string" && id.trim().toLowerCase().startsWith("stall-ready-");
 }
 
 /** The event text for an answered trust decision: the clerk acts on it, not the manager. */

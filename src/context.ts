@@ -423,7 +423,7 @@ export async function createRunner(deps: ContextDeps): Promise<PipelineRunner> {
 
 export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean } = {}): Promise<Clerk> {
   const clock = deps.clock ?? systemClock;
-  await loadConfig(deps.paths.configFile);
+  const { config } = await loadConfig(deps.paths.configFile);
   const client = await signIn(deps);
   let login: string | undefined;
   return new Clerk({
@@ -443,6 +443,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     inbox: (await createInbox(deps)).inbox,
     stateDir: deps.paths.stateDir,
     clock,
+    watchdog: config.watchdog,
     ...(options.dryRun ? { dryRun: true } : {}),
   });
 }

@@ -136,6 +136,7 @@ async function world(options: { home?: string } = {}) {
     list: () => svc.list(),
     trustProblems: svc.trustProblems.bind(svc),
     answerTrust: svc.answerTrust.bind(svc),
+    readScreen: svc.readScreen.bind(svc),
     stop: async (name: string, options: { keepWorktree?: boolean } = {}) => {
       stops.push({ name, keepWorktree: options.keepWorktree === true });
       if (fail.stop !== undefined) throw fail.stop;
@@ -171,6 +172,8 @@ async function world(options: { home?: string } = {}) {
           for (const event of events) appended.push({ track: formatIssueRef(track), ...event });
           return [] as never;
         },
+        read: async () => [],
+        cursor: async () => 0,
       },
       pulls: {
         linked: async () => [],

@@ -158,6 +158,25 @@ const W = SessionService.nameFor("worker", ticket);
 const M1 = SessionService.nameFor("manager", parseIssueRef("o/r#1"));
 
 describe("SessionService", () => {
+  it("reads a session's screen for the stall watchdog without listing sessions, and is undefined when tmux fails", async () => {
+    const stateDir = await tempDir();
+    const tmux = new FakeTmux();
+    const registry = new SessionRegistry(join(stateDir, "sessions.json"));
+    let listed = 0;
+    registry.list = async () => {
+      listed += 1;
+      return [];
+    };
+    const svc = new SessionService({ tmux, workspaces: new FakeWorkspaces(), registry, config: parseConfig({}), stateDir, clock: new FakeClock() });
+    tmux.screens.set("klyro-worker-o-r-2", "line one\n> \n");
+    expect(await svc.readScreen("klyro-worker-o-r-2")).toBe("line one\n> \n");
+    tmux.capture = async () => {
+      throw new Error("no server running");
+    };
+    expect(await svc.readScreen("klyro-worker-o-r-2")).toBeUndefined();
+    expect(listed).toBe(0);
+  });
+
   it("keeps the machine awake while a session works, and records what Klyro types so it is not taken for the owner", async () => {
     const { svc, tmux, stateDir } = await service({}, { keepAwake: (argv) => ["/usr/bin/caffeinate", "-i", ...argv] });
     await svc.startWorker(ticket, { prompt: "go" });

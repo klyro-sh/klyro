@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { STALL_CAUSES } from "./watchdog.js";
 
 const headSince = z.strictObject({ head: z.string(), since: z.number() });
 
@@ -14,6 +15,8 @@ const escalationSchema = z.strictObject({
   /** When the clerk raised it to the owner. */
   at: z.number(),
   text: z.string(),
+  /** "stall": raised by the stall watchdog (src/pipeline/watchdog.ts); the page shows its text alone. */
+  kind: z.literal("stall").optional(),
 });
 
 /** A stuck worker raised to the owner: its manager did not clear it in time, or no manager is listening. */
@@ -37,6 +40,37 @@ const trustEntrySchema = z.strictObject({
   /** When a standing press failed before any key was sent; one more try follows, then a per-folder question. */
   standingFailed: z.number().optional(),
 });
+
+/**
+ * One stall the watchdog follows (src/pipeline/watchdog.ts), keyed
+ * `session:<name>` or `track:<track>`, lowercased. Every threshold counts
+ * from `since`; a new cause or `head` starts it over.
+ */
+const stallSchema = z.strictObject({
+  cause: z.enum(STALL_CAUSES),
+  ownerOnly: z.boolean(),
+  track: z.string(),
+  session: z.string().optional(),
+  role: z.enum(["worker", "manager"]).optional(),
+  ticket: z.string().optional(),
+  /** The `activity.since` of the state last classified. */
+  activitySince: z.number().optional(),
+  /** The clerk run's `now` when this entry was made. */
+  since: z.number(),
+  /** What keeps it the same stall: an API error run, a ready-short digest, or the PR's head. */
+  head: z.string().optional(),
+  /** Automatic fixes tried; always 0 until the fixes land (klyro-sh/klyro#142). */
+  fixes: z.number().int().min(0).default(0),
+  lastFixAt: z.number().optional(),
+  /** When its "Needs you" item was first written. */
+  raisedAt: z.number().optional(),
+  /** The id of the decision posted for it. */
+  decision: z.string().optional(),
+  /** When it became a health issue, and the screen lines shown, with anything secret-looking hidden. */
+  health: z.strictObject({ at: z.number(), lines: z.string() }).optional(),
+});
+
+export type StallEntry = z.infer<typeof stallSchema>;
 
 const stateSchema = z.strictObject({
   version: z.literal(1),
@@ -73,6 +107,8 @@ const stateSchema = z.strictObject({
         closed: z.boolean(),
         /** It has an open PR whose checks are still running: a worker that waits on them is not idle. */
         ciPending: z.boolean(),
+        /** Its open PR as this clerk run read it; a run that could not reach GitHub keeps the last one. */
+        pull: z.strictObject({ pr: z.string(), head: z.string(), approved: z.boolean(), changesRequested: z.boolean() }).optional(),
       }),
     )
     .default({}),
@@ -95,6 +131,8 @@ const stateSchema = z.strictObject({
   pullHeads: z.record(z.string(), z.strictObject({ at: z.number(), heads: z.array(z.string()) })).default({}),
   /** Per trust decision id: what the clerk did about it (src/pipeline/trust.ts). */
   trust: z.record(z.string(), trustEntrySchema).default({}),
+  /** The stall watchdog's entries (src/pipeline/watchdog.ts). */
+  watchdog: z.record(z.string(), stallSchema).default({}),
 });
 
 export type ClerkState = z.infer<typeof stateSchema>;
@@ -103,7 +141,7 @@ export type ClerkState = z.infer<typeof stateSchema>;
 export const SENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export function emptyState(): ClerkState {
-  return { version: 1, sent: {}, readySince: {}, blockedSince: {}, gateMissingSince: {}, heldForMerge: {}, workerMissing: {}, outbox: [], approvals: {}, escalated: {}, tickets: {}, dependencies: {}, scenarios: {}, scenarioTold: {}, pullHeads: {}, trust: {} };
+  return { version: 1, sent: {}, readySince: {}, blockedSince: {}, gateMissingSince: {}, heldForMerge: {}, workerMissing: {}, outbox: [], approvals: {}, escalated: {}, tickets: {}, dependencies: {}, scenarios: {}, scenarioTold: {}, pullHeads: {}, trust: {}, watchdog: {} };
 }
 
 /**

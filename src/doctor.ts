@@ -24,6 +24,7 @@ import { DockerJanitor } from "./janitor/docker.js";
 import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
 import { safeText } from "./text.js";
+import { ClerkStateStore } from "./pipeline/state.js";
 import { claudeProjectsDir, readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
 import { backendUrl, checkServe, ServeRecordStore } from "./remote/serve.js";
 import { Tailscale } from "./remote/tailscale.js";
@@ -147,6 +148,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("sandbox", () => checkSandbox(deps)),
     guard("disk", () => checkDisk(deps)),
     guard("sessions", () => checkRestore(deps)),
+    guard("stalls", () => checkStalls(deps)),
     guard("remote", () => checkRemote(deps)),
     checkGitHub(deps),
     guard("branch protection", () => checkBranchProtection(deps)),
@@ -410,6 +412,27 @@ async function checkRestore(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
   const n = file.failed.length;
   const more = n > RESTORE_ITEMS ? `; and ${n - RESTORE_ITEMS} more (klyro session restore --dry-run lists them)` : "";
   return { status: "warn", detail: `the last restore (${at}) left ${n} failure${n === 1 ? "" : "s"}: ${items.join("; ")}${more}` };
+}
+
+/** The most stalled sessions the `stalls` check names. */
+const STALL_ITEMS = 5;
+
+/**
+ * Sessions the clerk's stall watchdog found idle with nothing it could name,
+ * past its threshold (SPEC "Stall watchdog"). Their last lines were escaped,
+ * cut and stripped of anything secret-looking when the clerk stored them.
+ */
+async function checkStalls(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
+  const state = await new ClerkStateStore(join(deps.paths.stateDir, "clerk.json")).read();
+  const now = deps.now ?? Date.now();
+  const stalled = Object.values(state.watchdog).filter((e) => e.health !== undefined);
+  if (stalled.length === 0) return { status: "ok", detail: "no stalled sessions" };
+  const items = stalled.slice(0, STALL_ITEMS).map((e) => {
+    const minutes = Math.floor((now - e.since) / 60_000);
+    return `${safeText(e.session ?? e.track)} (${safeText(e.ticket ?? e.track)}): idle with nothing Klyro can name for ${minutes} min; last lines: ${e.health?.lines ?? ""}`;
+  });
+  const more = stalled.length > STALL_ITEMS ? `; and ${stalled.length - STALL_ITEMS} more` : "";
+  return { status: "warn", detail: `${stalled.length} stalled session(s): ${items.join("; ")}${more}` };
 }
 
 /** The sandbox probe and `claude --version` are kept this long: doctor runs on every Now page load. */

@@ -106,6 +106,21 @@ async function world() {
 }
 
 describe("Now view", () => {
+  it("shows a stall watchdog item as its own text, with Peek and Open terminal only", async () => {
+    const w = await world();
+    const since = w.clock.now() - 20 * 60_000;
+    const manager: SessionView = { ...session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), activity: { state: "idle", since } };
+    w.setSessions([manager]);
+    const text = "klyro-manager-o-r-1 has had a line typed in its prompt and not sent for 15 min; open its terminal and send or clear it";
+    w.setEscalations([{ kind: "stall", track: "o/r#1", session: "klyro-manager-o-r-1", state: "idle", since, at: w.clock.now(), text }]);
+    const items = (await w.views.now()).needsYou.filter((n) => n.kind === "session");
+    expect(items.map((n) => n.text)).toEqual([text]);
+    expect(items[0]?.actions?.map((a) => a.id)).toEqual(["peek", "open-terminal"]);
+    // Gone once the manager moved on.
+    w.setSessions([{ ...manager, activity: { state: "working", since: w.clock.now() } }]);
+    expect((await w.views.now()).needsYou.filter((n) => n.kind === "session")).toEqual([]);
+  });
+
   it("drops a held ticket once its merge question is settled, not merely answered", async () => {
     const w = await world();
     const held = async () => (await w.views.now()).needsYou.filter((n) => n.kind === "held").length;

@@ -267,6 +267,11 @@ export class WebViews {
       }
       const row = rows.find((r) => r.name === e.session);
       if (row?.activity === undefined || row.activity.state !== e.state || row.activity.since !== new Date(e.since).toISOString()) continue;
+      // The stall watchdog's fixed text already says what to do.
+      if (e.kind === "stall") {
+        items.push({ kind: "session", text: e.text, actions: sessionActions(row, ["peek", "open-terminal"]) });
+        continue;
+      }
       const next = ESCALATION_ACTION[e.state] ?? ESCALATION_ACTION.quiet;
       items.push({ kind: "session", text: `${e.text}. ${next?.text ?? ""}`, actions: sessionActions(row, next?.actions ?? ["open-terminal"]) });
     }

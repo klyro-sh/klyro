@@ -1043,6 +1043,24 @@ describe("Now", () => {
     expect(titles[5]).toBe("and 2 more");
   });
 
+  it("shows a stall watchdog item with Peek and Open terminal, and no Send", async () => {
+    at("/now");
+    const at0 = Date.parse("2026-12-10T12:00:00Z");
+    const text = "klyro-manager-o-r-1 has had a line typed in its prompt and not sent for 15 min; open its terminal and send or clear it";
+    const session = "klyro-manager-o-r-1";
+    routes["GET /api/now"] = {
+      at: new Date(at0).toISOString(),
+      needsYou: [{ kind: "session", text, actions: [{ id: "peek", label: "Peek", session, role: "manager" }, { id: "open-terminal", label: "Open terminal", session, role: "manager" }] }],
+      tracks: [],
+      sessions: [],
+      health: [],
+    } satisfies NowView;
+    render(<App />);
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Peek/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Send/ })).toBeNull();
+  });
+
   it("shows what each worker really does, stuck ones first, and counts what needs the owner in the title", async () => {
     at("/now");
     const at0 = Date.parse("2026-12-10T12:00:00Z");
@@ -1145,6 +1163,18 @@ describe("Health", () => {
       { name: "github", status: "fail", detail: "no token", fixes: [{ kind: "command", command: "gh auth login", why: "signs you in to GitHub in a browser; only you can do that" }] },
     ],
   };
+
+  it("shows a stalls check's detail as text, never as markup", async () => {
+    at("/health");
+    const detail = "1 stalled session(s): klyro-worker-o-r-2 (o/r#2): idle with nothing Klyro can name for 15 min; last lines: <img src=x onerror=1>";
+    routes["GET /api/health"] = { ...health, checks: [{ name: "stalls", status: "warn", detail }] };
+    routes["GET /api/health/jobs"] = {};
+    const { container } = render(<App />);
+    expect(await screen.findByText(detail)).toBeTruthy();
+    // The page's own logo is the only image.
+    expect(container.querySelector('img[src="x"], img[onerror]')).toBeNull();
+    expect([...container.querySelectorAll("img")].map((i) => i.getAttribute("alt"))).toEqual(["Klyro"]);
+  });
 
   it("links a check's fix to the section of Settings that does it", async () => {
     at("/health");
