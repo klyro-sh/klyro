@@ -159,7 +159,8 @@ export interface JanitorReport {
   readonly counts: JanitorCounts;
 }
 
-interface Candidate {
+/** A worktree folder the janitor may look at. */
+export interface Candidate {
   readonly owner: string;
   readonly repo: string;
   readonly number: number;
@@ -739,26 +740,8 @@ export class Janitor {
   }
 
   /** `<state>/worktrees/<owner>/<repo>/<n>` folders. */
-  private async worktreeFolders(): Promise<Candidate[]> {
-    const out: Candidate[] = [];
-    for (const owner of await dirs(this.worktreesDir)) {
-      for (const repo of await dirs(join(this.worktreesDir, owner))) {
-        for (const n of await dirs(join(this.worktreesDir, owner, repo))) {
-          // Only a folder Klyro could have made: names the parser reads, a number without a leading zero.
-          const ref = ticketFromPathSegments("github", [owner, repo, n]);
-          if (ref === undefined) continue;
-          out.push({
-            owner,
-            repo,
-            number: Number(n),
-            path: join(this.worktreesDir, owner, repo, n),
-            ticket: ticketIdentity(ref),
-            session: SessionService.nameFor("worker", fromTicketRef(ref)),
-          });
-        }
-      }
-    }
-    return out;
+  private worktreeFolders(): Promise<Candidate[]> {
+    return listWorktreeFolders(this.worktreesDir);
   }
 
   private async worktreeList(at: GitTarget): Promise<Array<{ path: string; branch?: string }>> {
@@ -926,6 +909,32 @@ function unquote(path: string): string {
 
 function liveNames(sessions: readonly SessionView[]): Set<string> {
   return new Set(sessions.filter((v) => LIVE.has(v.state)).map((v) => v.record.name));
+}
+
+/**
+ * The worktree folders under `root` (`<state>/worktrees`), as
+ * `<owner>/<repo>/<n>`. Only a folder Klyro could have made counts: names the
+ * parser reads and a number without a leading zero. It reads folder names only.
+ */
+export async function listWorktreeFolders(root: string): Promise<Candidate[]> {
+  const out: Candidate[] = [];
+  for (const owner of await dirs(root)) {
+    for (const repo of await dirs(join(root, owner))) {
+      for (const n of await dirs(join(root, owner, repo))) {
+        const ref = ticketFromPathSegments("github", [owner, repo, n]);
+        if (ref === undefined) continue;
+        out.push({
+          owner,
+          repo,
+          number: Number(n),
+          path: join(root, owner, repo, n),
+          ticket: ticketIdentity(ref),
+          session: SessionService.nameFor("worker", fromTicketRef(ref)),
+        });
+      }
+    }
+  }
+  return out;
 }
 
 async function dirs(path: string): Promise<string[]> {

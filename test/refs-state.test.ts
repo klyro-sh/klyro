@@ -13,7 +13,7 @@ import { parseConfig } from "../src/config.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus, trackKey } from "../src/events/bus.js";
 import { FindingStore } from "../src/findings.js";
-import { Janitor } from "../src/janitor/janitor.js";
+import { Janitor, listWorktreeFolders } from "../src/janitor/janitor.js";
 import { acceptQuestionId } from "../src/pipeline/acceptance.js";
 import { mergeQuestionId } from "../src/pipeline/clerk.js";
 import { OverlapStore, overlapsFile } from "../src/pipeline/overlaps.js";
@@ -278,12 +278,12 @@ describe("the janitor's worktree folders", () => {
       clerkState: async () => emptyState(),
       tracks: async () => new Map([["o/r#1", false]]),
     });
-    return { janitor, folders };
+    return { janitor, folders, stateDir };
   }
 
   it("takes only a folder whose names the parser reads, with the ticket and session as before", async () => {
-    const { janitor, folders } = await sweeper();
-    const found = await (janitor as unknown as { worktreeFolders(): Promise<Array<{ path: string; ticket: string; session: string }>> }).worktreeFolders();
+    const { stateDir, folders } = await sweeper();
+    const found = await listWorktreeFolders(join(stateDir, "worktrees"));
     expect(found.map(({ path, ticket, session }) => ({ path, ticket, session }))).toEqual([
       { path: folders[0], ticket: "o/r#12", session: "klyro-worker-o-r-12-58f7d7" },
     ]);
