@@ -179,7 +179,6 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
   const checkedAt = new Date(now).toISOString();
 
   const decided = await decide(deps);
-  let launchArgv: readonly string[] | undefined;
   const written = await updateAutoState(deps.stateDir, deps.clock, async (current) => {
     const checked = { ...current, lastCheckAt: checkedAt };
     // Only the skip for a running update does not count.
@@ -195,7 +194,7 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
       outcome = "skipped";
       message = `the update started at ${current.lastCheckAt} did not run; see ${log}`;
     } else {
-      launchArgv = [deps.node, join(deps.root, "dist", "bin.js"), "update", "--auto", target];
+      const launchArgv = [deps.node, join(deps.root, "dist", "bin.js"), "update", "--auto", target];
       try {
         await writeFile(log, "", { mode: 0o600 });
         await deps.launch(launchArgv, { log });
