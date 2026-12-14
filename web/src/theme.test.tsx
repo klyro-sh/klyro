@@ -74,9 +74,8 @@ describe("the theme switch", () => {
     expect(theme.value).toBe("dark");
   });
 
-  it("reads a junk or unreadable choice as System, and keeps a choice for the page while storage is off", () => {
-    localStorage.setItem("klyro.theme", "purple");
-    expect(getTheme()).toBe("system");
+  // A junk or unreadable stored value is theme.js's to ignore (test/design.test.ts); here the page only follows data-theme.
+  it("keeps a choice for the page while storage is off", () => {
     vi.stubGlobal("localStorage", {
       getItem: () => {
         throw new Error("storage is off");
@@ -85,11 +84,10 @@ describe("the theme switch", () => {
         throw new Error("storage is off");
       },
     });
-    expect(getTheme()).toBe("system");
-    // The switch still applies for the page's lifetime.
     stubOs(false);
     render(<App remote={false} />);
     const theme = screen.getByRole("combobox", { name: "Theme" }) as HTMLSelectElement;
+    expect(theme.value).toBe("system");
     fireEvent.change(theme, { target: { value: "dark" } });
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(getTheme()).toBe("dark");
