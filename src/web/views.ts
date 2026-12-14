@@ -2,7 +2,7 @@ import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
 import type { Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
-import { CLERK_SESSION, failedQuestionPull, isClerkMergeQuestion } from "../pipeline/clerk.js";
+import { CLERK_SESSION, failedQuestionPull, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
 import type { EventBus } from "../events/bus.js";
 import type { Escalation } from "../pipeline/state.js";
 import { activityJson } from "../sessions/activity.js";
@@ -241,7 +241,9 @@ export class WebViews {
    * The clerk's own entries (a merge question the inbox refused) match no
    * session: the clerk drops them on the first run that posts the question.
    * They link to the PR (`failedQuestionPull` reads it from the text the
-   * clerk wrote), since the question never reached the Decisions page. Each
+   * clerk wrote), since the question never reached the Decisions page. A PR
+   * waiting in review with no approval on its head (`review-stuck`) links to
+   * the PR the same way, through `reviewStuckPull`. Each
    * failing run writes them again, so their age shows a clerk that stopped.
    */
   private async stillStuck(rows: readonly SessionRow[]): Promise<NeedItem[]> {
@@ -250,11 +252,14 @@ export class WebViews {
     const items: NeedItem[] = [];
     for (const e of raised) {
       if (e.session === CLERK_SESSION) {
-        const pull = failedQuestionPull(e.text);
+        const stuck = e.state === "review-stuck";
+        const pull = stuck ? reviewStuckPull(e.text) : failedQuestionPull(e.text);
         const link = pull === undefined ? undefined : `https://github.com/${pull.owner}/${pull.repo}/pull/${pull.number}`;
         items.push({
           kind: "ticket",
-          text: `${e.text} (raised ${duration(now - e.at)} ago). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
+          text: stuck
+            ? `${e.text} (raised ${duration(now - e.at)} ago). Read the PR's review, then tell the track's manager what the worker should do.`
+            : `${e.text} (raised ${duration(now - e.at)} ago). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
           ...(link !== undefined ? { link } : {}),
         });
         continue;

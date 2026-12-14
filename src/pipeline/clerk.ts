@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
-import type { LinkedPull } from "../github/pulls.js";
+import type { LinkedPull, ReviewDecision } from "../github/pulls.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity } from "../sessions/activity.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
@@ -29,6 +29,8 @@ export const SETTLE_MS = 120_000;
 export const BLOCKED_REPORT_MS = 30 * 60_000;
 /** A green PR whose head lacks the quality gate this long, with its worker still busy, is reported. */
 export const GATE_REPORT_MS = 20 * 60_000;
+/** A green PR in review with no approval on its head this long, its worker not working, is reported to the manager. */
+export const REVIEW_STUCK_MS = 20 * 60_000;
 /**
  * A working ticket must lack a live worker this long before it is reported,
  * so a worker the runner starts during a clerk run is not reported as gone.
@@ -71,6 +73,34 @@ export function failedQuestionPull(text: string): IssueRef | undefined {
     return undefined;
   }
 }
+
+/**
+ * The text of the clerk's escalation for a PR that waits in review with no
+ * approval on its head. It starts with the PR, which `reviewStuckPull` reads
+ * back for the Now page's link. It holds no review text.
+ */
+export function reviewStuckText(pr: string, ticket: string, sha7: string, review: string): string {
+  return `${pr}: ${ticket} waits in review with no approval on ${sha7} (${review})`;
+}
+
+/** The PR a `reviewStuckText` names, or undefined for any other text. */
+export function reviewStuckPull(text: string): IssueRef | undefined {
+  const head = /^([^\s:]+#\d+): \S+ waits in review with no approval on /.exec(text)?.[1];
+  if (head === undefined) return undefined;
+  try {
+    return parseIssueRef(head);
+  } catch {
+    return undefined;
+  }
+}
+
+/** How a `review-stuck` event and escalation name the PR's review decision. */
+const REVIEW_WORDS: Readonly<Record<ReviewDecision, string>> = {
+  changes_requested: "changes requested",
+  review_required: "review required",
+  approved: "approved only on an older head",
+  none: "no review decision",
+};
 
 /** An error's message on one line, escaped and cut to MAX_REASON. */
 export function errorReason(error: unknown): string {
@@ -585,6 +615,7 @@ class TrackRun {
     this.watchGate(t, pr, pull, gateGaps, green, workerBusy);
     // The worker runs the scenario after the quality gate, so its wait starts there.
     this.watchScenario(t, pr, pull, scenario, green && gateGaps.length === 0, workerBusy);
+    this.watchReview(t, pr, pull, ticket.status === "review" && green && !approved && !pull.conflicting && pull.mergeState !== "dirty" && gateGaps.length === 0, scenario, workerBusy);
 
     if (!(approved && green && mergeable)) {
       // Blocked while green, or blocked with checks pending: a required check
@@ -976,6 +1007,49 @@ class TrackRun {
     return !workerBusy || this.now - since.since >= GATE_REPORT_MS;
   }
 
+  /**
+   * Tells the manager once per head that a green PR in review, past its gates,
+   * has had no approval on its head for REVIEW_STUCK_MS while its worker is not
+   * working, and raises it to the owner ESCALATE_MS after that while it still
+   * stands. `waiting` is everything but the scenario, which is checked here:
+   * an unread scenario keeps the wait as it is and says nothing this run.
+   */
+  private watchReview(t: string, pr: string, pull: LinkedPull, waiting: boolean, scenario: ScenarioCheck, workerBusy: boolean): void {
+    const key = pr.toLowerCase();
+    const timer = `${key}#review`;
+    if (waiting && scenario.state === "unread") return;
+    if (!waiting || scenario.state === "missing") {
+      delete this.state.gateMissingSince[timer];
+      return;
+    }
+    let since = this.state.gateMissingSince[timer];
+    if (since === undefined || since.head !== pull.headSha) since = this.state.gateMissingSince[timer] = { head: pull.headSha, since: this.now };
+    if (workerBusy) return;
+    const sentKey = `review-stuck:${key}:${pull.headSha}`;
+    const sha7 = pull.headSha.slice(0, 7);
+    const review = REVIEW_WORDS[pull.reviewDecision];
+    if (this.now - since.since >= REVIEW_STUCK_MS) {
+      this.emit(sentKey, {
+        type: "review-stuck",
+        ticket: t,
+        pr,
+        detail: `${pr} is green on ${sha7} and has had no approval on that head for ${Math.round((this.now - since.since) / 60_000)} minutes (${review}); ${t}'s worker is not working on it. Have the worker fix each confirmed finding, or contest it in its thread, or in a PR comment quoting its id when it has no thread`,
+      });
+    }
+    const sentAt = this.state.sent[sentKey];
+    if (sentAt !== undefined && this.now - sentAt >= ESCALATE_MS) {
+      this.state.escalated[sentKey] = {
+        track: formatIssueRef(this.track),
+        ticket: t,
+        session: CLERK_SESSION,
+        state: "review-stuck",
+        since: since.since,
+        at: sentAt,
+        text: reviewStuckText(pr, t, sha7, review),
+      };
+    }
+  }
+
   private notReady(key: string, keepBlocked = false): void {
     delete this.state.readySince[key];
     if (!keepBlocked) delete this.state.blockedSince[key];
@@ -1072,6 +1146,7 @@ class TrackRun {
       delete this.state.blockedSince[pr.toLowerCase()];
       delete this.state.gateMissingSince[pr.toLowerCase()];
       delete this.state.gateMissingSince[`${pr.toLowerCase()}#scenario`];
+      delete this.state.gateMissingSince[`${pr.toLowerCase()}#review`];
       delete this.state.dependencies[pr.toLowerCase()];
       delete this.state.scenarios[pr.toLowerCase()];
       delete this.state.scenarioTold[pr.toLowerCase()];

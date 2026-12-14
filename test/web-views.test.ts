@@ -220,6 +220,20 @@ describe("Now view", () => {
     expect(needs.some((n) => n.text.startsWith("o/r#7: worker quiet"))).toBe(false);
   });
 
+  it("shows the clerk's review-stuck escalation with what to do, linked to the PR", async () => {
+    const w = await world();
+    const text = "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)";
+    w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "review-stuck", since: 0, at: w.clock.now() - 25 * 60_000, text }]);
+    const raised = (await w.views.now()).needsYou.filter((n) => n.text.startsWith(text));
+    expect(raised).toEqual([
+      {
+        kind: "ticket",
+        text: `${text} (raised 25 min ago). Read the PR's review, then tell the track's manager what the worker should do.`,
+        link: "https://github.com/o/r/pull/10",
+      },
+    ]);
+  });
+
   it("warns at once when the manager itself waits on a prompt or went quiet", async () => {
     const w = await world();
     w.setSessions([

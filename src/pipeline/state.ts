@@ -46,7 +46,7 @@ const stateSchema = z.strictObject({
   readySince: z.record(z.string(), headSince).default({}),
   /** Per PR: since when GitHub has blocked an approved, green PR on this head. */
   blockedSince: z.record(z.string(), headSince).default({}),
-  /** Per PR: since when its head has been green without passing the quality gate or, under `<pr>#scenario`, the scenario. */
+  /** Per PR: since when its head has been green without passing the quality gate or, under `<pr>#scenario`, the scenario, or, under `<pr>#review`, since when it has waited in review with no approval on its head. */
   gateMissingSince: z.record(z.string(), headSince).default({}),
   /** Tickets the clerk moved to held to ask the owner about a merge. */
   heldForMerge: z.record(z.string(), z.number()).default({}),

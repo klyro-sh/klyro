@@ -13,7 +13,7 @@ import { digestOf, MAX_EVIDENCE, MAX_FACT } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
-import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
+import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { QUIET_MS } from "../src/sessions/activity.js";
 import { PipelineRunner } from "../src/pipeline/runner.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
@@ -2758,6 +2758,216 @@ describe("clerk", () => {
     expect((await w.log()).map((e) => e.type)).toEqual(["ready-low"]);
   });
 
+  describe("a PR that waits in review with no approval on its head", () => {
+    const DETAIL =
+      "o/r#10 is green on aaaaaaa and has had no approval on that head for 20 minutes (review required); o/r#2's worker is not working on it. Have the worker fix each confirmed finding, or contest it in its thread, or in a PR comment quoting its id when it has no thread";
+    const worker = (state: string): SessionView => ({
+      record: { name: "w-2", role: "worker", ref: "o/r#2", cwd: "/w", startedAt: new Date(0).toISOString() },
+      state: "running",
+      activity: { state, since: 0 } as NonNullable<SessionView["activity"]>,
+    });
+    const setup = async (
+      activity: string | undefined = "idle",
+      fields: Parameters<FakeGitHub["addPull"]>[1] = {},
+      labels = ["klyro:review"],
+      switches: Record<string, string> = {},
+    ) => {
+      const w = await world({ "o/r#2": labels }, { autoMerge: "true", readyFloor: "0", ...switches });
+      const pull = w.gh.addPull("o/r#10", { closes: ["o/r#2"], reviews: [], reviewDecision: "REVIEW_REQUIRED", ...fields });
+      if (activity !== undefined) w.sessions.push(worker(activity));
+      const stuck = async () => (await w.log()).filter((e) => e.type === "review-stuck");
+      const saved = () => new ClerkStateStore(join(w.dir, "clerk.json")).read();
+      return { ...w, pull, stuck, saved };
+    };
+    const approve = (pull: { reviews: unknown; reviewDecision: string | null }, head: string) => {
+      pull.reviews = [{ state: "APPROVED", oid: head }];
+      pull.reviewDecision = "APPROVED";
+    };
+    /** Runs the clerk `runs` times, advancing `ms` before each run but the first. */
+    const runs = async (w: { clerk: () => Clerk; clock: FakeClock }, n: number, ms: number) => {
+      for (let i = 0; i < n; i++) {
+        if (i > 0) w.clock.advance(ms);
+        await w.clerk().run();
+      }
+    };
+
+    it("tells the manager once per head once its worker is idle for REVIEW_STUCK_MS, with no review text", async () => {
+      const w = await setup();
+      await w.clerk().run();
+      w.clock.advance(REVIEW_STUCK_MS);
+      await w.clerk().run();
+      await w.clerk().run();
+      const first = await w.stuck();
+      expect(first.map((e) => e.detail)).toEqual([DETAIL]);
+      expect(first[0]).toMatchObject({ type: "review-stuck", ticket: "o/r#2", pr: "o/r#10" });
+
+      w.pull.headRefOid = NEW_HEAD;
+      await w.clerk().run();
+      w.clock.advance(REVIEW_STUCK_MS);
+      await w.clerk().run();
+      const both = await w.stuck();
+      expect(both).toHaveLength(2);
+      expect(both[1]?.detail).toContain(`green on ${NEW_HEAD.slice(0, 7)} `);
+      expect(w.gh.merges).toEqual([]);
+    });
+
+    it("sends nothing while the worker is working", async () => {
+      const w = await setup("working");
+      await runs(w, 3, REVIEW_STUCK_MS);
+      expect(await w.stuck()).toEqual([]);
+    });
+
+    it("sends the same with no live worker", async () => {
+      const w = await setup(undefined);
+      await runs(w, 2, REVIEW_STUCK_MS);
+      expect((await w.stuck()).map((e) => e.detail)).toEqual([DETAIL]);
+    });
+
+    it("sends nothing for an approved head, including one approved after the wait began", async () => {
+      const w = await setup("idle", { reviews: [{ state: "APPROVED", oid: HEAD }], reviewDecision: "APPROVED" });
+      await runs(w, 3, REVIEW_STUCK_MS);
+      expect(await w.stuck()).toEqual([]);
+
+      const late = await setup();
+      await late.clerk().run();
+      late.clock.advance(REVIEW_STUCK_MS - 1);
+      approve(late.pull, HEAD);
+      await late.clerk().run();
+      late.clock.advance(1);
+      await late.clerk().run();
+      expect(await late.stuck()).toEqual([]);
+    });
+
+    it("counts a head approval GitHub's review decision does not, and a standing change request", async () => {
+      const required = await setup("idle", { reviews: [{ state: "APPROVED", oid: HEAD }], reviewDecision: "REVIEW_REQUIRED" });
+      await runs(required, 3, REVIEW_STUCK_MS);
+      const one = await required.stuck();
+      expect(one).toHaveLength(1);
+      expect(one[0]?.detail).toContain("(review required)");
+
+      const changes = await setup("idle", { reviews: [{ state: "APPROVED", oid: HEAD }], reviewDecision: "CHANGES_REQUESTED" });
+      await runs(changes, 3, REVIEW_STUCK_MS);
+      const asked = await changes.stuck();
+      expect(asked).toHaveLength(1);
+      expect(asked[0]?.detail).toContain("(changes requested)");
+      expect(changes.gh.merges).toEqual([]);
+    });
+
+    it("sends nothing for a held ticket, a conflicting PR, pending CI or a failed quality gate", async () => {
+      for (const w of [
+        await setup("idle", {}, ["klyro:held"]),
+        await setup("idle", { mergeStateStatus: "DIRTY" }),
+        await setup("idle", { checks: "PENDING" }),
+        await setup("idle", { gate: "none" }),
+      ]) {
+        await runs(w, 3, REVIEW_STUCK_MS);
+        expect(await w.stuck()).toEqual([]);
+        expect(w.gh.merges).toEqual([]);
+      }
+    });
+
+    it("keeps its wait and says nothing while the scenario cannot be read, then sends on the run that reads it", async () => {
+      const brief = { ...BRIEF, sections: { ...BRIEF.sections, Scenario: "1. Run `klyro x`." } };
+      const w = await setup("idle", {}, ["klyro:review"], { scenarioBeforeMerge: "true" });
+      w.gh.issue("o/r#2").body = withBrief("", brief, briefHash(brief, parseIssueRef("o/r#2")));
+      const outcome = settleScenario({ version: 1, head: HEAD, steps: [{ step: "Run it", result: "passed", observed: "y" }] }, "1. Run `klyro x`.");
+      w.gh.statuses.push({ repo: "o/r", sha: HEAD, context: "klyro/scenario", state: outcome.state, description: outcome.description, creator: "owner" });
+      await w.clerk().run();
+      const first = (await w.saved()).gateMissingSince["o/r#10#review"];
+      expect(first).toEqual({ head: HEAD, since: w.clock.now() });
+
+      // Forget the scenario read, so the next run must read the brief again, and fail it.
+      const store = new ClerkStateStore(join(w.dir, "clerk.json"));
+      const state = await store.read();
+      state.scenarios = {};
+      await store.write(state, w.clock.now());
+      w.clerkFail.readBrief = new Error("GitHub is down");
+      w.clock.advance(REVIEW_STUCK_MS);
+      await w.clerk().run();
+      w.clock.advance(ESCALATE_MS);
+      await w.clerk().run();
+      expect(await w.stuck()).toEqual([]);
+      const kept = await w.saved();
+      expect(kept.gateMissingSince["o/r#10#review"]).toEqual(first);
+      expect(Object.values(kept.escalated).filter((e) => e.state === "review-stuck")).toEqual([]);
+
+      w.clerkFail.readBrief = undefined;
+      await w.clerk().run();
+      expect(await w.stuck()).toHaveLength(1);
+    });
+
+    it("starts the wait over after a run that finds the PR not waiting", async () => {
+      const w = await setup();
+      await w.clerk().run();
+      w.clock.advance(REVIEW_STUCK_MS / 2);
+      w.pull.checks = "PENDING";
+      await w.clerk().run();
+      expect((await w.saved()).gateMissingSince["o/r#10#review"]).toBeUndefined();
+      w.pull.checks = "SUCCESS";
+      await w.clerk().run();
+      w.clock.advance(REVIEW_STUCK_MS - 1);
+      await w.clerk().run();
+      expect(await w.stuck()).toEqual([]);
+      w.clock.advance(1);
+      await w.clerk().run();
+      expect(await w.stuck()).toHaveLength(1);
+    });
+
+    it("raises it to the owner ESCALATE_MS after the event while it stands, and drops it once the head is approved", async () => {
+      const w = await setup();
+      await w.clerk().run();
+      w.clock.advance(REVIEW_STUCK_MS);
+      await w.clerk().run();
+      const sentAt = w.clock.now();
+      const since = sentAt - REVIEW_STUCK_MS;
+      expect(await w.stuck()).toHaveLength(1);
+      w.clock.advance(ESCALATE_MS - 1);
+      await w.clerk().run();
+      expect((await w.saved()).escalated).toEqual({});
+
+      w.clock.advance(1);
+      await w.clerk().run();
+      expect(Object.values((await w.saved()).escalated)).toEqual([
+        {
+          track: TRACK,
+          ticket: "o/r#2",
+          session: "clerk",
+          state: "review-stuck",
+          since,
+          at: sentAt,
+          text: "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)",
+        },
+      ]);
+      expect(reviewStuckPull(reviewStuckText("o/r#10", "o/r#2", "aaaaaaa", "review required"))).toEqual(parseIssueRef("o/r#10"));
+      expect(reviewStuckPull("o/r#10: the merge question for o/r#2 could not be posted to the inbox (x)")).toBeUndefined();
+
+      approve(w.pull, HEAD);
+      await w.clerk().run();
+      expect((await w.saved()).escalated).toEqual({});
+      expect(await w.stuck()).toHaveLength(1);
+    });
+
+    it("raises nothing to the owner once the worker is working again", async () => {
+      const w = await setup();
+      await runs(w, 2, REVIEW_STUCK_MS);
+      expect(await w.stuck()).toHaveLength(1);
+      w.sessions[0] = worker("working");
+      w.clock.advance(ESCALATE_MS);
+      await w.clerk().run();
+      expect(Object.values((await w.saved()).escalated).filter((e) => e.state === "review-stuck")).toEqual([]);
+    });
+
+    it("leaves no review wait behind once the PR merges", async () => {
+      const w = await setup();
+      await w.clerk().run();
+      expect((await w.saved()).gateMissingSince["o/r#10#review"]).toBeDefined();
+      approve(w.pull, HEAD);
+      await runs(w, 3, SETTLE_MS);
+      expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
+      expect(Object.keys((await w.saved()).gateMissingSince)).not.toContain("o/r#10#review");
+    });
+  });
+
   it("changes nothing on a dry run", async () => {
     const w = await world({ "o/r#2": ["klyro:working"] }, { autoMerge: "true" });
     w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
@@ -2820,6 +3030,13 @@ describe("EventBus", () => {
     expect(await bus.cursor(track)).toBe(0);
     await bus.setCursor(track, 7);
     expect(await bus.cursor(track)).toBe(7);
+  });
+
+  it("takes a review-stuck event and reads it back", async () => {
+    expect(EVENT_TYPES).toContain("review-stuck");
+    const bus = new EventBus({ dir: await tempDir(), clock: new FakeClock() });
+    await bus.append(track, [{ type: "review-stuck", ticket: "o/r#2", pr: "o/r#10", detail: "d" }]);
+    expect((await bus.read(track)).map((e) => [e.type, e.pr, e.detail])).toEqual([["review-stuck", "o/r#10", "d"]]);
   });
 
   it("skips a torn line and keeps numbering after trimming", async () => {
