@@ -552,7 +552,9 @@ function ghResultReason(command: string, stripped: string, part: string, afterPi
     const found = read(base === undefined ? file : resolve(base, file));
     if (found.kind === "text") {
       if (found.text.includes(RESULT_TEXT)) return GH_RESULT_REASON;
-    } else if (found.kind !== "unreadable" && comment) {
+    } else if (comment) {
+      // Not a regular file, too big, or not readable yet: the same call may
+      // write it before gh reads it.
       return GH_RESULT_REASON;
     }
   }

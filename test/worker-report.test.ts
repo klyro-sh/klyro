@@ -131,6 +131,14 @@ describe("klyro worker report", () => {
     await refused(w, outside, "is not a file in this worker's worktree");
   });
 
+  it("refuses a file below a folder, whose folder could be swapped for a symlink", async () => {
+    const w = await world();
+    await mkdir(join(w.worktree, "d"));
+    await writeFile(join(w.worktree, "d", "r.md"), "Found X");
+    await refused(w, "d/r.md", "is not a file in this worker's worktree; pass the name of a file in its top folder");
+    await refused(w, join(w.worktree, "d", "r.md"), "is not a file in this worker's worktree");
+  });
+
   it("refuses a symlink in the worktree pointing outside it", async () => {
     const w = await world();
     const outside = join(await tempDir(), "secret.md");
@@ -259,7 +267,7 @@ describe("readResultFile", () => {
 
   it("opens the file with O_NOFOLLOW and reads it", async () => {
     const s = await setup();
-    expect(await readResultFile(s.worktree, "r.md", s.worktree, s.fs)).toBe("Found X");
+    expect(await readResultFile(s.worktree, "r.md", s.fs)).toBe("Found X");
     expect(s.flags).toHaveLength(1);
     expect((s.flags[0] ?? 0) & constants.O_NOFOLLOW).toBe(constants.O_NOFOLLOW);
   });
@@ -269,7 +277,7 @@ describe("readResultFile", () => {
     const outside = join(await realpath(await tempDir()), "x.md");
     await writeFile(outside, "outside");
     const fs: ResultFileSystem = { ...s.fs, realpath: async (path) => (path === s.requested && s.count() >= 1 ? outside : s.fs.realpath(path)) };
-    await expect(readResultFile(s.worktree, "r.md", s.worktree, fs)).rejects.toThrow("changed while Klyro read it");
+    await expect(readResultFile(s.worktree, "r.md", fs)).rejects.toThrow("changed while Klyro read it");
   });
 
   it("refuses when the path names another file after the open", async () => {
@@ -281,7 +289,7 @@ describe("readResultFile", () => {
         return { dev: real.dev, ino: real.ino + 1 };
       },
     };
-    await expect(readResultFile(s.worktree, "r.md", s.worktree, fs)).rejects.toThrow("changed while Klyro read it");
+    await expect(readResultFile(s.worktree, "r.md", fs)).rejects.toThrow("changed while Klyro read it");
   });
 
   it("refuses when the path became a symlink before the open", async () => {
@@ -292,6 +300,6 @@ describe("readResultFile", () => {
         throw Object.assign(new Error("too many symbolic links"), { code: "ELOOP" });
       },
     };
-    await expect(readResultFile(s.worktree, "r.md", s.worktree, fs)).rejects.toThrow("changed while Klyro read it");
+    await expect(readResultFile(s.worktree, "r.md", fs)).rejects.toThrow("changed while Klyro read it");
   });
 });

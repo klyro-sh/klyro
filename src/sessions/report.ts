@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import type { Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
 import type { TrackService } from "../tracks/service.js";
@@ -46,16 +46,21 @@ function inside(root: string, path: string): boolean {
 
 /**
  * Reads a result file the worker wrote in its worktree, from outside the
- * sandbox. The file's real path must be inside the worktree's real path; it
- * is opened without following a symlink, must be a regular file with one
- * link and at most MAX_RESULT_BYTES, and must still be the same file, inside
- * the worktree, after the open. No refusal quotes the file's text.
+ * sandbox. `file` is a plain name in the worktree's top folder: a folder in
+ * the path could be swapped for a symlink between the checks and the open,
+ * and O_NOFOLLOW guards only the last part. The worker cannot replace the
+ * worktree itself, as it cannot write its parent. The file's real path must
+ * be inside the worktree's real path; it is opened without following a
+ * symlink, must be a regular file with one link and at most
+ * MAX_RESULT_BYTES, and must still be the same file, inside the worktree,
+ * after the open. No refusal quotes the file's text.
  */
-export async function readResultFile(worktree: string, file: string, cwd: string, fs: ResultFileSystem = nodeResultFileSystem): Promise<string> {
-  const root = await fs.realpath(worktree);
-  const requested = resolve(cwd, file);
-  const outside = () => new Refusal(`${file} is not a file in this worker's worktree`);
+export async function readResultFile(worktree: string, file: string, fs: ResultFileSystem = nodeResultFileSystem): Promise<string> {
+  const outside = () => new Refusal(`${file} is not a file in this worker's worktree; pass the name of a file in its top folder`);
   const changed = () => new Refusal(`${file} changed while Klyro read it`);
+  if (file === "" || file.includes("/") || file.includes("\\")) throw outside();
+  const root = await fs.realpath(worktree);
+  const requested = join(root, file);
   let real: string;
   try {
     real = await fs.realpath(requested);
@@ -135,7 +140,7 @@ export async function reportResult(deps: ReportDeps, file: string): Promise<stri
   const [root, here] = await Promise.all([fs.realpath(worktree.path), fs.realpath(cwd)]);
   if (!inside(root, here)) throw new Refusal("klyro worker report runs from this worker's worktree");
 
-  const text = await readResultFile(worktree.path, file, cwd, fs);
+  const text = await readResultFile(worktree.path, file, fs);
   if (text.trim() === "") throw new Refusal(`${file} is empty`);
   if (SECRET_PATTERNS.some((pattern) => text.includes(pattern))) throw new Refusal("the result looks like it holds a token or key; take it out");
 

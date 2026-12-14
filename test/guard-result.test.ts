@@ -64,6 +64,9 @@ describe("the guard keeps the result marker to klyro worker report", () => {
   it("refuses a file it cannot check on a comment-posting call", () => {
     expect(guardBash("gh pr comment 5 --body-file f", "worker", special())).toBe(REASON);
     expect(guardBash("gh pr comment 5 --body-file big.md", "worker", special())).toBe(REASON);
+    // A file the same call writes does not exist yet when the hook reads it.
+    expect(guardBash("cp r.md post.md && gh issue comment 2 --body-file post.md", "worker", context)).toBe(REASON);
+    expect(guardBash("gh api repos/o/r/issues/2/comments -F body=@later.md", "worker", context)).toBe(REASON);
   });
 
   it("refuses a real FIFO without blocking", async () => {

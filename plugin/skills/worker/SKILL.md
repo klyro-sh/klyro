@@ -51,7 +51,7 @@ You deliver one ticket as one pull request. The ticket and your worktree are in 
 
 When the brief says `ships: none`, the ticket changes no files in a repo (an investigation, a data fix). Open no PR and skip sections 3 to 7:
 
-1. Write the result to a plainly named file in your worktree: what was done, the evidence, and one line per `## Acceptance` item. Never put a token or key in it.
+1. Write the result to a plainly named file in the top folder of your worktree (`result.md`, not `notes/result.md`): what was done, the evidence, and one line per `## Acceptance` item. Never put a token or key in it.
 2. Run `klyro worker report --file <file>` as its own command. It posts the file as the ticket's result comment and moves the ticket from working to review; the owner accepts it in the inbox.
 3. Delete the file, then write `RESULT REPORTED: <comment link>` as the first line of your message and end your turn.
 
