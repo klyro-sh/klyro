@@ -17,6 +17,7 @@ import {
   parseDecision,
   type PostedDecision,
   postSchema,
+  REPO_TRUST_ASK_EACH_TIME,
 } from "./model.js";
 
 export class DecisionError extends Error {
@@ -221,7 +222,7 @@ export class DecisionStore {
       const decision = await this.get(id);
       if (decision.status === "withdrawn") return decision;
       if (decision.acted !== undefined) throw new DecisionError(`${id} was already acted on; it cannot be withdrawn`);
-      if (options.keepDeclined === true && isRepoTrustDecision(decision) && decision.status === "answered" && decision.answer?.chosen === "ask-each-time") {
+      if (options.keepDeclined === true && isRepoTrustDecision(decision) && decision.status === "answered" && decision.answer?.chosen === REPO_TRUST_ASK_EACH_TIME) {
         throw new DecisionError(`${id}: the owner chose to be asked for each folder; only they change that answer, in the inbox`);
       }
       const next: Decision = { ...decision, status: "withdrawn", withdrawn: { reason, at: new Date(this.deps.clock.now()).toISOString() } };

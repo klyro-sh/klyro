@@ -51,6 +51,9 @@ export const trustSchema = z.strictObject({
 });
 export type TrustTarget = z.infer<typeof trustSchema>;
 
+/** The option of a standing folder-trust approval by which the owner declines it. */
+export const REPO_TRUST_ASK_EACH_TIME = "ask-each-time";
+
 /** Whether `text` names a repository as `owner/repo`, as GitHub names allow, with a repo part other than `.` and `..`. */
 export function isRepoName(text: string): boolean {
   if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(text)) return false;

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Inbox } from "../decisions/inbox.js";
-import type { Decision } from "../decisions/model.js";
+import { type Decision, REPO_TRUST_ASK_EACH_TIME } from "../decisions/model.js";
 
 export { isRepoName } from "../decisions/model.js";
 
@@ -18,7 +18,7 @@ export const REPO_TRUST_MS = REPO_TRUST_DAYS * 24 * 60 * 60_000;
 
 /** The option the owner signs to grant the approval, and the one that ends it. */
 export const STANDING = "standing";
-export const ASK_EACH_TIME = "ask-each-time";
+export const ASK_EACH_TIME = REPO_TRUST_ASK_EACH_TIME;
 
 /** The effect text of the option the owner signed (decision repo-level-folder-trust), word for word. */
 export const STANDING_EFFECT =
