@@ -25,7 +25,7 @@ import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
 import { safeText } from "./text.js";
 import { ClerkStateStore } from "./pipeline/state.js";
-import { screenLines } from "./pipeline/watchdog.js";
+import { screenLines } from "./sessions/screen-redact.js";
 import { Tmux } from "./sessions/tmux.js";
 import { claudeProjectsDir, readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
 import { backendUrl, checkServe, ServeRecordStore } from "./remote/serve.js";
