@@ -325,7 +325,7 @@ export async function checkAutoUpdate(deps: Pick<DoctorDeps, "paths">): Promise<
     };
   }
   if (state.skips >= SKIP_THRESHOLD) {
-    return { status: "warn", detail: `skipped the last ${state.skips} checks: ${redactUrl(state.last?.message ?? "")}`, fixes };
+    return { status: "warn", detail: `skipped the last ${state.skips} checks: ${redactUrl(state.skipReason ?? state.last?.message ?? "")}`, fixes };
   }
   const checked = state.lastCheckAt !== undefined ? `last checked ${state.lastCheckAt}` : "not checked yet";
   return { status: "ok", detail: `on, every ${intervalMinutes} minutes; ${checked}` };

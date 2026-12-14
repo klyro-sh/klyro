@@ -31,6 +31,8 @@ export interface AutoState {
   readonly lastCheckAt?: string;
   readonly last?: { readonly outcome: AutoOutcome; readonly message: string };
   readonly skips: number;
+  /** Why the last counted skip happened; kept while a started run is out, so a warning still names it. */
+  readonly skipReason?: string;
   readonly failed?: { readonly commit: string; readonly at: string; readonly message: string };
 }
 
@@ -38,6 +40,7 @@ const autoStateSchema = z.object({
   lastCheckAt: z.string().optional(),
   last: z.object({ outcome: z.enum(["current", "started", "skipped", "waiting"]), message: z.string() }).optional(),
   skips: z.number().int().min(0).default(0),
+  skipReason: z.string().optional(),
   failed: z.object({ commit: z.string(), at: z.string(), message: z.string() }).optional(),
 });
 
@@ -77,6 +80,7 @@ function stripUndefined(data: z.infer<typeof autoStateSchema>): AutoState {
     skips: data.skips,
     ...(data.lastCheckAt !== undefined ? { lastCheckAt: data.lastCheckAt } : {}),
     ...(data.last !== undefined ? { last: data.last } : {}),
+    ...(data.skipReason !== undefined ? { skipReason: data.skipReason } : {}),
     ...(data.failed !== undefined ? { failed: data.failed } : {}),
   };
 }
@@ -103,6 +107,7 @@ async function writeAutoState(stateDir: string, state: AutoState): Promise<void>
     ...(state.lastCheckAt !== undefined ? { lastCheckAt: state.lastCheckAt } : {}),
     ...(state.last !== undefined ? { last: { outcome: state.last.outcome, message: redactUrl(state.last.message) } } : {}),
     skips: state.skips,
+    ...(state.skips > 0 && state.skipReason !== undefined ? { skipReason: redactUrl(state.skipReason) } : {}),
     ...(state.failed !== undefined ? { failed: { ...state.failed, message: redactUrl(state.failed.message) } } : {}),
   };
   await writeFileAtomic(autoFile(stateDir), `${JSON.stringify(clean)}\n`);
@@ -131,9 +136,9 @@ export function nextCheckAt(state: AutoState, intervalMinutes: number): string |
  * a reason other than the build still reaches the doctor's threshold.
  */
 function withOutcome(state: AutoState, outcome: AutoOutcome, message: string): AutoState {
-  const skips =
-    outcome === "skipped" ? (message === RUNNING_MESSAGE ? state.skips : state.skips + 1) : outcome === "started" ? state.skips : 0;
-  return { ...state, last: { outcome, message }, skips };
+  const counted = outcome === "skipped" && message !== RUNNING_MESSAGE;
+  const skips = counted ? state.skips + 1 : outcome === "skipped" || outcome === "started" ? state.skips : 0;
+  return { ...state, last: { outcome, message }, skips, ...(counted ? { skipReason: message } : {}) };
 }
 
 export interface AutoUpdateDeps {
@@ -268,7 +273,7 @@ export async function recordRun(stateDir: string, clock: Clock, record: RunRecor
       case "failed":
         return { ...current, failed: { commit: record.commit, at: new Date(clock.now()).toISOString(), message: firstLine(record.message) } };
       case "skipped":
-        return { ...current, last: { outcome: "skipped", message: firstLine(record.message) }, skips: current.skips + 1 };
+        return { ...current, last: { outcome: "skipped", message: firstLine(record.message) }, skips: current.skips + 1, skipReason: firstLine(record.message) };
       case "locked":
         return { ...current, last: { outcome: "skipped", message: RUNNING_MESSAGE } };
     }

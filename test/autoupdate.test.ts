@@ -566,7 +566,11 @@ describe("klyro update --scheduled and --auto", () => {
     for (let i = 1; i <= 3; i += 1) {
       const run = await cli(root, paths, ["--auto", target], { answer: fetch128 });
       expect(run.failed).toBe(true);
-      expect(await readAutoState(paths.stateDir)).toEqual({ last: { outcome: "skipped", message: "git fetch failed: fatal: unable to access 'https://***@github.com/o/r/': denied" }, skips: i });
+      expect(await readAutoState(paths.stateDir)).toEqual({
+        last: { outcome: "skipped", message: "git fetch failed: fatal: unable to access 'https://***@github.com/o/r/': denied" },
+        skips: i,
+        skipReason: "git fetch failed: fatal: unable to access 'https://***@github.com/o/r/': denied",
+      });
     }
     // Each launch of the same commit keeps the count, so a run that keeps failing reaches the doctor's warning.
     const relaunch = await world(root);
@@ -574,6 +578,11 @@ describe("klyro update --scheduled and --auto", () => {
     await writeFile(autoFile(relaunch.stateDir), await readFile(autoFile(paths.stateDir), "utf8"));
     expect((await relaunch.tick()).outcome).toBe("started");
     expect((await relaunch.state()).skips).toBe(3);
+    // The warning still names why the checks were skipped, not the run just started.
+    const relaunchPaths = await pathsFor(relaunch.stateDir, { updates: { auto: true } });
+    expect((await checkAutoUpdate({ paths: relaunchPaths })).detail).toBe(
+      "skipped the last 3 checks: git fetch failed: fatal: unable to access 'https://***@github.com/o/r/': denied",
+    );
     expect(await readFile(autoFile(paths.stateDir), "utf8")).not.toContain("secret");
     const doctor = await checkAutoUpdate({ paths });
     expect(doctor.detail).toContain("https://***@github.com/o/r");

@@ -384,7 +384,7 @@ describe("All settings", () => {
     expect(byKey.get("watchdog.capPerHour")).toMatchObject({ type: "integer", min: 1, max: 6, set: false, value: "1" });
     expect(byKey.get("watchdog.stopAfter")).toMatchObject({ type: "integer", min: 1, max: 10, set: false, value: "2" });
     expect(byKey.get("updates.auto")).toMatchObject({ type: "boolean", group: "updates", signed: true });
-    expect(byKey.get("updates.intervalMinutes")).toMatchObject({ type: "number", group: "updates", signed: false });
+    expect(byKey.get("updates.intervalMinutes")).toMatchObject({ type: "integer", group: "updates", signed: false });
   });
 
   it("marks the keys that weaken a safety check", () => {
