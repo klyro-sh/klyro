@@ -444,7 +444,7 @@ class TrustWatch {
   private async standing(session: SessionView, trust: TrustTarget, track: string): Promise<boolean> {
     const use = await this.standingUse(session, trust);
     if (use === undefined) return false;
-    const checked = await standingProblem(this.deps.stateDir, this.state, use.record, trust.folder);
+    const checked = await standingProblem(this.deps.stateDir, this.state, use);
     if ("reason" in checked) return this.notCovered(use, checked.reason);
     if (this.dry) {
       this.act(`press "Yes, I trust this folder" in ${use.record.name} (${standingHow(use)})`);
@@ -609,10 +609,9 @@ function standingHow(use: Pick<StandingUse, "approval" | "repo">): string {
 async function standingProblem(
   stateDir: string,
   state: ClerkState,
-  record: SessionView["record"],
-  folder: string,
+  use: Pick<StandingUse, "record" | "folder" | "ticket">,
 ): Promise<{ readonly reason: string } | { readonly real: string }> {
-  const ticket = parseIssueRef(record.ref);
+  const { record, folder, ticket } = use;
   const ref = formatIssueRef(ticket);
   const info = state.tickets[ref.toLowerCase()];
   if (info === undefined || info.closed || info.status !== "working") return { reason: "its ticket is not working" };
