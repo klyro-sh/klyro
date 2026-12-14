@@ -197,7 +197,7 @@ The same server exposes a versioned JSON API (`/api/v1`) with an OpenAPI documen
 
 ### Connect an MCP client
 
-Your own Claude Code, or another MCP client you start, can read Klyro through a read-only MCP server over stdio. Run `klyro mcp --install`: it prints the `claude mcp add` command to run, and changes nothing itself. The five tools read your tracks and their switches, a track's tickets, one ticket with its brief, the decision inbox, and one decision. Klyro's own sessions cannot start it; they read the same with the CLI.
+Your own Claude Code, or another MCP client you start, can use Klyro through an MCP server over stdio. Run `klyro mcp --install`: it prints the `claude mcp add` command to run, and changes nothing itself. Five tools read your tracks and their switches, a track's tickets, one ticket with its brief, the decision inbox, and one decision. Three write only local records, as you: a finding, a friction entry, and withdrawing a decision that has no answer yet. Klyro's own sessions cannot start it; they use the CLI.
 
 ## Your phone, over Tailscale
 

@@ -1,16 +1,21 @@
 import { mkdir, readdir, readFile, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 import { AwayMode, SENT_KEEP, inWindow, recordSent, wasSentByKlyro } from "../src/away.js";
 import { buildProgram } from "../src/cli.js";
 
 type BuildDeps = Parameters<typeof buildProgram>[0];
 import { parseConfig } from "../src/config.js";
+import { mcpWriteServices } from "../src/commands/mcp.js";
+import { type ContextDeps, mcpServices } from "../src/context.js";
 import { runDoctor } from "../src/doctor.js";
 import type { KlyroEvent } from "../src/events/bus.js";
 import { FindingStore, findingsFile } from "../src/findings.js";
 import { type FrictionEntry, FrictionLog } from "../src/friction.js";
 import { type Runner, runProcess } from "../src/exec.js";
+import { createMcpServer } from "../src/mcp/server.js";
 import { sessionStartContext } from "../src/plugin/hooks.js";
 import { recurrences, stageTimes, writeScorecard } from "../src/scorecard.js";
 import { localDate, snapshotDir, takeSnapshot } from "../src/snapshot.js";
@@ -498,7 +503,8 @@ describe("owner-reported friction", () => {
     const prompt = () => runner.calls.filter((c) => c.args.includes("new-session")).at(-1)?.args.join(" ") ?? "";
     /** How many times Klyro asked GitHub through gh. */
     const ghCalls = () => runner.calls.filter((c) => c.program === "gh").length;
-    return { paths, clock, tmux, github, ghCalls, run, lines, starts, daily, log, ranToday, configure, prompt };
+    const deps: ContextDeps = { env: { CLAUDE_CONFIG_DIR: paths.stateDir, ...options.env }, paths, clock, run: runner.run };
+    return { paths, clock, tmux, github, ghCalls, run, lines, starts, daily, log, ranToday, configure, prompt, deps };
   }
 
   it("marks the entry in the log and the list, as the owner or as the session that filed it", async () => {
@@ -641,6 +647,23 @@ describe("owner-reported friction", () => {
     expect(await k.run("friction", "add", "--what", "plain")).toMatch(/^F-[0-9a-f]{6}\n$/);
     expect(await k.daily()).toMatch(/^triage: paused: /);
     expect(k.tmux.starts).toBe(1);
+  });
+
+  it("answers the same hint to the MCP server's friction_add", async () => {
+    const k = await setup({ selfImprovement: { triageStopAfter: 1 } });
+    await k.log.add({ session: "w", what: "never handled", status: "open" });
+    await k.daily();
+    k.tmux.live = false;
+    k.clock.advance(MINUTE);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    const reads = mcpServices(k.deps);
+    await createMcpServer({ ...reads, ...mcpWriteServices(k.deps, reads.inbox) }).connect(serverSide);
+    const client = new Client({ name: "test", version: "0" });
+    await client.connect(clientSide);
+    const owned = await client.callTool({ name: "friction_add", arguments: { what: "x", byOwner: true } });
+    expect(owned.structuredContent).toEqual({ id: expect.stringMatching(/^F-[0-9a-f]{6}$/), hint: HINT });
+    const plain = await client.callTool({ name: "friction_add", arguments: { what: "plain" } });
+    expect(plain.structuredContent).toMatchObject({ hint: null });
   });
 
   it("starts nothing and prints only the id while self-improvement is off", async () => {

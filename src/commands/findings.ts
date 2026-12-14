@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { type ContextDeps, findingPromoteDeps, findingStore } from "../context.js";
 import { type LoggedFinding, parsePriority, parseWhere } from "../findings.js";
+import { InvalidRequest } from "../refusal.js";
 import { promoteFinding, promotedText, seenTimes } from "../findings-promote.js";
 import { formatIssueRef, parseIssueRef, parseRepoName } from "../tickets/ref.js";
 import { safeText } from "../text.js";
@@ -34,6 +35,29 @@ function workerTicket(env: ContextDeps["env"]): string | undefined {
   }
 }
 
+/** What a new finding says: the CLI's arguments as typed, read by the same rules. */
+export interface FindingInput {
+  readonly repo: string;
+  readonly priority: string;
+  readonly where: string;
+  readonly what: string;
+}
+
+/**
+ * Records a finding, or counts it when it is already recorded: `klyro finding add`
+ * and the MCP server's `finding_add` both run it. An input the parsers refuse is an
+ * `InvalidRequest` with their message.
+ */
+export async function addFinding(deps: ContextDeps, input: FindingInput, session: string, ticket?: string): Promise<{ finding: LoggedFinding; repeat: boolean }> {
+  let parsed: { repo: string; priority: ReturnType<typeof parsePriority>; file: string; line?: number };
+  try {
+    parsed = { repo: parseRepoName(input.repo), priority: parsePriority(input.priority), ...parseWhere(input.where) };
+  } catch (error) {
+    throw new InvalidRequest((error as Error).message);
+  }
+  return findingStore(deps).add({ ...parsed, what: input.what, session, ...(ticket !== undefined ? { ticket } : {}) });
+}
+
 /** `klyro finding`: small problems noticed outside a ticket. Plain code: no model; only `promote` calls GitHub. */
 export function registerFindingCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${safeText(text)}\n`);
@@ -51,14 +75,7 @@ export function registerFindingCommands(program: Command, deps: ContextDeps, io:
     .requiredOption("--where <file[:line]>", "the file, from the repo's root, with an optional line number")
     .action(async (repo: string, what: string, options: { priority: string; where: string }) => {
       const ticket = workerTicket(deps.env);
-      const added = await findingStore(deps).add({
-        repo: parseRepoName(repo),
-        priority: parsePriority(options.priority),
-        ...parseWhere(options.where),
-        what,
-        session,
-        ...(ticket !== undefined ? { ticket } : {}),
-      });
+      const added = await addFinding(deps, { repo, priority: options.priority, where: options.where, what }, session, ticket);
       const { id, dismissed, promoted } = added.finding;
       if (!added.repeat) return print(`Recorded ${id}.`);
       const state =

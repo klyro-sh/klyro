@@ -9,6 +9,7 @@ import { writeScorecard } from "../scorecard.js";
 import { TRIAGE_SESSION } from "../sessions/service.js";
 import { readTokenCost, tokenCostLines } from "../token-cost.js";
 import { claudeProjectsDir, forcedStartsToday, newestTriageStart, readResumedAt, readTriageRuns, recordTriageStart, resumeTriage, triagePause } from "../triage-cost.js";
+import { InvalidRequest } from "../refusal.js";
 import { localDate, takeSnapshot } from "../snapshot.js";
 import { pluginDir } from "../plugin/hooks.js";
 import { parseIssueRef } from "../tickets/ref.js";
@@ -139,6 +140,41 @@ async function pausedHint(deps: ContextDeps): Promise<string | undefined> {
   return state.paused && !state.inFlight ? "the triage is paused; run `klyro triage --resume` to start it" : undefined;
 }
 
+/** What a new friction entry says, as `klyro friction add`'s options give it. */
+export interface FrictionInput {
+  readonly what: string;
+  readonly workaround?: string | undefined;
+  readonly cause?: string | undefined;
+  readonly status?: string | undefined;
+  readonly detail?: string | undefined;
+  readonly byOwner?: boolean | undefined;
+}
+
+/**
+ * Appends a friction entry: `klyro friction add` and the MCP server's `friction_add`
+ * both run it. `status` defaults to open. For an owner-reported entry it also returns
+ * how to resume a paused triage, when that is what holds it back.
+ */
+export async function addFriction(deps: ContextDeps, input: FrictionInput, session: string): Promise<{ id: string; hint: string | undefined }> {
+  const byOwner = input.byOwner === true;
+  const status = input.status ?? "open";
+  if (byOwner && status !== "open") throw new InvalidRequest("--by-owner entries are open");
+  if (!(FRICTION_STATUSES as readonly string[]).includes(status)) throw new InvalidRequest(`--status must be one of ${FRICTION_STATUSES.join(", ")}`);
+  const id = await friction(deps).add({
+    session,
+    what: input.what,
+    status: status as FrictionStatus,
+    ...(input.workaround !== undefined ? { workaround: input.workaround } : {}),
+    ...(input.cause !== undefined ? { cause: input.cause } : {}),
+    ...(input.detail !== undefined ? { detail: input.detail } : {}),
+    byOwner,
+  });
+  if (!byOwner) return { id, hint: undefined };
+  // The entry is written: a failed hint must not look like a failed add, or the session adds it twice.
+  const hint = await pausedHint(deps).catch(() => undefined);
+  return { id, hint };
+}
+
 /** `klyro triage [--resume]`, for the CLI and the Health page: resumes the stop rule when asked, then starts the triage if entries wait. */
 export async function triageNow(deps: ContextDeps, options: { resume: boolean; ifDue: boolean }): Promise<string[]> {
   const lines: string[] = [];
@@ -238,22 +274,8 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
     .option("--detail <text>", "a link, an error line, or the fix")
     .option("--by-owner", "the owner asked for this entry; the triage may start again today for it")
     .action(async (options: { what: string; workaround?: string; cause?: string; status: string; detail?: string; byOwner?: boolean }) => {
-      const byOwner = options.byOwner === true;
-      if (byOwner && options.status !== "open") throw new Error("--by-owner entries are open");
-      if (!(FRICTION_STATUSES as readonly string[]).includes(options.status)) throw new Error(`--status must be one of ${FRICTION_STATUSES.join(", ")}`);
-      const id = await friction(deps).add({
-        session: deps.env.KLYRO_SESSION ?? "owner",
-        what: options.what,
-        status: options.status as FrictionStatus,
-        ...(options.workaround !== undefined ? { workaround: options.workaround } : {}),
-        ...(options.cause !== undefined ? { cause: options.cause } : {}),
-        ...(options.detail !== undefined ? { detail: options.detail } : {}),
-        byOwner,
-      });
+      const { id, hint } = await addFriction(deps, options, deps.env.KLYRO_SESSION ?? "owner");
       print(id);
-      if (!byOwner) return;
-      // The entry is written: a failed hint must not look like a failed add, or the session adds it twice.
-      const hint = await pausedHint(deps).catch(() => undefined);
       if (hint !== undefined) print(hint);
     });
   log

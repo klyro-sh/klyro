@@ -456,11 +456,19 @@ export const TRUST_ONLY_CLERK = (id: string): string =>
  * Takes back an open decision, as `klyro decision withdraw` does; both servers
  * and the CLI use it. A trust-folder decision is refused: only the clerk closes one.
  * So is a standing folder-trust approval the owner answered "ask-each-time".
+ * With `answerAt` set (even to undefined), the store also refuses unless the answer is
+ * still that one; the CLI and the page leave it out, so they withdraw an answered one too.
  */
-export async function withdraw(inbox: Pick<Inbox, "store">, id: string, reason: string): Promise<{ command: string; text: string }> {
+export async function withdraw(
+  inbox: Pick<Inbox, "store">,
+  id: string,
+  reason: string,
+  options: { answerAt?: string | undefined } = {},
+): Promise<{ command: string; text: string }> {
   if (isTrustDecision(await inbox.store.get(id))) throw new Refusal(TRUST_ONLY_CLERK(id));
   // The store checks under its lock that the owner did not answer "ask-each-time", so a late answer cannot slip past.
-  await inbox.store.withdraw(id, reason, { keepDeclined: true });
+  // `answerAt` goes on only when the caller set it: the store reads a key holding undefined as "no answer yet".
+  await inbox.store.withdraw(id, reason, { keepDeclined: true, ...("answerAt" in options ? { answerAt: options.answerAt } : {}) });
   return { command: actionCommand({ kind: "decision-withdraw", id, reason }), text: `Withdrew ${id}.` };
 }
 

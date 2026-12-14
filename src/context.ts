@@ -28,7 +28,7 @@ import { Tmux } from "./sessions/tmux.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import { TrackRegistry } from "./tracks/registry.js";
 import { TrackService } from "./tracks/service.js";
-import type { McpServices } from "./mcp/server.js";
+import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
 import { detectPlatform, type Platform } from "./platform/index.js";
@@ -248,7 +248,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
  * on first use and kept; a failure is dropped, so the next call tries again.
  * Starting the server signs in to nothing, and `tracks_list` never does.
  */
-export function mcpServices(deps: ContextDeps): McpServices {
+export function mcpServices(deps: ContextDeps): McpReadServices {
   let tracks: Promise<TrackService> | undefined;
   let inbox: Promise<Inbox> | undefined;
   return {

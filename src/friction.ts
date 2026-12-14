@@ -46,7 +46,7 @@ export interface NewFriction {
 
 /** The 8th field of an owner-reported entry. */
 const BY_OWNER = "owner";
-const HANDLES = /^handles (F-[0-9a-f]{6})$/;
+export const HANDLES = /^handles (F-[0-9a-f]{6})$/;
 
 export function frictionFile(stateDir: string): string {
   return join(stateDir, "friction.log");
