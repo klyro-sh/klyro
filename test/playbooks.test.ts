@@ -1972,7 +1972,7 @@ describe("the playbooks on repo memory", () => {
 
   it("lets a worker run the playbook's single-quoted remember example", () => {
     expect(guardBash("klyro remember o/r 'Run ./zuke test'", "worker")).toBeUndefined();
-    expect(guardBash("klyro remember o/r 'Run ./zuke test path/to/file.test.ts for one file'", "worker")).toBeUndefined();
+    expect(guardBash("klyro remember o/r 'Run npm test -- path/to/file.test.ts for one file'", "worker")).toBeUndefined();
     expect(guardBash('klyro remember o/r "Run $(id)"', "worker")).toBeDefined();
   });
 

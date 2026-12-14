@@ -7,7 +7,7 @@ description: The Klyro worker playbook. Load it at the start of a Klyro worker s
 
 You deliver one ticket as one pull request. The ticket and your worktree are in the context Klyro gave you at the start (`KLYRO_REF`, your current directory and branch). The clerk merges; you never do.
 
-`klyro worker ask`, `klyro friction`, `klyro finding add` and `klyro remember` take your text and run outside your sandbox. Put each value in single quotes, write a `'` inside it as `'\''`, leave backticks, `$(`, `${`, `<(`, `>(` and `=(` out even in quotes, and run the command on its own. The guard refuses anything else outside single quotes: the shell must find nothing to run in the text. Claude Code keeps a command that holds a backtick or `$(` inside the sandbox even in quotes, where it cannot write Klyro's state and fails. Write a command in a fact without backticks or $(, such as klyro remember o/r 'Run ./zuke test path/to/file.test.ts for one file'.
+`klyro worker ask`, `klyro friction`, `klyro finding add` and `klyro remember` take your text and run outside your sandbox. Put each value in single quotes, write a `'` inside it as `'\''`, leave backticks, `$(`, `${`, `<(`, `>(` and `=(` out even in quotes, and run the command on its own. The guard refuses anything else outside single quotes: the shell must find nothing to run in the text. Claude Code keeps a command that holds a backtick or `$(` inside the sandbox even in quotes, where it cannot write Klyro's state and fails. Write a command in a fact without backticks or `$(`, such as `klyro remember o/r 'Run npm test -- path/to/file.test.ts for one file'`.
 
 ## 1. Read before you build
 
