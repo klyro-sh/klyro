@@ -13,7 +13,7 @@ import type { RunOptions } from "../src/exec.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { ControlAttachment, ControlParser, type ControlProcess, type ControlSpawn, unescapeOutput } from "../src/sessions/tmux-control.js";
 import { SettingsService } from "../src/settings.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { buildOpenApi } from "../src/web/api.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
@@ -255,7 +255,7 @@ async function setup(options: { maxBuffered?: number; log?: (line: string) => vo
   const dir = await tempDir();
   const clock = new FakeClock();
   const tracks = new TrackRegistry(join(dir, "tracks.json"));
-  await tracks.add(parseIssueRef("o/r#1"), new Date(0));
+  await tracks.add(parseTicketRef("o/r#1"), new Date(0));
   const sessions = new SessionRegistry(join(dir, "sessions.json"));
   await sessions.put({ name: SESSION, role: "worker", ref: "o/r#2", cwd: dir, startedAt: "2026-12-10T10:00:00.000Z" });
   const runs: Array<{ program: string; args: readonly string[]; options?: RunOptions }> = [];

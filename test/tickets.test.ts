@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isStartable, nextStartable, type Ticket, type Track, whyNotStartable } from "../src/tickets/model.js";
 import { formatIssueRef, parseIssueRef, sameIssue } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { KLYRO_LABELS, readStatus } from "../src/tickets/status.js";
 
 describe("parseIssueRef", () => {
@@ -44,7 +45,7 @@ describe("readStatus", () => {
 
 function ticket(n: number, fields: Partial<Ticket> = {}): Ticket {
   return {
-    ref: { owner: "o", repo: "r", number: n },
+    ref: parseTicketRef(`o/r#${n}`),
     title: `t${n}`,
     url: "",
     closed: false,
@@ -64,15 +65,15 @@ describe("startable tickets", () => {
     expect(whyNotStartable(ticket(1, { closed: true }))).toBe("closed");
     expect(whyNotStartable(ticket(1, { statusProblem: "x" }))).toMatch(/labels/);
     expect(whyNotStartable(ticket(1, { blockersUnread: 1 }))).toBe("has 1 blocker Klyro cannot read");
-    const blocked = ticket(1, { blockedBy: [{ ref: { owner: "o", repo: "r", number: 9 }, closed: false }] });
+    const blocked = ticket(1, { blockedBy: [{ ref: parseTicketRef("o/r#9"), closed: false }] });
     expect(whyNotStartable(blocked)).toBe("blocked by 1 open issue");
-    const cleared = ticket(1, { blockedBy: [{ ref: { owner: "o", repo: "r", number: 9 }, closed: true }] });
+    const cleared = ticket(1, { blockedBy: [{ ref: parseTicketRef("o/r#9"), closed: true }] });
     expect(isStartable(cleared)).toBe(true);
   });
 
   it("picks the first startable ticket in sub-issue order, none on a closed track", () => {
     const track: Track = {
-      ref: { owner: "o", repo: "r", number: 100 },
+      ref: parseTicketRef("o/r#100"),
       title: "T",
       url: "",
       closed: false,
@@ -81,7 +82,7 @@ describe("startable tickets", () => {
       ticketsTruncated: false,
       fetchedAt: "",
     };
-    expect(nextStartable(track)?.ref.number).toBe(3);
+    expect(nextStartable(track)?.ref).toEqual(parseTicketRef("o/r#3"));
     expect(nextStartable({ ...track, closed: true })).toBeUndefined();
   });
 });

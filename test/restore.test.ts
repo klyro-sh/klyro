@@ -41,7 +41,8 @@ import {
 } from "../src/sessions/service.js";
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
-import { formatIssueRef, type IssueRef, parseIssueRef } from "../src/tickets/ref.js";
+import { formatIssueRef, type IssueRef, parseIssueRef, toTicketRef } from "../src/tickets/ref.js";
+import { formatTicketRef } from "../src/refs.js";
 import { projectFolderName } from "../src/transcripts.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -78,19 +79,19 @@ const TRACK = parseIssueRef("o/r#1");
 const TICKET = parseIssueRef("o/r#12");
 
 function ticket(ref: IssueRef, over: Partial<Ticket> = {}): Ticket {
-  return { ref, title: "t", url: "", closed: false, status: "working", labels: [], blockedBy: [], blockersUnread: 0, askBeforeMerge: false, ...over };
+  return { ref: toTicketRef(ref), title: "t", url: "", closed: false, status: "working", labels: [], blockedBy: [], blockersUnread: 0, askBeforeMerge: false, ...over };
 }
 
 type Result = Awaited<ReturnType<TrackReader["readAll"]>>[number];
 
 function trackResult(ref: IssueRef, tickets: Ticket[], over: { closed?: boolean; fresh?: boolean } = {}): Result {
-  const track = { ref, title: "track", url: "", closed: over.closed ?? false, labelled: true, tickets, ticketsTruncated: false } as unknown as Track;
-  const entry = { ref, addedAt: "2026-12-01T00:00:00.000Z", switches: {} } as Result["entry"];
+  const track = { ref: toTicketRef(ref), title: "track", url: "", closed: over.closed ?? false, labelled: true, tickets, ticketsTruncated: false } as unknown as Track;
+  const entry = { ref: toTicketRef(ref), addedAt: "2026-12-01T00:00:00.000Z", switches: {} } as Result["entry"];
   return { entry, view: { entry, track, fresh: over.fresh ?? true } };
 }
 
 function trackError(ref: IssueRef, message: string): Result {
-  return { entry: { ref, addedAt: "2026-12-01T00:00:00.000Z", switches: {} } as Result["entry"], error: new Error(message) };
+  return { entry: { ref: toTicketRef(ref), addedAt: "2026-12-01T00:00:00.000Z", switches: {} } as Result["entry"], error: new Error(message) };
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -827,7 +828,7 @@ describe("awaitsRestore agrees with a restore dry run", () => {
     const report = await w.restore().run({ dryRun: true });
     const restores = report.restored.some((e) => e.session === g.name);
     // The janitor's inputs for the same state: the clerk's last read of the ticket, and each registered track's kept copy.
-    const tracks = new Map(results.map((r) => [formatIssueRef(r.entry.ref).toLowerCase(), r.view?.track.closed === true]));
+    const tracks = new Map(results.map((r) => [formatTicketRef(r.entry.ref).toLowerCase(), r.view?.track.closed === true]));
     const view = (await w.svc.list({ record: false })).find((v) => v.record.name === g.name);
     expect(view?.state).toBe("gone");
     const waiting = await awaitsRestore(w.stateDir, view as SessionView, { track: formatIssueRef(TRACK), status: arranged.status ?? "working", closed: false }, tracks);

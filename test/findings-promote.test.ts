@@ -5,7 +5,7 @@ import { klyroFiles } from "../src/context.js";
 import { findingsFile, type LoggedFinding } from "../src/findings.js";
 import { promotedBody, sha256 } from "../src/findings-promote.js";
 import { BRIEF_START, extractBrief } from "../src/tickets/brief.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
@@ -28,7 +28,7 @@ async function setup() {
   const paths = await tempPaths();
   const clock = new YieldClock();
   const registry = new TrackRegistry(klyroFiles.tracks(paths.configDir));
-  for (const ref of ["o/r#1", "o/r#3", "x/y#1"]) await registry.add(parseIssueRef(ref), new Date(clock.now()));
+  for (const ref of ["o/r#1", "o/r#3", "x/y#1"]) await registry.add(parseTicketRef(ref), new Date(clock.now()));
   /** Runs before each GitHub request the fake answers. */
   let before: (method: string, path: string) => Promise<void> = async () => {};
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -303,7 +303,7 @@ describe("klyro finding promote", () => {
 
   const stuckCases: Array<[string, string, (k: Awaited<ReturnType<typeof setup>>) => Promise<void>]> = [
     ["its track is closed", "its track o/r#1 is closed", async (k) => void (k.gh.issue("o/r#1").state = "CLOSED")],
-    ["its track left tracks.json", "its track o/r#1 is no longer in tracks.json", async (k) => void (await k.registry.remove(parseIssueRef("o/r#1")))],
+    ["its track left tracks.json", "its track o/r#1 is no longer in tracks.json", async (k) => void (await k.registry.remove(parseTicketRef("o/r#1")))],
     ["the issue has another parent", "its parent is o/r#7, not o/r#1", async (k) => void k.gh.issue("o/r#7").subIssues.push("o/r#8")],
     ["GitHub answers the sub-issue limit", "o/r#1 has reached GitHub's sub-issue limit", async (k) => void (k.gh.subIssueLimit = true)],
   ];
@@ -347,8 +347,8 @@ describe("klyro finding promote", () => {
   it("says when no track of the repo is registered", async () => {
     const k = await setup();
     const id = await k.add();
-    await k.registry.remove(parseIssueRef("o/r#1"));
-    await k.registry.remove(parseIssueRef("o/r#3"));
+    await k.registry.remove(parseTicketRef("o/r#1"));
+    await k.registry.remove(parseTicketRef("o/r#3"));
     expect(await failure(k.promote(id))).toBe("o/r#1 is not a track of o/r; pick one of: none, add one with klyro track add");
   });
 

@@ -24,6 +24,7 @@ import { SessionService, type TmuxHost, type WorkspaceHost } from "../src/sessio
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import { parseBrief, withBrief } from "../src/tickets/brief.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -48,9 +49,9 @@ describe("state on disk, read through each store", () => {
     const { paths, clock } = await fixture();
     const entries = await new TrackRegistry(join(paths.configDir, "tracks.json"), clock).list();
     expect(entries.map((e) => e.ref)).toEqual([
-      { owner: "o", repo: "r", number: 1 },
-      { owner: "Zed", repo: "App", number: 1 },
-      { owner: "acme", repo: "Lib", number: 1 },
+      parseTicketRef("o/r#1"),
+      parseTicketRef("Zed/App#1"),
+      parseTicketRef("acme/Lib#1"),
     ]);
     expect(entries[0]?.switches.autoMerge).toBe(true);
     expect(entries[1]?.switches.readyFloor).toBe(3);
@@ -123,7 +124,7 @@ describe("state written back through each store", () => {
     const { paths, clock } = await fixture();
     const file = join(paths.configDir, "tracks.json");
     const before = await readFile(file, "utf8");
-    await new TrackRegistry(file, clock).setSwitch(ref("o/r#1"), "autoMerge", "true");
+    await new TrackRegistry(file, clock).setSwitch(parseTicketRef("o/r#1"), "autoMerge", "true");
     expect(await readFile(file, "utf8")).toBe(before);
   });
 
@@ -209,7 +210,7 @@ describe("names derived from Owner/Repo.x#12", () => {
     expect(acceptQuestionId(ticket, { id: 987654, sha256: "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789" })).toBe(
       "accept-12-07dc01624b-987654-abcdef012345",
     );
-    expect(mergeQuestionId({ ref: ticket, headSha: "0123456789ABCDEF0123456789abcdef01234567" })).toBe("merge-12-07dc01624b-0123456789ab");
+    expect(mergeQuestionId({ ref: parseChangeRef("Owner/Repo.x#12"), headSha: "0123456789ABCDEF0123456789abcdef01234567" })).toBe("merge-12-07dc01624b-0123456789ab");
   });
 });
 

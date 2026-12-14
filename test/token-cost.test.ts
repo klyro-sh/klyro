@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { trackRegistry } from "../src/context.js";
+import { parseTicketRef } from "../src/refs.js";
 import { type KlyroEvent, trackKey } from "../src/events/bus.js";
 import { writeScorecard } from "../src/scorecard.js";
 import { readTokenCost, type TokenCost, tokenCostLines } from "../src/token-cost.js";
@@ -474,7 +475,7 @@ describe("the report's places", () => {
     const s = await setup();
     await s.transcript(s.worker, "w");
     const ref = { owner: "o", repo: "r", number: 1 };
-    await trackRegistry(s.paths).add(ref, new Date(NOW));
+    await trackRegistry(s.paths).add(parseTicketRef("o/r#1"), new Date(NOW));
     expect(await s.cli("stats", "--cost")).toContain("| Worker | 1 |");
     await mkdir(join(s.paths.stateDir, "events", `${trackKey(ref)}.jsonl`), { recursive: true });
     await expect(s.cli("stats", "--cost")).rejects.toThrow("EISDIR");
@@ -485,7 +486,7 @@ describe("the report's places", () => {
     const events = [event("merged", "o/r#1", FROM), event("merged", "o/r#1", NOW - 1), event("merged", "o/r#2", FROM - 1), event("merged", "o/r#2", NOW - 1), event("merged", "o/r#3", NOW - 1)];
     const empty = { list: async () => [] };
     const { text } = await writeScorecard({
-      registry: { list: async () => [{ ref: { owner: "o", repo: "r", number: 1 } }] as never },
+      registry: { list: async () => [{ ref: parseTicketRef("o/r#1") }] as never },
       events: { read: async () => events },
       decisions: empty,
       friction: { read: async () => [] },

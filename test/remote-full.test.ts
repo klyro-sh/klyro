@@ -13,7 +13,7 @@ import { Refusal } from "../src/refusal.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
 import type { Peer } from "../src/remote/tailscale.js";
 import { SettingsService } from "../src/settings.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { PortalActions } from "../src/web/actions.js";
 import { type AdminDeps, AdminService, configFields } from "../src/web/admin.js";
@@ -51,7 +51,7 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
   await writeFile(join(uiDir, "index.html"), "<!doctype html>app");
   const clock = new FakeClock();
   const registry = new TrackRegistry(join(dir, "tracks.json"));
-  await registry.add(parseIssueRef("o/r#1"), new Date(0));
+  await registry.add(parseTicketRef("o/r#1"), new Date(0));
   const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
   const passkeys = new PasskeyStore(join(dir, "passkey.json"));
   const remoteKeys = new RemoteKeyStore(join(dir, "remote-keys.json"), clock);

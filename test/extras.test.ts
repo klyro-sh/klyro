@@ -20,7 +20,7 @@ import { sessionStartContext } from "../src/plugin/hooks.js";
 import { recurrences, stageTimes, writeScorecard } from "../src/scorecard.js";
 import { localDate, snapshotDir, takeSnapshot } from "../src/snapshot.js";
 import { recordTriageStart } from "../src/triage-cost.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -627,7 +627,7 @@ describe("owner-reported friction", () => {
     // Not a track here: PRs, and the line says why.
     expect(await again()).toBe("triage: started klyro-triage for 1 entry; o/klyro#14 is not a track here, so fixes go as PRs");
     expect(k.prompt()).toContain("Fixes to Klyro itself go to o/klyro as PRs.");
-    await new TrackRegistry(join(k.paths.configDir, "tracks.json")).add(parseIssueRef("o/klyro#14"), new Date(k.clock.now()));
+    await new TrackRegistry(join(k.paths.configDir, "tracks.json")).add(parseTicketRef("o/klyro#14"), new Date(k.clock.now()));
     expect(await again()).toBe("triage: started klyro-triage for 1 entry");
     expect(k.prompt()).toContain("become tickets in o/klyro on the track o/klyro#14: file each with `klyro ticket add o/klyro#14 --repo o/klyro`, and open no PR yourself.");
     // An owner who cannot push to Klyro's repo: PRs from a fork, never tickets a worker could not push.

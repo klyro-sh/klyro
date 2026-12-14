@@ -10,7 +10,7 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { REPO_TRUST_MS, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, STANDING_EFFECT, standingApproval } from "../src/pipeline/repo-trust.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -25,7 +25,7 @@ async function world() {
   const paths = await tempPaths();
   const clock = new FakeClock();
   const tracks = trackRegistry(paths);
-  await tracks.add(parseIssueRef("o/r#1"), new Date(clock.now()));
+  await tracks.add(parseTicketRef("o/r#1"), new Date(clock.now()));
   const deps = {
     env: {},
     paths,
@@ -99,7 +99,7 @@ describe("klyro repo-trust ask", () => {
 
   it("is always signed, even on a track that turned signatures off", async () => {
     const w = await world();
-    await w.tracks.setSwitch(parseIssueRef("o/r#1"), "requireSignature", "false");
+    await w.tracks.setSwitch(parseTicketRef("o/r#1"), "requireSignature", "false");
     await w.klyro("repo-trust", "ask", "o/r");
     expect((await (await w.inbox()).view(ID)).needsSignature).toBe(true);
     await expect(w.klyro("decision", "answer", ID, "standing")).rejects.toThrow(/asks before "loosen-access"/);
@@ -107,7 +107,7 @@ describe("klyro repo-trust ask", () => {
 
   it("refuses bad arguments and tracks", async () => {
     const w = await world();
-    await w.tracks.add(parseIssueRef("o/s#1"), new Date(w.clock.now()));
+    await w.tracks.add(parseTicketRef("o/s#1"), new Date(w.clock.now()));
     await expect(w.klyro("repo-trust", "ask", "nope")).rejects.toThrow('"nope" is not owner/repo');
     await expect(w.klyro("repo-trust", "ask", "o/..")).rejects.toThrow('"o/.." is not owner/repo');
     await expect(w.klyro("repo-trust", "ask", "x/y")).rejects.toThrow("no registered track is in x/y; name one with --track <owner/repo#n>");
@@ -235,7 +235,7 @@ describe("standingApproval", () => {
     expect(await w.approval()).toMatchObject({ state: "not-signed", why: "the answer is not signed" });
 
     // A signature over another repository's approval.
-    await w.tracks.add(parseIssueRef("o/s#1"), new Date(w.clock.now()));
+    await w.tracks.add(parseTicketRef("o/s#1"), new Date(w.clock.now()));
     await w.klyro("repo-trust", "ask", "o/s");
     const other = await w.signature(repoTrustDecisionId("o/s"), "standing");
     await forge({ signature: other });

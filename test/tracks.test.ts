@@ -18,7 +18,8 @@ import { nextStartable } from "../src/tickets/model.js";
 import { safeText } from "../src/text.js";
 import { formatTrack } from "../src/tracks/format.js";
 import { SearchCache } from "../src/github/search-cache.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { githubParts } from "../src/github/refs.js";
+import { parseTicketRef } from "../src/refs.js";
 import { KLYRO_LABELS } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
@@ -42,15 +43,15 @@ describe("fetchTrack", () => {
   it("reads the parent and its sub-issues across repos, in order", async () => {
     const gh = new FakeGitHub();
     sampleTrack(gh);
-    const track = await fetchTrack(client(gh), parseIssueRef("octo/app#1"), () => 0);
+    const track = await fetchTrack(client(gh), parseTicketRef("octo/app#1"), () => 0);
     expect(track).toMatchObject({ title: "Epic", closed: false, labelled: false, fetchedAt: "1970-01-01T00:00:00.000Z" });
-    expect(track.tickets.map((t) => [`${t.ref.repo}#${t.ref.number}`, t.status])).toEqual([
+    expect(track.tickets.map((t) => [`${githubParts(t.ref).repo}#${githubParts(t.ref).number}`, t.status])).toEqual([
       ["app#2", "done"],
       ["app#3", "ready"],
       ["lib#4", "ready"],
       ["app#5", "new"],
     ]);
-    expect(track.tickets[1]?.blockedBy).toEqual([{ ref: { owner: "octo", repo: "app", number: 9 }, closed: false }]);
+    expect(track.tickets[1]?.blockedBy).toEqual([{ ref: parseTicketRef("octo/app#9"), closed: false }]);
     expect(track.tickets[2]?.askBeforeMerge).toBe(true);
   });
 
@@ -59,12 +60,12 @@ describe("fetchTrack", () => {
     const subs = Array.from({ length: 101 }, (_, i) => `octo/app#${i + 10}`);
     for (const ref of subs) gh.addIssue(ref);
     gh.addIssue("octo/app#1", { subIssues: subs.slice(0, 100) });
-    let track = await fetchTrack(client(gh), parseIssueRef("octo/app#1"), () => 0);
+    let track = await fetchTrack(client(gh), parseTicketRef("octo/app#1"), () => 0);
     expect(track.tickets).toHaveLength(100);
     expect(track.ticketsTruncated).toBe(false);
     expect(gh.requests.filter((r) => r.operation === "KlyroTrack")).toHaveLength(1);
     gh.issue("octo/app#1").subIssues = subs;
-    track = await fetchTrack(client(gh), parseIssueRef("octo/app#1"), () => 0);
+    track = await fetchTrack(client(gh), parseTicketRef("octo/app#1"), () => 0);
     expect(track.ticketsTruncated).toBe(true);
   });
 
@@ -75,7 +76,7 @@ describe("fetchTrack", () => {
     gh.addIssue("octo/app#2", { labels: ["klyro:ready"], blockedBy: blockers });
     gh.addIssue("octo/app#3", { labels: ["klyro:ready"], hiddenBlockers: 1 });
     gh.addIssue("octo/app#1", { subIssues: ["octo/app#2", "octo/app#3"] });
-    const track = await fetchTrack(client(gh), parseIssueRef("octo/app#1"), () => 0);
+    const track = await fetchTrack(client(gh), parseTicketRef("octo/app#1"), () => 0);
     expect(track.tickets.map((t) => t.blockersUnread)).toEqual([5, 1]);
     expect(nextStartable(track)).toBeUndefined();
   });
@@ -85,7 +86,7 @@ describe("fetchTrack", () => {
     const many = Array.from({ length: 100 }, (_, i) => `l${i}`);
     gh.addIssue("octo/app#2", { labels: [...many, "klyro:working"] });
     gh.addIssue("octo/app#1", { subIssues: ["octo/app#2"] });
-    const track = await fetchTrack(client(gh), parseIssueRef("octo/app#1"), () => 0);
+    const track = await fetchTrack(client(gh), parseTicketRef("octo/app#1"), () => 0);
     expect(track.tickets[0]?.statusProblem).toMatch(/more than 100 labels/);
   });
 
@@ -100,14 +101,14 @@ describe("fetchTrack", () => {
         { status: 200, headers: { "content-type": "application/json" } },
       )) as typeof fetch;
     const c = createGitHubClient({ token: "t", fetch: nested, throttle: false, onWarn: () => {} });
-    const error = await fetchTrack(c, parseIssueRef("octo/app#1"), () => 0).catch((e: unknown) => e);
+    const error = await fetchTrack(c, parseTicketRef("octo/app#1"), () => 0).catch((e: unknown) => e);
     expect(error).not.toBeInstanceOf(IssueNotFoundError);
     expect(String(error)).toMatch(/Could not resolve to a node/);
     void gh;
   });
 
   it("says when the issue does not exist", async () => {
-    await expect(fetchTrack(client(new FakeGitHub()), parseIssueRef("octo/app#404"), () => 0)).rejects.toBeInstanceOf(
+    await expect(fetchTrack(client(new FakeGitHub()), parseTicketRef("octo/app#404"), () => 0)).rejects.toBeInstanceOf(
       IssueNotFoundError,
     );
   });
@@ -117,10 +118,10 @@ describe("fetchTicket", () => {
   it("reads a ticket and its parent track", async () => {
     const gh = new FakeGitHub();
     sampleTrack(gh);
-    const result = await fetchTicket(client(gh), parseIssueRef("octo/lib#4"));
+    const result = await fetchTicket(client(gh), parseTicketRef("octo/lib#4"));
     expect(result.ticket.title).toBe("Other repo");
-    expect(result.parent).toEqual({ owner: "octo", repo: "app", number: 1 });
-    expect((await fetchTicket(client(gh), parseIssueRef("octo/app#9"))).parent).toBeUndefined();
+    expect(result.parent).toEqual(parseTicketRef("octo/app#1"));
+    expect((await fetchTicket(client(gh), parseTicketRef("octo/app#9"))).parent).toBeUndefined();
   });
 });
 
@@ -138,7 +139,7 @@ describe("labels", () => {
     const gh = new FakeGitHub();
     gh.repoLabels.set("octo/app", new Set(["bug", "klyro:ready", "klyro:held"]));
     gh.addIssue("octo/app#3", { labels: ["bug", "klyro:ready", "klyro:held"] });
-    await setTicketStatus(client(gh), parseIssueRef("octo/app#3"), "working");
+    await setTicketStatus(client(gh), parseTicketRef("octo/app#3"), "working");
     expect(gh.issue("octo/app#3").labels).toEqual(["bug", "klyro:working"]);
   });
 
@@ -147,12 +148,12 @@ describe("labels", () => {
     gh.addIssue("octo/app#3", { labels: ["klyro:working"] });
     gh.addIssue("octo/app#4", { labels: ["klyro:review"], state: "CLOSED" });
     const c = client(gh);
-    await expect(setTicketStatus(c, parseIssueRef("octo/app#3"), "working", { from: ["ready"] })).rejects.toThrow(
+    await expect(setTicketStatus(c, parseTicketRef("octo/app#3"), "working", { from: ["ready"] })).rejects.toThrow(
       /is working, not ready/,
     );
     expect(gh.issue("octo/app#3").labels).toEqual(["klyro:working"]);
-    await expect(setTicketStatus(c, parseIssueRef("octo/app#4"), "ready")).rejects.toThrow(/is closed/);
-    await setTicketStatus(c, parseIssueRef("octo/app#4"), "done");
+    await expect(setTicketStatus(c, parseTicketRef("octo/app#4"), "ready")).rejects.toThrow(/is closed/);
+    await setTicketStatus(c, parseTicketRef("octo/app#4"), "done");
     expect(gh.issue("octo/app#4").labels).toEqual(["klyro:done"]);
   });
 
@@ -166,9 +167,9 @@ describe("labels", () => {
         ? new Response(JSON.stringify({ message: "Resource not accessible by integration" }), { status: 403, headers: { "content-type": "application/json" } })
         : realFetch(input, init)) as typeof fetch;
     const flaky = createGitHubClient({ token: "t", fetch: failingDelete, throttle: false, onWarn: () => {} });
-    await expect(setTicketStatus(flaky, parseIssueRef("octo/app#3"), "working")).rejects.toThrow();
+    await expect(setTicketStatus(flaky, parseTicketRef("octo/app#3"), "working")).rejects.toThrow();
     expect(gh.issue("octo/app#3").labels).toEqual(["klyro:ready", "klyro:working"]);
-    const track = await fetchTicket(c, parseIssueRef("octo/app#3"));
+    const track = await fetchTicket(c, parseTicketRef("octo/app#3"));
     expect(track.ticket).toMatchObject({ status: "working", statusProblem: expect.stringMatching(/2 status labels/) });
   });
 
@@ -176,7 +177,7 @@ describe("labels", () => {
     const gh = new FakeGitHub();
     gh.repoLabels.set("octo/app", new Set(["Klyro:Held"]));
     gh.addIssue("octo/app#3", { labels: ["Klyro:Held"] });
-    await setTicketStatus(client(gh), parseIssueRef("octo/app#3"), "ready");
+    await setTicketStatus(client(gh), parseTicketRef("octo/app#3"), "ready");
     expect(gh.issue("octo/app#3").labels).toEqual(["klyro:ready"]);
   });
 
@@ -186,9 +187,9 @@ describe("labels", () => {
     gh.repoLabels.set("octo/app", new Set());
     gh.issue("octo/app#3").labels = [];
     const c = client(gh);
-    await setTicketStatus(c, parseIssueRef("octo/app#3"), "ready");
+    await setTicketStatus(c, parseTicketRef("octo/app#3"), "ready");
     gh.requests.length = 0;
-    await setTicketStatus(c, parseIssueRef("octo/app#3"), "working");
+    await setTicketStatus(c, parseTicketRef("octo/app#3"), "working");
     // Labels were made sure of once for this client; no second listing.
     expect(gh.requests.filter((r) => r.path === "/repos/octo/app/labels")).toEqual([]);
     const writes = gh.requests.filter((r) => r.method === "POST" || r.method === "DELETE").map((r) => r.method);
@@ -201,9 +202,9 @@ describe("TrackRegistry", () => {
   it("adds, refuses duplicates, removes, and keeps only set switches on disk", async () => {
     const file = join(await tempDir(), "tracks.json");
     const registry = new TrackRegistry(file);
-    const ref = parseIssueRef("octo/app#1");
+    const ref = parseTicketRef("octo/app#1");
     expect(await registry.add(ref, new Date("2026-12-10T10:00:00Z"))).toBe(true);
-    expect(await registry.add(parseIssueRef("Octo/App#1"), new Date())).toBe(false);
+    expect(await registry.add(parseTicketRef("Octo/App#1"), new Date())).toBe(false);
     expect((await registry.list())[0]?.switches).toEqual({
       autoMerge: false,
       requireSignature: true,
@@ -218,7 +219,7 @@ describe("TrackRegistry", () => {
     expect(JSON.parse(await readFile(file, "utf8")).tracks[0].switches).toEqual({ autoMerge: true });
     await expect(registry.setSwitch(ref, "readyFloor", "-1")).rejects.toThrow(/readyFloor/);
     await expect(registry.setSwitch(ref, "nope", "1")).rejects.toThrow(/not a track switch/);
-    await expect(registry.setSwitch(parseIssueRef("octo/app#2"), "paused", "true")).rejects.toThrow(/not a track here/);
+    await expect(registry.setSwitch(parseTicketRef("octo/app#2"), "paused", "true")).rejects.toThrow(/not a track here/);
     expect(await registry.remove(ref)).toBe(true);
     expect(await registry.remove(ref)).toBe(false);
   });
@@ -238,12 +239,12 @@ describe("TrackService", () => {
     const gh = new FakeGitHub();
     sampleTrack(gh);
     const svc = await service(gh);
-    const { view, added } = await svc.add(parseIssueRef("octo/app#1"));
+    const { view, added } = await svc.add(parseTicketRef("octo/app#1"));
     expect(added).toBe(true);
     expect(gh.issue("octo/app#1").labels).toEqual(["klyro:track"]);
     expect(view.track.labelled).toBe(true);
     expect(view.entry?.switches.autoMerge).toBe(false);
-    expect(await svc.remove(parseIssueRef("octo/app#1"))).toBe(true);
+    expect(await svc.remove(parseTicketRef("octo/app#1"))).toBe(true);
     expect(gh.issue("octo/app#1").labels).toEqual([]);
   });
 
@@ -251,11 +252,11 @@ describe("TrackService", () => {
     const gh = new FakeGitHub();
     sampleTrack(gh);
     const svc = await service(gh);
-    await svc.add(parseIssueRef("octo/app#1"));
+    await svc.add(parseTicketRef("octo/app#1"));
     gh.rateLimitedUntilEpochSeconds = 2_000_000_000;
-    await expect(svc.remove(parseIssueRef("octo/app#1"))).rejects.toThrow();
+    await expect(svc.remove(parseTicketRef("octo/app#1"))).rejects.toThrow();
     gh.rateLimitedUntilEpochSeconds = undefined;
-    expect(await svc.remove(parseIssueRef("octo/app#1"))).toBe(true);
+    expect(await svc.remove(parseTicketRef("octo/app#1"))).toBe(true);
   });
 
   it("adds a ticket to a track that runs here, in another repo if asked, labelled new", async () => {
@@ -263,15 +264,15 @@ describe("TrackService", () => {
     sampleTrack(gh);
     gh.addIssue("octo/lib#4", { title: "Other repo" });
     const svc = await service(gh);
-    const track = parseIssueRef("octo/app#1");
+    const track = parseTicketRef("octo/app#1");
     await expect(svc.addTicket(track, "Fix it", "evidence")).rejects.toThrow(/is not a track here/);
     await svc.add(track);
     await expect(svc.addTicket(track, "  ", "evidence")).rejects.toThrow(/needs a title/);
     const ref = await svc.addTicket(track, " Fix the hook ", "what is wrong, evidence, fix", { owner: "octo", repo: "lib" });
-    expect(ref).toEqual({ owner: "octo", repo: "lib", number: 5 });
+    expect(ref).toEqual(parseTicketRef("octo/lib#5"));
     expect(gh.issue("octo/lib#5")).toMatchObject({ title: "Fix the hook", body: "what is wrong, evidence, fix", labels: ["klyro:new"] });
     expect(gh.issue("octo/app#1").subIssues.at(-1)).toBe("octo/lib#5");
-    expect((await svc.read(track)).track.tickets.some((t) => t.ref.number === 5 && t.ref.repo === "lib" && t.status === "new")).toBe(true);
+    expect((await svc.read(track)).track.tickets.some((t) => githubParts(t.ref).number === 5 && githubParts(t.ref).repo === "lib" && t.status === "new")).toBe(true);
     // Linking fails: the error names the open issue, so nothing is lost unseen.
     gh.failSubIssue = true;
     await expect(svc.addTicket(track, "Another", "b")).rejects.toThrow("opened octo/app#10 but could not add it to octo/app#1");
@@ -280,7 +281,7 @@ describe("TrackService", () => {
   it("refuses a closed parent", async () => {
     const gh = new FakeGitHub();
     gh.addIssue("octo/app#1", { state: "CLOSED" });
-    await expect((await service(gh)).add(parseIssueRef("octo/app#1"))).rejects.toThrow(/closed/);
+    await expect((await service(gh)).add(parseTicketRef("octo/app#1"))).rejects.toThrow(/closed/);
   });
 
   it("serves the last good copy of a track while GitHub is rate limited", async () => {
@@ -288,9 +289,9 @@ describe("TrackService", () => {
     sampleTrack(gh);
     const clock = new FakeClock();
     const svc = await service(gh, clock);
-    await svc.read(parseIssueRef("octo/app#1"));
+    await svc.read(parseTicketRef("octo/app#1"));
     gh.rateLimitedUntilEpochSeconds = Math.floor(clock.now() / 1000) + 600;
-    const view = await svc.read(parseIssueRef("octo/app#1"));
+    const view = await svc.read(parseTicketRef("octo/app#1"));
     expect(view.fresh).toBe(false);
     expect(view.track.tickets).toHaveLength(4);
   });
@@ -299,13 +300,13 @@ describe("TrackService", () => {
     const gh = new FakeGitHub();
     gh.addIssue("o/r#2", { labels: ["klyro:new"], body: "text", lastEditedBy: "mallory" });
     const svc = await service(gh);
-    const ref = parseIssueRef("o/r#2");
+    const ref = parseTicketRef("o/r#2");
     expect(await svc.readBrief(ref)).toEqual({ status: "new", editedByOther: true });
     gh.issue("o/r#2").lastEditedBy = "owner";
     expect(await svc.readBrief(ref)).toEqual({ status: "new" });
     // Never edited: the author counts as the editor, so an issue someone else opened is marked too.
     gh.addIssue("o/r#3", { labels: ["klyro:new"], body: "text", author: "mallory" });
-    expect(await svc.readBrief(parseIssueRef("o/r#3"))).toEqual({ status: "new", editedByOther: true });
+    expect(await svc.readBrief(parseTicketRef("o/r#3"))).toEqual({ status: "new", editedByOther: true });
     const brief = parseBrief("## Goal\n\nG\n\n## Acceptance\n\n- a\n\n## Out of scope\n\nNone.\n\n## Accepted edge cases\n\nNone.");
     gh.issue("o/r#2").body = withBrief("", brief);
     gh.issue("o/r#2").lastEditedBy = "mallory";
@@ -320,7 +321,7 @@ describe("formatTrack", () => {
     const gh = new FakeGitHub();
     gh.addIssue("octo/app#1", { title: "Epic\u001b[2J\u001b]8;;https://evil\u0007", subIssues: ["octo/app#2"] });
     gh.addIssue("octo/app#2", { title: "fix \u202emoc.live" });
-    const track = await fetchTrack(client(gh), parseIssueRef("octo/app#1"), () => 0);
+    const track = await fetchTrack(client(gh), parseTicketRef("octo/app#1"), () => 0);
     const text = formatTrack({ track, fresh: true });
     expect(text).not.toMatch(/[\u001b\u0007\u202e]/);
     expect(text).toContain("Epic\\u001b[2J");
@@ -331,7 +332,7 @@ describe("formatTrack", () => {
   it("names nothing next on a paused track, and marks a stale copy", async () => {
     const gh = new FakeGitHub();
     sampleTrack(gh);
-    const track = await fetchTrack(client(gh), parseIssueRef("octo/app#1"), () => 0);
+    const track = await fetchTrack(client(gh), parseTicketRef("octo/app#1"), () => 0);
     const entry = {
       ref: track.ref,
       addedAt: "2026-12-10T00:00:00.000Z",
@@ -426,7 +427,7 @@ describe("klyro track and ticket commands", () => {
     await expect(klyro("ticket", "status", "octo/app#5", "ready")).rejects.toThrow(/brief is not reviewed; check and review it/);
     gh.issue("octo/app#5").body = withBrief("", brief, "0".repeat(64));
     await expect(klyro("ticket", "status", "octo/app#5", "ready")).rejects.toThrow(/not reviewed \(it changed after its review\)/);
-    gh.issue("octo/app#5").body = withBrief("", brief, briefHash(brief, parseIssueRef("octo/app#5")));
+    gh.issue("octo/app#5").body = withBrief("", brief, briefHash(brief, parseTicketRef("octo/app#5")));
     gh.issue("octo/app#5").lastEditedBy = "mallory";
     await expect(klyro("ticket", "status", "octo/app#5", "ready")).rejects.toThrow(/someone other than the owner last edited the issue/);
     gh.issue("octo/app#5").lastEditedBy = "owner";
@@ -467,7 +468,7 @@ describe("who last edited an issue body", () => {
     await expect(
       client.graphql(ISSUE_BRIEF_QUERY.replace("lastEditedAt", "lastEditedBy { login }"), { owner: "o", repo: "r", number: 2 }),
     ).rejects.toThrow(/Field 'lastEditedBy' doesn't exist on type 'Issue'/);
-    expect(await fetchIssueBrief(client, parseIssueRef("o/r#2"))).toMatchObject({ editor: "owner", viewer: "owner" });
+    expect(await fetchIssueBrief(client, parseTicketRef("o/r#2"))).toMatchObject({ editor: "owner", viewer: "owner" });
   });
 
   it("is the author until the body is edited, then the editor GitHub's newest edit agrees on", () => {

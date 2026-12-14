@@ -24,6 +24,7 @@ import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService } from "../src/sessions/service.js";
 import type { TmuxSession } from "../src/sessions/tmux.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { lastEntryAt, TRANSCRIPT_SCAN_BYTES, type TranscriptFileSystem } from "../src/transcripts.js";
 import { activityText, duration } from "../src/web/shared.js";
@@ -571,8 +572,8 @@ describe("klyro worker ask", () => {
   it("finds the track from its events when the worker was started by hand", async () => {
     const k = await cli(worker);
     const registry = new TrackRegistry(join(k.paths.configDir, "tracks.json"));
-    await registry.add(parseIssueRef("o/r#9"), new Date(T0));
-    await registry.add(parseIssueRef("o/r#1"), new Date(T0));
+    await registry.add(parseTicketRef("o/r#9"), new Date(T0));
+    await registry.add(parseTicketRef("o/r#1"), new Date(T0));
     const bus = new EventBus({ dir: join(k.paths.stateDir, "events"), clock: k.clock });
     await bus.append(parseIssueRef("o/r#1"), [{ type: "claimed", ticket: "o/r#2", detail: "claimed" }]);
     await k.run(["worker", "ask", "Which cache?"]);

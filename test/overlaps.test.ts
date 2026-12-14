@@ -10,7 +10,9 @@ import type { PullFile } from "../src/pipeline/dependencies.js";
 import { briefFiles, isSharedFile, type OverlapReport, OverlapChecker, type OverlapDeps, overlapsFile } from "../src/pipeline/overlaps.js";
 import { parseBrief, withBrief } from "../src/tickets/brief.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
-import { formatIssueRef, type IssueRef, parseIssueRef } from "../src/tickets/ref.js";
+import { formatGitHubRef, githubParts } from "../src/github/refs.js";
+import { type ChangeRef, parseChangeRef, parseTicketRef, type TicketRef } from "../src/refs.js";
+import { toChangeRef, toTicketRef } from "../src/tickets/ref.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackEntry } from "../src/tracks/registry.js";
@@ -95,7 +97,7 @@ describe("fetchPullFiles", () => {
         { filename: "src/b.ts", status: "modified", patch: "@@" },
       ],
     } as unknown as GitHubClient;
-    const files = await fetchPullFiles(client, { owner: "o", repo: "r", number: 3 });
+    const files = await fetchPullFiles(client, parseChangeRef("o/r#3"));
     expect(files[0]).toEqual({ filename: "src/new.ts", status: "renamed", previousFilename: "src/old.ts" });
     expect(files[1]).toEqual({ filename: "src/b.ts", status: "modified", patch: "@@" });
     expect(Object.hasOwn(files[1] ?? {}, "previousFilename")).toBe(false);
@@ -106,7 +108,7 @@ describe("fetchPullFiles", () => {
 // The checker, over in-memory GitHub
 
 function ticket(ref: string, status: TicketStatus, blockedBy: Array<{ ref: string; closed?: boolean }> = []): Ticket {
-  const r = parseIssueRef(ref);
+  const r = parseTicketRef(ref);
   return {
     ref: r,
     title: ref,
@@ -114,7 +116,7 @@ function ticket(ref: string, status: TicketStatus, blockedBy: Array<{ ref: strin
     closed: status === "done",
     status,
     labels: [],
-    blockedBy: blockedBy.map((b) => ({ ref: parseIssueRef(b.ref), closed: b.closed ?? false })),
+    blockedBy: blockedBy.map((b) => ({ ref: parseTicketRef(b.ref), closed: b.closed ?? false })),
     blockersUnread: 0,
     askBeforeMerge: false,
   };
@@ -129,7 +131,7 @@ interface FakePullSpec {
 }
 
 class World {
-  readonly tracks: Array<{ ref: IssueRef; tickets: Ticket[]; fresh?: boolean; fail?: boolean; paused?: boolean; closed?: boolean }> = [];
+  readonly tracks: Array<{ ref: TicketRef; tickets: Ticket[]; fresh?: boolean; fail?: boolean; paused?: boolean; closed?: boolean }> = [];
   readonly briefs = new Map<string, { text: string; untrusted?: boolean } | Error | "none">();
   readonly pulls = new Map<string, FakePullSpec[] | Error>();
   viewer: string | Error = "owner";
@@ -137,7 +139,7 @@ class World {
   readonly briefReads: string[] = [];
 
   track(ref: string, tickets: Ticket[], extra: { fresh?: boolean; fail?: boolean; paused?: boolean; closed?: boolean } = {}): this {
-    this.tracks.push({ ref: parseIssueRef(ref), tickets, ...extra });
+    this.tracks.push({ ref: parseTicketRef(ref), tickets, ...extra });
     return this;
   }
   brief(ref: string, text: string, untrusted = false): this {
@@ -151,8 +153,8 @@ class World {
   }
 
   checker(): OverlapChecker {
-    const key = (ref: IssueRef) => formatIssueRef(ref).toLowerCase();
-    const findPull = (ref: IssueRef) => [...this.pulls.values()].flatMap((l) => (Array.isArray(l) ? l : [])).find((p) => p.ref.toLowerCase() === key(ref));
+    const key = (ref: TicketRef | ChangeRef) => formatGitHubRef(githubParts(ref)).toLowerCase();
+    const findPull = (ref: TicketRef | ChangeRef) => [...this.pulls.values()].flatMap((l) => (Array.isArray(l) ? l : [])).find((p) => p.ref.toLowerCase() === key(ref));
     const deps: OverlapDeps = {
       registry: { list: async () => this.tracks.map((t): TrackEntry => ({ ref: t.ref, addedAt: "2026-12-01T00:00:00.000Z", switches: { ...DEFAULT_SWITCHES, paused: t.paused ?? false } })) },
       tracks: {
@@ -176,15 +178,15 @@ class World {
           return this.viewer;
         },
         linked: async (ref) => {
-          const list = this.pulls.get(key(ref));
+          const list = this.pulls.get(key(toTicketRef(ref)));
           if (list instanceof Error) throw list;
           return (list ?? []).map(
             (p) =>
-              ({ ref: parseIssueRef(p.ref), state: p.state ?? "open", draft: p.draft ?? false, author: p.author ?? "owner" }) as unknown as LinkedPull,
+              ({ ref: parseChangeRef(p.ref), state: p.state ?? "open", draft: p.draft ?? false, author: p.author ?? "owner" }) as unknown as LinkedPull,
           );
         },
         files: async (ref) => {
-          const files = findPull(ref)?.files ?? [];
+          const files = findPull(toChangeRef(ref))?.files ?? [];
           if (files instanceof Error) throw files;
           return files;
         },
@@ -463,7 +465,7 @@ describe("klyro overlaps", () => {
       for (const [t, status, text] of tickets) {
         gh.addIssue(t, { labels: [`klyro:${status}`], body: text !== undefined ? withBrief("", parseBrief(text)) : "" });
       }
-      await registry.add(parseIssueRef(ref), new Date(clock.now()));
+      await registry.add(parseTicketRef(ref), new Date(clock.now()));
     };
     return { gh, paths, klyro, track, lastOutput };
   }

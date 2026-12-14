@@ -11,7 +11,7 @@ import { SessionError, SessionService, type SessionView } from "../src/sessions/
 import { InvalidRequest, Refusal } from "../src/refusal.js";
 import { parseBrief, withBrief } from "../src/tickets/brief.js";
 import { SettingsService } from "../src/settings.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { awayControl, type AwayControl, type PortalActions, portalActions } from "../src/web/actions.js";
 import { API_ROUTES, matchRoute, type RouteContext } from "../src/web/api.js";
@@ -85,7 +85,7 @@ async function base() {
   const dir = await tempDir();
   const clock = new FakeClock();
   const registry = new TrackRegistry(join(dir, "tracks.json"));
-  await registry.add(parseIssueRef("o/r#1"), new Date(0));
+  await registry.add(parseTicketRef("o/r#1"), new Date(0));
   const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
   const passkeys = new PasskeyStore(join(dir, "passkey.json"));
   const remoteKeys = new RemoteKeyStore(join(dir, "remote-keys.json"), clock);
@@ -425,7 +425,7 @@ describe("findings on the localhost page, on a fake GitHub", () => {
     gh.addIssue("o/other#1", { labels: ["klyro:track"] });
     const paths = await tempPaths();
     const clock = new FakeClock();
-    await new TrackRegistry(klyroFiles.tracks(paths.configDir)).add(parseIssueRef("o/r#1"), new Date(clock.now()));
+    await new TrackRegistry(klyroFiles.tracks(paths.configDir)).add(parseTicketRef("o/r#1"), new Date(clock.now()));
     const deps = { env: { GITHUB_TOKEN: TOKEN }, paths, run: fakeRunner(() => undefined).run, clock, github: { fetch: gh.fetch, throttle: false } };
     const store = findingStore(deps);
     const { finding } = await store.add({ repo: "o/r", priority: "low", file: "src/a.ts", line: 12, what: "the comment about retries is stale", session: "w1" });

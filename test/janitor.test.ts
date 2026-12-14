@@ -17,6 +17,7 @@ import { awaitsRestore } from "../src/sessions/restore.js";
 import { exitedFile, SessionService, type SessionState, type SessionView } from "../src/sessions/service.js";
 import type { TrackEntry } from "../src/tracks/registry.js";
 import { type IssueRef, parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 const DAY = 24 * 60 * 60_000;
@@ -1129,7 +1130,7 @@ describe("awaitsRestore", () => {
 
 describe("trackClosures", () => {
   it("reads each registered track's kept copy, and counts one it cannot read, or whose closed is not true, as open", async () => {
-    const refs = ["o/r#100", "O/R#101", "o/r#102", "o/r#103"].map(parseIssueRef);
+    const refs = ["o/r#100", "O/R#101", "o/r#102", "o/r#103"].map(parseTicketRef);
     const registry = { list: async () => refs.map((ref) => ({ ref }) as TrackEntry) };
     const cache = {
       peek: async <T>(key: string): Promise<T | undefined> => {

@@ -20,7 +20,8 @@ import { Refusal } from "../src/refusal.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import { parseBrief, renderBrief } from "../src/tickets/brief.js";
 import { type Ticket, type Track, whyNotStartable } from "../src/tickets/model.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { githubParts } from "../src/github/refs.js";
+import { parseTicketRef } from "../src/refs.js";
 import { DEFAULT_SWITCHES, type TrackEntry } from "../src/tracks/registry.js";
 import type { TrackService } from "../src/tracks/service.js";
 import { sampleDecision } from "./decision-fixtures.js";
@@ -35,7 +36,7 @@ const BRIEF = parseBrief(
 
 function ticket(n: number, overrides: Partial<Ticket> = {}): Ticket {
   return {
-    ref: parseIssueRef(`o/r#${n}`),
+    ref: parseTicketRef(`o/r#${n}`),
     title: `Ticket ${n}`,
     url: `https://github.com/o/r/issues/${n}`,
     closed: false,
@@ -50,12 +51,12 @@ function ticket(n: number, overrides: Partial<Ticket> = {}): Ticket {
 
 const TICKETS: Ticket[] = [
   ticket(2, { title: `Evil ${RLO}title ${ESC}[2J` }),
-  ticket(3, { blockedBy: [{ ref: parseIssueRef("o/r#2"), closed: false }] }),
+  ticket(3, { blockedBy: [{ ref: parseTicketRef("o/r#2"), closed: false }] }),
   ticket(4, { status: "new", labels: ["klyro:new"] }),
 ];
 
 const TRACK: Track = {
-  ref: parseIssueRef("o/r#1"),
+  ref: parseTicketRef("o/r#1"),
   title: "The track",
   url: "https://github.com/o/r/issues/1",
   closed: false,
@@ -66,8 +67,8 @@ const TRACK: Track = {
 };
 
 const ENTRIES: TrackEntry[] = [
-  { ref: parseIssueRef("o/r#1"), addedAt: "2026-12-01T00:00:00.000Z", switches: DEFAULT_SWITCHES },
-  { ref: parseIssueRef("o/s#7"), addedAt: "2026-12-02T00:00:00.000Z", switches: { ...DEFAULT_SWITCHES, paused: true } },
+  { ref: parseTicketRef("o/r#1"), addedAt: "2026-12-01T00:00:00.000Z", switches: DEFAULT_SWITCHES },
+  { ref: parseTicketRef("o/s#7"), addedAt: "2026-12-02T00:00:00.000Z", switches: { ...DEFAULT_SWITCHES, paused: true } },
 ];
 
 type TrackReads = Pick<TrackService, "read" | "readTicket" | "readBrief">;
@@ -76,10 +77,10 @@ function fakeTracks(): TrackReads {
   return {
     read: async () => ({ track: TRACK, fresh: true }),
     readTicket: async (ref) => {
-      const found = TICKETS.find((t) => t.ref.number === ref.number) ?? ticket(ref.number);
+      const found = TICKETS.find((t) => githubParts(t.ref).number === githubParts(ref).number) ?? ticket(githubParts(ref).number);
       return { ticket: found, parent: TRACK.ref };
     },
-    readBrief: async (ref) => (ref.number === 2 ? { text: renderBrief(BRIEF), brief: BRIEF, review: "current", status: "ready" } : { status: "new" }),
+    readBrief: async (ref) => (githubParts(ref).number === 2 ? { text: renderBrief(BRIEF), brief: BRIEF, review: "current", status: "ready" } : { status: "new" }),
   };
 }
 

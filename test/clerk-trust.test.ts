@@ -18,6 +18,7 @@ import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js
 import { SessionService, type TmuxHost } from "../src/sessions/service.js";
 import type { NamedKey, NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import { formatIssueRef, type IssueRef, parseIssueRef } from "../src/tickets/ref.js";
+import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { projectFolderName } from "../src/transcripts.js";
 import { FakeClock, tempDir } from "./helpers.js";
@@ -92,7 +93,7 @@ async function world(options: { home?: string } = {}) {
     home: options.home ?? "/home/owner",
   });
   const tracks = new TrackRegistry(join(dir, "tracks.json"));
-  await tracks.add(parseIssueRef(TRACK), new Date(clock.now()));
+  await tracks.add(parseTicketRef(TRACK), new Date(clock.now()));
   const store = new DecisionStore({ dir: join(stateDir, "decisions"), clock });
   const passkeys = new PasskeyStore(join(dir, "passkey.json"));
   const signer = new Signer({ passkeys, clock, origin: "http://localhost:6767" });
@@ -160,8 +161,8 @@ async function world(options: { home?: string } = {}) {
         readResult: async () => {
           throw new Error("not in tests");
         },
-        setStatus: async (ref: IssueRef, status, options = {}) => {
-          holds.push({ ref: formatIssueRef(ref), status, from: options.from });
+        setStatus: async (ref: TicketRef, status, options = {}) => {
+          holds.push({ ref: formatTicketRef(ref), status, from: options.from });
           if (fail.hold !== undefined) throw fail.hold;
         },
       },
@@ -603,7 +604,7 @@ describe("acting on a trust answer", () => {
 
   it("does not act on an unsigned trust answer, even where the track turned signatures off", async () => {
     const w = await world();
-    await w.tracks.setSwitch(parseIssueRef(TRACK), "requireSignature", "false");
+    await w.tracks.setSwitch(parseTicketRef(TRACK), "requireSignature", "false");
     const r = await w.worker();
     await w.run();
     const id = w.idOf(r);
@@ -1237,7 +1238,7 @@ describe("a standing folder-trust approval", () => {
   it("Other repo: an approval for o/r does not cover a worker of o/s", async () => {
     const w = await world();
     await w.approve("o/r");
-    await w.tracks.add(parseIssueRef("o/s#1"), new Date(w.clock.now()));
+    await w.tracks.add(parseTicketRef("o/s#1"), new Date(w.clock.now()));
     await w.ticket("o/s#5", { track: "o/s#1" });
     const r = await w.workerFor("klyro-worker-o-s-5-abcdef", "o/s#5", { track: "o/s#1" });
     await fallsBack(w, r);

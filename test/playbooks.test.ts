@@ -10,6 +10,7 @@ import { SessionService } from "../src/sessions/service.js";
 import { BRIEF_END, BRIEF_START, BriefError, BriefMarkerError, briefHash, extractBrief, numberedSteps, parseBrief, renderBrief, SECURITY_TEMPLATE, withBrief } from "../src/tickets/brief.js";
 import { parseReviewRecord, ReviewRecordError } from "../src/tickets/review.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -48,7 +49,7 @@ const WRITABLE = `${GOOD}\n${SECURITY}`;
 /** A review record for \`text\`, as the manager writes it. */
 function reviewRecord(text: string, extra: Record<string, unknown> = {}, ref = "o/r#2"): string {
   return JSON.stringify({
-    briefSha256: briefHash(parseBrief(text, "write"), parseIssueRef(ref)),
+    briefSha256: briefHash(parseBrief(text, "write"), parseTicketRef(ref)),
     premise: [{ claim: "`x` has a --y flag", verdict: "TRUE", evidence: "src/x.ts:12 registers --y" }],
     findings: [{ severity: "low", finding: "name the output format", disposition: "declined", reason: "the goal names it" }],
     ...extra,
@@ -219,8 +220,8 @@ describe("parseBrief", () => {
 
   it("keeps the review marker inside the block, out of the brief text, and refuses it in a brief", () => {
     const brief = parseBrief(WRITABLE, "write");
-    const hash = briefHash(brief, parseIssueRef("o/r#2"));
-    expect(briefHash(brief, parseIssueRef("o/r#3"))).not.toBe(hash);
+    const hash = briefHash(brief, parseTicketRef("o/r#2"));
+    expect(briefHash(brief, parseTicketRef("o/r#3"))).not.toBe(hash);
     const body = withBrief("Owner text.", brief, hash);
     expect(body).toContain(`${BRIEF_START}\n<!-- klyro:reviewed sha256=${hash} -->\n## Goal`);
     const found = extractBrief(body);
@@ -244,7 +245,7 @@ describe("a brief's scenario", () => {
 });
 
 describe("brief lines", () => {
-  const ref = parseIssueRef("o/r#2");
+  const ref = parseTicketRef("o/r#2");
   const problemOf = (text: string, mode: "read" | "write" = "write"): string => {
     try {
       parseBrief(text, mode);
@@ -513,7 +514,7 @@ describe("klyro brief", () => {
     const record = join(paths.stateDir, "..", "review.json");
     await writeFile(record, reviewRecord(WRITABLE));
     setInput(WRITABLE);
-    expect(await klyro("brief", "hash", "o/r#2", "--file", "-")).toBe(`${briefHash(parseBrief(WRITABLE, "write"), parseIssueRef("o/r#2"))}\n`);
+    expect(await klyro("brief", "hash", "o/r#2", "--file", "-")).toBe(`${briefHash(parseBrief(WRITABLE, "write"), parseTicketRef("o/r#2"))}\n`);
     expect(await klyro("brief", "write", "o/r#2", "--file", "-", "--reviewed", record, "--ready")).toBe("Wrote the brief of o/r#2; it is ready.\n");
     expect(gh.issue("o/r#2").body.startsWith("As a user I want X.\n\n<!-- klyro:brief -->\n<!-- klyro:reviewed sha256=")).toBe(true);
     expect(gh.issue("o/r#2").labels).toEqual(["klyro:ready"]);
@@ -719,7 +720,7 @@ describe("klyro brief with brief lines", () => {
     expect(renderBrief(parseBrief(`risk: medium\n\n${WRITABLE}`, "write")).startsWith("risk: medium\n\n## Goal")).toBe(true);
     expect(renderBrief(parseBrief(`size: small\n\n${WRITABLE}`, "write")).startsWith("size: small\n\n## Goal")).toBe(true);
     expect(renderBrief(plain).startsWith("## Goal")).toBe(true);
-    const ref = parseIssueRef("o/r#2");
+    const ref = parseTicketRef("o/r#2");
     expect(briefHash({ ...plain, risk: "high" }, ref)).not.toBe(briefHash(plain, ref));
   });
 
@@ -729,7 +730,7 @@ describe("klyro brief with brief lines", () => {
     expect(renderBrief({ ...plain, risk: "medium", ships: "none" }).startsWith("risk: medium\nships: none\n\n## Goal")).toBe(true);
     expect(renderBrief({ ...plain, ships: "none" }).startsWith("ships: none\n\n## Goal")).toBe(true);
     expect(parseBrief(renderBrief({ ...plain, size: "small", risk: "high", ships: "none" }), "read")).toEqual({ ...plain, size: "small", risk: "high", ships: "none" });
-    const ref = parseIssueRef("o/r#2");
+    const ref = parseTicketRef("o/r#2");
     expect(briefHash({ ...plain, ships: "none" }, ref)).not.toBe(briefHash(plain, ref));
   });
 

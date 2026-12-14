@@ -10,6 +10,7 @@ import type { SessionView } from "../src/sessions/service.js";
 import { SettingsService } from "../src/settings.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackView } from "../src/tracks/service.js";
@@ -20,7 +21,7 @@ import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
 function ticket(n: number, status: TicketStatus, extra: Partial<Ticket> = {}): Ticket {
   return {
-    ref: parseIssueRef(`o/r#${n}`),
+    ref: parseTicketRef(`o/r#${n}`),
     title: `Ticket ${n}`,
     url: `https://github.com/o/r/issues/${n}`,
     closed: status === "done",
@@ -35,7 +36,7 @@ function ticket(n: number, status: TicketStatus, extra: Partial<Ticket> = {}): T
 
 function trackView(tickets: Ticket[], fresh = true): TrackView {
   const track: Track = {
-    ref: parseIssueRef("o/r#1"),
+    ref: parseTicketRef("o/r#1"),
     title: "Cache work",
     url: "https://github.com/o/r/issues/1",
     closed: false,
@@ -55,7 +56,7 @@ async function world() {
   const dir = await tempDir();
   const clock = new FakeClock(Date.parse("2026-12-10T12:00:00Z"));
   const registry = new TrackRegistry(join(dir, "tracks.json"));
-  await registry.add(parseIssueRef("o/r#1"), new Date(0));
+  await registry.add(parseTicketRef("o/r#1"), new Date(0));
   const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
   const store = new DecisionStore({ dir: join(dir, "decisions"), clock });
   const settings = new SettingsService({ configFile: join(dir, "config.json"), registry, logFile: join(dir, "settings.log"), clock });
@@ -65,7 +66,7 @@ async function world() {
   let holds: () => ReadonlyMap<string, string | undefined> = () => new Map();
   let settled = false;
   let next: () => TrackView = () =>
-    trackView([ticket(2, "ready", { blockedBy: [{ ref: parseIssueRef("o/r#3"), closed: false }] }), ticket(4, "held"), ticket(5, "review", { statusProblem: "two status labels" }), ticket(6, "done")]);
+    trackView([ticket(2, "ready", { blockedBy: [{ ref: parseTicketRef("o/r#3"), closed: false }] }), ticket(4, "held"), ticket(5, "review", { statusProblem: "two status labels" }), ticket(6, "done")]);
   let sessions: SessionView[] = [session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), session("klyro-worker-o-r-7", "worker", "o/r#7", "needs-trust")];
   const views = new WebViews({
     registry,
@@ -298,7 +299,7 @@ describe("Now view", () => {
 
   it("offers to approve a held ticket's merge on a track that does not require signatures", async () => {
     const w = await world();
-    await w.registry.setSwitch(parseIssueRef("o/r#1"), "requireSignature", "false");
+    await w.registry.setSwitch(parseTicketRef("o/r#1"), "requireSignature", "false");
     w.setMergeHolds([["o/r#4", "o/r#9"]]);
     await w.store.post(sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", pr: "o/r#9", askFirst: "merge", question: "Merge o/r#9 for o/r#4?" }));
     const now = await w.views.now();
@@ -393,9 +394,9 @@ describe("settings", () => {
     await klyro("config", "set", "maxWorkingSessions", "4");
     expect(output).toBe("maxWorkingSessions = 4\n");
     const registry = new TrackRegistry(join(paths.configDir, "tracks.json"));
-    await registry.add(parseIssueRef("o/r#1"), new Date(0));
-    await Promise.all([registry.setSwitch(parseIssueRef("o/r#1"), "paused", "true"), registry.setSwitch(parseIssueRef("o/r#1"), "readyFloor", "4")]);
-    expect((await registry.get(parseIssueRef("o/r#1")))?.switches).toMatchObject({ paused: true, readyFloor: 4 });
+    await registry.add(parseTicketRef("o/r#1"), new Date(0));
+    await Promise.all([registry.setSwitch(parseTicketRef("o/r#1"), "paused", "true"), registry.setSwitch(parseTicketRef("o/r#1"), "readyFloor", "4")]);
+    expect((await registry.get(parseTicketRef("o/r#1")))?.switches).toMatchObject({ paused: true, readyFloor: 4 });
     await klyro("track", "set", "o/r#1", "autoMerge", "true");
     const log = (await readFile(join(paths.stateDir, "settings.log"), "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { by: string; command: string });
     expect(log.map((l) => [l.by, l.command])).toEqual([

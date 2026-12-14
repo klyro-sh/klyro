@@ -7,7 +7,7 @@ import { createTrackService } from "../src/context.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { nodeResultFileSystem, readResultFile, type ResultFileSystem } from "../src/sessions/report.js";
 import { parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/brief.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -120,7 +120,7 @@ describe("klyro worker report", () => {
     expect(w.labels()).toEqual(["klyro:review"]);
     expect(out).toContain(`Posted the result on o/r#2: ${comment?.url}.`);
     expect(out).toContain("o/r#2 is now in review");
-    const result = await (await w.tracks()).readResult(parseIssueRef("o/r#2"));
+    const result = await (await w.tracks()).readResult(parseTicketRef("o/r#2"));
     expect(result?.id).toBe(comment?.id);
   });
 

@@ -5,6 +5,7 @@ import { bypassGaps, ruleGaps } from "../src/github/protection.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
 import { fixText, formatReport, PROTECTION_CACHE_MS, runDoctor, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
 import { SearchCache } from "../src/github/search-cache.js";
+import { parseTicketRef } from "../src/refs.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
 import { trackKey } from "../src/tracks/service.js";
 import { createGitHubClient, fetchViewer } from "../src/github/client.js";
@@ -227,7 +228,7 @@ describe("runDoctor", () => {
     await mkdir(d.paths.configDir, { recursive: true });
     await writeFile(join(d.paths.configDir, "tracks.json"), JSON.stringify({ version: 1, tracks: [{ ref: "o/r#1", addedAt: "2026-12-01T00:00:00.000Z", switches: {} }] }));
     const cache = new SearchCache({ dir: join(d.paths.cacheDir, "graphql"), clock: new FakeClock(), spacingMs: 0 });
-    await cache.search(trackKey(parseIssueRef("o/r#1")), async () => ({ tickets: [{ ref: parseIssueRef("o/lib#5") }] }));
+    await cache.search(trackKey(parseTicketRef("o/r#1")), async () => ({ tickets: [{ ref: parseIssueRef("o/lib#5") }] }));
 
     const check = async () => (await runDoctor(d)).find((r) => r.name === "branch protection");
     expect(await check()).toEqual({

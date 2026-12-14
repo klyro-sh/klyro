@@ -15,14 +15,14 @@ import { runDoctor } from "../src/doctor.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { trackClosures } from "../src/janitor/janitor.js";
 import { briefHash, parseBrief, withBrief } from "../src/tickets/brief.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { trackKey } from "../src/tracks/service.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "state-194");
-const ref = parseIssueRef;
+const ref = parseTicketRef;
 
 function golden(name: string): string {
   return join(FIXTURE, "golden", name);

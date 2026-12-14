@@ -15,7 +15,7 @@ import { DIGEST_COST, digestFile, memoryDigest } from "../src/memory-digest.js";
 import { reportsDir } from "../src/scorecard.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
 import { SettingsService } from "../src/settings.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { AdminService, configFields, type InProcessAction } from "../src/web/admin.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES } from "../src/web/api.js";
@@ -37,7 +37,7 @@ async function serve(options: { stateName?: string } = {}) {
   const dir = await tempDir();
   const clock = new FakeClock();
   const registry = new TrackRegistry(join(dir, "tracks.json"));
-  await registry.add(parseIssueRef("o/r#1"), new Date(0));
+  await registry.add(parseTicketRef("o/r#1"), new Date(0));
   const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
   const passkeys = new PasskeyStore(join(dir, "passkey.json"));
   const inbox = new Inbox({
@@ -264,8 +264,8 @@ describe("Improve: findings", () => {
 
   it("lists only the open findings, each with the tracks of its own repo, and calls no GitHub", async () => {
     const s = await serve();
-    await s.registry.add(parseIssueRef("o/other#5"), new Date(0));
-    await s.registry.add(parseIssueRef("O/R#7"), new Date(0));
+    await s.registry.add(parseTicketRef("o/other#5"), new Date(0));
+    await s.registry.add(parseTicketRef("O/R#7"), new Date(0));
     await store(s.stateDir, [
       finding("N-aaaaaa"),
       finding("N-bbbbbb", { dismissed: { at: AT, by: "owner", reason: "fine" } }),
@@ -297,7 +297,7 @@ describe("Improve: findings", () => {
 
   it("offers only its own track to an unfinished promotion that has an issue", async () => {
     const s = await serve();
-    await s.registry.add(parseIssueRef("o/r#3"), new Date(0));
+    await s.registry.add(parseTicketRef("o/r#3"), new Date(0));
     await store(s.stateDir, [finding("N-aaaaaa", { promoted: { ...promoted, track: "o/r#3", issue: "o/r#9" } }), finding("N-bbbbbb", { promoted })]);
     const view = improveSchema.parse((await s.api("/api/improve")).body);
     expect(view.findings.map((f) => [f.id, f.promotion, f.tracks])).toEqual([

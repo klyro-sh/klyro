@@ -13,6 +13,7 @@ import { EventBus } from "../src/events/bus.js";
 import type { RunOptions } from "../src/exec.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { loadConfig } from "../src/config.js";
 import { SettingsService } from "../src/settings.js";
@@ -49,7 +50,7 @@ async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean;
   }
   const clock = new FakeClock();
   const registry = new TrackRegistry(join(dir, "tracks.json"));
-  await registry.add(parseIssueRef("o/r#1"), new Date(0));
+  await registry.add(parseTicketRef("o/r#1"), new Date(0));
   const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
   const passkeys = new PasskeyStore(join(dir, "passkey.json"));
   const inbox = new Inbox({
@@ -490,8 +491,8 @@ describe("trust-folder decisions from the terminal", () => {
   it("refuses an answer from the terminal, even on a track that turned signatures off", async () => {
     const { klyro, store, paths } = await cli();
     const tracks = trackRegistry(paths);
-    await tracks.add(parseIssueRef("o/r#1"), new Date(0));
-    await tracks.setSwitch(parseIssueRef("o/r#1"), "requireSignature", "false");
+    await tracks.add(parseTicketRef("o/r#1"), new Date(0));
+    await tracks.setSwitch(parseTicketRef("o/r#1"), "requireSignature", "false");
     await store.post(sampleTrustDecision());
     await expect(klyro("decision", "answer", "trust-w-1", "trust")).rejects.toThrow(/answer it on the inbox page/);
     expect((await store.get("trust-w-1")).status).toBe("open");
