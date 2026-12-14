@@ -79,8 +79,8 @@ export function failedQuestionPull(text: string): IssueRef | undefined {
  * approval on its head. It starts with the PR, which `reviewStuckPull` reads
  * back for the Now page's link. It holds no review text.
  */
-export function reviewStuckText(pr: string, ticket: string, sha7: string, review: string, approvedOnHead = false): string {
-  return approvedOnHead
+export function reviewStuckText(pr: string, ticket: string, sha7: string, review: string, options: { approvedOnHead?: boolean } = {}): string {
+  return options.approvedOnHead === true
     ? `${pr}: ${ticket} waits in review, approved on ${sha7} but not by GitHub (${review})`
     : `${pr}: ${ticket} waits in review with no approval on ${sha7} (${review})`;
 }
@@ -1067,7 +1067,7 @@ class TrackRun {
         state: "review-stuck",
         since: since.since,
         at: sentAt,
-        text: reviewStuckText(pr, t, sha7, review, pull.approvedAtHead),
+        text: reviewStuckText(pr, t, sha7, review, { approvedOnHead: pull.approvedAtHead }),
       };
     }
   }
