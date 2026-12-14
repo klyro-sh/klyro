@@ -138,7 +138,9 @@ export async function reportResult(deps: ReportDeps, file: string): Promise<stri
   }
   const cwd = deps.cwd ?? process.cwd();
   const [root, here] = await Promise.all([fs.realpath(worktree.path), fs.realpath(cwd)]);
-  if (!inside(root, here)) throw new Refusal("klyro worker report runs from this worker's worktree");
+  // The file is read from the worktree's top folder, so the command must run there too:
+  // from a subfolder a plain name would name another file than the worker meant.
+  if (root !== here) throw new Refusal("klyro worker report runs from this worker's worktree, in its top folder");
 
   const text = await readResultFile(worktree.path, file, fs);
   if (text.trim() === "") throw new Refusal(`${file} is empty`);

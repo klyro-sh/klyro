@@ -197,7 +197,7 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
   worker
     .command("report")
     .description("For a ships: none ticket: post the result file as a result comment and move the ticket to review")
-    .requiredOption("--file <file>", "the result, a plainly named file in this worker's worktree")
+    .requiredOption("--file <file>", "the result: the plain name of a file in the top folder of this worker's worktree (run from there)")
     .action(async (options: { file: string }) => {
       print(
         await reportResult(

@@ -226,6 +226,18 @@ describe("klyro worker report", () => {
     await refused(w, file, "klyro worker report runs from this worker's worktree");
   });
 
+  it("runs only from the worktree's top folder, never a subfolder", async () => {
+    const w = await world({
+      cwd: async (worktree) => {
+        await mkdir(join(worktree, "notes"));
+        return join(worktree, "notes");
+      },
+    });
+    await w.write("result.md", "Old result");
+    await writeFile(join(w.worktree, "notes", "result.md"), "Found X");
+    await refused(w, "result.md", "klyro worker report runs from this worker's worktree, in its top folder");
+  });
+
   it("says the result was posted when the ticket cannot be moved, and posts a newer one on a second run", async () => {
     const w = await world();
     const file = await w.write("r.md", "Found X");
