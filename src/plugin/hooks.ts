@@ -148,12 +148,12 @@ function substitutionTexts(command: string): string[] | undefined {
     if (HEREDOC_OPENER.test(joined) && SUBSTITUTION_OPENER.test(joined)) return undefined;
     return readSubstitutions(command);
   }
-  // The reader's `<<HEREDOC` placeholder must not be read as an opener again
-  // when an inner text is checked: "‹" is a `<` that is text.
   // The reader read a comment where bash may read none (`|#`, `(#`, `))#`)
   // and wrote its quotes as "·": those refusals count an opener anywhere
   // in the call, bodies included.
   const holdsOpener = SUBSTITUTION_OPENER.test(command.replaceAll("\\\n", ""));
+  // The reader's `<<HEREDOC` placeholder must not be read as an opener again
+  // when an inner text is checked: "‹" is a `<` that is text.
   const found = readSubstitutions(heredocs.command.replaceAll("<<HEREDOC", "‹‹HEREDOC"), "command", holdsOpener);
   if (found === undefined) return undefined;
   const texts = [...found];
