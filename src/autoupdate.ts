@@ -212,15 +212,16 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
   return { line: `auto update: ${redactUrl(last?.message ?? "")}`, ...(last !== undefined ? { outcome: last.outcome } : {}) };
 }
 
+/** What one tick does: record an outcome, or update to a commit. */
+type Decision =
+  | { readonly kind: "outcome"; readonly outcome: AutoOutcome; readonly message: string; readonly uncounted?: true }
+  | { readonly kind: "target"; readonly target: string };
+
 /**
  * Decides one tick: an outcome, or the commit to update to. It checks, in order, for an update
  * already running, a blocked clone, a failed fetch, a clone that is current with its upstream and
  * files left in .klyro-previous/, and then reads the commit @{u} points at.
  */
-type Decision =
-  | { readonly kind: "outcome"; readonly outcome: AutoOutcome; readonly message: string; readonly uncounted?: true }
-  | { readonly kind: "target"; readonly target: string };
-
 async function decide(deps: AutoUpdateDeps): Promise<Decision> {
   const alive = deps.alive;
   if (await updateRunning(deps.stateDir, alive)) return { kind: "outcome", outcome: "skipped", message: RUNNING_MESSAGE, uncounted: true };
