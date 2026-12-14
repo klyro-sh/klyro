@@ -145,7 +145,7 @@ Check the approval yourself:
 
 1. Read the head: `gh pr view <n> --json headRefOid`.
 2. Read the reviews: `gh api --paginate repos/<owner>/<repo>/pulls/<n>/reviews`. Do not use `gh pr view --json latestReviews`: its commit oid comes back empty.
-3. For each reviewer, take only their newest review whose `state` is `APPROVED` or `CHANGES_REQUESTED`. A counted reviewer is `klyro-worker-bee[bot]` (the REST login of the repo's AI reviewer app), or a login whose `gh api repos/<owner>/<repo>/collaborators/<login>/permission` shows `.permission` as `write`, `maintain` or `admin`. It is never you, the PR's author.
+3. For each reviewer, take only their newest review whose `state` is `APPROVED` or `CHANGES_REQUESTED`. A counted reviewer is the REST login of the repo's AI reviewer app (`klyro-worker-bee[bot]` on Klyro's own repo), or a login whose `gh api repos/<owner>/<repo>/collaborators/<login>/permission` shows `.permission` as `write`, `maintain` or `admin`. It is never you, the PR's author.
 4. The head is approved when one counted reviewer's newest review is `APPROVED` with `commit_id` equal to `headRefOid`, and no counted reviewer's newest review is `CHANGES_REQUESTED`. This is the rule the clerk merges by.
 
 A standing `CHANGES_REQUESTED` review means the PR is not ready: settle its findings (section 4). When the head is approved, write:
