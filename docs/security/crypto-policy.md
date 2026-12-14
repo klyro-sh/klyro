@@ -1,0 +1,76 @@
+# Cryptography policy
+
+The rules Klyro's own code follows for cryptography, and the list of algorithms it uses or accepts. [`src/crypto/inventory.ts`](../../src/crypto/inventory.ts) holds the same list in code, `./zuke cbom` writes it as a CycloneDX 1.6 cryptographic bill of materials (`dist/cbom.cdx.json`), and [`test/crypto-policy.test.ts`](../../test/crypto-policy.test.ts) fails when the code leaves this policy or the inventory and the table below drift apart. A change that adds an algorithm adds it to the inventory and to the allowlist table in the same pull request.
+
+Dependencies' own cryptography is out of this policy's reach: klyro-sh/klyro#151's dependency policy covers it.
+
+## Rules
+
+### Key exchange
+
+Every network hop Klyro controls or configures negotiates the hybrid post-quantum group X25519MLKEM768 (ML-KEM-768 with X25519). **This is a target, not yet proved**: klyro-sh/klyro#176 checks it on the wire. Until then the hops are the local portal (loopback HTTP, no key exchange) and the remote portal, whose TLS is `tailscale serve`'s.
+
+### Symmetric keys, MACs and hashes
+
+- Symmetric keys and MAC keys are at least 256 bits.
+- Hashes are SHA-256 or stronger. Never MD5 or SHA-1, for any purpose.
+- An algorithm is named by a string literal at the call, so the policy test can read it.
+
+### Randomness
+
+Only the OS CSPRNG: `randomBytes`, `randomInt`, `randomUUID` and `crypto.getRandomValues`. Never `Math.random` for a secret, an id or a nonce.
+
+### Comparing secrets
+
+A secret, or a hash of one, is compared with `timingSafeEqual` on two buffers of equal length.
+
+### Session and OAuth tokens
+
+- A token is an opaque random value of at least 256 bits from the CSPRNG, checked on the server, and stored only as its SHA-256 hash.
+- No JWTs signed with a classical scheme.
+- A token is never logged or returned once it has been issued.
+
+One exception: enrollment codes (`src/decisions/remote-keys.ts`, `CODE_ALPHABET` and `CODE_LENGTH`) are 10 characters from 32 symbols, about 50 bits. A code is typed by hand on a phone, so it is short; it is good for one registration, for 10 minutes, dies after five wrong tries, and only its SHA-256 hash is stored.
+
+### Signatures Klyro makes
+
+A signature Klyro itself makes uses ML-DSA, or a hybrid of ML-DSA and a classical scheme. Klyro makes none today: every signature it checks (a passkey's) is made by an authenticator. Moving signatures to ML-DSA is klyro-sh/klyro#179.
+
+### Passkey algorithms
+
+Klyro offers and accepts exactly the COSE algorithms in the inventory, in this order: ML-DSA-44 (-48), EdDSA (-8), ES256 (-7), RS256 (-257). `src/decisions/passkey.ts` passes them as `supportedAlgorithmIDs` both when it asks for a new passkey and when it verifies one, so the server refuses a key with any other algorithm, and a library upgrade cannot change the list silently.
+
+### Stored keys and credentials
+
+Every stored key and credential records its algorithm and has a way to rotate it. The stores today, under `~/.local/state/klyro/`:
+
+| Store | Path | Algorithm recorded | Rotation |
+| --- | --- | --- | --- |
+| Local passkey | `passkey.json` | Only inside the stored COSE public key (its `alg`, key 3) | Replaced on the Settings page, signed by the current passkey; or removed with `klyro passkey remove` and registered again |
+| Remote passkeys | `remote-keys.json` | Only inside each stored COSE public key | `klyro remote keys remove <id>`, then enroll the device again |
+| Enrollment code | `remote-enroll.json` | Explicitly: the file holds a SHA-256 hash (`hash`), never the code | One use, 10 minutes, five tries; `klyro remote enroll` replaces it |
+
+Recording the passkey algorithm as its own field changes the stored formats; klyro-sh/klyro#179 adds it when signatures change.
+
+## Cannot be post-quantum yet
+
+| What | Why |
+| --- | --- |
+| Most WebAuthn passkeys | Klyro accepts ML-DSA-44, but most authenticators offer only ES256, EdDSA or RS256, so most passkeys stay classical. RS256 stays accepted though authenticators' RSA keys are often 2048-bit, below the strength of a 256-bit symmetric key: dropping it could lock out an owner whose authenticator offers only RS256. |
+| WireGuard inside Tailscale | Curve25519 key exchange; Tailscale controls it. |
+| Release signing (Sigstore-style, klyro-sh/klyro#164) | That ecosystem has no post-quantum signing yet. |
+| GitHub's TLS and tokens | GitHub controls them. |
+
+## Allowlist
+
+One row per entry of [`src/crypto/inventory.ts`](../../src/crypto/inventory.ts), in its order; the test checks that they match.
+
+| Algorithm | Primitive | Used in | Quantum-safe |
+| --- | --- | --- | --- |
+| sha256 | hash | 18 files: decision digests, brief review hashes, cache keys, enrollment code hashes | yes |
+| CSPRNG | drbg | 9 files: passkey challenges, enrollment codes, record ids, temporary file names | yes |
+| timingSafeEqual | other | `src/decisions/remote-keys.ts`: comparing an enrollment code's hash | yes |
+| ML-DSA-44 | signature | `src/decisions/passkey.ts`: passkeys, verified only | yes |
+| EdDSA | signature | `src/decisions/passkey.ts`: passkeys, verified only | no |
+| ES256 | signature | `src/decisions/passkey.ts`: passkeys, verified only | no |
+| RS256 | signature | `src/decisions/passkey.ts`: passkeys, verified only | no |

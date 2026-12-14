@@ -481,6 +481,7 @@ Input from GitHub reaches sessions as text (issues, review comments, dependencie
 - No real sleeps in tests; use a fake clock.
 - One package, one `klyro` binary.
 - The whole build runs through Zuke (`build.ts`, run with `./zuke`). CI is generated from the build and runs the same full check on macOS and Ubuntu. There are no npm scripts.
+- Cryptography follows `docs/security/crypto-policy.md`, and `test/crypto-policy.test.ts` enforces it.
 
 ## Build plan
 
