@@ -430,7 +430,8 @@ function needsClerk(ticket: Ticket): boolean {
 }
 
 /** The clerk's work on one track in one run; events are written together at the end. */
-class TrackRun {
+/** One track's part of a clerk run. Exported for tests; only `Clerk` runs it. */
+export class TrackRun {
   /** Tickets this run moved to done, as `owner/repo#n`; what was read of them before still says otherwise. */
   readonly finished = new Set<string>();
   /** The `<pr>#review` waits this run kept; the clerk drops every other one after a run that read everything. */
@@ -542,6 +543,9 @@ class TrackRun {
     if (pulls.length > 0) this.state.pullHeads[t.toLowerCase()] = { at: this.now, heads: pulls.map((p) => p.headSha) };
     const open = pulls.find((p) => p.state === "open");
     const merged = pulls.find((p) => p.state === "merged");
+    // This run read the ticket's PRs and none is open: a closed PR's head and review must not outlive it.
+    // Only a run that could not reach GitHub keeps the last pull (state.ts).
+    if (open === undefined) delete this.state.tickets[t.toLowerCase()]?.pull;
 
     // A merged PR finishes the ticket, unless the ticket was reopened and set
     // back to working for more work (the old PR is history), or the PR was

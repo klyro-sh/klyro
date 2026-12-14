@@ -9,7 +9,7 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { runDoctor } from "../src/doctor.js";
 import { EventBus } from "../src/events/bus.js";
 import type { LinkedPull } from "../src/github/pulls.js";
-import { Clerk } from "../src/pipeline/clerk.js";
+import { Clerk, type ClerkDeps, type ClerkReport, TrackRun } from "../src/pipeline/clerk.js";
 import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import {
   classifyStall,
@@ -197,7 +197,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {
     url: "http://localhost:6767/inbox",
     now: () => clock.now(),
   });
-  const fail: { withdraw?: Error; post?: Error; cursor?: Error } = {};
+  const fail: { withdraw?: Error; post?: Error; cursor?: Error; linked?: Error } = {};
   const inboxView = {
     post: (input: unknown, opts: { fresh?: boolean; clerk?: boolean } = {}) => {
       if (fail.post !== undefined) return Promise.reject(fail.post);
@@ -212,8 +212,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {
   const appended: string[] = [];
   const state = new ClerkStateStore(join(dir, "clerk.json"));
   const screenReads: string[] = [];
-  const clerk = (dryRun = false) =>
-    new Clerk({
+  const deps = (dryRun = false): ClerkDeps => ({
       tracks: {
         read: async (ref) => {
           if (track.fail) throw new Error("GitHub is down");
@@ -253,7 +252,10 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {
         },
       },
       pulls: {
-        linked: async (ref) => linked.get(ref.number) ?? [],
+        linked: async (ref) => {
+          if (fail.linked !== undefined) throw fail.linked;
+          return linked.get(ref.number) ?? [];
+        },
         merge: async () => {},
         closeIssue: async () => {},
         body: async () => "",
@@ -265,7 +267,8 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {
       dryRun,
       ...(options.inbox === false ? {} : { inbox: inboxView }),
       ...(options.thresholdMinutes !== undefined ? { watchdog: parseConfig({ watchdog: { thresholdMinutes: options.thresholdMinutes } }).watchdog } : {}),
-    });
+  });
+  const clerk = (dryRun = false) => new Clerk(deps(dryRun));
   const addSession = (name: string, role: "worker" | "manager", ref: string, activity: SessionActivity | undefined, screen?: string) => {
     sessions.push({
       record: { name, role, ref, cwd: "/w", startedAt: new Date(t0 - 60 * MIN).toISOString(), ...(role === "worker" ? { track: TRACK } : {}) },
@@ -303,6 +306,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number } = {
     worker: (activity: SessionActivity, screen = "plain output") => addSession(WORKER, "worker", "o/r#2", activity, screen),
     manager: (activity: SessionActivity, screen = "plain output") => addSession(MANAGER, "manager", TRACK, activity, screen),
     run: (dryRun = false) => clerk(dryRun).run(),
+    deps,
     state: () => state.read(),
     at: (ms: number) => {
       clock.time = t0 + ms;
@@ -421,6 +425,25 @@ describe("stall watchdog in the clerk run", () => {
     expect(s.tickets["o/r#2"]?.pull).toEqual({ pr: "o/r#9", head: "c".repeat(40), approved: false, changesRequested: true });
     expect(s.watchdog[`session:${WORKER}`]).toMatchObject({ cause: "review-finding", head: "c".repeat(40), fixes: 0 });
     expect(Object.keys(s.escalated).filter((k) => k.startsWith("stall:"))).toEqual([]);
+  });
+
+  it("clears a ticket's stored pull once its linked PRs are read and none is open, and keeps it when they cannot be read", async () => {
+    const w = await world();
+    const stored = { pr: "o/r#9", head: "c".repeat(40), approved: false, changesRequested: true };
+    const s = emptyState();
+    s.tickets["o/r#2"] = { track: TRACK, status: "review", closed: false, ciPending: false, pull: { ...stored } };
+    const report: ClerkReport = { busy: false, actions: [], notes: [], events: 0 };
+    const run = new TrackRun(w.deps(), s, report, parseIssueRef(TRACK), { ...DEFAULT_SWITCHES }, "owner", async () => {});
+    // GitHub cannot be reached: the last pull stays.
+    w.fail.linked = new Error("GitHub is down");
+    await expect(run.ticket(ticket(2, "review"), true, "idle")).rejects.toThrow("GitHub is down");
+    expect(s.tickets["o/r#2"]?.pull).toEqual(stored);
+    // Read, and its only PR is closed: the pull goes.
+    delete w.fail.linked;
+    w.linked.set(2, [pull(9, { state: "closed" })]);
+    await run.ticket(ticket(2, "review"), true, "idle");
+    expect(s.tickets["o/r#2"]).toMatchObject({ track: TRACK, status: "review" });
+    expect(s.tickets["o/r#2"]?.pull).toBeUndefined();
   });
 
   it("counts a failing klyro/review status set by the owner as changes requested, and leaves a worker in review alone otherwise", async () => {
