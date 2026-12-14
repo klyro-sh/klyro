@@ -308,6 +308,23 @@ describe("klyro memory-digest", () => {
     });
   });
 
+  it("counts a fact added or retired at exactly the window start, so none is lost", async () => {
+    const k = await setup({ memoryDigest: { minActivity: 2 } });
+    const sentAt = "2026-12-10T11:00:00.000Z";
+    await k.setState({ "o/a": { sentAt, recalls: 0 } });
+    await k.writeMemory("o/a", [
+      fact(1, "same ms", sentAt),
+      fact(2, "retired same ms", "2026-12-01T00:00:00.000Z", { retired: { at: sentAt, by: "w", reason: "x" } }),
+      fact(3, "before", "2026-12-10T10:59:59.999Z"),
+    ]);
+    await k.klyro("memory-digest");
+    const text = await k.report();
+    expect(text).toContain("Since 2026-12-10 11:00 UTC: 1 added, 1 retired, 0 recalls.");
+    expect(text).toContain('added     M-000001  2026-12-10  "w1"  "same ms"');
+    expect(text).toContain('retired   M-000002  2026-12-10  "w"  reason "x"  "retired same ms"');
+    expect(text).not.toContain('"before"');
+  });
+
   it("stores the recall sum read before the report, and counts a recall made during the write next", async () => {
     const k = await setup();
     await k.writeMemory("o/a", [fact(1, "zuke runs tests", "2026-12-01T00:00:00.000Z", { recalled: { count: 3, at: "2026-12-09T00:00:00.000Z" } })]);

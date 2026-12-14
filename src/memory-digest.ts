@@ -232,8 +232,10 @@ interface Section {
 
 function section({ repo, facts }: RepoFacts, previous: RepoState | undefined): Section {
   const since = previous === undefined ? Number.NEGATIVE_INFINITY : Date.parse(previous.sentAt);
-  const added = facts.filter((f) => Date.parse((f.seen[0] as Fact["seen"][number]).at) > since);
-  const retired = facts.flatMap((f) => (f.retired !== undefined && Date.parse(f.retired.at) > since ? [{ fact: f, retired: f.retired }] : []));
+  // At or after the window start: a fact stamped in the same millisecond as the last run's start may be listed
+  // by both runs, but never by neither.
+  const added = facts.filter((f) => Date.parse((f.seen[0] as Fact["seen"][number]).at) >= since);
+  const retired = facts.flatMap((f) => (f.retired !== undefined && Date.parse(f.retired.at) >= since ? [{ fact: f, retired: f.retired }] : []));
   const recallSum = facts.reduce((sum, f) => sum + (f.recalled?.count ?? 0), 0);
   const recalls = Math.max(0, recallSum - (previous?.recalls ?? 0));
   const activity = added.length + retired.length + recalls;
