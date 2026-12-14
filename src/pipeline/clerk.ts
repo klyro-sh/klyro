@@ -435,6 +435,8 @@ class TrackRun {
     // Closed by hand, not by a merge: the owner's call, so leave its labels.
     if (ticket.closed) {
       // A ships: none ticket closed after its result was accepted, with its status not yet written.
+      // Closed by hand while a question waited: the close is the owner's call, so a later answer must not move it.
+      await this.withdrawAcceptQuestions(ticket, undefined, `${t} was closed`, true);
       if (linked.length === 0 && !isFinished(ticket) && (await this.hasAcceptAnswer(ticket))) await this.acceptance(ticket, linked, true);
       for (const p of pulls) await this.withdrawStaleMergeQuestions(p, `${t} was closed`, true);
       return;
@@ -1174,15 +1176,17 @@ class TrackRun {
 
   /**
    * Withdraws the clerk's open acceptance questions for this ticket, except
-   * those under `keep` (`keep` and `keep-<n>`). An acted one stays.
+   * those under `keep` (`keep` and `keep-<n>`). An acted one stays, and with
+   * `unansweredOnly` so does an answered one.
    */
-  private async withdrawAcceptQuestions(ticket: Ticket, keep: string | undefined, reason: string): Promise<void> {
+  private async withdrawAcceptQuestions(ticket: Ticket, keep: string | undefined, reason: string, unansweredOnly = false): Promise<void> {
     const inbox = this.deps.inbox;
     if (inbox === undefined) return;
     const t = formatIssueRef(ticket.ref).toLowerCase();
     for (const decision of await inbox.store.list({ track: formatIssueRef(this.track) })) {
       if (decision.posted.ticket?.toLowerCase() !== t) continue;
       if (!isClerkAcceptQuestion(decision) || decision.status === "withdrawn" || decision.acted !== undefined) continue;
+      if (unansweredOnly && decision.status !== "open") continue;
       const id = decision.posted.id;
       if (keep !== undefined && (id === keep || (id.startsWith(`${keep}-`) && /^\d+$/.test(id.slice(keep.length + 1))))) continue;
       this.act(`withdraw ${id}: ${reason}`);

@@ -1902,6 +1902,20 @@ describe("clerk", () => {
         expect(await w.questions()).toHaveLength(1);
       });
 
+      it("withdraws an unanswered question when the ticket is closed by hand, and a late answer moves nothing", async () => {
+        const w = await noPr();
+        await w.clerk().run();
+        const [question] = await w.questions();
+        const id = question?.posted.id ?? "";
+        w.gh.issue("o/r#2").state = "CLOSED";
+        await w.clerk().run();
+        expect((await w.inbox.store.get(id)).withdrawn?.reason).toBe("o/r#2 was closed");
+        await expect(w.inbox.answer(id, { chosen: "accept", by: "cli" })).rejects.toThrow();
+        await w.clerk().run();
+        expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+        expect(await w.typed("result-accepted")).toEqual([]);
+      });
+
       it("applies a hold on the next run when moving the ticket to held failed", async () => {
         const w = await noPr();
         await w.clerk().run();
