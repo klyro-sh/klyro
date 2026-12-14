@@ -13,7 +13,7 @@ import { digestOf, MAX_EVIDENCE, MAX_FACT } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
-import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
+import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, errorReason, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { QUIET_MS } from "../src/sessions/activity.js";
 import { PipelineRunner } from "../src/pipeline/runner.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
@@ -1523,6 +1523,15 @@ describe("clerk", () => {
       await w.clerk().run();
       expect(await w.inbox.store.list({ pr: "o/r#10" })).toHaveLength(1);
       expect(await questionKeys(w)).toEqual([]);
+    });
+
+    it("puts an error's reason on one line, escaped, and cuts it to 300 units", () => {
+      expect(errorReason(new Error("  a\n\n- b\tc  "))).toBe("a - b c");
+      const long = errorReason(new Error("x".repeat(400)));
+      expect(long).toHaveLength(300);
+      expect(long.endsWith("x…")).toBe(true);
+      expect(errorReason(new Error("x".repeat(300)))).toBe("x".repeat(300));
+      expect(errorReason(new Error("dep\u202ename"))).toBe("dep\\u202ename");
     });
 
     it("keeps worker escalations beside a merge question, through a mid-run save", async () => {
