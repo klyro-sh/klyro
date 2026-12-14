@@ -59,7 +59,7 @@ Klyro reaches the outside world through two providers. The rest of this document
 | Read and set a ticket's state | Exactly one Klyro state per ticket: new, ready, working, review, held or done. Klyro sets and reads it. |
 | Comment on a ticket | Adds a comment, such as a brief revision note or a `ships: none` result. |
 | Create a ticket under a track | Creates a ticket that belongs to the track, in the track's tracker. |
-| Read and add "blocked by" dependencies | A ticket may be blocked by other tickets, possibly in other repos. A ticket is startable only when every ticket that blocks it is done. |
+| Read and add "blocked by" dependencies | A ticket may be blocked by other tickets or items, possibly in other repos and outside any track. A ticket is startable only when every item that blocks it is closed in the tracker, whatever its Klyro state. |
 
 Guarantees Klyro relies on:
 
@@ -75,9 +75,9 @@ Guarantees Klyro relies on:
 | --- | --- |
 | Obtain credentials | How the host's credentials are obtained. Today: `GITHUB_TOKEN`, then `GH_TOKEN`, then `gh auth token` (`src/github/token.ts`). |
 | Open a change from a branch | Opens a change from a worker's branch to the repo's default branch, with a title and body. |
-| Read a change | Returns its head commit, state (open, closed, merged, draft), whether it can merge, and its body. |
-| Read checks and reviews for a commit | Returns the checks and reviews that apply to a given commit, read for the change's head commit. |
-| Set a commit status | Sets a named status on a commit: Klyro sets `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario`. |
+| Read a change | Returns its head commit, state (open, closed, merged, draft), whether it can merge, its body, the account that opened it, and its base branch. |
+| Read checks and reviews for a commit | Returns the checks and reviews that apply to a given commit, read for the change's head commit. Each review names its reviewer, and the host says whether that reviewer has write access to the repo. |
+| Set a commit status | Sets a named status on a commit: Klyro sets `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario`. Reading a status back names the account that set it. |
 | Merge with an expected head | Merges a change only if its head is still the commit named; a push after the check is not merged. |
 | Read branch protection | Returns the rules that guard the default branch (branch protection or the host's equivalent), so `klyro doctor` can check them. |
 | Search changes | Finds changes by text, such as the ones whose body closes a ticket. |
@@ -87,7 +87,9 @@ Guarantees Klyro relies on:
 - A change's head commit, its checks and its reviews are read for the head commit.
 - The merge names the head it expects, so a push after the check is not merged.
 - Only the clerk merges a change, and only at the head it checked.
-- Klyro sets the commit statuses `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario`, and reads them back for the head.
+- Klyro sets the commit statuses `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario`, and reads them back for the head with the account that set each, so only a status the owner's own account set counts.
+- The account that opened a change, its base branch and its draft state are readable, so the clerk counts only changes the owner opened, into the repo's default branch, that are not drafts.
+- Each review names its reviewer and whether that reviewer has write access, so only an approval from a writer other than the change's author counts (see "Pipeline", Merge).
 - Branch protection, or the host's equivalent, is readable, so `klyro doctor` can check it.
 
 ## GitHub model
