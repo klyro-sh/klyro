@@ -6,8 +6,9 @@
 
 /**
  * One heredoc body the reader removed: its raw lines, and whether the shell
- * expands it (an unquoted delimiter). The guard does not read bodies yet; the
- * check of command substitutions in unquoted bodies will.
+ * expands it (an unquoted delimiter). The guard does not read bodies yet: the
+ * follow-up ticket klyro-sh/klyro#100, which checks command substitutions in
+ * unquoted bodies, reads `readHeredocs(...).bodies` and `expands`.
  */
 export interface HeredocBody {
   readonly text: string;
@@ -50,6 +51,9 @@ const EXTGLOB = "?*+@!";
  * gives up on the whole command: it returns the input unchanged with no
  * bodies. An opener with no closing line keeps its text, and from it on the
  * input is copied unchanged.
+ *
+ * The guard uses only `command`; `bodies` is for klyro-sh/klyro#100 (see
+ * HeredocBody).
  */
 export function readHeredocs(command: string): { command: string; bodies: readonly HeredocBody[] } {
   const unsure = { command, bodies: [] };
