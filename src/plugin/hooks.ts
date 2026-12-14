@@ -108,9 +108,13 @@ const SHELLS = String.raw`(?:sudo(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+)?(?:env\s+(?:\
 const FETCH = String.raw`(?:\S*/)?(?:curl|wget)\b`;
 const DOWNLOAD_TO_SHELL: readonly RegExp[] = [
   // curl … | sh, wget -O- … | python, curl … | tee f | sudo sh
-  // The span may hold a redirect with `&` (`2>&1`, `<&0`, `&>f`), an escaped `\;`
-  // or `\&`, and the pipe may be `|&`. A lone `&` ends it: the download then runs
-  // in the background, and no shell reads what it prints. Each character fits
+  // The span may hold a redirect with `&` (`2>&1`, `<&0`, `&>f`), and the pipe
+  // may be `|&`. An escaped `\;`, `\&` or `\|` reaches it as "\u00a6" (see
+  // withoutQuoted), which any span character fits. A `\;` or `\&` left in the
+  // input is a literal backslash before a real separator (`\\;` in the shell):
+  // the span still runs across it, which can only refuse more, never less.
+  // A lone `&` ends it: the download then runs in the background, and no
+  // shell reads what it prints. Each character fits
   // one alternative only (`[<>]&` and `\\[;&]` written as lookbehinds), or a
   // run of `\&>` or `<&>` would backtrack exponentially and time the guard out.
   new RegExp(String.raw`(?:^|[\s;&(])${FETCH}(?:[^;&\n]|(?<=\\);|&(?<=[\\<>]&)|&(?=>)(?<![\\<>]&))*\|&?\s*${SHELLS}`),
