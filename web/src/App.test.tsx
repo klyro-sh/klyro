@@ -4,8 +4,10 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DecisionViewJson, NowView, RolesView, SettingsView, UpdatesView } from "../../src/web/shared";
 import type { ConfigView, HealthView, RemoteView } from "../../src/web/shared-admin";
+import { ActionHost } from "./action-dialog";
 import { App, isRemote, viewFor } from "./App";
 import { Markdown } from "./views/Improve";
+import { Now } from "./views/Now";
 
 interface Call {
   readonly path: string;
@@ -239,9 +241,18 @@ describe("over Tailscale with remote.full", () => {
     };
     const show = async (full: boolean) => {
       at("/now");
-      routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, ...(full ? { full: true } : {}) };
       routes["GET /api/now"] = now;
-      render(<App remote />);
+      if (full) {
+        routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
+        render(<App remote />);
+      } else {
+        // Without full the page never opens Now, so the view is rendered as the Tailscale page's host would hold it.
+        render(
+          <ActionHost remote>
+            <Now />
+          </ActionHost>,
+        );
+      }
       expect(await screen.findByText("klyro-worker-o-r-7 waits")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Actions for o/r#2" }));
       const menu = within(screen.getByRole("group", { name: "o/r#2 actions" }));
@@ -252,13 +263,7 @@ describe("over Tailscale with remote.full", () => {
     };
     expect(await show(true)).toEqual({ buttons: [true, true, true, true, true, true], menu: [true, true] });
     cleanup();
-    // Without full the page stays on Decisions and Sessions, so Now is only reachable with it on.
-    routes = {};
-    at("/now");
-    routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true };
-    render(<App remote />);
-    expect(await screen.findByRole("heading", { name: "Decisions" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Run runner" })).toBeNull();
+    expect(await show(false)).toEqual({ buttons: [false, false, false, false, false, false], menu: [false, false] });
   });
 
   it("keeps Decisions and Sessions when the server sends no full, or the read fails", async () => {
