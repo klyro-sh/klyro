@@ -11,8 +11,8 @@ export function backoff(attempt: number): number {
 /** Keys and pastes go to the server in pieces of at most this many bytes. */
 export const INPUT_CHUNK = 64 * 1024;
 
-export function chunks(bytes: Uint8Array, size = INPUT_CHUNK): Uint8Array[] {
-  const out: Uint8Array[] = [];
+export function chunks(bytes: Uint8Array<ArrayBuffer>, size = INPUT_CHUNK): Uint8Array<ArrayBuffer>[] {
+  const out: Uint8Array<ArrayBuffer>[] = [];
   for (let i = 0; i < bytes.length; i += size) out.push(bytes.subarray(i, i + size));
   return out;
 }

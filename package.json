@@ -40,6 +40,7 @@
     "@zuke/vite": "npm:@zuke-build/vite@1.1.0",
     "@zuke/vitest": "npm:@zuke-build/vitest@1.1.0",
     "happy-dom": "21.0.4",
+    "oxc-parser": "0.161.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "7.0.2",

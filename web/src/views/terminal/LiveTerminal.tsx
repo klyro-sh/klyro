@@ -123,7 +123,7 @@ export function LiveTerminal({ name }: { name: string }) {
       if (poll !== undefined) clearInterval(poll);
       poll = undefined;
     };
-    const send = (bytes: Uint8Array) => {
+    const send = (bytes: Uint8Array<ArrayBuffer>) => {
       if (socket?.readyState !== WebSocket.OPEN || !streamed) return;
       for (const piece of chunks(bytes)) socket.send(piece);
     };

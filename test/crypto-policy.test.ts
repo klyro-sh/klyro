@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import ts from "typescript";
+import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 import { buildCbom, type Cbom } from "../src/crypto/cbom.js";
 import { CRYPTO_INVENTORY, type CryptoAlgorithm, WEBAUTHN_ALGORITHM_IDS } from "../src/crypto/inventory.js";
@@ -63,23 +63,13 @@ interface Scan {
 
 /**
  * The text with comments blanked out (newlines kept), so a comment that names
- * a call is not a call. The TypeScript parser finds the comments, so a regex
- * literal or a string that holds `//` or a quote cannot confuse it.
+ * a call is not a call. A real parser finds the comments, so a regex literal
+ * or a string that holds `//` or a quote cannot confuse it.
  */
 function stripComments(text: string, file = "scan.ts"): string {
-  const kind = file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
-  const ranges = new Map<number, number>();
-  const visit = (node: ts.Node): void => {
-    // Leading ranges skip a comment on the same line after the previous token; trailing ranges hold it.
-    for (const range of [...(ts.getLeadingCommentRanges(text, node.pos) ?? []), ...(ts.getTrailingCommentRanges(text, node.end) ?? [])]) {
-      ranges.set(range.pos, range.end);
-    }
-    for (const child of node.getChildren(source)) visit(child);
-  };
-  visit(source);
+  const { comments } = parseSync(file, text, { lang: file.endsWith(".tsx") ? "tsx" : "ts" });
   let out = text;
-  for (const [pos, end] of ranges) out = out.slice(0, pos) + text.slice(pos, end).replace(/[^\n]/g, " ") + out.slice(end);
+  for (const { start, end } of comments) out = out.slice(0, start) + text.slice(start, end).replace(/[^\n]/g, " ") + out.slice(end);
   return out;
 }
 
