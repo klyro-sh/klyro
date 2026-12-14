@@ -18,6 +18,7 @@ import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
+import { readAutoState, redactUrl, SKIP_THRESHOLD } from "./autoupdate.js";
 import { FrictionLog } from "./friction.js";
 import { systemClock } from "./clock.js";
 import { INSTALL_COMMANDS, SCANNERS, VERSION_ARGS } from "./quality/scan.js";
@@ -151,6 +152,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     ...(deps.root !== undefined
       ? [guard("klyro", () => checkFreshness(deps, deps.root as string)), guard("klyro command", () => checkEntry(deps.root as string))]
       : []),
+    guard("auto update", () => checkAutoUpdate(deps)),
     guard("triage", () => checkTriage(deps)),
     guard("sandbox", () => checkSandbox(deps)),
     guard("disk", () => checkDisk(deps)),
@@ -300,6 +302,33 @@ async function checkEntry(root: string): Promise<Omit<CheckResult, "name">> {
       },
     ],
   };
+}
+
+/** Auto update (SPEC "Updating"): warns on a commit whose update failed, or on repeated skips. */
+export async function checkAutoUpdate(deps: Pick<DoctorDeps, "paths">): Promise<Omit<CheckResult, "name">> {
+  let config;
+  try {
+    config = (await loadConfig(deps.paths.configFile)).config;
+  } catch (error) {
+    if (error instanceof ConfigError) return { status: "warn", detail: "not checked: the config cannot be read" };
+    throw error;
+  }
+  const { auto, intervalMinutes } = config.updates;
+  if (!auto) return { status: "ok", detail: "off" };
+  const state = await readAutoState(deps.paths.stateDir);
+  const fixes: CheckFix[] = [{ kind: "page", page: "/updates", label: "Update on the Updates page", command: "klyro update" }];
+  if (state.failed !== undefined) {
+    return {
+      status: "warn",
+      detail: `the update to ${short(state.failed.commit)} failed: ${redactUrl(state.failed.message)}; auto update waits for a newer commit or \`klyro update\``,
+      fixes,
+    };
+  }
+  if (state.skips >= SKIP_THRESHOLD) {
+    return { status: "warn", detail: `skipped the last ${state.skips} checks: ${redactUrl(state.last?.message ?? "")}`, fixes };
+  }
+  const checked = state.lastCheckAt !== undefined ? `last checked ${state.lastCheckAt}` : "not checked yet";
+  return { status: "ok", detail: `on, every ${intervalMinutes} minutes; ${checked}` };
 }
 
 /** Warns when the triage's stop rule has paused it. */

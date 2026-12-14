@@ -142,6 +142,37 @@ describe("config", () => {
     expect(configChangeSigned("memoryDigest.minActivity")).toBe(false);
   });
 
+  it("has auto update off, checking every 30 minutes, at least every 10 and at most once a day", async () => {
+    const paths = await tempPaths();
+    let out = "";
+    const program = buildProgram({
+      env: {},
+      paths,
+      run: async () => ({ code: 0, stdout: "", stderr: "" }),
+      out: (t) => {
+        out += t;
+      },
+      fail: () => {},
+      interactive: async () => 0,
+      clock: new FakeClock(),
+    });
+    program.exitOverride();
+    await program.parseAsync(["node", "klyro", "config", "get", "updates.intervalMinutes"]);
+    expect(out.trim()).toBe("30");
+    out = "";
+    await program.parseAsync(["node", "klyro", "config", "get", "updates.auto"]);
+    expect(out.trim()).toBe("false");
+    for (const value of ["9", "1441", "12.5"]) {
+      await expect(program.parseAsync(["node", "klyro", "config", "set", "updates.intervalMinutes", value]), value).rejects.toThrow();
+    }
+    await program.parseAsync(["node", "klyro", "config", "set", "updates.intervalMinutes", "10"]);
+    await program.parseAsync(["node", "klyro", "config", "set", "updates.auto", "true"]);
+    expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toEqual({ updates: { intervalMinutes: 10, auto: true } });
+    expect(configChangeSigned("updates.auto")).toBe(true);
+    expect(configChangeSigned("updates")).toBe(true);
+    expect(configChangeSigned("updates.intervalMinutes")).toBe(false);
+  });
+
   it("refuses keys that are not settings and does not mutate the input", () => {
     const raw = { maxWorkingSessions: 3 };
     expect(() => setConfigValue(raw, "nope", "1")).toThrow(/not a setting/);

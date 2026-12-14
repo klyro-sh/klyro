@@ -36,10 +36,10 @@ describe("runDoctor", () => {
     const d = await deps();
     const home = dirname(d.paths.configDir);
     await mkdir(join(home, "Library", "LaunchAgents"), { recursive: true });
-    for (const job of ["runner", "clerk", "inbox", "daily"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
+    for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "claude", "config", "state dir", "jobs", "scanners", "snapshots", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "github", "branch protection"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "claude", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "github", "branch protection"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -77,8 +77,8 @@ describe("runDoctor", () => {
     const home = dirname(d.paths.configDir);
     const units = join(home, ".config", "systemd", "user");
     await mkdir(units, { recursive: true });
-    for (const job of ["runner", "clerk", "inbox", "daily"]) await writeFile(join(units, `klyro-${job}.service`), "");
-    for (const job of ["runner", "clerk", "daily"]) await writeFile(join(units, `klyro-${job}.timer`), "");
+    for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(units, `klyro-${job}.service`), "");
+    for (const job of ["runner", "clerk", "daily", "autoupdate"]) await writeFile(join(units, `klyro-${job}.timer`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
     expect(results.find((r) => r.name === "platform")?.detail).toBe("linux, jobs via systemd");
@@ -102,10 +102,10 @@ describe("runDoctor", () => {
     const d = await deps();
     const results = await runDoctor({ ...d, home: dirname(d.paths.configDir) });
     const jobs = results.find((r) => r.name === "jobs");
-    expect(jobs).toMatchObject({ status: "warn", detail: "runner, clerk, inbox, daily not scheduled" });
+    expect(jobs).toMatchObject({ status: "warn", detail: "runner, clerk, inbox, daily, autoupdate not scheduled" });
     // The Health page shows a button for it; the terminal shows the command.
     expect(jobs?.fixes).toEqual([{ kind: "action", action: "install", label: "Install the scheduled jobs", command: "klyro install" }]);
-    expect(formatReport(results)).toContain("runner, clerk, inbox, daily not scheduled; run `klyro install`");
+    expect(formatReport(results)).toContain("runner, clerk, inbox, daily, autoupdate not scheduled; run `klyro install`");
   });
 
   it("checks Klyro's tailscale serve route only while remote access is on", async () => {

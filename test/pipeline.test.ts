@@ -3330,6 +3330,7 @@ describe("install", () => {
       { name: "clerk", program: ["/usr/local/bin/node", "/k/dist/bin.js", "clerk"], intervalSeconds: 600, env: { PATH: "/opt/homebrew/bin:/usr/bin", KLYRO_STATE_DIR: "/s" } },
       { name: "inbox", program: ["/usr/local/bin/node", "/k/dist/bin.js", "inbox", "serve"], priority: "interactive", env: { PATH: "/opt/homebrew/bin:/usr/bin", KLYRO_STATE_DIR: "/s" } },
       { name: "daily", program: ["/usr/local/bin/node", "/k/dist/bin.js", "daily"], intervalSeconds: 3600, env: { PATH: "/opt/homebrew/bin:/usr/bin", KLYRO_STATE_DIR: "/s" } },
+      { name: "autoupdate", program: ["/usr/local/bin/node", "/k/dist/bin.js", "update", "--scheduled"], intervalSeconds: 600, env: { PATH: "/opt/homebrew/bin:/usr/bin", KLYRO_STATE_DIR: "/s" } },
     ]);
   });
 
@@ -3361,9 +3362,10 @@ describe("install", () => {
     };
     await buildProgram(deps).parseAsync(["node", "klyro", "install"]);
     await buildProgram(deps).parseAsync(["node", "klyro", "uninstall"]);
-    expect(installed.map((j) => j.name)).toEqual(["runner", "clerk", "inbox", "daily"]);
-    expect(removed).toEqual(["runner", "clerk", "inbox", "daily"]);
+    expect(installed.map((j) => j.name)).toEqual(["runner", "clerk", "inbox", "daily", "autoupdate"]);
+    expect(removed).toEqual(["runner", "clerk", "inbox", "daily", "autoupdate"]);
     expect(output).toContain("installed runner: every 15 minutes (launchd)");
+    expect(output).toContain("installed autoupdate: every 10 minutes (launchd)");
     expect(output).toContain("installed inbox: kept running (launchd)");
   });
 });

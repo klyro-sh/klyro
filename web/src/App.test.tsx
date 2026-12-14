@@ -1125,6 +1125,7 @@ describe("Updates", () => {
     unlisted: 0,
     repoUrl: "https://github.com/o/r",
     log: [],
+    auto: { enabled: false, intervalMinutes: 30, skips: 0 },
   };
 
   it("lists what an update brings with links to each PR, and updates once the owner agrees", async () => {
@@ -1156,13 +1157,52 @@ describe("Updates", () => {
     expect(await screen.findByText("Cannot update from here: /k has local changes; commit or discard them first.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Update/ })).toBeNull();
   });
+
+  /** The text of the paragraph a sentence starts. */
+  const paragraph = (start: string) => (_: string, node: Element | null) => node?.tagName === "P" && (node.textContent ?? "").startsWith(start);
+
+  it("says auto update is off and links to Settings with the defaults", async () => {
+    at("/updates");
+    routes["GET /api/updates"] = updatesView;
+    render(<App />);
+    const line = await screen.findByText(paragraph("Auto update:"));
+    expect(line.textContent).toBe("Auto update: off. Turn it on in Settings.");
+    expect(line.querySelector("a")?.getAttribute("href")).toBe("/settings");
+  });
+
+  it("says when auto update checks next, what its last check found, and marks an automatic run", async () => {
+    at("/updates");
+    const nextCheckAt = new Date(2026, 11, 10, 14, 30).toISOString();
+    routes["GET /api/updates"] = {
+      ...updatesView,
+      auto: { enabled: true, intervalMinutes: 30, lastCheckAt: new Date(2026, 11, 10, 14, 0).toISOString(), nextCheckAt, last: { outcome: "current", message: "up to date with origin/main" }, skips: 0 },
+      update: { state: "succeeded", startedAt: "2026-12-10T12:00:00Z", finishedAt: "2026-12-10T12:05:00Z", by: "auto", pid: 1, message: "updated a to b" },
+    };
+    render(<App />);
+    expect((await screen.findByText(paragraph("Auto update:"))).textContent).toBe("Auto update: on, every 30 minutes; next check at 14:30.");
+    const last = screen.getByText("Last check: up to date with origin/main.");
+    expect(last.className).not.toContain("error");
+    expect(screen.getByText(/\(automatic\)/)).toBeTruthy();
+  });
+
+  it("says the first check comes within 10 minutes, and marks a failed update as an error", async () => {
+    at("/updates");
+    routes["GET /api/updates"] = {
+      ...updatesView,
+      auto: { enabled: true, intervalMinutes: 30, last: { outcome: "waiting", message: "the update to abc1234 failed; waiting for a newer commit or `klyro update`" }, skips: 0, failed: { commit: "abc1234", at: "2026-12-10T12:00:00Z", message: "the build of abc1234 failed" } },
+    };
+    render(<App />);
+    expect((await screen.findByText(paragraph("Auto update:"))).textContent).toBe("Auto update: on, every 30 minutes; next check within 10 minutes.");
+    expect(screen.getByText(/^Last check: the update to abc1234 failed/).className).toContain("status error");
+  });
 });
 
 describe("Updates when offline", () => {
   it("says the list may be old when the check could not fetch", async () => {
     at("/updates");
-    routes["GET /api/updates"] = { behind: 0, available: [], installed: [], unlisted: 0, log: [], upstream: "origin/main", commit: "a", built: "a" };
-    routes["POST /api/updates/check"] = { behind: 0, available: [], installed: [], unlisted: 0, log: [], upstream: "origin/main", commit: "a", built: "a", fetchFailed: true };
+    const auto = { enabled: false, intervalMinutes: 30, skips: 0 };
+    routes["GET /api/updates"] = { behind: 0, available: [], installed: [], unlisted: 0, log: [], upstream: "origin/main", commit: "a", built: "a", auto };
+    routes["POST /api/updates/check"] = { behind: 0, available: [], installed: [], unlisted: 0, log: [], upstream: "origin/main", commit: "a", built: "a", fetchFailed: true, auto };
     render(<App />);
     const check = await screen.findByRole("button", { name: "Check now" });
     await act(async () => fireEvent.click(check));

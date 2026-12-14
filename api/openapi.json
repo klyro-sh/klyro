@@ -2480,6 +2480,78 @@
         ],
         "additionalProperties": false
       },
+      "AutoUpdateView": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "intervalMinutes": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "lastCheckAt": {
+            "type": "string"
+          },
+          "nextCheckAt": {
+            "type": "string"
+          },
+          "last": {
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "current",
+                  "started",
+                  "skipped",
+                  "waiting"
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "outcome",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "skips": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "failed": {
+            "type": "object",
+            "properties": {
+              "commit": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "commit",
+              "at",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "enabled",
+          "intervalMinutes",
+          "skips"
+        ],
+        "additionalProperties": false
+      },
       "AwayRequest": {
         "type": "object",
         "properties": {
@@ -5610,7 +5682,8 @@
             "type": "string",
             "enum": [
               "cli",
-              "page"
+              "page",
+              "auto"
             ]
           },
           "pid": {
@@ -5691,6 +5764,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "auto": {
+            "$ref": "#/components/schemas/AutoUpdateView"
           }
         },
         "required": [
@@ -5698,7 +5774,8 @@
           "available",
           "installed",
           "unlisted",
-          "log"
+          "log",
+          "auto"
         ],
         "additionalProperties": false
       },

@@ -5,12 +5,12 @@ import type { Clock } from "./clock.js";
 import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { readBuildStamp, short } from "./update.js";
-import type { UpdateStatus, UpdatesView } from "./web/shared.js";
+import type { AutoUpdateView, UpdateStatus, UpdatesView } from "./web/shared.js";
 
-export type { UpdateStatus, UpdatesView };
+export type { AutoUpdateView, UpdateStatus, UpdatesView };
 
 /** The files an update run and the page's request write in the update folder. */
-export const UPDATE_FILES = { status: "status.json", requested: "requested.json", log: "update.log" } as const;
+export const UPDATE_FILES = { status: "status.json", requested: "requested.json", log: "update.log", auto: "auto.json" } as const;
 
 /** Where every `klyro update` run, from the CLI or the page, leaves its status and its output. */
 export function updateDir(stateDir: string): string {
@@ -159,7 +159,11 @@ export interface UpdatesDeps {
   readonly alive?: IsAlive;
   /** Now, in ms; tests pass a fixed one. */
   readonly now?: () => number;
+  /** Auto update's settings and state for the page; off with the defaults when not given. */
+  readonly auto?: () => Promise<AutoUpdateView>;
 }
+
+const AUTO_OFF: AutoUpdateView = { enabled: false, intervalMinutes: 30, skips: 0 };
 
 export class UpdateRefused extends Error {
   constructor(message: string) {
@@ -179,7 +183,8 @@ export class UpdatesService {
     const update = await this.status();
     // A run the page asked for that never recorded itself left only what its process printed.
     const log = await readUpdateLog(this.deps.stateDir, 200, update?.state === "interrupted" && update.pid === 0 ? LAUNCH_LOG : UPDATE_FILES.log);
-    const base = { available: [], installed: [], behind: 0, unlisted: 0, log, ...(update !== undefined ? { update } : {}) };
+    const auto = (await this.deps.auto?.()) ?? AUTO_OFF;
+    const base = { available: [], installed: [], behind: 0, unlisted: 0, log, auto, ...(update !== undefined ? { update } : {}) };
     const top = await git("rev-parse", "--show-toplevel");
     if (top.code !== 0) return { ...base, blocked: `${this.deps.root} is not a git checkout; update it by hand` };
     const commit = (await git("rev-parse", "HEAD")).stdout.trim();
@@ -258,7 +263,7 @@ export class UpdatesService {
 }
 
 /** Never stop at a password, passphrase or host-key prompt: these run unattended. */
-const QUIET_GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" };
+export const QUIET_GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" };
 
 /** Fetches the clone's remote; returns whether it worked. */
 export async function fetchQuietly(run: Runner, root: string): Promise<boolean> {

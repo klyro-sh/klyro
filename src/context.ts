@@ -2,7 +2,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Clock, systemClock } from "./clock.js";
-import { type KlyroConfig, loadConfig } from "./config.js";
+import { configSchema, type KlyroConfig, loadConfig } from "./config.js";
+import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
 import { Inbox } from "./decisions/inbox.js";
 import { EnrollmentStore, RemoteKeyStore } from "./decisions/remote-keys.js";
@@ -190,6 +191,8 @@ export function updatesService(deps: ContextDeps): UpdatesService {
     run: deps.run,
     node: process.execPath,
     launch: (argv, options) => detectPlatform({ platform: process.platform, run: deps.run, paths: deps.paths, env: deps.env }).detach(argv, options),
+    // A config that cannot be read shows auto update with the defaults; the Health page names the config error.
+    auto: async () => autoUpdateView(await loadConfig(deps.paths.configFile).then((c) => c.config, () => configSchema.parse({})), deps.paths.stateDir),
   });
 }
 
@@ -212,7 +215,7 @@ export function feedWatch(deps: ContextDeps): Array<{ readonly what: FeedChange;
     { what: "config", paths: [configFile, promptsDir(configDir), klyroFiles.passkey(stateDir), klyroFiles.remoteKeys(stateDir), klyroFiles.remoteServe(stateDir)] },
     { what: "away", paths: [awayFile(stateDir)] },
     // Not update.log: a run adds to it all the time, and the Updates page reads it on its own timer while one runs.
-    { what: "updates", paths: [join(update, UPDATE_FILES.status), join(update, UPDATE_FILES.requested), join(deps.root ?? CLONE_ROOT, ".git", "FETCH_HEAD")] },
+    { what: "updates", paths: [join(update, UPDATE_FILES.status), join(update, UPDATE_FILES.requested), join(update, UPDATE_FILES.auto), join(deps.root ?? CLONE_ROOT, ".git", "FETCH_HEAD")] },
     { what: "improve", paths: [frictionFile(stateDir), triageRunsFile(stateDir), triageResumedFile(stateDir), reportsDir(stateDir), findingsFile(stateDir)] },
   ];
 }

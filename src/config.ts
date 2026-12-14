@@ -261,6 +261,19 @@ export const configSchema = z.strictObject({
         ]),
     })
     .prefault({}),
+  updates: z
+    .strictObject({
+      /**
+       * Update Klyro on its own: a job checks the clone's tracked branch and,
+       * when the clone is behind, runs the same update as `klyro update`, with
+       * no owner and no model. Code merged to that branch is built and run
+       * unattended, so it is off by default and signed to turn on from the page.
+       */
+      auto: z.boolean().default(false),
+      /** How often auto update checks the tracked branch. The job ticks every 10 minutes, so the check runs at the first tick after this. */
+      intervalMinutes: z.number().int().min(10).max(24 * 60).default(30),
+    })
+    .prefault({}),
 });
 
 export type KlyroConfig = z.infer<typeof configSchema>;

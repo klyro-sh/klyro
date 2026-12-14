@@ -55,7 +55,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
   const ROLE = { model: null, effort: null, autoCompactPercent: null, remoteControl: "off" } as const;
   const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE }, tracks: [], log: await settings.recent() });
   const updatesStarted: string[] = [];
-  const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [] };
+  const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
   const whois: string[] = [];
   const server = await startRemoteServer({
     inbox,

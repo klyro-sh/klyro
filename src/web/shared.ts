@@ -387,7 +387,7 @@ export interface UpdateStatus {
   readonly state: UpdateState;
   readonly startedAt: string;
   readonly finishedAt?: string;
-  readonly by: "cli" | "page";
+  readonly by: "cli" | "page" | "auto";
   readonly pid: number;
   readonly from?: string;
   readonly to?: string;
@@ -420,6 +420,22 @@ export interface UpdatesView {
   readonly fetchFailed?: boolean;
   /** The last lines of the last update's output. */
   readonly log: readonly string[];
+  /** Auto update (updates.*) and what its last check found. */
+  readonly auto: AutoUpdateView;
+}
+
+/** Auto update's settings and state, from the config and update/auto.json. */
+export interface AutoUpdateView {
+  readonly enabled: boolean;
+  readonly intervalMinutes: number;
+  readonly lastCheckAt?: string;
+  /** lastCheckAt plus the interval; absent before the first check. */
+  readonly nextCheckAt?: string;
+  readonly last?: { readonly outcome: "current" | "started" | "skipped" | "waiting"; readonly message: string };
+  /** Consecutive skips that count toward the doctor's warning. */
+  readonly skips: number;
+  /** The commit whose update failed; auto update waits for a newer one. */
+  readonly failed?: { readonly commit: string; readonly at: string; readonly message: string };
 }
 
 /**

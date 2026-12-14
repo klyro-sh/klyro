@@ -183,7 +183,7 @@ const updateStatus = z
     state: z.enum(["running", "succeeded", "failed", "interrupted"]),
     startedAt: iso,
     finishedAt: iso.optional(),
-    by: z.enum(["cli", "page"]),
+    by: z.enum(["cli", "page", "auto"]),
     pid: z.number().int(),
     from: z.string().optional(),
     to: z.string().optional(),
@@ -205,6 +205,17 @@ export const updatesSchema = z
     update: updateStatus.optional(),
     fetchFailed: z.boolean().optional(),
     log: z.array(z.string()),
+    auto: z
+      .strictObject({
+        enabled: z.boolean(),
+        intervalMinutes: z.number().int(),
+        lastCheckAt: z.string().optional(),
+        nextCheckAt: z.string().optional(),
+        last: z.strictObject({ outcome: z.enum(["current", "started", "skipped", "waiting"]), message: z.string() }).optional(),
+        skips: z.number().int(),
+        failed: z.strictObject({ commit: z.string(), at: z.string(), message: z.string() }).optional(),
+      })
+      .meta({ id: "AutoUpdateView" }),
   })
   .meta({ id: "UpdatesView" });
 

@@ -383,6 +383,8 @@ describe("All settings", () => {
     expect(byKey.get("watchdog.autoFix")).toMatchObject({ type: "boolean", set: false, value: "true" });
     expect(byKey.get("watchdog.capPerHour")).toMatchObject({ type: "integer", min: 1, max: 6, set: false, value: "1" });
     expect(byKey.get("watchdog.stopAfter")).toMatchObject({ type: "integer", min: 1, max: 10, set: false, value: "2" });
+    expect(byKey.get("updates.auto")).toMatchObject({ type: "boolean", group: "updates", signed: true });
+    expect(byKey.get("updates.intervalMinutes")).toMatchObject({ type: "number", group: "updates", signed: false });
   });
 
   it("marks the keys that weaken a safety check", () => {
@@ -454,6 +456,20 @@ describe("All settings", () => {
       expect((await s.api("/api/admin/config", { key: name, value, assertion })).status, name).toBe(400);
     }
     expect(JSON.parse(await readFile(s.configFile, "utf8"))).not.toHaveProperty("sessions");
+  });
+
+  it("signs turning auto update on or off, but not its interval", async () => {
+    const s = await serve();
+    // No passkey yet: the signed key is refused, its parent is not a key the page lists, and the interval goes through.
+    expect((await s.api("/api/admin/config", { key: "updates.auto", value: "true" })).status).toBe(409);
+    expect((await s.api("/api/admin/config", { key: "updates", value: '{"auto":true}' })).status).toBe(400);
+    expect(await readFile(s.configFile, "utf8").catch(() => "{}")).not.toContain("auto");
+    expect((await s.api("/api/admin/config", { key: "updates.intervalMinutes", value: "60" })).status).toBe(200);
+    const key = await s.register();
+    expect((await s.api("/api/admin/config", { key: "updates.auto", value: "true" })).status).toBe(403);
+    const assertion = await s.sign(key, { kind: "config", key: "updates.auto", value: "true" });
+    expect((await s.api("/api/admin/config", { key: "updates.auto", value: "true", assertion })).status).toBe(200);
+    expect(JSON.parse(await readFile(s.configFile, "utf8")).updates).toEqual({ intervalMinutes: 60, auto: true });
   });
 
   it("signs the newly signed keys once a passkey exists", async () => {

@@ -44,9 +44,12 @@ export async function entryExecutable(file: string): Promise<boolean | undefined
 }
 
 export class UpdateError extends Error {
-  constructor(message: string) {
+  /** "build": the commit itself failed (it did not build, or did not start), so auto update does not try it again. */
+  readonly kind: "build" | undefined;
+  constructor(message: string, kind?: "build") {
     super(message);
     this.name = "UpdateError";
+    this.kind = kind;
   }
 }
 
@@ -68,6 +71,8 @@ export interface UpdateDeps {
   readonly quiet: <T>(fn: () => Promise<T>) => Promise<T>;
   /** Rebuild even when the clone and its build are current. */
   readonly force?: boolean;
+  /** The environment of every git command; the unattended auto update passes one that never waits on a prompt. */
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 export interface UpdateResult {
@@ -123,10 +128,10 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
     deps.out(`building ${short(target)}; this takes a few minutes`);
     const built = await deps.build(staging);
     if (built.code !== 0) {
-      throw new UpdateError(`the build of ${short(target)} failed, so nothing changed:\n${tail(`${built.stdout}\n${built.stderr}`)}`);
+      throw new UpdateError(`the build of ${short(target)} failed, so nothing changed:\n${tail(`${built.stdout}\n${built.stderr}`)}`, "build");
     }
     if ((await readBuildStamp(staging))?.commit !== target) {
-      throw new UpdateError(`the build of ${short(target)} wrote no dist/build.json for it, so nothing changed`);
+      throw new UpdateError(`the build of ${short(target)} wrote no dist/build.json for it, so nothing changed`, "build");
     }
     await makeEntryExecutable(join(staging, "dist", "bin.js"), target);
     deps.out("waiting for any runner or clerk run to finish");
@@ -143,7 +148,7 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
   } catch (error) {
     const note = `could not remove ${staging}: ${(error as Error).message}`;
     if (failure === undefined) deps.out(`warning: ${note}`);
-    else if (failure instanceof UpdateError) failure = new UpdateError(`${failure.message}\n(also ${note})`);
+    else if (failure instanceof UpdateError) failure = new UpdateError(`${failure.message}\n(also ${note})`, failure.kind);
   }
   if (failure !== undefined) throw failure;
   deps.out(head === target ? `rebuilt ${short(head)}` : `updated ${short(head)} to ${short(target)}`);
@@ -183,7 +188,7 @@ async function reinstall(deps: UpdateDeps): Promise<void> {
   const installed = await deps.klyro(["install"]);
   print(deps, installed.stdout);
   if (installed.code !== 0) {
-    throw new UpdateError(`the update is in place, but \`klyro install\` failed: ${firstLine(installed.stderr || installed.stdout)}`);
+    throw new UpdateError(`the update is in place, but \`klyro install\` failed: ${firstLine(installed.stderr || installed.stdout)}`, "build");
   }
 }
 
@@ -218,15 +223,17 @@ async function swapIn(deps: UpdateDeps, staging: string, head: string, target: s
     }
     const started = await deps.klyro(["--version"]);
     if (started.code !== 0) {
-      throw new UpdateError(`the new version does not start: ${firstLine(started.stderr || started.stdout)}`);
+      throw new UpdateError(`the new version does not start: ${firstLine(started.stderr || started.stdout)}`, "build");
     }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
+    // Only the new version failing to start is the commit's fault; a rename or other error is not.
+    const kind = error instanceof UpdateError ? error.kind : undefined;
     const problems = await rollBack(deps, { previous, head, movedOut, movedIn });
     if (problems.length > 0) {
-      throw new UpdateError(`${reason}; putting the previous version back also failed (${problems.join("; ")}), so see README "Update" to recover by hand`);
+      throw new UpdateError(`${reason}; putting the previous version back also failed (${problems.join("; ")}), so see README "Update" to recover by hand`, kind);
     }
-    throw new UpdateError(`${reason}; the previous version is back in place`);
+    throw new UpdateError(`${reason}; the previous version is back in place`, kind);
   }
   // The launcher's install marker came from the staging build; the merge made package-lock.json newer.
   const now = new Date();
@@ -268,20 +275,24 @@ async function moveIfThere(from: string, to: string): Promise<boolean> {
 
 /** Removes the staging worktree, including one a crashed update left behind. */
 async function removeWorktree(deps: UpdateDeps, staging: string): Promise<void> {
-  await deps.run("git", ["-C", deps.root, "worktree", "remove", "--force", staging], { timeoutMs: GIT_TIMEOUT_MS });
+  await deps.run("git", ["-C", deps.root, "worktree", "remove", "--force", staging], gitOptions(deps));
   await rm(staging, { recursive: true, force: true });
-  await deps.run("git", ["-C", deps.root, "worktree", "prune"], { timeoutMs: GIT_TIMEOUT_MS });
+  await deps.run("git", ["-C", deps.root, "worktree", "prune"], gitOptions(deps));
 }
 
-function gitIn(deps: Pick<UpdateDeps, "root" | "run">) {
+function gitOptions(deps: Pick<UpdateDeps, "env">): { timeoutMs: number; env?: NodeJS.ProcessEnv } {
+  return { timeoutMs: GIT_TIMEOUT_MS, ...(deps.env !== undefined ? { env: deps.env } : {}) };
+}
+
+function gitIn(deps: Pick<UpdateDeps, "root" | "run" | "env">) {
   return {
     read: async (args: readonly string[]): Promise<string> => {
-      const result = await deps.run("git", ["-C", deps.root, ...args], { timeoutMs: GIT_TIMEOUT_MS });
+      const result = await deps.run("git", ["-C", deps.root, ...args], gitOptions(deps));
       if (result.code !== 0) throw new UpdateError(`git ${args[0] ?? ""} failed: ${firstLine(result.stderr || result.stdout)}`);
       return result.stdout.trim();
     },
     isAncestor: async (ancestor: string, of: string): Promise<boolean> => {
-      const result = await deps.run("git", ["-C", deps.root, "merge-base", "--is-ancestor", ancestor, of], { timeoutMs: GIT_TIMEOUT_MS });
+      const result = await deps.run("git", ["-C", deps.root, "merge-base", "--is-ancestor", ancestor, of], gitOptions(deps));
       if (result.code === 0) return true;
       if (result.code === 1) return false;
       throw new UpdateError(`git merge-base failed: ${firstLine(result.stderr)}`);

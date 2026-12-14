@@ -256,6 +256,7 @@ export const SIGNED_CONFIG_PREFIXES = [
   "selfImprovement.fixes",
   "github.acceptedBypass",
   "github.checksApp",
+  "updates.auto",
 ] as const;
 
 /** A key is signed when it is a signed key, lies under one, or holds one (setting `sessions` whole replaces `sessions.sandbox`). */

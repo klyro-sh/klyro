@@ -18,6 +18,8 @@ export const JOBS: ReadonlyArray<{ readonly name: string; readonly args: readonl
   { name: "inbox", args: ["inbox", "serve"], priority: "interactive" },
   // Each step does its work only once a day (the scorecard once a week).
   { name: "daily", args: ["daily"], intervalSeconds: 60 * 60 },
+  // Each tick acts only when updates.auto is on and a check is due (updates.intervalMinutes).
+  { name: "autoupdate", args: ["update", "--scheduled"], intervalSeconds: 10 * 60 },
 ];
 
 /** Variables a job needs from the shell that installs it; nothing secret. */

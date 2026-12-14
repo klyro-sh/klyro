@@ -30,7 +30,8 @@ import { type InstallDeps, JOBS } from "./install.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { systemClock } from "./clock.js";
 import { runUpdate, short, UpdateError, type UpdateResult } from "./update.js";
-import { UpdateRecorder } from "./updates.js";
+import { QUIET_GIT_ENV, UpdateRecorder } from "./updates.js";
+import { autoUpdateTick, recordRun, type RunRecord } from "./autoupdate.js";
 import { CLONE_ROOT } from "./root.js";
 
 function packageVersion(): string {
@@ -152,13 +153,56 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
     .description("Pull the branch this clone tracks, build it, swap it in and re-install the jobs")
     .option("--force", "rebuild even when the clone and its build are current")
     .addOption(new Option("--from-page", "started by the web page's Update button").hideHelp())
-    .action(async (options: { force?: boolean; fromPage?: boolean }) => {
-      const klyro = (args: readonly string[]) => deps.run(install.node, [join(root, "dist", "bin.js"), ...args], { timeoutMs: 120_000 });
+    .addOption(new Option("--scheduled", "the auto update job's tick: check the tracked branch when due").hideHelp())
+    .addOption(new Option("--auto <sha>", "started by auto update, to update to this commit").hideHelp())
+    .action(async (options: { force?: boolean; fromPage?: boolean; scheduled?: boolean; auto?: string }) => {
       const clock = deps.clock ?? systemClock;
+      const scheduled = options.scheduled === true;
+      const auto = options.auto !== undefined;
+      const others = [options.force === true, options.fromPage === true, scheduled, auto].filter(Boolean).length;
+      if ((scheduled || auto) && others > 1) {
+        deps.out("klyro update: pick one of --scheduled, --auto, --from-page\n");
+        return deps.fail();
+      }
+      if (auto && !/^[0-9a-f]{40}$/.test(options.auto ?? "")) {
+        deps.out("klyro update: --auto needs a commit sha\n");
+        return deps.fail();
+      }
+      if (scheduled) {
+        try {
+          const { config: current } = await loadConfig(paths.configFile);
+          const tick = await autoUpdateTick({
+            config: current,
+            stateDir: paths.stateDir,
+            root,
+            run: deps.run,
+            clock,
+            node: install.node,
+            launch: (argv, launchOptions) => detectPlatform({ platform: process.platform, run: deps.run, paths, env: deps.env }).detach(argv, launchOptions),
+          });
+          deps.out(`${tick.line}\n`);
+        } catch (error) {
+          deps.out(`klyro update: ${(error as Error).message}\n`);
+          deps.fail();
+        }
+        return;
+      }
+      const by = auto ? "auto" : options.fromPage === true ? "page" : "cli";
+      // What this run leaves in auto.json; a state file that cannot be written never changes the run's own result.
+      const recordAuto = async (record: RunRecord) => {
+        try {
+          await recordRun(paths.stateDir, clock, record);
+        } catch {
+          deps.out("warning: could not record auto update state\n");
+        }
+      };
+      const klyro = (args: readonly string[]) => deps.run(install.node, [join(root, "dist", "bin.js"), ...args], { timeoutMs: 120_000 });
+      let held = false;
       try {
         const result = await withLock(join(paths.stateDir, "update.lock"), { clock: systemClock, waitMs: 0 }, async () => {
+          held = true;
           // Recorded only once the lock is held, so a refused second run never overwrites the running one's status.
-          const record = await UpdateRecorder.start(paths.stateDir, options.fromPage === true ? "page" : "cli", clock);
+          const record = await UpdateRecorder.start(paths.stateDir, by, clock);
           const updated = await runUpdate({
             root,
             run: deps.run,
@@ -179,6 +223,8 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
               return statuses.some((status) => status.installed);
             },
             ...(options.force === true ? { force: true } : {}),
+            // Unattended: never wait on a password, passphrase or host-key prompt.
+            ...(auto ? { env: QUIET_GIT_ENV } : {}),
           }).catch(async (error: unknown) => {
             // Recorded while the lock is held, so a run that starts next never has its status overwritten.
             await record.finish("failed", { message: (error as Error).message });
@@ -187,8 +233,19 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
           await record.finish("succeeded", { ...pick(updated), message: describeUpdate(updated) });
           return updated;
         });
+        await recordAuto({ kind: "succeeded" });
         if (result.doctorFailed) deps.fail();
       } catch (error) {
+        if (auto && options.auto !== undefined) {
+          const message = error instanceof Error ? error.message : String(error);
+          await recordAuto(
+            error instanceof LockTimeoutError && !held
+              ? { kind: "locked" }
+              : error instanceof UpdateError && error.kind === "build"
+                ? { kind: "failed", commit: options.auto, message }
+                : { kind: "skipped", message },
+          );
+        }
         if (!(error instanceof UpdateError) && !(error instanceof LockTimeoutError)) throw error;
         deps.out(`klyro update: ${error.message}\n`);
         deps.fail();

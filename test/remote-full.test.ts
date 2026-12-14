@@ -135,7 +135,7 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
   const roles = { view: async () => ({ roles: [], maxAdditions: 4000, passkey: false }) };
   const local = await startInboxServer({ inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir });
   servers.push(local);
-  const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [] };
+  const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
   const started: string[] = [];
   const server = await startRemoteServer({
     inbox,
