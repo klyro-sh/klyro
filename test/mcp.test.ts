@@ -632,11 +632,13 @@ describe("the MCP server's write tools", () => {
 describe("the MCP server's imports", () => {
   it("imports nothing from src/web/, and the command modules for types only", async () => {
     const source = await readFile(join(import.meta.dirname, "..", "src", "mcp", "server.ts"), "utf8");
-    const imports = source.split("\n").filter((l) => /^import\b/.test(l));
-    expect(imports.filter((l) => l.includes("/web/"))).toEqual([]);
-    const commands = imports.filter((l) => l.includes("/commands/"));
+    // Whole statements, so an import the formatter splits across lines is checked too.
+    const imports = [...source.matchAll(/^import\b[\s\S]*?\bfrom\s+"([^"]+)";/gm)].map((m) => ({ text: m[0], from: m[1] ?? "" }));
+    expect(imports.length).toBeGreaterThan(20);
+    expect(imports.filter((i) => i.from.includes("/web/"))).toEqual([]);
+    const commands = imports.filter((i) => i.from.includes("/commands/"));
     expect(commands.length).toBeGreaterThan(0);
-    for (const l of commands) expect(l).toMatch(/^import type \{/);
+    for (const i of commands) expect(i.text).toMatch(/^import type \{/);
   });
 });
 
