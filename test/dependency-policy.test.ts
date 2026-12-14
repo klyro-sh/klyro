@@ -46,14 +46,16 @@ async function runAuditTarget(githubActions: string | undefined): Promise<{ audi
   await import("../build.js");
   const BuildClass = harness.BuildClass;
   if (BuildClass === undefined) throw new Error("build.ts did not call run");
-  const audit = (new BuildClass() as unknown as { audit: { fn_?: (ctx: never) => unknown } }).audit;
+  // fn_ is the target body as @zuke/core's TargetBuilder holds it: typed, but not documented as an API.
+  const body = (new BuildClass() as unknown as { audit?: { fn_?: unknown } }).audit?.fn_;
+  if (typeof body !== "function") throw new Error("build.ts's audit target has no body at fn_: @zuke/core changed how a target holds it");
   const saved = process.env.GITHUB_ACTIONS;
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   harness.audits = [];
   try {
     if (githubActions === undefined) delete process.env.GITHUB_ACTIONS;
     else process.env.GITHUB_ACTIONS = githubActions;
-    await audit.fn_?.(undefined as never);
+    await (body as (ctx: never) => unknown)(undefined as never);
     return { audits: harness.audits, printed: log.mock.calls.map((c) => c.map(String).join(" ")) };
   } finally {
     log.mockRestore();
