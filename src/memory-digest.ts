@@ -383,7 +383,7 @@ export async function latestDigest(stateDir: string): Promise<{ file: string; da
 
 const SINCE_LINE = /^Since (.+): (\d+) added, (\d+) retired, (\d+) recalls?\.$/;
 const OPEN_FENCE = /^(`{3,})text$/;
-const MORE_LINE = /^And (\d+) more (added|retired); klyro recall \S+ --all lists them\.$/;
+const MORE_LINE = /^And (\d+) more (added|retired); klyro recall (\S+) --all lists them\.$/;
 
 /**
  * Reads one digest file exactly as `memoryDigest` writes it. Anything else
@@ -403,6 +403,8 @@ export function parseDigest(text: string, date: string): MemoryDigestRepo[] {
 
   interface Draft {
     repo: string;
+    /** The heading's line, which a section's own errors name. */
+    start: number;
     since?: { since: string; added: number; retired: number; recalls: number };
     lines?: string[];
     moreAdded?: number;
@@ -413,10 +415,10 @@ export function parseDigest(text: string, date: string): MemoryDigestRepo[] {
   let current: Draft | undefined;
   let fence: string | undefined;
   let block: string[] = [];
-  const finish = (index: number) => {
+  const finish = () => {
     if (current === undefined) return;
-    if (current.since === undefined) fail(index, "section has no Since line");
-    if (current.lines === undefined) fail(index, "section has no facts block");
+    if (current.since === undefined) fail(current.start, "section has no Since line");
+    if (current.lines === undefined) fail(current.start, "section has no facts block");
     repos.push({
       repo: current.repo,
       ...current.since,
@@ -441,10 +443,10 @@ export function parseDigest(text: string, date: string): MemoryDigestRepo[] {
     if (line === "") continue;
     const heading = headingRepo(line);
     if (heading !== undefined) {
-      finish(i);
+      finish();
       if (seen.has(heading)) fail(i, "repo heading repeated");
       seen.add(heading);
-      current = { repo: heading };
+      current = { repo: heading, start: i };
       continue;
     }
     if (current === undefined) {
@@ -476,7 +478,9 @@ export function parseDigest(text: string, date: string): MemoryDigestRepo[] {
     }
     const more = MORE_LINE.exec(line);
     if (more === null) fail(i, "unexpected line in a section");
-    const [, n, kind] = more;
+    const [, n, kind, repo] = more;
+    // The writer names the section's own repo, as its heading does.
+    if (headingRepo(`## ${repo ?? ""}`) !== current.repo) fail(i, "And line names another repo");
     const key = kind === "added" ? "moreAdded" : "moreRetired";
     if (current[key] !== undefined) fail(i, "And line repeated");
     current[key] = count(n ?? fail(i, "unexpected line in a section"), i);
@@ -485,6 +489,6 @@ export function parseDigest(text: string, date: string): MemoryDigestRepo[] {
   const last = Math.max(0, text.endsWith("\n") ? lines.length - 2 : lines.length - 1);
   if (fence !== undefined) fail(last, "facts block not closed");
   if (current === undefined) fail(last, "no repo section");
-  finish(last);
+  finish();
   return repos;
 }

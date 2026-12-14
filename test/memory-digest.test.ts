@@ -789,6 +789,21 @@ describe("parseDigest", () => {
     expect(lineError(text(...head, "## o/a", "", "Since the first fact: 12345678901234567890 added, 0 retired, 0 recalls."))).toBe("line 7: count too large");
   });
 
+  it("names the broken section's heading, not the next one", () => {
+    // Lines: 1-4 head, 5-9 o/a, 10 blank, 11 ## o/b, 13 its Since line, 15 ## o/c.
+    const broken = ["## o/b", "", "Since the first fact: 1 added, 0 retired, 0 recalls.", ""];
+    expect(lineError(text(...head, ...section("o/a", ["No facts to list."]), "", ...broken, ...section("o/c", ["No facts to list."])))).toBe(
+      "line 11: section has no facts block",
+    );
+  });
+
+  it("refuses an And line that names another repo", () => {
+    // Lines: 5 ## o/a, 9 No facts to list., 11 the And line.
+    const body = ["No facts to list.", "", "And 2 more added; klyro recall o/b --all lists them."];
+    expect(lineError(text(...head, ...section("o/a", body)))).toBe("line 11: And line names another repo");
+    expect(parseDigest(text(...head, ...section("o/a", ["No facts to list.", "", "And 2 more added; klyro recall o/a --all lists them."])), DATE)[0]?.moreAdded).toBe(2);
+  });
+
   it("never puts the file's text in its error", () => {
     const message = lineError(text("SECRET-LINE", "", DIGEST_COST));
     expect(message).toMatch(/^line 1: /);
