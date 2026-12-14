@@ -4628,6 +4628,8 @@
                   "sessions.worker.effort",
                   "sessions.worker.autoCompactPercent",
                   "sessions.worker.remoteControl",
+                  "sessions.worker.small.model",
+                  "sessions.worker.small.effort",
                   "sessions.triage.model",
                   "sessions.triage.effort",
                   "sessions.triage.autoCompactPercent",
@@ -4708,6 +4710,8 @@
                   "sessions.worker.effort",
                   "sessions.worker.autoCompactPercent",
                   "sessions.worker.remoteControl",
+                  "sessions.worker.small.model",
+                  "sessions.worker.small.effort",
                   "sessions.triage.model",
                   "sessions.triage.effort",
                   "sessions.triage.autoCompactPercent",
@@ -4828,7 +4832,7 @@
                 "$ref": "#/components/schemas/RoleValues"
               },
               "worker": {
-                "$ref": "#/components/schemas/RoleValues"
+                "$ref": "#/components/schemas/WorkerValues"
               },
               "triage": {
                 "$ref": "#/components/schemas/RoleValues"
@@ -5051,6 +5055,28 @@
             "additionalProperties": {}
           }
         },
+        "additionalProperties": false
+      },
+      "SmallWorkerValues": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "model",
+          "effort"
+        ],
         "additionalProperties": false
       },
       "SwitchValues": {
@@ -5501,6 +5527,53 @@
         },
         "required": [
           "reason"
+        ],
+        "additionalProperties": false
+      },
+      "WorkerValues": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "autoCompactPercent": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remoteControl": {
+            "type": "string",
+            "enum": [
+              "off",
+              "owner"
+            ]
+          },
+          "small": {
+            "$ref": "#/components/schemas/SmallWorkerValues"
+          }
+        },
+        "required": [
+          "model",
+          "effort",
+          "autoCompactPercent",
+          "remoteControl",
+          "small"
         ],
         "additionalProperties": false
       }

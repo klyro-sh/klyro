@@ -18,7 +18,7 @@ let nextId = 1;
 
 const ROLE = { model: null, effort: null, autoCompactPercent: null, remoteControl: "off" } as const;
 const settingsView: SettingsView = {
-  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: ROLE, worker: ROLE, triage: ROLE },
+  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE },
   tracks: [],
   log: [],
 };

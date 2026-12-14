@@ -124,6 +124,16 @@ const remoteControl = z.enum(REMOTE_CONTROL);
 const role = z
   .strictObject({ model: z.string().nullable(), effort: z.string().nullable(), autoCompactPercent, remoteControl })
   .meta({ id: "RoleValues" });
+/** The worker's settings, and the model and effort of a worker on a `size: small` brief (null uses the worker's). */
+const workerRole = z
+  .strictObject({
+    model: z.string().nullable(),
+    effort: z.string().nullable(),
+    autoCompactPercent,
+    remoteControl,
+    small: z.strictObject({ model: z.string().nullable(), effort: z.string().nullable() }).meta({ id: "SmallWorkerValues" }),
+  })
+  .meta({ id: "WorkerValues" });
 export const settingsSchema = z
   .strictObject({
     settings: z.strictObject({
@@ -131,7 +141,7 @@ export const settingsSchema = z
       timeZone: z.string(),
       awayHours: z.strictObject({ start: z.string(), end: z.string() }).nullable(),
       manager: role,
-      worker: role,
+      worker: workerRole,
       triage: role,
     }),
     tracks: z.array(z.strictObject({ ref: z.string(), switches })),

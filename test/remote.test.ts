@@ -53,7 +53,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
   await writeFile(configFile, JSON.stringify({ timeZone: "UTC" }));
   const settings = new SettingsService({ configFile, registry, logFile: join(dir, "settings.log"), clock });
   const ROLE = { model: null, effort: null, autoCompactPercent: null, remoteControl: "off" } as const;
-  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: ROLE, triage: ROLE }, tracks: [], log: await settings.recent() });
+  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE }, tracks: [], log: await settings.recent() });
   const updatesStarted: string[] = [];
   const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [] };
   const whois: string[] = [];
@@ -211,6 +211,22 @@ describe("remote server: what each route does", () => {
     expect((await r.call("/api/v1/updates/run", { body: {} })).status).toBe(403);
     expect(JSON.parse(await readFile(r.configFile, "utf8")).timeZone).toBe("UTC");
     expect(r.updatesStarted).toEqual([]);
+  });
+
+  it("refuses an unsigned sessions.worker.small change and makes a signed one", async () => {
+    const r = await remote();
+    const change = { kind: "config", key: "sessions.worker.small.model", value: "haiku" };
+    const before = await readFile(r.configFile, "utf8");
+    const unsigned = await r.call("/api/v1/settings", { body: change });
+    expect(unsigned.status).toBe(403);
+    expect(unsigned.body).toContain("signature");
+    expect(await readFile(r.configFile, "utf8")).toBe(before);
+
+    await r.enroll();
+    const options = (await r.call("/api/v1/sign/challenge", { body: { action: { kind: "settings", change } } })).json();
+    const ok = await r.call("/api/v1/settings", { body: { ...change, assertion: r.phone.sign(options) } });
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(await readFile(r.configFile, "utf8")).sessions.worker.small.model).toBe("haiku");
   });
 
   it("makes a settings change and starts an update signed by a remote passkey, for exactly what was signed", async () => {

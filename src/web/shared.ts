@@ -170,13 +170,19 @@ export interface RoleValues {
   readonly remoteControl: RemoteControl;
 }
 
+/** The model and effort of a worker started on a `size: small` brief; null uses the worker's. */
+export interface SmallWorkerValues {
+  readonly model: string | null;
+  readonly effort: string | null;
+}
+
 /** The settings the web page shows and changes. */
 export interface WebSettings {
   readonly maxWorkingSessions: number;
   readonly timeZone: string;
   readonly awayHours: { readonly start: string; readonly end: string } | null;
   readonly manager: RoleValues;
-  readonly worker: RoleValues;
+  readonly worker: RoleValues & { readonly small: SmallWorkerValues };
   /** An unset model or effort uses the manager's; the other fields never do. */
   readonly triage: RoleValues;
 }
@@ -268,6 +274,8 @@ export const WEB_CONFIG_KEYS = [
   "sessions.worker.effort",
   "sessions.worker.autoCompactPercent",
   "sessions.worker.remoteControl",
+  "sessions.worker.small.model",
+  "sessions.worker.small.effort",
   "sessions.triage.model",
   "sessions.triage.effort",
   "sessions.triage.autoCompactPercent",

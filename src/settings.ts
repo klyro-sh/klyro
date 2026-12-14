@@ -1,11 +1,11 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Clock } from "./clock.js";
-import { getConfigValue, loadConfig, parseConfig, type RawConfig, saveConfig, setConfigValue } from "./config.js";
+import { EFFORT_LEVELS, getConfigValue, loadConfig, parseConfig, type RawConfig, saveConfig, setConfigValue } from "./config.js";
 import { ensurePrivateDir, isNotFound } from "./fsutil.js";
 import { withLock } from "./lock.js";
 import { parseIssueRef, formatIssueRef } from "./tickets/ref.js";
-import { AGENT_MODELS, changeSize, checkAdditions, checkRole, isSessionRole, readAdditions, RoleError, writeAdditions } from "./roles.js";
+import { AGENT_MODELS, changeSize, checkAdditions, checkRole, isSessionRole, readAdditions, RoleError, SMALL_WORKER, writeAdditions } from "./roles.js";
 import type { TrackRegistry, TrackSwitches } from "./tracks/registry.js";
 import { changeCommand, REMOTE_CONTROL, type RemoteControl, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
 
@@ -64,6 +64,7 @@ export class SettingsService {
    * auto-compact field saves null through setConfig instead, as it says there.
    */
   async setRole(role: string, key: string, value: string, by: ChangeSource): Promise<{ command: string }> {
+    if (role === SMALL_WORKER) return this.setSmallWorker(key, value, by);
     const { pluginDir } = this.roleDeps();
     await checkRole(pluginDir, role);
     if (!isRoleKey(key)) throw new RoleError(`a role has ${ROLE_KEYS.join(", ")}, not "${key}"`);
@@ -86,6 +87,26 @@ export class SettingsService {
       await saveConfig(this.deps.configFile, changed);
     });
     const command = roleCommand({ kind: "set", role, key, value: unset ? "default" : value });
+    await this.log(by, command);
+    return { command };
+  }
+
+  /**
+   * `worker.small`: the model and effort of a worker started on a `size: small`
+   * brief (`sessions.worker.small`). Its other settings are the worker's, and
+   * "default", "null" or "" stores null, which uses the worker's value.
+   */
+  private async setSmallWorker(key: string, value: string, by: ChangeSource): Promise<{ command: string }> {
+    if (key !== "model" && key !== "effort") throw new RoleError(`${SMALL_WORKER} has only a model and an effort; its other settings are the worker's`);
+    const unset = value === "default" || value === "null" || value === "";
+    if (key === "effort" && !unset && !(EFFORT_LEVELS as readonly string[]).includes(value)) {
+      throw new RoleError(`${SMALL_WORKER}'s effort is one of ${EFFORT_LEVELS.join(", ")} or default`);
+    }
+    await this.withConfigLock(async () => {
+      const { raw } = await loadConfig(this.deps.configFile);
+      await saveConfig(this.deps.configFile, setConfigValue(raw, `sessions.worker.small.${key}`, unset ? "null" : value));
+    });
+    const command = roleCommand({ kind: "set", role: SMALL_WORKER, key, value: unset ? "default" : value });
     await this.log(by, command);
     return { command };
   }

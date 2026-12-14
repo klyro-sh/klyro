@@ -201,7 +201,7 @@ describe("Decisions", () => {
 });
 
 const settingsView: SettingsView = {
-  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: { model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner" }, worker: { model: null, effort: "high", autoCompactPercent: null, remoteControl: "off" }, triage: { model: null, effort: null, autoCompactPercent: null, remoteControl: "off" } },
+  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: { model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner" }, worker: { model: null, effort: "high", autoCompactPercent: null, remoteControl: "off", small: { model: null, effort: null } }, triage: { model: null, effort: null, autoCompactPercent: null, remoteControl: "off" } },
   tracks: [{ ref: "o/r#1", switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true } }],
   log: [],
 };
@@ -268,6 +268,50 @@ describe("Settings", () => {
     expect(await screen.findByText(/^Ran:/)).toBeTruthy();
     expect(model.value).toBe("claude-sonnet-5-5");
     expect((screen.getByLabelText("Worker effort") as HTMLSelectElement).value).toBe("low");
+  });
+
+  it("sets the worker's model and effort for small tickets in the worker's card only", async () => {
+    at("/settings?section=roles");
+    routes["GET /api/settings"] = settingsView;
+    routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.worker.small.model haiku", settings: settingsView });
+    render(<App />);
+    const model = (await screen.findByLabelText("Small tickets model")) as HTMLInputElement;
+    expect(model.placeholder).toBe("The worker's");
+    const headings = screen.getAllByRole("heading", { name: "Small tickets" });
+    expect(headings).toHaveLength(1);
+    const card = headings[0]?.closest("details") as HTMLElement;
+    expect(within(card).queryByLabelText("Worker model")).toBeTruthy();
+    expect(within(card).queryByLabelText("Manager model")).toBeNull();
+    expect(within(card).queryByLabelText("Triage model")).toBeNull();
+    const posted = () => calls.filter((c) => c.path === "/api/settings" && c.body !== undefined).map((c) => c.body);
+
+    fireEvent.change(model, { target: { value: "haiku" } });
+    await act(async () => fireEvent.click(within(model.closest(".row") as HTMLElement).getByRole("button", { name: "Save" })));
+    expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.model", value: "haiku" });
+
+    const effort = screen.getByLabelText("Small tickets effort") as HTMLSelectElement;
+    expect(effort.options[0]?.textContent).toBe("The worker's");
+    fireEvent.change(effort, { target: { value: "low" } });
+    await act(async () => fireEvent.click(within(effort.closest(".row") as HTMLElement).getByRole("button", { name: "Save" })));
+    expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.effort", value: "low" });
+  });
+
+  it("clears the small tickets' model and effort back to the worker's", async () => {
+    at("/settings?section=roles");
+    const set: SettingsView = { ...settingsView, settings: { ...settingsView.settings, worker: { ...settingsView.settings.worker, small: { model: "haiku", effort: "low" } } } };
+    routes["GET /api/settings"] = set;
+    routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.worker.small.model null", settings: set });
+    render(<App />);
+    const model = (await screen.findByLabelText("Small tickets model")) as HTMLInputElement;
+    expect(model.value).toBe("haiku");
+    const posted = () => calls.filter((c) => c.path === "/api/settings" && c.body !== undefined).map((c) => c.body);
+    fireEvent.change(model, { target: { value: "" } });
+    await act(async () => fireEvent.click(within(model.closest(".row") as HTMLElement).getByRole("button", { name: "Save" })));
+    expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.model", value: "null" });
+    const effort = screen.getByLabelText("Small tickets effort") as HTMLSelectElement;
+    fireEvent.change(effort, { target: { value: "" } });
+    await act(async () => fireEvent.click(within(effort.closest(".row") as HTMLElement).getByRole("button", { name: "Save" })));
+    expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.effort", value: "null" });
   });
 
   it("shows each session role's auto-compact percentage and Remote Control, and the command a change runs", async () => {

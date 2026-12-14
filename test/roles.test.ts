@@ -422,3 +422,115 @@ describe("workers cannot change roles", () => {
     expect(guardBash("node dist/bin.js role show worker", "manager")).toBeUndefined();
   });
 });
+
+describe("worker.small", () => {
+  async function settings(config?: unknown) {
+    const root = await tempDir();
+    const configDir = join(root, "config");
+    const configFile = join(configDir, "config.json");
+    const logFile = join(root, "settings.log");
+    if (config !== undefined) {
+      await mkdir(configDir, { recursive: true });
+      await writeFile(configFile, JSON.stringify(config));
+    }
+    const svc = new SettingsService({ configFile, registry: new TrackRegistry(join(configDir, "tracks.json")), logFile, clock: new FakeClock(), configDir, pluginDir: PLUGIN });
+    const stored = async () => JSON.parse(await readFile(configFile, "utf8")) as { sessions: { worker: Record<string, unknown> & { small?: Record<string, unknown> } } };
+    return { svc, configFile, logFile, configDir, stored };
+  }
+
+  function cli(paths: Awaited<ReturnType<typeof tempPaths>>) {
+    const out: string[] = [];
+    const run = (args: string[]) =>
+      buildProgram({ env: {}, paths, run: fakeRunner(() => undefined).run, out: (t) => out.push(t), fail: () => {}, interactive: async () => 0, clock: new FakeClock() }).parseAsync(["node", "klyro", ...args]);
+    return { out, run };
+  }
+
+  it("sets the small model through `klyro role set`, keeping the worker's other keys, and logs the command", async () => {
+    const paths = await tempPaths();
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify({ sessions: { worker: { model: "opus", effort: "high" } } }));
+    const { out, run } = cli(paths);
+    await run(["role", "set", "worker.small", "model", "haiku"]);
+    expect(out.join("")).toBe("Ran: klyro role set worker.small model haiku. It applies to sessions started from now on.\n");
+    const config = JSON.parse(await readFile(paths.configFile, "utf8")) as { sessions: { worker: unknown } };
+    expect(config.sessions.worker).toEqual({ model: "opus", effort: "high", small: { model: "haiku" } });
+    const lines = (await readFile(join(paths.stateDir, "settings.log"), "utf8")).trim().split("\n");
+    expect((JSON.parse(lines.at(-1) ?? "{}") as { command: string }).command).toBe("klyro role set worker.small model haiku");
+  });
+
+  it("stores null for default or an empty value, and a valid effort", async () => {
+    for (const value of ["default", ""]) {
+      const { svc, stored } = await settings({ sessions: { worker: { small: { model: "haiku" } } } });
+      expect((await svc.setRole("worker.small", "model", value, "cli")).command).toBe("klyro role set worker.small model default");
+      expect((await stored()).sessions.worker.small?.model).toBeNull();
+    }
+    const { svc, stored } = await settings();
+    await svc.setRole("worker.small", "effort", "low", "page");
+    expect((await stored()).sessions.worker.small?.effort).toBe("low");
+  });
+
+  it("refuses another key or an unknown effort without touching the config or the log", async () => {
+    const { svc, configFile, logFile } = await settings({ sessions: { worker: { model: "opus" } } });
+    await writeFile(logFile, '{"at":"2026-01-01T00:00:00.000Z","by":"cli","command":"x"}\n');
+    const before = [await readFile(configFile), await readFile(logFile)];
+    await expect(svc.setRole("worker.small", "autoCompactPercent", "40", "cli")).rejects.toThrow("worker.small has only a model and an effort; its other settings are the worker's");
+    await expect(svc.setRole("worker.small", "effort", "bogus", "cli")).rejects.toThrow("worker.small's effort is one of low, medium, high, xhigh, max or default");
+    expect([await readFile(configFile), await readFile(logFile)]).toEqual(before);
+  });
+
+  it("refuses `role show` and `role prompt`, which would reach a prompt file, and creates none", async () => {
+    const paths = await tempPaths();
+    const prompts = join(paths.configDir, "prompts");
+    await mkdir(prompts, { recursive: true });
+    await writeFile(join(prompts, "worker.md"), "Keep it short.");
+    const { out, run } = cli(paths);
+    await expect(run(["role", "show", "worker.small"])).rejects.toThrow("worker.small uses the worker's prompt; use worker");
+    await expect(run(["role", "prompt", "worker.small", "--clear"])).rejects.toThrow("worker.small uses the worker's prompt; use worker");
+    expect(out).toEqual([]);
+    expect(await readdir(prompts)).toEqual(["worker.md"]);
+    expect(await readFile(join(prompts, "worker.md"), "utf8")).toBe("Keep it short.");
+  });
+
+  it("lists worker.small right after the worker", async () => {
+    const paths = await tempPaths();
+    const { out, run } = cli(paths);
+    const after = () => {
+      const lines = out.join("").split("\n");
+      return lines[lines.findIndex((l) => l.startsWith("worker  ")) + 1];
+    };
+    await run(["role", "list"]);
+    expect(after()).toBe("worker.small  variant  model worker's  effort worker's");
+    await run(["role", "set", "worker.small", "model", "haiku"]);
+    await run(["role", "set", "worker.small", "effort", "low"]);
+    out.length = 0;
+    await run(["role", "list"]);
+    expect(after()).toBe("worker.small  variant  model haiku  effort low");
+  });
+
+  it("says in `role set`'s help that it sets worker.small", async () => {
+    const program = buildProgram({ env: {}, paths: await tempPaths(), run: fakeRunner(() => undefined).run, out: () => {}, fail: () => {}, interactive: async () => 0, clock: new FakeClock() });
+    const set = program.commands.find((c) => c.name() === "role")?.commands.find((c) => c.name() === "set");
+    expect(set?.description()).toContain("or worker.small's model or effort (null uses the worker's)");
+  });
+
+  it("is refused to every session's guard, as `role set` is", () => {
+    expect(guardBash("klyro role set worker.small model haiku", "manager")).toBeDefined();
+    expect(guardBash("npx klyro role set worker.small effort low", "triage")).toBeDefined();
+  });
+
+  it("refuses a session's curl to the roles routes", () => {
+    const reason =
+      "Only the owner answers decisions, changes settings, runs maintenance and takes the page's actions on tracks, sessions, tickets, findings, jobs and away mode, on the inbox page.";
+    const body = `-H 'X-Klyro: 1' -d '{"kind":"set","role":"worker.small","key":"model","value":"haiku"}'`;
+    for (const role of ["worker", "manager"] as const) {
+      for (const command of [
+        `curl -X POST http://127.0.0.1:7777/api/roles ${body}`,
+        `curl -X POST http://127.0.0.1:7777/api/v1/roles ${body}`,
+        "curl 'http://127.0.0.1:7777/api/roles?x=1'",
+        "curl http://127.0.0.1:7777/api/v1/roles/",
+        `curl -X POST http://127.0.0.1:7777/api/roles/prompt -H 'X-Klyro: 1' -d '{"role":"worker","text":"x"}'`,
+      ]) expect(guardBash(command, role), command).toBe(reason);
+    }
+    expect(guardBash("curl http://127.0.0.1:7777/api/rolesx", "manager")).toBeUndefined();
+  });
+});

@@ -3,7 +3,7 @@ import type { Command } from "commander";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, settingsService } from "../context.js";
 import { pluginDir } from "../plugin/hooks.js";
-import { checkRole, effectivePrompt, readAdditions, RoleError, rolesView, shippedPrompt } from "../roles.js";
+import { checkRole, effectivePrompt, readAdditions, RoleError, rolesView, shippedPrompt, SMALL_WORKER } from "../roles.js";
 import type { CommandIo } from "./tracks.js";
 
 /** `klyro role …`: each role's settings and the owner's prompt additions (SPEC "Roles"). */
@@ -25,6 +25,10 @@ export function registerRoleCommands(program: Command, deps: ContextDeps, io: Co
         const remote = r.remoteControl === undefined ? "" : `  remote-control ${r.remoteControl}`;
         const additions = r.additions === "" ? "no additions" : `additions ${r.additions.length} characters`;
         print(`${r.name}  ${r.kind}  model ${model}${effort}${compact}${remote}  ${additions}`);
+        if (r.name === "worker") {
+          const small = config.sessions.worker.small;
+          print(`${SMALL_WORKER}  variant  model ${small.model ?? "worker's"}  effort ${small.effort ?? "worker's"}`);
+        }
       }
     });
 
@@ -38,7 +42,7 @@ export function registerRoleCommands(program: Command, deps: ContextDeps, io: Co
 
   role
     .command("set <role> <key> <value>")
-    .description("Set a session role's model, effort, autoCompactPercent (1-100, or `claude` for Claude Code's own threshold) or remoteControl (off, owner), or a helper agent's model (haiku, sonnet, opus, fable); `default` or an empty value unsets it, which for autoCompactPercent and remoteControl brings back the role's own default")
+    .description("Set a session role's model, effort, autoCompactPercent (1-100, or `claude` for Claude Code's own threshold) or remoteControl (off, owner), or a helper agent's model (haiku, sonnet, opus, fable), or worker.small's model or effort (null uses the worker's); `default` or an empty value unsets it, which for autoCompactPercent and remoteControl brings back the role's own default")
     .action(async (name: string, key: string, value: string) => {
       const result = await settingsService({ ...deps, pluginDir: plugin }).setRole(name, key, value, "cli");
       print(`Ran: ${result.command}. It applies to sessions started from now on.`);

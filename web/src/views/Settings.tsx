@@ -1,5 +1,5 @@
 import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
-import type { SettingsChange, SettingsView, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
+import type { RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
 import { EFFORTS, changeCommand } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
 import { ago, api } from "../api";
@@ -243,7 +243,7 @@ function AwayHours({ current, apply }: { current: WebSettings["awayHours"]; appl
   );
 }
 
-export function RoleSettings({ role, values, apply }: { role: "manager" | "worker" | "triage"; values: WebSettings["manager"]; apply: Apply }) {
+export function RoleSettings({ role, values, apply }: { role: "manager" | "worker" | "triage"; values: RoleValues & { readonly small?: SmallWorkerValues }; apply: Apply }) {
   const [model, setModel] = useDraft(values.model ?? "");
   const [effort, setEffort] = useDraft(values.effort ?? "");
   const modelChange: SettingsChange | undefined =
@@ -280,6 +280,36 @@ export function RoleSettings({ role, values, apply }: { role: "manager" | "worke
         <select id={`setting-${role}-remote`} aria-label={`${title} Remote Control`} value={remote} onChange={(e) => setRemote(e.target.value)}>
           <option value="off">Off</option>
           <option value="owner">Your Claude Code setting</option>
+        </select>
+      </Row>
+      {role === "worker" && values.small !== undefined && <SmallWorkerSettings values={values.small} apply={apply} />}
+    </>
+  );
+}
+
+/** The worker's model and effort for a ticket whose brief says `size: small` (`sessions.worker.small`). */
+function SmallWorkerSettings({ values, apply }: { values: SmallWorkerValues; apply: Apply }) {
+  const [model, setModel] = useDraft(values.model ?? "");
+  const [effort, setEffort] = useDraft(values.effort ?? "");
+  const modelChange: SettingsChange | undefined =
+    model.trim() !== (values.model ?? "") ? { kind: "config", key: "sessions.worker.small.model", value: model.trim() === "" ? "null" : model.trim() } : undefined;
+  const effortChange: SettingsChange | undefined =
+    effort !== (values.effort ?? "") ? { kind: "config", key: "sessions.worker.small.effort", value: effort === "" ? "null" : effort } : undefined;
+  return (
+    <>
+      <h4>Small tickets</h4>
+      <p className="muted">For a ticket whose brief says size: small. Empty uses the worker's.</p>
+      <Row label="Model" htmlFor="setting-worker-small-model" {...(modelChange ? { change: modelChange } : {})} onSave={() => modelChange && void apply(modelChange)}>
+        <input id="setting-worker-small-model" aria-label="Small tickets model" type="text" placeholder="The worker's" value={model} onChange={(e) => setModel(e.target.value)} />
+      </Row>
+      <Row label="Effort" htmlFor="setting-worker-small-effort" {...(effortChange ? { change: effortChange } : {})} onSave={() => effortChange && void apply(effortChange)}>
+        <select id="setting-worker-small-effort" aria-label="Small tickets effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
+          <option value="">The worker's</option>
+          {EFFORTS.map((level) => (
+            <option key={level} value={level}>
+              {level}
+            </option>
+          ))}
         </select>
       </Row>
     </>

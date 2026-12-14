@@ -20,6 +20,8 @@ export { additionsBlock, effectivePrompt };
 
 export const SESSION_ROLES = ["manager", "worker", "triage"] as const;
 export type SessionRole = (typeof SESSION_ROLES)[number];
+/** The worker variant for a `size: small` brief: a model and an effort only, and the worker's prompt. */
+export const SMALL_WORKER = "worker.small";
 export type AgentModel = (typeof AGENT_MODELS)[number];
 export { AGENT_MODELS };
 
@@ -76,6 +78,7 @@ export async function roleNames(pluginDir: string): Promise<string[]> {
 
 /** Refuses a name that is not a session role or a shipped helper agent, so it never reaches a path. */
 export async function checkRole(pluginDir: string, role: string): Promise<void> {
+  if (role === SMALL_WORKER) throw new RoleError(`${SMALL_WORKER} uses the worker's prompt; use worker`);
   const names = await roleNames(pluginDir);
   if (!names.includes(role)) throw new RoleError(`"${role}" is not a role; roles are ${names.join(", ")}`);
 }

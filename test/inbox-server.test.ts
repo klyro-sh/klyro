@@ -759,12 +759,31 @@ describe("API v1 on the localhost page", () => {
     expect((await api("/api/v1/events")).status).toBe(404);
   });
 
-  it("keeps sessions.worker.small off the settings view until the page has it", async () => {
+  it("shows sessions.worker.small in the worker's settings", async () => {
     const { api, configFile } = await serve();
     await writeFile(configFile, JSON.stringify({ timeZone: "UTC", sessions: { worker: { model: "opus", small: { model: "haiku" } } } }));
     const body = settingsSchema.parse((await api("/api/v1/settings")).body);
-    expect(body.settings.worker).toEqual({ model: "opus", effort: null, autoCompactPercent: null, remoteControl: "off" });
-    expect(body.settings.worker).not.toHaveProperty("small");
+    expect(body.settings.worker).toEqual({ model: "opus", effort: null, autoCompactPercent: null, remoteControl: "off", small: { model: "haiku", effort: null } });
+  });
+
+  it("sets and clears sessions.worker.small's model and effort, and only those", async () => {
+    const { api, configFile, dir } = await serve();
+    const set = (key: string, value: string) => api("/api/settings", { kind: "config", key, value });
+    const changed = await set("sessions.worker.small.model", "haiku");
+    expect(changed).toMatchObject({ status: 200, body: { command: "klyro config set sessions.worker.small.model haiku", settings: { settings: { worker: { small: { model: "haiku" } } } } } });
+    expect((await set("sessions.worker.small.autoCompactPercent", "40")).status).toBe(400);
+
+    const log = join(dir, "settings.log");
+    const before = [await readFile(configFile, "utf8"), await readFile(log, "utf8")];
+    expect((await set("sessions.worker.small.effort", "bogus")).status).toBe(400);
+    expect([await readFile(configFile, "utf8"), await readFile(log, "utf8")]).toEqual(before);
+
+    await writeFile(configFile, JSON.stringify({ timeZone: "UTC", sessions: { worker: { model: "opus", small: { model: "haiku" } } } }));
+    const cleared = await set("sessions.worker.small.model", "null");
+    expect(cleared.status).toBe(200);
+    const view = settingsSchema.parse(cleared.body.settings);
+    expect(view.settings.worker.small.model).toBeNull();
+    expect(view.settings.worker.model).toBe("opus");
   });
 
   it("streams live events as text/event-stream", async () => {
