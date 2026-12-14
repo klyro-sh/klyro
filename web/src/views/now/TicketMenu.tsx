@@ -12,7 +12,7 @@ function pullsLink(card: TicketCard): string {
 
 /** The small menu on each card: status, start a worker, approve the merge, open the issue or its PR. */
 export function TicketMenu({ card, status, board }: { card: TicketCard; status: TicketStatusName; board: TrackBoard }) {
-  const { ask, remote } = useActions();
+  const { ask, remote, full } = useActions();
   const [open, setOpen] = useState(false);
   // A ready ticket is claimed through the runner's checks; a working one whose worker is gone gets a new worker on the same track.
   const restart = status === "working" && card.activity?.state === "no-worker";
@@ -24,22 +24,22 @@ export function TicketMenu({ card, status, board }: { card: TicketCard; status: 
       </button>
       {open && (
         <div className="menu" role="group" aria-label={`${card.ref} actions`}>
-          {!remote && (
+          {(!remote || full) && (
             <button type="button" className="secondary small-button" onClick={() => ask(specs.setStatus(card.ref, status))}>
               Set status
             </button>
           )}
-          {!remote && status === "ready" && (
+          {(!remote || full) && status === "ready" && (
             <button type="button" className="secondary small-button" onClick={() => ask(specs.claim(card.ref))}>
               Start worker
             </button>
           )}
-          {!remote && restart && (
+          {(!remote || full) && restart && (
             <button type="button" className="secondary small-button" onClick={() => ask(specs.start("worker", card.ref, board.ref))}>
               Restart worker
             </button>
           )}
-          {!remote && merging && !board.requireSignature && (
+          {(!remote || full) && merging && !board.requireSignature && (
             <button type="button" className="secondary small-button" onClick={() => ask(specs.approveMerge(card.ref))}>
               Approve merge
             </button>

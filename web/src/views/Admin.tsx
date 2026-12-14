@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { AdminAction, ConfigField, ConfigView, RemoteView } from "../../../src/web/shared-admin";
 import { adminCommand, configCommand } from "../../../src/web/shared-admin";
 import { ago, api } from "../api";
+import { useActions } from "../action-dialog";
 import { createPasskey, signWithPasskey } from "../passkey";
 import { usePoll } from "../usePoll";
 import { type SectionId, useDraft } from "./Settings";
@@ -47,7 +48,7 @@ export function AdminSections({ section, remote, setRemote, reload }: { section:
       </div>
       <div hidden={section !== "access"}>
         <PasskeySection remote={remote} reload={reload} />
-        <RemoteSection remote={remote} setRemote={setRemote} />
+        <RemoteSection remote={remote} setRemote={setRemote} reload={reload} />
       </div>
     </>
   );
@@ -301,11 +302,30 @@ function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; re
   );
 }
 
-function RemoteSection({ remote, setRemote }: { remote: RemoteView | undefined; setRemote: (view: RemoteView) => void }) {
+/** The question the localhost page asks before it opens the full portal over Tailscale. */
+export function fullPortalQuestion(login: string): string {
+  return `Open the full portal over Tailscale? Any of your Tailscale devices signed in as ${login} can then use every owner action and the web terminal, which can run commands on this Mac as you: starting, stopping and typing into sessions, ticket status and merges, the runner and the clerk, health actions and settings. Only Tailscale sign-in guards it; no passkey is asked to open it.`;
+}
+
+function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | undefined; setRemote: (view: RemoteView) => void; reload: () => Promise<void> }) {
   const [result, setResult] = useState<Result & { lines?: readonly string[] }>();
   const [port, setPort] = useState("");
   const [code, setCode] = useState<{ code: string; expires: string; url: string }>();
   const passkey = remote?.passkey.registered === true;
+  const onTailscale = useActions().remote;
+
+  /** Turns remote.full on or off from the localhost page; turning it on asks first, since it opens the terminal. */
+  const setFull = async (on: boolean) => {
+    const value = String(on);
+    if (on && !confirm(fullPortalQuestion(remote?.login ?? ""))) return;
+    try {
+      const answer = await saveConfig({ key: "remote.full", signed: false }, value, passkey);
+      setResult({ text: `Ran: ${answer.command}`, error: false });
+      await reload();
+    } catch (e) {
+      setResult({ text: `Not done: ${(e as Error).message}`, error: true });
+    }
+  };
 
   const act = async (action: AdminAction, ask?: string) => {
     if (ask !== undefined && !confirm(ask)) return;
@@ -362,6 +382,24 @@ function RemoteSection({ remote, setRemote }: { remote: RemoteView | undefined; 
                 {remote.route !== undefined && <span className={remote.route.ok ? "muted small" : "status error"}> · {remote.route.detail}</span>}
               </span>
             </div>
+            {remote.enabled && (
+              <div className="row">
+                <span>Full portal</span>
+                {onTailscale ? (
+                  <span>
+                    {remote.full ? "On" : "Off"} <span className="muted small">Change it on the localhost page on Klyro's machine.</span>
+                  </span>
+                ) : (
+                  <span className="inline">
+                    <span>{remote.full ? "On" : "Off"}</span>
+                    <button type="button" className="secondary small-button" onClick={() => void setFull(!remote.full)}>
+                      {remote.full ? "Turn off" : "Turn on"}
+                    </button>
+                    <code className="command">{configCommand("remote.full", String(!remote.full))}</code>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
           <div className="card">
             {remote.enabled ? (

@@ -13,6 +13,21 @@ interface Call {
   readonly headers: Record<string, string>;
 }
 
+// xterm.js needs a real browser's layout; which terminal the Sessions page picks is what is tested here.
+vi.mock("./views/terminal/LiveTerminal", async (original) => ({
+  ...(await original<typeof import("./views/terminal/LiveTerminal")>()),
+  LiveTerminal: ({ name }: { name: string }) => <div data-testid="terminal">{`${name} live`}</div>,
+}));
+
+/** A route that answers an error status with `{ error }`, as the server does. */
+class Failure {
+  constructor(
+    readonly status: number,
+    readonly error: string,
+  ) {}
+}
+const fail = (status: number, error: string) => new Failure(status, error);
+
 // The suite runs files in parallel; under load a first render can take over the default second.
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -28,7 +43,9 @@ beforeEach(() => {
     const key = `${init.method ?? "GET"} ${path}`;
     const answer = routes[key];
     if (answer === undefined) return new Response(JSON.stringify({ error: `no route ${key}` }), { status: 404 });
-    return new Response(JSON.stringify(typeof answer === "function" ? (answer as (b: unknown) => unknown)(body) : answer), { status: 200 });
+    if (answer instanceof Failure) return new Response(JSON.stringify({ error: answer.error }), { status: answer.status });
+    // A route's function may answer a promise, to hold the answer back.
+    return new Response(JSON.stringify(typeof answer === "function" ? await (answer as (b: unknown) => unknown)(body) : answer), { status: 200 });
   });
 });
 
@@ -135,6 +152,285 @@ describe("over Tailscale with a passkey for the Tailscale page", () => {
     expect((register as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByRole("textbox", { name: "Enrollment code" }), { target: { value: "ABCDE-FGHJK" } });
     expect((register as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("over Tailscale with remote.full", () => {
+  const FULL_NAV = ["Now", "Decisions", "Sessions", "Shipped", "Settings", "Updates", "Health", "Improve"];
+  const NOT_SERVED = "not served over Tailscale; use the localhost page on Klyro's machine";
+  const navLinks = () => within(screen.getByRole("navigation", { name: "Views" })).getAllByRole("link").map((a) => a.textContent);
+  const health: HealthView = { at: new Date().toISOString(), passkey: false, checks: [{ name: "config", status: "ok", detail: "valid" }] };
+  const sessions = { sessions: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] };
+  /** Clicks a link and says whether the page took the click over (preventDefault), stopping the browser's own navigation either way. */
+  const clickTakenOver = (link: HTMLElement) => {
+    let taken = false;
+    const stop = (e: Event) => {
+      taken = e.defaultPrevented;
+      e.preventDefault();
+    };
+    document.addEventListener("click", stop);
+    fireEvent.click(link);
+    document.removeEventListener("click", stop);
+    return taken;
+  };
+
+  it("picks the views by remote and full", () => {
+    expect(viewFor("/settings", true)).toBe("/decisions");
+    expect(viewFor("/settings", true, true)).toBe("/settings");
+    expect(viewFor("/", true, true)).toBe("/decisions");
+    expect(viewFor("/", false)).toBe("/now");
+  });
+
+  it("shows every view once the server says full is on", async () => {
+    at("/health");
+    routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
+    routes["GET /api/health"] = health;
+    render(<App remote />);
+    expect(await screen.findByRole("heading", { name: "Health" })).toBeTruthy();
+    expect(navLinks()).toEqual(FULL_NAV);
+  });
+
+  it("shows no view until the read answers, then the one the address names", async () => {
+    at("/health");
+    let answer: (v: unknown) => void = () => {};
+    routes["GET /api/decisions"] = () => new Promise((resolve) => (answer = resolve));
+    routes["GET /api/health"] = health;
+    render(<App remote />);
+    const main = screen.getByRole("main");
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/decisions")).toBe(true));
+    expect(main.children).toHaveLength(0);
+    expect(navLinks()).toEqual(["Decisions", "Sessions"]);
+    await act(async () => answer({ decisions: [], passkey: false, remote: true, full: true }));
+    expect(await within(main).findByRole("heading", { name: "Health" })).toBeTruthy();
+  });
+
+  it("follows the browser's back and forward with every view", async () => {
+    at("/health");
+    routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
+    routes["GET /api/health"] = health;
+    routes["GET /api/settings"] = settingsView;
+    render(<App remote />);
+    await screen.findByRole("heading", { name: "Health" });
+    act(() => {
+      history.pushState(null, "", "/settings");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
+  });
+
+  it("shows the owner's actions on Now with full on, and hides them without it", async () => {
+    const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
+    const now: NowView = {
+      at: new Date().toISOString(),
+      needsYou: [{ kind: "session", text: "klyro-worker-o-r-7 waits", actions: [{ id: "peek", label: "Peek", session: "klyro-worker-o-r-7" }] }],
+      tracks: [
+        {
+          ref: "o/r#1",
+          title: "Cache work",
+          url: "https://github.com/o/r/issues/1",
+          paused: false,
+          requireSignature: false,
+          fresh: true,
+          columns: { ...empty, ready: [{ ref: "o/r#2", title: "Parser", url: "https://github.com/o/r/issues/2", askBeforeMerge: false, blocked: false }] },
+        },
+      ],
+      sessions: [],
+      health: [],
+    };
+    const show = async (full: boolean) => {
+      at("/now");
+      routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, ...(full ? { full: true } : {}) };
+      routes["GET /api/now"] = now;
+      render(<App remote />);
+      expect(await screen.findByText("klyro-worker-o-r-7 waits")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Actions for o/r#2" }));
+      const menu = within(screen.getByRole("group", { name: "o/r#2 actions" }));
+      return {
+        buttons: ["Run runner", "Run clerk", "Start manager", "Pause", "Remove track", "Peek"].map((name) => screen.queryByRole("button", { name }) !== null),
+        menu: ["Set status", "Start worker"].map((name) => menu.queryByRole("button", { name }) !== null),
+      };
+    };
+    expect(await show(true)).toEqual({ buttons: [true, true, true, true, true, true], menu: [true, true] });
+    cleanup();
+    // Without full the page stays on Decisions and Sessions, so Now is only reachable with it on.
+    routes = {};
+    at("/now");
+    routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true };
+    render(<App remote />);
+    expect(await screen.findByRole("heading", { name: "Decisions" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Run runner" })).toBeNull();
+  });
+
+  it("keeps Decisions and Sessions when the server sends no full, or the read fails", async () => {
+    at("/settings");
+    routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true };
+    render(<App remote />);
+    expect(await screen.findByText("Nothing waits for you.")).toBeTruthy();
+    expect(navLinks()).toEqual(["Decisions", "Sessions"]);
+    cleanup();
+    at("/decisions");
+    routes["GET /api/decisions"] = fail(500, "broken");
+    render(<App remote />);
+    await waitFor(() => expect(calls.filter((c) => c.path === "/api/decisions").length).toBeGreaterThan(1));
+    expect(navLinks()).toEqual(["Decisions", "Sessions"]);
+    expect(screen.getByRole("heading", { name: "Decisions" })).toBeTruthy();
+  });
+
+  it("never reads the full signal on the localhost page", async () => {
+    at("/now");
+    routes["GET /api/now"] = { at: new Date().toISOString(), needsYou: [], tracks: [], sessions: [], health: [] } satisfies NowView;
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Now" })).toBeTruthy();
+    expect(calls.some((c) => c.path === "/api/decisions")).toBe(false);
+  });
+
+  it("shows session actions and the live terminal with full on, and the read-only screen without it", async () => {
+    at("/sessions");
+    routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
+    routes["GET /api/sessions"] = sessions;
+    render(<App remote />);
+    const name = await screen.findByText("klyro-worker-x");
+    expect(screen.getByRole("columnheader", { name: "Actions" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Peek at klyro-worker-x" })).toBeTruthy();
+    fireEvent.click(name);
+    expect((await screen.findByTestId("terminal")).textContent).toBe("klyro-worker-x live");
+    expect(screen.queryByLabelText("Screen of klyro-worker-x")).toBeNull();
+    cleanup();
+
+    at("/sessions");
+    routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true };
+    render(<App remote />);
+    fireEvent.click(await screen.findByText("klyro-worker-x"));
+    expect(await screen.findByLabelText("Screen of klyro-worker-x")).toBeTruthy();
+    expect(screen.queryByTestId("terminal")).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Actions" })).toBeNull();
+  });
+
+  it("loads the Sessions page, and leaves it, as a page with full on", async () => {
+    at("/health");
+    routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
+    routes["GET /api/health"] = health;
+    render(<App remote />);
+    await screen.findByRole("heading", { name: "Health" });
+    expect(clickTakenOver(screen.getByRole("link", { name: "Sessions" }))).toBe(false);
+    cleanup();
+    at("/sessions");
+    routes["GET /api/sessions"] = sessions;
+    render(<App remote />);
+    await screen.findByText("klyro-worker-x");
+    await waitFor(() => expect(navLinks()).toEqual(FULL_NAV));
+    expect(clickTakenOver(screen.getByRole("link", { name: "Health" }))).toBe(false);
+    // Between two other views the page still moves without loading.
+    cleanup();
+    at("/health");
+    render(<App remote />);
+    await screen.findByRole("heading", { name: "Health" });
+    expect(clickTakenOver(screen.getByRole("link", { name: "Shipped" }))).toBe(true);
+  });
+
+  describe("with a local passkey registered", () => {
+    const base = () => {
+      routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
+      routes["GET /api/settings"] = settingsView;
+      routes["POST /api/admin/sign"] = fail(403, NOT_SERVED);
+      routes["POST /api/roles/prompt/challenge"] = fail(403, NOT_SERVED);
+    };
+
+    it("shows the refusal when All settings saves a key, and sends nothing", async () => {
+      base();
+      at("/settings?section=advanced");
+      routes["GET /api/admin/config"] = {
+        configFile: "/c",
+        stateDir: "/s",
+        passkey: true,
+        fields: [{ key: "janitor.intervalMinutes", group: "janitor", type: "integer", nullable: false, min: 10, max: 1440, value: "60", default: "60", set: false, signed: false }],
+      } satisfies ConfigView;
+      render(<App remote />);
+      const input = await screen.findByLabelText(/janitor\.intervalMinutes/);
+      fireEvent.change(input, { target: { value: "120" } });
+      const row = (input as HTMLElement).closest(".row") as HTMLElement;
+      await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
+      expect(await screen.findByText(`Not changed: ${NOT_SERVED}`)).toBeTruthy();
+      expect(calls.some((c) => c.path === "/api/admin/config" && c.body !== undefined)).toBe(false);
+    });
+
+    it("shows the refusal when Health uninstalls the jobs, and sends nothing", async () => {
+      base();
+      at("/health");
+      routes["GET /api/health"] = { ...health, passkey: true };
+      routes["GET /api/health/jobs"] = {};
+      vi.stubGlobal("confirm", vi.fn(() => true));
+      render(<App remote />);
+      // The checks are in, so the page knows a passkey is registered.
+      expect(await screen.findByText("valid")).toBeTruthy();
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Uninstall the scheduled jobs" })));
+      expect(await screen.findByText(NOT_SERVED)).toBeTruthy();
+      expect(calls.some((c) => c.path === "/api/health/run")).toBe(false);
+    });
+
+    it("shows the refusal when Roles saves a prompt, and sends nothing", async () => {
+      base();
+      at("/settings?section=roles");
+      routes["GET /api/roles"] = { ...rolesView, passkey: true };
+      vi.stubGlobal("confirm", vi.fn(() => true));
+      render(<App remote />);
+      const additions = await screen.findByLabelText("manager additions");
+      fireEvent.change(additions, { target: { value: "Be brief." } });
+      const card = (additions as HTMLElement).closest(".card") as HTMLElement;
+      await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Save additions" })));
+      expect(await screen.findByText(`Not changed: ${NOT_SERVED}`)).toBeTruthy();
+      expect(calls.some((c) => c.path === "/api/roles/prompt")).toBe(false);
+    });
+  });
+
+  it("shows the server's refusal of a key the local passkey guards", async () => {
+    const refused = "inbox.port needs your passkey, which signs only on the localhost page on Klyro's machine";
+    at("/settings?section=advanced");
+    routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
+    routes["GET /api/settings"] = settingsView;
+    routes["GET /api/admin/config"] = {
+      configFile: "/c",
+      stateDir: "/s",
+      passkey: false,
+      fields: [{ key: "inbox.port", group: "inbox", type: "integer", nullable: false, min: 1, max: 65535, value: "6767", default: "6767", set: false, signed: false }],
+    } satisfies ConfigView;
+    routes["POST /api/admin/config"] = fail(403, refused);
+    render(<App remote />);
+    const input = await screen.findByLabelText(/inbox\.port/);
+    fireEvent.change(input, { target: { value: "6800" } });
+    const row = (input as HTMLElement).closest(".row") as HTMLElement;
+    await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
+    expect(await screen.findByText(`Not changed: ${refused}`)).toBeTruthy();
+  });
+
+  it("signs a General change with a remote passkey, and never sends it unsigned", async () => {
+    at("/settings");
+    routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
+    routes["GET /api/settings"] = settingsView;
+    routes["POST /api/sign/challenge"] = { challenge: "abc" };
+    render(<App remote />);
+    const zone = await screen.findByLabelText("Time zone");
+    fireEvent.change(zone, { target: { value: "Europe/London" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+    expect(calls.find((c) => c.path === "/api/sign/challenge")?.body).toEqual({ action: { kind: "settings", change: { kind: "config", key: "timeZone", value: "Europe/London" } } });
+    expect(await screen.findByText(/^Not changed: /)).toBeTruthy();
+    expect(calls.some((c) => c.path === "/api/settings" && c.body !== undefined)).toBe(false);
+  });
+
+  it("signs a loosening track switch with a remote passkey, never the local one", async () => {
+    at("/settings?section=tracks");
+    routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
+    routes["GET /api/settings"] = settingsView;
+    routes["GET /api/admin/remote"] = { enabled: true, login: "owner@example.com", localUrl: "http://localhost:6767/now", httpsPort: 8443, keys: [], passkey: { registered: true }, full: true } satisfies RemoteView;
+    routes["POST /api/sign/challenge"] = { challenge: "abc" };
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    render(<App remote />);
+    const box = await screen.findByLabelText("o/r#1 merge without asking");
+    // Wait for the remote view, so the local passkey would have been asked for were this the localhost page.
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/admin/remote")).toBe(true));
+    await act(async () => fireEvent.click(box));
+    expect(calls.find((c) => c.path === "/api/sign/challenge")?.body).toEqual({ action: { kind: "settings", change: { kind: "switch", track: "o/r#1", name: "autoMerge", value: "true" } } });
+    expect(calls.some((c) => c.path === "/api/admin/sign")).toBe(false);
   });
 });
 
@@ -477,6 +773,7 @@ describe("Settings", () => {
     expect(screen.getByText("klyro config set timeZone Europe/London")).toBeTruthy();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
     expect(calls.find((c) => c.path === "/api/settings" && c.body !== undefined)?.body).toEqual({ kind: "config", key: "timeZone", value: "Europe/London" });
+    expect(calls.some((c) => c.path === "/api/sign/challenge")).toBe(false);
     expect(await screen.findByText("Ran: klyro config set timeZone Europe/London")).toBeTruthy();
   });
 
@@ -979,6 +1276,79 @@ describe("Settings admin", () => {
     await act(async () => fireEvent.click(button));
     // This browser has no passkeys: the action is never sent unsigned.
     expect(calls.some((c) => c.path === "/api/admin/action")).toBe(false);
+  });
+
+  describe("Full portal", () => {
+    const QUESTION =
+      "Open the full portal over Tailscale? Any of your Tailscale devices signed in as owner@example.com can then use every owner action and the web terminal, which can run commands on this Mac as you: starting, stopping and typing into sessions, ticket status and merges, the runner and the clerk, health actions and settings. Only Tailscale sign-in guards it; no passkey is asked to open it.";
+    const open = async (view: RemoteView, options: { remote?: boolean; confirm?: boolean } = {}) => {
+      at("/settings?section=access");
+      routes["GET /api/settings"] = settingsView;
+      routes["GET /api/admin/remote"] = view;
+      routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
+      routes["POST /api/admin/config"] = (body: unknown) => ({ command: `klyro config set remote.full ${(body as { value: string }).value}`, config });
+      routes["POST /api/admin/sign"] = { challenge: "abc" };
+      const confirm = vi.fn(() => options.confirm ?? true);
+      vi.stubGlobal("confirm", confirm);
+      render(<App remote={options.remote ?? false} />);
+      const label = await screen.findByText("Full portal");
+      return { confirm, row: within(label.closest(".row") as HTMLElement) };
+    };
+    const configPosts = () => calls.filter((c) => c.path === "/api/admin/config" && c.body !== undefined);
+
+    it("turns it on after the question, with the command it runs, and reads the section again", async () => {
+      const { confirm, row } = await open(remote);
+      expect(row.getByText("Off")).toBeTruthy();
+      expect(row.getByText("klyro config set remote.full true")).toBeTruthy();
+      const reads = calls.filter((c) => c.path === "/api/admin/remote").length;
+      await act(async () => fireEvent.click(row.getByRole("button", { name: "Turn on" })));
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(QUESTION);
+      expect(configPosts().map((c) => c.body)).toEqual([{ key: "remote.full", value: "true" }]);
+      expect(await screen.findByText("Ran: klyro config set remote.full true")).toBeTruthy();
+      await waitFor(() => expect(calls.filter((c) => c.path === "/api/admin/remote").length).toBeGreaterThan(reads));
+    });
+
+    it("sends nothing when the owner declines", async () => {
+      const { confirm, row } = await open(remote, { confirm: false });
+      await act(async () => fireEvent.click(row.getByRole("button", { name: "Turn on" })));
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(configPosts()).toEqual([]);
+    });
+
+    it("turns it off without asking", async () => {
+      const { confirm, row } = await open({ ...remote, full: true });
+      expect(row.getByText("On")).toBeTruthy();
+      expect(row.getByText("klyro config set remote.full false")).toBeTruthy();
+      await act(async () => fireEvent.click(row.getByRole("button", { name: "Turn off" })));
+      expect(confirm).not.toHaveBeenCalled();
+      expect(configPosts().map((c) => c.body)).toEqual([{ key: "remote.full", value: "false" }]);
+    });
+
+    it("signs turning it on with the local passkey once one is registered, and sends nothing unsigned", async () => {
+      const { row } = await open({ ...remote, passkey: { registered: true } });
+      await act(async () => fireEvent.click(row.getByRole("button", { name: "Turn on" })));
+      expect(calls.find((c) => c.path === "/api/admin/sign")?.body).toEqual({ action: { kind: "config", key: "remote.full", value: "true" } });
+      // This browser has no passkeys.
+      expect(configPosts()).toEqual([]);
+    });
+
+    it("shows no row while remote access is off", async () => {
+      at("/settings?section=access");
+      routes["GET /api/settings"] = settingsView;
+      routes["GET /api/admin/remote"] = { ...remote, enabled: false };
+      render(<App />);
+      expect(await screen.findByRole("heading", { name: "Remote access" })).toBeTruthy();
+      expect(await screen.findByText("http://localhost:6767/now")).toBeTruthy();
+      expect(screen.queryByText("Full portal")).toBeNull();
+    });
+
+    it("shows the state with no button on the Tailscale page", async () => {
+      const { row } = await open({ ...remote, full: true }, { remote: true });
+      expect(row.getByText("On")).toBeTruthy();
+      expect(row.getByText("Change it on the localhost page on Klyro's machine.")).toBeTruthy();
+      expect(row.queryByRole("button")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
+    });
   });
 });
 

@@ -8,7 +8,7 @@ const LIVE_STATES: ReadonlySet<string> = new Set(["running", "needs-trust", "nee
 
 /** A track's manager, its state, and the buttons that start or stop it. */
 export function Manager({ board, sessions, now }: { board: TrackBoard; sessions: readonly SessionRow[]; now: number }) {
-  const { ask, remote } = useActions();
+  const { ask, remote, full } = useActions();
   const row = sessions.find((s) => s.role === "manager" && s.ref.toLowerCase() === board.ref.toLowerCase() && LIVE_STATES.has(s.state));
   const state = row === undefined ? "no manager running" : row.state === "needs-trust" ? "manager waits for you to trust its folder" : row.activity !== undefined ? `manager ${activityText(row.activity, now)}` : `manager ${row.state}`;
   return (
@@ -19,17 +19,17 @@ export function Manager({ board, sessions, now }: { board: TrackBoard; sessions:
           Open terminal
         </a>
       )}
-      {!remote && row === undefined && (
+      {(!remote || full) && row === undefined && (
         <button type="button" className="secondary small-button" onClick={() => ask(specs.start("manager", board.ref))}>
           Start manager
         </button>
       )}
-      {!remote && row !== undefined && (
+      {(!remote || full) && row !== undefined && (
         <button type="button" className="secondary small-button" onClick={() => ask(specs.stop(row.name, false))}>
           Stop manager
         </button>
       )}
-      {!remote && (
+      {(!remote || full) && (
         <button
           type="button"
           className="secondary small-button"
@@ -45,7 +45,7 @@ export function Manager({ board, sessions, now }: { board: TrackBoard; sessions:
           {board.paused ? "Resume" : "Pause"}
         </button>
       )}
-      {!remote && (
+      {(!remote || full) && (
         <button
           type="button"
           className="secondary small-button"

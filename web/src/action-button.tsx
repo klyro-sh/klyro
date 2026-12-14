@@ -4,7 +4,7 @@ import { specs } from "./action-specs";
 
 /** One button the server offered; open-terminal is a link to the Sessions page's terminal. */
 export function ActionButton({ action }: { action: OwnerAction }) {
-  const { ask, remote } = useActions();
+  const { ask, remote, full } = useActions();
   const session = action.session ?? "";
   const issue = action.issue ?? "";
   const id = action.id;
@@ -15,8 +15,8 @@ export function ActionButton({ action }: { action: OwnerAction }) {
       </a>
     );
   }
-  // Over Tailscale these routes are refused: they are run on the localhost page.
-  if (remote) return null;
+  // Over Tailscale these routes are refused unless remote.full is on: they are run on the localhost page.
+  if (remote && !full) return null;
   const spec = (): ActionSpec => {
     switch (id) {
       case "peek":

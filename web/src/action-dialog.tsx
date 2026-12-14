@@ -30,19 +30,22 @@ export interface ActionSpec {
 }
 
 interface Host {
+  /** The page is the Tailscale origin: `runAction` signs `track-pause` and `away` with a remote passkey. */
   readonly remote: boolean;
+  /** Served over Tailscale with `remote.full` on: the owner's actions show there too. */
+  readonly full: boolean;
   /** Opens the dialog: the command, any inputs, Run and Cancel; then what it did. */
   ask(spec: ActionSpec): void;
 }
 
-const HostContext = createContext<Host>({ remote: false, ask: () => {} });
+const HostContext = createContext<Host>({ remote: false, full: false, ask: () => {} });
 
 export function useActions(): Host {
   return useContext(HostContext);
 }
 
 /** Holds the one action dialog of the page. */
-export function ActionHost({ remote, children }: { remote: boolean; children: ReactNode }) {
+export function ActionHost({ remote, full = false, children }: { remote: boolean; full?: boolean; children: ReactNode }) {
   const [spec, setSpec] = useState<ActionSpec>();
   const [opened, setOpened] = useState(0);
   // A view that put off a reload while the dialog was open shows the newest data once it is gone.
@@ -51,6 +54,7 @@ export function ActionHost({ remote, children }: { remote: boolean; children: Re
   }, [spec]);
   const host: Host = {
     remote,
+    full,
     ask: (next) => {
       setSpec(next);
       setOpened((n) => n + 1);

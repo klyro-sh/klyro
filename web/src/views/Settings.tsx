@@ -2,7 +2,9 @@ import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import type { RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
 import { EFFORTS, changeCommand } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
+import { useActions } from "../action-dialog";
 import { ago, api } from "../api";
+import { signWithPasskey } from "../passkey";
 import { usePoll } from "../usePoll";
 import { AdminSections, signChange, useRemote } from "./Admin";
 import { Roles } from "./Roles";
@@ -60,12 +62,19 @@ export function Settings() {
   const [view, setView] = useState<SettingsView>();
   useEffect(() => setView(polled.data), [polled.data]);
   const [remote, setRemote, reloadRemote] = useRemote();
+  // This page is the Tailscale origin, where every settings change needs a remote passkey's signature.
+  const onTailscale = useActions().remote;
 
   const apply = async (change: SettingsChange) => {
     try {
       // A track switch set to a value that loosens a safety check is signed once a passkey is registered.
+      // Over Tailscale the local passkey never signs (/api/admin/sign is not served there): a remote passkey signs every change.
       const sign = change.kind === "switch" && switchChangeSigned(change.name, change.value) && remote?.passkey.registered === true;
-      const assertion = sign ? await signChange(change) : undefined;
+      const assertion = onTailscale
+        ? await signWithPasskey(await api("/api/sign/challenge", { action: { kind: "settings", change } }))
+        : sign
+          ? await signChange(change)
+          : undefined;
       const response = await api<{ command: string; settings: SettingsView }>("/api/settings", { ...change, ...(assertion !== undefined ? { assertion } : {}) });
       setView(response.settings);
       setResult({ text: `Ran: ${response.command}`, error: false });

@@ -23,7 +23,7 @@ export function SessionTable({
   selected?: string | undefined;
   onSelect?: (name: string) => void;
 }) {
-  const { remote } = useActions();
+  const { remote, full } = useActions();
   if (sessions.length === 0) return <p className="empty">No sessions are running.</p>;
   return (
     <table className="table">
@@ -34,7 +34,7 @@ export function SessionTable({
           <th>Issue</th>
           <th>State</th>
           <th>Started</th>
-          {!remote && <th>Actions</th>}
+          {(!remote || full) && <th>Actions</th>}
         </tr>
       </thead>
       <tbody>
@@ -57,7 +57,7 @@ export function SessionTable({
                 <span className={`state state-${state.className}`}>{state.label}</span>
               </td>
               <td>{ago(s.startedAt)}</td>
-              {!remote && (
+              {(!remote || full) && (
                 <td>
                   <SessionActions session={s} />
                 </td>

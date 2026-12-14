@@ -1,6 +1,7 @@
 import { type MouseEvent, useEffect, useState, useSyncExternalStore } from "react";
 import logoDark from "../../docs/assets/logo-dark.png";
 import logo from "../../docs/assets/logo.png";
+import type { DecisionsResponse } from "../../src/web/shared";
 import type { AwayView } from "../../src/web/shared-actions";
 import { ActionHost, useActions } from "./action-dialog";
 import { api } from "./api";
@@ -26,7 +27,7 @@ export const VIEWS = [
   { path: "/improve", label: "Improve" },
 ] as const;
 
-/** Over Tailscale only the inbox and the session list are served. */
+/** What the Tailscale page shows with `remote.full` off: only the inbox and the session list are served. */
 export const REMOTE_VIEWS = [
   { path: "/decisions", label: "Decisions" },
   { path: "/sessions", label: "Sessions" },
@@ -38,23 +39,45 @@ export function isRemote(hostname: string): boolean {
   return hostname !== "localhost" && hostname !== "127.0.0.1" && hostname !== "[::1]";
 }
 
-/** "/inbox" is the address sessions and older messages give for the decisions view. */
-export function viewFor(pathname: string, remote = false): ViewPath {
+/**
+ * The view a path shows. "/inbox" is the address sessions and older messages give for the decisions view.
+ * Over Tailscale every view shows only with `remote.full` on; the fallback matches the server's "/" redirect.
+ */
+export function viewFor(pathname: string, remote = false, full = false): ViewPath {
   if (pathname === "/inbox") return "/decisions";
-  const views: ReadonlyArray<{ path: ViewPath }> = remote ? REMOTE_VIEWS : VIEWS;
+  const views: ReadonlyArray<{ path: ViewPath }> = remote && !full ? REMOTE_VIEWS : VIEWS;
   return views.find((v) => v.path === pathname)?.path ?? (remote ? "/decisions" : "/now");
 }
 
 export function App({ remote = isRemote(location.hostname) }: { remote?: boolean }) {
-  const views: ReadonlyArray<{ path: ViewPath; label: string }> = remote ? REMOTE_VIEWS : VIEWS;
-  const home = viewFor("/", remote);
-  const [path, setPath] = useState<ViewPath>(() => viewFor(location.pathname, remote));
+  // Over Tailscale, whether `remote.full` is on comes from the server, read once; the localhost page never asks.
+  const [full, setFull] = useState(false);
+  const [known, setKnown] = useState(!remote);
+  const views: ReadonlyArray<{ path: ViewPath; label: string }> = remote && !full ? REMOTE_VIEWS : VIEWS;
+  const home = viewFor("/", remote, full);
+  const [path, setPath] = useState<ViewPath>(() => viewFor(location.pathname, remote, full));
 
   useEffect(() => {
-    const onPop = () => setPath(viewFor(location.pathname, remote));
+    if (!remote) return;
+    let live = true;
+    api<DecisionsResponse>("/api/decisions")
+      .then((data) => data.full === true, () => false)
+      .then((on) => {
+        if (!live) return;
+        setFull(on);
+        setPath(viewFor(location.pathname, remote, on));
+        setKnown(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [remote]);
+
+  useEffect(() => {
+    const onPop = () => setPath(viewFor(location.pathname, remote, full));
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
-  }, [remote]);
+  }, [remote, full]);
 
   useEffect(() => {
     const label = views.find((v) => v.path === path)?.label ?? "";
@@ -63,15 +86,16 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
 
   const go = (event: MouseEvent<HTMLAnchorElement>, to: ViewPath) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-    // On the localhost page, only /sessions is served with the policy its terminal needs: load it, and leave it, as a page.
-    if (!remote && (to === "/sessions" || path === "/sessions")) return;
+    // Only /sessions is served with the policy its terminal needs, on a page load: load it, and leave it, as a page.
+    // Over Tailscale that holds with remote.full on; with it off, /sessions shows no terminal.
+    if ((!remote || full) && (to === "/sessions" || path === "/sessions")) return;
     event.preventDefault();
     if (to !== path) history.pushState(null, "", to);
     setPath(to);
   };
 
   return (
-    <ActionHost remote={remote}>
+    <ActionHost remote={remote} full={full}>
       <div className="shell">
         <header className="top">
           <a className="brand" href={home} onClick={(e) => go(e, home)}>
@@ -91,14 +115,14 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
           <LiveIndicator />
         </header>
         <main>
-          {path === "/now" && <Now />}
-          {path === "/decisions" && <Decisions />}
-          {path === "/shipped" && <Shipped />}
-          {path === "/settings" && <Settings />}
-          {path === "/updates" && <Updates />}
-          {path === "/sessions" && <SessionsWorkspace remote={remote} />}
-          {path === "/health" && <Health />}
-          {path === "/improve" && <Improve />}
+          {known && path === "/now" && <Now />}
+          {known && path === "/decisions" && <Decisions />}
+          {known && path === "/shipped" && <Shipped />}
+          {known && path === "/settings" && <Settings />}
+          {known && path === "/updates" && <Updates />}
+          {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
+          {known && path === "/health" && <Health />}
+          {known && path === "/improve" && <Improve />}
         </main>
       </div>
     </ActionHost>
