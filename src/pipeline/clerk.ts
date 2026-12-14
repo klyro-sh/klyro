@@ -8,8 +8,8 @@ import { activityJson, type SessionActivity } from "../sessions/activity.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
-import { changeIdentity, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef } from "../refs.js";
-import { formatIssueRef, fromChangeRef, type IssueRef, parseIssueRef, sameIssue, toChangeRef, toTicketRef } from "../tickets/ref.js";
+import { type ChangeRef, changeIdentity, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef } from "../refs.js";
+import { formatIssueRef, fromChangeRef, type IssueRef, parseIssueRef, sameIssue, toTicketRef } from "../tickets/ref.js";
 import { DEFAULT_SWITCHES, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
@@ -1455,7 +1455,7 @@ export function mergeEvidence(
 /** The base id of the clerk's merge question for one PR at one head. */
 export function mergeQuestionId(pull: Pick<LinkedPull, "ref" | "headSha">): string {
   // A hash of the repo keeps the id short whatever its name; the PR number keeps it readable.
-  const change = toChangeRef(githubParts(pull.ref));
+  const change: ChangeRef = pull.ref;
   const repo = createHash("sha256").update(changeIdentity(change)).digest("hex").slice(0, 10);
   return `merge-${changeShortId(change)}-${repo}-${pull.headSha.slice(0, 12).toLowerCase()}`;
 }

@@ -5,7 +5,6 @@ import type { Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
 import { formatTicketRef } from "../refs.js";
-import { toTicketRef } from "../tickets/ref.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import type { FeedEvent } from "./schemas.js";
 import type { FeedChange } from "./shared.js";
@@ -145,7 +144,7 @@ export class LiveFeed {
     this.seen = seen;
 
     for (const entry of await this.deps.registry.list()) {
-      const key = formatTicketRef(toTicketRef(githubParts(entry.ref)));
+      const key = formatTicketRef(entry.ref);
       const known = this.cursors.has(key);
       const after = this.cursors.get(key) ?? 0;
       let events: KlyroEvent[];
