@@ -38,6 +38,12 @@ const factSchema = z.strictObject({
 const fileSchema = z.strictObject({ version: z.literal(1), repo: z.string().min(1), facts: z.array(factSchema) });
 
 export type Fact = z.infer<typeof factSchema>;
+/** A fact `klyro forget` retired. */
+export type RetiredFact = Fact & { retired: NonNullable<Fact["retired"]> };
+
+function isRetired(fact: Fact): fact is RetiredFact {
+  return fact.retired !== undefined;
+}
 
 export interface Remembered {
   readonly fact: Fact;
@@ -45,11 +51,11 @@ export interface Remembered {
   /** The fact the cap pushed out, when a new one did. */
   readonly dropped?: Fact;
   /** The retired fact with the same text, retired last, when a new fact repeats only retired ones. */
-  readonly retired?: Fact;
+  readonly retired?: RetiredFact;
 }
 
 export interface Retired {
-  readonly fact: Fact;
+  readonly fact: RetiredFact;
   /** True when the fact was already retired and nothing changed. */
   readonly already: boolean;
 }
@@ -141,8 +147,9 @@ export class MemoryStore {
       await this.write(file, repo, facts);
       // Chosen after eviction, from the facts still in the file: the one retired last, the lower id on a tie.
       const retired = facts
-        .filter((f) => f.retired !== undefined && repeatKey(f.text) === key)
-        .sort((a, b) => Date.parse(b.retired?.at ?? "") - Date.parse(a.retired?.at ?? "") || byId(a, b))[0];
+        .filter(isRetired)
+        .filter((f) => repeatKey(f.text) === key)
+        .sort((a, b) => Date.parse(b.retired.at) - Date.parse(a.retired.at) || byId(a, b))[0];
       return { fact, repeat: false, ...(dropped !== undefined ? { dropped } : {}), ...(retired !== undefined ? { retired } : {}) };
     });
   }
@@ -160,10 +167,11 @@ export class MemoryStore {
       const facts = await this.read(repo);
       const fact = facts.find((f) => f.id === id);
       if (fact === undefined) throw new Error(`no fact ${id} for ${repo}`);
-      if (fact.retired !== undefined) return { fact, already: true };
-      fact.retired = { at: new Date(this.deps.clock.now()).toISOString(), by, reason: clean };
+      if (isRetired(fact)) return { fact, already: true };
+      const retired = { at: new Date(this.deps.clock.now()).toISOString(), by, reason: clean };
+      fact.retired = retired;
       await this.write(file, repo, facts);
-      return { fact, already: false };
+      return { fact: { ...fact, retired }, already: false };
     });
   }
 

@@ -58,7 +58,7 @@ export function registerMemoryCommands(program: Command, deps: ContextDeps, io: 
       }
       print(`Remembered ${fact.id} for ${parseRepoName(repo)}.`);
       // Never the reason: it is shown only under recall --all's data header.
-      if (retired?.retired !== undefined) {
+      if (retired !== undefined) {
         print(`${retired.id} with the same text was retired on ${retired.retired.at.slice(0, 10)}; klyro recall ${parseRepoName(repo)} --all shows why.`);
       }
       if (dropped !== undefined) print(`Dropped ${dropped.id}, the least recently seen of ${MAX_FACTS}: ${JSON.stringify(dropped.text)}`);
@@ -92,7 +92,7 @@ export function registerMemoryCommands(program: Command, deps: ContextDeps, io: 
     .action(async (repo: string, id: string, options: { reason: string }) => {
       refuseOtherRepo(deps.env, repo, "retires");
       const { fact, already } = await memoryStore(deps).retire(repo, id, options.reason, by);
-      if (already && fact.retired !== undefined) {
+      if (already) {
         return print(`${fact.id} is already retired, since ${fact.retired.at.slice(0, 10)}; klyro recall ${parseRepoName(repo)} --all shows the reason`);
       }
       print(`Retired ${fact.id} for ${parseRepoName(repo)}.`);

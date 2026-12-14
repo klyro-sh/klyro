@@ -403,7 +403,8 @@ describe("klyro forget", () => {
     const id = idOf(await k.remember("Run npm test", "w1"));
     await forgetAs(k)("o/r", id, "--reason", REASON_TEXT);
     const bytes = await readFile(k.file, "utf8");
-    const mtime = (await stat(k.file)).mtimeMs;
+    // An atomic rewrite renames a new file into place: a new inode, even when the bytes and a coarse mtime match.
+    const { mtimeMs: mtime, ino } = await stat(k.file);
     k.clock.advance(2 * 24 * 60 * MINUTE);
     const out = await forgetAs(k, "w3")("o/r", id, "--reason", "other");
     expect(out).toBe(`${id} is already retired, since 2026-12-10; klyro recall o/r --all shows the reason\n`);
@@ -411,6 +412,7 @@ describe("klyro forget", () => {
     expect(out).not.toContain(REASON_TEXT);
     expect(await readFile(k.file, "utf8")).toBe(bytes);
     expect((await stat(k.file)).mtimeMs).toBe(mtime);
+    expect((await stat(k.file)).ino).toBe(ino);
   });
 
   it("refuses an id that is not one, or not in the file, and writes nothing", async () => {
