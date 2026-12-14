@@ -261,6 +261,16 @@ describe("dependencyFacts and dependencyCount", () => {
     expect(dependencyFacts([...lines(49), resolved], 7)[0]).toBe(`Dependency: ${resolved}`);
   });
 
+  it("keeps a line marked for a look past the 50-line cut of dependencyChanges", () => {
+    const patch = ["@@ -1,2 +1,62 @@", '   "dependencies": {', ...Array.from({ length: 60 }, (_, i) => `+    "dep-${String(i + 1).padStart(2, "0")}": "1.0.0",`)].join("\n");
+    const changes = dependencyChanges([file("package.json", patch), file("yarn.lock", "@@ -1 +1 @@\n-a\n+b")]);
+    const marked = "yarn.lock: changed (1 lines added, 1 removed); check it by hand";
+    expect(changes[0]).toBe(marked);
+    expect(changes.at(-1)).toBe("+11 more");
+    expect(dependencyCount(changes)).toBe(61);
+    expect(dependencyFacts(changes, 7)[0]).toBe(`Dependency: ${marked}`);
+  });
+
   it("writes and reads the +N more entry in one place", () => {
     expect(moreLine(10)).toBe("+10 more");
     expect(moreCount(moreLine(10))).toBe(10);

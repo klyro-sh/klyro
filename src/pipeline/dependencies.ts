@@ -63,7 +63,10 @@ export function dependencyChanges(files: readonly PullFile[]): string[] {
     }
     for (const change of detector.read(file.filename, file.patch)) out.push(`${file.filename}: ${change}`);
   }
-  return out.length > MAX_DEPENDENCY_LINES ? [...out.slice(0, MAX_DEPENDENCY_LINES), moreLine(out.length - MAX_DEPENDENCY_LINES)] : out;
+  if (out.length <= MAX_DEPENDENCY_LINES) return out;
+  // When it cuts, lines marked for a look go first, so the cut never folds one into the count.
+  const ordered = markedFirst(out);
+  return [...ordered.slice(0, MAX_DEPENDENCY_LINES), moreLine(ordered.length - MAX_DEPENDENCY_LINES)];
 }
 
 /** The count entry `dependencyChanges` ends with when it cut the lines; only the last entry is read this way. */
@@ -87,6 +90,11 @@ const RESOLVED_FROM = ", resolved from ";
 /** Whether `dependencyChanges` marked the line as needing a look: a hand check or an unusual registry. */
 function isRisky(line: string): boolean {
   return line.endsWith(HAND_CHECK) || line.includes(RESOLVED_FROM);
+}
+
+/** The lines marked for a look first, then the rest; each group keeps its order. */
+function markedFirst(lines: readonly string[]): string[] {
+  return [...lines.filter(isRisky), ...lines.filter((line) => !isRisky(line))];
 }
 
 /** The lines of `dependencyChanges` output, and how many more it counted without listing. */
@@ -129,7 +137,7 @@ function listFact(lines: readonly string[], notShown: number): string {
 export function dependencyFacts(changes: readonly string[], room: number): string[] {
   const split = splitChanges(changes);
   // Lines marked for a look come first, so they get their own fact; the rest keep their order.
-  const lines = [...split.lines.filter(isRisky), ...split.lines.filter((line) => !isRisky(line))].map(safeText);
+  const lines = markedFirst(split.lines).map(safeText);
   const more = split.more;
   if (lines.length + more === 0) return [];
   if (room < 1) throw new Error("no room in the merge question for the dependency facts");
