@@ -185,7 +185,7 @@ describe("dependencyFacts and dependencyCount", () => {
     expect(facts).toHaveLength(7);
     for (const fact of facts) expect(fact.length).toBeLessThanOrEqual(MAX_FACT);
     expect(facts.slice(0, 6)).toEqual(lines(6).map((l) => `Dependency: ${l}`));
-    expect(facts[6]).toMatch(new RegExp(`^Dependencies: ${line(7).replace(/\./g, "\\.")}; `));
+    expect(facts[6]?.startsWith(`Dependencies: ${line(7)}; `)).toBe(true);
     expect(facts[6]).toMatch(/; \+\d+ more$/);
     const { listed, more } = shown(facts);
     expect(listed).toEqual(lines(listed.length));
