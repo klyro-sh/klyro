@@ -985,7 +985,7 @@ describe("clerk", () => {
         w.clock.advance(SETTLE_MS);
       }
       expect(w.gh.merges).toEqual([]);
-      expect(qualityGateGaps({ statuses: [{ context: "klyro/security", state: "success", creator: "", description: "" }], checkRuns: [] }, "")).toEqual([
+      expect(qualityGateGaps({ statuses: [{ context: "klyro/security", state: "success", creator: "", description: "" }], checkRuns: [], checkRunsTruncated: false }, "")).toEqual([
         "klyro/security cannot be checked: the GitHub login is unknown",
         "klyro/review cannot be checked: the GitHub login is unknown",
         "klyro/proof cannot be checked: the GitHub login is unknown",
@@ -3110,22 +3110,22 @@ describe("check runs from the owner's Klyro GitHub App", () => {
 
   describe("qualityGateGaps", () => {
     it("passes on three completed success runs from the App and no statuses", () => {
-      expect(qualityGateGaps({ statuses: [], checkRuns: ALL.map((c, i) => run(c, i + 1)) }, "owner", APP)).toEqual([]);
+      expect(qualityGateGaps({ statuses: [], checkRuns: ALL.map((c, i) => run(c, i + 1)), checkRunsTruncated: false }, "owner", APP)).toEqual([]);
     });
 
     it("never counts a run from GitHub Actions or another App", () => {
       for (const other of [15368, 999]) {
-        expect(qualityGateGaps({ statuses: [], checkRuns: [run("klyro/security", 1, "success", other), ...notSecurity] }, "owner", APP)).toEqual([
+        expect(qualityGateGaps({ statuses: [], checkRuns: [run("klyro/security", 1, "success", other), ...notSecurity], checkRunsTruncated: false }, "owner", APP)).toEqual([
           "klyro/security not reported",
         ]);
       }
     });
 
     it("counts no run without the setting", () => {
-      expect(qualityGateGaps({ statuses: [], checkRuns: [run("klyro/security", 1), ...notSecurity] }, "owner", null)).toEqual(
+      expect(qualityGateGaps({ statuses: [], checkRuns: [run("klyro/security", 1), ...notSecurity], checkRunsTruncated: false }, "owner", null)).toEqual(
         ALL.map((c) => `${c} not reported`),
       );
-      expect(qualityGateGaps({ statuses: [owner("klyro/review"), owner("klyro/proof")], checkRuns: [run("klyro/security", 1)] }, "owner")).toEqual([
+      expect(qualityGateGaps({ statuses: [owner("klyro/review"), owner("klyro/proof")], checkRuns: [run("klyro/security", 1)], checkRunsTruncated: false }, "owner")).toEqual([
         "klyro/security not reported",
       ]);
     });
@@ -3134,19 +3134,19 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       const older = run("klyro/security", 5, "success");
       const newer = run("klyro/security", 9, "failure");
       for (const runs of [[older, newer], [newer, older]]) {
-        expect(qualityGateGaps({ statuses: [], checkRuns: [...runs, ...notSecurity] }, "owner", APP)).toEqual(["klyro/security check run is failure"]);
+        expect(qualityGateGaps({ statuses: [], checkRuns: [...runs, ...notSecurity], checkRunsTruncated: false }, "owner", APP)).toEqual(["klyro/security check run is failure"]);
       }
       const failed = run("klyro/security", 5, "failure");
       const passed = run("klyro/security", 9, "success");
       for (const runs of [[failed, passed], [passed, failed]]) {
-        expect(qualityGateGaps({ statuses: [], checkRuns: [...runs, ...notSecurity] }, "owner", APP)).toEqual([]);
+        expect(qualityGateGaps({ statuses: [], checkRuns: [...runs, ...notSecurity], checkRunsTruncated: false }, "owner", APP)).toEqual([]);
       }
     });
 
     it("reads no owner status once the App ran: a failing or unfinished run is a gap", () => {
       const statuses = ALL.map((c) => owner(c));
-      expect(qualityGateGaps({ statuses, checkRuns: [run("klyro/security", 9, "failure")] }, "owner", APP)).toEqual(["klyro/security check run is failure"]);
-      expect(qualityGateGaps({ statuses, checkRuns: [run("klyro/security", 9, null, APP, "in_progress")] }, "owner", APP)).toEqual([
+      expect(qualityGateGaps({ statuses, checkRuns: [run("klyro/security", 9, "failure")], checkRunsTruncated: false }, "owner", APP)).toEqual(["klyro/security check run is failure"]);
+      expect(qualityGateGaps({ statuses, checkRuns: [run("klyro/security", 9, null, APP, "in_progress")], checkRunsTruncated: false }, "owner", APP)).toEqual([
         "klyro/security check run is in_progress",
       ]);
     });
@@ -3161,18 +3161,18 @@ describe("check runs from the owner's Klyro GitHub App", () => {
     });
 
     it("passes only a success conclusion: neutral is a gap", () => {
-      expect(qualityGateGaps({ statuses: [], checkRuns: [run("klyro/security", 9, "neutral"), ...notSecurity] }, "owner", APP)).toEqual([
+      expect(qualityGateGaps({ statuses: [], checkRuns: [run("klyro/security", 9, "neutral"), ...notSecurity], checkRunsTruncated: false }, "owner", APP)).toEqual([
         "klyro/security check run is neutral",
       ]);
     });
 
     it("still passes on the owner's statuses without App runs, and still refuses another login's status", () => {
       const statuses = ALL.map((c) => owner(c));
-      expect(qualityGateGaps({ statuses, checkRuns: [] }, "owner", APP)).toEqual([]);
-      expect(qualityGateGaps({ statuses, checkRuns: [] }, "owner", null)).toEqual([]);
+      expect(qualityGateGaps({ statuses, checkRuns: [], checkRunsTruncated: false }, "owner", APP)).toEqual([]);
+      expect(qualityGateGaps({ statuses, checkRuns: [], checkRunsTruncated: false }, "owner", null)).toEqual([]);
       const mallory = [owner("klyro/security", "success", "mallory"), owner("klyro/review"), owner("klyro/proof")];
       for (const app of [APP, null]) {
-        expect(qualityGateGaps({ statuses: mallory, checkRuns: [] }, "owner", app)).toEqual(["klyro/security was set by mallory, not owner"]);
+        expect(qualityGateGaps({ statuses: mallory, checkRuns: [], checkRunsTruncated: false }, "owner", app)).toEqual(["klyro/security was set by mallory, not owner"]);
       }
     });
   });

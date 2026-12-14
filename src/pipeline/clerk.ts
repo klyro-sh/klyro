@@ -1343,14 +1343,14 @@ export function decisiveCheckRun(pull: Pick<LinkedPull, "checkRuns">, context: s
  * one with the same name.
  */
 export function qualityGateGaps(
-  pull: Pick<LinkedPull, "statuses" | "checkRuns"> & { readonly checkRunsTruncated?: boolean },
+  pull: Pick<LinkedPull, "statuses" | "checkRuns" | "checkRunsTruncated">,
   viewer: string,
   checksApp: number | null = null,
 ): string[] {
   // Without the owner's login no creator can be checked, so nothing passes.
   if (viewer.trim() === "") return QUALITY_CONTEXTS.map((context) => `${context} cannot be checked: the GitHub login is unknown`);
   // An unread App run may be newer than every run read, and would decide: nothing passes until all can be read.
-  if (checksApp !== null && pull.checkRunsTruncated === true) {
+  if (checksApp !== null && pull.checkRunsTruncated) {
     return QUALITY_CONTEXTS.map((context) => `${context} cannot be checked: the head has more check suites or runs from the App than Klyro reads`);
   }
   const gaps: string[] = [];

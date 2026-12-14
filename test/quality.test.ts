@@ -1185,8 +1185,8 @@ describe("klyro check report", () => {
 describe("klyro/proof and the clerk", () => {
   it("is required: security and review set by the owner leave klyro/proof as the gap until it passes", () => {
     const status = (context: string) => ({ context, state: "success" as const, creator: "owner", description: "" });
-    expect(qualityGateGaps({ statuses: [status("klyro/security"), status("klyro/review")], checkRuns: [] }, "owner")).toEqual(["klyro/proof not reported"]);
-    expect(qualityGateGaps({ statuses: [status("klyro/security"), status("klyro/review"), status("klyro/proof")], checkRuns: [] }, "owner")).toEqual([]);
+    expect(qualityGateGaps({ statuses: [status("klyro/security"), status("klyro/review")], checkRuns: [], checkRunsTruncated: false }, "owner")).toEqual(["klyro/proof not reported"]);
+    expect(qualityGateGaps({ statuses: [status("klyro/security"), status("klyro/review"), status("klyro/proof")], checkRuns: [], checkRunsTruncated: false }, "owner")).toEqual([]);
   });
 });
 
