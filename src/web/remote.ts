@@ -138,13 +138,19 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
   });
   // Remote terminal sockets: closing this listener ends each, and leaves the localhost page's terminals open.
   const terminals = new Set<Duplex>();
+  let closed = false;
   const upgrade = async (req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> => {
+    // Kept from the start, so an upgrade still waiting on whois when the listener closes is ended too.
+    terminals.add(socket);
+    socket.once("close", () => terminals.delete(socket));
     const refused = await gate(req, { admit, hosts });
+    if (closed) {
+      socket.destroy();
+      return;
+    }
     if (refused !== undefined) return refuseUpgrade(socket, refused.status, refused.error);
     if (req.headers.origin !== origin) return refuseUpgrade(socket, 403, "a terminal opens only from Klyro's own page");
     if (deps.terminal === undefined) return refuseUpgrade(socket, 404, "not found");
-    terminals.add(socket);
-    socket.once("close", () => terminals.delete(socket));
     await deps.terminal.attach(req, socket, head, origin);
   };
   if (full) {
@@ -163,6 +169,7 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
     address,
     url: `${origin}/decisions`,
     close: async () => {
+      closed = true;
       for (const socket of terminals) socket.destroy();
       terminals.clear();
       await close(server);

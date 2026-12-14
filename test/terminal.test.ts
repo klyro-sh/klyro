@@ -551,7 +551,7 @@ describe("session screen route", () => {
 
 describe("web terminal over Tailscale", () => {
   const HOST = "mac.tail1234.ts.net";
-  async function remote(options: { full?: boolean; peer?: Peer } = {}) {
+  async function remote(options: { full?: boolean; peer?: Peer; whois?: () => Promise<Peer> } = {}) {
     const s = await setup();
     // With remote.full on, the localhost server runs beside it and hands over its handlers of the local-only routes.
     let localServer: RunningInboxServer | undefined;
@@ -577,7 +577,7 @@ describe("web terminal over Tailscale", () => {
       host: HOST,
       httpsPort,
       login: "owner@example.com",
-      whois: async () => options.peer ?? { login: "owner@example.com", tagged: false },
+      whois: async () => (options.whois !== undefined ? options.whois() : (options.peer ?? { login: "owner@example.com", tagged: false })),
       isTailnet: () => true,
       uiDir: s.uiDir,
       ...(localServer !== undefined ? { full: localServer.fullRemote } : {}),
@@ -659,6 +659,30 @@ describe("web terminal over Tailscale", () => {
     await tick();
     expect(near.ws.readyState).toBe(WebSocket.OPEN);
     near.ws.close();
+  });
+
+  it("with remote.full, ends an upgrade still waiting on whois when the listener closes", async () => {
+    let asked = false;
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { server, headers, tmux } = await remote({
+      full: true,
+      whois: async () => {
+        asked = true;
+        await held;
+        return { login: "owner@example.com", tagged: false };
+      },
+    });
+    const opening = open(server.port, `/api/v1/sessions/${SESSION}/terminal`, { ...headers, Origin: `https://${HOST}:8443` }).then(
+      (t) => t.ws.readyState,
+      () => "refused",
+    );
+    while (!asked) await tick();
+    await server.close();
+    remoteServers.splice(remoteServers.indexOf(server), 1);
+    release();
+    expect(await opening).toBe("refused");
+    expect(tmux.spawned).toHaveLength(0);
   });
 
   it("with remote.full, serves the whole app, and the Sessions page with the terminal's policy", async () => {
