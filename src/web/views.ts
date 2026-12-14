@@ -71,14 +71,18 @@ export class WebViews {
 
   async now(options: { refresh?: boolean } = {}): Promise<NowView> {
     const entries = await this.deps.registry.list();
-    const [boards, sessions, health, decisions, holds] = await Promise.all([
+    const [boards, sessions, health, decisions, holdsRead] = await Promise.all([
       Promise.all(entries.map((entry) => this.board(entry, options.refresh === true))),
       this.sessionRows(),
       this.checks(options.refresh === true).then((checks) => checks.map(({ name, status, detail }): HealthItem => ({ name, status, detail }))),
       this.deps.store.list(),
-      // A failed read counts as no hold: an unverified merge item is worse than none.
-      (this.deps.mergeHolds?.() ?? Promise.resolve(new Map<string, string | undefined>())).catch((): ReadonlyMap<string, string | undefined> => new Map()),
+      // A failed read counts as no hold: an unverified merge item is worse than none. The owner is told below.
+      (this.deps.mergeHolds?.() ?? Promise.resolve(new Map<string, string | undefined>())).then(
+        (map): { map: ReadonlyMap<string, string | undefined>; error?: string } => ({ map }),
+        (error: unknown) => ({ map: new Map<string, string | undefined>(), error: (error as Error).message }),
+      ),
     ]);
+    const holds = holdsRead.map;
     const open = decisions.filter((d) => d.status === "open");
     const answered: Decision[] = [];
     for (const d of decisions) {
@@ -101,6 +105,9 @@ export class WebViews {
       // The triage waiting, quiet or stalled; a manager's shows through its health check below.
       if (s.role !== "triage" || s.activity === undefined || !OWNER_NOW.has(s.activity.state)) continue;
       needsYou.push({ kind: "session", text: `${s.name} is ${activityText(s.activity, now)}. ${s.activity.state === "stalled" ? STALLED_TEXT : "Answer it."}`, actions: sessionActions(s, ["open-terminal", "peek", "send"]) });
+    }
+    if (holdsRead.error !== undefined) {
+      needsYou.push({ kind: "health", text: `The clerk's record (clerk.json) could not be read: ${holdsRead.error}. Held tickets that wait for your merge approval do not show here until it can.` });
     }
     for (const board of boards) {
       if (board.error !== undefined) needsYou.push({ kind: "health", text: `${board.ref} could not be read: ${board.error}`, link: board.url });
@@ -398,8 +405,9 @@ function mergeWait(t: TicketCard, holds: ReadonlyMap<string, string | undefined>
 /** Why a held ticket is held, when Klyro knows: the clerk waits on the owner's merge approval, or the owner's last answer about it. */
 function heldReason(t: TicketCard, answered: readonly Decision[], holds: ReadonlyMap<string, string | undefined>, decisions: readonly Decision[]): string | undefined {
   const key = t.ref.toLowerCase();
-  const settled = answered.some((d) => d.posted.ticket?.toLowerCase() === key);
-  if (!settled && mergeWait(t, holds, decisions) !== undefined) return "waits for your merge approval";
+  // The owner's merge answer counts and the clerk acts on it next run: the answer below is the reason.
+  const clerkActsNext = answered.some((d) => d.posted.ticket?.toLowerCase() === key);
+  if (!clerkActsNext && mergeWait(t, holds, decisions) !== undefined) return "waits for your merge approval";
   let last: Decision | undefined;
   for (const d of decisions) {
     if (d.status !== "answered" || d.answer === undefined || d.posted.ticket?.toLowerCase() !== key) continue;

@@ -521,6 +521,9 @@ describe("Now view: held tickets", () => {
     const { items, card } = await heldItems(w);
     expect(items).toEqual([]);
     expect(card?.heldReason).toBeUndefined();
+    expect((await w.views.now()).needsYou.filter((n) => n.kind === "health").map((n) => n.text)).toContain(
+      "The clerk's record (clerk.json) could not be read: clerk.json could not be read. Held tickets that wait for your merge approval do not show here until it can.",
+    );
   });
 
   it("puts the held reason on a copy, never on the kept board", async () => {
