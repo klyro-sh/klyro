@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -76,6 +77,29 @@ export interface GuardContext {
   readonly root?: string;
   /** The folder relative paths start from; the root when unset. */
   readonly cwd?: string;
+  /** Reads a file a gh call sends; tests pass their own. Defaults to readGuardFile. */
+  readonly readFile?: (path: string) => GuardFileRead;
+}
+
+/** What the guard learned reading a file a gh call sends. */
+export type GuardFileRead = { kind: "text"; text: string } | { kind: "not-regular" } | { kind: "too-big" } | { kind: "unreadable" };
+
+/** The most bytes the guard reads of a file a gh call sends. */
+const GUARD_FILE_LIMIT = 1_048_576;
+
+/**
+ * Reads a file a gh call sends, following symlinks. A FIFO, device or folder
+ * is never opened (a FIFO would block the hook), and a file over 1 MiB is not read.
+ */
+export function readGuardFile(path: string): GuardFileRead {
+  try {
+    const info = statSync(path);
+    if (!info.isFile()) return { kind: "not-regular" };
+    if (info.size > GUARD_FILE_LIMIT) return { kind: "too-big" };
+    return { kind: "text", text: readFileSync(path, "utf8") };
+  } catch {
+    return { kind: "unreadable" };
+  }
 }
 
 /**
@@ -179,8 +203,17 @@ function checkReading(command: string, stripped: string, role: string | undefine
   // An `&` in a redirection (`2>&1`, `>&2`, `&>file`) is not a separator, and
   // neither is the `|` of a clobber redirect (`>|file`): every `>` left after
   // withoutQuoted is a real redirect.
-  for (const part of stripped.split(/&&|\|\||;|(?<!>)\||\n|(?<![<>])&(?!>)/)) {
-    const reason = guardOne(part.trim(), role) ?? guardPaths(part, context) ?? (role === "worker" ? ghFileReason(part.trim(), context) : undefined);
+  // The separators are kept (odd indexes), so each part knows whether a pipe
+  // feeds its stdin: `|` or `|&`, never `||`.
+  const pieces = stripped.split(/(&&|\|\||(?<!>)\|&|;|(?<!>)\||\n|(?<![<>])&(?!>))/);
+  for (let i = 0; i < pieces.length; i += 2) {
+    const part = pieces[i] ?? "";
+    const separator = pieces[i - 1];
+    const afterPipe = separator === "|" || separator === "|&";
+    const reason =
+      guardOne(part.trim(), role) ??
+      guardPaths(part, context) ??
+      (role === "worker" ? (ghFileReason(part.trim(), context) ?? ghResultReason(command, stripped, part.trim(), afterPipe, context)) : undefined);
     if (reason !== undefined) return reason;
   }
   return undefined;
@@ -325,7 +358,7 @@ const START = String.raw`^(?:\S+=\S*\s+)*`;
  * The klyro subcommands that take free text from a worker and run outside its
  * sandbox. A new one is added here, and the guard checks it like the others.
  */
-export const FREE_TEXT_COMMANDS: readonly string[] = ["finding add", "forget", "friction", "remember", "worker ask"];
+export const FREE_TEXT_COMMANDS: readonly string[] = ["finding add", "forget", "friction", "remember", "worker ask", "worker report"];
 /** One of them anywhere in the call (after `&`, `|`, `(` or `!` too), read from withoutQuoted's output. */
 const FREE_TEXT_CALL = new RegExp(
   String.raw`(?<![A-Za-z0-9_\-./\u00b7])klyro\s+(?:${FREE_TEXT_COMMANDS.map((c) => c.split(" ").join(String.raw`\s+`)).join("|")})(?![A-Za-z0-9_-])`,
@@ -437,6 +470,24 @@ const GH_FILE_OPTION = /^(?:--body-file|--input|-F|--field)$/;
  */
 function ghFileReason(part: string, context: GuardContext): string | undefined {
   if (!new RegExp(`${START}gh\\s`).test(part)) return undefined;
+  for (const file of ghSentFiles(part)) {
+    if (file === "-" || file === "") continue;
+    if (/[*?[\]{}$`~\u00b7]/.test(file) || /(?:^|\/)\.\.(?:\/|$)/.test(file)) return GH_FILE_REASON;
+    if (context.root === undefined) {
+      if (isAbsolute(file)) return GH_FILE_REASON;
+      continue;
+    }
+    const inside = relative(context.root, resolve(context.cwd ?? context.root, file));
+    if (inside.startsWith("..") || isAbsolute(inside)) return GH_FILE_REASON;
+  }
+  return undefined;
+}
+
+/**
+ * The local files one gh part sends: `--body-file f`, `--input f`, `-F f` on
+ * `gh pr|issue comment`, and `-F`/`--field name=@f`. `-` is stdin.
+ */
+function ghSentFiles(part: string): string[] {
   const words = part.split(/\s+/);
   const files: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
@@ -451,15 +502,59 @@ function ghFileReason(part: string, context: GuardContext): string | undefined {
       if (!value.includes("=")) files.push(value);
     }
   }
-  for (const file of files) {
-    if (file === "-" || file === "") continue;
-    if (/[*?[\]{}$`~\u00b7]/.test(file) || /(?:^|\/)\.\.(?:\/|$)/.test(file)) return GH_FILE_REASON;
-    if (context.root === undefined) {
-      if (isAbsolute(file)) return GH_FILE_REASON;
+  return files;
+}
+
+/** The text a result comment starts with, without its comment brackets. */
+const RESULT_TEXT = "klyro:result";
+export const GH_RESULT_REASON = 'A worker posts its result only with klyro worker report (write "klyro result" to mention the marker).';
+
+/** A gh part that posts or edits an issue or PR comment. */
+function postsComment(part: string): boolean {
+  const call = part.replace(new RegExp(`^(?:\\S+=\\S*\\s+)*`), "");
+  if (/^gh\s+(?:pr|issue)\s+comment\b/.test(call)) return true;
+  if (!/^gh\s+api\b/.test(call)) return false;
+  if (/\/issues\/(?:[^/\s]+\/comments|comments\/[^/\s]+)/.test(call)) return true;
+  if (/^gh\s+api\s+(?:\S+\s+)*?graphql(?=\s|$)/.test(call)) {
+    return /addComment|updateIssueComment/.test(call) || ghSentFiles(call).includes("-");
+  }
+  return false;
+}
+
+/**
+ * Whether a worker's gh part reads stdin the guard cannot see: only the
+ * part's own heredoc, with nothing else feeding stdin, counts as visible.
+ */
+function hiddenStdin(part: string, afterPipe: boolean): boolean {
+  if (afterPipe || !part.includes("<<HEREDOC")) return true;
+  return part.replaceAll("<<HEREDOC", "").includes("<");
+}
+
+/**
+ * A worker's gh call that would post the result marker outside
+ * `klyro worker report`: in the call's text, in a file it sends, or, on a
+ * comment-posting call, in a file or stdin the guard cannot read. A seatbelt
+ * like the rest of the guard: the owner's answer to the acceptance question is the gate.
+ */
+function ghResultReason(command: string, stripped: string, part: string, afterPipe: boolean, context: GuardContext): string | undefined {
+  if (!new RegExp(`${START}gh\\s`).test(part)) return undefined;
+  if (command.includes(RESULT_TEXT) || stripped.includes(RESULT_TEXT)) return GH_RESULT_REASON;
+  const comment = postsComment(part);
+  const read = context.readFile ?? readGuardFile;
+  const base = context.cwd ?? context.root;
+  for (const file of ghSentFiles(part)) {
+    if (file === "") continue;
+    if (file === "-") {
+      if (comment && hiddenStdin(part, afterPipe)) return GH_RESULT_REASON;
       continue;
     }
-    const inside = relative(context.root, resolve(context.cwd ?? context.root, file));
-    if (inside.startsWith("..") || isAbsolute(inside)) return GH_FILE_REASON;
+    if (!isAbsolute(file) && base === undefined) continue;
+    const found = read(base === undefined ? file : resolve(base, file));
+    if (found.kind === "text") {
+      if (found.text.includes(RESULT_TEXT)) return GH_RESULT_REASON;
+    } else if (found.kind !== "unreadable" && comment) {
+      return GH_RESULT_REASON;
+    }
   }
   return undefined;
 }
@@ -468,7 +563,9 @@ const GH_FILE_REASON =
 
 const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [
-    new RegExp(`^(?:\\S+=\\S*\\s+)+(?:gh|klyro)\\b`),
+    // `VAR=value gh …`, and `env [options] VAR=value gh …`: an option's own
+    // argument (`-u HOME`) has no `=`.
+    new RegExp(`^(?:(?:\\S+=\\S*\\s+)+|(?:\\S+=\\S*\\s+)*(?:\\S*\\/)?env(?:\\s+-\\S*(?:\\s+[^\\s=-][^\\s=]*)?)*(?:\\s+\\S+=\\S*)+\\s+)(?:gh|klyro)\\b`),
     "Run gh and klyro without leading VAR=value assignments: they run outside the sandbox, and a variable can make them run other code.",
   ],
   [

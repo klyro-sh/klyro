@@ -116,7 +116,7 @@ export class Acceptance {
         this.run.emit(`result-blocked:untrusted:${t.toLowerCase()}`, {
           type: "result-blocked",
           ticket: t,
-          detail: `${t} is in review with no PR and its brief says ships: none, but someone other than the owner last edited the issue; check the brief and save the issue body yourself to affirm it (klyro brief write refuses ships: none for now), then the owner is asked`,
+          detail: `${t} is in review with no PR and its brief says ships: none, but someone other than the owner last edited the issue; check the brief and save the issue body yourself to affirm it, then the owner is asked`,
         });
       }
       return;
@@ -268,7 +268,7 @@ export class Acceptance {
       question: `Accept the result reported on ${t}${riskTag} and close it?`,
       why: `${t}'s brief says ships: none, so no PR is reviewed or merged; Klyro closes it only with your go-ahead.`,
       evidence: [
-        { fact: `Result comment ${result.id} on ${t}, posted and last edited from your login`, source: result.url },
+        { fact: `Result comment ${result.id} on ${t}, posted from your login by a worker with klyro worker report or by you; read it before you accept`, source: result.url },
         { fact: "The brief's acceptance lists what the result must show", source: ticket.url },
         ...(brief.risk !== undefined
           ? [{ fact: `The brief marks this change risk: ${brief.risk}; it opens no PR, so no ## Rollback section is checked`, source: ticket.url }]
@@ -289,8 +289,9 @@ export class Acceptance {
           example: "You read the result yourself first, then set the ticket back to klyro:review to be asked again.",
         },
       ],
-      recommended: "accept",
-      recommendedBecause: "The result was posted from your login on a ticket with no linked PR; accept it once it shows what the brief's acceptance lists.",
+      recommended: "hold",
+      recommendedBecause:
+        "A worker or you posted this result from your login, so the login says nothing about who wrote it; read the comment against the brief's acceptance, then answer accept if it shows everything listed.",
       meanwhile: `${t} stays in review. A new or edited result withdraws this question and asks again.`,
       askFirst: "merge",
     };

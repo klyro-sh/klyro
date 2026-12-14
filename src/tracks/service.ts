@@ -16,7 +16,7 @@ import {
   unmarkTrack,
   updateIssueBody,
 } from "../github/issues.js";
-import { type Brief, BriefMarkerError, briefHash, extractBrief, parseBrief, renderBrief, withBrief } from "../tickets/brief.js";
+import { type Brief, BriefMarkerError, briefHash, extractBrief, parseBrief, RESULT_MARKER, renderBrief, withBrief } from "../tickets/brief.js";
 import type { ReviewRecord } from "../tickets/review.js";
 import { isTicketStatus, readStatus, STATUSES } from "../tickets/status.js";
 import type { SearchCache, SearchResult } from "../github/search-cache.js";
@@ -177,6 +177,15 @@ export class TrackService {
     } catch (error) {
       return { text: found.text, problem: (error as Error).message, status };
     }
+  }
+
+  /**
+   * Posts a `ships: none` ticket's result as a comment whose first line is
+   * RESULT_MARKER, and returns its id and link. `klyro worker report` checks
+   * the text before it calls this.
+   */
+  postResult(ref: IssueRef, text: string): Promise<{ id: number; url: string }> {
+    return commentOnIssue(this.deps.client, ref, `${RESULT_MARKER}\n\n${text}`);
   }
 
   /**

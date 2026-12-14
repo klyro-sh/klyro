@@ -91,9 +91,8 @@ export const RESULT_MARKER = "<!-- klyro:result -->";
 
 /**
  * A brief line: `size:`, `risk:` or `ships:`, before the first `##` heading
- * and outside a code fence. `size`, `risk` and `ships: none` are read;
- * `write` mode refuses `ships: none` for now, until a worker can report a
- * result. Any other value is refused, so a line is never silently ignored.
+ * and outside a code fence. `size`, `risk` and `ships: none` are read, in
+ * both modes. Any other value is refused, so a line is never silently ignored.
  */
 // The value must start with a non-space, so `\\s*` and the value never match the same spaces:
 // overlapping, a long run of spaces before a character `.` cannot match backtracks quadratically.
@@ -287,7 +286,6 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
     problems.push(`"ships: none" cannot have a "## Scenario": a scenario runs against a PR; put the checks in "## Acceptance"`);
   }
   if (mode === "write") {
-    if (ships === "none") problems.push(`"ships: none" cannot be written yet: a worker has no way to report a result until klyro worker report exists`);
     problems.push(...securityProblems(sections.get("Security") ?? ""));
     problems.push(...acceptanceProblems(acceptance));
     const scenario = sections.get("Scenario") ?? "";

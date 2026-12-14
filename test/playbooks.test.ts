@@ -306,7 +306,7 @@ describe("brief lines", () => {
     }
   });
 
-  it("reads risk: medium and risk: high, lowercase, refuses other risks, and reads ships: none only in read mode", () => {
+  it("reads risk: medium and risk: high, lowercase, refuses other risks, and reads ships: none in both modes", () => {
     expect(parseBrief(`Risk: HIGH\n\n${WRITABLE}`, "write").risk).toBe("high");
     expect(parseBrief(`Risk: MEDIUM\n\n${WRITABLE}`, "write").risk).toBe("medium");
     expect(parseBrief(WRITABLE, "write").risk).toBeUndefined();
@@ -321,9 +321,7 @@ describe("brief lines", () => {
     expect(parseBrief(WRITABLE, "read").ships).toBeUndefined();
     const both = parseBrief(`Risk: HIGH\nships: none\n\n${WRITABLE}`, "read");
     expect([both.risk, both.ships]).toEqual(["high", "none"]);
-    expect(() => parseBrief(`ships: none\n\n${WRITABLE}`, "write")).toThrow(BriefError);
-    expect(problemOf(`ships: none\n\n${WRITABLE}`, "write")).toContain(`"ships: none" cannot be written yet`);
-    expect(problemOf(`ships: none\n\n${WRITABLE}`, "write")).not.toContain("is not supported yet");
+    expect(parseBrief(`ships: none\n\n${WRITABLE}`, "write").ships).toBe("none");
   });
 
   it("refuses ships: none with a scenario, in both modes", () => {
@@ -366,7 +364,8 @@ describe("brief lines", () => {
       expect(text).not.toMatch(/`risk:`[^.]*not supported yet/);
       expect(text).not.toMatch(/`ships:`[^.]*not supported yet/);
       expect(text).toContain("ships: none");
-      expect(text.includes("cannot be written yet") || text.includes("refused by `klyro brief write`")).toBe(true);
+      expect(text).not.toContain("cannot be written yet");
+      expect(text).toContain("klyro worker report");
     }
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
     for (const type of ["result-needs-acceptance", "result-accepted", "result-blocked"]) {
@@ -379,6 +378,11 @@ describe("brief lines", () => {
     const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
     const openPr = worker.slice(worker.indexOf("## 3. Open the PR"), worker.indexOf("## 4."));
     expect(openPr).toContain("## Rollback");
+    expect(listLines.some((line) => line.includes("ships: none") && line.includes("high"))).toBe(true);
+    for (const text of ["ships: none", "klyro worker report --file", "RESULT REPORTED:"]) expect(worker).toContain(text);
+    expect(await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8")).toContain("RESULT REPORTED:");
+    const commands = await readFile(join(pluginDir(), "skills", "klyro", "SKILL.md"), "utf8");
+    expect(commands.split("\n").some((line) => line.startsWith("|") && line.includes("klyro worker report"))).toBe(true);
   });
 
   it("reads a brief line inside a section as section text, in both modes", () => {
@@ -715,13 +719,15 @@ describe("klyro brief with brief lines", () => {
     expect(briefHash({ ...plain, ships: "none" }, ref)).not.toBe(briefHash(plain, ref));
   });
 
-  it("refuses to write a ships: none brief and leaves the issue body as it was", async () => {
+  it("writes and shows a ships: none brief", async () => {
     const gh = briefWorld();
-    const before = gh.issue("o/r#2").body;
     const { klyro, setInput } = await cli(gh);
     setInput(`ships: none\n\n${WRITABLE}`);
-    await expect(klyro("brief", "write", "o/r#2", "--file", "-")).rejects.toThrow(/"ships: none" cannot be written yet/);
-    expect(gh.issue("o/r#2").body).toBe(before);
+    await klyro("brief", "write", "o/r#2", "--file", "-");
+    const shown = await klyro("brief", "show", "o/r#2");
+    expect(shown.split("\n")[0]).toBe("ships: none");
+    const json = JSON.parse(await klyro("brief", "show", "o/r#2", "--json")) as { brief: { ships?: string } };
+    expect(json.brief.ships).toBe("none");
   });
 
   it("reads a reviewed body main wrote as current", async () => {
@@ -941,15 +947,15 @@ describe("guardBash", () => {
     expect(guardBash(command, role)).toBeUndefined();
   });
 
-  describe("free text in klyro finding add, klyro forget, klyro friction, klyro remember and klyro worker ask", () => {
+  describe("free text in klyro finding add, klyro forget, klyro friction, klyro remember, klyro worker ask and klyro worker report", () => {
     const REASON =
-      "Put each text value of klyro finding add, klyro forget, klyro friction, klyro remember and klyro worker ask in single quotes, write a ' inside as '\\'', leave backticks, $(, ${, <(, >( and =( out even in quotes, and run the command on its own: it runs outside the sandbox, so the shell must find nothing to run.";
-    const prefixes = ["klyro finding add o/r --priority low --where 'a.ts' ", "klyro forget o/r M-000000 --reason ", "klyro friction add --what ", "klyro remember o/r ", "klyro worker ask "];
+      "Put each text value of klyro finding add, klyro forget, klyro friction, klyro remember, klyro worker ask and klyro worker report in single quotes, write a ' inside as '\\'', leave backticks, $(, ${, <(, >( and =( out even in quotes, and run the command on its own: it runs outside the sandbox, so the shell must find nothing to run.";
+    const prefixes = ["klyro finding add o/r --priority low --where 'a.ts' ", "klyro forget o/r M-000000 --reason ", "klyro friction add --what ", "klyro remember o/r ", "klyro worker ask ", "klyro worker report --file "];
     const substitutions = ["$(id)", "`id`", "${ id; }", "<(id)", ">(id)", "=(id)"];
     const unquoted = ["*(e:x:)", '"some text"', "$HOME", "'unclosed", "a\nid", "'text'; id", "/x/^y", "a#b"];
 
-    it("lists the five commands in one place, and checks each one it lists", () => {
-      expect([...FREE_TEXT_COMMANDS].sort()).toEqual(["finding add", "forget", "friction", "remember", "worker ask"]);
+    it("lists the six commands in one place, and checks each one it lists", () => {
+      expect([...FREE_TEXT_COMMANDS].sort()).toEqual(["finding add", "forget", "friction", "remember", "worker ask", "worker report"]);
       for (const command of FREE_TEXT_COMMANDS) expect(guardBash(`klyro ${command} *(e:id:)`, "worker"), command).toBe(REASON);
     });
 

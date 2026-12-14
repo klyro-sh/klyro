@@ -7,7 +7,7 @@ description: The Klyro worker playbook. Load it at the start of a Klyro worker s
 
 You deliver one ticket as one pull request. The ticket and your worktree are in the context Klyro gave you at the start (`KLYRO_REF`, your current directory and branch). The clerk merges; you never do.
 
-`klyro worker ask`, `klyro friction`, `klyro finding add` and `klyro remember` take your text and run outside your sandbox. Put each value in single quotes, write a `'` inside it as `'\''`, leave backticks, `$(`, `${`, `<(`, `>(` and `=(` out even in quotes, and run the command on its own. The guard refuses anything else outside single quotes: the shell must find nothing to run in the text. Claude Code keeps a command that holds a backtick or `$(` inside the sandbox even in quotes, where it cannot write Klyro's state and fails. Write a command in a fact without backticks or `$(`, such as `klyro remember o/r 'Run npm test -- path/to/file.test.ts for one file'`.
+`klyro worker ask`, `klyro friction`, `klyro finding add` and `klyro remember` take your text and run outside your sandbox. Put each value in single quotes, write a `'` inside it as `'\''`, leave backticks, `$(`, `${`, `<(`, `>(` and `=(` out even in quotes, and run the command on its own. The guard refuses anything else outside single quotes: the shell must find nothing to run in the text. Claude Code keeps a command that holds a backtick or `$(` inside the sandbox even in quotes, where it cannot write Klyro's state and fails. Write a command in a fact without backticks or `$(`, such as `klyro remember o/r 'Run npm test -- path/to/file.test.ts for one file'`. `klyro worker report --file <file>` also runs outside the sandbox; run it on its own, with a plain file name.
 
 ## 1. Read before you build
 
@@ -46,6 +46,16 @@ You deliver one ticket as one pull request. The ticket and your worktree are in 
 - Docker: run compose as is; `COMPOSE_PROJECT_NAME` is already set to your session. Label anything you `docker run` or `docker build` with `--label klyro.session=$KLYRO_SESSION`. Stop your containers when a test run ends (`docker compose down -v`); never prune Docker as a whole. Klyro removes what is left once you stop.
 - The owner's git config may ask for signed commits, and the sandbox hides the signing key, so `git commit` fails. Never turn signing off on your own: ask with `klyro worker ask` once, at your first commit, unless your manager already said the owner allows unsigned commits on this track. Once it does, pass `-c commit.gpgsign=false` to every git command that makes a commit (commit, rebase, merge, cherry-pick, revert), on your own branch only, and say in the PR body that its commits are unsigned.
 - Keep the PR small enough to review in one sitting. If it grows past about 1,000 changed lines, tell the manager with `klyro worker ask` before going on.
+
+## No-PR tickets (ships: none)
+
+When the brief says `ships: none`, the ticket changes no files in a repo (an investigation, a data fix). Open no PR and skip sections 3 to 7:
+
+1. Write the result to a plainly named file in your worktree: what was done, the evidence, and one line per `## Acceptance` item. Never put a token or key in it.
+2. Run `klyro worker report --file <file>` as its own command. It posts the file as the ticket's result comment and moves the ticket from working to review; the owner accepts it in the inbox.
+3. Delete the file, then write `RESULT REPORTED: <comment link>` as the first line of your message and end your turn.
+
+If the work turns out to need a code change, ask the manager with `klyro worker ask`. If the manager sets the ticket back to working, report again: the newest result counts. To mention the result marker in other text, write it as `klyro result`.
 
 ## 3. Open the PR
 

@@ -106,6 +106,11 @@ export class FakeGitHub {
   rateLimitedUntilEpochSeconds: number | undefined;
   /** When true, making an issue a sub-issue fails. */
   failSubIssue = false;
+  /**
+   * When true, adding labels to an issue fails. It answers 422, which Octokit
+   * does not retry: a 500 would be retried with real waits.
+   */
+  failAddLabels = false;
   /** When true, making an issue a sub-issue fails as GitHub does at its limit of sub-issues per parent. */
   subIssueLimit = false;
   /** The time the fake stamps on issues it creates. */
@@ -537,6 +542,7 @@ export class FakeGitHub {
       const asLabels = () => issue.labels.map((name) => ({ name }));
       if (method === "GET") return json(200, asLabels());
       if (method === "POST") {
+        if (this.failAddLabels) return json(422, { message: "fake: adding labels failed" });
         // Real GitHub creates a missing label here; the fake is stricter, so a
         // test fails if Klyro forgets to create its labels first.
         for (const name of (body?.labels as string[]) ?? []) {

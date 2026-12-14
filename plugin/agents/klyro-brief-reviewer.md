@@ -19,6 +19,7 @@ You get a ticket's brief and the ticket's own text, and sometimes the file and l
 ## Check
 
 1. **Size.** The goal is one PR's worth, reviewable in one sitting. Name the split if it is not. A `size: small` brief that leaves a file or an edit to the worker is a medium finding.
+   - A `ships: none` brief whose goal changes files in a repo is a high finding: such work needs a PR.
    - A goal that is `risk: high` (a revert alone cannot undo it: a migration, data a revert cannot restore, a contract other repos consume) or `risk: medium` (a revert undoes it, but it touches an auth, money or permission path), in a brief with no such `risk:` line, is a medium finding.
 2. **Acceptance.** Each item is a check a test or a command can decide, with the input and the result it must see. Together they cover the goal, its failure paths, and the Security section's threats. Name each item that is vague or missing.
 3. **Scope.** `## Out of scope` and `## Accepted edge cases` answer what a worker would otherwise ask: which approach, which name, whether X is in. Name each open question.

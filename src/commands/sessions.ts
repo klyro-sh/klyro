@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
-import { type ContextDeps, createRestore, createSessionService, eventBus, trackRegistry } from "../context.js";
+import { type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, trackRegistry } from "../context.js";
+import { reportResult } from "../sessions/report.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
 import { InvalidRequest } from "../refusal.js";
@@ -191,6 +192,19 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
     .option("--force-with-lease", "after a rebase: replace the remote branch only if it is where you last saw it")
     .action(async (options: { forceWithLease?: boolean }) => {
       print(await workerPush(deps, { ...(options.forceWithLease === true ? { forceWithLease: true } : {}) }));
+    });
+
+  worker
+    .command("report")
+    .description("For a ships: none ticket: post the result file as a result comment and move the ticket to review")
+    .requiredOption("--file <file>", "the result, a plainly named file in this worker's worktree")
+    .action(async (options: { file: string }) => {
+      print(
+        await reportResult(
+          { env: deps.env, stateDir: deps.paths.stateDir, ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}), tracks: () => createTrackService(deps) },
+          options.file,
+        ),
+      );
     });
 
   worker

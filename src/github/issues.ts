@@ -510,6 +510,8 @@ export async function updateIssueBody(client: GitHubClient, ref: IssueRef, body:
   await client.rest.issues.update({ owner: ref.owner, repo: ref.repo, issue_number: ref.number, body });
 }
 
-export async function commentOnIssue(client: GitHubClient, ref: IssueRef, body: string): Promise<void> {
-  await client.rest.issues.createComment({ owner: ref.owner, repo: ref.repo, issue_number: ref.number, body });
+/** Posts a comment on an issue and returns its id and link. */
+export async function commentOnIssue(client: GitHubClient, ref: IssueRef, body: string): Promise<{ id: number; url: string }> {
+  const { data } = await client.rest.issues.createComment({ owner: ref.owner, repo: ref.repo, issue_number: ref.number, body });
+  return { id: Number(data.id), url: data.html_url };
 }
