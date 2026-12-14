@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dependencyChanges, dependencyCount, moreCount, moreLine, type PullFile } from "../src/pipeline/dependencies.js";
+import { packageJsonPatch } from "./dependency-fixtures.js";
 
 const file = (filename: string, patch: string | undefined, status = "modified"): PullFile => ({
   filename,
@@ -166,7 +167,7 @@ describe("the +N more entry and the cut", () => {
   });
 
   it("counts the +N more entry, and keeps a line marked for a look ahead of the 50-line cut", () => {
-    const patch = ["@@ -1,2 +1,62 @@", '   "dependencies": {', ...Array.from({ length: 60 }, (_, i) => `+    "dep-${String(i + 1).padStart(2, "0")}": "1.0.0",`)].join("\n");
+    const patch = packageJsonPatch(60);
     const changes = dependencyChanges([file("package.json", patch), file("yarn.lock", "@@ -1 +1 @@\n-a\n+b")]);
     expect(changes[0]).toBe("yarn.lock: changed (1 lines added, 1 removed); check it by hand");
     expect(changes.at(-1)).toBe("+11 more");

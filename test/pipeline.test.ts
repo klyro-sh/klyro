@@ -26,6 +26,7 @@ import { briefHash, parseBrief, withBrief } from "../src/tickets/brief.js";
 import { formatIssueRef, parseIssueRef, type IssueRef } from "../src/tickets/ref.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
+import { depLine, isDependencyFact, packageJsonPatch, shownDependencies } from "./dependency-fixtures.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -1303,18 +1304,10 @@ describe("clerk", () => {
 
   describe("a merge question for many dependencies", () => {
     const SCENARIO = "1. Run `klyro x`.\n2. It prints y.";
-    const dep = (n: number) => `package.json: added dep-${String(n).padStart(2, "0")} 1.0.0`;
-    const patchOf = (count: number) =>
-      ["@@ -1,2 +1,99 @@", '   "dependencies": {', ...Array.from({ length: count }, (_, i) => `+    "dep-${String(i + 1).padStart(2, "0")}": "1.0.0",`)].join("\n");
-    const isDependency = (fact: string) => fact.startsWith("Dependency: ") || fact.startsWith("Dependencies: ");
-    /** The dependency lines the facts show, and the last fact's `+N more`. */
-    const shown = (facts: readonly string[]) => {
-      const lines = facts.filter(isDependency).flatMap((f) =>
-        f.startsWith("Dependency: ") ? [f.slice("Dependency: ".length)] : f.replace(/^Dependencies: /, "").split("; ").filter((p) => !/^\+\d+ more$/.test(p)),
-      );
-      const more = /\+(\d+) more$/.exec(facts.at(-1) ?? "");
-      return { lines, more: Number(more?.[1] ?? 0) };
-    };
+    const dep = depLine;
+    const patchOf = packageJsonPatch;
+    const isDependency = isDependencyFact;
+    const shown = shownDependencies;
     const ask = async (count: number, switches: Record<string, string> = {}, scenario = false, risk = false) => {
       const files = async (): Promise<PullFile[]> => [{ filename: "package.json", status: "modified", patch: patchOf(count) }];
       const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0", ...switches }, { inbox: true, files });

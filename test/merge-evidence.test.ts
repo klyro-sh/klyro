@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_FACT } from "../src/decisions/model.js";
 import { dependencyFacts, mergeEvidence } from "../src/pipeline/clerk.js";
 import { dependencyChanges, dependencyCount, type PullFile } from "../src/pipeline/dependencies.js";
+import { depLine, depLines, packageJsonPatch, shownDependencies } from "./dependency-fixtures.js";
 
 const file = (filename: string, patch: string | undefined, status = "modified"): PullFile => ({
   filename,
@@ -10,16 +11,8 @@ const file = (filename: string, patch: string | undefined, status = "modified"):
 });
 
 describe("dependencyFacts and mergeEvidence", () => {
-  const line = (n: number) => `package.json: added dep-${String(n).padStart(2, "0")} 1.0.0`;
-  const lines = (count: number) => Array.from({ length: count }, (_, i) => line(i + 1));
-  /** The dependency lines a set of facts shows, and the last fact's `+M more`. */
-  const shown = (facts: readonly string[]) => {
-    const last = facts.at(-1) ?? "";
-    const more = /; \+(\d+) more$|^Dependencies: \+(\d+) more$/.exec(last);
-    const listed = facts.flatMap((f) => (f.startsWith("Dependency: ") ? [f.slice("Dependency: ".length)] : f.replace(/^Dependencies: /, "").split("; ").filter((p) => !/^\+\d+ more$/.test(p))));
-    return { listed, more: Number(more?.[1] ?? more?.[2] ?? 0) };
-  };
-
+  const line = depLine;
+  const lines = depLines;
   it("gives one fact per line while they fit", () => {
     expect(dependencyFacts(lines(3), 7)).toEqual(lines(3).map((l) => `Dependency: ${l}`));
     expect(dependencyFacts(lines(7), 7)).toEqual(lines(7).map((l) => `Dependency: ${l}`));
@@ -36,13 +29,13 @@ describe("dependencyFacts and mergeEvidence", () => {
     expect(facts.slice(0, 6)).toEqual(lines(6).map((l) => `Dependency: ${l}`));
     expect(facts[6]?.startsWith(`Dependencies: ${line(7)}; `)).toBe(true);
     expect(facts[6]).toMatch(/; \+\d+ more$/);
-    const { listed, more } = shown(facts);
+    const { lines: listed, more } = shownDependencies(facts);
     expect(listed).toEqual(lines(listed.length));
     expect(listed.length + more).toBe(50);
   });
 
   it("counts the +N more entry of dependencyChanges and never shows it as a dependency", () => {
-    const patch = ["@@ -1,2 +1,62 @@", '   "dependencies": {', ...Array.from({ length: 60 }, (_, i) => `+    "dep-${String(i + 1).padStart(2, "0")}": "1.0.0",`)].join("\n");
+    const patch = packageJsonPatch(60);
     const changes = dependencyChanges([file("package.json", patch)]);
     expect(changes).toHaveLength(51);
     expect(changes.at(-1)).toBe("+10 more");
@@ -50,7 +43,7 @@ describe("dependencyFacts and mergeEvidence", () => {
     const facts = dependencyFacts(changes, 7);
     expect(facts).toHaveLength(7);
     expect(facts).not.toContain("Dependency: +10 more");
-    const { listed, more } = shown(facts);
+    const { lines: listed, more } = shownDependencies(facts);
     expect(more).toBe(60 - listed.length);
   });
 
@@ -108,16 +101,6 @@ describe("dependencyFacts and mergeEvidence", () => {
     expect(facts.slice(1, 6)).toEqual(lines(5).map((l) => `Dependency: ${l}`));
     const resolved = "package-lock.json: added evil 1.0.0, resolved from evil.example";
     expect(dependencyFacts([...lines(49), resolved], 7)[0]).toBe(`Dependency: ${resolved}`);
-  });
-
-  it("keeps a line marked for a look past the 50-line cut of dependencyChanges", () => {
-    const patch = ["@@ -1,2 +1,62 @@", '   "dependencies": {', ...Array.from({ length: 60 }, (_, i) => `+    "dep-${String(i + 1).padStart(2, "0")}": "1.0.0",`)].join("\n");
-    const changes = dependencyChanges([file("package.json", patch), file("yarn.lock", "@@ -1 +1 @@\n-a\n+b")]);
-    const marked = "yarn.lock: changed (1 lines added, 1 removed); check it by hand";
-    expect(changes[0]).toBe(marked);
-    expect(changes.at(-1)).toBe("+11 more");
-    expect(dependencyCount(changes)).toBe(61);
-    expect(dependencyFacts(changes, 7)[0]).toBe(`Dependency: ${marked}`);
   });
 
   it("refuses to drop the dependencies when there is no room", () => {
