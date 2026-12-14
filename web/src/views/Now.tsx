@@ -175,7 +175,7 @@ function Board({ board, sessions, now }: { board: TrackBoard; sessions: readonly
                 <div key={c.ref} className="ticket-wrap">
                   <a className="ticket" href={c.url} target="_blank" rel="noreferrer">
                     <span className="ticket-ref">{c.ref.replace(/^.*#/, "#")}</span> {c.title}
-                    {(c.blocked || c.askBeforeMerge || c.problem !== undefined || c.activity !== undefined) && (
+                    {(c.blocked || c.askBeforeMerge || c.problem !== undefined || c.activity !== undefined || c.heldReason !== undefined) && (
                       <span className="ticket-flags">
                         {c.activity !== undefined && (
                           <span className={`flag activity${stuck(c) ? " warn" : ""}`}>{activityText(c.activity, now)}</span>
@@ -183,6 +183,7 @@ function Board({ board, sessions, now }: { board: TrackBoard; sessions: readonly
                         {c.blocked && <span className="flag">blocked</span>}
                         {c.askBeforeMerge && <span className="flag">asks before merge</span>}
                         {c.problem !== undefined && <span className="flag warn">{c.problem}</span>}
+                        {c.heldReason !== undefined && <span className="flag">{c.heldReason}</span>}
                       </span>
                     )}
                   </a>

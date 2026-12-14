@@ -5172,6 +5172,9 @@
           },
           "activity": {
             "$ref": "#/components/schemas/Activity"
+          },
+          "heldReason": {
+            "type": "string"
           }
         },
         "required": [

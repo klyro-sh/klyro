@@ -62,6 +62,7 @@ async function world() {
   let reads = 0;
   let doctorRuns = 0;
   let escalated: Escalation[] = [];
+  let holds: () => ReadonlyMap<string, string | undefined> = () => new Map();
   let settled = false;
   let next: () => TrackView = () =>
     trackView([ticket(2, "ready", { blockedBy: [{ ref: parseIssueRef("o/r#3"), closed: false }] }), ticket(4, "held"), ticket(5, "review", { statusProblem: "two status labels" }), ticket(6, "done")]);
@@ -89,10 +90,16 @@ async function world() {
     settings,
     clock,
     escalations: async () => escalated,
+    mergeHolds: async () => holds(),
   });
   return {
     setSettled: (value: boolean) => (settled = value),
     setEscalations: (e: Escalation[]) => (escalated = e),
+    setMergeHolds: (entries: ReadonlyArray<readonly [string, string | undefined]>) => (holds = () => new Map(entries)),
+    failMergeHolds: () =>
+      (holds = () => {
+        throw new Error("clerk.json could not be read");
+      }),
     views,
     clock,
     events,
@@ -123,6 +130,7 @@ describe("Now view", () => {
 
   it("drops a held ticket once its merge question is settled, not merely answered", async () => {
     const w = await world();
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
     const held = async () => (await w.views.now()).needsYou.filter((n) => n.kind === "held").length;
     await w.store.post(sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", askFirst: "merge" }));
     expect(await held()).toBe(1);
@@ -144,22 +152,25 @@ describe("Now view", () => {
 
   it("lists what needs the owner, the board in status columns, sessions and health", async () => {
     const w = await world();
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
     await w.store.post(sampleDecision({ id: "cache" }));
+    await w.store.post(sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", askFirst: "merge", question: "Merge o/r#9 for o/r#4?" }));
     const now = await w.views.now();
     expect(now.needsYou.map((n) => [n.kind, n.text])).toEqual([
       ["decision", "Decision: Which cache should the CLI use?"],
+      ["decision", "Decision: Merge o/r#9 for o/r#4?"],
       ["held", "o/r#4 waits for your merge approval: Ticket 4"],
       ["ticket", "o/r#5: two status labels"],
       ["session", "klyro-worker-o-r-7 waits for you to trust its folder"],
       ["health", "jobs: clerk not scheduled; run `klyro install`"],
     ]);
     // Buttons, not commands to type: the trust prompt is answered in the page's terminal.
-    expect(now.needsYou[3]?.command).toBe("klyro session attach klyro-worker-o-r-7");
-    expect(now.needsYou[3]?.actions).toEqual([{ id: "open-terminal", label: "Open terminal", session: "klyro-worker-o-r-7", role: "worker" }]);
-    expect(now.needsYou[2]?.actions).toEqual([{ id: "set-status", label: "Set status", issue: "o/r#5", status: "review" }]);
+    expect(now.needsYou[4]?.command).toBe("klyro session attach klyro-worker-o-r-7");
+    expect(now.needsYou[4]?.actions).toEqual([{ id: "open-terminal", label: "Open terminal", session: "klyro-worker-o-r-7", role: "worker" }]);
+    expect(now.needsYou[3]?.actions).toEqual([{ id: "set-status", label: "Set status", issue: "o/r#5", status: "review" }]);
     // The track requires signatures (the default): the held ticket's approval is the signed answer on Decisions.
-    expect(now.needsYou[1]).toMatchObject({ link: "/decisions" });
-    expect(now.needsYou[1]?.actions).toBeUndefined();
+    expect(now.needsYou[2]).toMatchObject({ link: "/decisions?id=merge-4" });
+    expect(now.needsYou[2]?.actions).toBeUndefined();
     expect(now.tracks[0]?.requireSignature).toBe(true);
     const board = now.tracks[0];
     expect(board?.columns.ready).toEqual([expect.objectContaining({ ref: "o/r#2", blocked: true })]);
@@ -288,6 +299,8 @@ describe("Now view", () => {
   it("offers to approve a held ticket's merge on a track that does not require signatures", async () => {
     const w = await world();
     await w.registry.setSwitch(parseIssueRef("o/r#1"), "requireSignature", "false");
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
+    await w.store.post(sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", askFirst: "merge", question: "Merge o/r#9 for o/r#4?" }));
     const now = await w.views.now();
     expect(now.tracks[0]?.requireSignature).toBe(false);
     expect(now.needsYou.find((n) => n.kind === "held")?.actions).toEqual([{ id: "approve-merge", label: "Approve merge", issue: "o/r#4" }]);
@@ -389,5 +402,147 @@ describe("settings", () => {
       ["cli", "klyro config set maxWorkingSessions 4"],
       ["cli", "klyro track set o/r#1 autoMerge true"],
     ]);
+  });
+});
+
+describe("Now view: held tickets", () => {
+  const MERGE_OPTIONS = [
+    { id: "merge", label: "Merge it", effect: "The clerk merges the PR", example: "o/r#9 merges on the next run" },
+    { id: "hold", label: "Hold it", effect: "The ticket stays held", example: "o/r#9 stays open" },
+  ];
+  const mergeQuestion = (id: string, extra: Record<string, unknown> = {}) =>
+    sampleDecision({ id, session: "clerk", kind: "approval", ticket: "o/r#4", askFirst: "merge", question: `Merge o/r#9 for o/r#4? (${id})`, options: MERGE_OPTIONS, recommended: "merge", ...extra });
+  const heldItems = async (w: Awaited<ReturnType<typeof world>>) => {
+    const now = await w.views.now();
+    const items = now.needsYou.filter((n) => n.kind === "held");
+    // No held item ever links to the bare Decisions list.
+    for (const item of items) expect(item.link).not.toBe("/decisions");
+    return { items, card: now.tracks[0]?.columns.held.find((c) => c.ref === "o/r#4") };
+  };
+
+  it("links a ticket the clerk holds to its open merge question", async () => {
+    const w = await world();
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
+    await w.store.post(mergeQuestion("merge-4"));
+    const { items, card } = await heldItems(w);
+    expect(items).toEqual([{ kind: "held", text: "o/r#4 waits for your merge approval: Ticket 4", link: "/decisions?id=merge-4" }]);
+    expect(card?.heldReason).toBe("waits for your merge approval");
+  });
+
+  it("offers Approve merge for a ticket the clerk holds on a track without signatures", async () => {
+    const w = await world();
+    await w.registry.setSwitch(parseIssueRef("o/r#1"), "requireSignature", "false");
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
+    await w.store.post(mergeQuestion("merge-4"));
+    const { items } = await heldItems(w);
+    expect(items[0]?.actions).toEqual([{ id: "approve-merge", label: "Approve merge", issue: "o/r#4" }]);
+  });
+
+  it("ignores a forged merge question for a ticket the clerk does not hold", async () => {
+    const w = await world();
+    await w.registry.setSwitch(parseIssueRef("o/r#1"), "requireSignature", "false");
+    await w.store.post(mergeQuestion("merge-4"));
+    const { items, card } = await heldItems(w);
+    expect(items).toEqual([]);
+    expect(card).toBeDefined();
+    expect(card?.heldReason).toBeUndefined();
+  });
+
+  it("leaves out a held ticket with no clerk hold and no decision", async () => {
+    const w = await world();
+    const { items, card } = await heldItems(w);
+    expect(items).toEqual([]);
+    expect(card?.heldReason).toBeUndefined();
+  });
+
+  it("says a ticket parked by the owner's answer is held after it", async () => {
+    const w = await world();
+    await w.store.post(
+      sampleDecision({
+        id: "park-4",
+        ticket: "o/r#4",
+        options: [
+          { id: "park", label: "Park it", effect: "The ticket waits", example: "o/r#4 stays held" },
+          { id: "go", label: "Go on", effect: "The worker carries on", example: "o/r#4 moves to ready" },
+        ],
+        recommended: "park",
+      }),
+    );
+    await w.store.answer("park-4", { chosen: "park", note: "Park the withdraw for now", by: "page" });
+    const { items, card } = await heldItems(w);
+    expect(items).toEqual([]);
+    expect(card?.heldReason).toBe("held after your answer to park-4: Park it - Park the withdraw for now");
+  });
+
+  it("drops a ticket the owner answered Hold it on, and says so on the board", async () => {
+    const w = await world();
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
+    await w.store.post(mergeQuestion("merge-4"));
+    await w.store.answer("merge-4", { chosen: "hold", by: "page" });
+    await w.store.acted("merge-4", "hold");
+    const { items, card } = await heldItems(w);
+    expect(items).toEqual([]);
+    expect(card?.heldReason).toBe("held after your answer to merge-4: Hold it");
+  });
+
+  it("links to the PR when the only merge question was withdrawn", async () => {
+    const w = await world();
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
+    await w.store.post(mergeQuestion("merge-3"));
+    await w.store.withdraw("merge-3", "a new push");
+    const { items } = await heldItems(w);
+    expect(items.map((i) => i.link)).toEqual(["https://github.com/o/r/pull/9"]);
+  });
+
+  it("links to the newest merge question", async () => {
+    const w = await world();
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
+    await w.store.post(mergeQuestion("merge-4"));
+    w.clock.advance(60_000);
+    await w.store.post(mergeQuestion("merge-4b"));
+    const { items } = await heldItems(w);
+    expect(items.map((i) => i.link)).toEqual(["/decisions?id=merge-4b"]);
+  });
+
+  it("links to the recorded PR, or the ticket when there is none or it does not read", async () => {
+    const w = await world();
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
+    expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["https://github.com/o/r/pull/9"]);
+    w.setMergeHolds([["o/r#4", undefined]]);
+    expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["https://github.com/o/r/issues/4"]);
+    w.setMergeHolds([["o/r#4", "not a ref"]]);
+    expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["https://github.com/o/r/issues/4"]);
+  });
+
+  it("shows no held item when the clerk's record cannot be read", async () => {
+    const w = await world();
+    w.failMergeHolds();
+    await w.store.post(mergeQuestion("merge-4"));
+    const { items, card } = await heldItems(w);
+    expect(items).toEqual([]);
+    expect(card?.heldReason).toBeUndefined();
+  });
+
+  it("puts the held reason on a copy, never on the kept board", async () => {
+    const w = await world();
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
+    await w.store.post(mergeQuestion("merge-4"));
+    expect((await heldItems(w)).card?.heldReason).toBe("waits for your merge approval");
+    w.setMergeHolds([]);
+    const reads = w.reads();
+    const { card } = await heldItems(w);
+    expect(w.reads()).toBe(reads);
+    expect(card?.heldReason).toBeUndefined();
+  });
+
+  it("cuts a long note to 200 characters", async () => {
+    const w = await world();
+    await w.store.post(sampleDecision({ id: "park-4", ticket: "o/r#4" }));
+    await w.store.answer("park-4", { chosen: "disk", note: "a".repeat(250), by: "page" });
+    const reason = (await heldItems(w)).card?.heldReason ?? "";
+    const note = reason.slice(reason.indexOf(" - ") + 3);
+    expect(reason.startsWith("held after your answer to park-4: Cache on disk - ")).toBe(true);
+    expect(note).toHaveLength(200);
+    expect(note.endsWith("...")).toBe(true);
   });
 });

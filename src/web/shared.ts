@@ -44,6 +44,8 @@ export interface TicketCard {
   readonly blocked: boolean;
   /** For a working or review ticket: what its worker session is doing ("no-worker" when none runs). */
   readonly activity?: ActivityJson;
+  /** For a held ticket: why it is held, when Klyro knows. */
+  readonly heldReason?: string;
 }
 
 export interface TrackBoard {

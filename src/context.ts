@@ -240,6 +240,10 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     settings: settingsService(deps),
     clock: deps.clock ?? systemClock,
     escalations: async () => Object.values((await new ClerkStateStore(klyroFiles.clerk(deps.paths.stateDir)).read()).escalated),
+    mergeHolds: async () => {
+      const state = await new ClerkStateStore(klyroFiles.clerk(deps.paths.stateDir)).read();
+      return new Map(Object.keys(state.heldForMerge).map((key) => [key.toLowerCase(), state.tickets[key]?.pull?.pr]));
+    },
   });
 }
 

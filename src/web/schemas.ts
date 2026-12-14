@@ -67,6 +67,7 @@ const card = z
     askBeforeMerge: z.boolean(),
     blocked: z.boolean(),
     activity: activity.optional(),
+    heldReason: z.string().optional(),
   })
   .meta({ id: "TicketCard" });
 const board = z

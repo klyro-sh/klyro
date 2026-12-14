@@ -1,6 +1,6 @@
 import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
-import type { Decision } from "../decisions/model.js";
+import { optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, failedQuestionPull, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
 import type { EventBus } from "../events/bus.js";
@@ -9,7 +9,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
-import { changeUrl, ticketUrl } from "../refs.js";
+import { changeUrl, parseChangeRef, ticketUrl } from "../refs.js";
 import { formatIssueRef, type IssueRef, toChangeRef, toTicketRef } from "../tickets/ref.js";
 import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
@@ -53,6 +53,8 @@ export interface WebViewDeps {
   readonly clock: Clock;
   /** Stuck workers the clerk raised to the owner (clerk.json). */
   readonly escalations?: () => Promise<readonly Escalation[]>;
+  /** Tickets the clerk holds for the owner's merge approval (clerk.json heldForMerge), lowercased ref to the PR it recorded, if any. */
+  readonly mergeHolds?: () => Promise<ReadonlyMap<string, string | undefined>>;
 }
 
 interface Kept<T> {
@@ -69,11 +71,13 @@ export class WebViews {
 
   async now(options: { refresh?: boolean } = {}): Promise<NowView> {
     const entries = await this.deps.registry.list();
-    const [boards, sessions, health, decisions] = await Promise.all([
+    const [boards, sessions, health, decisions, holds] = await Promise.all([
       Promise.all(entries.map((entry) => this.board(entry, options.refresh === true))),
       this.sessionRows(),
       this.checks(options.refresh === true).then((checks) => checks.map(({ name, status, detail }): HealthItem => ({ name, status, detail }))),
       this.deps.store.list(),
+      // A failed read counts as no hold: an unverified merge item is worse than none.
+      (this.deps.mergeHolds?.() ?? Promise.resolve(new Map<string, string | undefined>())).catch((): ReadonlyMap<string, string | undefined> => new Map()),
     ]);
     const open = decisions.filter((d) => d.status === "open");
     const answered: Decision[] = [];
@@ -103,10 +107,12 @@ export class WebViews {
       for (const t of board.columns.held) {
         // The owner answered; the clerk has yet to act on it.
         if (answered.some((d) => d.posted.ticket?.toLowerCase() === t.ref.toLowerCase())) continue;
+        const link = mergeWait(t, holds, decisions);
+        if (link === undefined) continue;
         needsYou.push({
           kind: "held",
           text: `${t.ref} waits for your merge approval: ${t.title}`,
-          link: "/decisions",
+          link,
           // Without the passkey switch an unsigned go-ahead counts; with it, only the signed answer on Decisions does.
           ...(board.requireSignature ? {} : { actions: [{ id: "approve-merge", label: "Approve merge", issue: t.ref }] }),
         });
@@ -136,7 +142,7 @@ export class WebViews {
     return {
       at: new Date(now).toISOString(),
       needsYou,
-      tracks: boards.map((board) => withActivity(board, sessions.rows)),
+      tracks: boards.map((board) => withHeldReasons(withActivity(board, sessions.rows), answered, holds, decisions)),
       sessions: sessions.rows,
       ...(sessions.error !== undefined ? { sessionsError: sessions.error } : {}),
       health: allHealth,
@@ -356,6 +362,63 @@ function withActivity(board: TrackBoard, rows: readonly SessionRow[]): TrackBoar
       return status === "working" ? { ...card, activity: { state: "no-worker" } } : card;
     });
   return { ...board, columns: { ...board.columns, working: decorate("working"), review: decorate("review") } };
+}
+
+/** The most of an owner's note a held reason shows. */
+const NOTE_MAX = 200;
+
+/**
+ * Where a held ticket waits for the owner's merge approval, or undefined when
+ * it does not. Only the clerk's own record (clerk.json heldForMerge) makes a
+ * ticket wait: any session can post a decision that looks like the clerk's
+ * merge question. The newest such question names the link, unless the owner
+ * answered it "hold"; with none open, the link is the PR the clerk recorded.
+ */
+function mergeWait(t: TicketCard, holds: ReadonlyMap<string, string | undefined>, decisions: readonly Decision[]): string | undefined {
+  const key = t.ref.toLowerCase();
+  if (!holds.has(key)) return undefined;
+  let newest: Decision | undefined;
+  for (const d of decisions) {
+    if (!isClerkMergeQuestion(d) || d.posted.ticket?.toLowerCase() !== key) continue;
+    if (newest === undefined || d.postedAt > newest.postedAt || (d.postedAt === newest.postedAt && d.posted.id > newest.posted.id)) newest = d;
+  }
+  if (newest !== undefined) {
+    if (newest.status === "open" || (newest.status === "answered" && newest.acted === undefined)) return `/decisions?id=${encodeURIComponent(newest.posted.id)}`;
+    if (newest.status === "answered" && newest.acted !== undefined && newest.acted.chosen !== "merge") return undefined;
+  }
+  const pr = holds.get(key);
+  if (pr === undefined) return t.url;
+  try {
+    return changeUrl(parseChangeRef(pr));
+  } catch {
+    return t.url;
+  }
+}
+
+/** Why a held ticket is held, when Klyro knows: the clerk waits on the owner's merge approval, or the owner's last answer about it. */
+function heldReason(t: TicketCard, answered: readonly Decision[], holds: ReadonlyMap<string, string | undefined>, decisions: readonly Decision[]): string | undefined {
+  const key = t.ref.toLowerCase();
+  const settled = answered.some((d) => d.posted.ticket?.toLowerCase() === key);
+  if (!settled && mergeWait(t, holds, decisions) !== undefined) return "waits for your merge approval";
+  let last: Decision | undefined;
+  for (const d of decisions) {
+    if (d.status !== "answered" || d.answer === undefined || d.posted.ticket?.toLowerCase() !== key) continue;
+    if (last?.answer === undefined || d.answer.at > last.answer.at) last = d;
+  }
+  if (last?.answer === undefined) return undefined;
+  const label = optionLabel(last, last.answer.chosen);
+  let note = last.answer.note.trim().replace(/\s+/g, " ");
+  if (note.length > NOTE_MAX) note = `${note.slice(0, NOTE_MAX - 3)}...`;
+  return `held after your answer to ${last.posted.id}: ${label}${note !== "" ? ` - ${note}` : ""}`;
+}
+
+/** Puts the held reason on each held card, in new board objects: the kept boards stay as read. */
+function withHeldReasons(board: TrackBoard, answered: readonly Decision[], holds: ReadonlyMap<string, string | undefined>, decisions: readonly Decision[]): TrackBoard {
+  const held = board.columns.held.map((card): TicketCard => {
+    const reason = heldReason(card, answered, holds, decisions);
+    return reason !== undefined ? { ...card, heldReason: reason } : card;
+  });
+  return { ...board, columns: { ...board.columns, held } };
 }
 
 function toBoard(entry: TrackEntry, view: TrackView): TrackBoard {

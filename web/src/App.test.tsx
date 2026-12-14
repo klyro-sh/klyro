@@ -1015,6 +1015,24 @@ describe("Now", () => {
     expect(screen.getByText("No sessions are running.")).toBeTruthy();
   });
 
+  it("shows a held card's reason as plain text", async () => {
+    at("/now");
+    const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
+    const reason = "<img src=x onerror=alert(1)>";
+    const held = [{ ref: "o/r#4", title: "T4", url: "https://github.com/o/r/issues/4", askBeforeMerge: false, blocked: false, heldReason: reason }];
+    routes["GET /api/now"] = {
+      at: new Date().toISOString(),
+      needsYou: [],
+      tracks: [{ ref: "o/r#1", title: "Cache work", url: "https://github.com/o/r/issues/1", paused: false, requireSignature: true, fresh: true, columns: { ...empty, held } }],
+      sessions: [],
+      health: [],
+    } satisfies NowView;
+    render(<App />);
+    const column = await screen.findByRole("region", { name: "held, 1" });
+    expect(within(column).getByText(reason)).toBeTruthy();
+    expect(column.querySelector("img")).toBeNull();
+  });
+
   it("shows the first 5 review cards per track, the ones that need a look first", async () => {
     at("/now");
     const card = (n: number, extra: Partial<NowView["tracks"][number]["columns"]["review"][number]> = {}) => ({
