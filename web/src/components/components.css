@@ -1,0 +1,78 @@
+/*
+ * Klyro's components (web/src/components/, docs/design.md "Components").
+ * Only tokens, and every state set here, so nothing relies on styles.css.
+ * Every class starts with k-, so none collides with the legacy rules views still use.
+ */
+
+/* Utility. The same rules as .sr-only in styles.css. */
+.k-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Button. */
+.k-button { font: inherit; font-size: var(--text-md); line-height: 1.5; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-6); margin: 0; cursor: pointer; }
+.k-button-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
+.k-button-secondary { border-color: var(--accent); background: transparent; color: var(--accent); }
+.k-button-secondary:hover:enabled { background: var(--accent-soft); }
+.k-button-danger { border-color: var(--bad); background: transparent; color: var(--bad); }
+.k-button-sm { font-size: var(--text-sm); padding: var(--space-1) var(--space-4); }
+.k-button:disabled, .k-button[aria-busy="true"] { opacity: 0.5; cursor: default; }
+.k-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* IconButton. */
+.k-icon-button { font: inherit; line-height: 1; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: 1px solid transparent; color: var(--muted); border-radius: var(--radius-sm); padding: var(--space-2); margin: 0; cursor: pointer; }
+.k-icon-button:hover:enabled { color: var(--text); background: var(--bg); }
+.k-icon-button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.k-icon-button-sm { font-size: var(--text-sm); padding: var(--space-1); }
+.k-icon-button:disabled { opacity: 0.5; cursor: default; }
+.k-icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Fields. */
+.k-field { display: grid; gap: var(--space-2); width: 100%; margin: 0; }
+.k-label { display: inline-flex; align-items: center; gap: var(--space-3); font-size: var(--text-sm); color: var(--text); }
+.k-hint { color: var(--muted); font-size: var(--text-xs); }
+.k-error { color: var(--bad); font-size: var(--text-sm); }
+.k-input { font: inherit; width: 100%; color: var(--text); background: var(--panel); border: 1px solid var(--control-edge); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); margin: 0; }
+textarea.k-input { margin: 0; min-height: 4rem; resize: vertical; }
+.k-input[aria-invalid="true"] { border-color: var(--bad); }
+.k-input:disabled { opacity: 0.5; cursor: default; }
+.k-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-checkbox { accent-color: var(--accent); margin: 0; cursor: pointer; }
+.k-checkbox:disabled { cursor: default; }
+.k-checkbox:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Toggle: a checkbox drawn as a switch, like .switch in styles.css. */
+.k-toggle { appearance: none; flex: none; width: 2.4rem; height: 1.35rem; margin: 0; padding: 0; border: 1px solid var(--control-edge); border-radius: var(--radius-full); background: var(--control-edge); position: relative; cursor: pointer; }
+.k-toggle::after { content: ""; position: absolute; top: 1px; left: 1px; width: calc(1.35rem - 4px); height: calc(1.35rem - 4px); border-radius: var(--radius-full); background: var(--knob); transition: transform 0.12s; }
+.k-toggle:checked { background: var(--accent); border-color: var(--accent); }
+.k-toggle:checked::after { transform: translateX(1.05rem); }
+.k-toggle:disabled { opacity: 0.5; cursor: default; }
+.k-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Badge. */
+.k-badge { display: inline-block; font-size: var(--text-xs); line-height: 1.5; padding: var(--space-1) var(--space-4); border-radius: var(--radius-full); border: 1px solid transparent; }
+.k-badge-neutral { background: var(--bg); color: var(--muted); border-color: var(--line); }
+.k-badge-accent { background: var(--accent-soft); color: var(--accent); }
+.k-badge-good { background: var(--good-soft); color: var(--good); }
+.k-badge-warn { background: var(--warn-soft); color: var(--warn); }
+.k-badge-bad { background: var(--bad-soft); color: var(--bad); }
+
+/* Card. */
+.k-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-6) var(--space-7); margin: 0; }
+.k-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; margin: 0 0 var(--space-4); }
+.k-card-head > h2, .k-card-head > h3 { font-size: var(--text-lg); font-weight: 600; text-transform: none; letter-spacing: normal; color: var(--text); margin: 0; }
+
+/* Table: scrolls inside its region on a narrow screen. */
+.k-table-wrap { overflow-x: auto; max-width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.k-table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.k-table caption { text-align: left; font-weight: 600; padding: var(--space-4) var(--space-5); }
+.k-table th, .k-table td { text-align: left; padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--line); }
+.k-table thead th { color: var(--muted); font-weight: 600; }
+.k-table tbody tr:last-child > * { border-bottom: none; }
+.k-table .k-cell-end { text-align: right; }
+
+/* States. */
+.k-empty { color: var(--muted); padding: var(--space-5); }
+.k-empty > p { margin: 0; }
+.k-loading { color: var(--muted); font-size: var(--text-sm); margin: 0; }
+.k-error-state { background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad); border-radius: var(--radius); padding: var(--space-5); }
+.k-error-state > p { margin: 0 0 var(--space-2); }

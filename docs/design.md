@@ -36,8 +36,8 @@ Every design value lives in one file, [`web/src/tokens.css`](../web/src/tokens.c
 ### Radius, elevation, layers
 
 - `--radius-sm` (6px): buttons, inputs, small boxes. `--radius` (10px): cards, tables, the terminal. `--radius-lg` (14px): large surfaces such as a sheet. `--radius-full`: pills and dots.
-- `--shadow-1`: a surface raised a little, such as a menu. `--shadow-2`: a surface over the page, such as a dialog. Nothing uses them yet: they are for the component library (#166). Today a `--line` border does the work.
-- `--z-base`, `--z-sticky` (menus and sticky bars), `--z-dialog`, `--z-toast`. Today only the card menu uses one (`--z-sticky`); the rest are for the component library (#166). Never a bare number.
+- `--shadow-1`: a surface raised a little, such as a menu. `--shadow-2`: a surface over the page, such as a dialog. Nothing uses them yet: they are for the overlay components (klyro-sh/klyro#202). Today a `--line` border does the work.
+- `--z-base`, `--z-sticky` (menus and sticky bars), `--z-dialog`, `--z-toast`. Today only the card menu uses one (`--z-sticky`); the rest are for the overlay components (klyro-sh/klyro#202). Never a bare number.
 
 ## Themes
 
@@ -50,3 +50,30 @@ Every design value lives in one file, [`web/src/tokens.css`](../web/src/tokens.c
 ## The literal rule
 
 6. Outside `web/src/tokens.css`, no stylesheet under `web/src/` holds a colour literal (`#hex`, `rgb(`, `rgba(`, `hsl(`, `hsla(`, or a CSS named colour; `transparent`, `currentColor` and `inherit` are fine). `font-size`, the size in the `font` shorthand, `padding*`, `margin*`, `gap`, `row-gap`, `column-gap`, `border-radius`, `box-shadow` and `z-index` take only `var(--…)`, `calc()` of tokens, `0`, `auto`, `inherit` or `none`. Layout sizes (`width`, `height`, `max-width`, `min-height`, `vh` and `%` values, border widths, `line-height`) may stay literal. No component sets a colour or size in a `style` attribute. `test/design.test.ts` enforces all of it and names the file, line and property it refuses.
+
+## Components
+
+Klyro has its own small component library in [`web/src/components/`](../web/src/components/), imported from `web/src/components/index.ts`. Its styles are in `components.css`, which `web/src/main.tsx` imports after `styles.css`. Views use these components; a new control is added here first, with its tests, and then used in a view. Every class starts with `k-`, so none collides with the legacy rules in `styles.css` that views still use until they move (klyro-sh/klyro#168, #169). The overlays (Dialog, Menu, Tabs, Toast) are klyro-sh/klyro#202.
+
+| Component | Props | Classes | Tokens |
+| --- | --- | --- | --- |
+| `Button` | `variant?: "primary" \| "secondary" \| "danger"` (primary), `size?: "md" \| "sm"`, `busy?`, native button attributes; `type` defaults to `"button"`; `busy` disables it and sets `aria-busy="true"`, keeping the label | `k-button`, `k-button-primary` / `-secondary` / `-danger`, `k-button-sm` | primary: `--accent` fill and border, `--accent-text`; secondary: transparent, `--accent` text and border, `--accent-soft` on hover; danger: transparent, `--bad` text and border; `--radius-sm`; `--space-3`/`--space-6` with `--text-md`, or `--space-1`/`--space-4` with `--text-sm` |
+| `IconButton` | `label` (its `aria-label`), `children` (the icon, `aria-hidden`), `size?`, `pressed?` (`aria-pressed`), native button attributes | `k-icon-button`, `k-icon-button-sm` | `--muted`; `--text` on `--bg` on hover; `--accent` on `--accent-soft` when pressed; `--radius-sm`; `--space-2` |
+| `TextField` | `label`, `hint?`, `error?`, native `input` attributes, or `textarea` ones with `multiline` | `k-field`, `k-label`, `k-input`, `k-hint`, `k-error` | `--control-edge` border (`--bad` when invalid), `--panel`, `--radius-sm`, `--space-3`/`--space-4`; label `--text-sm`; hint `--muted` `--text-xs`; error `--bad` `--text-sm` |
+| `Select` | `label`, `options`, `value`, `onChange(value)`, `hint?`, `error?`, `disabled?`, `name?`, `className?` | as TextField | as TextField |
+| `Checkbox` | `label`, `checked`, `onChange(checked)`, `hint?`, `disabled?`, `name?`, `className?` | `k-field`, `k-label`, `k-checkbox`, `k-hint` | `accent-color: var(--accent)`, `--space-3` gap |
+| `Toggle` | as Checkbox; a checkbox with `role="switch"` | `k-field`, `k-label`, `k-toggle`, `k-hint` | track `--control-edge` off and `--accent` on, knob `--knob`, `--radius-full` |
+| `Badge` | `tone?: "neutral" \| "accent" \| "good" \| "warn" \| "bad"` (neutral), `children: string` | `k-badge`, `k-badge-<tone>` | each tone's `--X-soft` with `--X` text; neutral `--bg`, `--muted`, `--line` border; `--text-xs`, `--space-1`/`--space-4`, `--radius-full` |
+| `Card` | `title?`, `level?: 2 \| 3` (2), `actions?`, `children`; with a title it is a `section` named by its heading, else a `div` | `k-card`, `k-card-head` | `--panel`, `--line` border, `--radius`, `--space-6`/`--space-7`, `--text-lg` heading |
+| `Table<T>` | `caption`, `captionHidden?`, `columns` (`key`, `header`, `render(row)`, `align?`), `rows`, `rowKey(row)`, `empty?` (an `EmptyState` "Nothing here") | `k-table-wrap` (a focusable region named by the caption), `k-table`, `k-cell-end`, `k-sr-only` | `--panel`, `--line` border and dividers, `--radius`, `--text-sm`, `--muted` headers, `--space-4`/`--space-5` cells |
+| `EmptyState` | `title`, `children?` (detail), `action?` | `k-empty` | `--muted`, `--space-5` |
+| `LoadingState` | `label?` ("Loading…"); `role="status"`, no animation | `k-loading` | `--muted`, `--text-sm` |
+| `ErrorState` | `title?` ("Something went wrong"), `message`, `onRetry?` (a secondary "Try again" button); `role="alert"` | `k-error-state` | `--bad-soft`, `--bad` text and border, `--radius`, `--space-5` |
+
+`test/design.test.ts` checks rules 7 to 11 on `components.css` and on every `.tsx` in the folder:
+
+7. **No reliance on styles.css.** `components.css` sets every state itself. Each focusable class (`k-button`, `k-icon-button`, `k-input`, `k-checkbox`, `k-toggle`, `k-table-wrap`) has its own `:focus-visible` rule, `outline: 2px solid var(--accent); outline-offset: 2px`. `.k-button:disabled` and `.k-button[aria-busy="true"]` get `opacity: 0.5; cursor: default`. `k-icon-button` has a transparent background and border at rest. A `textarea.k-input` has `margin: 0`. `k-sr-only` repeats `.sr-only`.
+8. **Pass-through.** Native attributes go on the control: the `button`, or the field's `input`, `textarea` or `select`. `className` goes on the outermost element (for fields, the `k-field` wrapper), after the component's own classes. Every field id comes from React's `useId`; a caller cannot pass one. With `exactOptionalPropertyTypes`, an optional prop that is passed on is typed `T | undefined`.
+9. **Native elements and keyboard.** Every interactive component renders a native `button`, `input` or `select`, so keyboard use comes from the browser. No component puts `onClick` on a `div` or `span`, or sets a negative `tabIndex`.
+10. **360px.** No `width`, `min-width` or `flex-basis` in `components.css` is above `20rem` or `300px`, and no unit but those two and `%` is used. Fields are `width: 100%` of their container, and a table scrolls inside `k-table-wrap`.
+11. **Safe rendering.** Views feed GitHub text into these components. No component uses `style={{`, `dangerouslySetInnerHTML`, or an `href` or `src` attribute, and text renders only as React children, which React escapes.

@@ -219,3 +219,127 @@ describe("the theme script", async () => {
     expect(themeScriptOrderProblem('<html><head></head><body><script src="/theme.js"></script></body></html>')).toBe("/theme.js is not in <head>");
   });
 });
+
+/** A stylesheet's rules: each selector as written, with its declarations by property. */
+function rules(css: string): Array<{ selectors: string[]; decls: Record<string, string> }> {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...text.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({
+    selectors: (m[1] ?? "").split(",").map((s) => s.trim()),
+    decls: Object.fromEntries(
+      (m[2] ?? "")
+        .split(";")
+        .map((d) => d.trim())
+        .filter((d) => d.includes(":"))
+        .map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim()]),
+    ),
+  }));
+}
+
+/** The declarations of every rule that names `selector`, merged in order. */
+function declsFor(css: string, selector: string): Record<string, string> {
+  return Object.assign({}, ...rules(css).filter((r) => r.selectors.includes(selector)).map((r) => r.decls)) as Record<string, string>;
+}
+
+/** Docs/design.md "Components", rule 7: no width, min-width or flex-basis over 20rem or 300px, and no unit but rem, px and %. */
+function widthViolations(css: string): string[] {
+  const found: string[] = [];
+  for (const rule of rules(css)) {
+    for (const [property, value] of Object.entries(rule.decls)) {
+      if (!["width", "min-width", "flex-basis"].includes(property)) continue;
+      for (const [, n, unit] of value.matchAll(/(-?\d*\.?\d+)([a-z%]*)/gi)) {
+        const amount = Number(n);
+        const u = (unit ?? "").toLowerCase();
+        if (u === "%" || (u === "" && amount === 0)) continue;
+        if (u === "rem" && amount <= 20) continue;
+        if (u === "px" && amount <= 300) continue;
+        found.push(`${rule.selectors.join(", ")} ${property}: ${value}`);
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+/** Docs/design.md "Components", rules 6 and 8, over one component source. */
+function componentSafetyViolations(source: string, file: string): string[] {
+  const checks: Array<[RegExp, string]> = [
+    [/<(div|span)\b[^>]*\bonClick=/g, "onClick on a div or span"],
+    [/\btabIndex=(\{\s*-|"-)/g, "a negative tabIndex"],
+    [/style=\{\{/g, "a style attribute"],
+    [/dangerouslySetInnerHTML/g, "dangerouslySetInnerHTML"],
+    [/\b(href|src)=/g, "an href or src attribute"],
+  ];
+  const found: string[] = [];
+  for (const [pattern, why] of checks) {
+    for (const m of source.matchAll(pattern)) found.push(`${file}:${source.slice(0, m.index).split("\n").length} ${why}`);
+  }
+  return found;
+}
+
+describe("the components", async () => {
+  const COMPONENTS = join(WEB_SRC, "components");
+  const css = await readFile(join(COMPONENTS, "components.css"), "utf8");
+
+  it("give every focusable class its own focus outline", () => {
+    for (const cls of ["k-button", "k-icon-button", "k-input", "k-checkbox", "k-toggle", "k-table-wrap"]) {
+      const decls = declsFor(css, `.${cls}:focus-visible`);
+      expect(decls.outline, cls).toBe("2px solid var(--accent)");
+      expect(decls["outline-offset"], cls).toBe("2px");
+    }
+  });
+
+  it("set every state themselves, not through styles.css", async () => {
+    for (const selector of [".k-button:disabled", '.k-button[aria-busy="true"]']) {
+      expect(declsFor(css, selector), selector).toMatchObject({ opacity: "0.5", cursor: "default" });
+    }
+    const icon = declsFor(css, ".k-icon-button");
+    expect(icon.background).toBe("transparent");
+    expect(icon.border).toMatch(/\btransparent\b/);
+    expect(declsFor(css, "textarea.k-input").margin).toBe("0");
+    const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
+    expect(declsFor(css, ".k-sr-only")).toEqual(declsFor(styles, ".sr-only"));
+  });
+
+  it("keep every width within a 360px screen", () => {
+    expect(widthViolations(css)).toEqual([]);
+    const sample = [
+      ".a { width: 100%; min-width: 20rem; flex-basis: 300px; }",
+      ".b { width: 21rem; }",
+      ".c { min-width: 301px; }",
+      ".d { flex-basis: 30em; }",
+      ".e { width: 50vw; }",
+      ".f { width: calc(1rem + 400px); }",
+    ].join("\n");
+    expect(widthViolations(sample)).toEqual([".b width: 21rem", ".c min-width: 301px", ".d flex-basis: 30em", ".e width: 50vw", ".f width: calc(1rem + 400px)"]);
+  });
+
+  it("render only native controls and text, never markup or links from props", async () => {
+    const files = (await readdir(COMPONENTS)).filter((f) => f.endsWith(".tsx"));
+    expect(files.length).toBeGreaterThan(4);
+    const found = (await Promise.all(files.map(async (f) => componentSafetyViolations(await readFile(join(COMPONENTS, f), "utf8"), f)))).flat();
+    expect(found).toEqual([]);
+    const sample = [
+      "<div onClick={go} />",
+      '<span className="x" onClick={go} />',
+      "<button tabIndex={-1} />",
+      '<a tabIndex="-1" />',
+      "<p style={{ display: 'none' }} />",
+      "<div dangerouslySetInnerHTML={html} />",
+      "<a href={url} />",
+      "<img src={url} />",
+      "<button onClick={go} tabIndex={0} />",
+    ].join("\n");
+    expect(componentSafetyViolations(sample, "x.tsx").sort()).toEqual(
+      [
+        "x.tsx:1 onClick on a div or span",
+        "x.tsx:2 onClick on a div or span",
+        "x.tsx:3 a negative tabIndex",
+        "x.tsx:4 a negative tabIndex",
+        "x.tsx:5 a style attribute",
+        "x.tsx:6 dangerouslySetInnerHTML",
+        "x.tsx:7 an href or src attribute",
+        "x.tsx:8 an href or src attribute",
+      ].sort(),
+    );
+  });
+});
