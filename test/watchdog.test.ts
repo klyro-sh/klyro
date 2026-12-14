@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
@@ -873,7 +873,6 @@ describe("ready-short decision", () => {
 
 describe("watchdog settings, inbox guard and doctor check", () => {
   it("is described in SPEC.md with every cause", async () => {
-    const { readFile } = await import("node:fs/promises");
     const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
     const section = spec.slice(spec.indexOf("### Stall watchdog"), spec.indexOf("### Quality gate"));
     expect(section.length).toBeGreaterThan(100);
