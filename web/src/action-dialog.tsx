@@ -34,11 +34,13 @@ interface Host {
   readonly remote: boolean;
   /** Served over Tailscale with `remote.full` on: the owner's actions show there too. */
   readonly full: boolean;
+  /** Whether the owner's actions show on this page: on localhost, or over Tailscale with `remote.full` on. */
+  readonly canAct: boolean;
   /** Opens the dialog: the command, any inputs, Run and Cancel; then what it did. */
   ask(spec: ActionSpec): void;
 }
 
-const HostContext = createContext<Host>({ remote: false, full: false, ask: () => {} });
+const HostContext = createContext<Host>({ remote: false, full: false, canAct: true, ask: () => {} });
 
 export function useActions(): Host {
   return useContext(HostContext);
@@ -55,6 +57,7 @@ export function ActionHost({ remote, full = false, children }: { remote: boolean
   const host: Host = {
     remote,
     full,
+    canAct: !remote || full,
     ask: (next) => {
       setSpec(next);
       setOpened((n) => n + 1);

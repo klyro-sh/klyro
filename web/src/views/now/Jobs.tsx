@@ -2,8 +2,8 @@ import { useActions } from "../../action-dialog";
 
 /** "Run runner now" and "Run clerk now": each shows what it would do first, then runs on the owner's word. */
 export function Jobs() {
-  const { ask, remote, full } = useActions();
-  if (remote && !full) return null;
+  const { ask, canAct } = useActions();
+  if (!canAct) return null;
   return (
     <>
       <button
