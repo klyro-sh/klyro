@@ -432,7 +432,7 @@ describe("Now view: held tickets", () => {
 
   it("offers Approve merge for a ticket the clerk holds on a track without signatures", async () => {
     const w = await world();
-    await w.registry.setSwitch(parseIssueRef("o/r#1"), "requireSignature", "false");
+    await w.registry.setSwitch(parseTicketRef("o/r#1"), "requireSignature", "false");
     w.setMergeHolds([["o/r#4", "o/r#9"]]);
     await w.store.post(mergeQuestion("merge-4"));
     const { items } = await heldItems(w);
@@ -441,7 +441,7 @@ describe("Now view: held tickets", () => {
 
   it("ignores a forged merge question for a ticket the clerk does not hold", async () => {
     const w = await world();
-    await w.registry.setSwitch(parseIssueRef("o/r#1"), "requireSignature", "false");
+    await w.registry.setSwitch(parseTicketRef("o/r#1"), "requireSignature", "false");
     await w.store.post(mergeQuestion("merge-4"));
     const { items, card } = await heldItems(w);
     expect(items).toEqual([]);
