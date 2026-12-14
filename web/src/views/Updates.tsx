@@ -115,7 +115,7 @@ function Summary({ data, busy, onUpdate }: { data: UpdatesView; busy: "check" | 
 /** One line on auto update (updates.*), and what its last check found. */
 function AutoLine({ auto }: { auto: UpdatesView["auto"] | undefined }) {
   if (auto === undefined) return null;
-  const minutes = `every ${auto.intervalMinutes} minute${auto.intervalMinutes === 1 ? "" : "s"}`;
+  const minutes = `every ${auto.intervalMinutes} minutes`;
   const troubled = auto.failed !== undefined || auto.skips >= AUTO_SKIP_THRESHOLD;
   return (
     <>

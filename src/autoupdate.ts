@@ -7,7 +7,8 @@ import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { withLock } from "./lock.js";
 import { firstLine, PREVIOUS_DIR, short } from "./update.js";
-import { AUTO_OUTCOMES, type AutoOutcome } from "./web/shared.js";
+import type { Assert, Matches } from "./web/schema-checks.js";
+import { AUTO_OUTCOMES, type AutoFailed, type AutoLast, type AutoOutcome } from "./web/shared.js";
 import { type AutoUpdateView, type IsAlive, LAUNCH_LOG, UPDATE_FILES, updateDir, updateRunning, UpdatesService, type UpdatesDeps } from "./updates.js";
 
 /**
@@ -28,11 +29,11 @@ export type { AutoOutcome };
 
 export interface AutoState {
   readonly lastCheckAt?: string;
-  readonly last?: { readonly outcome: AutoOutcome; readonly message: string };
+  readonly last?: AutoLast;
   readonly skips: number;
   /** Why the last counted skip happened; kept while a started run is out, so a warning still names it. */
   readonly skipReason?: string;
-  readonly failed?: { readonly commit: string; readonly at: string; readonly message: string };
+  readonly failed?: AutoFailed;
 }
 
 const autoStateSchema = z.object({
@@ -42,6 +43,8 @@ const autoStateSchema = z.object({
   skipReason: z.string().optional(),
   failed: z.object({ commit: z.string(), at: z.string(), message: z.string() }).optional(),
 });
+// auto.json's schema and AutoState cannot drift apart: this fails to compile when they do.
+export type AutoStateCheck = Assert<Matches<z.infer<typeof autoStateSchema>, AutoState>>;
 
 export function autoFile(stateDir: string): string {
   return join(updateDir(stateDir), UPDATE_FILES.auto);
@@ -74,9 +77,16 @@ async function autoFileExists(stateDir: string): Promise<boolean> {
   );
 }
 
-function stripUndefined(data: z.infer<typeof autoStateSchema>): AutoState {
-  // zod gives an absent key as undefined; AutoState leaves it out (exactOptionalPropertyTypes).
-  return Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)) as unknown as AutoState;
+/** `T` with the keys zod gave as undefined left out, as exactOptionalPropertyTypes wants an absent key. */
+type Defined<T> = { [K in keyof T]: Exclude<T[K], undefined> };
+
+function stripUndefined<T extends object>(data: T): Defined<T> {
+  const defined: Partial<Defined<T>> = {};
+  for (const key of Object.keys(data) as (keyof T)[]) {
+    const value = data[key];
+    if (value !== undefined) defined[key] = value as Defined<T>[typeof key];
+  }
+  return defined as Defined<T>;
 }
 
 /**

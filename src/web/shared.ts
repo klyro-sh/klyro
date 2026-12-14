@@ -433,6 +433,17 @@ export const AUTO_TICK_MINUTES = 10;
 /** What one auto update check found (update/auto.json `last.outcome`). */
 export const AUTO_OUTCOMES = ["current", "started", "skipped", "waiting"] as const;
 export type AutoOutcome = (typeof AUTO_OUTCOMES)[number];
+/** What the last check found, in auto.json and on the Updates page. */
+export interface AutoLast {
+  readonly outcome: AutoOutcome;
+  readonly message: string;
+}
+/** The commit whose update failed, in auto.json and on the Updates page. */
+export interface AutoFailed {
+  readonly commit: string;
+  readonly at: string;
+  readonly message: string;
+}
 
 /** Auto update's settings and state, from the config and update/auto.json. */
 export interface AutoUpdateView {
@@ -441,11 +452,11 @@ export interface AutoUpdateView {
   readonly lastCheckAt?: string;
   /** lastCheckAt plus the interval; absent before the first check. */
   readonly nextCheckAt?: string;
-  readonly last?: { readonly outcome: AutoOutcome; readonly message: string };
+  readonly last?: AutoLast;
   /** Consecutive skips that count toward the doctor's warning. */
   readonly skips: number;
   /** The commit whose update failed; auto update waits for a newer one. */
-  readonly failed?: { readonly commit: string; readonly at: string; readonly message: string };
+  readonly failed?: AutoFailed;
 }
 
 /**
