@@ -84,6 +84,13 @@ describe("dependencyFacts and mergeEvidence", () => {
     const [manyFact = ""] = dependencyFacts([many], 7);
     expect(manyFact).toHaveLength(1000);
     expect(manyFact.endsWith(", resolved from h.example")).toBe(true);
+    // Its last 300 units would start with the second half of an emoji: that half is dropped too.
+    const emoji = `package-lock.json: added x 1.0.0, resolved from ${"😀".repeat(600)}z`;
+    expect(emoji.charCodeAt(emoji.length - 300)).toBeGreaterThanOrEqual(0xdc00);
+    const [emojiFact = ""] = dependencyFacts([emoji], 7);
+    expect(emojiFact).toHaveLength(1000);
+    expect(emojiFact.endsWith("😀z")).toBe(true);
+    expect(emojiFact).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
   });
 
   it("never splits a surrogate pair when it cuts", () => {
