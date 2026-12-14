@@ -86,7 +86,7 @@ Guarantees Klyro relies on:
 
 - A change's head commit, its checks and its reviews are read for the head commit.
 - The merge names the head it expects, so a push after the check is not merged.
-- Only the clerk merges a change, and only at the head it checked.
+- Only the clerk merges a change, and only at the head it checked. This is Klyro's own rule, which the clerk and the plugin's guard enforce, not something the host promises; the host's part is the merge with an expected head above.
 - Klyro sets the commit statuses `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario`, and reads them back for the head with the account that set each, so only a status the owner's own account set counts.
 - The account that opened a change, its base branch and its draft state are readable, so the clerk counts only changes the owner opened, into the repo's default branch, that are not drafts.
 - Each review names its reviewer and whether that reviewer has write access, so only an approval from a writer other than the change's author counts (see "Pipeline", Merge).
