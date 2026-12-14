@@ -230,7 +230,7 @@ function needsYouText(cause: StallCause, session: string, minutes: number): stri
     case "permission-prompt":
       return `${session} has waited ${minutes} min on a Claude Code permission prompt that only you can allow or refuse; open its terminal and answer it`;
     case "usage-limit":
-      return `${session} stopped at the Claude usage limit ${minutes} min ago; once it resets, open its terminal and tell it to carry on`;
+      return `${session} stopped at the Claude usage limit, first seen ${minutes} min ago; once it resets, open its terminal and tell it to carry on`;
     case "gh-login":
       return `${session} needs a GitHub login; run gh auth login in a terminal, then open its terminal and tell it to carry on`;
     case "passkey":
@@ -405,7 +405,7 @@ class Watchdog {
     const text = stall.ownerOnly ? needsYouText(stall.cause, record.name, Math.floor((this.now - entry.since) / 60_000)) : undefined;
     if (text !== undefined) return this.raise(entry, session, activity, text);
     if (stall.cause === "unclassified" && entry.health === undefined) {
-      entry.health = { at: this.now, lines: screenLines(screen), state: activity.state };
+      entry.health = { at: this.now, state: activity.state };
       this.act(`record ${record.name} as stalled (unclassified)`);
     }
   }

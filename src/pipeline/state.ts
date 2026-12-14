@@ -83,8 +83,11 @@ const stallSchema = z.strictObject({
   raisedAt: z.number().optional(),
   /** The id of the decision posted for it. */
   decision: z.string().optional(),
-  /** When it became a health issue, the session's activity state then, and the screen lines shown, with anything secret-looking hidden. */
-  health: z.strictObject({ at: z.number(), lines: z.string(), state: z.enum(ACTIVITY_STATES).optional() }).optional(),
+  /**
+   * When it became a health issue, and the session's activity state then. No screen text is kept: the
+   * `stalls` check reads the screen when it runs. Not strict, so the `lines` an older file kept are dropped.
+   */
+  health: z.object({ at: z.number(), state: z.enum(ACTIVITY_STATES).optional() }).optional(),
 });
 
 export type StallEntry = z.infer<typeof stallSchema>;

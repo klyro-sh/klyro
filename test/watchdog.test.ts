@@ -29,7 +29,7 @@ import { DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js"
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 /** Runs the doctor offline: a fake runner and a fake GitHub. */
-function doctorAt(paths: Awaited<ReturnType<typeof tempPaths>>, now: number) {
+function doctorAt(paths: Awaited<ReturnType<typeof tempPaths>>, now: number, screens: ReadonlyMap<string, string> = new Map()) {
   const body = { data: { viewer: { login: "octo" }, rateLimit: { remaining: 4900, limit: 5000, resetAt: "2026-12-10T13:00:00Z" } } };
   return runDoctor({
     env: { GITHUB_TOKEN: "test-token" },
@@ -39,6 +39,7 @@ function doctorAt(paths: Awaited<ReturnType<typeof tempPaths>>, now: number) {
     nodeVersion: "v26.0.0",
     now,
     github: { fetch: fakeGraphQlFetch({ body }).fetch, throttle: false },
+    readScreen: async (session) => screens.get(session),
   });
 }
 
@@ -417,7 +418,7 @@ describe("stall watchdog in the clerk run", () => {
       state: "idle",
       since: w.t0 - 5 * MIN,
       at: w.t0 + M,
-      text: `${WORKER} stopped at the Claude usage limit 15 min ago; once it resets, open its terminal and tell it to carry on`,
+      text: `${WORKER} stopped at the Claude usage limit, first seen 15 min ago; once it resets, open its terminal and tell it to carry on`,
     });
     expect(report.actions).toContain(`raise ${WORKER} (usage-limit) to Needs you`);
     // The session watch's own item for that worker is replaced.
@@ -566,7 +567,7 @@ describe("stall watchdog in the clerk run", () => {
     expect((await w.state()).watchdog[key]).toMatchObject({ head: "200", since: w.t0 + 7 * MIN, fixes: 0 });
   });
 
-  it("records an unclassified worker's last lines once at the threshold, with its prompt line hidden", async () => {
+  it("marks an unclassified worker once at the threshold, stores no screen text, and the doctor reads its lines live", async () => {
     const w = await world();
     const rows = Array.from({ length: 12 }, (_, i) => `step ${i}`);
     rows.push(`${String.fromCharCode(27)}[2J`, "yz ".repeat(100));
@@ -581,22 +582,28 @@ describe("stall watchdog in the clerk run", () => {
     const health = (await w.state()).watchdog[`session:${WORKER}`]?.health;
     expect(report.actions).toContain(`record ${WORKER} as stalled (unclassified)`);
     expect(health?.at).toBe(w.t0 + M);
-    expect(health?.state).toBe("quiet");
-    const lines = health?.lines.split(" | ") ?? [];
+    expect(health).toEqual({ at: w.t0 + M, state: "quiet" });
+    const stored = JSON.stringify(await w.state());
+    expect(stored).not.toContain("step 11");
+    expect(stored).not.toContain("secret plan");
+
+    const paths = await tempPaths();
+    await mkdir(paths.stateDir, { recursive: true });
+    await writeFile(join(paths.stateDir, "clerk.json"), stored);
+    const screen = w.screens.get(WORKER) ?? "";
+    const doctor = await doctorAt(paths, w.t0 + M + 3 * MIN, new Map([[WORKER, screen]]));
+    const stalls = doctor.find((c) => c.name === "stalls");
+    expect(stalls?.status).toBe("warn");
+    expect(stalls?.detail).toBe(`1 stalled session(s): ${WORKER} (o/r#2): quiet with nothing Klyro can name for 18 min; last lines: ${screenLines(screen)}`);
+    const lines = screenLines(screen).split(" | ");
     expect(lines).toHaveLength(10);
     expect(lines).toContain("\\u001b[2J");
     expect(lines).toContain("(prompt line hidden)");
     expect(lines.find((l) => l.startsWith("yz "))).toHaveLength(200);
-    expect(health?.lines).not.toContain("secret plan");
-
-    const paths = await tempPaths();
-    await mkdir(paths.stateDir, { recursive: true });
-    await writeFile(join(paths.stateDir, "clerk.json"), JSON.stringify(await w.state()));
-    const doctor = await doctorAt(paths, w.t0 + M + 3 * MIN);
-    const stalls = doctor.find((c) => c.name === "stalls");
-    expect(stalls?.status).toBe("warn");
-    expect(stalls?.detail).toContain(`1 stalled session(s): ${WORKER} (o/r#2): quiet with nothing Klyro can name for 18 min; last lines: `);
     expect(stalls?.detail).not.toContain("secret plan");
+
+    const unread = (await doctorAt(paths, w.t0 + M + 3 * MIN)).find((c) => c.name === "stalls");
+    expect(unread?.detail).toBe(`1 stalled session(s): ${WORKER} (o/r#2): quiet with nothing Klyro can name for 18 min; its screen could not be read: klyro session peek ${WORKER}`);
 
     w.screens.set(WORKER, "something else");
     w.at(M + 20 * MIN);
@@ -612,7 +619,7 @@ describe("stall watchdog in the clerk run", () => {
     await w.run();
     w.at(M);
     await w.run();
-    expect((await w.state()).watchdog[`session:${WORKER}`]?.health?.lines).toBe("(the screen could not be read)");
+    expect((await w.state()).watchdog[`session:${WORKER}`]?.health).toEqual({ at: w.t0 + M, state: "idle" });
   });
 
   it("deletes the entry and the item once the worker works again, or the session is gone", async () => {
@@ -977,12 +984,16 @@ describe("watchdog settings, inbox guard and doctor check", () => {
     expect((await doctor()).find((c) => c.name === "stalls")).toEqual({ name: "stalls", status: "ok", detail: "no stalled sessions" });
     const state = emptyState();
     for (let i = 1; i <= 7; i++) {
-      state.watchdog[`session:s${i}`] = { cause: "unclassified", ownerOnly: false, track: TRACK, session: `s${i}`, ticket: `o/r#${i}`, since: now - 20 * MIN, fixes: 0, health: { at: now, lines: "a | b" } };
+      state.watchdog[`session:s${i}`] = { cause: "unclassified", ownerOnly: false, track: TRACK, session: `s${i}`, ticket: `o/r#${i}`, since: now - 20 * MIN, fixes: 0, health: { at: now } };
     }
     // An entry from before the state was recorded reads as idle; a recorded state is printed as it is.
-    state.watchdog["session:s2"] = { ...state.watchdog["session:s2"]!, health: { at: now, lines: "c", state: "stalled" } };
+    state.watchdog["session:s2"] = { ...state.watchdog["session:s2"]!, health: { at: now, state: "stalled" } };
+    // An older file kept the lines in clerk.json: they still load, and are dropped.
+    state.watchdog["session:s3"] = { ...state.watchdog["session:s3"]!, health: { at: now, lines: "old secret" } as never };
     await writeFile(join(paths.stateDir, "clerk.json"), JSON.stringify(state));
-    const check = (await doctor()).find((c) => c.name === "stalls");
+    const screens = new Map(Array.from({ length: 7 }, (_, i) => [`s${i + 1}`, i === 1 ? "c" : "a\nb"] as const));
+    const check = (await doctorAt(paths, now, screens)).find((c) => c.name === "stalls");
+    expect(check?.detail).not.toContain("old secret");
     expect(check?.status).toBe("warn");
     expect(check?.detail.startsWith("7 stalled session(s): s1 (o/r#1): idle with nothing Klyro can name for 20 min; last lines: a | b; ")).toBe(true);
     expect(check?.detail).toContain("; s2 (o/r#2): stalled with nothing Klyro can name for 20 min; last lines: c; ");
