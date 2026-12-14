@@ -199,7 +199,7 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
     const log = join(updateDir(deps.stateDir), LAUNCH_LOG);
     if (current.failed?.commit === target) {
       outcome = "waiting";
-      message = `the update to ${short(target)} failed; waiting for a newer commit or \`klyro update\``;
+      message = waitingMessage(target);
     } else if (current.last?.outcome === "started" && current.lastCheckAt !== undefined && !(await ranSince(deps, current.lastCheckAt))) {
       outcome = "skipped";
       message = `the update started at ${current.lastCheckAt} did not run; see ${log}`;
@@ -219,6 +219,11 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
   });
   const last = written?.last;
   return { line: `auto update: ${redactUrl(last?.message ?? "")}`, ...(last !== undefined ? { outcome: last.outcome } : {}) };
+}
+
+/** What auto update says while it waits on a commit whose update failed. */
+function waitingMessage(commit: string): string {
+  return `the update to ${short(commit)} failed; waiting for a newer commit or \`klyro update\``;
 }
 
 /** What one tick does: record an outcome, or update to a commit. */
@@ -294,7 +299,12 @@ export async function recordRun(stateDir: string, clock: Clock, record: RunRecor
         return { ...rest, skips: 0 };
       }
       case "failed":
-        return { ...current, failed: { commit: record.commit, at: new Date(clock.now()).toISOString(), message: firstLine(record.message).replace(/:$/, "") } };
+        return {
+          ...current,
+          // The page shows last, so it no longer says the update started.
+          last: { outcome: "waiting", message: waitingMessage(record.commit) },
+          failed: { commit: record.commit, at: new Date(clock.now()).toISOString(), message: firstLine(record.message).replace(/:$/, "") },
+        };
       case "skipped":
         return withOutcome(current, "skipped", firstLine(record.message), true);
       case "locked":

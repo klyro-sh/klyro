@@ -254,6 +254,17 @@ describe("the auto update tick", () => {
     expect(await checkAutoUpdate({ paths })).toMatchObject({ status: "ok", detail: `on, every 30 minutes; last checked ${new Date(w.clock.now()).toISOString()}` });
   });
 
+  it("leaves last waiting on the failed commit once a run fails, so the page no longer says it started", async () => {
+    const { root, target } = await behindClone();
+    const w = await world(root);
+    await w.write({ lastCheckAt: new Date(w.clock.now()).toISOString(), last: { outcome: "started", message: `started an update to ${target.slice(0, 7)}` }, skips: 1 });
+    await recordRun(w.stateDir, w.clock, { kind: "failed", commit: target, message: "the build failed" });
+    const state = await w.state();
+    expect(state.last).toEqual({ outcome: "waiting", message: `the update to ${target.slice(0, 7)} failed; waiting for a newer commit or \`klyro update\`` });
+    expect(state.skips).toBe(1);
+    expect(state.failed?.commit).toBe(target);
+  });
+
   it("waits on a commit whose update failed, and starts again once the branch moves", async () => {
     const { root, target } = await behindClone();
     const w = await world(root);
