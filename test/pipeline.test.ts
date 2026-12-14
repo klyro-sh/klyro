@@ -1916,6 +1916,15 @@ describe("clerk", () => {
         expect(await w.typed("result-accepted")).toEqual([]);
       });
 
+      it("lists the track's decisions at most once per run, however many tickets it visits", async () => {
+        const w = await world({ "o/r#2": ["klyro:working"], "o/r#3": ["klyro:working"], "o/r#4": ["klyro:held"], "o/r#5": ["klyro:review"] }, { readyFloor: "0" }, { inbox: true });
+        w.gh.issue("o/r#4").state = "CLOSED";
+        const list = vi.spyOn(w.inbox.store, "list");
+        await w.clerk().run();
+        // The folder-trust watch lists every decision once per run on its own; this counts the track listings.
+        expect(list.mock.calls.filter(([filter]) => filter?.track !== undefined)).toHaveLength(1);
+      });
+
       it("applies a hold on the next run when moving the ticket to held failed", async () => {
         const w = await noPr();
         await w.clerk().run();

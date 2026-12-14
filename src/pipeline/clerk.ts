@@ -7,9 +7,8 @@ import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity } from "../sessions/activity.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { activityText, duration } from "../web/shared.js";
-import type { Brief } from "../tickets/brief.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
-import { RESULT_MARKER } from "../tickets/brief.js";
+import { type Brief, RESULT_MARKER } from "../tickets/brief.js";
 import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue } from "../tickets/ref.js";
 import type { TrackRegistry, TrackSwitches } from "../tracks/registry.js";
 import type { BriefReview, TrackService } from "../tracks/service.js";
@@ -334,6 +333,8 @@ class TrackRun {
   private readonly pending: Array<{ key: string; event: NewEvent }> = [];
   /** Each ticket's brief, read at most once per run and shared by the ships, scenario, risk and acceptance checks; a failed read fails them all. */
   private readonly briefs = new Map<string, ReturnType<TrackService["readBrief"]>>();
+  /** The clerk's acceptance questions on this track, listed from the store at most once per run. */
+  private acceptQuestions: Promise<Decision[]> | undefined;
 
   constructor(
     private readonly deps: ClerkDeps,
@@ -363,6 +364,19 @@ class TrackRun {
       this.briefs.set(key, read);
     }
     return read;
+  }
+
+  /**
+   * The clerk's acceptance questions for one ticket, from one listing of the
+   * track's decisions per run. A question this run withdrew may still show as
+   * open; withdrawing it again changes nothing.
+   */
+  private async acceptQuestionsOf(ticket: Ticket): Promise<Decision[]> {
+    const inbox = this.deps.inbox;
+    if (inbox === undefined) return [];
+    this.acceptQuestions ??= inbox.store.list({ track: formatIssueRef(this.track) }).then((all) => all.filter(isClerkAcceptQuestion));
+    const t = formatIssueRef(ticket.ref).toLowerCase();
+    return (await this.acceptQuestions).filter((d) => d.posted.ticket?.toLowerCase() === t);
   }
 
   /** Queues an event unless one with this key was already sent or queued. */
@@ -1107,10 +1121,7 @@ class TrackRun {
   private async hasAcceptAnswer(ticket: Ticket): Promise<boolean> {
     const inbox = this.deps.inbox;
     if (inbox === undefined) return false;
-    const t = formatIssueRef(ticket.ref).toLowerCase();
-    return (await inbox.store.list({ track: formatIssueRef(this.track), status: "answered" })).some(
-      (d) => d.posted.ticket?.toLowerCase() === t && isClerkAcceptQuestion(d) && d.answer?.chosen === "accept",
-    );
+    return (await this.acceptQuestionsOf(ticket)).some((d) => d.status === "answered" && d.answer?.chosen === "accept");
   }
 
   /** The question that asks the owner to accept a result. Only fixed words, refs, ids, URLs and a risk level go in: no comment or brief text. */
@@ -1182,10 +1193,8 @@ class TrackRun {
   private async withdrawAcceptQuestions(ticket: Ticket, keep: string | undefined, reason: string, unansweredOnly = false): Promise<void> {
     const inbox = this.deps.inbox;
     if (inbox === undefined) return;
-    const t = formatIssueRef(ticket.ref).toLowerCase();
-    for (const decision of await inbox.store.list({ track: formatIssueRef(this.track) })) {
-      if (decision.posted.ticket?.toLowerCase() !== t) continue;
-      if (!isClerkAcceptQuestion(decision) || decision.status === "withdrawn" || decision.acted !== undefined) continue;
+    for (const decision of await this.acceptQuestionsOf(ticket)) {
+      if (decision.status === "withdrawn" || decision.acted !== undefined) continue;
       if (unansweredOnly && decision.status !== "open") continue;
       const id = decision.posted.id;
       if (keep !== undefined && (id === keep || (id.startsWith(`${keep}-`) && /^\d+$/.test(id.slice(keep.length + 1))))) continue;
