@@ -89,40 +89,41 @@ function isRisky(line: string): boolean {
   return markerTail(line) !== undefined;
 }
 
-/** The rest of a line, after its file, that the detector writes for a hand check; package names never make one. */
-const HAND_CHECK_LINES = [
-  /^removed; check it by hand$/,
-  /^changed, but GitHub sent no diff to read \(too large\); check it by hand$/,
-  /^changed \(\d+ lines added, \d+ removed\); check it by hand$/,
-  /^script "[^"]*" changed; check it by hand$/,
-];
+/** The hand-check line forms only `touched` and `packageJson` write. */
+const TOUCHED_LINE = /^changed \(\d+ lines added, \d+ removed\); check it by hand$/;
+const SCRIPT_LINE = /^script "[^"]*" changed; check it by hand$/;
 
-/** A package-lock name (nested ones joined by " > ") and a version: neither holds a comma or a space. */
-const LOCK_NAME = String.raw`(?:@[\w.~-]+\/)?[\w.~-]+(?: > (?:@[\w.~-]+\/)?[\w.~-]+)*`;
-const LOCK_VERSION = String.raw`[\w.+-]+`;
-/** The package-lock line forms, each ending with the hosts `packageLock` writes right after the version. */
-const RESOLVED_LINES = [
-  new RegExp(`^added ${LOCK_NAME} ${LOCK_VERSION}(${RESOLVED_FROM}.+)$`),
-  new RegExp(`^${LOCK_NAME} (?:${LOCK_VERSION}|\\(unknown\\)) -> (?:${LOCK_VERSION}|\\(unknown\\))(${RESOLVED_FROM}.+)$`),
-  new RegExp(`^${LOCK_NAME} ${LOCK_VERSION}: resolved or integrity changed(${RESOLVED_FROM}.+)$`),
-];
-const LOCK_FILE = /(?:^|\/)(?:package-lock|npm-shrinkwrap)\.json$/;
+/**
+ * A line's file and the rest: the shortest start, up to a ": ", that a
+ * detector reads. A path may hold ": " itself; a package name after the
+ * file cannot change which detector wrote the line.
+ */
+function lineParts(line: string): { detector: Detector; rest: string } | undefined {
+  for (let at = line.indexOf(": "); at !== -1; at = line.indexOf(": ", at + 1)) {
+    const file = line.slice(0, at);
+    const detector = DETECTORS.find((d) => d.match.test(file));
+    if (detector !== undefined) return { detector, rest: line.slice(at + 2) };
+  }
+  return undefined;
+}
 
 /**
  * The end of a marked line that names why it is marked: the hand check, or
  * the unusual hosts it resolves from. Undefined for a line that is not marked.
  */
 export function markerTail(line: string): string | undefined {
-  // Only the shapes the detector writes count, so a package name cannot forge a mark.
-  const split = line.indexOf(": ");
-  if (split === -1) return undefined;
-  const file = line.slice(0, split);
-  const rest = line.slice(split + 2);
-  if (HAND_CHECK_LINES.some((shape) => shape.test(rest))) return HAND_CHECK;
-  if (!LOCK_FILE.test(file)) return undefined;
-  for (const shape of RESOLVED_LINES) {
-    const match = shape.exec(rest);
-    if (match !== null) return match[1];
+  // Only a form the line's own detector writes counts, so a package name cannot forge a mark.
+  const parts = lineParts(line);
+  if (parts === undefined) return undefined;
+  const { detector, rest } = parts;
+  if (rest === `changed, but GitHub sent no diff to read (too large)${HAND_CHECK}`) return HAND_CHECK;
+  if (rest === `removed${HAND_CHECK}` && detector.removalCounts === true) return HAND_CHECK;
+  if (detector.read === touched && TOUCHED_LINE.test(rest)) return HAND_CHECK;
+  if (detector.read === packageJson && SCRIPT_LINE.test(rest)) return HAND_CHECK;
+  // A lockfile is the PR's own text: a host named in it counts wherever packageLock put it.
+  if (detector.read === packageLock) {
+    const at = rest.indexOf(RESOLVED_FROM);
+    if (at !== -1) return rest.slice(at);
   }
   return undefined;
 }

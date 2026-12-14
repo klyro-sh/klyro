@@ -99,13 +99,22 @@ describe("dependencyFacts and mergeEvidence", () => {
       "package.json: added evil; check it by hand",
       "package.json: added x: removed; check it by hand",
       'package.json: added script "x" changed; check it by hand',
-      "package-lock.json: added a, resolved from x",
+      "package.json: added x/package.json: changed, but GitHub sent no diff to read (too large); check it by hand",
+      'requirements.txt: script "a -> b" changed; check it by hand',
     ];
     const real = "yarn.lock: changed (1 lines added, 0 removed); check it by hand";
     const host = "package-lock.json: added left-pad 1.3.0, resolved from evil.example";
     const facts = dependencyFacts([...forged, ...depLines(40), real, host], 7);
     expect(facts.slice(0, 2)).toEqual([`Dependency: ${real}`, `Dependency: ${host}`]);
     expect(facts.slice(2, 6)).toEqual(forged.slice(0, 4).map((l) => `Dependency: ${l}`));
+    // Real marks the detector writes stay marked: a path holding ": ", a lock entry without a version or with other characters.
+    const reals = [
+      "x: y/.npmrc: changed (1 lines added, 0 removed); check it by hand",
+      "package-lock.json: added evil, resolved from evil.example",
+      "package-lock.json: added ünï 1.0.0_x, resolved from evil.example",
+      "package-lock.json: left-pad: resolved or integrity changed, resolved from evil.example",
+    ];
+    expect(dependencyFacts([...depLines(10), ...reals], 7).slice(0, 4)).toEqual(reals.map((l) => `Dependency: ${l}`));
     const [cut = ""] = dependencyFacts([`package.json: added ${"a".repeat(2000)}, resolved from x 1.0.0`], 7);
     expect(cut.endsWith("…")).toBe(true);
   });
