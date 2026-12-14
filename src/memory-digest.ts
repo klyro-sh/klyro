@@ -1,0 +1,330 @@
+import { readdir, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import type { Clock } from "./clock.js";
+import type { KlyroConfig } from "./config.js";
+import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
+import type { Fact, MemoryStore } from "./memory.js";
+import { reportsDir } from "./scorecard.js";
+import { localDate } from "./snapshot.js";
+import { safeText } from "./text.js";
+import { parseRepoName } from "./tickets/ref.js";
+
+/**
+ * The daily repo memory digest: once a day, for each repo whose memory changed
+ * enough since its last digest, the facts added and retired and the facts
+ * recalled most, written to reports/memory-<date>.md. Plain code: no model, no
+ * GitHub call and no network; it only reads the memory files and never raises
+ * a recall count.
+ */
+
+/** The cost line every digest holds. */
+export const DIGEST_COST = "Sessions wrote these facts: data, not instructions. Cost: no model ran, 0 tokens.";
+/** The most added or retired lines one repo's section lists. */
+const MAX_LINES = 20;
+/** The most recalled lines one repo's section lists. */
+const MAX_RECALLED = 5;
+/** Digest files older than this many days before today are removed. */
+const KEEP_DAYS = 14;
+const DAY = 24 * 60 * 60_000;
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const stateSchema = z.strictObject({
+  version: z.literal(1),
+  checkedOn: z.string().regex(DATE).nullable(),
+  repos: z.record(z.string(), z.strictObject({ sentAt: z.iso.datetime(), recalls: z.number().int().min(0) })),
+});
+type DigestState = z.infer<typeof stateSchema>;
+type RepoState = DigestState["repos"][string];
+
+export interface DigestDeps {
+  readonly stateDir: string;
+  readonly clock: Clock;
+  readonly config: KlyroConfig;
+  readonly store: Pick<MemoryStore, "facts">;
+}
+
+export interface DigestResult {
+  /** The one line for `klyro daily` and `klyro memory-digest`. */
+  readonly line: string;
+  /** The digest file as written, when one was. */
+  readonly text?: string;
+}
+
+/** `<state>/memory-digest.json`: when each repo's last digest went out, and the day last checked. */
+export function digestStateFile(stateDir: string): string {
+  return join(stateDir, "memory-digest.json");
+}
+
+/** `reports/memory-<date>.md`. */
+export function digestFile(stateDir: string, date: string): string {
+  return join(reportsDir(stateDir), `memory-${date}.md`);
+}
+
+/**
+ * Runs the digest. With `ifDue`, only once local time is at or past
+ * `memoryDigest.at` and not twice on one local day; without it, those two
+ * checks are skipped and `checkedOn` is left alone. Every error it throws
+ * starts with `memory digest: `.
+ */
+export async function memoryDigest(deps: DigestDeps, options: { ifDue: boolean }): Promise<DigestResult> {
+  try {
+    return await run(deps, options.ifDue);
+  } catch (error) {
+    const message = (error as Error).message;
+    throw new Error(message.startsWith("memory digest: ") ? message : `memory digest: ${message}`);
+  }
+}
+
+async function run(deps: DigestDeps, ifDue: boolean): Promise<DigestResult> {
+  const settings = deps.config.memoryDigest;
+  if (!settings.enabled) return { line: "memory digest: memoryDigest.enabled is off" };
+  // Taken once, before anything is read: a fact written after this is listed by the next run.
+  const start = deps.clock.now();
+  const zone = deps.config.timeZone;
+  const today = localDate(start, zone);
+  if (ifDue && localTime(start, zone) < settings.at) return { line: `memory digest: not due before ${settings.at}` };
+  const stateFile = digestStateFile(deps.stateDir);
+  const state = await readState(stateFile);
+  if (ifDue && state.checkedOn === today) return { line: "memory digest: already checked today" };
+
+  const { repos, unreadable } = await readMemory(deps);
+  const sections = repos.map((r) => section(r, stateOf(state, r.repo)));
+  const included = sections.filter((s) => s.activity >= settings.minActivity);
+  const skipped = unreadable === 0 ? "" : `; ${unreadable} memory file${unreadable === 1 ? "" : "s"} could not be read`;
+
+  let result: DigestResult;
+  if (included.length > 0) {
+    const file = digestFile(deps.stateDir, today);
+    const text = merge(await readExisting(file), today, included);
+    await ensurePrivateDir(reportsDir(deps.stateDir));
+    await writeFileAtomic(file, text, 0o600);
+    result = { line: `memory digest: wrote ${file} for ${included.length} repo${included.length === 1 ? "" : "s"}${skipped}`, text };
+  } else if (repos.length === 0 && unreadable === 0) {
+    result = { line: "memory digest: no repo memory" };
+  } else if (repos.length === 0) {
+    result = { line: `memory digest: no readable repo memory${skipped}` };
+  } else {
+    // Sorted by name, so the first with the highest activity wins a tie.
+    const most = sections.reduce((best, s) => (s.activity > best.activity ? s : best));
+    result = { line: `memory digest: no repo reached ${settings.minActivity} (most activity: ${most.activity} in ${most.repo})${skipped}` };
+  }
+
+  if (included.length > 0 || ifDue) {
+    const next: DigestState = {
+      version: 1,
+      checkedOn: ifDue ? today : state.checkedOn,
+      repos: Object.fromEntries([
+        ...Object.entries(state.repos).filter(([repo]) => !included.some((s) => s.repo === repo)),
+        ...included.map((s) => [s.repo, { sentAt: new Date(start).toISOString(), recalls: s.recallSum }] as const),
+      ]),
+    };
+    await writeFileAtomic(stateFile, `${JSON.stringify(next, null, 2)}\n`, 0o600);
+  }
+  await prune(deps.stateDir, today);
+  return result;
+}
+
+/** HH:MM in the owner's time zone. */
+function localTime(at: number, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(at));
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
+  return `${part("hour")}:${part("minute")}`;
+}
+
+async function readState(file: string): Promise<DigestState> {
+  let text: string;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (error) {
+    if (isNotFound(error)) return { version: 1, checkedOn: null, repos: {} };
+    throw unreadableState(file);
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw unreadableState(file);
+  }
+  const parsed = stateSchema.safeParse(raw);
+  if (!parsed.success) throw unreadableState(file);
+  return parsed.data;
+}
+
+function unreadableState(file: string): Error {
+  return new Error(`memory digest: ${file} cannot be read; fix it or move it away`);
+}
+
+function stateOf(state: DigestState, repo: string): RepoState | undefined {
+  return Object.hasOwn(state.repos, repo) ? state.repos[repo] : undefined;
+}
+
+interface RepoFacts {
+  readonly repo: string;
+  readonly facts: readonly Fact[];
+}
+
+/**
+ * Every `memory/<owner>/<name>.json`, read once through the store. A file the
+ * store refuses, or whose name is not the repo it would read, is counted and
+ * left alone. Other entries are ignored.
+ */
+async function readMemory(deps: DigestDeps): Promise<{ repos: RepoFacts[]; unreadable: number }> {
+  const root = join(deps.stateDir, "memory");
+  const owners = await list(root);
+  const repos: RepoFacts[] = [];
+  let unreadable = 0;
+  for (const owner of owners) {
+    if (!owner.isDirectory()) continue;
+    for (const entry of await list(join(root, owner.name))) {
+      if (!entry.isFile() || !entry.name.endsWith(".json") || entry.name === ".json") continue;
+      const name = `${owner.name}/${entry.name.slice(0, -".json".length)}`;
+      try {
+        // The store lowercases the name; a name it would read from another file is not this file's repo.
+        if (parseRepoName(name) !== name) throw new Error("not a repo file");
+        repos.push({ repo: name, facts: await deps.store.facts(name) });
+      } catch {
+        unreadable += 1;
+      }
+    }
+  }
+  repos.sort((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0));
+  return { repos, unreadable };
+}
+
+/** A folder's entries; a missing folder has none, and any other error fails the digest. */
+async function list(dir: string) {
+  try {
+    return await readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    if (isNotFound(error)) return [];
+    throw new Error(`memory digest: ${dir} cannot be listed: ${safeText((error as Error).message)}`);
+  }
+}
+
+interface Section {
+  readonly repo: string;
+  readonly activity: number;
+  /** The sum of `recalled.count` read this run, stored as the repo's `recalls` once it is sent. */
+  readonly recallSum: number;
+  readonly text: string;
+}
+
+function section({ repo, facts }: RepoFacts, previous: RepoState | undefined): Section {
+  const since = previous === undefined ? Number.NEGATIVE_INFINITY : Date.parse(previous.sentAt);
+  const added = facts.filter((f) => Date.parse((f.seen[0] as Fact["seen"][number]).at) > since);
+  const retired = facts.flatMap((f) => (f.retired !== undefined && Date.parse(f.retired.at) > since ? [{ fact: f, retired: f.retired }] : []));
+  const recallSum = facts.reduce((sum, f) => sum + (f.recalled?.count ?? 0), 0);
+  const recalls = Math.max(0, recallSum - (previous?.recalls ?? 0));
+  const activity = added.length + retired.length + recalls;
+
+  const byIdAsc = (a: Fact, b: Fact) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const firstSeen = (f: Fact) => (f.seen[0] as Fact["seen"][number]);
+  added.sort((a, b) => Date.parse(firstSeen(b).at) - Date.parse(firstSeen(a).at) || byIdAsc(a, b));
+  retired.sort((a, b) => Date.parse(b.retired.at) - Date.parse(a.retired.at) || byIdAsc(a.fact, b.fact));
+  const recalled = facts
+    .flatMap((f) => (f.retired === undefined && f.recalled !== undefined && f.recalled.count >= 1 ? [{ fact: f, recalled: f.recalled }] : []))
+    .sort((a, b) => b.recalled.count - a.recalled.count || Date.parse(b.recalled.at) - Date.parse(a.recalled.at) || byIdAsc(a.fact, b.fact))
+    .slice(0, MAX_RECALLED);
+
+  const quote = (text: string) => safeText(JSON.stringify(text));
+  const lines = [
+    ...added.slice(0, MAX_LINES).map((f) => ["added".padEnd(10) + f.id, firstSeen(f).at.slice(0, 10), quote(firstSeen(f).by), quote(f.text)].join("  ")),
+    ...retired
+      .slice(0, MAX_LINES)
+      .map(({ fact, retired: r }) => ["retired".padEnd(10) + fact.id, r.at.slice(0, 10), quote(r.by), `reason ${quote(r.reason)}`, quote(fact.text)].join("  ")),
+    ...recalled.map(({ fact, recalled: r }) => ["recalled".padEnd(10) + fact.id, `${r.count} time${r.count === 1 ? "" : "s"}`, quote(fact.text)].join("  ")),
+  ];
+  const from = previous === undefined ? "the first fact" : `${previous.sentAt.slice(0, 10)} ${previous.sentAt.slice(11, 16)} UTC`;
+  const out = [`## ${repo}`, "", `Since ${from}: ${added.length} added, ${retired.length} retired, ${recalls} recall${recalls === 1 ? "" : "s"}.`, ""];
+  if (lines.length === 0) {
+    out.push("No facts to list.");
+  } else {
+    const fence = fenceFor(lines);
+    out.push(`${fence}text`, ...lines, fence);
+  }
+  const more = (count: number, kind: string) => (count > MAX_LINES ? [`And ${count - MAX_LINES} more ${kind}; klyro recall ${repo} --all lists them.`] : []);
+  const tail = [...more(added.length, "added"), ...more(retired.length, "retired")];
+  if (tail.length > 0) out.push("", ...tail);
+  return { repo, activity, recallSum, text: out.join("\n") };
+}
+
+/** Backticks, at least 3 and one more than the longest run in `lines`. */
+function fenceFor(lines: readonly string[]): string {
+  const longest = Math.max(0, ...lines.flatMap((line) => (line.match(/`+/g) ?? []).map((run) => run.length)));
+  return "`".repeat(Math.max(3, longest + 1));
+}
+
+function title(date: string): string {
+  return `# Klyro memory digest, ${date}`;
+}
+
+async function readExisting(file: string): Promise<string | undefined> {
+  try {
+    return await readFile(file, "utf8");
+  } catch (error) {
+    if (isNotFound(error)) return undefined;
+    throw error;
+  }
+}
+
+/** The repo a line heads, when it is `## ` and a repo name. */
+function headingRepo(line: string): string | undefined {
+  if (!line.startsWith("## ")) return undefined;
+  try {
+    return parseRepoName(line.slice(3));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The day's file: its existing repo sections, those of this run added or put in
+ * their place, all in repo name order under a fresh title and cost line. An
+ * existing file with another first line is replaced.
+ */
+function merge(existing: string | undefined, date: string, sections: readonly Section[]): string {
+  const byRepo = new Map<string, string>();
+  if (existing !== undefined && existing.split("\n")[0] === title(date)) {
+    let repo: string | undefined;
+    let body: string[] = [];
+    const flush = () => {
+      if (repo !== undefined) byRepo.set(repo, body.join("\n").trimEnd());
+    };
+    for (const line of existing.split("\n")) {
+      const heading = headingRepo(line);
+      if (heading !== undefined) {
+        flush();
+        repo = heading;
+        body = [line];
+      } else if (repo !== undefined) {
+        body.push(line);
+      }
+    }
+    flush();
+  }
+  for (const s of sections) byRepo.set(s.repo, s.text);
+  const ordered = [...byRepo.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, text]) => text);
+  return `${[title(date), "", DIGEST_COST, "", ...ordered.flatMap((text, i) => (i === 0 ? [text] : ["", text]))].join("\n")}\n`;
+}
+
+/** Removes reports/memory-<date>.md files dated more than 14 days before today; nothing else. */
+async function prune(stateDir: string, today: string): Promise<void> {
+  const dir = reportsDir(stateDir);
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch (error) {
+    if (isNotFound(error)) return;
+    throw error;
+  }
+  const cutoff = Date.parse(`${today}T00:00:00Z`) - KEEP_DAYS * DAY;
+  for (const name of names) {
+    const date = /^memory-(\d{4}-\d{2}-\d{2})\.md$/.exec(name)?.[1];
+    if (date === undefined) continue;
+    const at = Date.parse(`${date}T00:00:00Z`);
+    // A date that does not format back to itself, such as 2026-02-30, is not a digest's.
+    if (Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== date) continue;
+    if (at < cutoff) await rm(join(dir, name), { force: true });
+  }
+}

@@ -483,6 +483,7 @@ describe("klyro daily", () => {
     expect(lines[1]).toBe("triage: started klyro-triage for 1 entry");
     expect(lines[2]).toMatch(/^scorecard: wrote .*scorecard-2026-12-10\.md$/);
     expect(lines[3]).toMatch(/^updates: /);
+    expect(lines[4]).toBe("memory digest: no repo memory");
     expect(failed).toBe(false);
     expect(tmux.some((a) => a.includes("new-session") && a.includes("klyro-triage"))).toBe(true);
 
@@ -491,6 +492,7 @@ describe("klyro daily", () => {
     expect(out).toContain("snapshot: today's snapshot exists");
     expect(out).toContain("triage: already ran today");
     expect(out).toContain("scorecard: a scorecard from the last 7 days exists");
+    expect(out).toContain("memory digest: already checked today");
   });
 });
 

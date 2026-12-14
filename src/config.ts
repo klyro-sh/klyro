@@ -141,6 +141,16 @@ export const configSchema = z.strictObject({
         .default(null),
     })
     .prefault({}),
+  memoryDigest: z
+    .strictObject({
+      /** Write the daily repo memory digest to reports/memory-<date>.md. */
+      enabled: z.boolean().default(true),
+      /** The local time, in timeZone, from which the hourly job writes the day's digest. */
+      at: clockTime.default("09:00"),
+      /** The activity (facts added, facts retired and new recalls) a repo needs since its last digest to be listed. */
+      minActivity: z.number().int().min(1).max(1000).default(3),
+    })
+    .prefault({}),
   remote: z
     .strictObject({
       /** Serve Klyro to the owner's other devices over Tailscale, through `tailscale serve`. */

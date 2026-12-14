@@ -123,6 +123,16 @@ describe("config", () => {
     expect(configChangeSigned("remote")).toBe(true);
   });
 
+  it("defaults the memory digest and validates its settings", () => {
+    expect(parseConfig({}).memoryDigest).toEqual({ enabled: true, at: "09:00", minActivity: 3 });
+    expect(setConfigValue({}, "memoryDigest.at", "18:30")).toEqual({ memoryDigest: { at: "18:30" } });
+    expect(setConfigValue({}, "memoryDigest.minActivity", "5")).toEqual({ memoryDigest: { minActivity: 5 } });
+    expect(() => setConfigValue({}, "memoryDigest.at", "25:00")).toThrow("must be a 24-hour time such as 23:00");
+    expect(() => setConfigValue({}, "memoryDigest.minActivity", "0")).toThrow(ConfigError);
+    expect(() => setConfigValue({}, "memoryDigest.minActivity", "1001")).toThrow(ConfigError);
+    expect(configChangeSigned("memoryDigest.minActivity")).toBe(false);
+  });
+
   it("refuses keys that are not settings and does not mutate the input", () => {
     const raw = { maxWorkingSessions: 3 };
     expect(() => setConfigValue(raw, "nope", "1")).toThrow(/not a setting/);

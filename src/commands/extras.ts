@@ -3,8 +3,9 @@ import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { type KlyroConfig, loadConfig } from "../config.js";
-import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, findingStore, settingsService, trackRegistry, updatesService } from "../context.js";
+import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, findingStore, memoryStore, settingsService, trackRegistry, updatesService } from "../context.js";
 import { FRICTION_STATUSES, type FrictionEntry, type FrictionStatus, FrictionLog, OUTCOMES, type Outcome } from "../friction.js";
+import { memoryDigest } from "../memory-digest.js";
 import { writeScorecard } from "../scorecard.js";
 import { TRIAGE_SESSION } from "../sessions/service.js";
 import { readTokenCost, tokenCostLines } from "../token-cost.js";
@@ -212,6 +213,17 @@ export async function scorecardIfDue(deps: ContextDeps, ifDue: boolean, days = 7
   return { line: result.file !== undefined ? `scorecard: wrote ${result.file}` : `scorecard: ${result.skipped ?? "skipped"}`, ...(result.text !== undefined ? { text: result.text } : {}) };
 }
 
+/** The repo memory digest; `ifDue` is the daily step. Code only: no model runs. */
+export async function memoryDigestIfDue(deps: ContextDeps, ifDue: boolean): Promise<{ line: string; text?: string }> {
+  let config: KlyroConfig;
+  try {
+    config = (await loadConfig(deps.paths.configFile)).config;
+  } catch (error) {
+    throw new Error(`memory digest: ${(error as Error).message}`);
+  }
+  return memoryDigest({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock, config, store: memoryStore(deps) }, { ifDue });
+}
+
 /** The `--days` of a report. */
 function reportDays(text: string): number {
   const days = Number(text);
@@ -320,6 +332,17 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
     });
 
   program
+    .command("memory-digest")
+    .description("Write the repo memory digest: facts added, retired and recalled since each repo's last digest")
+    .option("--if-due", "only at or after memoryDigest.at, and once a day")
+    .action(async (options: { ifDue?: boolean }) => {
+      const result = await memoryDigestIfDue(deps, options.ifDue === true);
+      // The file is written escaped; printed as is, it equals the file.
+      if (result.text !== undefined) io.out(result.text);
+      print(result.line);
+    });
+
+  program
     .command("stats")
     .description("Print what Klyro's sessions spent: model requests and tokens per role and helper agent")
     .option("--cost", "the token cost report, the only one there is")
@@ -331,10 +354,10 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
 
   program
     .command("daily")
-    .description("What the hourly job runs: today's snapshot, the triage and the weekly scorecard, each only when due")
+    .description("What the hourly job runs: today's snapshot, the triage, the weekly scorecard and the memory digest, each only when due")
     .action(async () => {
       let failed = false;
-      for (const step of [() => snapshotIfDue(deps, true), () => triageIfDue(deps, true), async () => (await scorecardIfDue(deps, true)).line, () => checkForUpdates(deps)]) {
+      for (const step of [() => snapshotIfDue(deps, true), () => triageIfDue(deps, true), async () => (await scorecardIfDue(deps, true)).line, () => checkForUpdates(deps), async () => (await memoryDigestIfDue(deps, true)).line]) {
         try {
           print(await step());
         } catch (error) {
