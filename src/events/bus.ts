@@ -5,7 +5,8 @@ import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
-import { formatIssueRef, type IssueRef } from "../tickets/ref.js";
+import { ticketPathSegments } from "../refs.js";
+import { formatIssueRef, type IssueRef, toTicketRef } from "../tickets/ref.js";
 
 /** What happened. Managers read these and decide what to do next. */
 export const EVENT_TYPES = [
@@ -58,7 +59,7 @@ export type EventType = (typeof EVENT_TYPES)[number];
 
 const eventSchema = z.strictObject({
   /** Counts up from 1 within one track's log; never reused, even after trimming. */
-  id: z.number().int().min(1),
+  id: z.int().min(1),
   at: z.iso.datetime(),
   type: z.enum(EVENT_TYPES),
   track: z.string(),
@@ -204,7 +205,7 @@ export class EventBus {
 
 /** A file name for a track: `owner__repo__n`, lowercased, with only safe characters. */
 export function trackKey(ref: IssueRef): string {
-  return `${ref.owner}__${ref.repo}__${ref.number}`.toLowerCase().replace(/[^a-z0-9_.-]/g, "-");
+  return ticketPathSegments(toTicketRef(ref)).join("__").toLowerCase().replace(/[^a-z0-9_.-]/g, "-");
 }
 
 function lines(events: readonly KlyroEvent[]): string {

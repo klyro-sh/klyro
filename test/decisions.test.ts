@@ -155,6 +155,30 @@ describe("passkey signing", () => {
     await expect(w.signer.registrationOptions()).rejects.toThrow(/already registered/);
   });
 
+  it("offers the inventory's passkey algorithms, in its order", async () => {
+    const w = await world();
+    const options = await w.signer.registrationOptions();
+    expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([-48, -8, -7, -257]);
+  });
+
+  it("refuses a passkey whose algorithm is outside the inventory", async () => {
+    const w = await world();
+    const registration = new SoftAuthenticator().register(await w.signer.registrationOptions());
+    // Relabel the COSE key's alg from ES256 (-7) to ES384 (-35): CBOR map {1: 2, 3: -7} becomes {1: 2, 3: -35}.
+    const att = Buffer.from(registration.response.attestationObject, "base64url");
+    // authData is the attestation object's last field, a byte string with a one-byte length (0x58 n).
+    const head = att.findIndex((b, i) => b === 0x58 && att[i + 1] === att.length - i - 2);
+    const authData = att.subarray(head + 2);
+    const es256 = Buffer.from([0xa5, 0x01, 0x02, 0x03, 0x26]);
+    const at = authData.indexOf(es256);
+    expect(head).toBeGreaterThan(0);
+    expect(at).toBeGreaterThan(0);
+    const relabelled = Buffer.concat([authData.subarray(0, at), Buffer.from([0xa5, 0x01, 0x02, 0x03, 0x38, 0x22]), authData.subarray(at + es256.length)]);
+    registration.response.attestationObject = Buffer.concat([att.subarray(0, head), Buffer.from([0x58, relabelled.length]), relabelled]).toString("base64url");
+    await expect(w.signer.register(registration as never)).rejects.toThrow(/not registered: Unexpected public key alg "-35"/);
+    expect(await w.signer.registered()).toBe(false);
+  });
+
   it("signs an answer that still verifies later from the files alone", async () => {
     const w = await registered();
     const { decision } = await w.store.post(sampleDecision({ id: "merge-x", askFirst: "merge" }));

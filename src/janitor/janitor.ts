@@ -15,7 +15,8 @@ import type { SessionRecord, SessionRegistry } from "../sessions/registry.js";
 import { cloneProblem, driverOff, GH_CREDENTIALS, guardRepo, NOT_A_WORKTREE, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type TrustedWorktree, trustWorktree } from "../sessions/safe-git.js";
 import { awaitsRestore } from "../sessions/restore.js";
 import { SessionService, type SessionState, type SessionView } from "../sessions/service.js";
-import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
+import { formatTicketRef, ticketFromPathSegments, ticketIdentity } from "../refs.js";
+import { formatIssueRef, fromTicketRef, parseIssueRef } from "../tickets/ref.js";
 import type { Track } from "../tickets/model.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { trackKey } from "../tracks/service.js";
@@ -158,7 +159,8 @@ export interface JanitorReport {
   readonly counts: JanitorCounts;
 }
 
-interface Candidate {
+/** A worktree folder the janitor may look at. */
+export interface Candidate {
   readonly owner: string;
   readonly repo: string;
   readonly number: number;
@@ -551,12 +553,14 @@ export class Janitor {
       for (const line of refs.stdout.split("\n")) {
         const [branch = "", sha = ""] = line.trim().split(" ");
         const number = /^klyro\/(\d+)$/.exec(branch)?.[1];
-        if (number === undefined || !isSha(sha) || checkedOut.has(branch)) continue;
-        const ticket = `${owner}/${repo}#${number}`;
+        // A number Klyro would not write in a branch name (0, or zero-padded) names no ticket.
+        const ref = number === undefined ? undefined : ticketFromPathSegments("github", [owner, repo, number]);
+        if (number === undefined || ref === undefined || !isSha(sha) || checkedOut.has(branch)) continue;
+        const ticket = formatTicketRef(ref);
         const info = clerk.tickets[ticket];
         if (info === undefined || !(info.closed || info.status === "done")) continue;
         const heads = clerk.pullHeads[ticket]?.heads ?? [];
-        const candidate: Candidate = { owner, repo, number: Number(number), path: "", ticket, session: SessionService.nameFor("worker", parseIssueRef(ticket)) };
+        const candidate: Candidate = { owner, repo, number: Number(number), path: "", ticket, session: SessionService.nameFor("worker", fromTicketRef(ref)) };
         let unpushed = await this.notOnGitHub(at, [sha], heads, false);
         if (unpushed > 0 && !dry && (await this.fetchPulls(candidate, clerk, state, report))) unpushed = await this.notOnGitHub(at, [sha], heads, false);
         if (unpushed > 0) {
@@ -736,25 +740,8 @@ export class Janitor {
   }
 
   /** `<state>/worktrees/<owner>/<repo>/<n>` folders. */
-  private async worktreeFolders(): Promise<Candidate[]> {
-    const out: Candidate[] = [];
-    for (const owner of await dirs(this.worktreesDir)) {
-      for (const repo of await dirs(join(this.worktreesDir, owner))) {
-        for (const n of await dirs(join(this.worktreesDir, owner, repo))) {
-          if (!/^\d+$/.test(n)) continue;
-          const number = Number(n);
-          out.push({
-            owner,
-            repo,
-            number,
-            path: join(this.worktreesDir, owner, repo, n),
-            ticket: `${owner}/${repo}#${number}`.toLowerCase(),
-            session: SessionService.nameFor("worker", { owner, repo, number }),
-          });
-        }
-      }
-    }
-    return out;
+  private worktreeFolders(): Promise<Candidate[]> {
+    return listWorktreeFolders(this.worktreesDir);
   }
 
   private async worktreeList(at: GitTarget): Promise<Array<{ path: string; branch?: string }>> {
@@ -922,6 +909,32 @@ function unquote(path: string): string {
 
 function liveNames(sessions: readonly SessionView[]): Set<string> {
   return new Set(sessions.filter((v) => LIVE.has(v.state)).map((v) => v.record.name));
+}
+
+/**
+ * The worktree folders under `root` (`<state>/worktrees`), as
+ * `<owner>/<repo>/<n>`. Only a folder Klyro could have made counts: names the
+ * parser reads and a number without a leading zero. It reads folder names only.
+ */
+export async function listWorktreeFolders(root: string): Promise<Candidate[]> {
+  const out: Candidate[] = [];
+  for (const owner of await dirs(root)) {
+    for (const repo of await dirs(join(root, owner))) {
+      for (const n of await dirs(join(root, owner, repo))) {
+        const ref = ticketFromPathSegments("github", [owner, repo, n]);
+        if (ref === undefined) continue;
+        out.push({
+          owner,
+          repo,
+          number: Number(n),
+          path: join(root, owner, repo, n),
+          ticket: ticketIdentity(ref),
+          session: SessionService.nameFor("worker", fromTicketRef(ref)),
+        });
+      }
+    }
+  }
+  return out;
 }
 
 async function dirs(path: string): Promise<string[]> {

@@ -70,6 +70,9 @@ class KlyroBuild extends Build {
           matrix: { os: ["macos-latest", "ubuntu-latest"] },
           failFast: false,
           timeoutMinutes: 20,
+          // The job's own token reads and nothing more; test/workflows.test.ts
+          // fails a job without a permissions block of its own.
+          permissions: { contents: "read" },
         },
       ],
     },
@@ -120,6 +123,11 @@ class KlyroBuild extends Build {
     .executes(async () => {
       await ViteTasks.build((s) => s.config("web/vite.config.ts"));
       await assertFileExists("dist/ui/index.html");
+      // The theme script must run before first paint (docs/design.md): before every stylesheet and module script.
+      await assertFileExists("dist/ui/theme.js");
+      const order = (await import("./web/theme-order" + ".ts")) as typeof import("./web/theme-order.js");
+      const problem = order.themeScriptOrderProblem(await FileTasks.readText("dist/ui/index.html"));
+      if (problem !== undefined) throw new Error(`dist/ui/index.html: ${problem}`);
     });
 
   /**
@@ -327,10 +335,27 @@ class KlyroBuild extends Build {
     ],
   });
 
+  /**
+   * The cryptographic bill of materials: src/crypto/inventory.ts as CycloneDX
+   * 1.6 JSON in dist/cbom.cdx.json (docs/security/crypto-policy.md). Both
+   * files load with Node's type stripping, as the proof target loads its
+   * suite list, so this needs no compile and no dependency.
+   */
+  cbom = target()
+    .description("Write dist/cbom.cdx.json, the cryptographic bill of materials, from src/crypto/inventory.ts")
+    .executes(async () => {
+      const inventory = (await import("./src/crypto/inventory" + ".ts")) as typeof import("./src/crypto/inventory.js");
+      const generator = (await import("./src/crypto/cbom" + ".ts")) as typeof import("./src/crypto/cbom.js");
+      const pkg = JSON.parse(await FileTasks.readText("package.json")) as { version: string };
+      const bom = generator.buildCbom(inventory.CRYPTO_INVENTORY, pkg.version);
+      await FileTasks.createDirectory("dist");
+      await FileTasks.writeText("dist/cbom.cdx.json", `${JSON.stringify(bom, null, 2)}\n`);
+    });
+
   /** The full check: what CI runs on every push and pull request. */
   default = target()
-    .description("Full check: audit, typecheck, test, compile, build the web app, smoke-test and, on a PR, the changelog entry")
-    .dependsOn(this.audit, this.typecheck, this.test, this.smoke, this.changelog)
+    .description("Full check: audit, typecheck, test, compile, build the web app, smoke-test, the CBOM and, on a PR, the changelog entry")
+    .dependsOn(this.audit, this.typecheck, this.test, this.smoke, this.cbom, this.changelog)
     .executes(() => {});
 }
 

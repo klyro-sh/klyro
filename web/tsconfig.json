@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "../src/web/shared.ts"]
+  "include": ["src", "../src/web/shared.ts", "../src/refs.ts", "../src/github/refs.ts"]
 }

@@ -1,0 +1,65 @@
+{
+  "overlaps": [
+    {
+      "a": {
+        "ref": "acme/Lib#5",
+        "status": "ready"
+      },
+      "b": {
+        "ref": "acme/Lib#7",
+        "status": "ready"
+      },
+      "files": [
+        "src/a.ts"
+      ],
+      "accepted": {
+        "reason": "tests only",
+        "at": "2026-12-10T12:00:00.000Z"
+      }
+    },
+    {
+      "a": {
+        "ref": "Zed/App#10",
+        "status": "working"
+      },
+      "b": {
+        "ref": "Zed/App#11",
+        "status": "ready"
+      },
+      "files": [
+        "src/a.ts"
+      ],
+      "accepted": {
+        "reason": "one renames",
+        "at": "2026-12-10T12:00:00.000Z"
+      }
+    },
+    {
+      "a": {
+        "ref": "Zed/App#10",
+        "status": "working"
+      },
+      "b": {
+        "ref": "Zed/App#12",
+        "status": "ready"
+      },
+      "files": [
+        "src/a.ts"
+      ]
+    },
+    {
+      "a": {
+        "ref": "Zed/App#11",
+        "status": "ready"
+      },
+      "b": {
+        "ref": "Zed/App#12",
+        "status": "ready"
+      },
+      "files": [
+        "src/a.ts"
+      ]
+    }
+  ],
+  "notes": []
+}

@@ -6,6 +6,7 @@ import "@xterm/xterm/css/xterm.css";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { FINAL_TERMINAL_CLOSE, type SessionScreen } from "../../../../src/web/shared";
 import { api } from "../../api";
+import { onThemeChange } from "../../theme";
 import { backoff, chunks, forwardable, openLink, SCREEN_POLL_MS, screenPath, serverError, terminalUrl } from "./protocol";
 
 type Link =
@@ -41,8 +42,7 @@ export function LiveTerminal({ name }: { name: string }) {
     const term = new Terminal({
       scrollback: 5000,
       cursorBlink: true,
-      fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
-      fontSize: 13,
+      ...terminalFont(element),
       theme: themeColours(element),
       // OSC 8 links from the session's output: http(s) only, never a confirm or a same-tab fallback.
       linkHandler: { activate: (_event, text) => void openLink(text), allowNonHttpProtocols: false },
@@ -54,6 +54,10 @@ export function LiveTerminal({ name }: { name: string }) {
     term.loadAddon(new WebLinksAddon((_event, uri) => void openLink(uri)));
     term.open(element);
     terminal.current = term;
+    // The page's colours change with the theme switch, or the OS on System: recolour in place.
+    const stopTheme = onThemeChange(() => {
+      term.options.theme = themeColours(element);
+    });
     search.current = finder;
     term.attachCustomKeyEventHandler((event) => {
       const mod = event.metaKey || event.ctrlKey;
@@ -186,6 +190,7 @@ export function LiveTerminal({ name }: { name: string }) {
       dataSub.dispose();
       binarySub.dispose();
       resizeSub.dispose();
+      stopTheme();
       term.dispose();
       terminal.current = undefined;
       search.current = undefined;
@@ -235,10 +240,21 @@ export function LiveTerminal({ name }: { name: string }) {
   );
 }
 
-/** The terminal's colours from the page's --term-bg and --term-fg, which follow light and dark mode; styles.css always defines both. */
+/** The terminal's colours from the page's --term-bg and --term-fg, which follow the theme; tokens.css always defines both. */
 function themeColours(element: HTMLElement): { background: string; foreground: string } {
   const style = getComputedStyle(element);
   return { background: style.getPropertyValue("--term-bg").trim(), foreground: style.getPropertyValue("--term-fg").trim() };
+}
+
+/**
+ * The terminal's font: its box's computed font, which terminal.css takes from --font-mono and --text-sm.
+ * A computed font-size is always in px, whatever unit the token uses.
+ */
+function terminalFont(element: HTMLElement): { fontFamily?: string; fontSize?: number } {
+  const style = getComputedStyle(element);
+  const family = style.fontFamily.trim();
+  const size = Number.parseFloat(style.fontSize);
+  return { ...(family !== "" ? { fontFamily: family } : {}), ...(Number.isFinite(size) ? { fontSize: size } : {}) };
 }
 
 export function statusText(name: string, focused: boolean, link: Link): string {

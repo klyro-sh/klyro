@@ -4,7 +4,7 @@ import type { Clock } from "../clock.js";
 import { type ChangeWaiter, watchForChange } from "../events/bus.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
-import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
+import { changeIdentity, parseChangeRef, parseTicketRef, ticketIdentity } from "../refs.js";
 import {
   type AnswerSignature,
   type BlindPick,
@@ -297,19 +297,19 @@ function answerProblem(decision: Decision, input: { chosen: string; digest?: str
 
 /** Issue refs as `owner/repo#n` in lower case, so the same issue always hashes the same. */
 function normalise(input: ReturnType<typeof postSchema.parse>): Omit<PostedDecision, "id"> {
-  const ref = (text: string) => formatIssueRef(parseIssueRef(text)).toLowerCase();
+  const ticket = (text: string) => ticketIdentity(parseTicketRef(text));
   const { id: _id, ...rest } = input;
   return {
     ...rest,
-    track: ref(input.track),
-    ...(input.ticket !== undefined ? { ticket: ref(input.ticket) } : {}),
-    ...(input.pr !== undefined ? { pr: ref(input.pr) } : {}),
+    track: ticket(input.track),
+    ...(input.ticket !== undefined ? { ticket: ticket(input.ticket) } : {}),
+    ...(input.pr !== undefined ? { pr: changeIdentity(parseChangeRef(input.pr)) } : {}),
   };
 }
 
 function sameRef(a: string, b: string): boolean {
   try {
-    return formatIssueRef(parseIssueRef(a)).toLowerCase() === formatIssueRef(parseIssueRef(b)).toLowerCase();
+    return ticketIdentity(parseTicketRef(a)) === ticketIdentity(parseTicketRef(b));
   } catch {
     return false;
   }

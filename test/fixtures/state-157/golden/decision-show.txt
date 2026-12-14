@@ -1,0 +1,50 @@
+{
+  "decision": {
+    "version": 1,
+    "status": "open",
+    "postedAt": "2026-12-10T12:00:00.000Z",
+    "digest": "abae3dab2ef01c9d88bef47f752945b0b8d25fce29abcd6a4a37315d04e1e855",
+    "posted": {
+      "id": "d-157",
+      "track": "o/r#1",
+      "ticket": "o/r#2",
+      "pr": "o/r#30",
+      "session": "klyro-manager-o-r-1",
+      "kind": "decision",
+      "question": "Which cache should the CLI use?",
+      "why": "It changes what every user sees offline; the brief does not say.",
+      "evidence": [
+        {
+          "fact": "The CLI reads GitHub on every command",
+          "source": "src/cli.ts:40"
+        }
+      ],
+      "options": [
+        {
+          "id": "disk",
+          "label": "Cache on disk",
+          "effect": "Works offline",
+          "example": "klyro track show works on a plane"
+        },
+        {
+          "id": "none",
+          "label": "No cache",
+          "effect": "Always fresh",
+          "example": "Every command calls GitHub"
+        }
+      ],
+      "recommended": "disk",
+      "recommendedBecause": "Offline use was asked for in o/r#2.",
+      "meanwhile": "I keep working on the parser.",
+      "important": true
+    },
+    "blindPick": {
+      "state": "pending"
+    }
+  },
+  "needsSignature": false,
+  "signature": {
+    "state": "unsigned"
+  },
+  "settled": false
+}

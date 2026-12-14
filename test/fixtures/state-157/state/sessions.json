@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "sessions": [
+    {
+      "name": "klyro-worker-zed-app-10-0f3a2b",
+      "role": "worker",
+      "ref": "Zed/App#10",
+      "cwd": "/state/worktrees/zed/app/10",
+      "worktree": {
+        "repoDir": "/state/repos/zed/app",
+        "path": "/state/worktrees/zed/app/10",
+        "branch": "klyro/10"
+      },
+      "track": "Zed/App#1",
+      "startedAt": "2026-12-10T12:00:00.000Z"
+    },
+    {
+      "name": "klyro-manager-o-r-1-aaaaaa",
+      "role": "manager",
+      "ref": "o/r#1",
+      "cwd": "/state/managers/o/r/1",
+      "startedAt": "2026-12-10T12:00:00.000Z"
+    }
+  ]
+}

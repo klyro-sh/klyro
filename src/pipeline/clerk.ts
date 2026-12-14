@@ -8,7 +8,8 @@ import { activityJson, type SessionActivity } from "../sessions/activity.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
-import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue } from "../tickets/ref.js";
+import { changeIdentity, changeShortId, parseChangeRef } from "../refs.js";
+import { formatIssueRef, fromChangeRef, type IssueRef, parseIssueRef, sameIssue, toChangeRef } from "../tickets/ref.js";
 import type { TrackRegistry, TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
@@ -65,10 +66,10 @@ export function failedQuestionText(pr: string, ticket: string, reason: string): 
 
 /** The PR a `failedQuestionText` names, or undefined for any other text. */
 export function failedQuestionPull(text: string): IssueRef | undefined {
-  const head = /^([^\s:]+#\d+): the merge question for /.exec(text)?.[1];
+  const head = /^([^\s:]+): the merge question for /.exec(text)?.[1];
   if (head === undefined) return undefined;
   try {
-    return parseIssueRef(head);
+    return fromChangeRef(parseChangeRef(head));
   } catch {
     return undefined;
   }
@@ -87,10 +88,10 @@ export function reviewStuckText(pr: string, ticket: string, sha7: string, review
 
 /** The PR a `reviewStuckText` names, or undefined for any other text. */
 export function reviewStuckPull(text: string): IssueRef | undefined {
-  const head = /^([^\s:]+#\d+): \S+ waits in review(?: with no approval on |, approved on )/.exec(text)?.[1];
+  const head = /^([^\s:]+): \S+ waits in review(?: with no approval on |, approved on )/.exec(text)?.[1];
   if (head === undefined) return undefined;
   try {
-    return parseIssueRef(head);
+    return fromChangeRef(parseChangeRef(head));
   } catch {
     return undefined;
   }
@@ -1372,6 +1373,7 @@ export function mergeEvidence(
 /** The base id of the clerk's merge question for one PR at one head. */
 export function mergeQuestionId(pull: Pick<LinkedPull, "ref" | "headSha">): string {
   // A hash of the repo keeps the id short whatever its name; the PR number keeps it readable.
-  const repo = createHash("sha256").update(formatIssueRef(pull.ref).toLowerCase()).digest("hex").slice(0, 10);
-  return `merge-${pull.ref.number}-${repo}-${pull.headSha.slice(0, 12).toLowerCase()}`;
+  const change = toChangeRef(pull.ref);
+  const repo = createHash("sha256").update(changeIdentity(change)).digest("hex").slice(0, 10);
+  return `merge-${changeShortId(change)}-${repo}-${pull.headSha.slice(0, 12).toLowerCase()}`;
 }

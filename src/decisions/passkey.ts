@@ -12,6 +12,7 @@ import {
 } from "@simplewebauthn/server";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
+import { WEBAUTHN_ALGORITHM_IDS } from "../crypto/inventory.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import type { AdminAction } from "../web/shared-admin.js";
 import { type AnswerSignature, BATCH_MAX, canonicalJson, type Decision, digestOf, isTrustDecision } from "./model.js";
@@ -309,6 +310,8 @@ export class Signer {
       attestationType: "none",
       authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
       ...(exclude.length > 0 ? { excludeCredentials: exclude } : {}),
+      // The inventory, not the library's default, decides what Klyro offers (docs/security/crypto-policy.md).
+      supportedAlgorithmIDs: [...WEBAUTHN_ALGORITHM_IDS],
     });
     this.remember(options.challenge, { kind: "register", expires: this.deps.clock.now() + CHALLENGE_TTL_MS, ...(replace ? { replace: true } : {}) });
     return options;
@@ -327,6 +330,8 @@ export class Signer {
         expectedOrigin: this.deps.origin,
         expectedRPID: this.rpId,
         requireUserVerification: true,
+        // The server, not only the browser hint, refuses a key outside the inventory.
+        supportedAlgorithmIDs: [...WEBAUTHN_ALGORITHM_IDS],
       });
     } catch (error) {
       throw new SignatureError(`the passkey was not registered: ${(error as Error).message}`);

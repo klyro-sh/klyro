@@ -16,7 +16,8 @@ import type { LinkedPull } from "../github/pulls.js";
 import { withLock } from "../lock.js";
 import { type Brief, Fences } from "../tickets/brief.js";
 import type { Ticket } from "../tickets/model.js";
-import { formatIssueRef, type IssueRef, sameIssue } from "../tickets/ref.js";
+import { compareTickets, parseTicketRef, type TicketRef, ticketRepoKey } from "../refs.js";
+import { formatIssueRef, type IssueRef, sameIssue, toTicketRef } from "../tickets/ref.js";
 import type { TicketStatus } from "../tickets/status.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
@@ -125,7 +126,7 @@ export function pairKey(a: IssueRef, b: IssueRef): [string, string] {
 }
 
 function sameRepo(a: IssueRef, b: IssueRef): boolean {
-  return a.owner.toLowerCase() === b.owner.toLowerCase() && a.repo.toLowerCase() === b.repo.toLowerCase();
+  return ticketRepoKey(toTicketRef(a)) === ticketRepoKey(toTicketRef(b));
 }
 
 /** The pairs of tickets the owner or the manager said may run together, whatever files they share. */
@@ -275,7 +276,7 @@ export interface Hold {
  */
 export function heldBy(ticket: IssueRef, files: Iterable<string>, flight: Pick<InFlight, "tickets" | "accepted">): Hold[] {
   const mine = withoutShared(files);
-  const holds: Array<Hold & { readonly number: number }> = [];
+  const holds: Array<Hold & { readonly ticket: TicketRef }> = [];
   for (const other of flight.tickets) {
     if (!sameRepo(other.ticket.ref, ticket) || sameIssue(other.ticket.ref, ticket)) continue;
     const shared = [...mine].filter((f) => other.files.has(f) && !isSharedFile(f)).sort();
@@ -287,9 +288,9 @@ export function heldBy(ticket: IssueRef, files: Iterable<string>, flight: Pick<I
       status: other.ticket.status,
       ...(other.pull !== undefined ? { pull: formatIssueRef(other.pull) } : {}),
     };
-    holds.push({ other: side, files: shared, number: other.ticket.ref.number });
+    holds.push({ other: side, files: shared, ticket: toTicketRef(other.ticket.ref) });
   }
-  return holds.sort((x, y) => x.number - y.number).map(({ other, files: shared }) => ({ other, files: shared }));
+  return holds.sort((x, y) => compareTickets(x.ticket, y.ticket)).map(({ other, files: shared }) => ({ other, files: shared }));
 }
 
 /** The mark that ends a pair's `overlap` event: the same for both orders and any case. */
@@ -343,14 +344,15 @@ export class OverlapChecker {
         if (track !== undefined && !(left.track !== undefined && sameIssue(left.track, track)) && !(right.track !== undefined && sameIssue(right.track, track))) continue;
         const files = [...left.files].filter((f) => right.files.has(f)).sort();
         if (files.length === 0) continue;
-        const [a, b] = left.ticket.ref.number <= right.ticket.ref.number ? [left, right] : [right, left];
+        const [a, b] = compareTickets(toTicketRef(left.ticket.ref), toTicketRef(right.ticket.ref)) <= 0 ? [left, right] : [right, left];
         overlaps.push(pairOf(a, b, files, accepted.accepted));
       }
     }
     overlaps.sort((x, y) => {
-      const rx = x.a.ref.slice(0, x.a.ref.lastIndexOf("#")).toLowerCase();
-      const ry = y.a.ref.slice(0, y.a.ref.lastIndexOf("#")).toLowerCase();
-      return rx < ry ? -1 : rx > ry ? 1 : refNumber(x.a.ref) - refNumber(y.a.ref) || refNumber(x.b.ref) - refNumber(y.b.ref);
+      const [xa, xb, ya, yb] = [x.a.ref, x.b.ref, y.a.ref, y.b.ref].map(parseTicketRef) as [TicketRef, TicketRef, TicketRef, TicketRef];
+      const rx = ticketRepoKey(xa);
+      const ry = ticketRepoKey(ya);
+      return rx < ry ? -1 : rx > ry ? 1 : compareTickets(xa, ya) || compareTickets(xb, yb);
     });
     return { overlaps, notes };
   }
@@ -480,10 +482,6 @@ class ViewerOnce {
     );
     return this.result;
   }
-}
-
-function refNumber(ref: string): number {
-  return Number(ref.slice(ref.lastIndexOf("#") + 1));
 }
 
 function side(c: Compared): OverlapSide {
