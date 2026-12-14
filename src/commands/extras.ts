@@ -13,6 +13,7 @@ import { InvalidRequest } from "../refusal.js";
 import { localDate, takeSnapshot } from "../snapshot.js";
 import { pluginDir } from "../plugin/hooks.js";
 import { parseIssueRef } from "../tickets/ref.js";
+import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 
 function friction(deps: ContextDeps): FrictionLog {
@@ -285,7 +286,8 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
     .action(async (options: { pending?: boolean }) => {
       const entries = options.pending === true ? await friction(deps).pending() : await friction(deps).read();
       if (entries.length === 0) return print(options.pending === true ? "Nothing waits for triage." : "The friction log is empty.");
-      for (const e of entries) print(`${e.id}  ${e.at}  ${e.session}${e.byOwner === true ? " (owner)" : ""}  ${e.what}  [${e.status}${e.detail !== "" && e.detail !== "-" ? `: ${e.detail}` : ""}]`);
+      // Any session can write the log, so every field but the checked id is escaped before it reaches a terminal.
+      for (const e of entries) print(`${e.id}  ${safeText(e.at)}  ${safeText(e.session)}${e.byOwner === true ? " (owner)" : ""}  ${safeText(e.what)}  [${safeText(e.status)}${e.detail !== "" && e.detail !== "-" ? `: ${safeText(e.detail)}` : ""}]`);
     });
   log
     .command("handle <id>")

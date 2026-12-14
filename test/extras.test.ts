@@ -182,6 +182,28 @@ describe("friction log", () => {
     await k.run(["friction", "handle", id, "--outcome", "issue", "--detail", "o/klyro#3"]);
     expect(await k.run(["friction", "list", "--pending"])).toBe("Nothing waits for triage.\n");
   });
+
+  it("lists control and bidi characters escaped, and keeps them raw in the log", async () => {
+    const [esc, rlo, bel] = [String.fromCharCode(0x1b), String.fromCharCode(0x202e), String.fromCharCode(0x07)];
+    const k = await cli();
+    const id = (await k.run(["friction", "add", "--what", `a${esc}[2Jb${rlo}c`, "--detail", `d${bel}`])).trim();
+    const out = await k.run(["friction", "list"]);
+    expect(out).toContain(`${id}  2026-12-10 12:00:00  klyro-worker-a  a\\u001b[2Jb\\u202ec  [open: d\\u0007]`);
+    for (const char of [esc, rlo, bel]) expect(out).not.toContain(char);
+    const log = await readFile(join(k.paths.stateDir, "friction.log"), "utf8");
+    expect(log).toContain(`a${esc}[2Jb${rlo}c`);
+    expect(log).toContain(`d${bel}`);
+  });
+
+  it("escapes the time and status of a line appended to the log by hand", async () => {
+    const esc = String.fromCharCode(0x1b);
+    const k = await cli();
+    await mkdir(k.paths.stateDir, { recursive: true });
+    await writeFile(join(k.paths.stateDir, "friction.log"), `F-abcdef | 2026${esc}[2J | w | x | - | - | open${esc}[8m: see${esc}[0m\n`);
+    const out = await k.run(["friction", "list"]);
+    expect(out).toBe("F-abcdef  2026\\u001b[2J  w  x  [open\\u001b[8m: see\\u001b[0m]\n");
+    expect(out).not.toContain(esc);
+  });
 });
 
 function entry(fields: Partial<FrictionEntry> & Pick<FrictionEntry, "id" | "at" | "what">): FrictionEntry {
@@ -519,6 +541,15 @@ describe("owner-reported friction", () => {
     expect(fields?.[2]).toBe("klyro-worker-a");
     expect(fields?.slice(6)).toEqual(["open: a ¦ owner", "owner"]);
     expect(await worker.log.read()).toMatchObject([{ session: "klyro-worker-a", status: "open", detail: "a ¦ owner", byOwner: true }]);
+  });
+
+  it("lists a session name with control characters escaped", async () => {
+    const [esc, bel] = [String.fromCharCode(0x1b), String.fromCharCode(0x07)];
+    const k = await setup({ env: { KLYRO_SESSION: `w${esc}]0;t${bel}` } });
+    await k.run("friction", "add", "--what", "x");
+    const out = await k.run("friction", "list");
+    expect(out).toContain("w\\u001b]0;t\\u0007  x  [open]");
+    for (const char of [esc, bel]) expect(out).not.toContain(char);
   });
 
   it("reads 7-field lines as before, and skips an 8th field other than owner", async () => {
