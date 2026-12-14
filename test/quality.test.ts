@@ -812,6 +812,10 @@ describe("hasRollbackSection", () => {
     expect(hasRollbackSection("## Rollback #\n\nsteps")).toBe(true);
     expect(hasRollbackSection("##\tROLLBACK\t##  \n\nsteps")).toBe(true);
     expect(hasRollbackSection("##Rollback\n\nsteps")).toBe(false);
+    // A heading line holding a line separator or a lone carriage return is still a heading.
+    expect(hasRollbackSection("## Rollback\n## Next\u2028\n\ntext")).toBe(false);
+    expect(hasRollbackSection("## Rollback\n## Next\r")).toBe(false);
+    expect(hasRollbackSection("## Rollback\u2029\n\nsteps")).toBe(true);
     // A backtracking heading match would take far longer than the test timeout on this line.
     expect(hasRollbackSection(`## a${" ".repeat(100_000)}\rb\n## Rollback\n\nsteps`)).toBe(true);
   });
