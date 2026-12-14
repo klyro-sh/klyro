@@ -14,6 +14,7 @@ import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
 import {
   activityText,
+  duration,
   type HealthItem,
   type NeedItem,
   type NowView,
@@ -240,9 +241,11 @@ export class WebViews {
    * The clerk's own entries (a merge question the inbox refused) match no
    * session: the clerk drops them on the first run that posts the question.
    * They link to the PR (`failedQuestionPull` reads it from the text the
-   * clerk wrote), since the question never reached the Decisions page.
+   * clerk wrote), since the question never reached the Decisions page. Each
+   * failing run writes them again, so their age shows a clerk that stopped.
    */
   private async stillStuck(rows: readonly SessionRow[]): Promise<NeedItem[]> {
+    const now = this.deps.clock.now();
     const raised = await (this.deps.escalations?.() ?? Promise.resolve([])).catch((): readonly Escalation[] => []);
     const items: NeedItem[] = [];
     for (const e of raised) {
@@ -251,7 +254,7 @@ export class WebViews {
         const link = pull === undefined ? undefined : `https://github.com/${pull.owner}/${pull.repo}/pull/${pull.number}`;
         items.push({
           kind: "ticket",
-          text: `${e.text}. Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
+          text: `${e.text} (raised ${duration(now - e.at)} ago). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
           ...(link !== undefined ? { link } : {}),
         });
         continue;
