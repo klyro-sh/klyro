@@ -452,9 +452,9 @@ class TrackRun {
     }
     // Closed by hand, not by a merge: the owner's call, so leave its labels.
     if (ticket.closed) {
-      // A ships: none ticket closed after its result was accepted, with its status not yet written.
       // Closed by hand while a question waited: the close is the owner's call, so a later answer must not move it.
       await this.accepts.withdraw(ticket, undefined, `${t} was closed`, true);
+      // A ships: none ticket closed after its result was accepted, with its status not yet written.
       if (linked.length === 0 && !isFinished(ticket) && (await this.accepts.hasAcceptAnswer(ticket))) await this.accepts.check(ticket, linked, true);
       for (const p of pulls) await this.withdrawStaleMergeQuestions(p, `${t} was closed`, true);
       return;
