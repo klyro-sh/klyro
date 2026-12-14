@@ -37,7 +37,6 @@ export interface ReportDeps {
   readonly fs?: ResultFileSystem;
 }
 
-
 function inside(root: string, path: string): boolean {
   const rel = relative(root, path);
   return !rel.startsWith("..") && !isAbsolute(rel);

@@ -315,7 +315,6 @@ type World = Awaited<ReturnType<typeof world>>;
 
 const idleAt = (w: World): SessionActivity => ({ state: "idle", since: w.t0 - 5 * MIN });
 
-
 describe("stall watchdog in the clerk run", () => {
   it("raises a usage limit to Needs you at the threshold, not a minute before, with its fixed text", async () => {
     const w = await world();
