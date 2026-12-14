@@ -1484,6 +1484,8 @@ describe("command substitutions, checked as their own commands", () => {
       "echo $((16#ff))",
       "echo $[1+2] $(( (1+2) * 3 )) $((a<(b)))",
       'echo "${x:-$((1))}"',
+      // A markdown line break in a quoted heredoc body is body text.
+      "gh pr create --body \"$(cat <<'EOF'\nline one\\\nline two\nEOF\n)\"",
       // In double quotes, `<(` in a `${…}` is text.
       'echo "${x:-<(gh pr merge 1)}"',
       // A quote open at the end, but no opener.

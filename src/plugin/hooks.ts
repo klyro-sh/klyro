@@ -91,11 +91,11 @@ export function guardBash(command: string, role: string | undefined, context: Gu
 /** How deep command substitutions may nest: text at this depth is checked, a substitution in it is refused. */
 const MAX_SUBSTITUTION_DEPTH = 8;
 
-export const SUBSTITUTION_REASON = `The guard could not read every command substitution ($(…), backticks, <(…) or >(…)) in this call to its end, so it refuses the call: close each one, nest them at most ${MAX_SUBSTITUTION_DEPTH} deep, keep case statements and heredocs it cannot read away from them, or put the text in single quotes.`;
+export const SUBSTITUTION_REASON = `The guard could not read every command substitution ($(…), backticks, <(…) or >(…)) in this call to its end, so it refuses the call: close each one, nest them at most ${MAX_SUBSTITUTION_DEPTH} deep, keep case statements and heredocs it cannot read away from them, put a space before a backslash that ends a line, or put the text in single quotes.`;
 
 /**
  * guardBash on a command found at `depth` substitutions deep. The bound keeps
- * the recursion at most 9 calls deep: a throw would make the hook fail open.
+ * the recursion at most MAX_SUBSTITUTION_DEPTH + 1 calls deep: a throw would make the hook fail open.
  */
 function guardAt(command: string, role: string | undefined, context: GuardContext, depth: number): string | undefined {
   // Two readings of the command: the heredoc reader's, and main's older one
@@ -124,6 +124,10 @@ const SUBSTITUTION_OPENER = /\$\(|`|[<>]\(/;
  * heredoc reader looks at the next character before it drops the pair, and
  * can read an opener as text or text as an opener. Its read is then not
  * trusted. A continuation after a space (`--title t \` at a line end) is safe.
+ * It is looked for in the reader's command, without the bodies it removed: a
+ * pair that misleads the reader comes before the opener it hides or makes up,
+ * so it stays there, and a pair inside a body (a markdown line break in a
+ * quoted PR body) refuses nothing.
  */
 const SPLIT_HEREDOC_OPENER = /[^\s\\](?:\\\\)*\\\n/;
 
@@ -132,7 +136,8 @@ const SPLIT_HEREDOC_OPENER = /[^\s\\](?:\\\\)*\\\n/;
  * heredoc bodies, or undefined when the guard cannot read them all.
  */
 function substitutionTexts(command: string): string[] | undefined {
-  const heredocs = SPLIT_HEREDOC_OPENER.test(command) ? undefined : readHeredocsExactly(command);
+  const exact = readHeredocsExactly(command);
+  const heredocs = exact !== undefined && SPLIT_HEREDOC_OPENER.test(exact.command) ? undefined : exact;
   if (heredocs === undefined) {
     // The heredoc reader was unsure, or could not see an opener: body text
     // could pass for command text. The openers are looked for with every
