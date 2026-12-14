@@ -797,6 +797,16 @@ describe("parseDigest", () => {
     );
   });
 
+  it("refuses a second cost line", () => {
+    // Lines: 1 title, 3 the cost line, 5 the second one.
+    expect(lineError(text(`# Klyro memory digest, ${DATE}`, "", DIGEST_COST, "", DIGEST_COST, "", ...section("o/a", ["No facts to list."])))).toBe("line 5: cost line repeated");
+  });
+
+  it("refuses a first section with no cost line before it", () => {
+    // Lines: 1 title, 3 ## o/a.
+    expect(lineError(text(`# Klyro memory digest, ${DATE}`, "", ...section("o/a", ["No facts to list."])))).toBe("line 3: no cost line before the first section");
+  });
+
   it("refuses an And line that names another repo", () => {
     // Lines: 5 ## o/a, 9 No facts to list., 11 the And line.
     const body = ["No facts to list.", "", "And 2 more added; klyro recall o/b --all lists them."];

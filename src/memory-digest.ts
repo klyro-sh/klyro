@@ -413,6 +413,8 @@ export function parseDigest(text: string, date: string): MemoryDigestRepo[] {
   const repos: MemoryDigestRepo[] = [];
   const seen = new Set<string>();
   let current: Draft | undefined;
+  // The writer puts exactly one cost line between the title and the first section.
+  let costSeen = false;
   let fence: string | undefined;
   let block: string[] = [];
   const finish = () => {
@@ -443,6 +445,7 @@ export function parseDigest(text: string, date: string): MemoryDigestRepo[] {
     if (line === "") continue;
     const heading = headingRepo(line);
     if (heading !== undefined) {
+      if (!costSeen) fail(i, "no cost line before the first section");
       finish();
       if (seen.has(heading)) fail(i, "repo heading repeated");
       seen.add(heading);
@@ -451,6 +454,8 @@ export function parseDigest(text: string, date: string): MemoryDigestRepo[] {
     }
     if (current === undefined) {
       if (line !== DIGEST_COST) fail(i, "unexpected line before the first section");
+      if (costSeen) fail(i, "cost line repeated");
+      costSeen = true;
       continue;
     }
     if (current.since === undefined) {
