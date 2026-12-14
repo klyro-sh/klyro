@@ -418,6 +418,18 @@ async function checkRestore(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
   return { status: "warn", detail: `the last restore (${at}) left ${n} failure${n === 1 ? "" : "s"}: ${items.join("; ")}${more}` };
 }
 
+/** Reads a session's screen through tmux, or undefined when it cannot be read. */
+function tmuxScreenReader(deps: DoctorDeps): (session: string) => Promise<string | undefined> {
+  const tmux = new Tmux(deps.run, systemClock, deps.env);
+  return async (session) => {
+    try {
+      return await tmux.capture(session);
+    } catch {
+      return undefined;
+    }
+  };
+}
+
 /** The most stalled sessions the `stalls` check names. */
 const STALL_ITEMS = 5;
 
@@ -431,16 +443,8 @@ async function checkStalls(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
   const now = deps.now ?? Date.now();
   const stalled = Object.values(state.watchdog).filter((e) => e.health !== undefined && e.session !== undefined);
   if (stalled.length === 0) return { status: "ok", detail: "no stalled sessions" };
-  const tmux = new Tmux(deps.run, systemClock, deps.env);
-  const readScreen =
-    deps.readScreen ??
-    (async (session: string) => {
-      try {
-        return await tmux.capture(session);
-      } catch {
-        return undefined;
-      }
-    });
+  // Read live on each check, never cached: at most STALL_ITEMS captures, and only while a stall has no cause.
+  const readScreen = deps.readScreen ?? tmuxScreenReader(deps);
   const items = await Promise.all(
     stalled.slice(0, STALL_ITEMS).map(async (e) => {
       const session = e.session ?? "";

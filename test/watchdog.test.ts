@@ -673,7 +673,7 @@ describe("ready-short decision", () => {
     w.manager({ state: "idle", since: w.t0 - M });
     return w;
   }
-  const base = readyShortBase(TRACK);
+  const readyId = readyShortBase(TRACK);
 
   it("asks once at the threshold, with a valid decision, and not again", async () => {
     const w = await short();
@@ -687,7 +687,7 @@ describe("ready-short decision", () => {
     const report = await w.run();
     const [decision] = await w.store.list();
     expect(decision?.posted.id).toMatch(/^stall-ready-[0-9a-f]{10}$/);
-    expect(decision?.posted.id).toBe(base);
+    expect(decision?.posted.id).toBe(readyId);
     expect(decision?.posted.options.map((o) => o.id)).toEqual(["brief", "leave"]);
     expect(decision?.posted.recommended).toBe("brief");
     expect(postSchema.safeParse(decision?.posted).success).toBe(true);
@@ -697,8 +697,8 @@ describe("ready-short decision", () => {
       "New tickets with no open blocker: o/r#3 Ticket 3",
       `${MANAGER} has been idle since ${new Date(w.t0 - M).toISOString()}`,
     ]);
-    expect(report.actions).toContain(`ask the owner ${base} (${TRACK} is short)`);
-    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBe(base);
+    expect(report.actions).toContain(`ask the owner ${readyId} (${TRACK} is short)`);
+    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBe(readyId);
     w.at(M + 10 * MIN);
     await w.run();
     expect(await w.store.list()).toHaveLength(1);
@@ -724,19 +724,19 @@ describe("ready-short decision", () => {
     w.track.tickets = [ticket(3, "new"), ticket(4, "new")];
     w.at(M + MIN);
     let report = await w.run();
-    expect((await w.store.get(base)).status).toBe("withdrawn");
-    expect((await w.store.get(base)).withdrawn?.reason).toBe(`${TRACK}'s startable count or new tickets changed`);
-    expect(report.actions).toContain(`withdraw ${base} (${TRACK}'s startable count or new tickets changed)`);
+    expect((await w.store.get(readyId)).status).toBe("withdrawn");
+    expect((await w.store.get(readyId)).withdrawn?.reason).toBe(`${TRACK}'s startable count or new tickets changed`);
+    expect(report.actions).toContain(`withdraw ${readyId} (${TRACK}'s startable count or new tickets changed)`);
     w.at(2 * M);
     await w.run();
     expect((await w.store.list()).filter((d) => d.status === "open")).toHaveLength(0);
     w.at(2 * M + MIN);
     report = await w.run();
-    expect((await w.store.get(`${base}-2`)).status).toBe("open");
+    expect((await w.store.get(`${readyId}-2`)).status).toBe("open");
     w.track.tickets = [ticket(3, "new"), ticket(5, "ready"), ticket(6, "ready")];
     w.at(2 * M + 2 * MIN);
     await w.run();
-    expect((await w.store.get(`${base}-2`)).withdrawn?.reason).toBe(`${TRACK} is no longer short of startable tickets`);
+    expect((await w.store.get(`${readyId}-2`)).withdrawn?.reason).toBe(`${TRACK} is no longer short of startable tickets`);
     expect((await w.state()).watchdog[`track:${TRACK}`]).toBeUndefined();
   });
 
@@ -747,7 +747,7 @@ describe("ready-short decision", () => {
     await w.run();
     w.track.tickets = [ticket(3, "ready", { blockedBy: [{ ref: parseIssueRef("o/r#8"), closed: false }] })];
     await w.run();
-    expect((await w.store.get(base)).withdrawn?.reason).toBe(`${TRACK} has no new ticket left to brief`);
+    expect((await w.store.get(readyId)).withdrawn?.reason).toBe(`${TRACK} has no new ticket left to brief`);
   });
 
   it.each(["paused", "closed"])("withdraws it when the track is %s", async (how) => {
@@ -758,7 +758,7 @@ describe("ready-short decision", () => {
     if (how === "paused") w.setSwitches({ paused: true });
     else w.track.closed = true;
     await w.run();
-    expect((await w.store.get(base)).withdrawn?.reason).toBe(`${TRACK} is paused or closed`);
+    expect((await w.store.get(readyId)).withdrawn?.reason).toBe(`${TRACK} is paused or closed`);
     expect((await w.state()).watchdog[`track:${TRACK}`]).toBeUndefined();
   });
 
@@ -769,7 +769,7 @@ describe("ready-short decision", () => {
     await w.run();
     w.unregister();
     await w.run();
-    expect((await w.store.get(base)).withdrawn?.reason).toBe(`${TRACK} is no longer registered`);
+    expect((await w.store.get(readyId)).withdrawn?.reason).toBe(`${TRACK} is no longer registered`);
     expect((await w.state()).watchdog).toEqual({});
   });
 
@@ -778,7 +778,7 @@ describe("ready-short decision", () => {
     await w.run();
     w.at(M);
     await w.run();
-    await w.store.answer(base, { chosen: "leave", note: "", by: "cli" });
+    await w.store.answer(readyId, { chosen: "leave", note: "", by: "cli" });
     w.at(3 * M);
     await w.run();
     expect((await w.store.list()).map((d) => d.status)).toEqual(["answered"]);
@@ -793,9 +793,9 @@ describe("ready-short decision", () => {
     expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBeUndefined();
     // As if an earlier run posted and crashed before writing its state.
     delete w.fail.post;
-    await w.inbox.post({ id: base, track: TRACK, session: "clerk", question: "q", why: "w", evidence: [{ fact: "f", source: "s" }], options: [{ id: "brief", label: "Brief it", effect: "e", example: "x" }, { id: "leave", label: "Leave it", effect: "e", example: "x" }], recommended: "brief", recommendedBecause: "r", meanwhile: "m" }, { clerk: true });
+    await w.inbox.post({ id: readyId, track: TRACK, session: "clerk", question: "q", why: "w", evidence: [{ fact: "f", source: "s" }], options: [{ id: "brief", label: "Brief it", effect: "e", example: "x" }, { id: "leave", label: "Leave it", effect: "e", example: "x" }], recommended: "brief", recommendedBecause: "r", meanwhile: "m" }, { clerk: true });
     await w.run();
-    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBe(base);
+    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBe(readyId);
     expect(await w.store.list()).toHaveLength(1);
   });
 
@@ -809,7 +809,7 @@ describe("ready-short decision", () => {
     expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBeUndefined();
     delete w.fail.post;
     await w.run();
-    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBe(base);
+    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBe(readyId);
   });
 
   it("keeps the entry and its decision when the withdraw fails", async () => {
@@ -821,7 +821,7 @@ describe("ready-short decision", () => {
     w.setSwitches({ paused: true });
     const report = await w.run();
     expect(report.notes.some((n) => n.includes("locked"))).toBe(true);
-    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBe(base);
+    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBe(readyId);
   });
 
   it("keeps the entry unchanged when the track cannot be read", async () => {
@@ -849,13 +849,13 @@ describe("ready-short decision", () => {
     await w.run();
     w.at(M);
     let report = await w.run(true);
-    expect(report.actions).toContain(`would ask the owner ${base} (${TRACK} is short)`);
+    expect(report.actions).toContain(`would ask the owner ${readyId} (${TRACK} is short)`);
     expect(await w.store.list()).toEqual([]);
     await w.run();
     w.setSwitches({ paused: true });
     report = await w.run(true);
-    expect(report.actions).toContain(`would withdraw ${base} (${TRACK} is paused or closed)`);
-    expect((await w.store.get(base)).status).toBe("open");
+    expect(report.actions).toContain(`would withdraw ${readyId} (${TRACK} is paused or closed)`);
+    expect((await w.store.get(readyId)).status).toBe("open");
   });
 
   it("escapes and cuts ticket titles in its evidence", async () => {
@@ -864,7 +864,7 @@ describe("ready-short decision", () => {
     await w.run();
     w.at(M);
     await w.run();
-    const fact = (await w.store.get(base)).posted.evidence[1]?.fact ?? "";
+    const fact = (await w.store.get(readyId)).posted.evidence[1]?.fact ?? "";
     expect(fact).toContain("evil\\u202etxt");
     expect(fact).not.toContain(String.fromCharCode(0x202e));
     const long = fact.split("; ")[1] ?? "";
