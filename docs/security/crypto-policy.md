@@ -63,14 +63,14 @@ Recording the passkey algorithm as its own field changes the stored formats; kly
 
 ## Allowlist
 
-One row per entry of [`src/crypto/inventory.ts`](../../src/crypto/inventory.ts), in its order; the test checks that they match.
+One row per entry of [`src/crypto/inventory.ts`](../../src/crypto/inventory.ts), in its order. Used in lists exactly the entry's `usedIn` files; the test checks that they match.
 
 | Algorithm | Primitive | Used in | Quantum-safe |
 | --- | --- | --- | --- |
-| sha256 | hash | 18 files: decision digests, brief review hashes, cache keys, enrollment code hashes | yes |
-| CSPRNG | drbg | 9 files: passkey challenges, enrollment codes, record ids, temporary file names | yes |
-| timingSafeEqual | other | `src/decisions/remote-keys.ts`: comparing an enrollment code's hash | yes |
-| ML-DSA-44 | signature | `src/decisions/passkey.ts`: passkeys, verified only | yes |
-| EdDSA | signature | `src/decisions/passkey.ts`: passkeys, verified only | no |
-| ES256 | signature | `src/decisions/passkey.ts`: passkeys, verified only | no |
-| RS256 | signature | `src/decisions/passkey.ts`: passkeys, verified only | no |
+| sha256 | hash | Decision digests, brief review hashes, cache keys, enrollment code hashes: `src/away.ts`, `src/decisions/model.ts`, `src/decisions/passkey.ts`, `src/decisions/remote-keys.ts`, `src/findings-promote.ts`, `src/github/search-cache.ts`, `src/pipeline/acceptance.ts`, `src/pipeline/clerk.ts`, `src/pipeline/overlaps.ts`, `src/pipeline/repo-trust.ts`, `src/pipeline/runner.ts`, `src/pipeline/trust.ts`, `src/quality/scenario.ts`, `src/roles.ts`, `src/sessions/activity.ts`, `src/sessions/service.ts`, `src/tickets/brief.ts`, `src/tracks/service.ts` | yes |
+| CSPRNG | drbg | Passkey challenges, enrollment codes, record ids, temporary file names: `src/decisions/passkey.ts`, `src/decisions/remote-keys.ts`, `src/doctor.ts`, `src/findings.ts`, `src/friction.ts`, `src/fsutil.ts`, `src/memory.ts`, `src/roles.ts`, `src/sessions/tmux.ts` | yes |
+| timingSafeEqual | other | Comparing an enrollment code's hash: `src/decisions/remote-keys.ts` | yes |
+| ML-DSA-44 | signature | Passkeys, verified only: `src/decisions/passkey.ts` | yes |
+| EdDSA | signature | Passkeys, verified only: `src/decisions/passkey.ts` | no |
+| ES256 | signature | Passkeys, verified only: `src/decisions/passkey.ts` | no |
+| RS256 | signature | Passkeys, verified only: `src/decisions/passkey.ts` | no |

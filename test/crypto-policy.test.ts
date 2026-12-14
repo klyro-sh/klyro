@@ -256,11 +256,13 @@ function checkPolicyTable(markdown: string, inventory: readonly CryptoAlgorithm[
       continue;
     }
     if (row.primitive !== entry.primitive) errors.push(`the policy's allowlist table says ${entry.name} is ${row.primitive}; the inventory says ${entry.primitive}`);
-    // "Used in" names the one file, or starts with the exact count of files.
-    const [only] = entry.usedIn;
-    const usedIn = entry.usedIn.length === 1 && only !== undefined ? only : `${entry.usedIn.length} files`;
-    if (!(entry.usedIn.length === 1 ? row.usedIn.includes(usedIn) : row.usedIn.startsWith(`${usedIn}:`))) {
-      errors.push(`the policy's allowlist table's Used in for ${entry.name} does not say ${usedIn}; src/crypto/inventory.ts lists ${entry.usedIn.length}`);
+    // "Used in" lists exactly the entry's usedIn files, as a set.
+    const cited = new Set(row.usedIn.match(/\b(?:web\/)?src\/[\w./-]+\.tsx?\b/g) ?? []);
+    for (const file of entry.usedIn) {
+      if (!cited.has(file)) errors.push(`the policy's allowlist table's Used in for ${entry.name} leaves out ${file}`);
+    }
+    for (const file of cited) {
+      if (!entry.usedIn.includes(file)) errors.push(`the policy's allowlist table's Used in for ${entry.name} lists ${file}, which is not in its usedIn`);
     }
     const safe = entry.quantumSafe ? "yes" : "no";
     if (row.quantumSafe !== safe) errors.push(`the policy's allowlist table says ${entry.name} is quantum-safe "${row.quantumSafe}"; the inventory says "${safe}"`);
@@ -401,8 +403,11 @@ describe("the policy check refuses", () => {
     const policy = await readFile(POLICY, "utf8");
     const withoutRs256 = policy.split("\n").filter((l) => !l.startsWith("| RS256 |")).join("\n");
     expect(checkPolicyTable(withoutRs256)).toEqual(["the policy's allowlist table has no row for RS256"]);
-    const staleCount = policy.replace("| sha256 | hash | 18 files:", "| sha256 | hash | 17 files:");
-    expect(checkPolicyTable(staleCount)).toEqual(["the policy's allowlist table's Used in for sha256 does not say 18 files; src/crypto/inventory.ts lists 18"]);
+    const swapped = policy.replace("`src/away.ts`, ", "`src/new.ts`, ");
+    expect(checkPolicyTable(swapped)).toEqual([
+      "the policy's allowlist table's Used in for sha256 leaves out src/away.ts",
+      "the policy's allowlist table's Used in for sha256 lists src/new.ts, which is not in its usedIn",
+    ]);
     expect(checkPolicyTable("# No table here")).toEqual(["docs/security/crypto-policy.md has no `Algorithm | Primitive | Used in | Quantum-safe` table"]);
   });
 });
