@@ -3147,7 +3147,7 @@ describe("clerk: review activity on the same head", () => {
   it("ignores a thread the clerk's own login started, in any letter case", async () => {
     const w = await setup({ threads: [bot("T1")] });
     await w.run();
-    w.pull.threads = [bot("T1"), { id: "T2", resolved: false, by: "OWNER", type: "User" }];
+    w.pull.threads = [bot("T1"), { id: "T2", resolved: false, by: "OWNER", type: "Bot" }];
     await w.run();
     expect(await w.changes()).toHaveLength(1);
   });
