@@ -1,5 +1,5 @@
 import { type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes, useId } from "react";
-import { classes } from "./button";
+import { classes } from "./classes";
 
 interface FieldText {
   label: string;

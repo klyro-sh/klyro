@@ -1,5 +1,5 @@
 import { type ReactNode, useId } from "react";
-import { classes } from "./button";
+import { classes } from "./classes";
 import { EmptyState } from "./states";
 
 export type BadgeTone = "neutral" | "accent" | "good" | "warn" | "bad";
