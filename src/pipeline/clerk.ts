@@ -600,7 +600,8 @@ export class TrackRun {
       known.ciPending = open.checks === "pending";
       // The stall watchdog reads whether a reviewer asked for changes on this head: GitHub's decision, the owner's own klyro/review status
       // failing, or the configured App's decisive klyro/review run completed without success (fails closed, like the gate).
-      const reviewRun = decisiveCheckRun(open, "klyro/review", this.deps.checksApp ?? null);
+      // A cut read may hide a newer run, so the App's runs then say nothing here; the gate itself holds the PR.
+      const reviewRun = open.checkRunsTruncated ? undefined : decisiveCheckRun(open, "klyro/review", this.deps.checksApp ?? null);
       const reviewFailed =
         (reviewRun !== undefined && reviewRun.status === "completed" && reviewRun.conclusion !== "success") ||
         open.statuses.some(

@@ -3281,6 +3281,13 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       }
     });
 
+    it("reads no App run as changes requested while GitHub holds more of the App's runs than were read", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" }, { checksApp: APP });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none", reviewDecision: "REVIEW_REQUIRED", checkSuites: [appRuns({ conclusion: "failure" })], checkSuitesTotal: 11 });
+      await w.clerk().run();
+      expect((await w.state.read()).tickets["o/r#2"]?.pull?.changesRequested).toBe(false);
+    });
+
     it("asks the merge question on the App's runs alone, and holds the same PR without the setting", async () => {
       const ask = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" }, { inbox: true, checksApp: APP });
       ask.gh.addPull("o/r#10", { closes: ["o/r#2"], gate: "none", checkSuites: [appRuns()] });
