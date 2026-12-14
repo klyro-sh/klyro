@@ -1,14 +1,14 @@
-import type { IssueRef } from "./ref.js";
+import type { TicketRef } from "../refs.js";
 import type { TicketStatus } from "./status.js";
 
 export interface Blocker {
-  readonly ref: IssueRef;
+  readonly ref: TicketRef;
   readonly closed: boolean;
 }
 
 /** A sub-issue of a track. */
 export interface Ticket {
-  readonly ref: IssueRef;
+  readonly ref: TicketRef;
   readonly title: string;
   readonly url: string;
   readonly closed: boolean;
@@ -28,7 +28,7 @@ export interface Ticket {
 
 /** A parent issue and its sub-issues, in GitHub's sub-issue order. */
 export interface Track {
-  readonly ref: IssueRef;
+  readonly ref: TicketRef;
   readonly title: string;
   readonly url: string;
   readonly closed: boolean;

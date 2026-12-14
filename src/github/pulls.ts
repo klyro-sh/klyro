@@ -1,5 +1,6 @@
-import { formatIssueRef, type IssueRef, refFromNameWithOwner } from "../tickets/ref.js";
+import { type ChangeRef, formatChangeRef, type TicketRef } from "../refs.js";
 import type { GitHubClient } from "./client.js";
+import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 
 /** GitHub's combined state of every check run and commit status on a commit. */
@@ -38,7 +39,7 @@ export interface CheckRunSummary {
 
 /** A pull request that closes a ticket when it merges. */
 export interface LinkedPull {
-  readonly ref: IssueRef;
+  readonly ref: ChangeRef;
   readonly url: string;
   readonly state: "open" | "closed" | "merged";
   readonly draft: boolean;
@@ -148,16 +149,14 @@ interface GqlCheckSuite {
  */
 export async function fetchLinkedPulls(
   client: GitHubClient,
-  ticket: IssueRef,
+  ticket: TicketRef,
   options: { checksApp?: number | null } = {},
 ): Promise<LinkedPull[]> {
   const checksApp = typeof options.checksApp === "number" ? options.checksApp : null;
   const data = await client.graphql<{
     repository: { issue: { closedByPullRequestsReferences: { nodes: Array<GqlPull | null> | null } } | null } | null;
   }>(LINKED_PULLS_QUERY, {
-    owner: ticket.owner,
-    repo: ticket.repo,
-    number: ticket.number,
+    ...githubParts(ticket),
     withChecks: checksApp !== null,
     checksApp,
   });
@@ -166,7 +165,7 @@ export async function fetchLinkedPulls(
   return nodes
     .filter((n): n is GqlPull => n !== null)
     .map(toPull)
-    .sort((a, b) => order[a.state] - order[b.state] || b.ref.number - a.ref.number);
+    .sort((a, b) => order[a.state] - order[b.state] || githubParts(b.ref).number - githubParts(a.ref).number);
 }
 
 function toPull(node: GqlPull): LinkedPull {
@@ -177,7 +176,7 @@ function toPull(node: GqlPull): LinkedPull {
     (r) => r !== null && r.author !== null && r.author.login.toLowerCase() !== author.toLowerCase(),
   );
   return {
-    ref: refFromNameWithOwner(node.repository.nameWithOwner, node.number),
+    ref: changeFromParts(refFromNameWithOwner(node.repository.nameWithOwner, node.number)),
     url: node.url,
     state: node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : "open",
     draft: node.isDraft,
@@ -267,11 +266,11 @@ function checksState(state: string | undefined): ChecksState {
 
 export class MergeError extends Error {
   constructor(
-    readonly pull: IssueRef,
+    readonly pull: ChangeRef,
     readonly status: number | undefined,
     detail: string,
   ) {
-    super(`${formatIssueRef(pull)}: ${detail}`);
+    super(`${formatChangeRef(pull)}: ${detail}`);
     this.name = "MergeError";
   }
 }
@@ -280,12 +279,10 @@ export class MergeError extends Error {
  * Squash-merges a PR, but only while its head is still `headSha`: a push
  * after the clerk looked makes GitHub refuse, so nothing unchecked merges.
  */
-export async function squashMerge(client: GitHubClient, pull: IssueRef, headSha: string): Promise<void> {
+export async function squashMerge(client: GitHubClient, pull: ChangeRef, headSha: string): Promise<void> {
   try {
     await client.rest.pulls.merge({
-      owner: pull.owner,
-      repo: pull.repo,
-      pull_number: pull.number,
+      ...pullParams(pull),
       merge_method: "squash",
       sha: headSha,
     });
@@ -296,8 +293,8 @@ export async function squashMerge(client: GitHubClient, pull: IssueRef, headSha:
 }
 
 /** A PR's changed files with their patches (GitHub returns at most 3000 files). */
-export async function fetchPullFiles(client: GitHubClient, pull: IssueRef): Promise<PullFile[]> {
-  const files = await client.paginate(client.rest.pulls.listFiles, { owner: pull.owner, repo: pull.repo, pull_number: pull.number, per_page: 100 });
+export async function fetchPullFiles(client: GitHubClient, pull: ChangeRef): Promise<PullFile[]> {
+  const files = await client.paginate(client.rest.pulls.listFiles, { ...pullParams(pull), per_page: 100 });
   return files.map((f) => ({
     filename: f.filename,
     status: f.status,
@@ -307,11 +304,12 @@ export async function fetchPullFiles(client: GitHubClient, pull: IssueRef): Prom
 }
 
 /** Closes a ticket as completed, for a PR that merged without closing it. */
-export async function closeIssue(client: GitHubClient, ref: IssueRef): Promise<void> {
+export async function closeIssue(client: GitHubClient, ref: TicketRef): Promise<void> {
+  const { owner, repo, number } = githubParts(ref);
   await client.rest.issues.update({
-    owner: ref.owner,
-    repo: ref.repo,
-    issue_number: ref.number,
+    owner,
+    repo,
+    issue_number: number,
     state: "closed",
     state_reason: "completed",
   });
@@ -320,13 +318,14 @@ export async function closeIssue(client: GitHubClient, ref: IssueRef): Promise<v
 /** Sets a commit status. GitHub keeps every report; the newest per context counts. */
 export async function setCommitStatus(
   client: GitHubClient,
-  repo: Pick<IssueRef, "owner" | "repo">,
+  pull: ChangeRef,
   sha: string,
   status: { context: string; state: "success" | "failure" | "pending"; description: string; targetUrl?: string },
 ): Promise<void> {
+  const { owner, repo } = githubParts(pull);
   await client.rest.repos.createCommitStatus({
-    owner: repo.owner,
-    repo: repo.repo,
+    owner,
+    repo,
     sha,
     context: status.context,
     state: status.state,
@@ -337,11 +336,17 @@ export async function setCommitStatus(
 }
 
 /** A pull request's body and head, read fresh. */
-export async function readPull(client: GitHubClient, pull: IssueRef): Promise<{ body: string; headSha: string }> {
-  const { data } = await client.rest.pulls.get({ owner: pull.owner, repo: pull.repo, pull_number: pull.number });
+export async function readPull(client: GitHubClient, pull: ChangeRef): Promise<{ body: string; headSha: string }> {
+  const { data } = await client.rest.pulls.get(pullParams(pull));
   return { body: data.body ?? "", headSha: data.head.sha };
 }
 
-export async function setPullBody(client: GitHubClient, pull: IssueRef, body: string): Promise<void> {
-  await client.rest.pulls.update({ owner: pull.owner, repo: pull.repo, pull_number: pull.number, body });
+export async function setPullBody(client: GitHubClient, pull: ChangeRef, body: string): Promise<void> {
+  await client.rest.pulls.update({ ...pullParams(pull), body });
+}
+
+/** The REST parameters that name a pull request. */
+function pullParams(pull: ChangeRef): { owner: string; repo: string; pull_number: number } {
+  const { owner, repo, number } = githubParts(pull);
+  return { owner, repo, pull_number: number };
 }

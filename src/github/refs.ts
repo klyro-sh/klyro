@@ -4,7 +4,7 @@
  * (its one import, src/text.ts, has none), so the web app reads refs with the
  * same rules.
  */
-import type { RefCodec } from "../refs.js";
+import type { ChangeRef, RefCodec, TicketRef } from "../refs.js";
 import { safeText } from "../text.js";
 
 // GitHub names never start with "-", and refusing one keeps it from reading as a flag.
@@ -73,6 +73,26 @@ export function refFromNameWithOwner(nameWithOwner: string, number: number): Git
     throw new Error(`Unexpected repository name from GitHub: "${nameWithOwner}"`);
   }
   return { owner: nameWithOwner.slice(0, slash), repo: nameWithOwner.slice(slash + 1), number };
+}
+
+/**
+ * The parts of a ref's key, split at its last "#" as `refFromNameWithOwner`
+ * splits a name GitHub gave. It checks no name, so a key built from GitHub's
+ * answer, which the parser might refuse, is carried as it is.
+ */
+export function githubParts(ref: TicketRef | ChangeRef): GitHubRefParts {
+  const hash = ref.key.lastIndexOf("#");
+  return refFromNameWithOwner(ref.key.slice(0, hash), Number(ref.key.slice(hash + 1)));
+}
+
+/** A ticket keyed by the parts as given, unchecked: for parts GitHub or Klyro wrote. */
+export function ticketFromParts(parts: GitHubRefParts): TicketRef {
+  return { kind: "ticket", provider: "github", key: formatGitHubRef(parts) };
+}
+
+/** A change keyed by the parts as given, unchecked: for parts GitHub or Klyro wrote. */
+export function changeFromParts(parts: GitHubRefParts): ChangeRef {
+  return { kind: "change", provider: "github", key: formatGitHubRef(parts) };
 }
 
 /** A key is always written by `parseKey`, so it parses; the short form only, never a link. */

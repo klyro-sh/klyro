@@ -1,6 +1,6 @@
 import { RESULT_MARKER } from "../tickets/brief.js";
 import type { Blocker, Ticket, Track } from "../tickets/model.js";
-import { formatIssueRef, type IssueRef, refFromNameWithOwner } from "../tickets/ref.js";
+import { formatTicketRef, type TicketRef } from "../refs.js";
 import {
   ASK_BEFORE_MERGE_LABEL,
   KLYRO_LABELS,
@@ -11,6 +11,7 @@ import {
   type TicketStatus,
 } from "../tickets/status.js";
 import type { GitHubClient } from "./client.js";
+import { githubParts, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 
 /** GitHub allows 100 sub-issues per parent, so one page reads them all, in one consistent order. */
 const SUB_ISSUES_PER_TRACK = 100;
@@ -18,8 +19,8 @@ const BLOCKERS_PER_ISSUE = 25;
 const LABELS_PER_ISSUE = 100;
 
 export class IssueNotFoundError extends Error {
-  constructor(readonly ref: IssueRef) {
-    super(`${formatIssueRef(ref)} was not found, or this token cannot read it`);
+  constructor(readonly ref: TicketRef) {
+    super(`${formatTicketRef(ref)} was not found, or this token cannot read it`);
     this.name = "IssueNotFoundError";
   }
 }
@@ -43,7 +44,7 @@ interface GqlError {
  * node such as a blocker in a repo the token cannot read, passes through with
  * GitHub's own message.
  */
-async function query<T>(client: GitHubClient, ref: IssueRef, text: string, variables: Record<string, unknown>): Promise<T> {
+async function query<T>(client: GitHubClient, ref: TicketRef, text: string, variables: Record<string, unknown>): Promise<T> {
   try {
     return await client.graphql<T>(text, variables);
   } catch (error) {
@@ -116,11 +117,9 @@ query KlyroTicket($owner: String!, $repo: String!, $number: Int!) {
 }`;
 
 /** Reads a track: the parent issue and every sub-issue, in GitHub's order. */
-export async function fetchTrack(client: GitHubClient, ref: IssueRef, now: () => number): Promise<Track> {
+export async function fetchTrack(client: GitHubClient, ref: TicketRef, now: () => number): Promise<Track> {
   const data = await query<{ repository: { issue: GqlParent | null } | null }>(client, ref, TRACK_QUERY, {
-    owner: ref.owner,
-    repo: ref.repo,
-    number: ref.number,
+    ...githubParts(ref),
   });
   const parent = data.repository?.issue;
   if (parent === null || parent === undefined) throw new IssueNotFoundError(ref);
@@ -139,20 +138,20 @@ export async function fetchTrack(client: GitHubClient, ref: IssueRef, now: () =>
 
 export interface TicketWithParent {
   readonly ticket: Ticket;
-  readonly parent?: IssueRef;
+  readonly parent?: TicketRef;
 }
 
 /** Reads one ticket and the track it belongs to, if any. */
-export async function fetchTicket(client: GitHubClient, ref: IssueRef): Promise<TicketWithParent> {
+export async function fetchTicket(client: GitHubClient, ref: TicketRef): Promise<TicketWithParent> {
   const data = await query<{
     repository: { issue: (GqlTicket & { parent: { number: number; repository: { nameWithOwner: string } } | null }) | null } | null;
-  }>(client, ref, TICKET_QUERY, { owner: ref.owner, repo: ref.repo, number: ref.number });
+  }>(client, ref, TICKET_QUERY, { ...githubParts(ref) });
   const issue = data.repository?.issue;
   if (issue === null || issue === undefined) throw new IssueNotFoundError(ref);
   const ticket = toTicket(issue);
   return issue.parent === null
     ? { ticket }
-    : { ticket, parent: refFromNameWithOwner(issue.parent.repository.nameWithOwner, issue.parent.number) };
+    : { ticket, parent: ticketFromParts(refFromNameWithOwner(issue.parent.repository.nameWithOwner, issue.parent.number)) };
 }
 
 function toTicket(node: GqlTicket): Ticket {
@@ -167,12 +166,12 @@ function toTicket(node: GqlTicket): Ticket {
   const problem = [read.problem, labelProblem].filter((p) => p !== undefined).join("; ");
   const blockedBy: Blocker[] = (node.blockedBy?.nodes ?? [])
     .filter((b): b is NonNullable<typeof b> => b !== null)
-    .map((b) => ({ ref: refFromNameWithOwner(b.repository.nameWithOwner, b.number), closed: b.state === "CLOSED" }));
+    .map((b) => ({ ref: ticketFromParts(refFromNameWithOwner(b.repository.nameWithOwner, b.number)), closed: b.state === "CLOSED" }));
   // A blocker in a repo the token cannot read may be missing from the nodes;
   // the summary still counts it. Either count above what was read blocks the start.
   const knownBlockers = Math.max(node.blockedBy?.totalCount ?? 0, node.issueDependenciesSummary?.totalBlockedBy ?? 0);
   return {
-    ref: refFromNameWithOwner(node.repository.nameWithOwner, node.number),
+    ref: ticketFromParts(refFromNameWithOwner(node.repository.nameWithOwner, node.number)),
     title: node.title,
     url: node.url,
     closed,
@@ -183,6 +182,12 @@ function toTicket(node: GqlTicket): Ticket {
     blockersUnread: Math.max(0, knownBlockers - blockedBy.length),
     askBeforeMerge: labels.some((name) => name.toLowerCase() === ASK_BEFORE_MERGE_LABEL),
   };
+}
+
+/** The REST parameters that name an issue. */
+function issueParams(ref: TicketRef): { owner: string; repo: string; issue_number: number } {
+  const { owner, repo, number } = githubParts(ref);
+  return { owner, repo, issue_number: number };
 }
 
 function labelNames(labels: GqlLabels | null): string[] {
@@ -247,29 +252,30 @@ export interface SetStatusOptions {
  */
 export async function setTicketStatus(
   client: GitHubClient,
-  ref: IssueRef,
+  ref: TicketRef,
   status: TicketStatus,
   options: SetStatusOptions = {},
 ): Promise<void> {
-  const { data: issue } = await client.rest.issues.get({ owner: ref.owner, repo: ref.repo, issue_number: ref.number });
-  if (issue.pull_request !== undefined) throw new StatusConflictError(`${formatIssueRef(ref)} is a pull request, not an issue`);
+  const { data: issue } = await client.rest.issues.get({ ...issueParams(ref) });
+  if (issue.pull_request !== undefined) throw new StatusConflictError(`${formatTicketRef(ref)} is a pull request, not an issue`);
   const names = issue.labels.map((label) => (typeof label === "string" ? label : (label.name ?? "")));
   const closed = issue.state === "closed";
   if (closed && status !== "done") {
-    throw new StatusConflictError(`${formatIssueRef(ref)} is closed; reopen it before setting it to ${status}`);
+    throw new StatusConflictError(`${formatTicketRef(ref)} is closed; reopen it before setting it to ${status}`);
   }
   if (options.from !== undefined) {
     const current = readStatus(names, closed);
     if (!options.from.includes(current.status) || current.problem !== undefined) {
       throw new StatusConflictError(
-        `${formatIssueRef(ref)} is ${current.status}${current.problem ? ` (${current.problem})` : ""}, not ${options.from.join(" or ")}`,
+        `${formatTicketRef(ref)} is ${current.status}${current.problem ? ` (${current.problem})` : ""}, not ${options.from.join(" or ")}`,
       );
     }
   }
-  await ensureKlyroLabels(client, ref.owner, ref.repo);
+  const { owner, repo } = githubParts(ref);
+  await ensureKlyroLabels(client, owner, repo);
   const target = statusLabel(status);
   if (!names.some((name) => name.toLowerCase() === target)) {
-    await client.rest.issues.addLabels({ owner: ref.owner, repo: ref.repo, issue_number: ref.number, labels: [target] });
+    await client.rest.issues.addLabels({ ...issueParams(ref), labels: [target] });
   }
   const others = STATUSES.map(statusLabel).filter((name) => name !== target);
   for (const name of names) {
@@ -277,18 +283,19 @@ export async function setTicketStatus(
   }
 }
 
-export async function markTrack(client: GitHubClient, ref: IssueRef): Promise<void> {
-  await ensureKlyroLabels(client, ref.owner, ref.repo);
-  await client.rest.issues.addLabels({ owner: ref.owner, repo: ref.repo, issue_number: ref.number, labels: [TRACK_LABEL] });
+export async function markTrack(client: GitHubClient, ref: TicketRef): Promise<void> {
+  const { owner, repo } = githubParts(ref);
+  await ensureKlyroLabels(client, owner, repo);
+  await client.rest.issues.addLabels({ ...issueParams(ref), labels: [TRACK_LABEL] });
 }
 
-export async function unmarkTrack(client: GitHubClient, ref: IssueRef): Promise<void> {
+export async function unmarkTrack(client: GitHubClient, ref: TicketRef): Promise<void> {
   await removeLabel(client, ref, TRACK_LABEL);
 }
 
-async function removeLabel(client: GitHubClient, ref: IssueRef, name: string): Promise<void> {
+async function removeLabel(client: GitHubClient, ref: TicketRef, name: string): Promise<void> {
   try {
-    await client.rest.issues.removeLabel({ owner: ref.owner, repo: ref.repo, issue_number: ref.number, name });
+    await client.rest.issues.removeLabel({ ...issueParams(ref), name });
   } catch (error) {
     // 404: the label is already gone, which is the outcome we want.
     if ((error as { status?: number }).status !== 404) throw error;
@@ -303,10 +310,10 @@ export interface IssueText {
 }
 
 /** Reads an issue's title, body and labels. */
-export async function fetchIssueText(client: GitHubClient, ref: IssueRef): Promise<IssueText> {
+export async function fetchIssueText(client: GitHubClient, ref: TicketRef): Promise<IssueText> {
   try {
-    const { data } = await client.rest.issues.get({ owner: ref.owner, repo: ref.repo, issue_number: ref.number });
-    if (data.pull_request !== undefined) throw new StatusConflictError(`${formatIssueRef(ref)} is a pull request, not an issue`);
+    const { data } = await client.rest.issues.get({ ...issueParams(ref) });
+    if (data.pull_request !== undefined) throw new StatusConflictError(`${formatTicketRef(ref)} is a pull request, not an issue`);
     return {
       title: data.title,
       body: data.body ?? "",
@@ -353,7 +360,7 @@ query KlyroIssueBrief($owner: String!, $repo: String!, $number: Int!) {
 }`;
 
 /** Reads an issue's body, labels and last editor, and the owner's login, in one GraphQL request. */
-export async function fetchIssueBrief(client: GitHubClient, ref: IssueRef): Promise<IssueBrief> {
+export async function fetchIssueBrief(client: GitHubClient, ref: TicketRef): Promise<IssueBrief> {
   const data = await query<{
     viewer: { login: string };
     repository: {
@@ -367,7 +374,7 @@ export async function fetchIssueBrief(client: GitHubClient, ref: IssueRef): Prom
         userContentEdits: { nodes: Array<{ editor: { login: string } | null } | null> | null } | null;
       } | null;
     } | null;
-  }>(client, ref, ISSUE_BRIEF_QUERY, { owner: ref.owner, repo: ref.repo, number: ref.number });
+  }>(client, ref, ISSUE_BRIEF_QUERY, { ...githubParts(ref) });
   const issue = data.repository?.issue;
   if (issue === null || issue === undefined) throw new IssueNotFoundError(ref);
   const editor = lastBodyEditor(issue);
@@ -415,7 +422,7 @@ query KlyroResultComment($owner: String!, $repo: String!, $number: Int!) {
  * someone other than the owner last edited the newest one (as for a brief,
  * lastBodyEditor): an older result does not stand in for it.
  */
-export async function fetchResultComment(client: GitHubClient, ref: IssueRef): Promise<ResultComment | undefined> {
+export async function fetchResultComment(client: GitHubClient, ref: TicketRef): Promise<ResultComment | undefined> {
   const data = await query<{
     viewer: { login: string };
     repository: {
@@ -428,7 +435,7 @@ export async function fetchResultComment(client: GitHubClient, ref: IssueRef): P
         } | null;
       } | null;
     } | null;
-  }>(client, ref, RESULT_COMMENT_QUERY, { owner: ref.owner, repo: ref.repo, number: ref.number });
+  }>(client, ref, RESULT_COMMENT_QUERY, { ...githubParts(ref) });
   const issue = data.repository?.issue;
   if (issue === null || issue === undefined) throw new IssueNotFoundError(ref);
   const owner = data.viewer.login.toLowerCase();
@@ -462,14 +469,14 @@ export function lastBodyEditor(issue: {
  * sub-issue of the track. When linking fails the issue stays open, and the
  * error names it so the owner can link or close it.
  */
-export async function createTicket(client: GitHubClient, track: IssueRef, repo: { owner: string; repo: string }, title: string, body: string): Promise<IssueRef> {
+export async function createTicket(client: GitHubClient, track: TicketRef, repo: { owner: string; repo: string }, title: string, body: string): Promise<TicketRef> {
   await ensureKlyroLabels(client, repo.owner, repo.repo);
   const { data } = await client.rest.issues.create({ owner: repo.owner, repo: repo.repo, title, body, labels: [statusLabel("new")] });
-  const ref: IssueRef = { owner: repo.owner, repo: repo.repo, number: data.number };
+  const ref = ticketFromParts({ owner: repo.owner, repo: repo.repo, number: data.number });
   try {
-    await client.rest.issues.addSubIssue({ owner: track.owner, repo: track.repo, issue_number: track.number, sub_issue_id: Number(data.id) });
+    await client.rest.issues.addSubIssue({ ...issueParams(track), sub_issue_id: Number(data.id) });
   } catch (error) {
-    throw new Error(`opened ${formatIssueRef(ref)} but could not add it to ${formatIssueRef(track)} (${(error as Error).message}); add it as a sub-issue by hand, or close it`, { cause: error });
+    throw new Error(`opened ${formatTicketRef(ref)} but could not add it to ${formatTicketRef(track)} (${(error as Error).message}); add it as a sub-issue by hand, or close it`, { cause: error });
   }
   return ref;
 }
@@ -494,24 +501,24 @@ export async function listOpenIssuesBy(client: GitHubClient, repo: { owner: stri
 }
 
 /** Opens an issue as a new ticket (`klyro:new`), without linking it to a track. */
-export async function createNewIssue(client: GitHubClient, repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: IssueRef; url: string }> {
+export async function createNewIssue(client: GitHubClient, repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
   await ensureKlyroLabels(client, repo.owner, repo.repo);
   const { data } = await client.rest.issues.create({ owner: repo.owner, repo: repo.repo, title, body, labels: [statusLabel("new")] });
-  return { ref: { owner: repo.owner, repo: repo.repo, number: data.number }, url: data.html_url };
+  return { ref: ticketFromParts({ owner: repo.owner, repo: repo.repo, number: data.number }), url: data.html_url };
 }
 
 /** Makes an issue a sub-issue of the track. The REST `id` it needs is not the issue number, so it is read first. */
-export async function linkSubIssue(client: GitHubClient, track: IssueRef, issue: IssueRef): Promise<void> {
-  const { data } = await client.rest.issues.get({ owner: issue.owner, repo: issue.repo, issue_number: issue.number });
-  await client.rest.issues.addSubIssue({ owner: track.owner, repo: track.repo, issue_number: track.number, sub_issue_id: Number(data.id) });
+export async function linkSubIssue(client: GitHubClient, track: TicketRef, issue: TicketRef): Promise<void> {
+  const { data } = await client.rest.issues.get({ ...issueParams(issue) });
+  await client.rest.issues.addSubIssue({ ...issueParams(track), sub_issue_id: Number(data.id) });
 }
 
-export async function updateIssueBody(client: GitHubClient, ref: IssueRef, body: string): Promise<void> {
-  await client.rest.issues.update({ owner: ref.owner, repo: ref.repo, issue_number: ref.number, body });
+export async function updateIssueBody(client: GitHubClient, ref: TicketRef, body: string): Promise<void> {
+  await client.rest.issues.update({ ...issueParams(ref), body });
 }
 
 /** Posts a comment on an issue and returns its id and link. */
-export async function commentOnIssue(client: GitHubClient, ref: IssueRef, body: string): Promise<{ id: number; url: string }> {
-  const { data } = await client.rest.issues.createComment({ owner: ref.owner, repo: ref.repo, issue_number: ref.number, body });
+export async function commentOnIssue(client: GitHubClient, ref: TicketRef, body: string): Promise<{ id: number; url: string }> {
+  const { data } = await client.rest.issues.createComment({ ...issueParams(ref), body });
   return { id: Number(data.id), url: data.html_url };
 }
