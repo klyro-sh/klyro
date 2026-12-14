@@ -400,7 +400,9 @@ query KlyroResultComment($owner: String!, $repo: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $repo) {
     issue(number: $number) {
-      comments(last: ${RESULT_COMMENTS}) { nodes { databaseId url body author { login } } }
+      comments(last: ${RESULT_COMMENTS}) {
+        nodes { databaseId url body author { login } lastEditedAt editor { login } userContentEdits(first: 1) { nodes { editor { login } } } }
+      }
     }
   }
 }`;
@@ -409,14 +411,21 @@ query KlyroResultComment($owner: String!, $repo: String!, $number: Int!) {
  * The ticket's result: its newest comment whose first line is exactly
  * RESULT_MARKER and whose author is the signed-in login (the owner). A
  * comment by any other login is ignored, and so is a result older than the
- * newest RESULT_COMMENTS comments. Undefined when there is none.
+ * newest RESULT_COMMENTS comments. Undefined when there is none, and when
+ * someone other than the owner last edited the newest one (as for a brief,
+ * lastBodyEditor): an older result does not stand in for it.
  */
 export async function fetchResultComment(client: GitHubClient, ref: IssueRef): Promise<ResultComment | undefined> {
   const data = await query<{
     viewer: { login: string };
     repository: {
       issue: {
-        comments: { nodes: Array<{ databaseId: number | null; url: string; body: string; author: { login: string } | null } | null> | null } | null;
+        comments: {
+          nodes: Array<
+            | ({ databaseId: number | null; url: string; body: string } & Parameters<typeof lastBodyEditor>[0])
+            | null
+          > | null;
+        } | null;
       } | null;
     } | null;
   }>(client, ref, RESULT_COMMENT_QUERY, { owner: ref.owner, repo: ref.repo, number: ref.number });
@@ -429,6 +438,7 @@ export async function fetchResultComment(client: GitHubClient, ref: IssueRef): P
     if (node === null || node === undefined || node.databaseId === null) continue;
     if (owner === "" || node.author?.login.toLowerCase() !== owner) continue;
     if (node.body.split(/\r?\n/)[0] !== RESULT_MARKER) continue;
+    if (lastBodyEditor(node)?.toLowerCase() !== owner) return undefined;
     return { id: node.databaseId, url: node.url, body: node.body };
   }
   return undefined;

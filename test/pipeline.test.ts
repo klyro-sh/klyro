@@ -1966,6 +1966,18 @@ describe("clerk", () => {
         }
       });
 
+      it("asks nothing when someone other than the owner last edited the newest result, and takes no older one", async () => {
+        const w = await noPr();
+        const newer = w.gh.addComment("o/r#2", `${RESULT}\nmore`);
+        newer.editedBy = "mallory";
+        await w.clerk().run();
+        expect(await w.questions()).toEqual([]);
+        expect((await w.typed("result-blocked")).map((e) => e.detail)).toEqual([expect.stringContaining("no result from your login")]);
+        newer.editedBy = "owner";
+        await w.clerk().run();
+        expect((await w.questions()).map((d) => d.posted.evidence[0]?.source)).toEqual([newer.url]);
+      });
+
       it("asks nothing when someone other than the owner last edited the brief", async () => {
         const w = await noPr({ editor: "mallory" });
         await w.clerk().run();

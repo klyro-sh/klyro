@@ -77,7 +77,8 @@ const stateSchema = z.strictObject({
   /**
    * Per PR: the digest of its brief's scenario ("" for none) as last read
    * while the owner was the brief's last editor, so a waiting PR does not
-   * read it again on every run. It is always read again before a merge.
+   * check it on every run. Before a merge it is checked against that run's
+   * fresh read of the brief.
    */
   scenarios: z.record(z.string(), z.strictObject({ head: z.string(), at: z.number(), digest: z.string() })).default({}),
   /** Per PR: the last cause sent as `scenario-missing` on this head, so one that goes away is told again if it comes back. */

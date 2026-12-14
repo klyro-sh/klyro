@@ -35,6 +35,8 @@ export interface FakeComment {
   author: string;
   url: string;
   body: string;
+  /** Who last edited the body, when someone did. */
+  editedBy?: string;
 }
 
 /** A pull request as the fake keeps it; `closes` lists the tickets it closes on merge. */
@@ -282,7 +284,15 @@ export class FakeGitHub {
           viewer: { login: this.viewer },
           repository: {
             issue: {
-              comments: { nodes: issue.comments.slice(-last).map((c) => ({ databaseId: c.id, url: c.url, body: c.body, author: { login: c.author } })) },
+              comments: { nodes: issue.comments.slice(-last).map((c) => ({
+                databaseId: c.id,
+                url: c.url,
+                body: c.body,
+                author: { login: c.author },
+                lastEditedAt: c.editedBy === undefined ? null : "2026-12-10T10:00:00Z",
+                editor: c.editedBy === undefined ? null : { login: c.editedBy },
+                userContentEdits: { nodes: c.editedBy === undefined ? [] : [{ editor: { login: c.editedBy } }] },
+              })) },
             },
           },
         },
@@ -577,6 +587,7 @@ const ISSUE_BRIEF_NAMES = new Set([
 const RESULT_COMMENT_NAMES = new Set([
   "query", "KlyroResultComment", "owner", "repo", "number", "String", "Int", "name",
   "viewer", "login", "repository", "issue", "comments", "last", "nodes", "databaseId", "url", "body", "author",
+  "lastEditedAt", "editor", "userContentEdits", "first",
 ]);
 
 /** Every name in a GraphQL document, minus `$`-variables and literal values. */

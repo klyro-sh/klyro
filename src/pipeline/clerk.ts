@@ -596,8 +596,9 @@ class TrackRun {
 
     const dependencies = await this.newDependencies(pull);
     if (dependencies === undefined) return;
-    // The brief is read again right before the question, or, for a held ticket
-    // whose head was asked about already, only once the answer lets it merge.
+    // The scenario is checked against this run's read of the brief right before
+    // the question, or, for a held ticket whose head was asked about already,
+    // only once the answer lets it merge.
     const asked = ticket.status === "held" && this.state.sent[mergeQuestionKey(pr, pull.headSha)] !== undefined;
     const beforeQuestion = asked ? scenario : await this.recheckScenario(ticket, pull, workerBusy);
     if (!letsMerge(beforeQuestion)) return;
