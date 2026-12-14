@@ -27,12 +27,15 @@ export function ToastHost({ children }: { children: ReactNode }) {
 
   // The shown toasts' ids, oldest first, so show can drop the oldest without reading state.
   const order = useRef<number[]>([]);
+  // What holds a toast open: the pointer over it, or focus inside it. Its timer waits while either does.
+  const held = useRef(new Map<number, Set<"pointer" | "focus">>());
 
   const forget = (ids: readonly number[]) => {
     for (const id of ids) {
       const timer = timers.current.get(id);
       if (timer !== undefined) clearTimeout(timer);
       timers.current.delete(id);
+      held.current.delete(id);
     }
     order.current = order.current.filter((id) => !ids.includes(id));
   };
@@ -40,6 +43,26 @@ export function ToastHost({ children }: { children: ReactNode }) {
   const remove = (ids: readonly number[]) => {
     forget(ids);
     setToasts((all) => all.filter((t) => !ids.includes(t.id)));
+  };
+
+  const hold = (id: number, by: "pointer" | "focus") => {
+    const holds = held.current.get(id) ?? new Set();
+    holds.add(by);
+    held.current.set(id, holds);
+    const timer = timers.current.get(id);
+    if (timer !== undefined) clearTimeout(timer);
+    timers.current.delete(id);
+  };
+
+  // Once nothing holds it, a shown toast gets a full TOAST_MS again.
+  const release = (id: number, by: "pointer" | "focus") => {
+    const holds = held.current.get(id);
+    holds?.delete(by);
+    if ((holds?.size ?? 0) > 0 || !order.current.includes(id) || timers.current.has(id)) return;
+    timers.current.set(
+      id,
+      setTimeout(() => remove([id]), TOAST_MS),
+    );
   };
 
   // remove and forget read only refs and the state setter, so one toaster serves every render.
@@ -73,7 +96,16 @@ export function ToastHost({ children }: { children: ReactNode }) {
       {children}
       <div className="k-toast-region" role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={`k-toast k-toast-${t.tone}`}>
+          <div
+            key={t.id}
+            className={`k-toast k-toast-${t.tone}`}
+            onPointerEnter={() => hold(t.id, "pointer")}
+            onPointerLeave={() => release(t.id, "pointer")}
+            onFocus={() => hold(t.id, "focus")}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) release(t.id, "focus");
+            }}
+          >
             <span className="k-toast-message">{t.message}</span>
             <IconButton label="Dismiss" size="sm" onClick={() => remove([t.id])}>
               ×

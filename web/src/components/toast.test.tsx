@@ -60,6 +60,27 @@ describe("ToastHost", () => {
     expect(toasts()).toHaveLength(0);
   });
 
+  it("waits while the pointer is over a toast or focus is in it, then leaves 5000 ms after both go", () => {
+    vi.useFakeTimers();
+    const { show } = host();
+    show("Saved", "good");
+    const toast = toasts()[0] as HTMLElement;
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    act(() => vi.advanceTimersByTime(3000));
+    fireEvent.pointerEnter(toast);
+    fireEvent.focus(dismiss);
+    act(() => vi.advanceTimersByTime(10000));
+    expect(toasts()).toHaveLength(1);
+    fireEvent.pointerLeave(toast);
+    act(() => vi.advanceTimersByTime(10000));
+    expect(toasts()).toHaveLength(1);
+    fireEvent.blur(dismiss);
+    act(() => vi.advanceTimersByTime(4999));
+    expect(toasts()).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(1));
+    expect(toasts()).toHaveLength(0);
+  });
+
   it("keeps at most 3 toasts, dropping the oldest", () => {
     const { show } = host();
     for (const m of ["one", "two", "three", "four"]) show(m);
