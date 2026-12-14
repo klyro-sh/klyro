@@ -82,27 +82,27 @@ export async function memoryDigest(deps: DigestDeps, options: { ifDue: boolean }
 async function run(deps: DigestDeps, ifDue: boolean): Promise<DigestResult> {
   const settings = deps.config.memoryDigest;
   if (!settings.enabled) return { line: "memory digest: memoryDigest.enabled is off" };
-  // Taken once, before anything is read: a fact written after this is listed by the next run.
-  const start = deps.clock.now();
-  const zone = deps.config.timeZone;
-  const today = localDate(start, zone);
-  if (ifDue && localTime(start, zone) < settings.at) return { line: `memory digest: not due before ${settings.at}` };
+  if (ifDue && localTime(deps.clock.now(), deps.config.timeZone) < settings.at) return { line: `memory digest: not due before ${settings.at}` };
   // Two runs (the hourly step and a manual one) never interleave from reading the state to writing it,
   // so neither run's report sections nor its sentAt are lost.
-  const result = await withLock(join(deps.stateDir, "memory-digest.lock"), { clock: deps.clock, ...DIGEST_LOCK }, () =>
-    digestLocked(deps, ifDue, start, today),
+  const { result, today } = await withLock(join(deps.stateDir, "memory-digest.lock"), { clock: deps.clock, ...DIGEST_LOCK }, () =>
+    digestLocked(deps, ifDue),
   );
   if (result === undefined) return { line: "memory digest: already checked today" };
   await prune(deps.stateDir, today);
   return result;
 }
 
-/** The part of a run that reads and writes the state and the day's report; undefined when already checked today. */
-async function digestLocked(deps: DigestDeps, ifDue: boolean, start: number, today: string): Promise<DigestResult | undefined> {
+/** The part of a run that reads and writes the state and the day's report; no result when already checked today. */
+async function digestLocked(deps: DigestDeps, ifDue: boolean): Promise<{ result?: DigestResult; today: string }> {
   const settings = deps.config.memoryDigest;
+  // Taken once, under the lock and before anything is read: a fact written after this is listed by the next
+  // run, and a run that waited for the lock never moves a sentAt back behind the run before it.
+  const start = deps.clock.now();
+  const today = localDate(start, deps.config.timeZone);
   const stateFile = digestStateFile(deps.stateDir);
   const state = await readState(stateFile);
-  if (ifDue && state.checkedOn === today) return undefined;
+  if (ifDue && state.checkedOn === today) return { today };
 
   const { repos, unreadable } = await readMemory(deps);
   const sections = repos.map((r) => section(r, stateOf(state, r.repo)));
@@ -137,7 +137,7 @@ async function digestLocked(deps: DigestDeps, ifDue: boolean, start: number, tod
     };
     await writeFileAtomic(stateFile, `${JSON.stringify(next, null, 2)}\n`, 0o600);
   }
-  return result;
+  return { result, today };
 }
 
 /** String order, ascending: the one order repos and fact ids are sorted by. */

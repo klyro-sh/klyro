@@ -13,6 +13,7 @@ import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 const fault = vi.hoisted(() => ({
   write: undefined as ((file: string) => Promise<void>) | undefined,
   readdir: undefined as ((dir: string) => void) | undefined,
+  readFile: undefined as ((file: string) => void) | undefined,
 }));
 
 vi.mock("../src/fsutil.js", async (importOriginal) => {
@@ -32,12 +33,17 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     fault.readdir?.(String(args[0]));
     return (real.readdir as (...a: unknown[]) => Promise<unknown>)(...args);
   }) as typeof real.readdir;
-  return { ...real, default: { ...real, readdir: readdirFaulty }, readdir: readdirFaulty };
+  const readFileFaulty = (async (...args: Parameters<typeof real.readFile>) => {
+    fault.readFile?.(String(args[0]));
+    return (real.readFile as (...a: unknown[]) => Promise<unknown>)(...args);
+  }) as typeof real.readFile;
+  return { ...real, default: { ...real, readdir: readdirFaulty, readFile: readFileFaulty }, readdir: readdirFaulty, readFile: readFileFaulty };
 });
 
 afterEach(() => {
   fault.write = undefined;
   fault.readdir = undefined;
+  fault.readFile = undefined;
   vi.restoreAllMocks();
 });
 
@@ -263,7 +269,13 @@ describe("klyro memory-digest", () => {
     const firstDone = new Promise<void>((resolve) => {
       release = resolve;
     });
+    // The second run either waits on the lock or, without one, reads the day's report: the first run's write goes on only after.
+    let secondReady = () => {};
+    const ready = new Promise<void>((resolve) => {
+      secondReady = resolve;
+    });
     k.clock.sleep = async (ms) => {
+      secondReady();
       await firstDone;
       k.clock.advance(ms);
     };
@@ -274,21 +286,25 @@ describe("klyro memory-digest", () => {
       // Mid-write of the first run: o/b reaches the threshold and a second run starts.
       await k.writeMemory("o/b", added(3, 10));
       k.clock.advance(1);
+      fault.readFile = (path) => {
+        if (path.includes("/reports/memory-")) secondReady();
+      };
       second = k.klyro("memory-digest");
-      // Give the second run every chance to read the state and the day's file before the first writes them.
-      for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
+      await ready;
     };
     const first = await k.klyro("memory-digest");
     release();
     const out = await second;
     expect(first).toMatch(/wrote .* for 1 repo\n$/);
     expect(out).toMatch(/wrote .* for 1 repo\n$/);
+    expect(k.clock.time).toBeGreaterThan(NOW + 1);
     const text = await k.report();
     expect(text.match(/^## o\/a$/gm)).toHaveLength(1);
     expect(text.match(/^## o\/b$/gm)).toHaveLength(1);
     expect((await k.state()).repos).toEqual({
       "o/a": { sentAt: new Date(NOW).toISOString(), recalls: 0 },
-      "o/b": { sentAt: new Date(NOW + 1).toISOString(), recalls: 0 },
+      // Taken under the lock, after the wait: never behind the first run's.
+      "o/b": { sentAt: new Date(k.clock.time).toISOString(), recalls: 0 },
     });
   });
 
