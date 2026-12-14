@@ -165,6 +165,9 @@ export const SCREEN_SECRET_PATTERNS: readonly { test(line: string): boolean }[] 
   /[A-Za-z0-9+/=_-]{32,}/,
 ];
 
+/** The narrowest screen a wrapped row is looked for on: sessions start 200 columns wide. */
+const WRAP_MIN_WIDTH = 80;
+
 /** `text` cut to `max` UTF-16 units, ending with U+2026 when cut, never in the middle of a surrogate pair. */
 function cut(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -185,22 +188,31 @@ export function screenLines(screen: string | undefined): string {
   const box = promptBox(screen);
   if (box !== undefined) rows = [...rows.slice(0, box.top), "(prompt line hidden)", ...rows.slice(box.bottom + 1)];
   const out: string[] = [];
+  // The row each `out` entry came from; undefined for a private key block's one line.
+  const source: (string | undefined)[] = [];
   for (let i = 0; i < rows.length; i++) {
     const line = rows[i] ?? "";
     if (line.includes("BEGIN") && line.includes("PRIVATE KEY")) {
       let end = i + 1;
       while (end < rows.length && !((rows[end] ?? "").includes("END") && (rows[end] ?? "").includes("PRIVATE KEY"))) end++;
       out.push("(lines hidden: a private key)");
+      source.push(undefined);
       i = end;
       continue;
     }
     out.push(SCREEN_SECRET_PATTERNS.some((p) => p.test(line)) ? HIDDEN_LINE : line);
+    source.push(line);
   }
-  // A token the session's own output wrapped across two rows: hide both rows when only their join looks secret.
+  // A token the session's own output wrapped across rows. Hide both rows when only their join looks secret, and
+  // hide the row after a hidden row that reaches the screen's width: it may hold the rest of that token.
+  const width = Math.max(0, ...rows.map((r) => r.trimEnd().length));
   for (let i = 0; i + 1 < out.length; i++) {
-    const [a, b] = [out[i] ?? "", out[i + 1] ?? ""];
-    if (a === HIDDEN_LINE || b === HIDDEN_LINE) continue;
-    if (SCREEN_SECRET_PATTERNS.some((p) => p.test(a + b.trimStart()))) {
+    const [a, b] = [source[i], source[i + 1]];
+    if (a === undefined || b === undefined || b.trim() === "") continue;
+    const [hiddenA, hiddenB] = [out[i] === HIDDEN_LINE, out[i + 1] === HIDDEN_LINE];
+    const tail = hiddenA && !hiddenB && width >= WRAP_MIN_WIDTH && a.trimEnd().length >= width;
+    const split = !hiddenA && !hiddenB && SCREEN_SECRET_PATTERNS.some((p) => p.test(a + b.trimStart()));
+    if (tail || split) {
       out[i] = HIDDEN_LINE;
       out[i + 1] = HIDDEN_LINE;
     }

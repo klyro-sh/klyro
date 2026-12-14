@@ -194,6 +194,19 @@ describe("screenLines", () => {
     expect(screenLines("build the\nproject now")).toBe("build the | project now");
   });
 
+  it("hides the row after a hidden row that fills the screen's width, where a long token's tail wraps", () => {
+    const border = "─".repeat(100);
+    const head = `export GITHUB_TOKEN=${["ghp", "_"].join("")}${"ABCDEFGHIJKLMNOPQRS".padEnd(76, "x")}`;
+    expect(head).toHaveLength(100);
+    expect(screenLines(`${border}\n${head}\nTUVWXYZ0123456789abcdefg\nlast part\ndone`)).toBe(
+      `${border} | ${HIDDEN} | ${HIDDEN} | last part | done`,
+    );
+    expect(screenLines(`${border}\n${head}\n${head}\nTUVWXYZ0123456789abcdefg\ndone`)).toBe(
+      `${border} | ${HIDDEN} | ${HIDDEN} | ${HIDDEN} | done`,
+    );
+    expect(screenLines(`${border}\nBearer abc\nafter`)).toBe(`${border} | ${HIDDEN} | after`);
+  });
+
   it("has one pattern per listed rule, and leaves ordinary words alone", () => {
     expect(SCREEN_SECRET_PATTERNS).toHaveLength(14);
     expect(screenLines("task-list\nrisk-free")).toBe("task-list | risk-free");
