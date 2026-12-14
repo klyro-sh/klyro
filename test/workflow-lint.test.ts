@@ -71,17 +71,14 @@ describe("lintWorkflows", () => {
     downloads = [];
   });
 
-  // zizmorBuild returns the object in ZIZMOR itself; each test swaps its pin for the hash of its fake archive.
-  const realPin = build.sha256;
   afterEach(async () => {
-    (build as { sha256: string }).sha256 = realPin;
     await rm(root, { recursive: true, force: true });
   });
 
-  /** Runs lintWorkflows with the archive's pin set to the hash of `pinned`, a fake download and a recording exec. */
+  /** Runs lintWorkflows with the archive pinned to the hash of `pinned`, a fake download and a recording exec. */
   async function lint(options: { pinned: Uint8Array; served: Uint8Array; zizmorExit?: number }): Promise<void> {
-    (build as { sha256: string }).sha256 = sha256(options.pinned);
     return lintWorkflows({
+      build: { asset: build.asset, sha256: sha256(options.pinned) },
       root,
       platform: "linux",
       arch: "x64",
@@ -152,46 +149,69 @@ describe("lintWorkflows", () => {
 describe(".github/zizmor.yml", () => {
   const read = (path: string): Promise<string> => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
-  /** Every `ignore:` list in the file, as rule name and entries. Reads the block layout zizmor.yml uses. */
+  /**
+   * Every `ignore:` list in the file, keyed by the rule it sits under (the key
+   * right below `rules:`), at any indentation. Throws when the file holds an
+   * `ignore` the reader did not take in, so an ignore written another way
+   * cannot slip past the pin below.
+   */
   function ignores(text: string): Map<string, string[]> {
     const result = new Map<string, string[]>();
-    let rule: string | undefined;
-    let inIgnore = false;
-    for (const line of text.split("\n")) {
-      const ruleMatch = /^ {2}([a-z0-9-]+):\s*$/.exec(line);
-      if (ruleMatch?.[1] !== undefined) {
-        rule = ruleMatch[1];
-        inIgnore = false;
+    const keys: { indent: number; key: string }[] = [];
+    let list: { rule: string; indent: number } | undefined;
+    let seen = 0;
+    for (const raw of text.split("\n")) {
+      const line = raw.replace(/\s+#.*$/, "");
+      if (/^\s*(#.*)?$/.test(line)) continue;
+      const indent = /^ */.exec(line)?.[0].length ?? 0;
+      const item = /^\s*- (\S+)\s*$/.exec(line);
+      if (list !== undefined && item?.[1] !== undefined && indent >= list.indent) {
+        result.set(list.rule, [...(result.get(list.rule) ?? []), item[1]]);
         continue;
       }
-      if (/^ {4}ignore:\s*$/.test(line)) {
-        inIgnore = true;
-        continue;
-      }
-      const item = /^ {6}- (\S+)\s*$/.exec(line);
-      if (inIgnore && rule !== undefined && item?.[1] !== undefined) {
-        result.set(rule, [...(result.get(rule) ?? []), item[1]]);
-      } else if (!/^\s*(#.*)?$/.test(line)) {
-        inIgnore = false;
+      list = undefined;
+      const key = /^\s*("[^"]*"|[A-Za-z0-9_-]+):/.exec(line)?.[1];
+      if (key === undefined) continue;
+      while ((keys.at(-1)?.indent ?? -1) >= indent) keys.pop();
+      keys.push({ indent, key });
+      if (key === "ignore") {
+        const rule = keys[0]?.key === "rules" ? keys[1]?.key : undefined;
+        if (rule === undefined || keys.length !== 3) throw new Error(`zizmor.yml: an ignore outside rules.<rule>: ${raw}`);
+        if (!/^\s*ignore:\s*$/.test(line)) throw new Error(`zizmor.yml: an ignore not written as a block list: ${raw}`);
+        list = { rule, indent };
+        seen++;
       }
     }
+    const written = text.split("\n").filter((l) => /^\s*ignore\s*:/.test(l)).length;
+    if (written !== seen) throw new Error(`zizmor.yml: ${written} ignore keys, ${seen} read`);
     return result;
   }
 
-  it("ignores only ai-review.yml's two triggers, and at most the Scorecard job's id-token line, each by line", async () => {
+  it("reads an ignore at any indentation, so a differently indented one cannot pass the pin", () => {
+    const text = [
+      "rules:",
+      "    template-injection:",
+      "        ignore:",
+      "            - ci.yml:20",
+      "  dangerous-triggers:",
+      "    ignore:",
+      "    - ai-review.yml:3",
+    ].join("\n");
+    expect([...ignores(text).entries()]).toEqual([
+      ["template-injection", ["ci.yml:20"]],
+      ["dangerous-triggers", ["ai-review.yml:3"]],
+    ]);
+    expect(() => ignores("rules:\n  x:\n    ignore: [a.yml]\n")).toThrow("not written as a block list");
+    expect(() => ignores("ignore:\n  - a.yml:1\n")).toThrow("an ignore outside rules.<rule>");
+  });
+
+  it("ignores only ai-review.yml's two triggers, each by file and line", async () => {
     const text = await read(".github/zizmor.yml");
     expect(text).not.toMatch(/\bignore:\s*\[/);
     const found = ignores(text);
-    expect([...found.keys()]).toEqual(["dangerous-triggers"]);
-    const entries = found.get("dangerous-triggers") ?? [];
-    for (const entry of entries) expect(entry).toMatch(/^[a-z0-9.-]+\.yml:\d+$/);
-    const scorecard = entries.filter((e) => e.startsWith("scorecard.yml:"));
-    expect(entries.filter((e) => !e.startsWith("scorecard.yml:"))).toEqual(["ai-review.yml:3", "ai-review.yml:9"]);
-    expect(scorecard.length).toBeLessThanOrEqual(1);
-    if (scorecard[0] !== undefined) {
-      const lines = (await read(".github/workflows/scorecard.yml")).split("\n");
-      expect(lines[Number(scorecard[0].split(":")[1]) - 1]).toContain("id-token: write");
-    }
+    // zizmor 1.33.1 does not flag the Scorecard job's id-token: write, so no Scorecard ignore is needed.
+    // A new entry here is a reviewer's sign-off: change this list only with one.
+    expect([...found.entries()]).toEqual([["dangerous-triggers", ["ai-review.yml:3", "ai-review.yml:9"]]]);
   });
 
   it("ignores lines that hold ai-review.yml's two dangerous triggers", async () => {

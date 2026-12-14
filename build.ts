@@ -89,6 +89,8 @@ export interface LintWorkflowsDeps {
   arch: string;
   download(url: string): Promise<Uint8Array>;
   exec(command: string, args: string[]): Promise<{ code: number }>;
+  /** The archive and its pin; zizmorBuild(platform, arch) when absent. Tests pass a fake pin here. */
+  build: ZizmorBuild;
 }
 
 /**
@@ -125,7 +127,7 @@ export async function lintWorkflows(deps: Partial<LintWorkflowsDeps> = {}): Prom
   const exec =
     deps.exec ?? (async (command: string, args: string[]) => ProcessTasks.run(command, (s) => s.args(...args).cwd(root)));
 
-  const build = zizmorBuild(platform, arch);
+  const build = deps.build ?? zizmorBuild(platform, arch);
   const cache = join(root, ".zuke", "tools", `zizmor-${ZIZMOR.version}`);
   const archive = join(cache, build.asset);
   await mkdir(cache, { recursive: true });
@@ -133,15 +135,17 @@ export async function lintWorkflows(deps: Partial<LintWorkflowsDeps> = {}): Prom
   if (!(await exists(archive))) {
     const url = `https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR.version}/${build.asset}`;
     const bytes = await download(url);
+    // Checked in memory first, so only verified bytes reach the disk; the temp
+    // file and rename keep a half-written archive from ever being cached.
+    checkSha256(bytes, build.sha256, build.asset);
     const temp = join(cache, `${build.asset}.${randomUUID()}.tmp`);
-    await writeFile(temp, bytes);
     try {
-      checkSha256(bytes, build.sha256, build.asset);
+      await writeFile(temp, bytes);
+      await rename(temp, archive);
     } catch (error) {
       await rm(temp, { force: true });
       throw error;
     }
-    await rename(temp, archive);
   }
 
   // The cached archive is checked again on every run, before anything is extracted from it.
