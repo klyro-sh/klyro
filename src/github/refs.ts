@@ -1,0 +1,124 @@
+/**
+ * GitHub's refs: an issue or a pull request, keyed `owner/repo#n`. The only
+ * place that reads that text. It imports nothing from node, so the web app
+ * reads refs with the same rules.
+ */
+import type { RefCodec } from "../refs.js";
+import { safeText } from "../text.js";
+
+// GitHub names never start with "-", and refusing one keeps it from reading as a flag.
+const NAME = "[A-Za-z0-9_.][A-Za-z0-9_.-]*";
+const NAME_ONLY = new RegExp(`^${NAME}$`);
+const SHORT = new RegExp(`^(${NAME})/(${NAME})#(\\d+)$`);
+const REPO = new RegExp(`^${NAME}/${NAME}$`);
+const URL_FORM = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/issues/(\\d+)/?(?:[?#].*)?$`);
+/** A number as Klyro writes it in a folder name: decimal, no leading zero. */
+const NUMBER_SEGMENT = /^[1-9]\d*$/;
+
+export class IssueRefError extends Error {
+  constructor(text: string) {
+    super(`"${text}" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link`);
+    this.name = "IssueRefError";
+  }
+}
+
+/** An issue or pull request's parts, as the parser read them. */
+export interface GitHubRefParts {
+  readonly owner: string;
+  readonly repo: string;
+  readonly number: number;
+}
+
+function validName(name: string): boolean {
+  return NAME_ONLY.test(name) && name !== "." && name !== "..";
+}
+
+/** Reads `owner/repo#123` or a github.com issue link. */
+export function parseGitHubRef(text: string): GitHubRefParts {
+  const trimmed = text.trim();
+  const match = SHORT.exec(trimmed) ?? URL_FORM.exec(trimmed);
+  if (match === null) throw new IssueRefError(text);
+  const [, owner = "", repo = "", digits = ""] = match;
+  const number = Number(digits);
+  if (!Number.isSafeInteger(number) || number < 1 || owner === "." || owner === ".." || repo === "." || repo === "..") {
+    throw new IssueRefError(text);
+  }
+  return { owner, repo, number };
+}
+
+export function formatGitHubRef(ref: GitHubRefParts): string {
+  return `${ref.owner}/${ref.repo}#${ref.number}`;
+}
+
+/** Reads `owner/repo`, by the same name rules as an issue, in lower case: GitHub's names ignore case. */
+export function parseRepoName(text: string): string {
+  if (!REPO.test(text) || text.split("/").some((name) => name === "." || name === "..")) {
+    throw new Error(`"${safeText(text)}" is not a repository: use owner/repo`);
+  }
+  return text.toLowerCase();
+}
+
+/** Reads `owner/repo` by the same name rules, keeping its case for GitHub calls. */
+export function parseRepo(text: string): { owner: string; repo: string } {
+  parseRepoName(text.trim());
+  const [owner = "", repo = ""] = text.trim().split("/");
+  return { owner, repo };
+}
+
+/** Splits `owner/repo` as GitHub's `nameWithOwner` gives it. */
+export function refFromNameWithOwner(nameWithOwner: string, number: number): GitHubRefParts {
+  const slash = nameWithOwner.indexOf("/");
+  if (slash <= 0 || slash === nameWithOwner.length - 1) {
+    throw new Error(`Unexpected repository name from GitHub: "${nameWithOwner}"`);
+  }
+  return { owner: nameWithOwner.slice(0, slash), repo: nameWithOwner.slice(slash + 1), number };
+}
+
+/** A key is always written by `parseKey`, so it parses; the short form only, never a link. */
+function parts(key: string): GitHubRefParts {
+  const match = SHORT.exec(key);
+  if (match === null) throw new IssueRefError(key);
+  return parseGitHubRef(key);
+}
+
+/** The key of a ref: `owner/repo#n`, names as written, n in decimal. A link reads as its short form. */
+function parseKey(text: string): string {
+  return formatGitHubRef(parseGitHubRef(text));
+}
+
+function repoBase(key: string): string {
+  const { owner, repo } = parts(key);
+  return `https://github.com/${owner}/${repo}`;
+}
+
+export const githubRefs: RefCodec = {
+  parseTicket: parseKey,
+  // The same text as a ticket: a /pull/ link is not read.
+  parseChange: parseKey,
+  identity: (key) => key.toLowerCase(),
+  repo: (key) => {
+    const { owner, repo } = parts(key);
+    return `${owner}/${repo}`;
+  },
+  repoKey: (key) => {
+    const { owner, repo } = parts(key);
+    return `${owner}/${repo}`.toLowerCase();
+  },
+  shortId: (key) => String(parts(key).number),
+  compare: (a, b) => parts(a).number - parts(b).number,
+  pathSegments: (key) => {
+    const { owner, repo, number } = parts(key);
+    return [owner.toLowerCase(), repo.toLowerCase(), String(number)];
+  },
+  fromPathSegments: (segments) => {
+    if (segments.length !== 3) return undefined;
+    const [owner = "", repo = "", digits = ""] = segments;
+    if (!validName(owner) || !validName(repo) || !NUMBER_SEGMENT.test(digits)) return undefined;
+    const number = Number(digits);
+    if (!Number.isSafeInteger(number)) return undefined;
+    return formatGitHubRef({ owner, repo, number });
+  },
+  ticketUrl: (key) => `${repoBase(key)}/issues/${parts(key).number}`,
+  changeUrl: (key) => `${repoBase(key)}/pull/${parts(key).number}`,
+  changesUrl: (key, branch) => `${repoBase(key)}/pulls?q=${encodeURIComponent(`is:pr head:${branch}`)}`,
+};

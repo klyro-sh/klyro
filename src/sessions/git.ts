@@ -2,12 +2,13 @@ import { realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Runner } from "../exec.js";
 import { ensurePrivateDir } from "../fsutil.js";
-import type { IssueRef } from "../tickets/ref.js";
+import { ticketPathSegments, ticketRepo, ticketShortId } from "../refs.js";
+import { type IssueRef, parseRepo, toTicketRef } from "../tickets/ref.js";
 import { checkoutTop, cloneProblem, GH_CREDENTIALS, guardRepo, readPlain, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type WorktreeGit } from "./safe-git.js";
 
 /** A ticket's worktree: `<state>/worktrees/<owner lowercased>/<repo lowercased>/<n>`. */
 export function worktreePathIn(stateDir: string, ref: IssueRef): string {
-  return join(stateDir, "worktrees", ref.owner.toLowerCase(), ref.repo.toLowerCase(), String(ref.number));
+  return join(stateDir, "worktrees", ...ticketPathSegments(toTicketRef(ref)));
 }
 
 export class GitError extends Error {
@@ -56,7 +57,7 @@ export class Workspaces {
   }
 
   branchFor(ref: IssueRef): string {
-    return `klyro/${ref.number}`;
+    return `klyro/${ticketShortId(toTicketRef(ref))}`;
   }
 
   /** Clones the repo with `gh` on first use, then fetches so new worktrees start from the latest default branch. */
@@ -89,7 +90,8 @@ export class Workspaces {
    * worker that was stopped picks up where it left off.
    */
   async ensureWorktree(ref: IssueRef): Promise<Worktree> {
-    const repoDir = await this.ensureClone(ref.owner, ref.repo);
+    const { owner, repo } = parseRepo(ticketRepo(toTicketRef(ref)));
+    const repoDir = await this.ensureClone(owner, repo);
     const path = this.worktreePath(ref);
     const branch = this.branchFor(ref);
     if (await this.hasWorktree(repoDir, path)) return { repoDir, path, branch };

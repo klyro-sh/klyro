@@ -2,6 +2,7 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { KlyroEvent } from "./events/bus.js";
 import { isNotFound } from "./fsutil.js";
+import { ticketFromPathSegments, ticketIdentity } from "./refs.js";
 import { safeText } from "./text.js";
 import { listTranscripts, parseTranscriptLine, projectFolderName, type TranscriptFile } from "./transcripts.js";
 
@@ -291,11 +292,13 @@ class TranscriptReader {
   private place(cwd: string): { readonly role: Role; readonly ticket?: string } | undefined {
     for (const root of this.roots) {
       if (!cwd.startsWith(`${root}${sep}`)) continue;
-      const [folder, owner, repo, number] = cwd.slice(root.length + 1).split(sep);
+      const [folder, ...rest] = cwd.slice(root.length + 1).split(sep);
       if (folder === "triage") return { role: "Triage" };
-      if (!owner || !repo || number === undefined || !/^[1-9]\d*$/.test(number)) continue;
+      // A cwd deeper than the ticket's own folder is still its session's.
+      const ticket = ticketFromPathSegments("github", rest.slice(0, 3));
+      if (ticket === undefined) continue;
       if (folder === "managers") return { role: "Manager" };
-      if (folder === "worktrees") return { role: "Worker", ticket: `${owner}/${repo}#${number}`.toLowerCase() };
+      if (folder === "worktrees") return { role: "Worker", ticket: ticketIdentity(ticket) };
     }
     return undefined;
   }

@@ -11,7 +11,8 @@ import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { listTranscripts, projectFolderName } from "../transcripts.js";
 import { MENU_PROMPT, readTrustPrompt, TRUST_OPTION, type TrustProblem } from "./trust-prompt.js";
-import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue } from "../tickets/ref.js";
+import { ticketIdentity, ticketPathSegments } from "../refs.js";
+import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue, toTicketRef } from "../tickets/ref.js";
 import {
   activityFile,
   deriveActivity,
@@ -214,8 +215,9 @@ export class SessionService {
    * a short hash of the issue keeps each name to one issue.
    */
   static nameFor(role: Role, ref: IssueRef): string {
-    const key = formatIssueRef(ref).toLowerCase();
-    const slug = `${ref.owner}-${ref.repo}-${ref.number}`.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+    const ticket = toTicketRef(ref);
+    const key = ticketIdentity(ticket);
+    const slug = ticketPathSegments(ticket).join("-").toLowerCase().replace(/[^a-z0-9_-]/g, "-");
     const hash = createHash("sha256").update(key).digest("hex").slice(0, 6);
     return `klyro-${role}-${slug}-${hash}`;
   }
@@ -267,7 +269,7 @@ export class SessionService {
   private async startManagerLocked(ref: IssueRef, options: StartOptions): Promise<SessionView> {
     const name = SessionService.nameFor("manager", ref);
     await this.refuseIfRunning(name);
-    const cwd = join(this.deps.stateDir, "managers", ref.owner.toLowerCase(), ref.repo.toLowerCase(), String(ref.number));
+    const cwd = join(this.deps.stateDir, "managers", ...ticketPathSegments(toTicketRef(ref)));
     await ensurePrivateDir(cwd);
     const prompt =
       options.prompt ??

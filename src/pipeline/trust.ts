@@ -8,7 +8,8 @@ import type { EventBus } from "../events/bus.js";
 import { StatusConflictError } from "../github/issues.js";
 import { worktreePathIn } from "../sessions/git.js";
 import { CURSOR_MOVED, type SessionService, type SessionView, type TrustProblem, type TrustPromptTarget } from "../sessions/service.js";
-import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js";
+import { ticketIdentity, ticketPathSegments } from "../refs.js";
+import { formatIssueRef, type IssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
 import type { TrackService } from "../tracks/service.js";
 import { isNotFound } from "../fsutil.js";
 import { type StandingApproval, standingApproval } from "./repo-trust.js";
@@ -613,24 +614,26 @@ async function standingProblem(
 ): Promise<{ readonly reason: string } | { readonly real: string }> {
   const { record, folder, ticket } = use;
   const ref = formatIssueRef(ticket);
-  const info = state.tickets[ref.toLowerCase()];
+  const info = state.tickets[ticketIdentity(toTicketRef(ticket))];
   if (info === undefined || info.closed || info.status !== "working") return { reason: "its ticket is not working" };
   const expected = worktreePathIn(stateDir, ticket);
   if (record.worktree === undefined || record.worktree.path !== expected || record.cwd !== expected) return { reason: `it is not Klyro's worktree for ${ref}` };
-  const owner = ticket.owner.toLowerCase();
-  const repo = ticket.repo.toLowerCase();
+  // The worktree is `<state>/worktrees/<parent...>/<leaf>`: the leaf is the ticket's own folder.
+  const segments = ticketPathSegments(toTicketRef(ticket));
+  const leaf = segments.at(-1) ?? "";
+  const parent = segments.slice(0, -1);
   let real: string;
   let root: string;
   try {
-    root = join(await realpath(stateDir), "worktrees", owner, repo);
+    root = join(await realpath(stateDir), "worktrees", ...parent);
     real = await realpath(folder);
     const realExpected = await realpath(expected);
-    const realRoot = await realpath(join(stateDir, "worktrees", owner, repo));
-    if (real !== realExpected || realRoot !== root || relative(root, real) !== String(ticket.number)) {
-      return { reason: `its real path ${real} is not ${root}/${ticket.number}` };
+    const realRoot = await realpath(join(stateDir, "worktrees", ...parent));
+    if (real !== realExpected || realRoot !== root || relative(root, real) !== leaf) {
+      return { reason: `its real path ${real} is not ${root}/${leaf}` };
     }
   } catch {
-    return { reason: `its real path ${folder} is not ${join(stateDir, "worktrees", owner, repo)}/${ticket.number}` };
+    return { reason: `its real path ${folder} is not ${join(stateDir, "worktrees", ...parent)}/${leaf}` };
   }
   const config = await projectConfigIn(real);
   if (config.length > 0) return { reason: `it holds ${config.join(", ")}` };

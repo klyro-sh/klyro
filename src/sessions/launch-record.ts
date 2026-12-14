@@ -1,7 +1,8 @@
 import { join, sep } from "node:path";
 import { z } from "zod";
 import type { Runner } from "../exec.js";
-import { parseIssueRef } from "../tickets/ref.js";
+import { ticketPathSegments } from "../refs.js";
+import { parseIssueRef, toTicketRef } from "../tickets/ref.js";
 import { TRIAGE_SESSION } from "../triage-cost.js";
 import { Workspaces } from "./git.js";
 import { ROLES, type SessionRecord } from "./registry.js";
@@ -120,7 +121,7 @@ function check(record: LaunchRecord, registryRecord: SessionRecord, current: Lau
     cwd =
       role === "worker"
         ? new Workspaces(noRun, current.stateDir).worktreePath(ref)
-        : join(current.stateDir, "managers", ref.owner.toLowerCase(), ref.repo.toLowerCase(), String(ref.number));
+        : join(current.stateDir, "managers", ...ticketPathSegments(toTicketRef(ref)));
   }
   if (record.cwd !== cwd || registryRecord.cwd !== cwd) return mismatch;
   if (role === "worker" ? registryRecord.worktree?.path !== cwd : registryRecord.worktree !== undefined) return mismatch;

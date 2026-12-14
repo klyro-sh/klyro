@@ -5,7 +5,7 @@
  * made on main before refs became provider-neutral (klyro-sh/klyro#157): this
  * suite proves that change keeps every file, name and printed answer the same.
  */
-import { cp, readFile } from "node:fs/promises";
+import { cp, mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -13,10 +13,11 @@ import { parseConfig } from "../src/config.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus, trackKey } from "../src/events/bus.js";
 import { FindingStore } from "../src/findings.js";
+import { Janitor } from "../src/janitor/janitor.js";
 import { acceptQuestionId } from "../src/pipeline/acceptance.js";
 import { mergeQuestionId } from "../src/pipeline/clerk.js";
 import { OverlapStore, overlapsFile } from "../src/pipeline/overlaps.js";
-import { ClerkStateStore } from "../src/pipeline/state.js";
+import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import { worktreePathIn, Workspaces } from "../src/sessions/git.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService, type TmuxHost, type WorkspaceHost } from "../src/sessions/service.js";
@@ -257,5 +258,41 @@ describe("printed answers on the fixture", () => {
     expect(await klyro("events", "show", "o/r#1", "--json")).toBe(await golden("events-show.txt"));
     expect(await klyro("decision", "show", "d-157", "--json")).toBe(await golden("decision-show.txt"));
     expect(await klyro("overlaps", "--json")).toBe(await golden("overlaps.txt"));
+  });
+});
+
+describe("the janitor's worktree folders", () => {
+  /** Folders Klyro made (o/r/12) and three it never makes. */
+  async function sweeper() {
+    const stateDir = await tempDir();
+    const folders = ["o/r/12", "o/r/012", "o/r/0", "-x/r/1"].map((f) => join(stateDir, "worktrees", ...f.split("/")));
+    for (const folder of folders) await mkdir(folder, { recursive: true });
+    const registry = new SessionRegistry(join(stateDir, "sessions.json"));
+    const janitor = new Janitor({
+      run: fakeRunner(() => ({ code: 1, stderr: "not here" })).run,
+      stateDir,
+      clock: new FakeClock(),
+      config: parseConfig({}).janitor,
+      sessions: { list: async () => [] },
+      registry,
+      clerkState: async () => emptyState(),
+      tracks: async () => new Map([["o/r#1", false]]),
+    });
+    return { janitor, folders };
+  }
+
+  it("takes only a folder whose names the parser reads, with the ticket and session as before", async () => {
+    const { janitor, folders } = await sweeper();
+    const found = await (janitor as unknown as { worktreeFolders(): Promise<Array<{ path: string; ticket: string; session: string }>> }).worktreeFolders();
+    expect(found.map(({ path, ticket, session }) => ({ path, ticket, session }))).toEqual([
+      { path: folders[0], ticket: "o/r#12", session: "klyro-worker-o-r-12-58f7d7" },
+    ]);
+  });
+
+  it("leaves the other folders on disk after a run", async () => {
+    const { janitor, folders } = await sweeper();
+    const report = await janitor.sweep({ force: true });
+    expect(report.kept.map((k) => k.path)).toEqual([folders[0]]);
+    for (const folder of folders) expect((await stat(folder)).isDirectory()).toBe(true);
   });
 });

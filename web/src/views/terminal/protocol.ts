@@ -1,3 +1,4 @@
+import { parseTicketRef, type TicketRef, ticketChangesUrl, ticketShortId, ticketUrl } from "../../../../src/refs";
 import type { SessionRow } from "../../../../src/web/shared";
 
 /** Waits between reconnects to a session's terminal; the last one repeats. */
@@ -29,12 +30,15 @@ export function screenPath(name: string, ansi: boolean): string {
 
 /** The ticket's issue and, for a worker, its pull request (branch `klyro/<n>`), from a ref `owner/repo#n`. */
 export function refLinks(ref: string, role: string): { issue?: string; pr?: string } {
-  const m = /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)#(\d+)$/.exec(ref);
-  if (m === null) return {};
-  const base = `https://github.com/${m[1]}/${m[2]}`;
+  let ticket: TicketRef;
+  try {
+    ticket = parseTicketRef(ref);
+  } catch {
+    return {};
+  }
   return {
-    issue: `${base}/issues/${m[3]}`,
-    ...(role === "worker" ? { pr: `${base}/pulls?q=${encodeURIComponent(`is:pr head:klyro/${m[3]}`)}` } : {}),
+    issue: ticketUrl(ticket),
+    ...(role === "worker" ? { pr: ticketChangesUrl(ticket, `klyro/${ticketShortId(ticket)}`) } : {}),
   };
 }
 

@@ -8,6 +8,7 @@ import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.j
 import type { FindingStore, LoggedFinding } from "../findings.js";
 import type { FrictionEntry } from "../friction.js";
 import { safeText } from "../text.js";
+import { parseTicketRef, ticketRepoKey } from "../refs.js";
 import { formatIssueRef } from "../tickets/ref.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
@@ -270,7 +271,14 @@ export class AdminService {
 /** One open finding for the page; `tracks` undefined when tracks.json could not be read. Text a session wrote passes through `safeText`. */
 function findingRow(f: LoggedFinding, tracks: readonly string[] | undefined): FindingRow {
   const unfinished = f.promoted !== undefined && f.promoted.at === undefined ? f.promoted : undefined;
-  const ofRepo = (track: string) => track.slice(0, track.lastIndexOf("#")).toLowerCase() === f.repo;
+  const ofRepo = (track: string) => {
+    try {
+      return ticketRepoKey(parseTicketRef(track)) === f.repo;
+    } catch {
+      // A track that does not parse matches no repo.
+      return false;
+    }
+  };
   // A promotion with an issue can finish only on its own track: promote refuses any other.
   const offered = tracks === undefined ? [] : unfinished?.issue !== undefined ? [safeText(unfinished.track)] : tracks.filter(ofRepo);
   return {

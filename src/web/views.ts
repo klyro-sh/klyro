@@ -9,7 +9,8 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
-import { formatIssueRef, type IssueRef } from "../tickets/ref.js";
+import { changeUrl, ticketUrl } from "../refs.js";
+import { formatIssueRef, type IssueRef, toChangeRef, toTicketRef } from "../tickets/ref.js";
 import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
 import {
@@ -254,7 +255,7 @@ export class WebViews {
       if (e.session === CLERK_SESSION) {
         const stuck = e.state === "review-stuck";
         const pull = stuck ? reviewStuckPull(e.text) : failedQuestionPull(e.text);
-        const link = pull === undefined ? undefined : `https://github.com/${pull.owner}/${pull.repo}/pull/${pull.number}`;
+        const link = pull === undefined ? undefined : changeUrl(toChangeRef(pull));
         items.push({
           kind: "ticket",
           text: stuck
@@ -388,7 +389,7 @@ function emptyBoard(entry: TrackEntry, error: string): TrackBoard {
   return {
     ref: formatIssueRef(ref),
     title: "",
-    url: `https://github.com/${ref.owner}/${ref.repo}/issues/${ref.number}`,
+    url: ticketUrl(toTicketRef(ref)),
     paused: entry.switches.paused,
     requireSignature: entry.switches.requireSignature,
     fresh: false,
