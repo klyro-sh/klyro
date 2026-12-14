@@ -229,6 +229,9 @@ export class Clerk {
       // PRs wait for the next run; the session watch below needs no GitHub.
       report.notes.push(`GitHub could not be reached (${(error as Error).message}); PRs are followed next run`);
     }
+    // The review waits this run kept; only a run that read every track and ticket drops the rest.
+    const reviewWaits = new Set<string>();
+    let readAll = viewer !== undefined;
     for (const entry of entries) {
       if (viewer === undefined) break;
       const name = formatIssueRef(entry.ref);
@@ -237,10 +240,12 @@ export class Clerk {
         view = await this.deps.tracks.read(entry.ref);
       } catch (error) {
         report.notes.push(`${name}: could not be read (${(error as Error).message})`);
+        readAll = false;
         continue;
       }
       if (!view.fresh) {
         report.notes.push(`${name}: GitHub is rate limited; skipped until it answers`);
+        readAll = false;
         continue;
       }
       // What the session watch reads: each ticket as GitHub shows it now.
@@ -257,8 +262,10 @@ export class Clerk {
           await run.ticket(ticket, worker !== undefined, worker?.activity?.state);
         } catch (error) {
           report.notes.push(`${formatIssueRef(ticket.ref)}: ${(error as Error).message}`);
+          readAll = false;
         }
       }
+      for (const key of run.reviewWaits) reviewWaits.add(key);
       for (const worker of workers) {
         const ref = parseIssueRef(worker.record.ref);
         const ticket = view.track.tickets.find((t) => sameIssue(t.ref, ref));
@@ -274,6 +281,11 @@ export class Clerk {
         // Kept in the outbox: the next run writes them before anything else.
         report.notes.push(`${name}: events could not be written (${(error as Error).message}); retried next run`);
       }
+    }
+    // A PR held, made a draft, retargeted or closed was not waiting on review this run:
+    // its wait starts over when it comes back, so it is never reported at once.
+    if (readAll) {
+      for (const key of Object.keys(state.gateMissingSince)) if (key.endsWith("#review") && !reviewWaits.has(key)) delete state.gateMissingSince[key];
     }
     const left = sessions.filter((s) => !stopped.has(s.record.name));
     const trackNames = entries.map((e) => formatIssueRef(e.ref));
@@ -397,6 +409,8 @@ function needsClerk(ticket: Ticket): boolean {
 class TrackRun {
   /** Tickets this run moved to done, as `owner/repo#n`; what was read of them before still says otherwise. */
   readonly finished = new Set<string>();
+  /** The `<pr>#review` waits this run kept; the clerk drops every other one after a run that read everything. */
+  readonly reviewWaits = new Set<string>();
   private readonly pending: Array<{ key: string; event: NewEvent }> = [];
   /** Each ticket's brief, read at most once per run and shared by the ships, scenario, risk and acceptance checks; a failed read fails them all. */
   private readonly briefs = new Map<string, ReturnType<TrackService["readBrief"]>>();
@@ -1017,11 +1031,15 @@ class TrackRun {
   private watchReview(t: string, pr: string, pull: LinkedPull, waiting: boolean, scenario: ScenarioCheck, workerBusy: boolean): void {
     const key = pr.toLowerCase();
     const timer = `${key}#review`;
-    if (waiting && scenario.state === "unread") return;
+    if (waiting && scenario.state === "unread") {
+      this.reviewWaits.add(timer);
+      return;
+    }
     if (!waiting || scenario.state === "missing") {
       delete this.state.gateMissingSince[timer];
       return;
     }
+    this.reviewWaits.add(timer);
     let since = this.state.gateMissingSince[timer];
     if (since === undefined || since.head !== pull.headSha) since = this.state.gateMissingSince[timer] = { head: pull.headSha, since: this.now };
     if (workerBusy) return;
@@ -1036,8 +1054,9 @@ class TrackRun {
         detail: `${pr} is green on ${sha7} and has had no approval on that head for ${Math.round((this.now - since.since) / 60_000)} minutes (${review}); ${t}'s worker is not working on it. Have the worker fix each confirmed finding, or contest it in its thread, or in a PR comment quoting its id when it has no thread`,
       });
     }
+    // A wait that started over after the event (a hold, a draft) gets its full time again before the owner hears of it.
     const sentAt = this.state.sent[sentKey];
-    if (sentAt !== undefined && this.now - sentAt >= ESCALATE_MS) {
+    if (sentAt !== undefined && this.now - Math.max(sentAt, since.since + REVIEW_STUCK_MS) >= ESCALATE_MS) {
       this.state.escalated[sentKey] = {
         track: formatIssueRef(this.track),
         ticket: t,

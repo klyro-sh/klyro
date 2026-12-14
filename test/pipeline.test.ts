@@ -2957,6 +2957,28 @@ describe("clerk", () => {
       expect(Object.values((await w.saved()).escalated).filter((e) => e.state === "review-stuck")).toEqual([]);
     });
 
+    it("starts the wait over after an owner's hold, and raises it to the owner only once the new wait is due", async () => {
+      const w = await setup();
+      await runs(w, 2, REVIEW_STUCK_MS);
+      expect(await w.stuck()).toHaveLength(1);
+      w.gh.issue("o/r#2").labels = ["klyro:held"];
+      w.clock.advance(2 * ESCALATE_MS);
+      await w.clerk().run();
+      expect((await w.saved()).gateMissingSince["o/r#10#review"]).toBeUndefined();
+
+      w.gh.issue("o/r#2").labels = ["klyro:review"];
+      await w.clerk().run();
+      const back = w.clock.now();
+      expect((await w.saved()).gateMissingSince["o/r#10#review"]).toEqual({ head: HEAD, since: back });
+      w.clock.advance(REVIEW_STUCK_MS + ESCALATE_MS - 1);
+      await w.clerk().run();
+      expect((await w.saved()).escalated).toEqual({});
+      w.clock.advance(1);
+      await w.clerk().run();
+      expect(Object.values((await w.saved()).escalated).map((e) => e.state)).toEqual(["review-stuck"]);
+      expect(await w.stuck()).toHaveLength(1);
+    });
+
     it("leaves no review wait behind once the PR merges", async () => {
       const w = await setup();
       await w.clerk().run();
