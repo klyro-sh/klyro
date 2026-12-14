@@ -6,6 +6,7 @@ import type { AwayView } from "../../src/web/shared-actions";
 import { ActionHost, useActions } from "./action-dialog";
 import { api } from "./api";
 import { liveState, onLiveState } from "./live";
+import { appliedTheme, getTheme, onThemeChange, setTheme, THEME_CHOICES, type ThemeChoice } from "./theme";
 import { usePoll } from "./usePoll";
 import { Decisions } from "./views/Decisions";
 import { Health } from "./views/Health";
@@ -99,10 +100,7 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
       <div className="shell">
         <header className="top">
           <a className="brand" href={home} onClick={(e) => go(e, home)}>
-            <picture>
-              <source srcSet={logoDark} media="(prefers-color-scheme: dark)" />
-              <img src={logo} alt="Klyro" width={94} height={30} />
-            </picture>
+            <Logo />
           </a>
           <nav aria-label="Views">
             {views.map((v) => (
@@ -113,6 +111,7 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
           </nav>
           <AwayChip />
           <LiveIndicator />
+          <ThemeSwitch />
         </header>
         <main>
           {known && path === "/now" && <Now />}
@@ -126,6 +125,38 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
         </main>
       </div>
     </ActionHost>
+  );
+}
+
+/** The header logo: the light mark on a dark theme, by the switch or, on System, by the OS. */
+function Logo() {
+  const theme = useSyncExternalStore(onThemeChange, appliedTheme);
+  return <img src={theme === "dark" ? logoDark : logo} alt="Klyro" width={94} height={30} />;
+}
+
+const THEME_LABELS: Record<ThemeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
+
+/** System, Light or Dark, kept in this browser only. */
+function ThemeSwitch() {
+  const [choice, setChoice] = useState<ThemeChoice>(getTheme);
+  return (
+    <label className="theme-switch">
+      <span className="sr-only">Theme</span>
+      <select
+        value={choice}
+        onChange={(event) => {
+          const next = event.target.value as ThemeChoice;
+          setTheme(next);
+          setChoice(next);
+        }}
+      >
+        {THEME_CHOICES.map((c) => (
+          <option key={c} value={c}>
+            {THEME_LABELS[c]}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
