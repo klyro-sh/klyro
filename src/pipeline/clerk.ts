@@ -8,7 +8,7 @@ import { activityJson, type SessionActivity } from "../sessions/activity.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
-import { changeIdentity, changeShortId, parseChangeRef } from "../refs.js";
+import { changeIdentity, changeShortId, formatChangeRef, parseChangeRef } from "../refs.js";
 import { formatIssueRef, fromChangeRef, type IssueRef, parseIssueRef, sameIssue, toChangeRef } from "../tickets/ref.js";
 import { DEFAULT_SWITCHES, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
@@ -590,7 +590,7 @@ class TrackRun {
       const reviewFailed = open.statuses.some(
         (s) => s.context === "klyro/review" && s.creator.toLowerCase() === this.viewer.toLowerCase() && (s.state === "failure" || s.state === "error"),
       );
-      known.pull = { pr: formatIssueRef(open.ref), head: open.headSha, approved: open.approvedAtHead, changesRequested: open.reviewDecision === "changes_requested" || reviewFailed };
+      known.pull = { pr: formatChangeRef(toChangeRef(open.ref)), head: open.headSha, approved: open.approvedAtHead, changesRequested: open.reviewDecision === "changes_requested" || reviewFailed };
     }
     if (open.draft) return;
 
