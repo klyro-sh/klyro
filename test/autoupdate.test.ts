@@ -642,7 +642,7 @@ describe("klyro update --scheduled and --auto", () => {
       jobsInstalled: async () => false,
       quiet: (fn) => fn(),
     }).catch((e: unknown) => e);
-    expect((notStarting as UpdateError).kind).toBe("build");
+    expect((notStarting as UpdateError).kind).toBe("commit");
   });
 
   it("refuses, without recording a failed commit, when a push lands between the tick and the run", async () => {

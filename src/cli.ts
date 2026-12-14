@@ -244,7 +244,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
           await recordAuto(
             error instanceof LockTimeoutError && !held
               ? { kind: "locked" }
-              : error instanceof UpdateError && error.kind === "build"
+              : error instanceof UpdateError && error.kind === "commit"
                 ? { kind: "failed", commit: autoSha, message }
                 : { kind: "skipped", message },
           );

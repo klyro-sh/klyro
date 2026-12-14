@@ -45,12 +45,13 @@ export async function entryExecutable(file: string): Promise<boolean | undefined
 
 export class UpdateError extends Error {
   /**
-   * "build": the commit itself failed, so auto update does not try it again until a newer commit lands.
-   * It covers three cases: `./zuke` did not build it, the built `klyro --version` did not start,
-   * or `klyro install` failed after the swap. The name follows the brief of klyro-sh/klyro#140.
+   * "commit": the commit itself failed, so auto update records it as failed and does not try it again
+   * until a newer commit lands. It covers four cases: `./zuke` did not build it, the build wrote no
+   * dist/build.json, the built `klyro --version` did not start, or `klyro install` failed after the swap
+   * (the brief of klyro-sh/klyro#140 counts each of them as a failed commit).
    */
-  readonly kind: "build" | undefined;
-  constructor(message: string, kind?: "build") {
+  readonly kind: "commit" | undefined;
+  constructor(message: string, kind?: "commit") {
     super(message);
     this.name = "UpdateError";
     this.kind = kind;
@@ -140,10 +141,10 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
     deps.out(`building ${short(target)}; this takes a few minutes`);
     const built = await deps.build(staging);
     if (built.code !== 0) {
-      throw new UpdateError(`the build of ${short(target)} failed, so nothing changed:\n${tail(`${built.stdout}\n${built.stderr}`)}`, "build");
+      throw new UpdateError(`the build of ${short(target)} failed, so nothing changed:\n${tail(`${built.stdout}\n${built.stderr}`)}`, "commit");
     }
     if ((await readBuildStamp(staging))?.commit !== target) {
-      throw new UpdateError(`the build of ${short(target)} wrote no dist/build.json for it, so nothing changed`, "build");
+      throw new UpdateError(`the build of ${short(target)} wrote no dist/build.json for it, so nothing changed`, "commit");
     }
     await makeEntryExecutable(join(staging, "dist", "bin.js"), target);
     deps.out("waiting for any runner or clerk run to finish");
@@ -200,7 +201,7 @@ async function reinstall(deps: UpdateDeps): Promise<void> {
   const installed = await deps.klyro(["install"]);
   print(deps, installed.stdout);
   if (installed.code !== 0) {
-    throw new UpdateError(`the update is in place, but \`klyro install\` failed: ${firstLine(installed.stderr || installed.stdout)}`, "build");
+    throw new UpdateError(`the update is in place, but \`klyro install\` failed: ${firstLine(installed.stderr || installed.stdout)}`, "commit");
   }
 }
 
@@ -235,7 +236,7 @@ async function swapIn(deps: UpdateDeps, staging: string, head: string, target: s
     }
     const started = await deps.klyro(["--version"]);
     if (started.code !== 0) {
-      throw new UpdateError(`the new version does not start: ${firstLine(started.stderr || started.stdout)}`, "build");
+      throw new UpdateError(`the new version does not start: ${firstLine(started.stderr || started.stdout)}`, "commit");
     }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
