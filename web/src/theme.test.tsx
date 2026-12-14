@@ -62,14 +62,19 @@ describe("the theme switch", () => {
     expect(localStorage.getItem("klyro.theme")).toBe("system");
   });
 
-  it("starts on the stored choice", () => {
+  it("starts on the choice theme.js applied, and follows a change made elsewhere", () => {
     stubOs(false);
     localStorage.setItem("klyro.theme", "light");
+    // What web/public/theme.js does before first paint.
+    document.documentElement.dataset.theme = "light";
     render(<App remote={false} />);
-    expect((screen.getByRole("combobox", { name: "Theme" }) as HTMLSelectElement).value).toBe("light");
+    const theme = screen.getByRole("combobox", { name: "Theme" }) as HTMLSelectElement;
+    expect(theme.value).toBe("light");
+    act(() => setTheme("dark"));
+    expect(theme.value).toBe("dark");
   });
 
-  it("reads a junk or unreadable choice as System", () => {
+  it("reads a junk or unreadable choice as System, and keeps a choice for the page while storage is off", () => {
     localStorage.setItem("klyro.theme", "purple");
     expect(getTheme()).toBe("system");
     vi.stubGlobal("localStorage", {
@@ -83,8 +88,12 @@ describe("the theme switch", () => {
     expect(getTheme()).toBe("system");
     // The switch still applies for the page's lifetime.
     stubOs(false);
-    setTheme("dark");
+    render(<App remote={false} />);
+    const theme = screen.getByRole("combobox", { name: "Theme" }) as HTMLSelectElement;
+    fireEvent.change(theme, { target: { value: "dark" } });
     expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(getTheme()).toBe("dark");
+    expect(theme.value).toBe("dark");
   });
 });
 

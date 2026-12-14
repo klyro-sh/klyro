@@ -15,18 +15,14 @@ const DARK_QUERY = "(prefers-color-scheme: dark)";
 type Listener = (theme: AppliedTheme) => void;
 const listeners = new Set<Listener>();
 
-function isChoice(value: unknown): value is ThemeChoice {
-  return typeof value === "string" && (THEME_CHOICES as readonly string[]).includes(value);
-}
-
-/** The stored choice; a missing or unknown value, or storage that throws, means System. */
+/**
+ * The choice in force: Light or Dark while the page carries that data-theme, System otherwise.
+ * theme.js set it from storage before first paint, where a missing or unknown value, or storage
+ * that throws, means System; setTheme keeps it after that, so it holds even when storage is off.
+ */
 export function getTheme(): ThemeChoice {
-  try {
-    const stored = localStorage.getItem(THEME_KEY);
-    return isChoice(stored) ? stored : "system";
-  } catch {
-    return "system";
-  }
+  const set = document.documentElement.dataset.theme;
+  return set === "light" || set === "dark" ? set : "system";
 }
 
 function osDark(): boolean {

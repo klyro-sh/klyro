@@ -138,17 +138,13 @@ const THEME_LABELS: Record<ThemeChoice, string> = { system: "System", light: "Li
 
 /** System, Light or Dark, kept in this browser only. */
 function ThemeSwitch() {
-  const [choice, setChoice] = useState<ThemeChoice>(getTheme);
+  const choice = useSyncExternalStore(onThemeChange, getTheme);
   return (
     <label className="theme-switch">
       <span className="sr-only">Theme</span>
       <select
         value={choice}
-        onChange={(event) => {
-          const next = event.target.value as ThemeChoice;
-          setTheme(next);
-          setChoice(next);
-        }}
+        onChange={(event) => setTheme(event.target.value as ThemeChoice)}
       >
         {THEME_CHOICES.map((c) => (
           <option key={c} value={c}>
