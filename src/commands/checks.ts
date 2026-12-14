@@ -15,9 +15,11 @@ import { filterHint, isBlocking, loadScan, runScan, saveScan } from "../quality/
 import { Workspaces } from "../sessions/git.js";
 import { hiddenFromStatus, NOT_A_WORKTREE, type OpenWorktree, openWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 import { numberedSteps } from "../tickets/brief.js";
-import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js";
+import { formatIssueRef, type IssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
+import { githubParts } from "../github/refs.js";
+import { formatChangeRef } from "../refs.js";
 
 /** `klyro check scan` and `klyro check report`: the quality gate and the scenario result a worker records before its PR is ready. */
 export function registerCheckCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
@@ -131,13 +133,13 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
   const pullAtHead = async (ticket: IssueRef, dir: string): Promise<{ client: GitHubClient; pull: LinkedPull; head: string; git: WorktreeGit }> => {
     const client = await signIn(deps);
     const viewer = (await fetchViewer(client)).login;
-    const pull = (await fetchLinkedPulls(client, ticket)).find((p) => p.state === "open" && p.author.toLowerCase() === viewer.toLowerCase());
+    const pull = (await fetchLinkedPulls(client, toTicketRef(ticket))).find((p) => p.state === "open" && p.author.toLowerCase() === viewer.toLowerCase());
     if (pull === undefined) throw new Error(`${formatIssueRef(ticket)} has no open pull request of yours that closes it`);
-    const { git } = await openAt(workspaces.repoDir(pull.ref.owner, pull.ref.repo), dir);
+    const { git } = await openAt(workspaces.repoDir(githubParts(pull.ref).owner, githubParts(pull.ref).repo), dir);
     const local = await git(["rev-parse", "HEAD"]);
     const head = local.stdout.trim();
     if (local.code !== 0 || head !== pull.headSha) {
-      throw new Error(`this worktree is at ${head.slice(0, 7) || "an unknown commit"} but ${formatIssueRef(pull.ref)} is at ${pull.headSha.slice(0, 7)}; push or pull first, so the report covers the PR's head`);
+      throw new Error(`this worktree is at ${head.slice(0, 7) || "an unknown commit"} but ${formatChangeRef(pull.ref)} is at ${pull.headSha.slice(0, 7)}; push or pull first, so the report covers the PR's head`);
     }
     return { client, pull, head, git };
   };
@@ -159,7 +161,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
   ): Promise<void> => {
     const { client, pull, head } = at;
     const fresh = await readPull(client, pull.ref);
-    if (fresh.headSha !== head) throw new Error(`${formatIssueRef(pull.ref)} got a new push meanwhile (${fresh.headSha.slice(0, 7)}); check and report that head`);
+    if (fresh.headSha !== head) throw new Error(`${formatChangeRef(pull.ref)} got a new push meanwhile (${fresh.headSha.slice(0, 7)}); check and report that head`);
     await setPullBody(client, pull.ref, upsertQualitySection(fresh.body, kind, block));
     await setCommitStatus(client, pull.ref, head, {
       context: CHECK_CONTEXT[kind],
@@ -167,7 +169,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       description: outcome.description,
       targetUrl: `${pull.url}#security-and-review`,
     });
-    print(`${CHECK_CONTEXT[kind]} is ${outcome.state} on ${formatIssueRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
+    print(`${CHECK_CONTEXT[kind]} is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
     for (const problem of outcome.problems) print(`  open: ${safeText(problem)}`);
     if (outcome.state !== "success") io.fail();
   };
@@ -183,7 +185,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
    * text and the level, never text from the brief or the body.
    */
   const briefRiskProblem = async (ticket: IssueRef, at: { client: GitHubClient; pull: LinkedPull }): Promise<string | undefined> => {
-    const { brief, problem, review, editedByOther } = await (await createTrackService(deps)).readBrief(ticket);
+    const { brief, problem, review, editedByOther } = await (await createTrackService(deps)).readBrief(toTicketRef(ticket));
     if (problem !== undefined) throw new Error(`${formatIssueRef(ticket)} has a brief that cannot be read: ${problem}`);
     if (review === "untrusted" || (brief === undefined && editedByOther === true)) {
       throw new Error(`someone other than the owner last edited ${formatIssueRef(ticket)}; ask your manager with \`klyro worker ask\` before going on`);
@@ -199,12 +201,12 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     const { pull, head } = at;
     const rollback = kind === "review" ? await briefRiskProblem(ticket, at) : undefined;
     const { config } = await loadConfig(deps.paths.configFile);
-    const scan = kind === "security" ? await loadScan(deps.paths.stateDir, `${pull.ref.owner}/${pull.ref.repo}`, head) : undefined;
+    const scan = kind === "security" ? await loadScan(deps.paths.stateDir, `${githubParts(pull.ref).owner}/${githubParts(pull.ref).repo}`, head) : undefined;
     // The PR's own base, fresh: what the scan must cover and what review history is measured against.
     const base = `origin/${pull.baseRef}`;
     // The history comes from Klyro's copy, as GitHub has it: a worker's clone can show other content under a sha.
     // A reviewed head a rebase left behind may be gone from GitHub; the history then asks for that review again.
-    const { git } = await fetched(pull.ref.owner, pull.ref.repo, head, [findings.reviewedHead]);
+    const { git } = await fetched(githubParts(pull.ref).owner, githubParts(pull.ref).repo, head, [findings.reviewedHead]);
     const settlement = settle({
       kind,
       file: findings,
@@ -232,13 +234,13 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     const at = await pullAtHead(ticketRef(), dir);
     const { pull, head } = at;
     if (result.head !== head) {
-      throw new Error(`the proof ran on ${result.head.slice(0, 7)} but ${formatIssueRef(pull.ref)} is at ${head.slice(0, 7)}; run klyro prove again on that head`);
+      throw new Error(`the proof ran on ${result.head.slice(0, 7)} but ${formatChangeRef(pull.ref)} is at ${head.slice(0, 7)}; run klyro prove again on that head`);
     }
     // Never the worker's clone: it can show other content under a sha.
-    const { git } = await fetched(pull.ref.owner, pull.ref.repo, head);
+    const { git } = await fetched(githubParts(pull.ref).owner, githubParts(pull.ref).repo, head);
     const base = `origin/${pull.baseRef}`;
     const again = `run klyro worker fetch, then klyro prove --base ${base} again`;
-    if (result.base !== base) throw new Error(`the proof ran against ${safeText(result.base)} but ${formatIssueRef(pull.ref)} goes into ${base}; ${again}`);
+    if (result.base !== base) throw new Error(`the proof ran against ${safeText(result.base)} but ${formatChangeRef(pull.ref)} goes into ${base}; ${again}`);
     const mb = await git(["merge-base", base, head]);
     if (mb.code !== 0) throw new Error(`could not find the merge base of ${base} and ${head.slice(0, 7)}: ${safeText(mb.stderr.trim())}`);
     const mergeBase = mb.stdout.trim();
@@ -261,7 +263,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     const ticket = ticketRef();
     const at = await pullAtHead(ticket, dir);
     if (file.head !== at.head) {
-      throw new Error(`the scenario ran on ${file.head.slice(0, 7)} but ${formatIssueRef(at.pull.ref)} is at ${at.head.slice(0, 7)}; run it again on that head with a new helper`);
+      throw new Error(`the scenario ran on ${file.head.slice(0, 7)} but ${formatChangeRef(at.pull.ref)} is at ${at.head.slice(0, 7)}; run it again on that head with a new helper`);
     }
     // The helper ran the files on disk, and the pass counts for the head: they must be the same, a file never added included.
     const hidden = await hiddenFromStatus(at.git);
@@ -280,7 +282,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
           `commit and push what belongs in the PR and run the scenario again on the new head, or delete what the run left behind${await filterHint(at.git)}`,
       );
     }
-    const { brief, problem, review } = await (await createTrackService(deps)).readBrief(ticket);
+    const { brief, problem, review } = await (await createTrackService(deps)).readBrief(toTicketRef(ticket));
     if (brief === undefined) throw new Error(`${formatIssueRef(ticket)} ${problem === undefined ? "has no brief" : `has a brief that cannot be read: ${problem}`}`);
     if (review === "untrusted") throw new Error(`someone other than the owner last edited ${formatIssueRef(ticket)}; ask your manager with \`klyro worker ask\` before going on`);
     const scenario = brief.sections.Scenario;

@@ -8,7 +8,7 @@ import type { EventBus } from "../events/bus.js";
 import { StatusConflictError } from "../github/issues.js";
 import { worktreePathIn } from "../sessions/git.js";
 import { CURSOR_MOVED, type SessionService, type SessionView, type TrustProblem, type TrustPromptTarget } from "../sessions/service.js";
-import { ticketIdentity, ticketPathSegments } from "../refs.js";
+import { parseTicketRef, ticketIdentity, ticketPathSegments } from "../refs.js";
 import { formatIssueRef, type IssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
 import type { TrackService } from "../tracks/service.js";
 import { isNotFound } from "../fsutil.js";
@@ -415,7 +415,7 @@ class TrustWatch {
       else if (this.dry) this.act(`hold ${ticket} (${why})`);
       else {
         try {
-          await this.deps.tracks.setStatus(parseIssueRef(ticket), "held", { from: ["working"] });
+          await this.deps.tracks.setStatus(parseTicketRef(ticket), "held", { from: ["working"] });
           entry.held = this.now;
           this.act(`hold ${ticket} (${why})`);
         } catch (error) {

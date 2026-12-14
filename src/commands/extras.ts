@@ -13,9 +13,10 @@ import { claudeProjectsDir, forcedStartsToday, newestTriageStart, readResumedAt,
 import { InvalidRequest } from "../refusal.js";
 import { localDate, takeSnapshot } from "../snapshot.js";
 import { pluginDir } from "../plugin/hooks.js";
-import { parseIssueRef } from "../tickets/ref.js";
+import { parseTicketRef } from "../refs.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
+import { githubParts } from "../github/refs.js";
 
 function friction(deps: ContextDeps): FrictionLog {
   return new FrictionLog({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
@@ -113,7 +114,7 @@ async function whereFixesGo(deps: ContextDeps, self: KlyroConfig["selfImprovemen
     return { where: `Fixes to Klyro itself are issues in ${repo}: open one per cause with its evidence and the fix you propose, and open no PR.`, note: "" };
   }
   const push = await canPush(deps, repo);
-  const onTrack = track !== null && (await trackRegistry(deps.paths).get(parseIssueRef(track))) !== undefined;
+  const onTrack = track !== null && (await trackRegistry(deps.paths).get(parseTicketRef(track))) !== undefined;
   if (onTrack && push) {
     return {
       where: `Fixes to Klyro itself become tickets in ${repo} on the track ${track}: file each with \`klyro ticket add ${track} --repo ${repo}\`, and open no PR yourself.`,
@@ -237,7 +238,7 @@ async function tokenCostReport(deps: ContextDeps, days: number): Promise<string[
   const bus = eventBus(deps);
   const events = [];
   // A log that cannot be read fails the command: without its events the ticket numbers would be wrong.
-  for (const entry of await registry.list()) events.push(...(await bus.read(entry.ref)));
+  for (const entry of await registry.list()) events.push(...(await bus.read(githubParts(entry.ref))));
   const cost = await readTokenCost({ projectsDir: claudeProjectsDir(deps.env), stateDir: deps.paths.stateDir, events, now: (deps.clock ?? systemClock).now(), days });
   if ("unavailable" in cost) throw new Error(`the token cost is not available: ${cost.unavailable}`);
   return [`The last ${days} days, against the ${days} days before.`, "", ...tokenCostLines(cost)];

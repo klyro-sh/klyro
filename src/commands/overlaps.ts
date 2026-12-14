@@ -3,7 +3,7 @@ import type { Command } from "commander";
 import { type ContextDeps, createOverlapChecker, overlapStore, trackRegistry } from "../context.js";
 import { briefFiles, overlapLines, type OverlapReport } from "../pipeline/overlaps.js";
 import { parseBrief } from "../tickets/brief.js";
-import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
+import { formatIssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 
@@ -34,7 +34,7 @@ export function registerOverlapCommands(program: Command, deps: ContextDeps, io:
       let trackRef;
       if (track !== undefined) {
         trackRef = parseIssueRef(track);
-        if ((await trackRegistry(deps.paths).get(trackRef)) === undefined) {
+        if ((await trackRegistry(deps.paths).get(toTicketRef(trackRef))) === undefined) {
           throw new Error(`${formatIssueRef(trackRef)} is not a registered track; see \`klyro track list\``);
         }
       }
@@ -42,7 +42,7 @@ export function registerOverlapCommands(program: Command, deps: ContextDeps, io:
         const ref = parseIssueRef(options.ticket);
         const files = briefFiles(parseBrief(await readFile(options.file, "utf8"), "read"));
         const { checker, tracks } = await createOverlapChecker(deps);
-        const { ticket } = await tracks.readTicket(ref);
+        const { ticket } = await tracks.readTicket(toTicketRef(ref));
         if (ticket.closed) throw new Error(`${formatIssueRef(ref)} is closed`);
         return show(await checker.check({ draft: { ticket, files } }), options.json === true);
       }

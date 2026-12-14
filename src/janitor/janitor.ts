@@ -17,7 +17,7 @@ import { awaitsRestore } from "../sessions/restore.js";
 import { SessionService, type SessionState, type SessionView } from "../sessions/service.js";
 import { formatTicketRef, ticketFromPathSegments, ticketIdentity } from "../refs.js";
 import { formatIssueRef, fromTicketRef, parseIssueRef } from "../tickets/ref.js";
-import type { Track } from "../tickets/model.js";
+import type { TrackJson } from "../github/ref-json.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { trackKey } from "../tracks/service.js";
 import { safeText } from "../text.js";
@@ -876,8 +876,8 @@ export async function cleanEndedSession(
 export async function trackClosures(registry: Pick<TrackRegistry, "list">, cache: Pick<SearchCache, "peek">): Promise<Map<string, boolean>> {
   const out = new Map<string, boolean>();
   for (const entry of await registry.list()) {
-    const kept = await cache.peek<Track>(trackKey(entry.ref)).catch(() => undefined);
-    out.set(formatIssueRef(entry.ref).toLowerCase(), kept?.closed === true);
+    const kept = await cache.peek<TrackJson>(trackKey(entry.ref)).catch(() => undefined);
+    out.set(ticketIdentity(entry.ref), kept?.closed === true);
   }
   return out;
 }

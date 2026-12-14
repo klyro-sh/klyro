@@ -5,10 +5,11 @@ import type { Inbox } from "../decisions/inbox.js";
 import type { Decision } from "../decisions/model.js";
 import type { Ticket } from "../tickets/model.js";
 import { type Brief, RESULT_MARKER } from "../tickets/brief.js";
-import { ticketIdentity, ticketShortId } from "../refs.js";
+import { formatChangeRef, formatTicketRef, ticketIdentity, ticketShortId } from "../refs.js";
 import { formatIssueRef, type IssueRef, toTicketRef } from "../tickets/ref.js";
 import type { BriefReview, TrackService } from "../tracks/service.js";
 import type { PullHost } from "./clerk.js";
+import { githubParts } from "../github/refs.js";
 
 /** What the acceptance flow needs from the clerk's services. */
 export interface AcceptanceDeps {
@@ -102,10 +103,10 @@ export class Acceptance {
    * about.
    */
   async check(ticket: Ticket, linked: readonly LinkedPull[], finishOnly: boolean): Promise<void> {
-    const t = formatIssueRef(ticket.ref);
+    const t = formatTicketRef(ticket.ref);
     let read;
     try {
-      read = await this.run.readBrief(ticket.ref);
+      read = await this.run.readBrief(githubParts(ticket.ref));
     } catch (error) {
       this.run.note(`${t}: could not read its brief to check its ships: line (${(error as Error).message}); followed next run`);
       return;
@@ -128,7 +129,7 @@ export class Acceptance {
         this.run.emit(`result-blocked:linked-pr:${t.toLowerCase()}`, {
           type: "result-blocked",
           ticket: t,
-          detail: `${t} has a linked PR (${formatIssueRef(first.ref)}) but its brief says ships: none; Klyro accepts a result only for a ticket with no linked PR. Remove the link, or remove the line with klyro brief write`,
+          detail: `${t} has a linked PR (${formatChangeRef(first.ref)}) but its brief says ships: none; Klyro accepts a result only for a ticket with no linked PR. Remove the link, or remove the line with klyro brief write`,
         });
       }
       return;
@@ -153,7 +154,7 @@ export class Acceptance {
       }
       return;
     }
-    const id = acceptQuestionId(ticket.ref, result);
+    const id = acceptQuestionId(githubParts(ticket.ref), result);
     if (!finishOnly) await this.withdraw(ticket, id, `${t} has a newer result`);
     let decision = await inbox.store.latest(id);
     // Only the clerk's own answered question is read for its signature.
@@ -208,7 +209,7 @@ export class Acceptance {
     const inbox = this.deps.inbox;
     if (inbox === undefined) return [];
     this.questions ??= inbox.store.list({ track: formatIssueRef(this.run.track) }).then((all) => all.filter(isClerkAcceptQuestion));
-    const t = formatIssueRef(ticket.ref).toLowerCase();
+    const t = formatTicketRef(ticket.ref).toLowerCase();
     return (await this.questions).filter((d) => d.posted.ticket?.toLowerCase() === t);
   }
 
@@ -242,11 +243,11 @@ export class Acceptance {
 
   /** The owner accepted the result: close the ticket, move it to done, and tell the manager. */
   private async finish(ticket: Ticket, decision: Decision): Promise<void> {
-    const t = formatIssueRef(ticket.ref);
+    const t = formatTicketRef(ticket.ref);
     const inbox = this.deps.inbox;
     if (!ticket.closed) {
       this.run.act(`close ${t} (you accepted its result in ${decision.posted.id})`);
-      if (!this.dry) await this.deps.pulls.closeIssue(ticket.ref);
+      if (!this.dry) await this.deps.pulls.closeIssue(githubParts(ticket.ref));
     }
     // Marked only once the ticket is closed: an acted accept on an open ticket means it was reopened.
     if (!this.dry && inbox !== undefined && decision.acted === undefined) await inbox.store.acted(decision.posted.id, "accept");
@@ -258,7 +259,7 @@ export class Acceptance {
 
   /** The question that asks the owner to accept a result. Only fixed words, refs, ids, URLs and a risk level go in: no comment or brief text. */
   private question(ticket: Ticket, brief: Brief, review: BriefReview | undefined, result: { id: number; url: string }, id: string): Record<string, unknown> {
-    const t = formatIssueRef(ticket.ref);
+    const t = formatTicketRef(ticket.ref);
     const riskTag = brief.risk === undefined ? "" : ` (risk: ${brief.risk})`;
     return {
       id,

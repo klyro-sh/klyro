@@ -16,13 +16,14 @@ import type { LinkedPull } from "../github/pulls.js";
 import { withLock } from "../lock.js";
 import { type Brief, Fences } from "../tickets/brief.js";
 import type { Ticket } from "../tickets/model.js";
-import { compareTickets, parseTicketRef, type TicketRef, ticketRepoKey } from "../refs.js";
+import { compareTickets, formatChangeRef, formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketRepoKey } from "../refs.js";
 import { formatIssueRef, type IssueRef, sameIssue, toTicketRef } from "../tickets/ref.js";
 import type { TicketStatus } from "../tickets/status.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import { cleanText, safeText } from "../text.js";
 import type { PullFile } from "./dependencies.js";
+import { githubParts } from "../github/refs.js";
 
 // ---------------------------------------------------------------------------
 // The files a brief names
@@ -278,17 +279,17 @@ export function heldBy(ticket: IssueRef, files: Iterable<string>, flight: Pick<I
   const mine = withoutShared(files);
   const holds: Array<Hold & { readonly ticket: TicketRef }> = [];
   for (const other of flight.tickets) {
-    if (!sameRepo(other.ticket.ref, ticket) || sameIssue(other.ticket.ref, ticket)) continue;
+    if (!sameRepo(githubParts(other.ticket.ref), ticket) || sameIssue(githubParts(other.ticket.ref), ticket)) continue;
     const shared = [...mine].filter((f) => other.files.has(f) && !isSharedFile(f)).sort();
     if (shared.length === 0) continue;
-    const key = pairKey(ticket, other.ticket.ref);
+    const key = pairKey(ticket, githubParts(other.ticket.ref));
     if (flight.accepted.some((e) => e.pair[0] === key[0] && e.pair[1] === key[1])) continue;
     const side: OverlapSide = {
-      ref: formatIssueRef(other.ticket.ref),
+      ref: formatTicketRef(other.ticket.ref),
       status: other.ticket.status,
       ...(other.pull !== undefined ? { pull: formatIssueRef(other.pull) } : {}),
     };
-    holds.push({ other: side, files: shared, ticket: toTicketRef(other.ticket.ref) });
+    holds.push({ other: side, files: shared, ticket: toTicketRef(githubParts(other.ticket.ref)) });
   }
   return holds.sort((x, y) => compareTickets(x.ticket, y.ticket)).map(({ other, files: shared }) => ({ other, files: shared }));
 }
@@ -336,15 +337,15 @@ export class OverlapChecker {
     const overlaps: Overlap[] = [];
     for (const [i, left] of compared.entries()) {
       for (const right of compared.slice(i + 1)) {
-        if (!sameRepo(left.ticket.ref, right.ticket.ref) || sameIssue(left.ticket.ref, right.ticket.ref)) continue;
+        if (!sameRepo(githubParts(left.ticket.ref), githubParts(right.ticket.ref)) || sameTicket(left.ticket.ref, right.ticket.ref)) continue;
         if (left.pull !== undefined && right.pull !== undefined && sameIssue(left.pull, right.pull)) continue;
         const draft = options.draft;
-        if (draft !== undefined && !sameIssue(left.ticket.ref, draft.ticket.ref) && !sameIssue(right.ticket.ref, draft.ticket.ref)) continue;
+        if (draft !== undefined && !sameTicket(left.ticket.ref, draft.ticket.ref) && !sameTicket(right.ticket.ref, draft.ticket.ref)) continue;
         const track = options.track;
         if (track !== undefined && !(left.track !== undefined && sameIssue(left.track, track)) && !(right.track !== undefined && sameIssue(right.track, track))) continue;
         const files = [...left.files].filter((f) => right.files.has(f)).sort();
         if (files.length === 0) continue;
-        const [a, b] = compareTickets(toTicketRef(left.ticket.ref), toTicketRef(right.ticket.ref)) <= 0 ? [left, right] : [right, left];
+        const [a, b] = compareTickets(toTicketRef(githubParts(left.ticket.ref)), toTicketRef(githubParts(right.ticket.ref))) <= 0 ? [left, right] : [right, left];
         overlaps.push(pairOf(a, b, files, accepted.accepted));
       }
     }
@@ -378,11 +379,11 @@ export class OverlapChecker {
   }
 
   /** The open tickets of every registered track, each once, but `skip`; a track that cannot be read becomes a note. */
-  private async openTickets(notes: string[], skip?: IssueRef): Promise<Array<{ ticket: Ticket; track: IssueRef }>> {
+  private async openTickets(notes: string[], skip?: TicketRef): Promise<Array<{ ticket: Ticket; track: IssueRef }>> {
     const candidates: Array<{ ticket: Ticket; track: IssueRef }> = [];
     const seen = new Set<string>();
     for (const entry of await this.deps.registry.list()) {
-      const name = formatIssueRef(entry.ref);
+      const name = formatTicketRef(entry.ref);
       let view;
       try {
         view = await this.deps.tracks.read(entry.ref);
@@ -392,11 +393,11 @@ export class OverlapChecker {
       }
       if (!view.fresh) notes.push(`${name}: GitHub is rate limited; its tickets are from the copy read at ${view.track.fetchedAt}`);
       for (const ticket of view.track.tickets) {
-        const key = formatIssueRef(ticket.ref).toLowerCase();
+        const key = formatTicketRef(ticket.ref).toLowerCase();
         if (ticket.closed || seen.has(key)) continue;
-        if (skip !== undefined && sameIssue(ticket.ref, skip)) continue;
+        if (skip !== undefined && sameTicket(ticket.ref, skip)) continue;
         seen.add(key);
-        candidates.push({ ticket, track: entry.ref });
+        candidates.push({ ticket, track: githubParts(entry.ref) });
       }
     }
     return candidates;
@@ -405,9 +406,9 @@ export class OverlapChecker {
   /** A ticket's files and counted PR, or undefined when it is not compared. */
   private async filesOf(ticket: Ticket, viewer: ViewerOnce, notes: string[]): Promise<{ files: ReadonlySet<string>; pull?: IssueRef } | undefined> {
     if (!COMPARED.has(ticket.status)) return undefined;
-    const name = formatIssueRef(ticket.ref);
+    const name = formatTicketRef(ticket.ref);
     const byBrief = async (): Promise<{ files: ReadonlySet<string> } | undefined> => {
-      const files = await this.readBriefFiles(ticket.ref, notes);
+      const files = await this.readBriefFiles(githubParts(ticket.ref), notes);
       if (files !== undefined) return { files: new Set(files) };
       notes.push(`${name}: neither its brief nor a pull request gives files to compare; it is left out`);
       return undefined;
@@ -417,8 +418,8 @@ export class OverlapChecker {
     if (login === undefined) return byBrief();
     let pull: LinkedPull | undefined;
     try {
-      pull = (await this.deps.pulls.linked(ticket.ref)).find(
-        (p) => p.state === "open" && p.author.toLowerCase() === login.toLowerCase() && sameRepo(p.ref, ticket.ref),
+      pull = (await this.deps.pulls.linked(githubParts(ticket.ref))).find(
+        (p) => p.state === "open" && p.author.toLowerCase() === login.toLowerCase() && sameRepo(githubParts(p.ref), githubParts(ticket.ref)),
       );
     } catch (error) {
       notes.push(`${name}: its pull requests could not be read (${errorMessage(error)}); its brief's files are compared`);
@@ -428,15 +429,15 @@ export class OverlapChecker {
 
     let pullFiles: Set<string>;
     try {
-      pullFiles = new Set((await this.deps.pulls.files(pull.ref)).flatMap((f) => (f.previousFilename !== undefined ? [f.filename, f.previousFilename] : [f.filename])));
+      pullFiles = new Set((await this.deps.pulls.files(githubParts(pull.ref))).flatMap((f) => (f.previousFilename !== undefined ? [f.filename, f.previousFilename] : [f.filename])));
     } catch (error) {
-      notes.push(`${name}: the files of ${formatIssueRef(pull.ref)} could not be read (${errorMessage(error)}); its brief's files are compared`);
+      notes.push(`${name}: the files of ${formatChangeRef(pull.ref)} could not be read (${errorMessage(error)}); its brief's files are compared`);
       const brief = await byBrief();
-      return brief === undefined ? undefined : { ...brief, pull: pull.ref };
+      return brief === undefined ? undefined : { ...brief, pull: githubParts(pull.ref) };
     }
-    if (!pull.draft && ticket.status !== "ready") return { files: pullFiles, pull: pull.ref };
-    for (const file of (await this.readBriefFiles(ticket.ref, notes)) ?? []) pullFiles.add(file);
-    return { files: pullFiles, pull: pull.ref };
+    if (!pull.draft && ticket.status !== "ready") return { files: pullFiles, pull: githubParts(pull.ref) };
+    for (const file of (await this.readBriefFiles(githubParts(ticket.ref), notes)) ?? []) pullFiles.add(file);
+    return { files: pullFiles, pull: githubParts(pull.ref) };
   }
 
   /** The files a ticket's brief names, or undefined, with a note, when the brief cannot be used. */
@@ -444,7 +445,7 @@ export class OverlapChecker {
     const name = formatIssueRef(ref);
     let read;
     try {
-      read = await this.deps.tracks.readBrief(ref);
+      read = await this.deps.tracks.readBrief(toTicketRef(ref));
     } catch (error) {
       notes.push(`${name}: its brief could not be read (${errorMessage(error)})`);
       return undefined;
@@ -485,23 +486,23 @@ class ViewerOnce {
 }
 
 function side(c: Compared): OverlapSide {
-  return { ref: formatIssueRef(c.ticket.ref), status: c.ticket.status, ...(c.pull !== undefined ? { pull: formatIssueRef(c.pull) } : {}) };
+  return { ref: formatTicketRef(c.ticket.ref), status: c.ticket.status, ...(c.pull !== undefined ? { pull: formatIssueRef(c.pull) } : {}) };
 }
 
 function blockedBy(ticket: Ticket, other: IssueRef): boolean {
-  return ticket.blockedBy.some((b) => !b.closed && sameIssue(b.ref, other));
+  return ticket.blockedBy.some((b) => !b.closed && sameIssue(githubParts(b.ref), other));
 }
 
 function pairOf(a: Compared, b: Compared, files: string[], accepted: readonly AcceptedPair[]): Overlap {
-  const key = pairKey(a.ticket.ref, b.ticket.ref);
+  const key = pairKey(githubParts(a.ticket.ref), githubParts(b.ticket.ref));
   const entry = accepted.find((e) => e.pair[0] === key[0] && e.pair[1] === key[1]);
-  const [blocked, by] = blockedBy(a.ticket, b.ticket.ref) ? [a, b] : blockedBy(b.ticket, a.ticket.ref) ? [b, a] : [];
+  const [blocked, by] = blockedBy(a.ticket, githubParts(b.ticket.ref)) ? [a, b] : blockedBy(b.ticket, githubParts(a.ticket.ref)) ? [b, a] : [];
   return {
     a: side(a),
     b: side(b),
     files,
     ...(entry !== undefined ? { accepted: { reason: entry.reason, at: entry.at } } : {}),
-    ...(blocked !== undefined && by !== undefined ? { blocked: { ticket: formatIssueRef(blocked.ticket.ref), by: formatIssueRef(by.ticket.ref) } } : {}),
+    ...(blocked !== undefined && by !== undefined ? { blocked: { ticket: formatTicketRef(blocked.ticket.ref), by: formatTicketRef(by.ticket.ref) } } : {}),
   };
 }
 

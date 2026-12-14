@@ -19,10 +19,11 @@ import { FRICTION_STATUSES, HANDLES } from "../friction.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { renderBrief } from "../tickets/brief.js";
 import { type Ticket, whyNotStartable } from "../tickets/model.js";
-import { formatIssueRef, type IssueRef, IssueRefError, parseIssueRef, parseRepoName } from "../tickets/ref.js";
+import { formatIssueRef, type IssueRef, IssueRefError, parseIssueRef, parseRepoName, toTicketRef } from "../tickets/ref.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import { hasUnsafeChar, safeText } from "../text.js";
+import { formatTicketRef } from "../refs.js";
 
 /**
  * What the MCP server `klyro mcp` serves over stdio to the owner's own MCP client
@@ -182,13 +183,13 @@ const frictionAddOutput = z.object({ id: z.string(), hint: z.string().nullable()
 function ticketSummary(ticket: Ticket): z.infer<typeof ticketSummarySchema> {
   const why = whyNotStartable(ticket);
   return {
-    ticket: formatIssueRef(ticket.ref),
+    ticket: formatTicketRef(ticket.ref),
     title: line(ticket.title),
     url: line(ticket.url),
     status: ticket.status,
     statusProblem: ticket.statusProblem !== undefined ? line(ticket.statusProblem) : null,
     closed: ticket.closed,
-    blockedBy: ticket.blockedBy.map((b) => ({ ticket: formatIssueRef(b.ref), closed: b.closed })),
+    blockedBy: ticket.blockedBy.map((b) => ({ ticket: formatTicketRef(b.ref), closed: b.closed })),
     blockersUnread: ticket.blockersUnread,
     startable: { ok: why === undefined, why: why !== undefined ? line(why) : null },
   };
@@ -292,7 +293,7 @@ export function createMcpServer(services: McpServices): McpServer {
     },
     () =>
       answer(tracksListOutput, null, INTERNAL, async () => ({
-        tracks: (await services.registry.list()).map((entry) => ({ track: formatIssueRef(entry.ref), addedAt: entry.addedAt, switches: { ...entry.switches } })),
+        tracks: (await services.registry.list()).map((entry) => ({ track: formatTicketRef(entry.ref), addedAt: entry.addedAt, switches: { ...entry.switches } })),
       })),
   );
 
@@ -307,10 +308,10 @@ export function createMcpServer(services: McpServices): McpServer {
     ({ track }) =>
       answer(trackShowOutput, "track", INTERNAL, async () => {
         const target = parseIssueRef(track);
-        const view = await (await services.tracks()).read(target);
+        const view = await (await services.tracks()).read(toTicketRef(target));
         const t = view.track;
         return {
-          track: formatIssueRef(t.ref),
+          track: formatTicketRef(t.ref),
           title: line(t.title),
           url: line(t.url),
           closed: t.closed,
@@ -335,11 +336,11 @@ export function createMcpServer(services: McpServices): McpServer {
       answer(ticketShowOutput, "ticket", INTERNAL, async () => {
         const target = parseIssueRef(ticket);
         const service = await services.tracks();
-        const [read, brief] = await Promise.all([service.readTicket(target), service.readBrief(target)]);
+        const [read, brief] = await Promise.all([service.readTicket(toTicketRef(target)), service.readBrief(toTicketRef(target))]);
         const text = brief.brief !== undefined ? renderBrief(brief.brief) : brief.text;
         return {
           ...ticketSummary(read.ticket),
-          track: read.parent !== undefined ? formatIssueRef(read.parent) : null,
+          track: read.parent !== undefined ? formatTicketRef(read.parent) : null,
           brief: {
             present: brief.text !== undefined,
             parsed: brief.brief !== undefined,

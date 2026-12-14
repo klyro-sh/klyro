@@ -5,7 +5,7 @@ import type { Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
 import { SECRET_PATTERNS } from "../secrets.js";
 import type { TrackService } from "../tracks/service.js";
-import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
+import { formatIssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
 import { SessionRegistry } from "./registry.js";
 
 /** The most bytes a result may hold. */
@@ -145,15 +145,15 @@ export async function reportResult(deps: ReportDeps, file: string): Promise<stri
   if (SECRET_PATTERNS.some((pattern) => text.includes(pattern))) throw new Refusal("the result looks like it holds a token or key; take it out");
 
   const tracks = await deps.tracks();
-  const brief = await tracks.readBrief(ref);
+  const brief = await tracks.readBrief(toTicketRef(ref));
   if (brief.brief === undefined) throw new Refusal(`${name} has no brief Klyro can read; ask your manager with klyro worker ask`);
   if (brief.review === "untrusted") throw new Refusal(`someone other than the owner last edited ${name}'s issue; ask your manager with klyro worker ask`);
   if (brief.brief.ships !== "none") throw new Refusal(`${name}'s brief does not say ships: none; open a PR instead`);
   if (brief.status !== "working") throw new Refusal(`${name} is ${brief.status}, not working`);
 
-  const posted = await tracks.postResult(ref, text);
+  const posted = await tracks.postResult(toTicketRef(ref), text);
   try {
-    await tracks.setStatus(ref, "review", { from: ["working"] });
+    await tracks.setStatus(toTicketRef(ref), "review", { from: ["working"] });
   } catch (error) {
     throw new Error(`posted the result (${posted.url}) but could not move ${name} to review (${(error as Error).message}); run klyro worker report again, or ask your manager`);
   }

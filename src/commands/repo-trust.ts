@@ -4,6 +4,8 @@ import { type ContextDeps, createInbox, trackRegistry } from "../context.js";
 import { isRepoTrustDecision } from "../decisions/model.js";
 import { approvalOf, isRepoName, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, type StandingApproval } from "../pipeline/repo-trust.js";
 import { formatIssueRef, parseIssueRef, sameIssue } from "../tickets/ref.js";
+import { formatTicketRef } from "../refs.js";
+import { githubParts } from "../github/refs.js";
 
 export interface RepoTrustIo {
   readonly out: (text: string) => void;
@@ -107,14 +109,14 @@ async function trackFor(deps: ContextDeps, repo: string, named: string | undefin
     } catch {
       throw new Error(`${named} is not a registered track`);
     }
-    const entry = tracks.find((t) => sameIssue(t.ref, ref));
+    const entry = tracks.find((t) => sameIssue(githubParts(t.ref), ref));
     if (entry === undefined) throw new Error(`${named} is not a registered track`);
-    if (!inRepo(entry.ref)) throw new Error(`${named} is not in ${repo}`);
-    return formatIssueRef(entry.ref);
+    if (!inRepo(githubParts(entry.ref))) throw new Error(`${named} is not in ${repo}`);
+    return formatTicketRef(entry.ref);
   }
-  const entry = tracks.find((t) => inRepo(t.ref));
+  const entry = tracks.find((t) => inRepo(githubParts(t.ref)));
   if (entry === undefined) throw new Error(`no registered track is in ${repo}; name one with --track <owner/repo#n>`);
-  return formatIssueRef(entry.ref);
+  return formatTicketRef(entry.ref);
 }
 
 function listLine(repo: string, approval: StandingApproval): string {

@@ -10,6 +10,7 @@ import type { TrackRegistry } from "../tracks/registry.js";
 import type { FeedEvent } from "./schemas.js";
 import type { FeedChange } from "./shared.js";
 import { SECURITY_HEADERS } from "./server.js";
+import { githubParts } from "../github/refs.js";
 
 /** How often the feed looks at the files while someone listens. Code only: no model runs. */
 export const FEED_POLL_MS = 5_000;
@@ -144,12 +145,12 @@ export class LiveFeed {
     this.seen = seen;
 
     for (const entry of await this.deps.registry.list()) {
-      const key = formatTicketRef(toTicketRef(entry.ref));
+      const key = formatTicketRef(toTicketRef(githubParts(entry.ref)));
       const known = this.cursors.has(key);
       const after = this.cursors.get(key) ?? 0;
       let events: KlyroEvent[];
       try {
-        events = await this.deps.events.read(entry.ref, after);
+        events = await this.deps.events.read(githubParts(entry.ref), after);
       } catch {
         continue;
       }

@@ -7,6 +7,7 @@ import { type BlindPick, type Decision, isRepoTrustDecision, isTrustDecision, ne
 import { batchKindProblem, batchShapeProblem, checkSignedAnswer, type PasskeyStore, type SignatureCheck, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
 import { DecisionError, type DecisionStore } from "./store.js";
+import { githubParts } from "../github/refs.js";
 
 export interface InboxDeps {
   readonly store: DecisionStore;
@@ -218,7 +219,7 @@ export class Inbox {
 
   private async requireSignature(decision: Decision): Promise<boolean> {
     const track = parseIssueRef(decision.posted.track);
-    const entry = (await this.deps.registry.list()).find((e) => sameIssue(e.ref, track));
+    const entry = (await this.deps.registry.list()).find((e) => sameIssue(githubParts(e.ref), track));
     // Signing stays on unless the track turned it off.
     return entry?.switches.requireSignature !== false;
   }

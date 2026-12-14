@@ -9,7 +9,8 @@ import { clearFailures } from "../sessions/failures.js";
 import { awayMode, type ContextDeps, createTrackService } from "../context.js";
 import { type SessionStartInput, sessionStartContext } from "../plugin/hooks.js";
 import { GUARD_HOOKS, runGuardHook } from "../plugin/guard-hook.js";
-import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
+import { formatIssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
+import { parseTicketRef } from "../refs.js";
 import { BriefError, briefHash, parseBrief, renderBrief, SECURITY_TEMPLATE } from "../tickets/brief.js";
 import type { BriefReview } from "../tracks/service.js";
 import { parseReviewRecord } from "../tickets/review.js";
@@ -64,7 +65,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .option("--json", "print the parsed brief as JSON")
     .action(async (ticket: string, options: { json?: boolean }) => {
       const ref = parseIssueRef(ticket);
-      const result = await (await createTrackService(deps)).readBrief(ref);
+      const result = await (await createTrackService(deps)).readBrief(toTicketRef(ref));
       // A worker builds only the brief its manager reviewed: one changed since, or by someone else, is not handed over.
       if (deps.env.KLYRO_ROLE === "worker" && (result.review === "stale" || result.review === "untrusted")) {
         print(`${formatIssueRef(ref)}: brief changed after review; ask your manager with \`klyro worker ask\` before going on.`);
@@ -88,7 +89,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .description("Check that a ticket's brief is complete, as `klyro brief write` checks it, and say whether it was reviewed; exits 1 when it is not complete")
     .action(async (ticket: string) => {
       const ref = parseIssueRef(ticket);
-      const result = await (await createTrackService(deps)).readBrief(ref);
+      const result = await (await createTrackService(deps)).readBrief(toTicketRef(ref));
       if (result.brief === undefined) {
         print(result.text === undefined ? `${formatIssueRef(ref)} has no brief.` : `${formatIssueRef(ref)}: ${result.problem}`);
         return io.fail();
@@ -111,7 +112,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .requiredOption("--file <path>", "the brief in markdown; - reads standard input")
     .action(async (ticket: string, options: { file: string }) => {
       const text = options.file === "-" ? await io.stdin() : await readFile(options.file, "utf8");
-      print(briefHash(parseBrief(text, "write"), parseIssueRef(ticket)));
+      print(briefHash(parseBrief(text, "write"), parseTicketRef(ticket)));
     });
 
   brief
@@ -125,7 +126,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       const ref = parseIssueRef(ticket);
       const text = options.file === "-" ? await io.stdin() : await readFile(options.file, "utf8");
       const review = options.reviewed !== undefined ? parseReviewRecord(await readFile(options.reviewed, "utf8")) : undefined;
-      const result = await (await createTrackService(deps)).writeBrief(ref, text, {
+      const result = await (await createTrackService(deps)).writeBrief(toTicketRef(ref), text, {
         ...(options.note !== undefined ? { note: options.note } : {}),
         ...(options.ready ? { ready: true } : {}),
         ...(review !== undefined ? { review } : {}),

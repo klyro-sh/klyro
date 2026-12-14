@@ -9,7 +9,7 @@ import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.j
 import type { FindingStore, LoggedFinding } from "../findings.js";
 import type { FrictionEntry } from "../friction.js";
 import { safeText } from "../text.js";
-import { parseTicketRef, ticketRepoKey } from "../refs.js";
+import { formatTicketRef, parseTicketRef, ticketRepoKey } from "../refs.js";
 import { formatIssueRef } from "../tickets/ref.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
@@ -236,7 +236,7 @@ export class AdminService {
     let tracks: string[] | undefined;
     let findingsError: string | undefined;
     try {
-      tracks = (await this.deps.registry.list()).map((e) => formatIssueRef(e.ref));
+      tracks = (await this.deps.registry.list()).map((e) => formatTicketRef(e.ref));
     } catch (error) {
       findingsError = safeText(error instanceof Error ? error.message : String(error));
     }

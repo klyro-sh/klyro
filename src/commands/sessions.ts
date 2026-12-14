@@ -13,6 +13,7 @@ import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js"
 import { activityText } from "../web/shared.js";
 import { GH_CREDENTIALS, guardRepo, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import type { CommandIo } from "./tracks.js";
+import { githubParts } from "../github/refs.js";
 
 export interface SessionCommandIo extends CommandIo {
   /** Runs a program attached to this terminal and resolves with its exit code. */
@@ -318,8 +319,8 @@ async function workerTrack(deps: ContextDeps, session: string, ticket: string): 
   const wanted = formatIssueRef(parseIssueRef(ticket)).toLowerCase();
   const bus = eventBus(deps);
   for (const entry of await trackRegistry(deps.paths).list()) {
-    const events = await bus.read(entry.ref).catch(() => []);
-    if (events.some((e) => e.ticket?.toLowerCase() === wanted)) return entry.ref;
+    const events = await bus.read(githubParts(entry.ref)).catch(() => []);
+    if (events.some((e) => e.ticket?.toLowerCase() === wanted)) return githubParts(entry.ref);
   }
   throw new Error(`no track here names ${ticket}; ask the owner to start this worker through the runner`);
 }

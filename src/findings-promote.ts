@@ -6,9 +6,11 @@ import { fetchViewer } from "./github/client.js";
 import { createNewIssue, fetchTicket, fetchTrack, linkSubIssue, listOpenIssuesBy } from "./github/issues.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import type { IssueRef } from "./tickets/ref.js";
-import { formatIssueRef, parseIssueRef, sameIssue } from "./tickets/ref.js";
+import { formatIssueRef, parseIssueRef, sameIssue, toTicketRef } from "./tickets/ref.js";
 import { dropUnsafe, hasUnsafeChar } from "./text.js";
 import type { TrackRegistry } from "./tracks/registry.js";
+import { formatTicketRef } from "./refs.js";
+import { githubParts, ticketFromParts } from "./github/refs.js";
 
 /**
  * `klyro finding promote`: turns a finding into a `klyro:new` ticket on a
@@ -104,11 +106,11 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
   const known = await deps.store.get(id);
   if (known === undefined) throw new Error(`${id} is not a finding; see klyro finding list`);
   const pending = known.promoted?.at === undefined && known.promoted?.issue !== undefined && sameIssue(parseIssueRef(known.promoted.track), track) ? known.promoted.issue : undefined;
-  const entry = await deps.registry.get(track);
+  const entry = await deps.registry.get(toTicketRef(track));
   const ofRepo = (ref: IssueRef) => `${ref.owner}/${ref.repo}`.toLowerCase() === known.repo;
   if (entry === undefined || !ofRepo(track)) {
     if (pending !== undefined && ofRepo(track)) throw stuck(pending, `its track ${trackName} is no longer in tracks.json`);
-    const others = (await deps.registry.list()).filter((e) => ofRepo(e.ref)).map((e) => formatIssueRef(e.ref));
+    const others = (await deps.registry.list()).filter((e) => ofRepo(githubParts(e.ref))).map((e) => formatTicketRef(e.ref));
     throw new Error(`${trackName} is not a track of ${known.repo}; pick one of: ${others.length > 0 ? others.join(", ") : "none, add one with klyro track add"}`);
   }
   const again = `run klyro finding promote ${id} --track ${trackName} again`;
@@ -116,7 +118,7 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
   let closed: boolean;
   try {
     client = await deps.github();
-    closed = (await fetchTrack(client, track, () => deps.clock.now())).closed;
+    closed = (await fetchTrack(client, toTicketRef(track), () => deps.clock.now())).closed;
   } catch (error) {
     throw new Error(`${(error as Error).message}; ${again}`, { cause: error });
   }
@@ -205,8 +207,8 @@ async function finish(
     const earliest = Date.parse(record.startedAt) - SKEW_MS;
     const listed = await listOpenIssuesBy(client, repo, viewer, new Date(earliest).toISOString());
     const reused = listed.find((i) => sha256(i.body) === record.bodyHash && Date.parse(i.createdAt) >= earliest);
-    const made = reused !== undefined ? { ref: { ...repo, number: reused.number }, url: reused.url } : await createNewIssue(client, repo, promotedTitle(finding), record.body);
-    issue = formatIssueRef(made.ref);
+    const made = reused !== undefined ? { ref: ticketFromParts({ ...repo, number: reused.number }), url: reused.url } : await createNewIssue(client, repo, promotedTitle(finding), record.body);
+    issue = formatTicketRef(made.ref);
     url = made.url;
     const recorded = { issue, url };
     const dismissed = await deps.store.change((findings) => {
@@ -221,13 +223,13 @@ async function finish(
   await stillOpen();
   const issueRef = parseIssueRef(issue);
   const trackName = formatIssueRef(track);
-  if ((await deps.registry.get(track)) === undefined) throw stuck(issue, `its track ${trackName} is no longer in tracks.json`);
-  if ((await fetchTrack(client, track, () => deps.clock.now())).closed) throw stuck(issue, `its track ${trackName} is closed`);
-  const { parent } = await fetchTicket(client, issueRef);
-  if (parent !== undefined && !sameIssue(parent, track)) throw stuck(issue, `its parent is ${formatIssueRef(parent)}, not ${trackName}`);
+  if ((await deps.registry.get(toTicketRef(track))) === undefined) throw stuck(issue, `its track ${trackName} is no longer in tracks.json`);
+  if ((await fetchTrack(client, toTicketRef(track), () => deps.clock.now())).closed) throw stuck(issue, `its track ${trackName} is closed`);
+  const { parent } = await fetchTicket(client, toTicketRef(issueRef));
+  if (parent !== undefined && !sameIssue(githubParts(parent), track)) throw stuck(issue, `its parent is ${formatTicketRef(parent)}, not ${trackName}`);
   if (parent === undefined) {
     try {
-      await linkSubIssue(client, track, issueRef);
+      await linkSubIssue(client, toTicketRef(track), toTicketRef(issueRef));
     } catch (error) {
       if (isSubIssueLimit(error)) throw stuck(issue, `${trackName} has reached GitHub's sub-issue limit`);
       throw error;

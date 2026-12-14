@@ -4,7 +4,7 @@ import type { Clock } from "./clock.js";
 import { EFFORT_LEVELS, getConfigValue, loadConfig, parseConfig, type RawConfig, saveConfig, setConfigValue } from "./config.js";
 import { ensurePrivateDir, isNotFound } from "./fsutil.js";
 import { withLock } from "./lock.js";
-import { parseIssueRef, formatIssueRef } from "./tickets/ref.js";
+import { formatIssueRef, parseIssueRef, toTicketRef } from "./tickets/ref.js";
 import { AGENT_MODELS, changeSize, checkAdditions, checkRole, isSessionRole, readAdditions, RoleError, SMALL_WORKER, writeAdditions } from "./roles.js";
 import type { TrackRegistry, TrackSwitches } from "./tracks/registry.js";
 import { changeCommand, REMOTE_CONTROL, type RemoteControl, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
@@ -48,7 +48,7 @@ export class SettingsService {
 
   async setSwitch(track: string, name: string, value: string, by: ChangeSource): Promise<{ switches: TrackSwitches; command: string }> {
     const ref = parseIssueRef(track);
-    const switches = await this.deps.registry.setSwitch(ref, name, value);
+    const switches = await this.deps.registry.setSwitch(toTicketRef(ref), name, value);
     const command = changeCommand({ kind: "switch", track: formatIssueRef(ref), name: name as never, value });
     await this.log(by, command);
     return { switches, command };

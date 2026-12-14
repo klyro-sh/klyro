@@ -7,7 +7,8 @@ import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { type BranchProtection, bypassGaps, readBranchProtection, ruleGaps } from "./github/protection.js";
 import { SearchCache } from "./github/search-cache.js";
 import { type SandboxSupport, sandboxReadiness } from "./sessions/sandbox.js";
-import type { Track } from "./tickets/model.js";
+import type { TrackJson } from "./github/ref-json.js";
+import { githubParts } from "./github/refs.js";
 import { TrackRegistry } from "./tracks/registry.js";
 import { trackKey } from "./tracks/service.js";
 import { createGitHubClient, fetchViewer, type GitHubClientOptions } from "./github/client.js";
@@ -585,8 +586,8 @@ async function trackRepos(deps: DoctorDeps): Promise<string[]> {
   const repos = new Set<string>();
   const add = (owner: string, repo: string) => repos.add(`${owner}/${repo}`.toLowerCase());
   for (const entry of entries) {
-    add(entry.ref.owner, entry.ref.repo);
-    const track = await cache.peek<Track>(trackKey(entry.ref)).catch(() => undefined);
+    add(githubParts(entry.ref).owner, githubParts(entry.ref).repo);
+    const track = await cache.peek<TrackJson>(trackKey(entry.ref)).catch(() => undefined);
     for (const ticket of track?.tickets ?? []) add(ticket.ref.owner, ticket.ref.repo);
   }
   return [...repos].sort();

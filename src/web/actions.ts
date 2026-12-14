@@ -3,7 +3,7 @@ import { type ContextDeps, awayMode, createSessionService, createTrackService, f
 import { promoteFinding, promotedText } from "../findings-promote.js";
 import { safeText } from "../text.js";
 import { loadConfig } from "../config.js";
-import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
+import { formatIssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
 import { Refusal } from "../refusal.js";
 import { GitError } from "../sessions/git.js";
 import { SessionError } from "../sessions/service.js";
@@ -54,13 +54,13 @@ export function portalActions(deps: ContextDeps): PortalActions {
   return refusing({
     addTrack: async (issue) => {
       const ref = parseIssueRef(issue);
-      const { added } = await (await tracks()).add(ref);
+      const { added } = await (await tracks()).add(toTicketRef(ref));
       const name = formatIssueRef(ref);
       return result({ kind: "track-add", issue: name }, added ? `Added ${name} as a track.` : `${name} was already a track.`);
     },
     removeTrack: async (issue) => {
       const ref = parseIssueRef(issue);
-      const removed = await (await tracks()).remove(ref);
+      const removed = await (await tracks()).remove(toTicketRef(ref));
       const name = formatIssueRef(ref);
       return result({ kind: "track-remove", issue: name }, removed ? `Removed ${name}.` : `${name} is not a track here.`);
     },
@@ -100,7 +100,7 @@ export function portalActions(deps: ContextDeps): PortalActions {
     },
     setTicketStatus: async (issue, status) => {
       const ref = parseIssueRef(issue);
-      await (await tracks()).setStatusChecked(ref, status);
+      await (await tracks()).setStatusChecked(toTicketRef(ref), status);
       const name = formatIssueRef(ref);
       return result({ kind: "ticket-status", issue: name, status }, `${name} is now ${status}.`);
     },

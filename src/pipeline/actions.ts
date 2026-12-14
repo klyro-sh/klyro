@@ -6,6 +6,8 @@ import type { RunnerOutcome } from "./runner.js";
 import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
+import { formatChangeRef, formatTicketRef } from "../refs.js";
+import { githubParts } from "../github/refs.js";
 
 // The runner and clerk runs, and the merge approval, that `klyro runner`,
 // `klyro clerk`, `klyro ticket approve-merge` and the web page's buttons share.
@@ -23,10 +25,10 @@ export async function runnerOnce(deps: ContextDeps, options: { peek: boolean }):
   if (options.peek) {
     const peek = await runner.peek({ overlaps: true });
     const lines: string[] = [];
-    for (const c of peek.candidates) lines.push(`CLAIMABLE ${formatIssueRef(c.ticket.ref)} ${formatIssueRef(c.track)}`);
+    for (const c of peek.candidates) lines.push(`CLAIMABLE ${formatTicketRef(c.ticket.ref)} ${formatIssueRef(c.track)}`);
     if (peek.candidates.length === 0) lines.push("NOTHING READY");
     for (const note of peek.notes) lines.push(`  ${safeText(note)}`);
-    const candidates = peek.candidates.map((c) => ({ track: formatIssueRef(c.track), ticket: formatIssueRef(c.ticket.ref) }));
+    const candidates = peek.candidates.map((c) => ({ track: formatIssueRef(c.track), ticket: formatTicketRef(c.ticket.ref) }));
     const held = peek.held.map((h) => ({ track: formatIssueRef(h.track), ticket: formatIssueRef(h.ticket), other: formatIssueRef(h.other), files: h.files }));
     return { lines, json: { ...peek, candidates, held }, failed: false };
   }
@@ -111,11 +113,11 @@ export function clerkLines(report: ClerkReport, janitor: JanitorReport | undefin
  */
 export async function approveMerge(deps: ContextDeps, ref: IssueRef): Promise<string> {
   const tracks = await (await createTrackService(deps)).readAll();
-  const owning = tracks.find((t) => t.view?.track.tickets.some((k) => sameIssue(k.ref, ref)));
+  const owning = tracks.find((t) => t.view?.track.tickets.some((k) => sameIssue(githubParts(k.ref), ref)));
   if (owning === undefined) throw new Refusal(`${formatIssueRef(ref)} is not a ticket of any track here`);
   if (owning.entry.switches.requireSignature !== false) {
-    throw new Refusal(`${formatIssueRef(owning.entry.ref)} requires signed merge approvals: answer the merge question on the inbox page (\`klyro inbox url\`)`);
+    throw new Refusal(`${formatTicketRef(owning.entry.ref)} requires signed merge approvals: answer the merge question on the inbox page (\`klyro inbox url\`)`);
   }
   const pull = await (await createClerk(deps)).approveMerge(ref);
-  return `Approved ${formatIssueRef(pull.ref)} at ${pull.headSha.slice(0, 7)}; the clerk merges it on its next run when it is green.`;
+  return `Approved ${formatChangeRef(pull.ref)} at ${pull.headSha.slice(0, 7)}; the clerk merges it on its next run when it is green.`;
 }

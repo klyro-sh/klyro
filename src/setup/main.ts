@@ -13,6 +13,7 @@ import { formatIssueRef } from "../tickets/ref.js";
 import { TrackRegistry } from "../tracks/registry.js";
 import { findOnPath, ownerPath, portFree, StoppedError, Terminal } from "./terminal.js";
 import { type Captured, runWizard } from "./wizard.js";
+import { formatTicketRef } from "../refs.js";
 
 /**
  * Entry point of `./zuke setup`, outside the `klyro` CLI on purpose: the
@@ -56,7 +57,7 @@ try {
       },
       passkeyRegistered: async () => (await new PasskeyStore(join(paths.stateDir, "passkey.json")).read()) !== undefined,
       jobsInstalled: async () => (await Promise.all(JOBS.map((job) => scheduler.status(job.name)))).every((status) => status.installed),
-      tracks: async () => (await new TrackRegistry(join(paths.configDir, "tracks.json")).list()).map((entry) => formatIssueRef(entry.ref)),
+      tracks: async () => (await new TrackRegistry(join(paths.configDir, "tracks.json")).list()).map((entry) => formatTicketRef(entry.ref)),
       klyroOnPath: () => findOnPath("klyro", PATH),
       portFree,
       tailscale: async () => {

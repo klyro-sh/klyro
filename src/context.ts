@@ -47,6 +47,7 @@ import { OverlapChecker, OverlapStore } from "./pipeline/overlaps.js";
 import { frictionFile } from "./friction.js";
 import { CLONE_ROOT } from "./root.js";
 import { cleanEndedSession, Janitor, trackClosures } from "./janitor/janitor.js";
+import { toChangeRef, toTicketRef } from "./tickets/ref.js";
 
 /** The state files (`stateDir`) and the track list (`configDir`) this module opens its stores on, so the live feed watches the same paths. */
 export const klyroFiles = {
@@ -134,8 +135,8 @@ function overlapCheckerFor(deps: ContextDeps, client: GitHubClient, tracks: Trac
     tracks,
     registry: trackRegistry(deps.paths),
     pulls: {
-      linked: (ticket) => fetchLinkedPulls(client, ticket),
-      files: (pull) => fetchPullFiles(client, pull),
+      linked: (ticket) => fetchLinkedPulls(client, toTicketRef(ticket)),
+      files: (pull) => fetchPullFiles(client, toChangeRef(pull)),
       viewer: async () => (login ??= (await fetchViewer(client)).login),
     },
     accepted: overlapStore(deps),
@@ -437,11 +438,11 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     events: eventBus(deps),
     pulls: {
       // Only the clerk reads check runs, and only from the owner's own App.
-      linked: (ticket) => fetchLinkedPulls(client, ticket, { checksApp: config.github.checksApp.id }),
-      merge: (pull, sha) => squashMerge(client, pull, sha),
-      closeIssue: (ref) => closeIssue(client, ref),
-      files: (pull) => fetchPullFiles(client, pull),
-      body: (pull) => readPull(client, pull).then((p) => p.body),
+      linked: (ticket) => fetchLinkedPulls(client, toTicketRef(ticket), { checksApp: config.github.checksApp.id }),
+      merge: (pull, sha) => squashMerge(client, toChangeRef(pull), sha),
+      closeIssue: (ref) => closeIssue(client, toTicketRef(ref)),
+      files: (pull) => fetchPullFiles(client, toChangeRef(pull)),
+      body: (pull) => readPull(client, toChangeRef(pull)).then((p) => p.body),
       viewer: async () => (login ??= (await fetchViewer(client)).login),
     },
     state: new ClerkStateStore(klyroFiles.clerk(deps.paths.stateDir)),

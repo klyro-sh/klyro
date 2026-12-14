@@ -7,10 +7,12 @@ import { createHash } from "node:crypto";
 import { BriefError, parseBrief } from "../tickets/brief.js";
 import { isStartable, type Ticket, whyNotStartable } from "../tickets/model.js";
 import { Refusal } from "../refusal.js";
-import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue } from "../tickets/ref.js";
+import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue, toTicketRef } from "../tickets/ref.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import { briefFiles, type Hold, heldBy, type InFlight, type InFlightTicket, errorMessage, listFiles, type OverlapChecker, overlapMark, statusLabel } from "./overlaps.js";
+import { formatTicketRef } from "../refs.js";
+import { githubParts } from "../github/refs.js";
 
 /** States in which a worker holds a working slot (as SessionService counts them). */
 const LIVE: ReadonlySet<SessionState> = new Set(["running", "needs-trust", "needs-attention"]);
@@ -153,7 +155,7 @@ export class PipelineRunner {
     const busy = live.map((v) => parseIssueRef(v.record.ref));
     const candidates: Candidate[] = [];
     for (const entry of await this.deps.registry.list()) {
-      const name = formatIssueRef(entry.ref);
+      const name = formatTicketRef(entry.ref);
       if (entry.switches.paused) {
         notes.push(`${name}: paused`);
         continue;
@@ -176,36 +178,36 @@ export class PipelineRunner {
       let ticket: Candidate["ticket"] | undefined;
       let size: Candidate["size"];
       for (const t of view.track.tickets) {
-        if (!isStartable(t) || busy.some((b) => sameIssue(b, t.ref))) continue;
+        if (!isStartable(t) || busy.some((b) => sameIssue(b, githubParts(t.ref)))) continue;
         // A ready label set by hand skips `klyro brief write`; a worker cannot deliver without a brief.
-        const checked = await this.briefProblem(t.ref, entry.switches.requireBriefReview);
+        const checked = await this.briefProblem(githubParts(t.ref), entry.switches.requireBriefReview);
         if ("why" in checked) {
-          notes.push(`${formatIssueRef(t.ref)}: not claimed: ${checked.why}`);
-          if (checked.textHash !== undefined) unreviewed.push({ track: entry.ref, ticket: t.ref, why: checked.why, textHash: checked.textHash });
+          notes.push(`${formatTicketRef(t.ref)}: not claimed: ${checked.why}`);
+          if (checked.textHash !== undefined) unreviewed.push({ track: githubParts(entry.ref), ticket: githubParts(t.ref), why: checked.why, textHash: checked.textHash });
           continue;
         }
-        const files = options.overlaps ? readyFiles(t.ref, checked.read, notes) : [];
+        const files = options.overlaps ? readyFiles(githubParts(t.ref), checked.read, notes) : [];
         if (files.length > 0) {
           const inFlight = await readFlight();
           if (inFlight !== null) {
             const holds = [
-              ...heldBy(t.ref, files, inFlight).map((h) => asHeld(entry.ref, t.ref, h, false)),
-              ...heldBy(t.ref, files, { tickets: picked, accepted: inFlight.accepted }).map((h) => asHeld(entry.ref, t.ref, h, true)),
+              ...heldBy(githubParts(t.ref), files, inFlight).map((h) => asHeld(githubParts(entry.ref), githubParts(t.ref), h, false)),
+              ...heldBy(githubParts(t.ref), files, { tickets: picked, accepted: inFlight.accepted }).map((h) => asHeld(githubParts(entry.ref), githubParts(t.ref), h, true)),
             ];
             if (holds.length > 0) {
-              for (const h of holds) notes.push(`${formatIssueRef(t.ref)}: not claimed: ${clause(h)}`);
+              for (const h of holds) notes.push(`${formatTicketRef(t.ref)}: not claimed: ${clause(h)}`);
               held.push(...holds);
               continue;
             }
           }
-          picked.push({ ticket: t, track: entry.ref, files: new Set(files) });
+          picked.push({ ticket: t, track: githubParts(entry.ref), files: new Set(files) });
         }
         ticket = t;
-        size = briefSize(t.ref, checked.read, notes);
+        size = briefSize(githubParts(t.ref), checked.read, notes);
         break;
       }
       if (ticket === undefined) notes.push(`${name}: nothing startable`);
-      else candidates.push({ track: entry.ref, ticket, ...(size !== undefined ? { size } : {}) });
+      else candidates.push({ track: githubParts(entry.ref), ticket, ...(size !== undefined ? { size } : {}) });
     }
     return { candidates, notes, working: live.length, unreviewed, held };
   }
@@ -255,36 +257,36 @@ export class PipelineRunner {
       try {
         view = await this.deps.tracks.read(entry.ref);
       } catch (error) {
-        unread.push(`${formatIssueRef(entry.ref)} could not be read (${(error as Error).message})`);
+        unread.push(`${formatTicketRef(entry.ref)} could not be read (${(error as Error).message})`);
         continue;
       }
-      const ticket = view.track.tickets.find((t) => sameIssue(t.ref, ref));
+      const ticket = view.track.tickets.find((t) => sameIssue(githubParts(t.ref), ref));
       if (ticket === undefined) continue;
-      const track = formatIssueRef(entry.ref);
+      const track = formatTicketRef(entry.ref);
       if (entry.switches.paused) throw new Refusal(`${track} is paused; resume it first`);
       if (!view.fresh) throw new Refusal(`GitHub is rate limited; ${name} is not claimed from a cached copy`);
       if (view.track.closed) throw new Refusal(`the track ${track} is closed`);
       const why = whyNotStartable(ticket);
       if (why !== undefined) throw new Refusal(`${name} cannot start: ${why}`);
-      const checked = await this.briefProblem(ticket.ref, entry.switches.requireBriefReview);
+      const checked = await this.briefProblem(githubParts(ticket.ref), entry.switches.requireBriefReview);
       if ("why" in checked) throw new Refusal(`${name} is not claimed: ${checked.why}`);
       const notes: string[] = [];
-      const files = readyFiles(ticket.ref, checked.read, notes);
+      const files = readyFiles(githubParts(ticket.ref), checked.read, notes);
       if (files.length > 0) {
         const inFlight = await this.readInFlight(notes);
         if (inFlight !== null) {
-          const holds = heldBy(ticket.ref, files, inFlight).map((h) => asHeld(entry.ref, ticket.ref, h, false));
+          const holds = heldBy(githubParts(ticket.ref), files, inFlight).map((h) => asHeld(githubParts(entry.ref), githubParts(ticket.ref), h, false));
           if (holds.length > 0) {
             throw new Refusal(
-              `${name} is not claimed: ${holds.map(clause).join("; ")}. If they can run together: ${holds.map((h) => acceptCommand(ticket.ref, h.other)).join(" and ")}`,
+              `${name} is not claimed: ${holds.map(clause).join("; ")}. If they can run together: ${holds.map((h) => acceptCommand(githubParts(ticket.ref), h.other)).join(" and ")}`,
             );
           }
         }
       }
-      const size = briefSize(ticket.ref, checked.read, notes);
-      const result = await this.claim({ track: entry.ref, ticket, ...(size !== undefined ? { size } : {}) }, notes);
+      const size = briefSize(githubParts(ticket.ref), checked.read, notes);
+      const result = await this.claim({ track: githubParts(entry.ref), ticket, ...(size !== undefined ? { size } : {}) }, notes);
       if ("failed" in result) throw new Refusal(`${name}: ${result.failed}`);
-      return { track: entry.ref, ticket: ticket.ref, session: result.session, notes };
+      return { track: githubParts(entry.ref), ticket: githubParts(ticket.ref), session: result.session, notes };
     }
     if (unread.length > 0) throw new Refusal(`${name} was not found: ${unread.join("; ")}`);
     throw new Refusal(`${name} is not a ticket of any track here`);
@@ -318,8 +320,8 @@ export class PipelineRunner {
     const failed: string[] = [];
     for (const candidate of candidates.slice(0, limit - working)) {
       const result = await this.claim(candidate, notes);
-      if ("session" in result) claimed.push(candidate.ticket.ref);
-      else failed.push(`${formatIssueRef(candidate.ticket.ref)}: ${result.failed}`);
+      if ("session" in result) claimed.push(githubParts(candidate.ticket.ref));
+      else failed.push(`${formatTicketRef(candidate.ticket.ref)}: ${result.failed}`);
     }
     return { kind: "ran", claimed, failed, notes };
   }
@@ -336,7 +338,7 @@ export class PipelineRunner {
   private async briefProblem(ref: IssueRef, requireReview: boolean): Promise<{ why: string; textHash?: string } | { read: BriefRead }> {
     let brief;
     try {
-      brief = await this.deps.tracks.readBrief(ref);
+      brief = await this.deps.tracks.readBrief(toTicketRef(ref));
     } catch (error) {
       return { why: `its brief could not be read (${(error as Error).message})` };
     }
@@ -426,7 +428,7 @@ export class PipelineRunner {
    * otherwise the worker starts on the worker's settings, with a note.
    */
   private async claim({ track, ticket, size }: Candidate, notes: string[]): Promise<{ session: string } | { failed: string }> {
-    const ref = formatIssueRef(ticket.ref);
+    const ref = formatTicketRef(ticket.ref);
     try {
       // Re-read just before the write: refused unless it is still ready.
       await this.deps.tracks.setStatus(ticket.ref, "working", { from: ["ready"] });
@@ -434,10 +436,10 @@ export class PipelineRunner {
       // Someone else moved it first: nothing to undo and nothing to report.
       return { failed: `not claimed: ${(error as Error).message}` };
     }
-    const startSize = size === undefined ? undefined : await this.sizeAtClaim(ticket.ref, notes);
+    const startSize = size === undefined ? undefined : await this.sizeAtClaim(githubParts(ticket.ref), notes);
     let session;
     try {
-      session = await this.deps.sessions.startWorker(ticket.ref, { track, ...(startSize !== undefined ? { size: startSize } : {}) });
+      session = await this.deps.sessions.startWorker(githubParts(ticket.ref), { track, ...(startSize !== undefined ? { size: startSize } : {}) });
     } catch (error) {
       const why = (error as Error).message;
       // Only a worker that did not start gives the ticket back, so the next run can try again.
@@ -456,7 +458,7 @@ export class PipelineRunner {
   private async sizeAtClaim(ref: IssueRef, notes: string[]): Promise<"small" | undefined> {
     let read: BriefRead;
     try {
-      read = await this.deps.tracks.readBrief(ref);
+      read = await this.deps.tracks.readBrief(toTicketRef(ref));
     } catch {
       notes.push(sizeUnread(ref));
       return undefined;

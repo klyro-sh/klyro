@@ -9,7 +9,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
-import { changeUrl, parseChangeRef, ticketUrl } from "../refs.js";
+import { changeUrl, formatTicketRef, parseChangeRef, ticketUrl } from "../refs.js";
 import { formatIssueRef, type IssueRef, toChangeRef, toTicketRef } from "../tickets/ref.js";
 import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
@@ -30,6 +30,7 @@ import {
 } from "./shared.js";
 import type { OwnerAction } from "./shared-actions.js";
 import type { HealthCheck } from "./shared-admin.js";
+import { githubParts } from "../github/refs.js";
 
 /** A track read from GitHub is reused this long, so a page left open does not use up the GraphQL limit. */
 export const TRACK_TTL_MS = 60_000;
@@ -87,7 +88,7 @@ export class WebViews {
     const managers = await Promise.all(
       entries.map((entry) =>
         this.managerCheck(entry, sessions.rows).catch(
-          (error: unknown): HealthItem => ({ name: `manager ${formatIssueRef(entry.ref)}`, status: "warn", detail: `its events could not be read: ${(error as Error).message}` }),
+          (error: unknown): HealthItem => ({ name: `manager ${formatTicketRef(entry.ref)}`, status: "warn", detail: `its events could not be read: ${(error as Error).message}` }),
         ),
       ),
     );
@@ -172,15 +173,15 @@ export class WebViews {
     const unread: string[] = [];
     for (const entry of await this.deps.registry.list()) {
       // One unreadable log leaves out that track only.
-      const events = await this.deps.events.read(entry.ref).catch(() => {
-        unread.push(formatIssueRef(entry.ref));
+      const events = await this.deps.events.read(githubParts(entry.ref)).catch(() => {
+        unread.push(formatTicketRef(entry.ref));
         return [];
       });
       for (const event of events) {
         if (event.type !== "merged" || Date.parse(event.at) < since) continue;
         const title = event.ticket !== undefined ? titles.get(event.ticket.toLowerCase()) : undefined;
         items.push({
-          track: formatIssueRef(entry.ref),
+          track: formatTicketRef(entry.ref),
           at: event.at,
           detail: event.detail,
           ...(event.ticket !== undefined ? { ticket: event.ticket } : {}),
@@ -212,13 +213,13 @@ export class WebViews {
         worker: config.sessions.worker,
         triage: config.sessions.triage,
       },
-      tracks: entries.map((entry) => ({ ref: formatIssueRef(entry.ref), switches: entry.switches })),
+      tracks: entries.map((entry) => ({ ref: formatTicketRef(entry.ref), switches: entry.switches })),
       log,
     };
   }
 
   private async board(entry: TrackEntry, refresh: boolean): Promise<TrackBoard> {
-    const key = formatIssueRef(entry.ref).toLowerCase();
+    const key = formatTicketRef(entry.ref).toLowerCase();
     const kept = this.boards.get(key);
     const now = this.deps.clock.now();
     if (!refresh && kept !== undefined && now - kept.at < TRACK_TTL_MS) return { ...kept.value, paused: entry.switches.paused, requireSignature: entry.switches.requireSignature };
@@ -324,14 +325,14 @@ export class WebViews {
 
   /** Whether the track has a manager running, and how many events it has not handled. */
   private async managerCheck(entry: TrackEntry, sessions: readonly SessionRow[]): Promise<HealthItem> {
-    const ref = formatIssueRef(entry.ref);
+    const ref = formatTicketRef(entry.ref);
     const name = `manager ${ref}`;
     const manager = sessions.find((s) => s.role === "manager" && s.ref.toLowerCase() === ref.toLowerCase());
     if (entry.switches.paused) return { name, status: "ok", detail: "the track is paused" };
     if (manager === undefined || manager.state === "exited" || manager.state === "gone") {
       return { name, status: "warn", detail: "no manager is running", actions: [{ id: "start-manager", label: "Start manager", issue: ref }] };
     }
-    const [events, cursor] = await Promise.all([this.deps.events.read(entry.ref), this.deps.events.cursor(entry.ref)]);
+    const [events, cursor] = await Promise.all([this.deps.events.read(githubParts(entry.ref)), this.deps.events.cursor(githubParts(entry.ref))]);
     const waiting = events.filter((e) => e.id > cursor).length;
     // A manager that waits on a prompt, went quiet or stalled on an API error handles no events: only the owner can clear it.
     if (manager.activity !== undefined && OWNER_NOW.has(manager.activity.state)) {
@@ -452,7 +453,7 @@ function toBoard(entry: TrackEntry, view: TrackView): TrackBoard {
   const columns = emptyColumns();
   for (const ticket of view.track.tickets) columns[ticket.status].push(toCard(ticket));
   return {
-    ref: formatIssueRef(entry.ref),
+    ref: formatTicketRef(entry.ref),
     title: view.track.title,
     url: view.track.url,
     paused: entry.switches.paused,
@@ -466,7 +467,7 @@ function toBoard(entry: TrackEntry, view: TrackView): TrackBoard {
 function toCard(ticket: Ticket): TicketCard {
   const why = ticket.status === "ready" ? whyNotStartable(ticket) : undefined;
   return {
-    ref: formatIssueRef(ticket.ref),
+    ref: formatTicketRef(ticket.ref),
     title: ticket.title,
     url: ticket.url,
     askBeforeMerge: ticket.askBeforeMerge,
@@ -480,7 +481,7 @@ function emptyColumns(): Record<TicketStatusName, TicketCard[]> {
 }
 
 function emptyBoard(entry: TrackEntry, error: string): TrackBoard {
-  const ref: IssueRef = entry.ref;
+  const ref: IssueRef = githubParts(entry.ref);
   return {
     ref: formatIssueRef(ref),
     title: "",
