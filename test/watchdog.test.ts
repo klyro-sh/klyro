@@ -376,7 +376,6 @@ type World = Awaited<ReturnType<typeof world>>;
 
 const idleAt = (w: World): SessionActivity => ({ state: "idle", since: w.t0 - 5 * MIN });
 
-const WATCH_EVENTS = new Set(["worker-idle", "worker-waiting", "worker-quiet", "worker-stalled", "ready-low", "worker-gone", "pr-opened", "changes-requested", "scenario-missing", "gate-missing"]);
 
 describe("stall watchdog in the clerk run", () => {
   it("raises a usage limit to Needs you at the threshold, not a minute before, with its fixed text", async () => {
@@ -435,6 +434,9 @@ describe("stall watchdog in the clerk run", () => {
     await w.events.append(parseIssueRef(TRACK), [{ type: "ready-low", detail: "x" }]);
     w.manager({ state: "idle", since: w.t0 - MIN }, boxed(["> brief o/r#3 next"]));
     await w.run();
+    w.at(M - MIN);
+    await w.run();
+    expect((await w.state()).escalated[`stall:unsent-prompt:${MANAGER}`]).toBeUndefined();
     w.at(M);
     await w.run();
     const entry = (await w.state()).escalated[`stall:unsent-prompt:${MANAGER}`];
@@ -460,7 +462,13 @@ describe("stall watchdog in the clerk run", () => {
     expect(s.watchdog[`session:${WORKER}`]?.health).toBeUndefined();
     expect(Object.keys(s.escalated).filter((k) => k.startsWith("stall:"))).toEqual([]);
     expect(await w.store.list()).toEqual([]);
-    for (const type of w.appended) expect(WATCH_EVENTS.has(type)).toBe(true);
+    // The same runs with the watchdog never acting append exactly the same events: the watchdog adds none.
+    const quiet = await world({ thresholdMinutes: 240 });
+    quiet.worker({ ...activity, since: quiet.t0 - MIN }, screen);
+    await quiet.run();
+    quiet.at(2 * M + MIN);
+    await quiet.run();
+    expect(w.appended).toEqual(quiet.appended);
   });
 
   it("records a worker's review-finding with its PR head, and sets the ticket's pull", async () => {
