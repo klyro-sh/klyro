@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
+import { shellQuote } from "../src/commands/mcp.js";
 import type { DecisionView, Inbox } from "../src/decisions/inbox.js";
 import { parseDecision, type PublicDecision } from "../src/decisions/model.js";
 import { DecisionError, DecisionNotFoundError, DecisionStore } from "../src/decisions/store.js";
@@ -405,6 +406,14 @@ describe("klyro mcp", () => {
       await expect(result).rejects.toThrow(/^klyro mcp is for the owner's own MCP client/);
       expect(out).not.toHaveBeenCalled();
     }
+  });
+
+  it("quotes a path for the shell only when it holds anything but letters, digits and /._-", () => {
+    expect(shellQuote("/usr/local/bin/node")).toBe("/usr/local/bin/node");
+    expect(shellQuote("/opt/my-app_1.2/dist/bin.js")).toBe("/opt/my-app_1.2/dist/bin.js");
+    expect(shellQuote("/Users/a b/dist/bin.js")).toBe("'/Users/a b/dist/bin.js'");
+    expect(shellQuote("/Users/o'neil/bin.js")).toBe("'/Users/o'\\''neil/bin.js'");
+    expect(shellQuote("/x/$(id)")).toBe("'/x/$(id)'");
   });
 
   it("--install prints the claude mcp add line and writes no file", async () => {
