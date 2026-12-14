@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_FACT } from "../src/decisions/model.js";
 import { mergeEvidence } from "../src/pipeline/clerk.js";
-import { dependencyChanges, dependencyCount, dependencyFacts, type PullFile } from "../src/pipeline/dependencies.js";
+import { dependencyChanges, dependencyCount, dependencyFacts, moreCount, moreLine, type PullFile } from "../src/pipeline/dependencies.js";
 
 const file = (filename: string, patch: string | undefined, status = "modified"): PullFile => ({
   filename,
@@ -248,6 +248,23 @@ describe("dependencyFacts and dependencyCount", () => {
     expect(fact).toContain("\\u001b");
     expect(fact).not.toContain("\u202e");
     expect(fact).not.toContain("\u001b");
+  });
+
+  it("puts a line marked for a hand check first, so it gets its own fact, and keeps the others in order", () => {
+    const risky = "yarn.lock: changed (3 lines added, 1 removed); check it by hand";
+    const changes = lines(50).map((l, i) => (i === 39 ? risky : l));
+    const facts = dependencyFacts(changes, 7);
+    expect(facts).toHaveLength(7);
+    expect(facts[0]).toBe(`Dependency: ${risky}`);
+    expect(facts.slice(1, 6)).toEqual(lines(5).map((l) => `Dependency: ${l}`));
+    const resolved = "package-lock.json: added evil 1.0.0, resolved from evil.example";
+    expect(dependencyFacts([...lines(49), resolved], 7)[0]).toBe(`Dependency: ${resolved}`);
+  });
+
+  it("writes and reads the +N more entry in one place", () => {
+    expect(moreLine(10)).toBe("+10 more");
+    expect(moreCount(moreLine(10))).toBe(10);
+    expect(moreCount("package.json: added +3 more 1.0.0")).toBeUndefined();
   });
 
   it("refuses to drop the dependencies when there is no room", () => {
