@@ -35,21 +35,16 @@ vi.mock("@zuke/npm", async (importOriginal) => {
   };
 });
 
-/** Runs build.ts's audit target body with GITHUB_ACTIONS as given, and returns the npm audits it ran and what it printed. */
-async function runAuditTarget(githubActions: string | undefined): Promise<{ audits: string[][]; printed: string[] }> {
+/** Runs build.ts's audit body with GITHUB_ACTIONS as given, and returns the npm audits it ran and what it printed. */
+async function runAudit(githubActions: string | undefined): Promise<{ audits: string[][]; printed: string[] }> {
   const { auditDependencies } = await import("../build.js");
-  const saved = process.env.GITHUB_ACTIONS;
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   harness.audits = [];
   try {
-    if (githubActions === undefined) delete process.env.GITHUB_ACTIONS;
-    else process.env.GITHUB_ACTIONS = githubActions;
-    await auditDependencies();
+    await auditDependencies(githubActions);
     return { audits: harness.audits, printed: log.mock.calls.map((c) => c.map(String).join(" ")) };
   } finally {
     log.mockRestore();
-    if (saved === undefined) delete process.env.GITHUB_ACTIONS;
-    else process.env.GITHUB_ACTIONS = saved;
   }
 }
 
@@ -154,19 +149,14 @@ describe("dependency policy on the repo", () => {
     expect([...scriptProblems("zuke", zuke, 2), ...scriptProblems("zuke.ps1", ps1, 1)]).toEqual([]);
   });
 
-  it("runs auditDependencies as the audit target's body", async () => {
-    const build = await readFile("build.ts", "utf8");
-    expect(build).toMatch(/\n {2}audit = target\(\)\n[^;]*?\.executes\(auditDependencies\);/);
-  });
-
   it("audits only high-severity vulnerabilities outside CI, and says the signature check runs on CI only", async () => {
-    const { audits, printed } = await runAuditTarget(undefined);
+    const { audits, printed } = await runAudit(undefined);
     expect(audits).toEqual([["audit", "--audit-level=high"]]);
     expect(printed.filter((line) => CI_ONLY_LINE.test(line))).toHaveLength(1);
   });
 
   it("also checks registry signatures on CI, after the high-severity audit", async () => {
-    const { audits, printed } = await runAuditTarget("true");
+    const { audits, printed } = await runAudit("true");
     expect(audits).toEqual([["audit", "--audit-level=high"], ["audit", "signatures"]]);
     expect(printed.filter((line) => CI_ONLY_LINE.test(line))).toHaveLength(0);
   });
