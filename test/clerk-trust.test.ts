@@ -152,6 +152,9 @@ async function world() {
         readBrief: async () => {
           throw new Error("not in tests");
         },
+        readResult: async () => {
+          throw new Error("not in tests");
+        },
         setStatus: async (ref: IssueRef, status, options = {}) => {
           holds.push({ ref: formatIssueRef(ref), status, from: options.from });
           if (fail.hold !== undefined) throw fail.hold;

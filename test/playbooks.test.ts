@@ -306,7 +306,7 @@ describe("brief lines", () => {
     }
   });
 
-  it("reads risk: medium and risk: high, lowercase, and refuses other risks and ships in both modes", () => {
+  it("reads risk: medium and risk: high, lowercase, refuses other risks, and reads ships: none only in read mode", () => {
     expect(parseBrief(`Risk: HIGH\n\n${WRITABLE}`, "write").risk).toBe("high");
     expect(parseBrief(`Risk: MEDIUM\n\n${WRITABLE}`, "write").risk).toBe("medium");
     expect(parseBrief(WRITABLE, "write").risk).toBeUndefined();
@@ -314,9 +314,26 @@ describe("brief lines", () => {
       expect(parseBrief(`risk: high\n\n${WRITABLE}`, mode).risk).toBe("high");
       expect(problemOf(`risk: low\n\n${WRITABLE}`, mode)).toContain("leave the line out for low risk");
       expect(problemOf(`risk: bogus\n\n${WRITABLE}`, mode)).toContain("leave the line out for low risk");
-      expect(problemOf(`ships: none\n\n${WRITABLE}`, mode)).toContain(`"ships: none" is not supported yet`);
       expect(problemOf(`ships: some\n\n${WRITABLE}`, mode)).toContain(`the only value is "ships: none"`);
+      expect(problemOf(`ships: some\n\n${WRITABLE}`, mode)).not.toContain("is not supported yet");
     }
+    expect(parseBrief(`Ships: NONE\n\n${WRITABLE}`, "read").ships).toBe("none");
+    expect(parseBrief(WRITABLE, "read").ships).toBeUndefined();
+    const both = parseBrief(`Risk: HIGH\nships: none\n\n${WRITABLE}`, "read");
+    expect([both.risk, both.ships]).toEqual(["high", "none"]);
+    expect(() => parseBrief(`ships: none\n\n${WRITABLE}`, "write")).toThrow(BriefError);
+    expect(problemOf(`ships: none\n\n${WRITABLE}`, "write")).toContain(`"ships: none" cannot be written yet`);
+    expect(problemOf(`ships: none\n\n${WRITABLE}`, "write")).not.toContain("is not supported yet");
+  });
+
+  it("refuses ships: none with a scenario, in both modes", () => {
+    const withScenario = `ships: none\n\n${WRITABLE}\n## Scenario\n\n1. Run \`x\`\n`;
+    for (const mode of ["read", "write"] as const) {
+      expect(() => parseBrief(withScenario, mode)).toThrow(BriefError);
+      expect(problemOf(withScenario, mode)).toContain(`"ships: none" cannot have a "## Scenario"`);
+    }
+    // A scenario alone is fine.
+    expect(parseBrief(`${WRITABLE}\n## Scenario\n\n1. Run \`x\`\n`, "write").sections.Scenario).toContain("Run");
   });
 
   it("reads a long run of spaces in linear time", () => {
@@ -347,7 +364,13 @@ describe("brief lines", () => {
       expect(text).toContain("risk: high");
       expect(text).toContain("risk: medium");
       expect(text).not.toMatch(/`risk:`[^.]*not supported yet/);
-      expect(text).toMatch(/`ships:`[^.]*not supported yet/);
+      expect(text).not.toMatch(/`ships:`[^.]*not supported yet/);
+      expect(text).toContain("ships: none");
+      expect(text.includes("cannot be written yet") || text.includes("refused by `klyro brief write`")).toBe(true);
+    }
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    for (const type of ["result-needs-acceptance", "result-accepted", "result-blocked"]) {
+      expect(manager.split("\n").some((line) => line.startsWith("|") && line.includes(`\`${type}\``))).toBe(true);
     }
     const reviewer = await readFile(join(pluginDir(), "agents", "klyro-brief-reviewer.md"), "utf8");
     const listLines = reviewer.split("\n").filter((line) => /^\s*(- |\d+\. )/.test(line));
@@ -537,7 +560,7 @@ describe("klyro brief", () => {
     expect(gh.issue("o/r#2").lastEditedBy).toBe("owner");
     expect(gh.issue("o/r#2").body).toMatch(/<!-- klyro:affirmed at=\S+ -->/);
     expect(gh.issue("o/r#2").body).toContain("Me too!");
-    expect(gh.issue("o/r#2").comments.at(-1)).toContain("checked again and stands unchanged. mallory added");
+    expect(gh.issue("o/r#2").comments.at(-1)?.body).toContain("checked again and stands unchanged. mallory added");
     expect(await klyro("brief", "check", "o/r#2")).toBe("o/r#2: the brief is complete; reviewed.\n");
   });
 
@@ -592,7 +615,7 @@ describe("klyro brief", () => {
     await expect(klyro("brief", "write", "o/r#2", "--file", file)).rejects.toThrow(/say what changed with --note/);
     expect(await klyro("brief", "write", "o/r#2", "--file", file, "--note", "scope narrowed")).toBe("Revised the brief of o/r#2.\n");
     expect(gh.issue("o/r#2").body).toContain("Make the other thing.");
-    expect(gh.issue("o/r#2").comments).toEqual(["Klyro: the brief was revised. scope narrowed"]);
+    expect(gh.issue("o/r#2").comments.map((c) => c.body)).toEqual(["Klyro: the brief was revised. scope narrowed"]);
   });
 
   it("refuses to write when someone edited the body meanwhile, or --ready on a claimed ticket", async () => {
@@ -680,6 +703,25 @@ describe("klyro brief with brief lines", () => {
     expect(renderBrief(plain).startsWith("## Goal")).toBe(true);
     const ref = parseIssueRef("o/r#2");
     expect(briefHash({ ...plain, risk: "high" }, ref)).not.toBe(briefHash(plain, ref));
+  });
+
+  it("renders ships: none after size and risk, and covers it in the hash", () => {
+    const plain = parseBrief(WRITABLE, "write");
+    expect(renderBrief({ ...plain, size: "small", risk: "high", ships: "none" }).startsWith("size: small\nrisk: high\nships: none\n\n## Goal")).toBe(true);
+    expect(renderBrief({ ...plain, risk: "medium", ships: "none" }).startsWith("risk: medium\nships: none\n\n## Goal")).toBe(true);
+    expect(renderBrief({ ...plain, ships: "none" }).startsWith("ships: none\n\n## Goal")).toBe(true);
+    expect(parseBrief(renderBrief({ ...plain, size: "small", risk: "high", ships: "none" }), "read")).toEqual({ ...plain, size: "small", risk: "high", ships: "none" });
+    const ref = parseIssueRef("o/r#2");
+    expect(briefHash({ ...plain, ships: "none" }, ref)).not.toBe(briefHash(plain, ref));
+  });
+
+  it("refuses to write a ships: none brief and leaves the issue body as it was", async () => {
+    const gh = briefWorld();
+    const before = gh.issue("o/r#2").body;
+    const { klyro, setInput } = await cli(gh);
+    setInput(`ships: none\n\n${WRITABLE}`);
+    await expect(klyro("brief", "write", "o/r#2", "--file", "-")).rejects.toThrow(/"ships: none" cannot be written yet/);
+    expect(gh.issue("o/r#2").body).toBe(before);
   });
 
   it("reads a reviewed body main wrote as current", async () => {

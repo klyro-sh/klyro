@@ -9,7 +9,8 @@ export interface FakeIssue {
   number: number;
   title: string;
   body: string;
-  comments: string[];
+  /** Oldest first. */
+  comments: FakeComment[];
   state: "OPEN" | "CLOSED";
   labels: string[];
   /** Sub-issues, in order, as `owner/repo#n`. */
@@ -25,6 +26,15 @@ export interface FakeIssue {
   createdAt: string;
   /** ISO time GitHub gives as `updated_at`; the issue list's `since` filters on it. */
   updatedAt: string;
+}
+
+/** An issue comment as the fake keeps it; tests may edit its body in place. */
+export interface FakeComment {
+  /** The database id GitHub gives it. */
+  id: number;
+  author: string;
+  url: string;
+  body: string;
 }
 
 /** A pull request as the fake keeps it; `closes` lists the tickets it closes on merge. */
@@ -135,6 +145,18 @@ export class FakeGitHub {
     return issue;
   }
 
+  /** The database id the next comment gets. */
+  private nextCommentId = 9001;
+
+  /** Adds a comment to an issue, as `author` (the owner by default). */
+  addComment(ref: string, body: string, author = "owner"): FakeComment {
+    const issue = this.issue(ref);
+    const id = this.nextCommentId++;
+    const comment: FakeComment = { id, author, url: `${htmlUrl(issue)}#issuecomment-${id}`, body };
+    issue.comments.push(comment);
+    return comment;
+  }
+
   addPull(ref: string, fields: Partial<Omit<FakePull, "owner" | "repo" | "number">> = {}): FakePull {
     const [owner = "", rest = ""] = ref.split("/");
     const [repo = "", num = ""] = rest.split("#");
@@ -240,6 +262,27 @@ export class FakeGitHub {
               lastEditedAt: edited ? "2026-12-10T10:00:00Z" : null,
               editor: edited ? { login: issue.lastEditedBy } : null,
               userContentEdits: { nodes: edited ? [{ editor: { login: issue.lastEditedBy } }, { editor: { login: issue.author } }] : [] },
+            },
+          },
+        },
+      });
+    }
+    if (operation === "KlyroResultComment") {
+      const unknown = graphqlNames(body.query).filter((name) => !RESULT_COMMENT_NAMES.has(name));
+      if (unknown.length > 0) {
+        return json(200, { errors: unknown.map((name) => ({ message: `Field '${name}' doesn't exist on type 'Issue'` })) });
+      }
+      if (issue === undefined) return json(200, {
+        data: { viewer: { login: this.viewer }, repository: { issue: null } },
+        errors: [{ type: "NOT_FOUND", path: ["repository", "issue"], message: `Could not resolve to an Issue with the number of ${v.number}.` }],
+      });
+      const last = Number(/comments\(last: (\d+)\)/.exec(body.query)?.[1] ?? 0);
+      return json(200, {
+        data: {
+          viewer: { login: this.viewer },
+          repository: {
+            issue: {
+              comments: { nodes: issue.comments.slice(-last).map((c) => ({ databaseId: c.id, url: c.url, body: c.body, author: { login: c.author } })) },
             },
           },
         },
@@ -474,8 +517,8 @@ export class FakeGitHub {
     if (m && method === "POST") {
       const issue = this.issues.get(`${m[1]}/${m[2]}#${m[3]}`.toLowerCase());
       if (issue === undefined) return json(404, { message: "Not Found" });
-      issue.comments.push(String(body?.body));
-      return json(201, { id: issue.comments.length });
+      const comment = this.addComment(`${m[1]}/${m[2]}#${m[3]}`, String(body?.body), this.viewer);
+      return json(201, { id: comment.id, html_url: comment.url });
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/labels(?:\/(.+))?$/.exec(path);
     if (m) {
@@ -528,6 +571,12 @@ const ISSUE_BRIEF_NAMES = new Set([
   "query", "KlyroIssueBrief", "owner", "repo", "number", "String", "Int", "name",
   "viewer", "login", "repository", "issue", "body", "state", "labels", "first", "totalCount", "nodes",
   "author", "lastEditedAt", "editor", "userContentEdits",
+]);
+
+/** The names a KlyroResultComment query may use, as GitHub's Issue, IssueCommentConnection and IssueComment types have them. */
+const RESULT_COMMENT_NAMES = new Set([
+  "query", "KlyroResultComment", "owner", "repo", "number", "String", "Int", "name",
+  "viewer", "login", "repository", "issue", "comments", "last", "nodes", "databaseId", "url", "body", "author",
 ]);
 
 /** Every name in a GraphQL document, minus `$`-variables and literal values. */

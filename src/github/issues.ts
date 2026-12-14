@@ -1,3 +1,4 @@
+import { RESULT_MARKER } from "../tickets/brief.js";
 import type { Blocker, Ticket, Track } from "../tickets/model.js";
 import { formatIssueRef, type IssueRef, refFromNameWithOwner } from "../tickets/ref.js";
 import {
@@ -377,6 +378,60 @@ export async function fetchIssueBrief(client: GitHubClient, ref: IssueRef): Prom
     ...(editor !== undefined ? { editor } : {}),
     viewer: data.viewer.login,
   };
+}
+
+/** How many of an issue's newest comments are searched for a result. */
+const RESULT_COMMENTS = 100;
+
+/** A `ships: none` ticket's result comment, as GitHub returned it. */
+export interface ResultComment {
+  /** The comment's database id. */
+  readonly id: number;
+  readonly url: string;
+  readonly body: string;
+}
+
+/**
+ * One request: the owner's login and the issue's newest comments, oldest
+ * first, so the result is the last one that matches.
+ */
+export const RESULT_COMMENT_QUERY = `
+query KlyroResultComment($owner: String!, $repo: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {
+      comments(last: ${RESULT_COMMENTS}) { nodes { databaseId url body author { login } } }
+    }
+  }
+}`;
+
+/**
+ * The ticket's result: its newest comment whose first line is exactly
+ * RESULT_MARKER and whose author is the signed-in login (the owner). A
+ * comment by any other login is ignored, and so is a result older than the
+ * newest RESULT_COMMENTS comments. Undefined when there is none.
+ */
+export async function fetchResultComment(client: GitHubClient, ref: IssueRef): Promise<ResultComment | undefined> {
+  const data = await query<{
+    viewer: { login: string };
+    repository: {
+      issue: {
+        comments: { nodes: Array<{ databaseId: number | null; url: string; body: string; author: { login: string } | null } | null> | null } | null;
+      } | null;
+    } | null;
+  }>(client, ref, RESULT_COMMENT_QUERY, { owner: ref.owner, repo: ref.repo, number: ref.number });
+  const issue = data.repository?.issue;
+  if (issue === null || issue === undefined) throw new IssueNotFoundError(ref);
+  const owner = data.viewer.login.toLowerCase();
+  const nodes = issue.comments?.nodes ?? [];
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i];
+    if (node === null || node === undefined || node.databaseId === null) continue;
+    if (owner === "" || node.author?.login.toLowerCase() !== owner) continue;
+    if (node.body.split(/\r?\n/)[0] !== RESULT_MARKER) continue;
+    return { id: node.databaseId, url: node.url, body: node.body };
+  }
+  return undefined;
 }
 
 export function lastBodyEditor(issue: {

@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { appendFile, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { EventBus, type KlyroEvent } from "../src/events/bus.js";
+import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue, fetchLinkedPulls, fetchPullFiles, readPull, squashMerge } from "../src/github/pulls.js";
 import { SearchCache } from "../src/github/search-cache.js";
@@ -12,7 +13,7 @@ import { digestOf, MAX_EVIDENCE, MAX_FACT } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
-import { BLOCKED_REPORT_MS, Clerk, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
+import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { QUIET_MS } from "../src/sessions/activity.js";
 import { PipelineRunner } from "../src/pipeline/runner.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
@@ -22,7 +23,7 @@ import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
 import { SessionRestore } from "../src/sessions/restore.js";
 import { SessionService, type SessionView } from "../src/sessions/service.js";
-import { briefHash, parseBrief, withBrief } from "../src/tickets/brief.js";
+import { briefHash, parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/brief.js";
 import { formatIssueRef, parseIssueRef, type IssueRef } from "../src/tickets/ref.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
@@ -127,13 +128,20 @@ async function world(
     now: () => clock.now(),
   });
   /** Failures the clerk's own brief and PR body reads hit, so a test can break one without the runner's reads. */
-  const clerkFail = { readBrief: undefined as Error | undefined, body: undefined as Error | undefined };
+  const clerkFail = { readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined };
   const clerkTracks = {
     read: (ref: IssueRef) => tracks.read(ref),
-    setStatus: (...args: Parameters<TrackService["setStatus"]>) => tracks.setStatus(...args),
+    setStatus: async (...args: Parameters<TrackService["setStatus"]>) => {
+      if (args[1] === "done" && clerkFail.done !== undefined) throw clerkFail.done;
+      return tracks.setStatus(...args);
+    },
     readBrief: async (ref: IssueRef) => {
       if (clerkFail.readBrief !== undefined) throw clerkFail.readBrief;
       return tracks.readBrief(ref);
+    },
+    readResult: async (ref: IssueRef) => {
+      if (clerkFail.readResult !== undefined) throw clerkFail.readResult;
+      return tracks.readResult(ref);
     },
   };
   const clerk = (dryRun = false) =>
@@ -1219,7 +1227,8 @@ describe("clerk", () => {
       const reads = () => w.gh.requests.filter((r) => r.operation === "KlyroIssueBrief").length;
       const before = reads();
       await w.clerk().run();
-      expect(reads()).toBe(before);
+      // Only the ships: line is read again, as on every run that reaches the merge.
+      expect(reads()).toBe(before + 1);
 
       w.gh.issue("o/r#2").body = bodyWith(EDITED);
       await w.clerk().approveMerge(parseIssueRef("o/r#2"));
@@ -1253,12 +1262,12 @@ describe("clerk", () => {
       expect((await w.log()).filter((e) => e.type === "scenario-missing")).toHaveLength(1);
     });
 
-    it("changes nothing with the switch off: the clerk merges and never reads the brief", async () => {
+    it("changes nothing with the switch off: the clerk merges and reads the brief only for its ships: line", async () => {
       const w = await setup({ scenarioBeforeMerge: "false" });
       await w.settle();
       expect(w.gh.merges).toEqual(MERGED);
       expect((await w.log()).map((e) => e.type)).toEqual(["merged"]);
-      expect(w.gh.requests.filter((r) => r.operation === "KlyroIssueBrief")).toEqual([]);
+      expect(w.gh.requests.filter((r) => r.operation === "KlyroIssueBrief")).toHaveLength(1);
     });
   });
 
@@ -1599,7 +1608,7 @@ describe("clerk", () => {
         const id = mergeQuestionId({ ref: parseIssueRef("o/r#10"), headSha: HEAD });
         await expect(w.inbox.store.get(id)).rejects.toThrow();
         expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
-        expect(report.notes.some((n) => n.includes(which === "body" ? "could not read its body to check its ## Rollback section" : "could not read o/r#2's brief to check its risk"))).toBe(true);
+        expect(report.notes.some((n) => n.includes(which === "body" ? "could not read its body to check its ## Rollback section" : "could not read o/r#2's brief to check its ships: line"))).toBe(true);
         w.clerkFail[which] = undefined;
         await w.clerk().run();
         const { posted } = await w.inbox.store.get(id);
@@ -1717,6 +1726,329 @@ describe("clerk", () => {
       await w.inbox.answer(w.id, { chosen: "merge", by: "cli" });
       await w.clerk().run();
       expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
+    });
+
+    describe("a ticket that ships no PR", () => {
+      const SHIPS = { ...BRIEF, ships: "none" as const };
+      const RESULT = `${RESULT_MARKER}\nThe cause is SECRET-MARKER in the config; fixed the row by hand.`;
+      async function noPr(options: { brief?: string; editor?: string; result?: string | null; resultBy?: string; switches?: Record<string, string>; inbox?: boolean } = {}) {
+        const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0", requireSignature: "false", ...options.switches }, { inbox: options.inbox ?? true });
+        w.gh.issue("o/r#2").body = options.brief ?? withBrief("", SHIPS);
+        if (options.editor !== undefined) w.gh.issue("o/r#2").lastEditedBy = options.editor;
+        const comment = options.result === null ? undefined : w.gh.addComment("o/r#2", options.result ?? RESULT, options.resultBy ?? "owner");
+        const questions = async () => (await w.inbox.store.list()).filter((d) => d.posted.id.startsWith("accept-"));
+        const typed = async (type: string) => (await w.log()).filter((e) => e.type === type);
+        const noWorkerGone = async () => expect(await typed("worker-gone")).toEqual([]);
+        return { ...w, comment, questions, typed, noWorkerGone };
+      }
+
+      it("asks the owner once, with no comment text, and keeps the ticket in review", async () => {
+        const w = await noPr();
+        await w.clerk().run();
+        const [question, ...more] = await w.questions();
+        expect(more).toEqual([]);
+        expect(question?.posted.id).toMatch(/^accept-2-/);
+        expect(question?.posted).toMatchObject({ question: "Accept the result reported on o/r#2 and close it?", askFirst: "merge", session: "clerk", kind: "approval", ticket: "o/r#2" });
+        expect(question?.posted.evidence[0]?.source).toBe(w.comment?.url);
+        expect(question?.posted.evidence.map((e) => e.fact)).toContain("The brief's ships: none line was not reviewed (review: missing)");
+        expect(JSON.stringify(question)).not.toContain("SECRET-MARKER");
+        expect((await w.typed("result-needs-acceptance")).map((e) => e.detail)).toEqual([expect.stringContaining(`${question?.posted.id} at http://localhost:6767/inbox`)]);
+        expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+        await w.clerk().run();
+        expect(await w.questions()).toHaveLength(1);
+        expect(await w.typed("result-needs-acceptance")).toHaveLength(1);
+        await w.noWorkerGone();
+      });
+
+      it("names the risk without reading a PR body", async () => {
+        const w = await noPr({ brief: withBrief("", { ...SHIPS, risk: "high" }) });
+        w.clerkFail.body = new Error("no PR body is read");
+        await w.clerk().run();
+        const [question] = await w.questions();
+        expect(question?.posted.question).toBe("Accept the result reported on o/r#2 (risk: high) and close it?");
+        const risk = question?.posted.evidence.map((e) => e.fact).find((f) => f.includes("risk: high"));
+        expect(risk).toContain("no ## Rollback section is checked");
+      });
+
+      it("closes the ticket, moves it to done and stops its worker on an accept answer", async () => {
+        const w = await noPr();
+        w.sessions.push({ record: { name: "w-2", role: "worker", ref: "o/r#2", cwd: "/w", startedAt: new Date(w.clock.now()).toISOString() }, state: "running" });
+        await w.clerk().run();
+        const [question] = await w.questions();
+        await w.inbox.answer(question?.posted.id ?? "", { chosen: "accept", by: "cli" });
+        await w.clerk().run();
+        expect(w.gh.issue("o/r#2").state).toBe("CLOSED");
+        expect(w.labels("o/r#2")).toEqual(["klyro:done"]);
+        expect(await w.typed("result-accepted")).toHaveLength(1);
+        expect((await w.inbox.store.get(question?.posted.id ?? "")).acted).toMatchObject({ chosen: "accept" });
+        expect(w.stops.map((s) => s.name)).toEqual(["w-2"]);
+        await w.noWorkerGone();
+      });
+
+      it("does not act on an unsigned answer where the track requires signatures", async () => {
+        const w = await noPr({ switches: { requireSignature: "true" } });
+        await w.clerk().run();
+        const [question] = await w.questions();
+        const id = question?.posted.id ?? "";
+        await expect(w.inbox.answer(id, { chosen: "accept", by: "cli" })).rejects.toThrow(/answer it on the inbox page/);
+        await w.inbox.store.answer(id, { chosen: "accept", note: "", by: "page" });
+        const report = await w.clerk().run();
+        expect(w.gh.issue("o/r#2").state).toBe("OPEN");
+        expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+        expect(report.notes.join("\n")).toContain("o/r#2: the answer to accept-2-");
+        expect(report.notes.join("\n")).toContain("is not signed");
+      });
+
+      it("asks again, and does not close, when the result is edited after an accept answer", async () => {
+        const w = await noPr();
+        await w.clerk().run();
+        const [first] = await w.questions();
+        await w.inbox.answer(first?.posted.id ?? "", { chosen: "accept", by: "cli" });
+        if (w.comment !== undefined) w.comment.body += "\nAnd one more thing.";
+        await w.clerk().run();
+        expect(w.gh.issue("o/r#2").state).toBe("OPEN");
+        const all = await w.questions();
+        expect(all.find((d) => d.posted.id === first?.posted.id)?.withdrawn?.reason).toContain("has a newer result");
+        const open = all.filter((d) => d.status === "open");
+        expect(open).toHaveLength(1);
+        expect(open[0]?.posted.id).not.toBe(first?.posted.id);
+      });
+
+      it("withdraws an unanswered question when a newer result is posted, and asks once about the new one", async () => {
+        const w = await noPr();
+        await w.clerk().run();
+        const [first] = await w.questions();
+        w.gh.addComment("o/r#2", `${RESULT_MARKER}\nA second look.`);
+        await w.clerk().run();
+        const all = await w.questions();
+        expect(all.find((d) => d.posted.id === first?.posted.id)?.withdrawn?.reason).toBe("o/r#2 has a newer result");
+        expect(all.filter((d) => d.status === "open")).toHaveLength(1);
+      });
+
+      it("holds the ticket on a hold answer, and asks again once it is back in review", async () => {
+        const w = await noPr();
+        await w.clerk().run();
+        const [question] = await w.questions();
+        const id = question?.posted.id ?? "";
+        await w.inbox.answer(id, { chosen: "hold", by: "cli" });
+        await w.clerk().run();
+        expect(w.labels("o/r#2")).toEqual(["klyro:held"]);
+        await w.clerk().run();
+        expect(w.labels("o/r#2")).toEqual(["klyro:held"]);
+        expect((await w.inbox.store.get(id)).status).toBe("answered");
+        w.gh.issue("o/r#2").labels = ["klyro:review"];
+        await w.clerk().run();
+        expect((await w.inbox.store.get(`${id}-2`)).status).toBe("open");
+        expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+      });
+
+      it("asks nothing without a result from the owner's login, and says where to post one", async () => {
+        for (const options of [{ result: null }, { resultBy: "mallory" }]) {
+          const w = await noPr(options);
+          await w.clerk().run();
+          expect(await w.questions()).toEqual([]);
+          const blocked = await w.typed("result-blocked");
+          expect(blocked).toHaveLength(1);
+          expect(blocked[0]?.detail).toContain("no result from your login");
+          expect(blocked[0]?.detail.endsWith(`post one as a comment whose first line is ${RESULT_MARKER}`)).toBe(true);
+          await w.noWorkerGone();
+        }
+      });
+
+      it("asks nothing when someone other than the owner last edited the brief", async () => {
+        const w = await noPr({ editor: "mallory" });
+        await w.clerk().run();
+        expect(await w.questions()).toEqual([]);
+        const blocked = await w.typed("result-blocked");
+        expect(blocked).toHaveLength(1);
+        expect(blocked[0]?.detail).toContain("someone other than the owner last edited");
+      });
+
+      it("asks nothing while any PR is linked, closed or by another account", async () => {
+        for (const pull of [{ state: "CLOSED" as const }, { author: "mallory" }]) {
+          const w = await noPr();
+          w.gh.addPull("o/r#10", { closes: ["o/r#2"], ...pull });
+          await w.clerk().run();
+          expect(await w.questions()).toEqual([]);
+          const blocked = await w.typed("result-blocked");
+          expect(blocked).toHaveLength(1);
+          expect(blocked[0]?.detail).toContain("Klyro accepts a result only for a ticket with no linked PR");
+        }
+      });
+
+      it("asks nothing when the brief or the result cannot be read, and notes why", async () => {
+        const brief = await noPr();
+        brief.clerkFail.readBrief = new Error("GitHub is down");
+        const briefReport = await brief.clerk().run();
+        expect(await brief.questions()).toEqual([]);
+        expect(briefReport.notes.join("\n")).toContain("o/r#2: could not read its brief to check its ships: line");
+
+        const result = await noPr();
+        result.clerkFail.readResult = new Error("GitHub is down");
+        const resultReport = await result.clerk().run();
+        expect(await result.questions()).toEqual([]);
+        expect(resultReport.notes.join("\n")).toContain("o/r#2: could not read its result");
+      });
+
+      it("only says what it would do on a dry run", async () => {
+        const ask = await noPr();
+        const report = await ask.clerk(true).run();
+        expect(report.actions).toContain("would ask in the inbox whether to accept o/r#2's result");
+        expect(await ask.questions()).toEqual([]);
+        expect(await ask.log()).toEqual([]);
+
+        const finish = await noPr();
+        await finish.clerk().run();
+        const [question] = await finish.questions();
+        await finish.inbox.answer(question?.posted.id ?? "", { chosen: "accept", by: "cli" });
+        const events = (await finish.log()).length;
+        const finishReport = await finish.clerk(true).run();
+        expect(finishReport.actions).toEqual(expect.arrayContaining([expect.stringMatching(/^would close o\/r#2/), "would move o/r#2 to done"]));
+        expect(finish.gh.issue("o/r#2").state).toBe("OPEN");
+        expect(finish.labels("o/r#2")).toEqual(["klyro:review"]);
+        expect((await finish.inbox.store.get(question?.posted.id ?? "")).acted).toBeUndefined();
+        expect(await finish.log()).toHaveLength(events);
+      });
+
+      it("never acts on an accept- decision the clerk did not ask, and asks its own", async () => {
+        const w = await noPr();
+        const id = acceptQuestionId(parseIssueRef("o/r#2"), { id: w.comment?.id ?? 0, sha256: createHash("sha256").update(RESULT).digest("hex") });
+        await w.inbox.store.post({
+          id,
+          track: TRACK,
+          ticket: "o/r#2",
+          session: "manager",
+          kind: "approval",
+          question: "Accept it?",
+          why: "w",
+          evidence: [{ fact: "f", source: "s" }],
+          options: [
+            { id: "accept", label: "Accept and close", effect: "e", example: "x" },
+            { id: "hold", label: "Hold it", effect: "e", example: "x" },
+          ],
+          recommended: "accept",
+          recommendedBecause: "b",
+          meanwhile: "m",
+          askFirst: "merge",
+        });
+        await w.inbox.store.answer(id, { chosen: "accept", note: "", by: "cli" });
+        const report = await w.clerk().run();
+        expect(w.gh.issue("o/r#2").state).toBe("OPEN");
+        expect(report.notes.join("\n")).toContain(`o/r#2: ${id} was not asked by the clerk`);
+        expect((await w.inbox.store.get(`${id}-2`)).posted.session).toBe("clerk");
+      });
+
+      it("withdraws the question when the ticket leaves review, and asks anew when it comes back", async () => {
+        const left = await noPr();
+        await left.clerk().run();
+        const [first] = await left.questions();
+        left.gh.issue("o/r#2").labels = ["klyro:working"];
+        await left.clerk().run();
+        expect((await left.inbox.store.get(first?.posted.id ?? "")).withdrawn?.reason).toBe("o/r#2 left review");
+        expect(await left.questions()).toHaveLength(1);
+        await left.noWorkerGone();
+
+        const back = await noPr();
+        await back.clerk().run();
+        const [asked] = await back.questions();
+        const id = asked?.posted.id ?? "";
+        await back.inbox.answer(id, { chosen: "accept", by: "cli" });
+        back.gh.issue("o/r#2").labels = ["klyro:working"];
+        await back.clerk().run();
+        expect((await back.inbox.store.get(id)).withdrawn?.reason).toBe("o/r#2 left review");
+        back.gh.issue("o/r#2").labels = ["klyro:review"];
+        await back.clerk().run();
+        expect(back.gh.issue("o/r#2").state).toBe("OPEN");
+        expect((await back.inbox.store.get(`${id}-2`)).status).toBe("open");
+      });
+
+      it("accepts nothing without the inbox", async () => {
+        const w = await noPr({ inbox: false });
+        await w.clerk().run();
+        expect(await w.questions()).toEqual([]);
+        expect(w.gh.issue("o/r#2").state).toBe("OPEN");
+        expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+      });
+
+      it("finishes a closed ticket whose status write failed after its result was accepted", async () => {
+        const w = await noPr();
+        await w.clerk().run();
+        const [question] = await w.questions();
+        await w.inbox.answer(question?.posted.id ?? "", { chosen: "accept", by: "cli" });
+        w.clerkFail.done = new Error("GitHub is down");
+        await w.clerk().run();
+        expect(w.gh.issue("o/r#2").state).toBe("CLOSED");
+        expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+        expect(await w.typed("result-accepted")).toEqual([]);
+        w.clerkFail.done = undefined;
+        await w.clerk().run();
+        expect(w.labels("o/r#2")).toEqual(["klyro:done"]);
+        expect(await w.typed("result-accepted")).toHaveLength(1);
+      });
+
+      it("leaves a ticket in review alone when its brief has no ships: line, or has one with a scenario", async () => {
+        const scenario = withBrief("", BRIEF).replace("## Out of scope", "## Scenario\n\n1. Run `x`\n\n## Out of scope").replace("<!-- klyro:brief -->\n", "<!-- klyro:brief -->\nships: none\n\n");
+        for (const brief of [withBrief("", BRIEF), scenario]) {
+          const w = await noPr({ brief });
+          await w.clerk().run();
+          expect(await w.inbox.store.list()).toEqual([]);
+          expect(await w.log()).toEqual([]);
+          expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+        }
+      });
+
+      it("lists the three result events", () => {
+        expect(EVENT_TYPES).toEqual(expect.arrayContaining(["result-needs-acceptance", "result-accepted", "result-blocked"]));
+      });
+
+      describe("with a PR anyway", () => {
+        async function ready(options: { switches?: Record<string, string>; brief?: string; editor?: string } = {}) {
+          const w = await noPr({ result: null, switches: options.switches ?? {}, ...(options.brief !== undefined ? { brief: options.brief } : {}), ...(options.editor !== undefined ? { editor: options.editor } : {}) });
+          w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+          return w;
+        }
+        const settle = async (w: Awaited<ReturnType<typeof ready>>) => {
+          await w.clerk().run();
+          w.clock.advance(SETTLE_MS);
+          return w.clerk().run();
+        };
+        const shipsBlocked = async (w: Awaited<ReturnType<typeof ready>>) =>
+          (await w.typed("merge-blocked")).filter((e) => e.detail.includes("whose brief says ships: none"));
+
+        it("never merges it with auto_merge on, and asks nothing", async () => {
+          const w = await ready({ switches: { autoMerge: "true" } });
+          await settle(w);
+          expect(w.gh.merges).toEqual([]);
+          expect(await w.inbox.store.list()).toEqual([]);
+          expect(await shipsBlocked(w)).toHaveLength(1);
+        });
+
+        it("posts no merge question with auto_merge off, risk: high included", async () => {
+          const w = await ready({ brief: withBrief("", { ...SHIPS, risk: "high" }) });
+          await settle(w);
+          expect(w.gh.merges).toEqual([]);
+          expect(await w.inbox.store.list()).toEqual([]);
+          expect(await shipsBlocked(w)).toHaveLength(1);
+        });
+
+        it("merges nothing when the brief cannot be read", async () => {
+          const w = await ready({ switches: { autoMerge: "true" } });
+          await w.clerk().run();
+          w.clock.advance(SETTLE_MS);
+          w.clerkFail.readBrief = new Error("GitHub is down");
+          const report = await w.clerk().run();
+          expect(w.gh.merges).toEqual([]);
+          expect(report.notes.join("\n")).toContain("could not read o/r#2's brief to check its ships: line");
+        });
+
+        it("stops at the scenario first when someone else last edited the brief", async () => {
+          const w = await ready({ switches: { autoMerge: "true", scenarioBeforeMerge: "true" }, editor: "mallory" });
+          await settle(w);
+          expect(w.gh.merges).toEqual([]);
+          expect(await w.typed("scenario-missing")).toHaveLength(1);
+          expect(await shipsBlocked(w)).toEqual([]);
+        });
+      });
     });
   });
 

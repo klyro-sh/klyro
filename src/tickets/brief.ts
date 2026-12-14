@@ -75,12 +75,25 @@ export interface Brief {
    * question names the risk. Undefined without the line (low risk).
    */
   readonly risk?: "medium" | "high";
+  /**
+   * From a `ships: none` line before the first section: the ticket opens no
+   * PR, and its result is an issue comment the owner accepts in the inbox.
+   * Undefined without the line.
+   */
+  readonly ships?: "none";
 }
 
 /**
+ * The first line of a result comment: an issue comment, by the owner's login,
+ * that holds the result of a `ships: none` ticket.
+ */
+export const RESULT_MARKER = "<!-- klyro:result -->";
+
+/**
  * A brief line: `size:`, `risk:` or `ships:`, before the first `##` heading
- * and outside a code fence. `size` and `risk` are acted on; `ships` is
- * refused until Klyro acts on it, so a line is never silently ignored.
+ * and outside a code fence. `size`, `risk` and `ships: none` are read;
+ * `write` mode refuses `ships: none` for now, until a worker can report a
+ * result. Any other value is refused, so a line is never silently ignored.
  */
 // The value must start with a non-space, so `\\s*` and the value never match the same spaces:
 // overlapping, a long run of spaces before a character `.` cannot match backtracks quadratically.
@@ -98,8 +111,6 @@ function echo(value: string): string {
   return chars.length > MAX_ECHO ? `${chars.slice(0, MAX_ECHO).join("")}…` : chars.join("");
 }
 
-const NOT_SUPPORTED = "is not supported yet: Klyro does not act on it, so leave the line out";
-
 /** A key BRIEF_LINE matches, lowercased. */
 type BriefLineKey = "size" | "risk" | "ships";
 
@@ -116,7 +127,7 @@ function briefLineProblem(key: BriefLineKey, value: string): string | undefined 
     return `${quoted} is not a risk; write "risk: medium" or "risk: high", or leave the line out for low risk`;
   }
   if (key === "ships") {
-    if (lower === "none") return `${quoted} ${NOT_SUPPORTED}`;
+    if (lower === "none") return undefined;
     return `${quoted} is not valid; the only value is "ships: none", for a ticket that opens no PR`;
   }
   // A key BRIEF_LINE gains without a branch here fails to compile.
@@ -225,6 +236,7 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
   let lines: string[] = [];
   let size: "small" | undefined;
   let risk: "medium" | "high" | undefined;
+  let ships: "none" | undefined;
   const briefLines = new Set<string>();
   const close = () => {
     if (current === undefined) return;
@@ -257,6 +269,7 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
       if (problem !== undefined) problems.push(problem);
       else if (key === "size" && value.toLowerCase() === "small") size = "small";
       else if (key === "risk") risk = value.toLowerCase() as "medium" | "high";
+      else if (key === "ships") ships = "none";
     } else if (!seenHeading && line.trim() !== "") {
       if (!problems.some((p) => p.startsWith("text before"))) problems.push("text before the first section would be lost; put it under a section");
     }
@@ -270,7 +283,11 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
   if ((sections.get("Acceptance") ?? "") !== "" && acceptance.length === 0) {
     problems.push(`"## Acceptance" must list each check as a list item ("- " or "1. ")`);
   }
+  if (ships === "none" && (sections.get("Scenario") ?? "") !== "") {
+    problems.push(`"ships: none" cannot have a "## Scenario": a scenario runs against a PR; put the checks in "## Acceptance"`);
+  }
   if (mode === "write") {
+    if (ships === "none") problems.push(`"ships: none" cannot be written yet: a worker has no way to report a result until klyro worker report exists`);
     problems.push(...securityProblems(sections.get("Security") ?? ""));
     problems.push(...acceptanceProblems(acceptance));
     const scenario = sections.get("Scenario") ?? "";
@@ -280,7 +297,7 @@ export function parseBrief(text: string, mode: BriefMode = "read"): Brief {
   }
   if (problems.length > 0) throw new BriefError(problems);
   const all = Object.fromEntries(SECTIONS.map((name) => [name, sections.get(name) ?? ""])) as Record<SectionName, string>;
-  return { sections: all, acceptance, ...(size !== undefined ? { size } : {}), ...(risk !== undefined ? { risk } : {}) };
+  return { sections: all, acceptance, ...(size !== undefined ? { size } : {}), ...(risk !== undefined ? { risk } : {}), ...(ships !== undefined ? { ships } : {}) };
 }
 
 /** Why a `## Security` section would not tell a worker and a reviewer what the change must hold against. */
@@ -361,11 +378,11 @@ function words(text: string): number {
 
 /**
  * The brief as it goes between the markers: the brief lines when set, one
- * per line (`size: small`, then `risk: <level>`), a blank line, then each
+ * per line (`size: small`, then `risk: <level>`, then `ships: none`), a blank line, then each
  * section's text as written. `size: large` renders as no line.
  */
 export function renderBrief(brief: Brief): string {
-  const lines = [...(brief.size === "small" ? ["size: small"] : []), ...(brief.risk !== undefined ? [`risk: ${brief.risk}`] : [])];
+  const lines = [...(brief.size === "small" ? ["size: small"] : []), ...(brief.risk !== undefined ? [`risk: ${brief.risk}`] : []), ...(brief.ships === "none" ? ["ships: none"] : [])];
   return (lines.length > 0 ? `${lines.join("\n")}\n\n` : "") + SECTIONS.filter((name) => !OPTIONAL.includes(name) || brief.sections[name] !== "")
     .map((name) => `## ${name}\n\n${brief.sections[name]}`)
     .join("\n\n");

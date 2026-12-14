@@ -49,6 +49,9 @@ It blocks, costing nothing, until events arrive, then prints them and exits. Han
 | `worker-idle` | A worker ended its turn while its ticket has no ready PR. Peek at its last lines, then tell it what to do next with `klyro session send`. |
 | `worker-quiet` | A worker wrote nothing for over 10 minutes without ending its turn: maybe a hung command. Peek at it; if a command hangs, send it a message to stop and retry, or tell the owner. |
 | `worker-stalled` | An API error ended a worker's turn and no automatic retry is left; the detail names the error and how many retries ran. Peek at it, then send it its next step. A login, account or billing problem is the owner's: Klyro has told them, so send nothing. |
+| `result-needs-acceptance` | A `ships: none` ticket reported its result, and the clerk asked the owner to accept it in the decision inbox. Read the comment the detail links against the brief's `## Acceptance`. If it falls short, `klyro ticket status <ticket> working` and send the worker what is missing. Never answer the question yourself. |
+| `result-accepted` | As `merged`: the owner accepted the result, and the clerk closed the ticket and moved it to done. |
+| `result-blocked` | A `ships: none` ticket in review cannot be asked about. Fix the cause the detail names: a missing result, a brief someone else last edited, or a linked PR. |
 | `worktree-kept` | The janitor keeps a finished or idle ticket's worktree because it holds uncommitted or unpushed work, untouched for days. If a worker should push it, start one only if the owner asked; otherwise tell the owner once, with the path. |
 
 Each `worker-*` event comes once per cause. If the cause is still there 20 minutes later, or you are not listening, Klyro raises it to the owner on the Now page, so clear it promptly.

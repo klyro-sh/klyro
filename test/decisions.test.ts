@@ -282,6 +282,28 @@ describe("trust-folder decisions", () => {
     expect(decision.posted.trust?.folder).toBe("/work/o/r/2");
   });
 
+  it("posts a decision whose id starts with accept- only with the clerk's option, in any case", async () => {
+    const w = await world();
+    const inbox = new Inbox({
+      store: w.store,
+      passkeys: w.passkeys,
+      registry: { list: async () => [] },
+      events: { append: async () => [] as never },
+      blindPick: async () => ({ state: "failed", error: "off" }),
+      url: "http://localhost/inbox",
+      now: () => w.clock.now(),
+    });
+    for (const id of ["accept-1-x", "Accept-1-x"]) {
+      await expect(inbox.post({ ...sampleDecision(), id })).rejects.toThrow("only Klyro's clerk asks the owner to accept a result");
+    }
+    await expect(w.store.get("accept-1-x")).rejects.toThrow(/no decision/);
+    const { decision, created } = await inbox.post({ ...sampleDecision(), id: "accept-1-x" }, { clerk: true });
+    expect(created).toBe(true);
+    expect((await w.store.get("accept-1-x")).posted.id).toBe(decision.posted.id);
+    // Another id is posted as before.
+    expect((await inbox.post({ ...sampleDecision(), id: "accepted-1" })).created).toBe(true);
+  });
+
   it("stops counting as signed when the file is edited after signing, for every kind", async () => {
     const w = await registered();
     const file = (id: string) => join(w.dir, "decisions", `${id}.json`);

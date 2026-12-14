@@ -74,11 +74,16 @@ export class Inbox {
 
   /**
    * Posts a decision; an important one then gets its blind pick, which can take a few minutes.
-   * A "trust-folder" decision is posted only by Klyro's clerk (`clerk: true`), never by a session.
+   * A "trust-folder" decision, and one whose id starts with `accept-` (a
+   * result acceptance), are posted only by Klyro's clerk (`clerk: true`),
+   * never by a session.
    */
   async post(input: unknown, options: { fresh?: boolean; clerk?: boolean } = {}): Promise<{ decision: Decision; created: boolean }> {
     if (options.clerk !== true && isTrustInput(input)) {
       throw new DecisionError('only Klyro\'s clerk asks the owner to trust a folder; a session cannot post an "askFirst": "trust-folder" decision');
+    }
+    if (options.clerk !== true && isAcceptInput(input)) {
+      throw new DecisionError(`only Klyro's clerk asks the owner to accept a result; a session cannot post a decision whose id starts with "accept-"`);
     }
     const result = await this.deps.store.post(input, options.fresh !== undefined ? { fresh: options.fresh } : {});
     // Only the post that created it runs the pick; a repeated post leaves it alone.
@@ -216,6 +221,13 @@ function isTrustInput(input: unknown): boolean {
   if (input === null || typeof input !== "object") return false;
   const value = input as Record<string, unknown>;
   return value.askFirst === "trust-folder" || value.trust !== undefined;
+}
+
+/** Whether a posted decision claims the clerk's result-acceptance id prefix, in any case. */
+function isAcceptInput(input: unknown): boolean {
+  if (input === null || typeof input !== "object") return false;
+  const id = (input as Record<string, unknown>).id;
+  return typeof id === "string" && id.trim().toLowerCase().startsWith("accept-");
 }
 
 /** The event text for an answered trust decision: the clerk acts on it, not the manager. */

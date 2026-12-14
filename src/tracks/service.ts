@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import type { Clock } from "../clock.js";
 import type { GitHubClient } from "../github/client.js";
 import {
   commentOnIssue,
   fetchIssueBrief,
   fetchIssueText,
+  fetchResultComment,
   fetchTicket,
   createTicket,
   fetchTrack,
@@ -175,6 +177,17 @@ export class TrackService {
     } catch (error) {
       return { text: found.text, problem: (error as Error).message, status };
     }
+  }
+
+  /**
+   * The ticket's result comment (fetchResultComment), with `sha256`, the hex
+   * sha256 of its body exactly as GitHub returned it, so a question can pin
+   * the text it was asked about. Undefined when there is none.
+   */
+  async readResult(ref: IssueRef): Promise<{ id: number; url: string; body: string; sha256: string } | undefined> {
+    const result = await fetchResultComment(this.deps.client, ref);
+    if (result === undefined) return undefined;
+    return { ...result, sha256: createHash("sha256").update(result.body).digest("hex") };
   }
 
   /**
