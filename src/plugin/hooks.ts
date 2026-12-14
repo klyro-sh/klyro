@@ -118,8 +118,14 @@ function guardAt(command: string, role: string | undefined, context: GuardContex
 const HEREDOC_OPENER = /(?<!<)<<(?!<)/;
 /** A command substitution opener. */
 const SUBSTITUTION_OPENER = /\$\(|`|[<>]\(/;
-/** `<<` split by line continuations, which bash joins into an opener the heredoc reader does not see. */
-const SPLIT_HEREDOC_OPENER = /<(?:\\\n)+</;
+/**
+ * A line continuation right after a character that is not a space: bash joins
+ * it into the word, so `<`+pair+`<` is `<<` and `$`+pair+`'` is `$'`, but the
+ * heredoc reader looks at the next character before it drops the pair, and
+ * can read an opener as text or text as an opener. Its read is then not
+ * trusted. A continuation after a space (`--title t \` at a line end) is safe.
+ */
+const SPLIT_HEREDOC_OPENER = /[^\s\\](?:\\\\)*\\\n/;
 
 /**
  * The text of each command substitution in a command and in its unquoted

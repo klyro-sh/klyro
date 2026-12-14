@@ -1387,9 +1387,6 @@ describe("command substitutions, checked as their own commands", () => {
     ["cat <<EOF\n`echo \\\"'\\\" '$(gh pr merge 1)'\\\"'\\\"`\nEOF", "gh pr merge 1"],
     // A backslash in a `'` string is text.
     ["echo 'a\\' $(gh pr merge 1) 'b\\'", "gh pr merge 1"],
-    // Bash runs a process substitution in an unquoted `${…}`.
-    ["echo ${x:-<(gh pr merge 1)}", "gh pr merge 1"],
-    ["echo ${x:->(gh pr merge 1)}", "gh pr merge 1"],
   ];
 
   it.each(refused)("refuses %j with the reason for %j, for every role", (command, plain) => {
@@ -1422,6 +1419,8 @@ describe("command substitutions, checked as their own commands", () => {
     "cat <\\\n<EOF\ndon't\nEOF\necho $(gh pr merge 1) #'",
     "cat <\\\n\\\n<EOF\ndon't\nEOF\necho `gh pr merge 1` #'",
     "cat <\\\n<EOF\ndon't\n$(gh pr merge 1)\nit's\nEOF",
+    // `$`+pair+`'` is a `$'` string to bash, so the `<<` after it is an opener.
+    "echo $\\\n'\\'' <<EOF\ndon't\n$(gh pr merge 1)\nEOF\necho x #'",
     // An opener split by a line continuation still counts as one.
     "[[ x =~ a|#' ]]\n' ]]; echo $\\\n(gh pr merge 1)\n#'",
     "cat <<EOF\ndon't\n$\\\n(gh pr merge 1)",
@@ -1452,6 +1451,10 @@ describe("command substitutions, checked as their own commands", () => {
     "echo $\\\n'\\'' $(gh pr merge 1) '",
     // A `'` in a `${` inside arithmetic.
     "echo $(( ${x:-'} $(gh pr merge 1) '} ))",
+    // A process substitution in an unquoted `${…}`: bash runs it, but its text ends at the first `}`.
+    "echo ${x:-<(gh pr merge 1)}",
+    "echo ${x:->(gh pr merge 1)}",
+    "x=1; echo ${x:-<(# )} $(gh pr merge 1)\n)}",
   ];
 
   it.each(unreadable)("refuses %j as unreadable, for every role", (command) => {

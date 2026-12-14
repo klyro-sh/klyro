@@ -225,7 +225,9 @@ function stepText(s: Scanner): Step {
 
 /**
  * Inside `${…}`: `}` closes, `"` opens double quotes, and where the `${` sits
- * in command context `'` quotes and `<(` and `>(` run, as bash runs them there.
+ * in command context `'` quotes. There bash also runs a `<(` or `>(`, but
+ * its text ends at the first `}`, not at its `)`, and holds no comment: the
+ * reader does not model that, so it refuses.
  */
 function stepBrace(s: Scanner, c: string, top: Frame): Step {
   if (c === "'") {
@@ -233,16 +235,7 @@ function stepBrace(s: Scanner, c: string, top: Frame): Step {
     skipSingle(s);
     return DONE;
   }
-  if ((c === "<" || c === ">") && top.origin === "command") {
-    const j1 = skip(s, s.i + 1);
-    if (s.text.charAt(j1) === "(") {
-      push(s, "sub", j1 + 1);
-      s.i = j1 + 1;
-      s.wordStart = true;
-      s.lastChar = "(";
-      return DONE;
-    }
-  }
+  if ((c === "<" || c === ">") && top.origin === "command" && s.text.charAt(skip(s, s.i + 1)) === "(") return REFUSE;
   if (c === "}") pop(s, s.i);
   else if (c === '"') push(s, "dq", s.i + 1);
   s.i += 1;
