@@ -1,4 +1,5 @@
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
@@ -12,6 +13,7 @@ import { formatIssueRef } from "../tickets/ref.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState } from "../remote/admin.js";
+import { latestDigest, parseDigest } from "../memory-digest.js";
 import { reportsDir } from "../scorecard.js";
 import type { TriageRun } from "../triage-cost.js";
 import {
@@ -28,6 +30,7 @@ import {
   type HealthView,
   type ImproveView,
   type JobsRun,
+  type MemoryDigestView,
   type PasskeyStatus,
   type RemoteView,
 } from "./shared-admin.js";
@@ -185,6 +188,36 @@ export class AdminService {
       ...(scorecard !== undefined ? { scorecard } : {}),
       ...(await this.findings()),
     };
+  }
+
+  /**
+   * The newest memory digest, parsed. Reads only `reports/` and the config and
+   * writes nothing; a digest that cannot be listed, opened or parsed is an
+   * `error`, not a failed request.
+   */
+  async memoryDigest(): Promise<MemoryDigestView> {
+    const { config } = await loadConfig(this.deps.configFile);
+    const base = { enabled: config.memoryDigest.enabled, at: config.memoryDigest.at };
+    let latest: { file: string; date: string } | undefined;
+    try {
+      latest = await latestDigest(this.deps.stateDir);
+    } catch (error) {
+      return { ...base, error: safeText(`${reportsDir(this.deps.stateDir)} could not be listed: ${errorMessage(error)}`) };
+    }
+    if (latest === undefined) return base;
+    try {
+      const repos = parseDigest(await readDigestFile(latest.file), latest.date);
+      return {
+        ...base,
+        digest: {
+          file: safeText(latest.file),
+          date: latest.date,
+          repos: repos.map((r) => ({ ...r, since: safeText(r.since), lines: r.lines.map(safeText) })),
+        },
+      };
+    } catch (error) {
+      return { ...base, error: safeText(`${latest.file} could not be shown: ${errorMessage(error)}`) };
+    }
   }
 
   /**
@@ -370,4 +403,36 @@ function isSet(raw: RawConfig, path: readonly string[]): boolean {
     node = (node as Record<string, unknown>)[key];
   }
   return true;
+}
+
+/** The most a digest file may hold: 1 MiB. */
+const DIGEST_MAX_BYTES = 1_048_576;
+
+/**
+ * A digest file's text, read through one handle that refuses a symlink
+ * (O_NOFOLLOW), never blocks on a FIFO (O_NONBLOCK), and must be a regular
+ * file of at most 1 MiB.
+ */
+async function readDigestFile(file: string): Promise<string> {
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw new Error("not a regular file");
+    if (stat.size > DIGEST_MAX_BYTES) throw new Error("larger than 1 MiB");
+    const buffer = Buffer.alloc(DIGEST_MAX_BYTES + 1);
+    let read = 0;
+    while (read < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, read, buffer.length - read, read);
+      if (bytesRead === 0) break;
+      read += bytesRead;
+    }
+    if (read > DIGEST_MAX_BYTES) throw new Error("larger than 1 MiB");
+    return buffer.subarray(0, read).toString("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

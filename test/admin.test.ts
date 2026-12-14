@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig, parseConfig } from "../src/config.js";
@@ -9,13 +10,16 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { FindingStore, findingsFile, type LoggedFinding } from "../src/findings.js";
 import { FrictionLog } from "../src/friction.js";
+import { MemoryStore, memoryFile } from "../src/memory.js";
+import { DIGEST_COST, digestFile, digestStateFile, memoryDigest } from "../src/memory-digest.js";
+import { reportsDir } from "../src/scorecard.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
 import { SettingsService } from "../src/settings.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { AdminService, configFields, type InProcessAction } from "../src/web/admin.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES } from "../src/web/api.js";
-import { configViewSchema, healthSchema, improveSchema, remoteViewSchema } from "../src/web/schemas-admin.js";
+import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, remoteViewSchema } from "../src/web/schemas-admin.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { configChangeSigned, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
@@ -146,12 +150,12 @@ async function serve() {
     expect(options.status).toBe(200);
     return key.sign(options.body as { challenge: string });
   };
-  return { api, register, sign, dir, stateDir, configFile, passkeys, records, remoteKeys, ran, launched, launch, clock, serveCalls, registry };
+  return { api, origin, register, sign, dir, stateDir, configFile, passkeys, records, remoteKeys, ran, launched, launch, clock, serveCalls, registry };
 }
 
 describe("admin routes", () => {
   it("are all local-only or local-always: none is served over Tailscale without remote.full", () => {
-    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll"];
+    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll"];
     expect([...ADMIN_ROUTE_IDS].sort()).toEqual([...admin].sort());
     for (const id of admin) expect(["local-only", "local-always"], id).toContain(API_ROUTES.find((r) => r.id === id)?.remote);
   });
@@ -585,3 +589,155 @@ describe("remote access", () => {
     expect(await s.remoteKeys.list()).toEqual([]);
   });
 });
+
+describe("GET /api/improve/memory-digest", () => {
+  const DATE = "2026-12-10";
+  /** Writes o/a's memory and runs the digest as the daily job does. */
+  async function written(s: Awaited<ReturnType<typeof serve>>) {
+    const file = memoryFile(s.stateDir, "o/a");
+    await mkdir(join(file, ".."), { recursive: true });
+    const facts = [1, 2, 3].map((n) => ({ id: `M-00000${n}`, text: `fact ${n}`, seen: [{ at: "2026-12-10T10:00:00.000Z", by: "w1" }] }));
+    await writeFile(file, `${JSON.stringify({ version: 1, repo: "o/a", facts }, null, 2)}\n`);
+    const clock = new FakeClock(Date.parse("2026-12-10T12:00:00Z"));
+    const { config } = await loadConfig(s.configFile);
+    await memoryDigest({ stateDir: s.stateDir, clock, config, store: new MemoryStore({ stateDir: s.stateDir, clock }) }, { ifDue: false });
+    return digestFile(s.stateDir, DATE);
+  }
+  const head = [`# Klyro memory digest, ${DATE}`, "", DIGEST_COST, ""];
+  /** A digest file written by hand, as a hand-edit could leave it. */
+  async function handWritten(s: Awaited<ReturnType<typeof serve>>, lines: readonly string[], date = DATE) {
+    await mkdir(reportsDir(s.stateDir), { recursive: true });
+    const file = digestFile(s.stateDir, date);
+    await writeFile(file, `${lines.join("\n")}\n`);
+    return file;
+  }
+  const noControl = (text: string) => {
+    expect(text).not.toContain(String.fromCharCode(27));
+    expect(text).not.toContain(String.fromCharCode(0x202e));
+  };
+
+  it("answers the newest digest, parsed, and writes nothing", async () => {
+    const s = await serve();
+    const file = await written(s);
+    const before = await snapshot(s.stateDir);
+    const res = await s.api("/api/improve/memory-digest");
+    expect(res.status).toBe(200);
+    const body = memoryDigestSchema.parse(res.body);
+    expect(body).toMatchObject({ enabled: true, at: "09:00", digest: { file, date: DATE } });
+    expect(body.digest?.repos).toEqual([
+      expect.objectContaining({ repo: "o/a", since: "the first fact", added: 3, retired: 0, recalls: 0, moreAdded: 0, moreRetired: 0 }),
+    ]);
+    expect(body.digest?.repos[0]?.lines).toHaveLength(3);
+    expect(await snapshot(s.stateDir)).toEqual(before);
+  });
+
+  it("answers only the settings when there is no digest", async () => {
+    const s = await serve();
+    const res = await s.api("/api/improve/memory-digest");
+    expect(res).toEqual({ status: 200, body: { enabled: true, at: "09:00" } });
+    expect(await readdir(s.stateDir)).not.toContain("reports");
+  });
+
+  it("still shows the digest when the digest is off", async () => {
+    const s = await serve();
+    await written(s);
+    await writeFile(s.configFile, JSON.stringify({ timeZone: "UTC", memoryDigest: { enabled: false } }));
+    const body = memoryDigestSchema.parse((await s.api("/api/improve/memory-digest")).body);
+    expect(body.enabled).toBe(false);
+    expect(body.digest?.repos.map((r) => r.repo)).toEqual(["o/a"]);
+  });
+
+  it("answers an error, not a digest, for a broken, large, linked or special newest file", async () => {
+    const s = await serve();
+    const check = async (file: string) => {
+      const res = await s.api("/api/improve/memory-digest");
+      expect(res.status).toBe(200);
+      const body = memoryDigestSchema.parse(res.body);
+      expect(body.digest).toBeUndefined();
+      expect(body.error).toMatch(new RegExp(`^${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} could not be shown: `));
+      return body.error as string;
+    };
+    const valid = [...head, "## o/a", "", "Since the first fact: 1 added, 0 retired, 0 recalls.", "", "No facts to list."];
+    // A stray line.
+    expect(await check(await handWritten(s, [...valid, "", "hello"]))).toContain("line 11: ");
+    // Over 1 MiB.
+    await handWritten(s, [...valid, "", "x".repeat(1_048_577)], "2026-12-11");
+    await check(digestFile(s.stateDir, "2026-12-11"));
+    // A symlink to a valid digest elsewhere.
+    const elsewhere = join(s.dir, "elsewhere.md");
+    await writeFile(elsewhere, `${valid.join("\n").replace(DATE, "2026-12-12")}\n`);
+    await symlink(elsewhere, digestFile(s.stateDir, "2026-12-12"));
+    await check(digestFile(s.stateDir, "2026-12-12"));
+  });
+
+  it.skipIf(!hasMkfifo())("answers an error, without blocking, for a FIFO", async () => {
+    const s = await serve();
+    await mkdir(reportsDir(s.stateDir), { recursive: true });
+    const fifo = digestFile(s.stateDir, DATE);
+    execFileSync("mkfifo", [fifo]);
+    const body = memoryDigestSchema.parse((await s.api("/api/improve/memory-digest")).body);
+    expect(body.digest).toBeUndefined();
+    expect(body.error).toContain(`${fifo} could not be shown: `);
+  });
+
+  it("answers an error when reports cannot be listed", async () => {
+    const s = await serve();
+    await writeFile(reportsDir(s.stateDir), "not a folder");
+    const res = await s.api("/api/improve/memory-digest");
+    expect(res.status).toBe(200);
+    const body = memoryDigestSchema.parse(res.body);
+    expect(body.digest).toBeUndefined();
+    expect(body.error?.startsWith(`${reportsDir(s.stateDir)} could not be listed:`)).toBe(true);
+  });
+
+  it("fails as GET /api/improve does on a config that is not JSON", async () => {
+    const s = await serve();
+    await writeFile(s.configFile, "{ not json");
+    expect((await s.api("/api/improve")).status).toBe(400);
+    expect((await s.api("/api/improve/memory-digest")).status).toBe(400);
+  });
+
+  it("escapes control and bidi characters in since, lines and error", async () => {
+    const s = await serve();
+    const esc = String.fromCharCode(27);
+    await handWritten(s, [...head, "## o/a", "", `Since a${esc}b: 1 added, 0 retired, 0 recalls.`, "", "```text", `a${esc}[2J${String.fromCharCode(0x202e)}b`, "```"]);
+    const res = await fetchText(s, "/api/improve/memory-digest");
+    noControl(res);
+    const body = memoryDigestSchema.parse(JSON.parse(res));
+    expect(body.digest?.repos[0]?.since).toBe("a\\u001bb");
+    expect(body.digest?.repos[0]?.lines).toEqual(["a\\u001b[2J\\u202eb"]);
+
+    // An error built from a broken first line holds no control character either.
+    await handWritten(s, [`# Klyro memory digest, ${esc}`], "2026-12-11");
+    const broken = await fetchText(s, "/api/improve/memory-digest");
+    noControl(broken);
+    expect(memoryDigestSchema.parse(JSON.parse(broken)).error).toContain("could not be shown");
+  });
+});
+
+/** Every file under `dir`, by path, with its bytes. */
+async function snapshot(dir: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    out[path] = (await readFile(path)).toString("base64");
+  }
+  return out;
+}
+
+/** The raw response text, to check what the wire holds. */
+async function fetchText(s: Awaited<ReturnType<typeof serve>>, path: string): Promise<string> {
+  const res = await fetch(`${s.origin}${path}`, { headers: { "X-Klyro": "1" } });
+  expect(res.status).toBe(200);
+  return res.text();
+}
+
+function hasMkfifo(): boolean {
+  try {
+    execFileSync("which", ["mkfifo"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}

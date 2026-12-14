@@ -697,6 +697,11 @@ describe("guard for decisions", () => {
     expect(starts).toBe(1);
   });
 
+  it("has no memory digest route when the server has no admin service", async () => {
+    const { api } = await serve();
+    expect((await api("/api/improve/memory-digest")).status).toBe(404);
+  });
+
   it("has no Updates routes when the server has no updates service", async () => {
     const { api } = await serve();
     expect((await api("/api/updates")).status).toBe(404);

@@ -568,6 +568,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       return run !== undefined ? { run } : {};
     },
     getImprove: async () => admin.improve(),
+    getMemoryDigest: async () => admin.memoryDigest(),
     getConfig: async () => admin.config(await deps.signer.registered()),
     postConfig: async ({ body }) => {
       const { key, value, assertion } = body as z.infer<typeof configSetBody>;

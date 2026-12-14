@@ -346,11 +346,151 @@ async function prune(stateDir: string, today: string): Promise<void> {
   }
   const cutoff = Date.parse(`${today}T00:00:00Z`) - KEEP_DAYS * DAY;
   for (const name of names) {
-    const date = /^memory-(\d{4}-\d{2}-\d{2})\.md$/.exec(name)?.[1];
+    const date = digestDate(name);
     if (date === undefined) continue;
-    const at = Date.parse(`${date}T00:00:00Z`);
-    // A date that does not format back to itself, such as 2026-02-30, is not a digest's.
-    if (Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== date) continue;
-    if (at < cutoff) await rm(join(dir, name), { force: true });
+    if (Date.parse(`${date}T00:00:00Z`) < cutoff) await rm(join(dir, name), { force: true });
   }
+}
+
+/** The date of a `memory-<YYYY-MM-DD>.md` name whose date is a real calendar date. */
+export function digestDate(name: string): string | undefined {
+  const date = /^memory-(\d{4}-\d{2}-\d{2})\.md$/.exec(name)?.[1];
+  if (date === undefined) return undefined;
+  const at = Date.parse(`${date}T00:00:00Z`);
+  // A date that does not format back to itself, such as 2026-02-30, is not a digest's.
+  if (Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== date) return undefined;
+  return date;
+}
+
+/** The newest digest in `reports/`, by the date in its name; none when the folder or a digest is missing. */
+export async function latestDigest(stateDir: string): Promise<{ file: string; date: string } | undefined> {
+  const dir = reportsDir(stateDir);
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch (error) {
+    if (isNotFound(error)) return undefined;
+    throw error;
+  }
+  let newest: string | undefined;
+  for (const name of names) {
+    const date = digestDate(name);
+    if (date !== undefined && (newest === undefined || date > newest)) newest = date;
+  }
+  return newest === undefined ? undefined : { file: digestFile(stateDir, newest), date: newest };
+}
+
+/** One repo's section of a digest, as `parseDigest` reads it. */
+export interface DigestRepo {
+  readonly repo: string;
+  /** `the first fact`, or the last digest's time such as `2026-12-09 10:00 UTC`. */
+  readonly since: string;
+  readonly added: number;
+  readonly retired: number;
+  readonly recalls: number;
+  /** The block's lines as written; none for `No facts to list.`. */
+  readonly lines: readonly string[];
+  readonly moreAdded: number;
+  readonly moreRetired: number;
+}
+
+const SINCE_LINE = /^Since (.+): (\d+) added, (\d+) retired, (\d+) recalls?\.$/;
+const OPEN_FENCE = /^(`{3,})text$/;
+const MORE_LINE = /^And (\d+) more (added|retired); klyro recall \S+ --all lists them\.$/;
+
+/**
+ * Reads one digest file exactly as `memoryDigest` writes it. Anything else
+ * throws `line <n>: <rule>`; the message never holds the file's own text.
+ */
+export function parseDigest(text: string, date: string): DigestRepo[] {
+  const lines = text.split("\n");
+  const fail = (index: number, rule: string): never => {
+    throw new Error(`line ${index + 1}: ${rule}`);
+  };
+  const count = (raw: string, index: number): number => {
+    const n = Number(raw);
+    if (!Number.isSafeInteger(n)) fail(index, "count too large");
+    return n;
+  };
+  if (lines[0] !== title(date)) fail(0, `not the title for ${date}`);
+
+  interface Draft {
+    repo: string;
+    since?: { since: string; added: number; retired: number; recalls: number };
+    lines?: string[];
+    moreAdded?: number;
+    moreRetired?: number;
+  }
+  const repos: DigestRepo[] = [];
+  const seen = new Set<string>();
+  let current: Draft | undefined;
+  let fence: string | undefined;
+  let block: string[] = [];
+  const finish = (index: number) => {
+    if (current === undefined) return;
+    if (current.since === undefined) fail(index, "section has no Since line");
+    if (current.lines === undefined) fail(index, "section has no facts block");
+    const s = current.since as NonNullable<Draft["since"]>;
+    repos.push({
+      repo: current.repo,
+      ...s,
+      lines: current.lines as string[],
+      moreAdded: current.moreAdded ?? 0,
+      moreRetired: current.moreRetired ?? 0,
+    });
+  };
+
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i] as string;
+    if (fence !== undefined) {
+      if (line === fence) {
+        (current as Draft).lines = block;
+        fence = undefined;
+      } else {
+        block.push(line);
+      }
+      continue;
+    }
+    if (line === "") continue;
+    const heading = headingRepo(line);
+    if (heading !== undefined) {
+      finish(i);
+      if (seen.has(heading)) fail(i, "repo heading repeated");
+      seen.add(heading);
+      current = { repo: heading };
+      continue;
+    }
+    if (current === undefined) {
+      if (line !== DIGEST_COST) fail(i, "unexpected line before the first section");
+      continue;
+    }
+    if (current.since === undefined) {
+      const m = SINCE_LINE.exec(line);
+      if (m === null) fail(i, "expected the Since line");
+      const [, since, added, retired, recalls] = m as RegExpExecArray;
+      current.since = { since: since as string, added: count(added as string, i), retired: count(retired as string, i), recalls: count(recalls as string, i) };
+      continue;
+    }
+    if (current.lines === undefined) {
+      if (line === "No facts to list.") {
+        current.lines = [];
+        continue;
+      }
+      const open = OPEN_FENCE.exec(line);
+      if (open === null) fail(i, "expected a facts block or No facts to list.");
+      fence = (open as RegExpExecArray)[1] as string;
+      block = [];
+      continue;
+    }
+    const more = MORE_LINE.exec(line);
+    if (more === null) fail(i, "unexpected line in a section");
+    const [, n, kind] = more as RegExpExecArray;
+    const key = kind === "added" ? "moreAdded" : "moreRetired";
+    if (current[key] !== undefined) fail(i, "And line repeated");
+    current[key] = count(n as string, i);
+  }
+  if (fence !== undefined) fail(lines.length - 1, "facts block not closed");
+  if (current === undefined) fail(lines.length - 1, "no repo section");
+  finish(lines.length - 1);
+  return repos;
 }

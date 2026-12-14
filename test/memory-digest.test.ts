@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import type * as fsutil from "../src/fsutil.js";
 import { type Fact, MemoryStore, memoryFile } from "../src/memory.js";
-import { DIGEST_COST, digestFile, digestStateFile } from "../src/memory-digest.js";
+import { DIGEST_COST, type DigestRepo, digestDate, digestFile, digestStateFile, latestDigest, parseDigest } from "../src/memory-digest.js";
 import { type Runner, runProcess } from "../src/exec.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
@@ -722,5 +722,86 @@ describe("klyro daily and the memory digest", () => {
     await k.writeMemory("o/a", added(3));
     expect((await k.klyro("daily")).trim().split("\n")[4]).toBe("memory digest: memoryDigest.enabled is off");
     expect(await k.reports()).not.toContain("memory-2026-12-10.md");
+  });
+});
+
+describe("parseDigest", () => {
+  const DATE = "2026-12-10";
+  const head = [`# Klyro memory digest, ${DATE}`, "", DIGEST_COST, ""];
+  const section = (repo: string, body: readonly string[]) => [`## ${repo}`, "", "Since the first fact: 1 added, 0 retired, 0 recalls.", "", ...body];
+  const text = (...lines: string[]) => `${lines.join("\n")}\n`;
+  const lineError = (t: string) => {
+    try {
+      parseDigest(t, DATE);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    throw new Error("parseDigest did not throw");
+  };
+
+  it("reads back what a first run writes", async () => {
+    const k = await setup();
+    await k.writeMemory("o/a", added(3));
+    const b = added(25, 100);
+    b[0] = { ...(b[0] as Fact), retired: { at: "2026-12-10T11:00:00.000Z", by: "w2", reason: "stale" } };
+    await k.writeMemory("o/b", b);
+    await k.klyro("memory-digest");
+    const written = await k.report();
+    const repos = parseDigest(written, DATE);
+    expect(repos.map((r) => r.repo)).toEqual(["o/a", "o/b"]);
+    const [a, bRepo] = repos as [DigestRepo, DigestRepo];
+    expect({ ...a, lines: a.lines.length }).toEqual({ repo: "o/a", since: "the first fact", added: 3, retired: 0, recalls: 0, lines: 3, moreAdded: 0, moreRetired: 0 });
+    expect({ ...bRepo, lines: bRepo.lines.length }).toEqual({ repo: "o/b", since: "the first fact", added: 25, retired: 1, recalls: 0, lines: 21, moreAdded: 5, moreRetired: 0 });
+    // Each line is the block's own line, as written.
+    for (const repo of repos) {
+      const after = written.slice(written.indexOf(`## ${repo.repo}\n`));
+      const lines = after.split("\n");
+      const open = lines.findIndex((l) => /^`{3,}text$/.test(l));
+      expect(repo.lines).toEqual(lines.slice(open + 1, open + 1 + repo.lines.length));
+      expect(lines[open + 1 + repo.lines.length]).toBe("```");
+    }
+  });
+
+  it("reads No facts to list. as no lines, a long fence, and blank lines after a section and at the end", () => {
+    const fence = "`".repeat(8);
+    const repos = parseDigest(
+      text(...head, ...section("o/a", ["No facts to list.", "", ""]), ...section("o/b", [`${fence}text`, `a ${"`".repeat(7)} b`, fence, "", "And 2 more retired; klyro recall o/b --all lists them.", ""]), "", ""),
+      DATE,
+    );
+    expect(repos[0]?.lines).toEqual([]);
+    expect(repos[1]?.lines).toEqual([`a ${"`".repeat(7)} b`]);
+    expect(repos[1]?.moreRetired).toBe(2);
+    expect(repos[1]?.moreAdded).toBe(0);
+  });
+
+  it("names the line and the rule of each broken file", () => {
+    const ok = section("o/a", ["No facts to list."]);
+    expect(lineError(text(`# Klyro memory digest, 2026-12-09`, "", DIGEST_COST))).toMatch(/^line 1: /);
+    // Lines: 1-4 head, 5-9 o/a, 10 blank, 11 hello.
+    expect(lineError(text(...head, ...ok, "", "hello", "", ...section("o/b", ["No facts to list."])))).toMatch(/^line 11: /);
+    expect(lineError(text(...head, "## o/a", "", "No facts to list."))).toMatch(/^line 7: /);
+    expect(lineError(text(...head, ...section("o/a", ["```text", "a line"])))).toMatch(/^line \d+: facts block not closed$/);
+    expect(lineError(text(...head))).toMatch(/^line \d+: no repo section$/);
+    // The second heading is line 11.
+    expect(lineError(text(...head, ...ok, "", ...ok))).toBe("line 11: repo heading repeated");
+    expect(lineError(text(...head, "## o/a", "", "Since the first fact: 12345678901234567890 added, 0 retired, 0 recalls."))).toBe("line 7: count too large");
+  });
+
+  it("never puts the file's text in its error", () => {
+    const message = lineError(text("SECRET-LINE", "", DIGEST_COST));
+    expect(message).toMatch(/^line 1: /);
+    expect(message).not.toContain("SECRET-LINE");
+  });
+});
+
+describe("latestDigest", () => {
+  it("picks the newest real calendar date and ignores other names", async () => {
+    const paths = await tempPaths();
+    const dir = join(paths.stateDir, "reports");
+    expect(await latestDigest(paths.stateDir)).toBeUndefined();
+    await mkdir(dir, { recursive: true });
+    for (const name of ["memory-2026-12-08.md", "memory-2026-12-10.md", "memory-2026-02-30.md", "memory-notes.md", "scorecard-2026-12-11.md"]) await writeFile(join(dir, name), "x");
+    expect(await latestDigest(paths.stateDir)).toEqual({ file: join(dir, "memory-2026-12-10.md"), date: "2026-12-10" });
+    expect(digestDate("memory-2026-02-30.md")).toBeUndefined();
   });
 });

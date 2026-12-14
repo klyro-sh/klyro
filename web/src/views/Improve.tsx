@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from "react";
-import type { ActionResult, FindingRow, FrictionRow, ImproveView, TriageRunRow } from "../../../src/web/shared-admin";
+import type { ActionResult, FindingRow, FrictionRow, ImproveView, MemoryDigestView, TriageRunRow } from "../../../src/web/shared-admin";
 import { FINDINGS_SHOWN, HEALTH_COMMANDS } from "../../../src/web/shared-admin";
 import { actionCommand } from "../../../src/web/shared-actions";
 import { useActions } from "../action-dialog";
@@ -9,11 +9,14 @@ import { usePoll } from "../usePoll";
 /**
  * The self-improvement loop: what slowed sessions down (the friction log),
  * what the daily triage did with it and what that cost, the findings
- * sessions noticed outside their tickets, and the weekly scorecard.
+ * sessions noticed outside their tickets, the weekly scorecard, and the
+ * newest daily memory digest.
  */
 export function Improve() {
   // Reading what the triage spent walks its transcripts, so this view is read again when its files change, and polled only while the stream is down.
   const polled = usePoll(() => api<ImproveView>("/api/improve"), 300_000, { on: ["improve", "config"] });
+  // A new digest lands in reports/ (changed: improve); config covers memoryDigest.enabled.
+  const digest = usePoll(() => api<MemoryDigestView>("/api/improve/memory-digest"), 300_000, { on: ["improve", "config"] });
   const [result, setResult] = useState<ActionResult>();
   const [busy, setBusy] = useState(false);
   const [showHandled, setShowHandled] = useState(false);
@@ -114,8 +117,64 @@ export function Improve() {
               </article>
             )}
           </section>
+
+          <MemoryDigest data={digest.data} error={digest.error} />
         </>
       )}
+    </section>
+  );
+}
+
+/**
+ * The newest memory digest, as the server parsed it. Every value is a React
+ * text child: the lines are shown as written, never read as markdown or HTML.
+ */
+function MemoryDigest({ data, error }: { data: MemoryDigestView | undefined; error: string | undefined }) {
+  let body: ReactNode;
+  // As the page does: a failed poll shows only while there is nothing loaded to show.
+  if (error !== undefined && data === undefined) {
+    body = <p className="status error">Could not load the memory digest: {error}</p>;
+  } else if (data === undefined) {
+    body = <p className="muted">Loading…</p>;
+  } else {
+    body = (
+      <>
+        {!data.enabled && <p className="notice">The memory digest is off (memoryDigest.enabled). Turn it on in Settings, All settings.</p>}
+        {data.error !== undefined && <p className="status error">{data.error}</p>}
+        {data.digest === undefined && data.error === undefined && data.enabled && (
+          <p className="empty">No memory digest yet; the daily job writes one after {data.at} on a day a repo&apos;s memory changed enough.</p>
+        )}
+        {data.digest !== undefined && (
+          <article className="card" aria-label="Latest memory digest">
+            <p className="muted small">{data.digest.file}</p>
+            {data.digest.repos.map((r) => (
+              <div key={r.repo}>
+                <h3>{r.repo}</h3>
+                <p>
+                  Since {r.since}: {r.added} added, {r.retired} retired, {r.recalls} {r.recalls === 1 ? "recall" : "recalls"}.
+                </p>
+                {r.lines.length > 0 ? <pre className="log">{r.lines.join("\n")}</pre> : <p className="muted">No facts to list.</p>}
+                {r.moreAdded > 0 && (
+                  <p className="muted small">
+                    And {r.moreAdded} more added; <code>klyro recall {r.repo} --all</code> lists them.
+                  </p>
+                )}
+                {r.moreRetired > 0 && (
+                  <p className="muted small">
+                    And {r.moreRetired} more retired; <code>klyro recall {r.repo} --all</code> lists them.
+                  </p>
+                )}
+              </div>
+            ))}
+          </article>
+        )}
+      </>
+    );
+  }
+  return (
+    <section aria-labelledby="memory-digest">
+      <h2 id="memory-digest">Memory digest</h2>
+      {body}
     </section>
   );
 }

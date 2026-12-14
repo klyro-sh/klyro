@@ -140,6 +140,31 @@ export interface ImproveView {
   readonly findingsError?: string;
 }
 
+/** One repo's section of the newest memory digest. */
+export interface MemoryDigestRepo {
+  readonly repo: string;
+  readonly since: string;
+  readonly added: number;
+  readonly retired: number;
+  readonly recalls: number;
+  /** The block's lines as the file holds them, escaped. */
+  readonly lines: readonly string[];
+  readonly moreAdded: number;
+  readonly moreRetired: number;
+}
+
+/** The newest daily memory digest, read from `reports/memory-<date>.md`. */
+export interface MemoryDigestView {
+  /** `memoryDigest.enabled`. */
+  readonly enabled: boolean;
+  /** `memoryDigest.at`, HH:MM. */
+  readonly at: string;
+  /** The newest digest, when one exists and parses. */
+  readonly digest?: { readonly file: string; readonly date: string; readonly repos: readonly MemoryDigestRepo[] };
+  /** Why the newest digest could not be shown. */
+  readonly error?: string;
+}
+
 /** How many open findings the Improve page lists; `klyro finding list` prints them all. */
 export const FINDINGS_SHOWN = 200;
 

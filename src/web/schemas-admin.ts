@@ -8,6 +8,7 @@ import {
   type HealthView,
   type ImproveView,
   type JobsRun,
+  type MemoryDigestView,
   type PasskeyStatus,
   type RemoteView,
 } from "./shared-admin.js";
@@ -91,6 +92,28 @@ export const improveSchema = z
     findingsError: z.string().optional(),
   })
   .meta({ id: "ImproveView" });
+
+const count = z.number().int().min(0);
+const memoryDigestRepo = z
+  .strictObject({
+    repo: z.string(),
+    since: z.string(),
+    added: count,
+    retired: count,
+    recalls: count,
+    lines: z.array(z.string()),
+    moreAdded: count,
+    moreRetired: count,
+  })
+  .meta({ id: "MemoryDigestRepo" });
+export const memoryDigestSchema = z
+  .strictObject({
+    enabled: z.boolean(),
+    at: z.string(),
+    digest: z.strictObject({ file: z.string(), date: z.string(), repos: z.array(memoryDigestRepo) }).optional(),
+    error: z.string().optional(),
+  })
+  .meta({ id: "MemoryDigestView" });
 
 const configField = z
   .strictObject({
@@ -180,6 +203,7 @@ export type AdminSchemaChecks = [
   Assert<Matches<z.infer<typeof healthActionResultSchema>, ActionResult>>,
   Assert<Matches<NonNullable<z.infer<typeof jobsRunSchema>["run"]>, JobsRun>>,
   Assert<Matches<z.infer<typeof improveSchema>, ImproveView>>,
+  Assert<Matches<z.infer<typeof memoryDigestSchema>, MemoryDigestView>>,
   Assert<Matches<z.infer<typeof configViewSchema>, ConfigView>>,
   Assert<Matches<z.infer<typeof remoteViewSchema>, RemoteView>>,
   Assert<Matches<z.infer<typeof passkeyStatus>, PasskeyStatus>>,

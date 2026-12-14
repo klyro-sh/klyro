@@ -1775,6 +1775,36 @@
         }
       }
     },
+    "/improve/memory-digest": {
+      "get": {
+        "operationId": "getMemoryDigest",
+        "summary": "The newest daily memory digest, by repo",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDigestView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/config": {
       "get": {
         "operationId": "getConfig",
@@ -3886,6 +3916,101 @@
             "additionalProperties": false
           }
         },
+        "additionalProperties": false
+      },
+      "MemoryDigestRepo": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string"
+          },
+          "added": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "retired": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "recalls": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "moreAdded": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "moreRetired": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "repo",
+          "since",
+          "added",
+          "retired",
+          "recalls",
+          "lines",
+          "moreAdded",
+          "moreRetired"
+        ],
+        "additionalProperties": false
+      },
+      "MemoryDigestView": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "at": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "date": {
+                "type": "string"
+              },
+              "repos": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MemoryDigestRepo"
+                }
+              }
+            },
+            "required": [
+              "file",
+              "date",
+              "repos"
+            ],
+            "additionalProperties": false
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "at"
+        ],
         "additionalProperties": false
       },
       "NeedItem": {
