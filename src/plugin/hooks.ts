@@ -278,7 +278,7 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
     ),
     "klyro mcp is for the owner's own MCP client; read with the klyro CLI.",
   ],
-  [new RegExp(`${START}klyro\\s+remote\\s+(?:setup|off|enroll|keys)\\b`),"Remote access and its passkeys are the owner's to set up."],
+  [new RegExp(`${START}klyro\\s+remote\\s+(?:setup|off|enroll|keys)\\b`), "Remote access and its passkeys are the owner's to set up."],
   [new RegExp(`${START}gh\\s+auth\\s+(?:token\\b|status\\b.*\\s(?:--show-token|-t)(?=\\s|$))`), "A session never prints the GitHub token; gh and git use it themselves."],
   [
     new RegExp(`${GIT}(?:push\\b.*|remote\\s+(?:add|set-url)\\b.*)\\s(?:\\w[\\w+.-]*:\\/\\/(?:[^\\/\\s@]*@)?|[\\w.-]+@)(?!github\\.com[\\/:])[\\w.-]`),
