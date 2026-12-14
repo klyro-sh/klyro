@@ -24,7 +24,6 @@ import { promptBox, screenLines } from "../src/sessions/screen-redact.js";
 import type { SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
-import { AdminService, type AdminDeps } from "../src/web/admin.js";
 import { DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -1097,23 +1096,6 @@ describe("stall watchdog automatic fixes", () => {
     few.stallFixes.push(entry(now - MIN, "recent"), entry(now - 7 * 24 * 60 * MIN - 1, "old"), entry(now - 7 * 24 * 60 * MIN, "exactly 7 days"));
     await store.write(few, now);
     expect((await store.read()).stallFixes.map((f) => f.what)).toEqual(["recent", "exactly 7 days"]);
-  });
-
-  it("gives the Health page no fixes when clerk.json is missing or cannot be read", async () => {
-    const clock = new FakeClock();
-    const admin = (stateDir: string) =>
-      new AdminService({
-        clock,
-        stateDir,
-        health: async () => [],
-        passkeys: { read: async () => undefined },
-        clerkState: () => new ClerkStateStore(join(stateDir, "clerk.json")).read(),
-      } as Pick<AdminDeps, "clock" | "stateDir" | "health" | "passkeys" | "clerkState"> as AdminDeps);
-    expect((await admin(await tempDir()).health(false)).fixes).toEqual([]);
-    // A folder where the file should be: the read throws.
-    const broken = await tempDir();
-    await mkdir(join(broken, "clerk.json"));
-    expect((await admin(broken).health(false)).fixes).toEqual([]);
   });
 
   it("reads a clerk.json written without stallFixes, losing nothing else", async () => {

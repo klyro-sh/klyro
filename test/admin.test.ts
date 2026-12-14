@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig, parseConfig } from "../src/config.js";
@@ -12,6 +12,7 @@ import { FindingStore, findingsFile, type LoggedFinding } from "../src/findings.
 import { FrictionLog } from "../src/friction.js";
 import { MemoryStore, memoryFile } from "../src/memory.js";
 import { DIGEST_COST, digestFile, memoryDigest } from "../src/memory-digest.js";
+import { clerkStateStore } from "../src/context.js";
 import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import { reportsDir } from "../src/scorecard.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
@@ -104,7 +105,7 @@ async function serve(options: { stateName?: string } = {}) {
       await writeFile(log, "installed runner: every 15 minutes (launchd)\n", { flag: "a" });
     },
     friction: () => new FrictionLog({ stateDir, clock }).read(),
-    clerkState: () => new ClerkStateStore(join(stateDir, "clerk.json")).read(),
+    clerkState: () => clerkStateStore({ paths: { stateDir } }).read(),
     findings: new FindingStore({ stateDir, clock }),
     registry,
     triage: async () => ({ runs: [{ startedAt: clock.now() - 60_000, pending: 2, handled: { fixed: 1, pr: 0, issue: 0, duplicate: 0, declined: 1 }, acted: 1 }], paused: false, idleRuns: 0 }),
@@ -183,9 +184,13 @@ describe("Health", () => {
     expect((await s.api("/api/health/run", { action: "rm -rf" })).status).toBe(400);
   });
 
-  it("lists the stall watchdog's last 20 fixes, newest first, and none without a clerk.json", async () => {
+  it("lists the stall watchdog's last 20 fixes, newest first, and none when clerk.json is missing or cannot be read", async () => {
     const s = await serve();
     expect(healthSchema.parse((await s.api("/api/health")).body).fixes).toEqual([]);
+    // A folder where the file should be: the read throws, and the page still answers.
+    await mkdir(join(s.stateDir, "clerk.json"));
+    expect(healthSchema.parse((await s.api("/api/health?refresh=1")).body).fixes).toEqual([]);
+    await rm(join(s.stateDir, "clerk.json"), { recursive: true });
     const state = emptyState();
     for (let i = 0; i < 25; i += 1) {
       state.stallFixes.push({ at: s.clock.now() - (25 - i) * 60_000, session: "klyro-worker-o-r-2", track: "o/r#1", ticket: "o/r#2", pr: "o/r#9", head: "c".repeat(40), cause: "review-finding", action: "message", what: `fix ${i}`, outcome: "pending" });

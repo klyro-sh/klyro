@@ -92,6 +92,11 @@ export function trackRegistry(paths: KlyroPaths): TrackRegistry {
 }
 
 /** The small problems sessions noticed outside their ticket. */
+/** The clerk's state file, clerk.json: one place builds its store for the clerk, the janitor, the inbox and the Health page. */
+export function clerkStateStore(deps: { readonly paths: Pick<ContextDeps["paths"], "stateDir"> }): ClerkStateStore {
+  return new ClerkStateStore(klyroFiles.clerk(deps.paths.stateDir));
+}
+
 export function findingStore(deps: Pick<ContextDeps, "paths" | "clock">): FindingStore {
   return new FindingStore({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
 }
@@ -239,9 +244,9 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     config: async () => (await loadConfig(deps.paths.configFile)).config,
     settings: settingsService(deps),
     clock: deps.clock ?? systemClock,
-    escalations: async () => Object.values((await new ClerkStateStore(klyroFiles.clerk(deps.paths.stateDir)).read()).escalated),
+    escalations: async () => Object.values((await clerkStateStore(deps).read()).escalated),
     mergeHolds: async () => {
-      const state = await new ClerkStateStore(klyroFiles.clerk(deps.paths.stateDir)).read();
+      const state = await clerkStateStore(deps).read();
       return new Map(Object.keys(state.heldForMerge).map((key) => [key.toLowerCase(), state.tickets[key]?.pull?.pr]));
     },
   });
@@ -443,7 +448,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
       body: (pull) => readPull(client, pull).then((p) => p.body),
       viewer: async () => (login ??= (await fetchViewer(client)).login),
     },
-    state: new ClerkStateStore(klyroFiles.clerk(deps.paths.stateDir)),
+    state: clerkStateStore(deps),
     inbox: (await createInbox(deps)).inbox,
     stateDir: deps.paths.stateDir,
     clock,
@@ -463,7 +468,7 @@ export async function createJanitor(deps: ContextDeps): Promise<{ janitor: Janit
     config: config.janitor,
     sessions: await createSessionService(deps),
     registry: sessionRegistry(deps.paths),
-    clerkState: () => new ClerkStateStore(klyroFiles.clerk(deps.paths.stateDir)).read(),
+    clerkState: () => clerkStateStore(deps).read(),
     // The copies restore's track reads keep; read without calling GitHub.
     tracks: () => trackClosures(trackRegistry(deps.paths), new SearchCache({ dir: join(deps.paths.cacheDir, "graphql"), clock, spacingMs: 0 })),
     events: eventBus(deps),
