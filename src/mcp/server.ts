@@ -14,12 +14,12 @@ import { NoTokenError, TokenTimeoutError } from "../github/token.js";
 import type { FrictionInput } from "../commands/extras.js";
 import type { FindingInput } from "../commands/findings.js";
 import type { LoggedFinding } from "../findings.js";
-import { FINDING_PRIORITIES, findingState } from "../findings.js";
+import { FINDING_PRIORITIES, findingState, parsePriority, parseWhere } from "../findings.js";
 import { FRICTION_STATUSES, HANDLES } from "../friction.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { renderBrief } from "../tickets/brief.js";
 import { type Ticket, whyNotStartable } from "../tickets/model.js";
-import { formatIssueRef, type IssueRef, IssueRefError, parseIssueRef } from "../tickets/ref.js";
+import { formatIssueRef, type IssueRef, IssueRefError, parseIssueRef, parseRepoName } from "../tickets/ref.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import { hasUnsafeChar, safeText } from "../text.js";
@@ -222,7 +222,27 @@ function firstLine(error: Error): string {
   return line(error.message.split("\n")[0] ?? "");
 }
 
+/** A refused input that names the field it came from, so a client knows which argument to fix. */
+class FieldError extends InvalidRequest {
+  constructor(
+    readonly field: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Runs a check on one input, and names that input when it refuses it. The message stays the check's own. */
+function checkField<T>(field: string, check: () => T): T {
+  try {
+    return check();
+  } catch (error) {
+    throw new FieldError(field, (error as Error).message);
+  }
+}
+
 function toolError(error: unknown, field: string | null, internal: string): ToolError {
+  if (error instanceof FieldError) return { code: "invalid_input", field: error.field, retryable: false, message: firstLine(error) };
   if (error instanceof IssueRefError || error instanceof InvalidRequest || error instanceof InputError) {
     return { code: "invalid_input", field, retryable: false, message: firstLine(error) };
   }
@@ -420,6 +440,10 @@ export function createMcpServer(services: McpServices): McpServer {
     },
     ({ repo, what, priority, where }) =>
       answer(findingAddOutput, null, WRITE_INTERNAL, async () => {
+        // The same checks addFinding runs, here first so the answer names the field that failed.
+        checkField("repo", () => parseRepoName(repo));
+        checkField("priority", () => parsePriority(priority));
+        checkField("where", () => parseWhere(where));
         const { finding, repeat } = await services.addFinding({ repo, what, priority, where });
         return { id: finding.id, repeat, state: findingState(finding) };
       }),
@@ -445,7 +469,9 @@ export function createMcpServer(services: McpServices): McpServer {
     ({ what, workaround, cause, status, detail, byOwner }) =>
       answer(frictionAddOutput, null, WRITE_INTERNAL, async () => {
         // The triage writes its own `handles F-…` marker; one written here would hide another entry from it.
-        if (HANDLES.test(what.trim())) throw new InputError("what must not be a triage marker (handles F-…)");
+        if (HANDLES.test(what.trim())) throw new FieldError("what", "what must not be a triage marker (handles F-…)");
+        // addFriction refuses this too, with the same message; here the answer also names the field.
+        if (byOwner === true && status !== undefined && status !== "open") throw new FieldError("status", "--by-owner entries are open");
         const { id, hint } = await services.addFriction({ what, workaround, cause, status, detail, byOwner });
         return { id, hint: hint ?? null };
       }),

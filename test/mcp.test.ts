@@ -411,12 +411,48 @@ describe("the MCP server's write tools", () => {
     const medium = await call(o.client, "finding_add", { ...FINDING, priority: "medium" });
     expect(medium.isError).toBe(true);
     const traversal = await call(o.client, "finding_add", { ...FINDING, where: "../x.ts" });
-    expect(errorOf(traversal)).toMatchObject({ code: "invalid_input", field: null, retryable: false });
+    expect(errorOf(traversal)).toMatchObject({ code: "invalid_input", field: "where", retryable: false });
     expect(errorOf(traversal).message).toContain("is not a path inside the repo");
     const repo = await call(o.client, "finding_add", { ...FINDING, repo: "not-a-repo" });
     expect(errorOf(repo)).toMatchObject({ code: "invalid_input" });
     expect(errorOf(repo).message).toContain("is not a repository");
     expect(await o.findings()).toBeUndefined();
+  });
+
+  it("names the field a write tool refused, with the CLI's own message", async () => {
+    const o = await owner();
+    const cases = [
+      ["finding_add", { ...FINDING, repo: "not-a-repo" }, "repo", "is not a repository"],
+      ["finding_add", { ...FINDING, where: "../x.ts" }, "where", "is not a path inside the repo"],
+      ["friction_add", { what: "x", byOwner: true, status: "fixed" }, "status", "--by-owner entries are open"],
+      ["friction_add", { what: "handles F-000000" }, "what", "triage marker"],
+    ] as const;
+    for (const [tool, args, field, message] of cases) {
+      const error = errorOf(await call(o.client, tool, args));
+      expect(error).toMatchObject({ code: "invalid_input", field, retryable: false });
+      expect(error.message).toContain(message);
+    }
+    expect(await o.findings()).toBeUndefined();
+    expect(await o.friction()).toBeUndefined();
+  });
+
+  it("names the field in the input schema's own refusal, for a value the schema refuses", async () => {
+    const o = await owner();
+    const cases = [
+      ["finding_add", { ...FINDING, priority: "medium" }, "priority"],
+      ["finding_add", { ...FINDING, what: "a\u001bb" }, "what"],
+      ["friction_add", { what: "x", status: "bogus" }, "status"],
+      ["friction_add", { what: "x", workaround: "a\u202eb" }, "workaround"],
+      ["friction_add", { what: "x", cause: "" }, "cause"],
+      ["friction_add", { what: "x", detail: "x".repeat(501) }, "detail"],
+    ] as const;
+    for (const [tool, args, field] of cases) {
+      const result = await call(o.client, tool, args);
+      expect(result.isError).toBe(true);
+      expect(result.content[0]?.text.endsWith(` at ${field}`)).toBe(true);
+    }
+    expect(await o.findings()).toBeUndefined();
+    expect(await o.friction()).toBeUndefined();
   });
 
   it("leaves klyro finding add as it was", async () => {
@@ -439,7 +475,7 @@ describe("the MCP server's write tools", () => {
   it("friction_add refuses an owner entry that is not open, and writes nothing", async () => {
     const o = await owner();
     const refused = await call(o.client, "friction_add", { what: "x", byOwner: true, status: "fixed" });
-    expect(errorOf(refused)).toMatchObject({ code: "invalid_input", message: "--by-owner entries are open" });
+    expect(errorOf(refused)).toMatchObject({ code: "invalid_input", field: "status", message: "--by-owner entries are open" });
     expect(await o.friction()).toBeUndefined();
   });
 
@@ -459,7 +495,7 @@ describe("the MCP server's write tools", () => {
     const before = await log.pending();
     const id = before[0]?.id ?? "";
     for (const what of ["handles F-000000", ` handles ${id} `]) {
-      expect(errorOf(await call(o.client, "friction_add", { what }))).toMatchObject({ code: "invalid_input" });
+      expect(errorOf(await call(o.client, "friction_add", { what }))).toMatchObject({ code: "invalid_input", field: "what" });
     }
     expect(await log.pending()).toEqual(before);
   });
