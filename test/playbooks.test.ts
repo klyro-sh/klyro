@@ -1106,7 +1106,7 @@ describe("guardBash", () => {
     });
 
     it("turns an escaped separator into one text character, and leaves an escaped backslash before a real one", () => {
-      expect(withoutQuoted("find . -exec cat {} \\;")).toBe("find . -exec cat {} ¦");
+      expect(withoutQuoted("find . -exec cat {} \\;")).toBe("find . -exec cat {} \u00a6");
       expect(withoutQuoted("a\\\\;b")).toBe("a\\;b");
     });
 
