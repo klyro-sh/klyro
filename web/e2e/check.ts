@@ -92,7 +92,8 @@ async function loadServer(): Promise<ServerModule> {
   return mod as ServerModule;
 }
 
-const server = await loadServer();
+/** Set first thing in main, so a load failure is reported like any other error. */
+let server: ServerModule;
 
 /** Problems with the run itself: an API request with no fixture, or one the views should never send. */
 const runErrors: string[] = [];
@@ -237,6 +238,7 @@ async function views(browser: Browser): Promise<string[]> {
 }
 
 async function main(): Promise<number> {
+  server = await loadServer();
   const known: KnownIssue[] = KnownIssues.parse(JSON.parse(await readFile(`${E2E_DIR}known-issues.json`, "utf8")));
   const used = new Set<KnownIssue>();
   const problems: string[] = [];
