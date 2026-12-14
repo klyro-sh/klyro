@@ -267,6 +267,8 @@ export const WORKER_DENY: readonly string[] = [
   "Bash(klyro clerk*)",
   "Bash(klyro role *)",
   "Bash(klyro janitor*)",
+  // Asking for or revoking a standing folder-trust approval is the owner's and the manager's.
+  "Bash(klyro repo-trust *)",
   // The MCP server is for the owner's own client; a session reads the same with the CLI.
   "Bash(klyro mcp*)",
   "Bash(*dist/bin.js mcp*)",

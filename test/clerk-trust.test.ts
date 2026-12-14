@@ -9,6 +9,7 @@ import { DecisionError, DecisionStore } from "../src/decisions/store.js";
 import { StatusConflictError } from "../src/github/issues.js";
 import { JOBS } from "../src/install.js";
 import { Clerk, type ClerkReport } from "../src/pipeline/clerk.js";
+import { repoTrustQuestion, standingApproval } from "../src/pipeline/repo-trust.js";
 import { ClerkStateStore } from "../src/pipeline/state.js";
 import { TRUST_RETRY_MS, trustDecisionId } from "../src/pipeline/trust.js";
 import { activityFile } from "../src/sessions/activity.js";
@@ -1023,6 +1024,19 @@ describe("clerk.json trust entries", () => {
 
   it("allows one retry within one clerk period", () => {
     expect(TRUST_RETRY_MS).toBe(JOBS.find((j) => j.name === "clerk")!.intervalSeconds! * 1000);
+  });
+});
+
+describe("a standing folder-trust approval", () => {
+  it("Inert: an active signed approval for the repo leaves the per-folder question as it is", async () => {
+    const w = await world();
+    const { decision } = await w.inbox.post(repoTrustQuestion("o/r", TRACK, w.clock.now()), { clerk: true });
+    await w.sign(decision.posted.id, "standing");
+    expect(await standingApproval(w.inbox, "o/r", w.clock.now())).toMatchObject({ state: "active" });
+    const wr = await w.worker();
+    await w.run();
+    expect((await w.store.get(w.idOf(wr))).status).toBe("open");
+    expect(w.tmux.keysOf(W)).toEqual([]);
   });
 });
 

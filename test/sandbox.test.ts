@@ -188,6 +188,9 @@ describe("buildSessionSettings", () => {
     expect(EXCLUDED_COMMANDS.some((c) => c.includes("finding promote"))).toBe(false);
     // The whole overlaps command: options before `accept` would slip past a narrower rule.
     expect(WORKER_DENY).toContain("Bash(klyro overlaps*)");
+    // Asking for or revoking a standing folder-trust approval is the owner's and the manager's.
+    expect(WORKER_DENY).toContain("Bash(klyro repo-trust *)");
+    expect(EXCLUDED_COMMANDS.filter((c) => c.includes("repo-trust"))).toEqual([]);
     expect(EXCLUDED_COMMANDS.filter((c) => c.includes("overlaps"))).toEqual([]);
     // Excluded commands name a subcommand, never a whole program, and none of them is denied.
     for (const pattern of EXCLUDED_COMMANDS) {

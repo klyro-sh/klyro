@@ -9,6 +9,7 @@ import { formatReport, runDoctor } from "./doctor.js";
 import { registerBriefCommands } from "./commands/briefs.js";
 import { registerCheckCommands } from "./commands/checks.js";
 import { registerDecisionCommands } from "./commands/decisions.js";
+import { registerRepoTrustCommands } from "./commands/repo-trust.js";
 import { registerPipelineCommands } from "./commands/pipeline.js";
 import { registerSessionCommands, registerWorkerCommands } from "./commands/sessions.js";
 import { registerTrackCommands } from "./commands/tracks.js";
@@ -218,6 +219,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
     stdin: deps.stdin ?? readStdin,
     ...(deps.untilStopped !== undefined ? { untilStopped: deps.untilStopped } : {}),
   });
+  registerRepoTrustCommands(program, deps, { out: deps.out, fail: deps.fail });
 
   return program;
 }

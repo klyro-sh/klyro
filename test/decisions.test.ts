@@ -249,6 +249,10 @@ describe("trust-folder decisions", () => {
     expect(needsSignature(trust, true)).toBe(true);
     expect(needsSignature(merge, false)).toBe(false);
     expect(needsSignature(merge, true)).toBe(true);
+    // A standing folder-trust approval is loosen-access, yet signed whatever the switch says.
+    const repoTrust = { posted: { askFirst: "loosen-access", repoTrust: { repo: "o/r", expiresAt: "2026-01-31T00:00:00.000Z" } } } as unknown as Decision;
+    expect(needsSignature(repoTrust, false)).toBe(true);
+    expect(needsSignature({ posted: { askFirst: "loosen-access" } } as unknown as Decision, false)).toBe(false);
   });
 
   it("accepts a complete trust decision and refuses each broken one", () => {

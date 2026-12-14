@@ -3,7 +3,7 @@ import type { EventBus } from "../events/bus.js";
 import { parseIssueRef, sameIssue } from "../tickets/ref.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
-import { type BlindPick, type Decision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
+import { type BlindPick, type Decision, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
 import { batchKindProblem, batchShapeProblem, checkSignedAnswer, type PasskeyStore, type SignatureCheck, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
 import { DecisionError, type DecisionStore } from "./store.js";
@@ -82,6 +82,9 @@ export class Inbox {
     if (options.clerk !== true && isTrustInput(input)) {
       throw new DecisionError('only Klyro\'s clerk asks the owner to trust a folder; a session cannot post an "askFirst": "trust-folder" decision');
     }
+    if (options.clerk !== true && isRepoTrustInput(input)) {
+      throw new DecisionError("only Klyro asks for a standing folder-trust approval (klyro repo-trust ask); a session cannot post one");
+    }
     if (options.clerk !== true && isAcceptInput(input)) {
       throw new DecisionError(`only Klyro's clerk asks the owner to accept a result; a session cannot post a decision whose id starts with "accept-"`);
     }
@@ -151,7 +154,9 @@ export class Inbox {
           ...(answered.posted.pr !== undefined ? { pr: answered.posted.pr } : {}),
           detail: isTrustDecision(answered)
             ? trustAnsweredDetail(id, answered, request.chosen)
-            : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature !== undefined ? "; signed with the owner's passkey" : ""}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
+            : isRepoTrustDecision(answered)
+              ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}) for the standing folder-trust approval of ${answered.posted.repoTrust?.repo ?? ""}. Klyro's clerk uses it; nothing to do.`
+              : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature !== undefined ? "; signed with the owner's passkey" : ""}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
         },
       ]);
     } catch {
@@ -221,6 +226,13 @@ function isTrustInput(input: unknown): boolean {
   if (input === null || typeof input !== "object") return false;
   const value = input as Record<string, unknown>;
   return value.askFirst === "trust-folder" || value.trust !== undefined;
+}
+
+/** Whether input someone wants to post is a standing folder-trust approval, or claims its id prefix. */
+function isRepoTrustInput(input: unknown): boolean {
+  if (input === null || typeof input !== "object") return false;
+  const value = input as Record<string, unknown>;
+  return value.repoTrust !== undefined || (typeof value.id === "string" && value.id.trim().toLowerCase().startsWith("repo-trust-"));
 }
 
 /** Whether a posted decision claims the clerk's result-acceptance id prefix, in any case. */

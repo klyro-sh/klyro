@@ -1,0 +1,121 @@
+import { createHash } from "node:crypto";
+import type { Inbox } from "../decisions/inbox.js";
+import type { Decision } from "../decisions/model.js";
+
+/**
+ * A standing folder-trust approval: the owner's signed permission for the
+ * clerk to answer the folder-trust prompt in a repository's new worker
+ * folders for 30 days (SPEC "Decision inbox"). It is a decision under
+ * `repoTrustDecisionId(repo)`; the latest one under that id is the record.
+ * Nothing here writes a file: the decision store does, and Klyro never writes
+ * Claude Code's own files. The clerk does not use it yet (klyro-sh/klyro#110).
+ */
+
+export const REPO_TRUST_DAYS = 30;
+export const REPO_TRUST_MS = REPO_TRUST_DAYS * 24 * 60 * 60_000;
+
+/** The option the owner signs to grant the approval, and the one that ends it. */
+export const STANDING = "standing";
+export const ASK_EACH_TIME = "ask-each-time";
+
+/** The effect text of the option the owner signed (decision repo-level-folder-trust), word for word. */
+export const STANDING_EFFECT =
+  "One signed answer lets the clerk answer the prompt for this repo's new worker folders for 30 days, with no new question each time. Every folder still passes all of today's checks: Klyro's own worktree, a live worker record, the real prompt. A folder that holds project settings files still asks you. You can revoke it from the inbox or the CLI. Klyro writes no Claude Code file.";
+
+/** `owner/repo`, as GitHub names allow, with a repo part other than `.` and `..`. */
+const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+
+/** Whether `text` names a repository as `owner/repo`. */
+export function isRepoName(text: string): boolean {
+  if (!REPO.test(text)) return false;
+  const repo = text.slice(text.indexOf("/") + 1);
+  return repo !== "." && repo !== "..";
+}
+
+/** The decision id of a repository's standing approval: `repo-trust-` and 16 hex characters. */
+export function repoTrustDecisionId(repo: string): string {
+  return `repo-trust-${createHash("sha256").update(repo.toLowerCase()).digest("hex").slice(0, 16)}`;
+}
+
+/** The decision `klyro repo-trust ask` posts for `repo` on `track`, at `now`. */
+export function repoTrustQuestion(repo: string, track: string, now: number) {
+  const name = repo.toLowerCase();
+  const [owner = "", short = ""] = name.split("/");
+  const expiresAt = new Date(now + REPO_TRUST_MS).toISOString();
+  return {
+    id: repoTrustDecisionId(name),
+    track,
+    session: "clerk",
+    kind: "approval" as const,
+    askFirst: "loosen-access" as const,
+    repoTrust: { repo: name, expiresAt },
+    question: `Let the clerk trust new worker folders of \`${name}\` until ${expiresAt.slice(0, 10)}?`,
+    why: "Trusting a folder lets Claude Code load its project settings and hooks. A standing approval lets the clerk answer the folder-trust prompt for this repo's new worker folders without asking you each time.",
+    evidence: [
+      { fact: `Worker folders of \`${name}\` are \`<state>/worktrees/${owner}/${short}/<n>\`, one per ticket.`, source: "Workspaces.worktreePath (src/sessions/git.ts)" },
+      {
+        fact: "A folder holding .claude/settings.json, .claude/settings.local.json or .mcp.json still asks you.",
+        source: "the clerk's checks (src/pipeline/trust.ts, klyro-sh/klyro#110)",
+      },
+      { fact: `The approval ends at ${expiresAt}, or when you revoke it.`, source: "the decision's repoTrust.expiresAt" },
+    ],
+    options: [
+      {
+        id: STANDING,
+        label: "Trust new worker folders for 30 days",
+        effect: STANDING_EFFECT,
+        example: `You sign once for ${name}. Workers on its next tickets start without stopping, but a worktree whose branch adds .mcp.json asks you.`,
+      },
+      {
+        id: ASK_EACH_TIME,
+        label: "Ask for each folder",
+        effect: "The clerk asks you once per worker folder, as before. Choosing this after the other option ends the standing approval.",
+        example: `Each new worker of ${name} waits at the folder-trust prompt until you answer its own question.`,
+      },
+    ],
+    recommended: STANDING,
+    recommendedBecause: "You chose standing approvals per repository (decision repo-level-folder-trust); every folder still passes the per-folder checks.",
+    meanwhile: "The clerk asks you for each worker folder, as before.",
+  };
+}
+
+/** Where a repository's standing approval stands; only `active` lets the clerk trust a folder. */
+export type StandingApproval =
+  | { readonly state: "none" }
+  | { readonly state: "revoked"; readonly id: string; readonly at: string; readonly reason: string }
+  | { readonly state: "open"; readonly id: string }
+  | { readonly state: "not-signed"; readonly id: string; readonly why: string }
+  | { readonly state: "ask-each-time"; readonly id: string; readonly at: string }
+  | { readonly state: "other-repo"; readonly id: string; readonly names: string }
+  | { readonly state: "expired"; readonly id: string; readonly expiresAt: string }
+  | { readonly state: "active"; readonly id: string; readonly repo: string; readonly signedAt: string; readonly expiresAt: string };
+
+type InboxReader = Pick<Inbox, "store" | "viewOf">;
+
+/**
+ * The standing approval of `repo` at `now`, read fresh from the decision
+ * files every call: only the latest decision under its id counts, and its
+ * signature is checked again from the files.
+ */
+export async function standingApproval(inbox: InboxReader, repo: string, now: number): Promise<StandingApproval> {
+  const latest = await inbox.store.latest(repoTrustDecisionId(repo));
+  return approvalOf(inbox, latest, repo.toLowerCase(), now);
+}
+
+/** The state `latest` gives the approval of `repo`, the first that applies. */
+export async function approvalOf(inbox: Pick<Inbox, "viewOf">, latest: Decision | undefined, repo: string, now: number): Promise<StandingApproval> {
+  if (latest === undefined) return { state: "none" };
+  const id = latest.posted.id;
+  if (latest.status === "withdrawn") return { state: "revoked", id, at: latest.withdrawn?.at ?? latest.postedAt, reason: latest.withdrawn?.reason ?? "" };
+  const answer = latest.answer;
+  if (latest.status !== "answered" || answer === undefined) return { state: "open", id };
+  const signature = (await inbox.viewOf(latest)).signature;
+  if (signature.state !== "signed") return { state: "not-signed", id, why: signature.state === "invalid" ? signature.why : "the answer is not signed" };
+  if (answer.chosen !== STANDING) return { state: "ask-each-time", id, at: answer.at };
+  const trust = latest.posted.repoTrust;
+  if (trust === undefined || trust.repo !== repo) return { state: "other-repo", id, names: trust?.repo ?? "" };
+  const ends = Date.parse(trust.expiresAt);
+  // The signature covers expiresAt, but a term longer than the owner's 30 days is never honoured.
+  if (!(now < ends) || ends - Date.parse(latest.postedAt) > REPO_TRUST_MS) return { state: "expired", id, expiresAt: trust.expiresAt };
+  return { state: "active", id, repo, signedAt: answer.at, expiresAt: trust.expiresAt };
+}

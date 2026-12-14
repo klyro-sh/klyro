@@ -13,6 +13,7 @@ import {
   decisionFile,
   defaultId,
   digestOf,
+  isRepoTrustDecision,
   parseDecision,
   type PostedDecision,
   postSchema,
@@ -197,6 +198,8 @@ export class DecisionStore {
   async acted(id: string, chosen: string): Promise<Decision> {
     return this.locked(async () => {
       const decision = await this.get(id);
+      // Acting would freeze the answer and block withdrawing it, so the owner could no longer revoke it.
+      if (isRepoTrustDecision(decision)) throw new DecisionError(`${id} is a standing folder-trust approval; it is never marked acted on`);
       if (decision.status !== "answered" || decision.answer === undefined) throw new DecisionError(`${id} has no answer yet`);
       if (decision.answer.chosen !== chosen) {
         throw new DecisionError(`${id} is now answered "${decision.answer.chosen}", not "${chosen}"; read it again`);

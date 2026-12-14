@@ -1,0 +1,355 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { buildProgram } from "../src/cli.js";
+import { createInbox, klyroFiles, trackRegistry } from "../src/context.js";
+import { Inbox } from "../src/decisions/inbox.js";
+import { digestOf, isRepoTrustDecision, postProblems } from "../src/decisions/model.js";
+import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
+import { DecisionStore } from "../src/decisions/store.js";
+import { guardBash } from "../src/plugin/hooks.js";
+import { REPO_TRUST_MS, repoTrustDecisionId, repoTrustQuestion, STANDING_EFFECT, standingApproval } from "../src/pipeline/repo-trust.js";
+import { WORKER_DENY } from "../src/sessions/sandbox.js";
+import { parseIssueRef } from "../src/tickets/ref.js";
+import { FakeClock, tempPaths } from "./helpers.js";
+import { SoftAuthenticator } from "./soft-authenticator.js";
+
+const ID = repoTrustDecisionId("o/r");
+const MIN = 60_000;
+
+/** The effect text of the option the owner signed in decision repo-level-folder-trust. */
+const SIGNED_EFFECT =
+  "One signed answer lets the clerk answer the prompt for this repo's new worker folders for 30 days, with no new question each time. Every folder still passes all of today's checks: Klyro's own worktree, a live worker record, the real prompt. A folder that holds project settings files still asks you. You can revoke it from the inbox or the CLI. Klyro writes no Claude Code file.";
+
+async function world() {
+  const paths = await tempPaths();
+  const clock = new FakeClock();
+  const tracks = trackRegistry(paths);
+  await tracks.add(parseIssueRef("o/r#1"), new Date(clock.now()));
+  const deps = {
+    env: {},
+    paths,
+    run: async () => ({ code: 0, stdout: "", stderr: "" }),
+    clock,
+  };
+  const passkeys = new PasskeyStore(klyroFiles.passkey(paths.stateDir));
+  const signer = new Signer({ passkeys, clock, origin: "http://localhost:6767" });
+  const key = new SoftAuthenticator();
+  await signer.register(key.register(await signer.registrationOptions()) as never);
+  const inbox = async () => (await createInbox(deps)).inbox;
+  const store = new DecisionStore({ dir: join(paths.stateDir, "decisions"), clock });
+
+  /** Runs `klyro …`; resolves with its output, rejects with its error. */
+  const klyro = async (...args: string[]) => {
+    let output = "";
+    let failed = false;
+    const program = buildProgram({
+      ...deps,
+      out: (text) => {
+        output += text;
+      },
+      fail: () => {
+        failed = true;
+      },
+      interactive: async () => 0,
+      stdin: async () => "",
+      untilStopped: async () => {},
+    });
+    program.exitOverride();
+    await program.parseAsync(["node", "klyro", ...args]);
+    return failed ? `${output}[failed]` : output;
+  };
+  /** The owner's passkey-signed answer, given on the page. */
+  const signature = async (id: string, chosen: string) => {
+    const decision = await store.get(id);
+    const options = await signer.answerOptions(decision, chosen, "");
+    return signer.verifyAnswer(decision, chosen, "", key.sign(options) as never);
+  };
+  const sign = async (id: string, chosen: string) => store.answer(id, { chosen, by: "page", signature: await signature(id, chosen) });
+  const file = (id: string) => join(paths.stateDir, "decisions", `${id}.json`);
+  const readJson = async (id: string) => JSON.parse(await readFile(file(id), "utf8"));
+  const writeJson = (id: string, value: unknown) => writeFile(file(id), JSON.stringify(value));
+  const approval = async (repo = "o/r") => standingApproval(await inbox(), repo, clock.now());
+  return { paths, clock, tracks, store, signer, key, inbox, klyro, signature, sign, file, readJson, writeJson, approval };
+}
+
+describe("klyro repo-trust ask", () => {
+  it("posts a signed-only loosen-access decision with the owner's signed effect text", async () => {
+    const w = await world();
+    const out = await w.klyro("repo-trust", "ask", "o/r");
+    const [id, posted] = out.trim().split("\n");
+    expect(id).toMatch(/^repo-trust-[0-9a-f]{16}$/);
+    expect(id).toBe(ID);
+    expect(posted).toMatch(/^Posted\. Sign it in the inbox:/);
+    const json = await w.readJson(ID);
+    expect(json.posted).toMatchObject({
+      askFirst: "loosen-access",
+      session: "clerk",
+      track: "o/r#1",
+      repoTrust: { repo: "o/r", expiresAt: new Date(w.clock.now() + 30 * 24 * 60 * MIN).toISOString() },
+    });
+    expect(json.posted.ticket).toBeUndefined();
+    expect(json.posted.options.map((o: { id: string }) => o.id)).toEqual(["standing", "ask-each-time"]);
+    expect(json.posted.options[0].effect).toBe(SIGNED_EFFECT);
+    expect(STANDING_EFFECT).toBe(SIGNED_EFFECT);
+  });
+
+  it("is always signed, even on a track that turned signatures off", async () => {
+    const w = await world();
+    await w.tracks.setSwitch(parseIssueRef("o/r#1"), "requireSignature", "false");
+    await w.klyro("repo-trust", "ask", "o/r");
+    expect((await (await w.inbox()).view(ID)).needsSignature).toBe(true);
+    await expect(w.klyro("decision", "answer", ID, "standing")).rejects.toThrow(/asks before "loosen-access"/);
+  });
+
+  it("refuses bad arguments and tracks", async () => {
+    const w = await world();
+    await w.tracks.add(parseIssueRef("o/s#1"), new Date(w.clock.now()));
+    await expect(w.klyro("repo-trust", "ask", "nope")).rejects.toThrow('"nope" is not owner/repo');
+    await expect(w.klyro("repo-trust", "ask", "o/..")).rejects.toThrow('"o/.." is not owner/repo');
+    await expect(w.klyro("repo-trust", "ask", "x/y")).rejects.toThrow("no registered track is in x/y; name one with --track <owner/repo#n>");
+    await expect(w.klyro("repo-trust", "ask", "o/r", "--track", "o/r#9")).rejects.toThrow("o/r#9 is not a registered track");
+    await expect(w.klyro("repo-trust", "ask", "o/r", "--track", "o/s#1")).rejects.toThrow("o/s#1 is not in o/r");
+    expect(await w.store.latest(ID)).toBeUndefined();
+  });
+
+  it("refuses while one is open, active or answered ask-each-time", async () => {
+    const w = await world();
+    await w.klyro("repo-trust", "ask", "o/r");
+    await expect(w.klyro("repo-trust", "ask", "o/r")).rejects.toThrow(new RegExp(`^${ID} already asks about o/r; answer it at http://localhost:\\d+/decisions$`));
+    await w.sign(ID, "standing");
+    await expect(w.klyro("repo-trust", "ask", "o/r")).rejects.toThrow(`${ID} already lets the clerk trust new worker folders of o/r until `);
+    await w.sign(ID, "ask-each-time");
+    await expect(w.klyro("repo-trust", "ask", "o/r")).rejects.toThrow(`${ID}: you chose to be asked for each folder; change that answer in the inbox`);
+    expect((await w.store.get(ID)).status).toBe("answered");
+    expect(await w.store.latest(ID)).toMatchObject({ posted: { id: ID } });
+  });
+
+  it("asks again after a revoke, and after expiry withdraws the old one first", async () => {
+    const w = await world();
+    await w.klyro("repo-trust", "ask", "o/r");
+    await w.sign(ID, "standing");
+    await w.klyro("repo-trust", "revoke", "o/r");
+    expect((await w.klyro("repo-trust", "ask", "o/r")).split("\n")[0]).toBe(`${ID}-2`);
+    // The first one still carries a valid signed standing answer, but only the latest counts.
+    expect((await (await w.inbox()).view(ID)).signature.state).toBe("signed");
+    expect(await w.approval()).toEqual({ state: "open", id: `${ID}-2` });
+    await w.sign(`${ID}-2`, "standing");
+    expect(await w.approval()).toMatchObject({ state: "active", id: `${ID}-2` });
+
+    w.clock.advance(REPO_TRUST_MS);
+    expect((await w.klyro("repo-trust", "ask", "o/r")).split("\n")[0]).toBe(`${ID}-3`);
+    expect(await w.store.get(`${ID}-2`)).toMatchObject({ status: "withdrawn", withdrawn: { reason: "asked again" } });
+    expect(await w.approval()).toEqual({ state: "open", id: `${ID}-3` });
+  });
+
+  it("withdraws an unsigned answer before asking again", async () => {
+    const w = await world();
+    await w.klyro("repo-trust", "ask", "o/r");
+    await w.store.answer(ID, { chosen: "standing", by: "page" });
+    expect(await w.approval()).toMatchObject({ state: "not-signed" });
+    expect((await w.klyro("repo-trust", "ask", "o/r")).split("\n")[0]).toBe(`${ID}-2`);
+    expect((await w.store.get(ID)).withdrawn?.reason).toBe("asked again");
+  });
+});
+
+describe("posting one", () => {
+  it("refuses klyro decision post and a session's post", async () => {
+    const w = await world();
+    const question = repoTrustQuestion("o/r", "o/r#1", w.clock.now());
+    const message = "only Klyro asks for a standing folder-trust approval (klyro repo-trust ask); a session cannot post one";
+    const input = join(w.paths.stateDir, "q.json");
+    await writeFile(input, JSON.stringify(question));
+    await expect(w.klyro("decision", "post", "--file", input)).rejects.toThrow(message);
+    // The id prefix alone is refused too.
+    const { repoTrust: _rt, ...bare } = question;
+    await expect((await w.inbox()).post(bare)).rejects.toThrow(message);
+    expect(await w.store.latest(ID)).toBeUndefined();
+  });
+
+  it("reports each broken rule", () => {
+    const question = repoTrustQuestion("o/r", "o/r#1", Date.UTC(2026, 0, 1));
+    expect(postProblems(question)).toEqual([]);
+    expect(postProblems({ ...question, session: "worker-x" })).toContain('session: a repo-trust decision is posted by "clerk"');
+    expect(postProblems({ ...question, askFirst: "merge" })).toContain('askFirst: a repo-trust decision asks before "loosen-access"');
+    expect(postProblems({ ...question, ticket: "o/r#2" })).toContain("ticket: a repo-trust decision names no ticket");
+    expect(postProblems({ ...question, pr: "o/r#3" })).toContain("pr: a repo-trust decision names no pr");
+    expect(postProblems({ ...question, id: "trust-x" })).toContain('id: a repo-trust decision has an id that starts with "repo-trust-"');
+    const { repoTrust: _rt, ...bare } = question;
+    expect(postProblems({ ...bare, id: "repo-trust-x" })).toContain('repoTrust: a decision whose id starts with "repo-trust-" has repoTrust');
+    expect(postProblems({ ...question, repoTrust: { ...question.repoTrust, repo: "o/.." } }).length).toBeGreaterThan(0);
+    expect(postProblems({ ...question, repoTrust: { ...question.repoTrust, repo: "O/R" } }).length).toBeGreaterThan(0);
+  });
+});
+
+describe("standingApproval", () => {
+  it("goes from none to open to active, and follows a changed answer", async () => {
+    const w = await world();
+    expect(await w.approval()).toEqual({ state: "none" });
+    await w.klyro("repo-trust", "ask", "o/r");
+    expect(await w.approval()).toEqual({ state: "open", id: ID });
+    const signed = await w.sign(ID, "standing");
+    const expiresAt = new Date(w.clock.now() + REPO_TRUST_MS).toISOString();
+    expect(await w.approval()).toEqual({ state: "active", id: ID, repo: "o/r", signedAt: signed.answer?.at, expiresAt });
+    expect(await w.approval("O/R")).toMatchObject({ state: "active" });
+    expect(await w.approval("o/s")).toEqual({ state: "none" });
+    w.clock.advance(MIN);
+    const changed = await w.sign(ID, "ask-each-time");
+    expect(await w.approval()).toEqual({ state: "ask-each-time", id: ID, at: changed.answer?.at });
+  });
+
+  it("expires exactly at expiresAt, and on a term longer than 30 days", async () => {
+    const w = await world();
+    await w.klyro("repo-trust", "ask", "o/r");
+    await w.sign(ID, "standing");
+    const expiresAt = new Date(w.clock.now() + REPO_TRUST_MS).toISOString();
+    w.clock.advance(REPO_TRUST_MS - MIN);
+    expect(await w.approval()).toMatchObject({ state: "active" });
+    w.clock.advance(MIN);
+    expect(await w.approval()).toEqual({ state: "expired", id: ID, expiresAt });
+
+    const l = await world();
+    await l.klyro("repo-trust", "ask", "o/r");
+    const json = await l.readJson(ID);
+    const longer = new Date(l.clock.now() + REPO_TRUST_MS + MIN).toISOString();
+    json.posted.repoTrust.expiresAt = longer;
+    json.digest = digestOf(json.posted);
+    await l.writeJson(ID, json);
+    await l.sign(ID, "standing");
+    expect((await (await l.inbox()).view(ID)).signature.state).toBe("signed");
+    expect(await l.approval()).toEqual({ state: "expired", id: ID, expiresAt: longer });
+  });
+
+  it("never counts an unsigned, copied or batch signature", async () => {
+    const w = await world();
+    await w.klyro("repo-trust", "ask", "o/r");
+    const answer = { chosen: "standing", note: "", at: new Date(w.clock.now()).toISOString(), by: "page" };
+    const forge = async (extra: Record<string, unknown>) => {
+      const json = await w.readJson(ID);
+      await w.writeJson(ID, { ...json, status: "answered", answer: { ...answer, ...extra } });
+    };
+    await forge({});
+    expect(await w.approval()).toMatchObject({ state: "not-signed", why: "the answer is not signed" });
+
+    // A signature over another repository's approval.
+    await w.tracks.add(parseIssueRef("o/s#1"), new Date(w.clock.now()));
+    await w.klyro("repo-trust", "ask", "o/s");
+    const other = await w.signature(repoTrustDecisionId("o/s"), "standing");
+    await forge({ signature: other });
+    expect(await w.approval()).toMatchObject({ state: "not-signed" });
+
+    // Its own valid signature, dressed up as a batch answer.
+    await forge({});
+    const own = await w.signature(ID, "standing");
+    await forge({ signature: { ...own, batch: [{ id: ID, digest: (await w.store.get(ID)).digest, chosen: "standing" }] } });
+    expect(await w.approval()).toMatchObject({ state: "not-signed", why: "a batch answer counts only on a trust decision" });
+    // The same signature without the batch counts.
+    await forge({ signature: own });
+    expect(await w.approval()).toMatchObject({ state: "active" });
+  });
+
+  it("gives other-repo when the latest decision names another repository", async () => {
+    const w = await world();
+    const question = repoTrustQuestion("o/s", "o/r#1", w.clock.now());
+    await (await w.inbox()).post({ ...question, id: ID }, { clerk: true });
+    await w.sign(ID, "standing");
+    expect(await w.approval()).toEqual({ state: "other-repo", id: ID, names: "o/s" });
+  });
+});
+
+describe("klyro repo-trust revoke", () => {
+  it("revokes an active approval once, and klyro decision withdraw revokes too", async () => {
+    const w = await world();
+    await w.klyro("repo-trust", "ask", "o/r");
+    await w.sign(ID, "standing");
+    expect(await w.klyro("repo-trust", "revoke", "o/r")).toBe(`Revoked ${ID}. The clerk asks you for each new worker folder of o/r again.\n`);
+    expect(await w.approval()).toMatchObject({ state: "revoked", id: ID, reason: "revoked by the owner (klyro repo-trust revoke)" });
+    expect(await w.klyro("repo-trust", "revoke", "o/r")).toBe("No standing folder-trust approval for o/r to revoke.\n");
+
+    await w.klyro("repo-trust", "ask", "o/r");
+    await w.sign(`${ID}-2`, "standing");
+    await w.klyro("decision", "withdraw", `${ID}-2`, "--reason", "x");
+    expect(await w.approval()).toMatchObject({ state: "revoked", id: `${ID}-2`, reason: "x" });
+  });
+
+  it("says so when there is nothing to revoke", async () => {
+    const w = await world();
+    expect(await w.klyro("repo-trust", "revoke", "o/r")).toBe("No standing folder-trust approval for o/r to revoke.\n");
+  });
+});
+
+describe("never acted on", () => {
+  it("refuses store.acted and klyro decision acted", async () => {
+    const w = await world();
+    await w.klyro("repo-trust", "ask", "o/r");
+    await w.sign(ID, "standing");
+    await expect(w.store.acted(ID, "standing")).rejects.toThrow(`${ID} is a standing folder-trust approval; it is never marked acted on`);
+    await expect(w.klyro("decision", "acted", ID, "standing")).rejects.toThrow(/never marked acted on/);
+    expect((await w.store.get(ID)).acted).toBeUndefined();
+    expect(isRepoTrustDecision(await w.store.get(ID))).toBe(true);
+  });
+});
+
+describe("klyro repo-trust list", () => {
+  it("lists each repository's state", async () => {
+    const w = await world();
+    expect(await w.klyro("repo-trust", "list")).toBe("No standing folder-trust approvals.\n");
+    await w.klyro("repo-trust", "ask", "o/r");
+    await w.sign(ID, "standing");
+    const expiresAt = new Date(w.clock.now() + REPO_TRUST_MS).toISOString();
+    const active = await w.klyro("repo-trust", "list");
+    expect(active.startsWith(`o/r  ACTIVE  ${ID}`)).toBe(true);
+    expect(active).toContain(`expires ${expiresAt}`);
+    await w.klyro("repo-trust", "revoke", "o/r");
+    expect(await w.klyro("repo-trust", "list")).toMatch(new RegExp(`^o/r  REVOKED  ${ID}  `));
+  });
+});
+
+describe("the answer's event", () => {
+  it("tells the manager there is nothing to do", async () => {
+    const w = await world();
+    await w.klyro("repo-trust", "ask", "o/r");
+    const appended: Array<{ detail?: string }> = [];
+    const passkeys = new PasskeyStore(klyroFiles.passkey(w.paths.stateDir));
+    const inbox = new Inbox({
+      store: w.store,
+      passkeys,
+      registry: w.tracks,
+      events: { append: async (_ref: unknown, events: readonly { detail?: string }[]) => void appended.push(...events) } as never,
+      blindPick: async () => ({ state: "failed", error: "off" }),
+      url: "http://localhost:6767/decisions",
+      now: () => w.clock.now(),
+    });
+    const decision = await w.store.get(ID);
+    const options = await w.signer.answerOptions(decision, "standing", "");
+    await inbox.answer(ID, { chosen: "standing", by: "page", assertion: w.key.sign(options) as never }, w.signer);
+    expect(appended).toHaveLength(1);
+    expect(appended[0]?.detail).toContain("for the standing folder-trust approval of o/r");
+    expect(appended[0]?.detail).toContain("nothing to do");
+  });
+});
+
+describe("who may run it", () => {
+  it("denies it to a worker, in its settings and its guard", () => {
+    expect(WORKER_DENY).toContain("Bash(klyro repo-trust *)");
+    for (const command of ["klyro repo-trust ask o/r", "klyro repo-trust revoke o/r", "klyro repo-trust list"]) {
+      expect(guardBash(command, "worker")).toBeDefined();
+    }
+  });
+
+  it("lets the manager run it", () => {
+    expect(guardBash("klyro repo-trust ask o/r", "manager")).toBeUndefined();
+  });
+
+  it("is in the manager playbook as the owner's to end", async () => {
+    const skill = await readFile(join(import.meta.dirname, "..", "plugin", "skills", "manager", "SKILL.md"), "utf8");
+    expect(skill).toContain("A `repo-trust-` decision is the owner's standing approval: never withdraw it or mark it acted on.");
+  });
+
+  it("writes no file of its own", async () => {
+    for (const path of ["src/pipeline/repo-trust.ts", "src/commands/repo-trust.ts"]) {
+      const text = await readFile(join(import.meta.dirname, "..", path), "utf8");
+      expect(text).not.toMatch(/writeFile|appendFile|mkdir|symlink|rename|copyFile|\.claude\.json/);
+    }
+  });
+});
