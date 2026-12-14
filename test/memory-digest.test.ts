@@ -5,9 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import type * as fsutil from "../src/fsutil.js";
 import { type Fact, MemoryStore, memoryFile } from "../src/memory.js";
-import { DIGEST_COST, type DigestRepo, digestDate, digestFile, digestStateFile, latestDigest, parseDigest } from "../src/memory-digest.js";
+import { DIGEST_COST, digestDate, digestFile, digestStateFile, latestDigest, parseDigest } from "../src/memory-digest.js";
 import { type Runner, runProcess } from "../src/exec.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
+import type { MemoryDigestRepo } from "../src/web/shared-admin.js";
 
 /** Faults armed by single tests: each runs before the real call and may throw. */
 const fault = vi.hoisted(() => ({
@@ -749,7 +750,7 @@ describe("parseDigest", () => {
     const written = await k.report();
     const repos = parseDigest(written, DATE);
     expect(repos.map((r) => r.repo)).toEqual(["o/a", "o/b"]);
-    const [a, bRepo] = repos as [DigestRepo, DigestRepo];
+    const [a, bRepo] = repos as [MemoryDigestRepo, MemoryDigestRepo];
     expect({ ...a, lines: a.lines.length }).toEqual({ repo: "o/a", since: "the first fact", added: 3, retired: 0, recalls: 0, lines: 3, moreAdded: 0, moreRetired: 0 });
     expect({ ...bRepo, lines: bRepo.lines.length }).toEqual({ repo: "o/b", since: "the first fact", added: 25, retired: 1, recalls: 0, lines: 21, moreAdded: 5, moreRetired: 0 });
     // Each line is the block's own line, as written.

@@ -10,6 +10,7 @@ import { reportsDir } from "./scorecard.js";
 import { localDate } from "./snapshot.js";
 import { safeText } from "./text.js";
 import { parseRepoName } from "./tickets/ref.js";
+import type { MemoryDigestRepo } from "./web/shared-admin.js";
 
 /**
  * The daily repo memory digest: once a day, for each repo whose memory changed
@@ -380,20 +381,6 @@ export async function latestDigest(stateDir: string): Promise<{ file: string; da
   return newest === undefined ? undefined : { file: digestFile(stateDir, newest), date: newest };
 }
 
-/** One repo's section of a digest, as `parseDigest` reads it. */
-export interface DigestRepo {
-  readonly repo: string;
-  /** `the first fact`, or the last digest's time such as `2026-12-09 10:00 UTC`. */
-  readonly since: string;
-  readonly added: number;
-  readonly retired: number;
-  readonly recalls: number;
-  /** The block's lines as written; none for `No facts to list.`. */
-  readonly lines: readonly string[];
-  readonly moreAdded: number;
-  readonly moreRetired: number;
-}
-
 const SINCE_LINE = /^Since (.+): (\d+) added, (\d+) retired, (\d+) recalls?\.$/;
 const OPEN_FENCE = /^(`{3,})text$/;
 const MORE_LINE = /^And (\d+) more (added|retired); klyro recall \S+ --all lists them\.$/;
@@ -402,7 +389,7 @@ const MORE_LINE = /^And (\d+) more (added|retired); klyro recall \S+ --all lists
  * Reads one digest file exactly as `memoryDigest` writes it. Anything else
  * throws `line <n>: <rule>`; the message never holds the file's own text.
  */
-export function parseDigest(text: string, date: string): DigestRepo[] {
+export function parseDigest(text: string, date: string): MemoryDigestRepo[] {
   const lines = text.split("\n");
   function fail(index: number, rule: string): never {
     throw new Error(`line ${index + 1}: ${rule}`);
@@ -421,7 +408,7 @@ export function parseDigest(text: string, date: string): DigestRepo[] {
     moreAdded?: number;
     moreRetired?: number;
   }
-  const repos: DigestRepo[] = [];
+  const repos: MemoryDigestRepo[] = [];
   const seen = new Set<string>();
   let current: Draft | undefined;
   let fence: string | undefined;
