@@ -3,7 +3,9 @@ import { sep } from "node:path";
 import type { Command } from "commander";
 import { createTrackService, settingsService, trackRegistry, type ContextDeps } from "../context.js";
 import { whyNotStartable } from "../tickets/model.js";
-import { formatIssueRef, parseIssueRef, parseRepo, sameIssue } from "../tickets/ref.js";
+import { formatTicketRef, parseTicketRef, sameTicket } from "../refs.js";
+import { refsAsJson } from "../github/ref-json.js";
+import { githubParts, parseRepo } from "../github/refs.js";
 import { STATUSES } from "../tickets/status.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
@@ -42,9 +44,9 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .command("add <issue>")
     .description("Run a parent issue as a track here: labels it klyro:track and registers it")
     .action(async (issue: string) => {
-      const ref = parseIssueRef(issue);
+      const ref = parseTicketRef(issue);
       const { view, added } = await (await service()).add(ref);
-      print(added ? `Added ${formatIssueRef(ref)} as a track.` : `${formatIssueRef(ref)} was already a track.`);
+      print(added ? `Added ${formatTicketRef(ref)} as a track.` : `${formatTicketRef(ref)} was already a track.`);
       print(formatTrack(view));
     });
 
@@ -52,9 +54,9 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .command("remove <issue>")
     .description("Stop running a track here and remove its klyro:track label; tickets keep their labels")
     .action(async (issue: string) => {
-      const ref = parseIssueRef(issue);
+      const ref = parseTicketRef(issue);
       const removed = await (await service()).remove(ref);
-      print(removed ? `Removed ${formatIssueRef(ref)}.` : `${formatIssueRef(ref)} is not a track here.`);
+      print(removed ? `Removed ${formatTicketRef(ref)}.` : `${formatTicketRef(ref)} is not a track here.`);
     });
 
   track
@@ -63,9 +65,9 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .option("--json", "print as JSON")
     .action(async (options: { json?: boolean }) => {
       const entries = await trackRegistry(deps.paths).list();
-      if (options.json) return print(JSON.stringify(entries.map((e) => ({ ...e, ref: formatIssueRef(e.ref) })), null, 2));
+      if (options.json) return print(JSON.stringify(entries.map((e) => ({ ...e, ref: formatTicketRef(e.ref) })), null, 2));
       if (entries.length === 0) return print("No tracks yet. `klyro track add owner/repo#123` adds one.");
-      for (const entry of entries) print(`${formatIssueRef(entry.ref)}  ${formatSwitches(entry.switches)}`);
+      for (const entry of entries) print(`${formatTicketRef(entry.ref)}  ${formatSwitches(entry.switches)}`);
     });
 
   track
@@ -75,16 +77,16 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .action(async (issue: string | undefined, options: { json?: boolean }) => {
       const svc = await service();
       if (issue !== undefined) {
-        const view = await svc.read(parseIssueRef(issue));
-        return print(options.json ? JSON.stringify(view, null, 2) : formatTrack(view));
+        const view = await svc.read(parseTicketRef(issue));
+        return print(options.json ? JSON.stringify(view, refsAsJson, 2) : formatTrack(view));
       }
       const all = await svc.readAll();
       if (options.json) {
-        return print(JSON.stringify(all.map((r) => ({ ...r, error: r.error?.message })), null, 2));
+        return print(JSON.stringify(all.map((r) => ({ ...r, error: r.error?.message })), refsAsJson, 2));
       }
       if (all.length === 0) return print("No tracks yet. `klyro track add owner/repo#123` adds one.");
       const blocks = all.map((r) =>
-        r.view ? formatTrack(r.view) : `${formatIssueRef(r.entry.ref)}  could not be read: ${safeText(r.error?.message ?? "")}`,
+        r.view ? formatTrack(r.view) : `${formatTicketRef(r.entry.ref)}  could not be read: ${safeText(r.error?.message ?? "")}`,
       );
       print(blocks.join("\n\n"));
       if (all.some((r) => r.error)) io.fail();
@@ -94,9 +96,9 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .command("set <issue> <switch> <value>")
     .description("Set a track switch: autoMerge, requireSignature, scenarioBeforeMerge, requireBriefReview, paused, readyFloor, qualityGate, holdNewDependencies")
     .action(async (issue: string, name: string, value: string) => {
-      const ref = parseIssueRef(issue);
-      const { switches } = await settingsService(deps).setSwitch(formatIssueRef(ref), name, value, "cli");
-      print(`${formatIssueRef(ref)}  ${formatSwitches(switches)}`);
+      const ref = parseTicketRef(issue);
+      const { switches } = await settingsService(deps).setSwitch(formatTicketRef(ref), name, value, "cli");
+      print(`${formatTicketRef(ref)}  ${formatSwitches(switches)}`);
     });
 
   const ticket = program.command("ticket").description("Read and move tickets");
@@ -106,15 +108,15 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .description("Show one ticket: status, blockers and its track")
     .option("--json", "print as JSON")
     .action(async (issue: string, options: { json?: boolean }) => {
-      const result = await (await service()).readTicket(parseIssueRef(issue));
-      if (options.json) return print(JSON.stringify(result, null, 2));
+      const result = await (await service()).readTicket(parseTicketRef(issue));
+      if (options.json) return print(JSON.stringify(result, refsAsJson, 2));
       const t = result.ticket;
-      print(`${formatIssueRef(t.ref)}  ${safeText(t.title)}`);
+      print(`${formatTicketRef(t.ref)}  ${safeText(t.title)}`);
       print(`  ${safeText(t.url)}`);
       print(`  status: ${t.status}${t.statusProblem ? ` (! ${safeText(t.statusProblem)})` : ""}`);
-      print(`  track: ${result.parent ? formatIssueRef(result.parent) : "none (not a sub-issue)"}`);
+      print(`  track: ${result.parent ? formatTicketRef(result.parent) : "none (not a sub-issue)"}`);
       if (t.blockedBy.length > 0) {
-        print(`  blocked by: ${t.blockedBy.map((b) => `${formatIssueRef(b.ref)}${b.closed ? " (closed)" : ""}`).join(", ")}`);
+        print(`  blocked by: ${t.blockedBy.map((b) => `${formatTicketRef(b.ref)}${b.closed ? " (closed)" : ""}`).join(", ")}`);
       }
       print(`  startable: ${whyNotStartable(t) ?? "yes"}`);
     });
@@ -126,28 +128,29 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .requiredOption("--body-file <file>", "a file with the issue body: what is wrong, the evidence, and the fix")
     .option("--repo <owner/repo>", "the repo to open it in; the track's own by default")
     .action(async (track: string, options: { title: string; bodyFile: string; repo?: string }) => {
-      const parent = parseIssueRef(track);
-      const repo = options.repo === undefined ? parent : parseRepo(options.repo);
+      const parent = parseTicketRef(track);
+      const home = githubParts(parent);
+      const repo = options.repo === undefined ? home : parseRepo(options.repo);
       // Only where a fix belongs: the track's own repo, and on the triage's track (selfImprovement.track) also the
       // repo Klyro's fixes go to. Checked before GitHub is called.
       const { selfImprovement } = (await loadConfig(deps.paths.configFile)).config;
-      const triageTrack = selfImprovement.track !== null && sameIssue(parseIssueRef(selfImprovement.track), parent);
-      const allowed = [`${parent.owner}/${parent.repo}`, ...(triageTrack ? [selfImprovement.repo] : [])];
+      const triageTrack = selfImprovement.track !== null && sameTicket(parseTicketRef(selfImprovement.track), parent);
+      const allowed = [`${home.owner}/${home.repo}`, ...(triageTrack ? [selfImprovement.repo] : [])];
       if (!allowed.some((r) => r.toLowerCase() === `${repo.owner}/${repo.repo}`.toLowerCase())) {
         const also = triageTrack ? ` or ${selfImprovement.repo} (selfImprovement.repo)` : "";
-        throw new Refusal(`a ticket on ${formatIssueRef(parent)} goes in ${parent.owner}/${parent.repo}${also}, not ${repo.owner}/${repo.repo}`);
+        throw new Refusal(`a ticket on ${formatTicketRef(parent)} goes in ${home.owner}/${home.repo}${also}, not ${repo.owner}/${repo.repo}`);
       }
       const body = await readFile(await bodyFileHere(options.bodyFile, deps.cwd ?? process.cwd()), "utf8");
       const ref = await (await service()).addTicket(parent, options.title, body, repo);
-      print(`${formatIssueRef(ref)} is a new ticket on ${formatIssueRef(parent)}.`);
+      print(`${formatTicketRef(ref)} is a new ticket on ${formatTicketRef(parent)}.`);
     });
 
   ticket
     .command("status <issue> <status>")
     .description(`Set a ticket's status label: ${STATUSES.join(", ")}`)
     .action(async (issue: string, status: string) => {
-      const ref = parseIssueRef(issue);
+      const ref = parseTicketRef(issue);
       await (await service()).setStatusChecked(ref, status);
-      print(`${formatIssueRef(ref)} is now ${status}.`);
+      print(`${formatTicketRef(ref)} is now ${status}.`);
     });
 }

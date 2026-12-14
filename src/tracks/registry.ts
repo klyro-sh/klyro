@@ -4,8 +4,7 @@ import { z } from "zod";
 import { type Clock, systemClock } from "../clock.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
-import { parseTicketRef } from "../refs.js";
-import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue } from "../tickets/ref.js";
+import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
 
 /**
  * The switches as stored: only those the owner set. Kept free of defaults so
@@ -62,7 +61,7 @@ const fileSchema = z.strictObject({
 type RegistryFile = z.infer<typeof fileSchema>;
 
 export interface TrackEntry {
-  readonly ref: IssueRef;
+  readonly ref: TicketRef;
   readonly addedAt: string;
   readonly switches: TrackSwitches;
 }
@@ -89,38 +88,38 @@ export class TrackRegistry {
     return (await this.read()).tracks.map(toEntry);
   }
 
-  async get(ref: IssueRef): Promise<TrackEntry | undefined> {
-    return (await this.list()).find((entry) => sameIssue(entry.ref, ref));
+  async get(ref: TicketRef): Promise<TrackEntry | undefined> {
+    return (await this.list()).find((entry) => sameTicket(entry.ref, ref));
   }
 
   /** Adds a track; returns false when it was already there. */
-  add(ref: IssueRef, now: Date): Promise<boolean> {
+  add(ref: TicketRef, now: Date): Promise<boolean> {
     return this.locked(() => this.addLocked(ref, now));
   }
 
-  private async addLocked(ref: IssueRef, now: Date): Promise<boolean> {
+  private async addLocked(ref: TicketRef, now: Date): Promise<boolean> {
     const data = await this.read();
-    if (data.tracks.some((entry) => sameIssue(parseIssueRef(entry.ref), ref))) return false;
-    data.tracks.push({ ref: formatIssueRef(ref), addedAt: now.toISOString(), switches: {} });
+    if (data.tracks.some((entry) => sameTicket(parseTicketRef(entry.ref), ref))) return false;
+    data.tracks.push({ ref: formatTicketRef(ref), addedAt: now.toISOString(), switches: {} });
     await this.write(data);
     return true;
   }
 
   /** Removes a track; returns false when it was not there. */
-  remove(ref: IssueRef): Promise<boolean> {
+  remove(ref: TicketRef): Promise<boolean> {
     return this.locked(() => this.removeLocked(ref));
   }
 
-  private async removeLocked(ref: IssueRef): Promise<boolean> {
+  private async removeLocked(ref: TicketRef): Promise<boolean> {
     const data = await this.read();
-    const kept = data.tracks.filter((entry) => !sameIssue(parseIssueRef(entry.ref), ref));
+    const kept = data.tracks.filter((entry) => !sameTicket(parseTicketRef(entry.ref), ref));
     if (kept.length === data.tracks.length) return false;
     await this.write({ ...data, tracks: kept });
     return true;
   }
 
   /** Sets one switch. `value` is read as JSON (true, false, 3). */
-  setSwitch(ref: IssueRef, name: string, value: string): Promise<TrackSwitches> {
+  setSwitch(ref: TicketRef, name: string, value: string): Promise<TrackSwitches> {
     return this.locked(() => this.setSwitchLocked(ref, name, value));
   }
 
@@ -129,13 +128,13 @@ export class TrackRegistry {
     return withLock(`${this.file}.lock`, { clock: this.clock, waitMs: 30_000, retryMs: 50 }, fn);
   }
 
-  private async setSwitchLocked(ref: IssueRef, name: string, value: string): Promise<TrackSwitches> {
+  private async setSwitchLocked(ref: TicketRef, name: string, value: string): Promise<TrackSwitches> {
     if (!(SWITCH_NAMES as string[]).includes(name)) {
       throw new RegistryError(`"${name}" is not a track switch; use one of ${SWITCH_NAMES.join(", ")}`);
     }
     const data = await this.read();
-    const entry = data.tracks.find((item) => sameIssue(parseIssueRef(item.ref), ref));
-    if (entry === undefined) throw new RegistryError(`${formatIssueRef(ref)} is not a track here; add it first`);
+    const entry = data.tracks.find((item) => sameTicket(parseTicketRef(item.ref), ref));
+    if (entry === undefined) throw new RegistryError(`${formatTicketRef(ref)} is not a track here; add it first`);
     let parsed: unknown;
     try {
       parsed = JSON.parse(value);
@@ -177,7 +176,7 @@ export class TrackRegistry {
 
 function toEntry(entry: RegistryFile["tracks"][number]): TrackEntry {
   return {
-    ref: parseIssueRef(entry.ref),
+    ref: parseTicketRef(entry.ref),
     addedAt: entry.addedAt,
     switches: withDefaults(entry.switches),
   };

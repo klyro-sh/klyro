@@ -7,7 +7,7 @@
 
 import { createHash } from "node:crypto";
 import { dropUnsafe } from "../text.js";
-import { formatIssueRef, type IssueRef } from "./ref.js";
+import { ticketIdentity, type TicketRef } from "../refs.js";
 
 export const BRIEF_START = "<!-- klyro:brief -->";
 export const BRIEF_END = "<!-- /klyro:brief -->";
@@ -215,8 +215,8 @@ export function extractBrief(body: string): ExtractedBrief {
  * names it, and the issue body keeps it. The issue is part of the input, so
  * a reviewed block copied into another issue does not match there.
  */
-export function briefHash(brief: Brief, ref: IssueRef): string {
-  return createHash("sha256").update(`${formatIssueRef(ref).toLowerCase()}\n${renderBrief(brief)}`).digest("hex");
+export function briefHash(brief: Brief, ref: TicketRef): string {
+  return createHash("sha256").update(`${ticketIdentity(ref)}\n${renderBrief(brief)}`).digest("hex");
 }
 
 /**
