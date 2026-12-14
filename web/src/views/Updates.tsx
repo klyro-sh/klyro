@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ChangeEntry, UpdatesView } from "../../../src/web/shared";
+import { AUTO_SKIP_THRESHOLD, type ChangeEntry, type UpdatesView } from "../../../src/web/shared";
 import { ago, api } from "../api";
 import { usePoll } from "../usePoll";
 
@@ -116,7 +116,7 @@ function Summary({ data, busy, onUpdate }: { data: UpdatesView; busy: "check" | 
 function AutoLine({ auto }: { auto: UpdatesView["auto"] | undefined }) {
   if (auto === undefined) return null;
   const minutes = `every ${auto.intervalMinutes} minute${auto.intervalMinutes === 1 ? "" : "s"}`;
-  const troubled = auto.failed !== undefined || auto.skips >= 3;
+  const troubled = auto.failed !== undefined || auto.skips >= AUTO_SKIP_THRESHOLD;
   return (
     <>
       {auto.enabled ? (

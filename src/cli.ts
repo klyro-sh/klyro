@@ -164,7 +164,8 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
         deps.out("klyro update: pick one of --scheduled, --auto, --from-page\n");
         return deps.fail();
       }
-      if (auto && !/^[0-9a-f]{40}$/.test(options.auto ?? "")) {
+      // A full commit id: SHA-1 (40) or SHA-256 (64) hex, as `git rev-parse @{u}` prints it.
+      if (auto && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(options.auto ?? "")) {
         deps.out("klyro update: --auto needs a commit sha\n");
         return deps.fail();
       }

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { KlyroConfig } from "./config.js";
 import type { Runner } from "./exec.js";
+import { AUTO_SKIP_THRESHOLD } from "./web/shared.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { withLock } from "./lock.js";
 import { PREVIOUS_DIR, short } from "./update.js";
@@ -17,7 +18,7 @@ import { type AutoUpdateView, type IsAlive, LAUNCH_LOG, UPDATE_FILES, updateDir,
  */
 
 /** Consecutive counted skips after which `klyro doctor` warns. */
-export const SKIP_THRESHOLD = 3;
+export const SKIP_THRESHOLD = AUTO_SKIP_THRESHOLD;
 /** A tick may fire a little early; this slack keeps a 10-minute setting from skipping every other tick. */
 const DUE_SLACK_MS = 60_000;
 /** How long a writer of auto.json waits for the other one. */
@@ -135,8 +136,8 @@ export function nextCheckAt(state: AutoState, intervalMinutes: number): string |
  * too: only a run that succeeds resets them, so a run that keeps failing for
  * a reason other than the build still reaches the doctor's threshold.
  */
-function withOutcome(state: AutoState, outcome: AutoOutcome, message: string): AutoState {
-  const counted = outcome === "skipped" && message !== RUNNING_MESSAGE;
+function withOutcome(state: AutoState, outcome: AutoOutcome, message: string, countsAsSkip: boolean): AutoState {
+  const counted = outcome === "skipped" && countsAsSkip;
   const skips = counted ? state.skips + 1 : outcome === "skipped" || outcome === "started" ? state.skips : 0;
   return { ...state, last: { outcome, message }, skips, ...(counted ? { skipReason: message } : {}) };
 }
@@ -204,16 +205,18 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
         }
       }
     }
-    return withOutcome({ ...current, lastCheckAt: checkedAt }, outcome, message);
+    // Only the skip for a running update does not count.
+    const countsAsSkip = decided.uncounted !== true;
+    return withOutcome({ ...current, lastCheckAt: checkedAt }, outcome, message, countsAsSkip);
   });
   const last = written?.last;
   return { line: `auto update: ${redactUrl(last?.message ?? "")}`, ...(last !== undefined ? { outcome: last.outcome } : {}) };
 }
 
 /** Steps 3 to 8 of the tick: the outcome, or the commit to update to. */
-async function decide(deps: AutoUpdateDeps): Promise<{ outcome: AutoOutcome; message: string; target?: string }> {
+async function decide(deps: AutoUpdateDeps): Promise<{ outcome: AutoOutcome; message: string; target?: string; uncounted?: true }> {
   const alive = deps.alive;
-  if (await updateRunning(deps.stateDir, alive)) return { outcome: "skipped", message: RUNNING_MESSAGE };
+  if (await updateRunning(deps.stateDir, alive)) return { outcome: "skipped", message: RUNNING_MESSAGE, uncounted: true };
   const service = new UpdatesService({
     root: deps.root,
     stateDir: deps.stateDir,
@@ -242,12 +245,15 @@ async function ranSince(deps: AutoUpdateDeps, since: string): Promise<boolean> {
   if (await updateRunning(deps.stateDir, deps.alive)) return true;
   const sinceMs = Date.parse(since);
   try {
-    const status = JSON.parse(await readFile(join(updateDir(deps.stateDir), UPDATE_FILES.status), "utf8")) as { startedAt?: unknown };
-    return typeof status.startedAt === "string" && Date.parse(status.startedAt) >= sinceMs;
+    const status = startedSchema.safeParse(JSON.parse(await readFile(join(updateDir(deps.stateDir), UPDATE_FILES.status), "utf8")));
+    return status.success && Date.parse(status.data.startedAt) >= sinceMs;
   } catch {
     return false;
   }
 }
+
+/** The one field of status.json the tick reads: when the last run started. */
+const startedSchema = z.object({ startedAt: z.string() });
 
 /** What a `klyro update` run records in auto.json when it ends. */
 export type RunRecord =

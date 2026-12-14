@@ -503,6 +503,11 @@ describe("klyro update --scheduled and --auto", () => {
     const root = await cloneAt();
     const bad = await cli(root, paths, ["--auto", "abc"]);
     expect(bad).toMatchObject({ out: "klyro update: --auto needs a commit sha\n", failed: true });
+    for (const sha of ["a".repeat(41), "A".repeat(40), "a".repeat(63)]) {
+      expect((await cli(root, paths, ["--auto", sha])).out, sha).toBe("klyro update: --auto needs a commit sha\n");
+    }
+    // A SHA-256 clone's commit id is taken.
+    expect((await cli(root, await tempPaths(), ["--auto", "a".repeat(64)])).out).not.toContain("needs a commit sha");
     for (const args of [["--scheduled", "--auto", first], ["--auto", first, "--from-page"], ["--scheduled", "--force"], ["--auto", first, "--force"]]) {
       expect(await cli(root, paths, args), args.join(" ")).toMatchObject({ out: "klyro update: pick one of --scheduled, --auto, --from-page\n", failed: true });
     }

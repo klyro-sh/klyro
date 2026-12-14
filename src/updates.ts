@@ -1,6 +1,7 @@
 import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readChanges } from "./changelog.js";
+import { configSchema } from "./config.js";
 import type { Clock } from "./clock.js";
 import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
@@ -163,7 +164,7 @@ export interface UpdatesDeps {
   readonly auto?: () => Promise<AutoUpdateView>;
 }
 
-const AUTO_OFF: AutoUpdateView = { enabled: false, intervalMinutes: 30, skips: 0 };
+const AUTO_OFF: AutoUpdateView = { enabled: false, intervalMinutes: configSchema.parse({}).updates.intervalMinutes, skips: 0 };
 
 export class UpdateRefused extends Error {
   constructor(message: string) {

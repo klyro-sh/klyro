@@ -424,6 +424,9 @@ export interface UpdatesView {
   readonly auto: AutoUpdateView;
 }
 
+/** Consecutive counted skips after which auto update warns (`klyro doctor`, Needs you, the Updates page). */
+export const AUTO_SKIP_THRESHOLD = 3;
+
 /** Auto update's settings and state, from the config and update/auto.json. */
 export interface AutoUpdateView {
   readonly enabled: boolean;
