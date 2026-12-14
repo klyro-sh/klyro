@@ -525,7 +525,7 @@ describe("worker.small", () => {
 
   it("refuses a session's curl to the roles routes", () => {
     const reason =
-      "Only the owner answers decisions, changes settings, runs maintenance and takes the page's actions on tracks, sessions, tickets, findings, jobs and away mode, on the inbox page.";
+      "Only the owner answers decisions, changes settings and roles, runs maintenance and takes the page's actions on tracks, sessions, tickets, findings, jobs and away mode, on the inbox page.";
     const body = `-H 'X-Klyro: 1' -d '{"kind":"set","role":"worker.small","key":"model","value":"haiku"}'`;
     for (const role of ["worker", "manager"] as const) {
       for (const command of [
