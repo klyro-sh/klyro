@@ -84,7 +84,8 @@ beforeEach(() => {
   style = document.createElement("style");
   style.textContent = [
     // happy-dom does not inherit custom properties, so the rules name the terminal's box; a browser inherits them from :root.
-    `html .terminal-screen { --term-bg: ${LIGHT.background}; --term-fg: ${LIGHT.foreground}; --font-mono: "Test Mono", monospace; --text-sm: 13px; }`,
+    // The font lines are terminal.css's; --text-sm is in rem here to prove the terminal reads the computed px.
+    `html .terminal-screen { --term-bg: ${LIGHT.background}; --term-fg: ${LIGHT.foreground}; --font-mono: "Test Mono", monospace; --text-sm: 0.8125rem; font-family: var(--font-mono); font-size: var(--text-sm); }`,
     `html[data-theme="dark"] .terminal-screen, html.os-dark .terminal-screen { --term-bg: ${DARK.background}; --term-fg: ${DARK.foreground}; }`,
   ].join("\n");
   document.head.append(style);

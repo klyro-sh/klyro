@@ -246,11 +246,14 @@ function themeColours(element: HTMLElement): { background: string; foreground: s
   return { background: style.getPropertyValue("--term-bg").trim(), foreground: style.getPropertyValue("--term-fg").trim() };
 }
 
-/** The terminal's font from the page's --font-mono and --text-sm (a px value), which tokens.css defines. */
+/**
+ * The terminal's font: its box's computed font, which terminal.css takes from --font-mono and --text-sm.
+ * A computed font-size is always in px, whatever unit the token uses.
+ */
 function terminalFont(element: HTMLElement): { fontFamily?: string; fontSize?: number } {
   const style = getComputedStyle(element);
-  const family = style.getPropertyValue("--font-mono").trim();
-  const size = Number.parseFloat(style.getPropertyValue("--text-sm"));
+  const family = style.fontFamily.trim();
+  const size = Number.parseFloat(style.fontSize);
   return { ...(family !== "" ? { fontFamily: family } : {}), ...(Number.isFinite(size) ? { fontSize: size } : {}) };
 }
 
