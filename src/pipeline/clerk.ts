@@ -1142,16 +1142,17 @@ export class TrackRun {
 
   /**
    * Compares this run's review activity on a PR with the last run's, in
-   * `reviewSeen`, and records it. Reports a new writer changes-requested
-   * review, and the ids of new trusted threads on the same head and of
-   * threads reopened since they were seen resolved. The first run that sees
+   * `reviewSeen`, and records it. Reports the ids of new trusted threads on
+   * the same head and of threads reopened since they were seen resolved; a
+   * new writer changes-requested review only moves `markAt`, since the review
+   * event's own key tells it apart. The first run that sees
    * a PR reports nothing, so a fresh state does not flood events.
    */
-  private reviewActivity(key: string, pull: LinkedPull): { review: boolean; added: string[]; reopened: string[] } {
+  private reviewActivity(key: string, pull: LinkedPull): { added: string[]; reopened: string[] } {
     const threads = pull.reviewThreads ?? [];
     const last = pull.lastChangesReview;
     const entry = this.state.reviewSeen[key];
-    const result = { review: false, added: [] as string[], reopened: [] as string[] };
+    const result = { added: [] as string[], reopened: [] as string[] };
     if (entry === undefined) {
       const resolved: Record<string, number> = {};
       for (const th of threads) if (th.resolved) resolved[th.id] = this.now;
@@ -1167,7 +1168,7 @@ export class TrackRun {
       return result;
     }
     // An id change with an older or equal time is a writer's newer verdict exposing an older review, not a new one.
-    if (last !== undefined && last.id !== entry.review && laterThan(last.at, entry.reviewAt)) result.review = true;
+    const newReview = last !== undefined && last.id !== entry.review && laterThan(last.at, entry.reviewAt);
     const seen = new Set(entry.threads);
     const viewer = this.viewer.toLowerCase();
     for (const th of threads) {
@@ -1182,12 +1183,12 @@ export class TrackRun {
         delete entry.resolved[th.id];
       }
     }
-    if (result.review || result.added.length > 0 || result.reopened.length > 0) entry.markAt = this.now;
+    if (newReview || result.added.length > 0 || result.reopened.length > 0) entry.markAt = this.now;
     entry.threads = [...seen];
     entry.at = this.now;
     entry.head = pull.headSha;
     // Keep the newest review seen: an approval that exposes an older change request must not key a new event.
-    if (result.review && last !== undefined) {
+    if (newReview) {
       entry.review = last.id;
       entry.reviewAt = last.at;
     }
