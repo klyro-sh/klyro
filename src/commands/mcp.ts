@@ -2,47 +2,25 @@ import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
 import { type ContextDeps, mcpServices } from "../context.js";
-import type { Inbox } from "../decisions/inbox.js";
-import { DecisionError, DecisionNotFoundError } from "../decisions/store.js";
 import { createMcpServer, type McpWriteServices, runMcpServer } from "../mcp/server.js";
 import { Refusal } from "../refusal.js";
-import { withdraw } from "../web/server.js";
 import { addFriction } from "./extras.js";
 import { addFinding } from "./findings.js";
 import type { CommandIo } from "./tracks.js";
 
 const SESSION_REFUSAL = "klyro mcp is for the owner's own MCP client; a Klyro session reads with the klyro CLI";
 
-/** Why `decision_withdraw` refuses a decision with an answer. */
-export const ANSWERED_REFUSAL = "This decision has an answer; withdraw it from the inbox or the CLI.";
-
 /** The session the MCP server's writes are recorded under: the owner's, as from their terminal or the page. */
 const OWNER = "owner";
 
 /**
  * The MCP server's writes, each the function its CLI command runs, recorded as
- * session `owner` with no ticket. `decision_withdraw` never discards an answer:
- * a decision answered before the read, or between the read and the write (the
- * store checks under its lock), is refused.
+ * session `owner` with no ticket.
  */
-export function mcpWriteServices(deps: ContextDeps, inbox: () => Promise<Pick<Inbox, "store">> = mcpServices(deps).inbox): McpWriteServices {
+export function mcpWriteServices(deps: ContextDeps): McpWriteServices {
   return {
     addFinding: (input) => addFinding(deps, input, OWNER),
     addFriction: (input) => addFriction(deps, input, OWNER),
-    withdrawDecision: async (id, reason) => {
-      const box = await inbox();
-      const decision = await box.store.get(id);
-      if (decision.status === "withdrawn") return;
-      if (decision.answer !== undefined) throw new Refusal(ANSWERED_REFUSAL);
-      try {
-        await withdraw(box, id, reason, { refuseAnswered: true });
-      } catch (error) {
-        if (error instanceof DecisionError && !(error instanceof DecisionNotFoundError) && (await box.store.get(id)).answer !== undefined) {
-          throw new Refusal(ANSWERED_REFUSAL);
-        }
-        throw error;
-      }
-    },
   };
 }
 
@@ -63,12 +41,12 @@ const processStdio = (): McpStdio => ({ input: process.stdin, output: process.st
 /**
  * `klyro mcp`: the MCP server for the owner's own MCP client, over stdio. Its tools
  * read tracks, tickets and decisions, and write only findings, friction entries
- * and the withdrawal of an unanswered decision.
+ * and friction entries.
  */
 export function registerMcpCommands(program: Command, deps: ContextDeps, io: CommandIo & { readonly stdio?: McpStdio }): void {
   program
     .command("mcp")
-    .description("Serve Klyro's MCP server over stdio, for your own MCP client: reads, plus findings, friction and withdrawing an unanswered decision")
+    .description("Serve Klyro's MCP server over stdio, for your own MCP client: reads, plus findings and friction entries")
     .option("--install", "print the `claude mcp add` command that connects Claude Code to it; changes nothing")
     .action(async (options: { install?: boolean }) => {
       // A session already reads all of this with the CLI; an empty value counts as set.
@@ -80,8 +58,7 @@ export function registerMcpCommands(program: Command, deps: ContextDeps, io: Com
       }
       // stdout is the protocol channel: nothing else is written to it.
       const stdio = io.stdio ?? processStdio();
-      const reads = mcpServices(deps);
-      await runMcpServer(createMcpServer({ ...reads, ...mcpWriteServices(deps, reads.inbox) }), stdio.input, stdio.output);
+      await runMcpServer(createMcpServer({ ...mcpServices(deps), ...mcpWriteServices(deps) }), stdio.input, stdio.output);
       // A read still pending past the grace wait holds a socket or a child process open; the server
       // is closed, so the process ends here, once what it wrote to stdout has gone out.
       await new Promise<void>((resolve) => stdio.output.write("", () => resolve()));

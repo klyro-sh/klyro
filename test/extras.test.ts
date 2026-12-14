@@ -656,8 +656,7 @@ describe("owner-reported friction", () => {
     k.tmux.live = false;
     k.clock.advance(MINUTE);
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    const reads = mcpServices(k.deps);
-    await createMcpServer({ ...reads, ...mcpWriteServices(k.deps, reads.inbox) }).connect(serverSide);
+    await createMcpServer({ ...mcpServices(k.deps), ...mcpWriteServices(k.deps) }).connect(serverSide);
     const client = new Client({ name: "test", version: "0" });
     await client.connect(clientSide);
     const owned = await client.callTool({ name: "friction_add", arguments: { what: "x", byOwner: true } });

@@ -62,7 +62,7 @@ flowchart LR
 | --- | --- |
 | `src/bin.ts`, `src/cli.ts` | The `klyro` entry point and the commander program. |
 | `src/commands/` | One file per command group: `tracks` (and `ticket`), `briefs` (and `hook`), `sessions` (and `worker`), `pipeline` (runner, clerk, events), `decisions` (decision, inbox, passkey), `checks` (quality gate), `roles`, `remote`, `janitor`, `findings`, `memory` (remember, recall, forget), `mcp` (the MCP server and its write services), `overlaps` (the overlap check and accepting a pair), `extras` (away, snapshot, friction, triage, scorecard, stats, daily). One exception: `admin.ts` registers no command; it builds the admin pages' service for `klyro inbox serve`. |
-| `src/mcp/` | `klyro mcp`'s MCP server over stdio for the owner's own client (`server.ts`): five read tools over the track and inbox services, with untrusted text escaped, and three write tools (a finding, a friction entry, withdrawing an unanswered decision). |
+| `src/mcp/` | `klyro mcp`'s MCP server over stdio for the owner's own client (`server.ts`): five read tools over the track and inbox services, with untrusted text escaped, and two write tools (a finding, a friction entry). |
 | `src/refusal.ts` | `Refusal` and `InvalidRequest`: errors the CLI prints and the server answers with 409 and 400. |
 | `src/context.ts` | Builds services from `ContextDeps`; the one place commands and the server get them. |
 | `src/config.ts`, `src/settings.ts`, `src/paths.ts` | The zod config schema, the settings service the CLI and the page share (lock and `settings.log`), and the XDG paths. |

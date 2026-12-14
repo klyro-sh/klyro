@@ -43,8 +43,6 @@ export interface McpReadServices {
 export interface McpWriteServices {
   addFinding(input: FindingInput): Promise<{ finding: LoggedFinding; repeat: boolean }>;
   addFriction(input: FrictionInput): Promise<{ id: string; hint: string | undefined }>;
-  /** Withdraws an open decision; refuses (`Refusal`) one that has an answer. */
-  withdrawDecision(id: string, reason: string): Promise<void>;
 }
 
 export type McpServices = McpReadServices & McpWriteServices;
@@ -180,7 +178,6 @@ const decisionShowOutput = z.object({
 
 const findingAddOutput = z.object({ id: z.string(), repeat: z.boolean(), state: z.enum(["open", "dismissed", "promoted"]) });
 const frictionAddOutput = z.object({ id: z.string(), hint: z.string().nullable() });
-const decisionWithdrawOutput = z.object({ id: z.string(), status: z.literal("withdrawn") });
 
 function ticketSummary(ticket: Ticket): z.infer<typeof ticketSummarySchema> {
   const why = whyNotStartable(ticket);
@@ -455,24 +452,6 @@ export function createMcpServer(services: McpServices): McpServer {
       }),
   );
 
-  server.registerTool(
-    "decision_withdraw",
-    {
-      description: describe(
-        "Withdraw an open decision in the inbox that has no answer yet, as `klyro decision withdraw` does; the session that asked stops waiting for it. A withdrawn decision cannot be reopened. Answered and folder-trust decisions are refused. Writes the decision's file.",
-      ),
-      inputSchema: z.object({ id: z.string().max(MAX_INPUT), reason: TEXT }),
-      outputSchema: decisionWithdrawOutput,
-      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
-    },
-    ({ id, reason }) =>
-      answer(decisionWithdrawOutput, "id", WRITE_INTERNAL, async () => {
-        // Checked before any service is called: the id names a file.
-        if (!DECISION_ID.test(id)) throw new InputError(`"${id}" is not a decision id`);
-        await services.withdrawDecision(id, reason);
-        return { id, status: "withdrawn" as const };
-      }),
-  );
 
   return server;
 }
