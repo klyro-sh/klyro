@@ -325,7 +325,7 @@ const START = String.raw`^(?:\S+=\S*\s+)*`;
  * The klyro subcommands that take free text from a worker and run outside its
  * sandbox. A new one is added here, and the guard checks it like the others.
  */
-export const FREE_TEXT_COMMANDS: readonly string[] = ["finding add", "friction", "remember", "worker ask"];
+export const FREE_TEXT_COMMANDS: readonly string[] = ["finding add", "forget", "friction", "remember", "worker ask"];
 /** One of them anywhere in the call (after `&`, `|`, `(` or `!` too), read from withoutQuoted's output. */
 const FREE_TEXT_CALL = new RegExp(
   String.raw`(?<![A-Za-z0-9_\-./\u00b7])klyro\s+(?:${FREE_TEXT_COMMANDS.map((c) => c.split(" ").join(String.raw`\s+`)).join("|")})(?![A-Za-z0-9_-])`,
@@ -486,7 +486,7 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${START}klyro\\s+session\\s+(?:choose|send)\\b`), "A worker never answers another session's prompts; its manager does."],
   [
     new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set)|finding\\s+(?:dismiss|promote)|overlaps|config|away|remote|install|uninstall|update|decision|passkey|ticket|session|runner|clerk|role|janitor|hook|repo-trust)\\b`),
-    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro check` and `klyro track list`; switches, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
+    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro check` and `klyro track list`; switches, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
   ],
 ];
 

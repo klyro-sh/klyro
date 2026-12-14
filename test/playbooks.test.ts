@@ -941,15 +941,15 @@ describe("guardBash", () => {
     expect(guardBash(command, role)).toBeUndefined();
   });
 
-  describe("free text in klyro finding add, klyro friction, klyro remember and klyro worker ask", () => {
+  describe("free text in klyro finding add, klyro forget, klyro friction, klyro remember and klyro worker ask", () => {
     const REASON =
-      "Put each text value of klyro finding add, klyro friction, klyro remember and klyro worker ask in single quotes, write a ' inside as '\\'', leave backticks, $(, ${, <(, >( and =( out even in quotes, and run the command on its own: it runs outside the sandbox, so the shell must find nothing to run.";
-    const prefixes = ["klyro finding add o/r --priority low --where 'a.ts' ", "klyro friction add --what ", "klyro remember o/r ", "klyro worker ask "];
+      "Put each text value of klyro finding add, klyro forget, klyro friction, klyro remember and klyro worker ask in single quotes, write a ' inside as '\\'', leave backticks, $(, ${, <(, >( and =( out even in quotes, and run the command on its own: it runs outside the sandbox, so the shell must find nothing to run.";
+    const prefixes = ["klyro finding add o/r --priority low --where 'a.ts' ", "klyro forget o/r M-000000 --reason ", "klyro friction add --what ", "klyro remember o/r ", "klyro worker ask "];
     const substitutions = ["$(id)", "`id`", "${ id; }", "<(id)", ">(id)", "=(id)"];
     const unquoted = ["*(e:x:)", '"some text"', "$HOME", "'unclosed", "a\nid", "'text'; id", "/x/^y", "a#b"];
 
-    it("lists the four commands in one place, and checks each one it lists", () => {
-      expect([...FREE_TEXT_COMMANDS].sort()).toEqual(["finding add", "friction", "remember", "worker ask"]);
+    it("lists the five commands in one place, and checks each one it lists", () => {
+      expect([...FREE_TEXT_COMMANDS].sort()).toEqual(["finding add", "forget", "friction", "remember", "worker ask"]);
       for (const command of FREE_TEXT_COMMANDS) expect(guardBash(`klyro ${command} *(e:id:)`, "worker"), command).toBe(REASON);
     });
 
@@ -959,7 +959,13 @@ describe("guardBash", () => {
       expect(guardBash("klyro remember o/r 'Run ./zuke test'", "worker")).toBeUndefined();
       expect(guardBash("klyro recall o/r zuke", "worker")).toBeUndefined();
       // The message a refused klyro command gets names both memory commands among what a worker may run.
-      expect(guardBash("klyro config get x", "worker")).toMatch(/^A worker runs only .*`klyro remember`, `klyro recall`/);
+      expect(guardBash("klyro config get x", "worker")).toMatch(/^A worker runs only .*`klyro remember`, `klyro recall`, `klyro forget`/);
+    });
+
+    it("checks klyro forget like the others, and allows a reason in single quotes", () => {
+      expect(guardBash("klyro forget o/r M-000000 --reason \"$(id)\"", "worker")).toBe(REASON);
+      expect(guardBash("klyro forget o/r M-000000 --reason 'x' ; id", "worker")).toBe(REASON);
+      expect(guardBash("klyro forget o/r M-000000 --reason 'Tests run with ./zuke test now'", "worker")).toBeUndefined();
     });
 
     it("joins a line continued with a backslash, as the shell does", () => {

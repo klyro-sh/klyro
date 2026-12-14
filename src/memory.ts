@@ -25,11 +25,15 @@ export const MAX_SEEN = 50;
 const MEMORY_LOCK = { waitMs: 60_000, retryMs: 100 } as const;
 
 const seenSchema = z.strictObject({ at: z.iso.datetime(), by: z.string().min(1) });
+/** A fact id as `recall` prints it. */
+const FACT_ID = /^M-[0-9a-f]{6}$/;
 const factSchema = z.strictObject({
-  id: z.string().regex(/^M-[0-9a-f]{6}$/),
+  id: z.string().regex(FACT_ID),
   text: z.string().min(1),
   /** One entry per writer, oldest first; `seen[0]` is the first writer. */
   seen: z.array(seenSchema).min(1).max(MAX_SEEN),
+  /** Set by `klyro forget`: the fact stays as the record, and `recall` leaves it out unless asked for all. */
+  retired: z.strictObject({ at: z.iso.datetime(), by: z.string().min(1), reason: z.string().min(1) }).optional(),
 });
 const fileSchema = z.strictObject({ version: z.literal(1), repo: z.string().min(1), facts: z.array(factSchema) });
 
@@ -40,6 +44,14 @@ export interface Remembered {
   readonly repeat: boolean;
   /** The fact the cap pushed out, when a new one did. */
   readonly dropped?: Fact;
+  /** The retired fact with the same text, retired last, when a new fact repeats only retired ones. */
+  readonly retired?: Fact;
+}
+
+export interface Retired {
+  readonly fact: Fact;
+  /** True when the fact was already retired and nothing changed. */
+  readonly already: boolean;
 }
 
 /** The file of one repo's facts; `repo` is read by `parseRepoName`. */
@@ -48,14 +60,25 @@ export function memoryFile(stateDir: string, repo: string): string {
   return join(stateDir, "memory", owner, `${name}.json`);
 }
 
-/** Whitespace collapsed and trimmed, NFC, at most 240 code points, nothing hidden. */
-export function cleanFact(text: string): string {
+/** Whitespace collapsed and trimmed, NFC, at most 240 code points, nothing hidden; `name` names the text in each message. */
+export function cleanShort(text: string, name: string): string {
   const normal = text.replace(/\s+/g, " ").trim().normalize("NFC");
   const length = [...normal].length;
-  if (length > MAX_FACT) throw new Error(`the fact has ${length} characters; keep it to ${MAX_FACT}`);
-  const clean = cleanText(normal, "the fact");
-  if (hasUnsafeChar(clean)) throw new Error("the fact holds a control or hidden character");
+  if (length > MAX_FACT) throw new Error(`${name} has ${length} characters; keep it to ${MAX_FACT}`);
+  const clean = cleanText(normal, name);
+  if (hasUnsafeChar(clean)) throw new Error(`${name} holds a control or hidden character`);
   return clean;
+}
+
+/** A fact's text, by the rules of `cleanShort`. */
+export function cleanFact(text: string): string {
+  return cleanShort(text, "the fact");
+}
+
+/** A fact id exactly as `recall` prints it: no case folding. */
+export function checkFactId(id: string): string {
+  if (!FACT_ID.test(id)) throw new Error(`"${safeText(id)}" is not a fact id: use M- and 6 hex digits, as klyro recall prints them`);
+  return id;
 }
 
 /** The search terms of `recall`: lowercased, NFC, split on whitespace. */
@@ -99,7 +122,7 @@ export class MemoryStore {
       const facts = await this.read(repo);
       const at = new Date(this.deps.clock.now()).toISOString();
       const key = repeatKey(clean);
-      const known = facts.find((f) => repeatKey(f.text) === key);
+      const known = facts.find((f) => f.retired === undefined && repeatKey(f.text) === key);
       if (known !== undefined) {
         if (known.seen.some((s) => s.by === by)) return { fact: known, repeat: true };
         known.seen.push({ at, by });
@@ -116,14 +139,42 @@ export class MemoryStore {
       }
       facts.push(fact);
       await this.write(file, repo, facts);
-      return { fact, repeat: false, ...(dropped !== undefined ? { dropped } : {}) };
+      // Chosen after eviction, from the facts still in the file: the one retired last, the lower id on a tie.
+      const retired = facts
+        .filter((f) => f.retired !== undefined && repeatKey(f.text) === key)
+        .sort((a, b) => Date.parse(b.retired?.at ?? "") - Date.parse(a.retired?.at ?? "") || byId(a, b))[0];
+      return { fact, repeat: false, ...(dropped !== undefined ? { dropped } : {}), ...(retired !== undefined ? { retired } : {}) };
     });
   }
 
-  /** The repo's facts, newest first, or only those holding every term. Reads without the lock and writes nothing. */
-  async recall(repoText: string, terms: readonly string[] = []): Promise<{ repo: string; facts: Fact[] }> {
+  /**
+   * Marks one fact retired, keeping it in the file as the record. A fact
+   * already retired is left as it is, and the file is not rewritten.
+   */
+  async retire(repoText: string, id: string, reason: string, by: string): Promise<Retired> {
+    const repo = parseRepoName(repoText);
+    checkFactId(id);
+    const clean = cleanShort(reason, "the reason");
+    const file = memoryFile(this.deps.stateDir, repo);
+    return withLock(join(this.deps.stateDir, "memory.lock"), { clock: this.deps.clock, ...MEMORY_LOCK }, async () => {
+      const facts = await this.read(repo);
+      const fact = facts.find((f) => f.id === id);
+      if (fact === undefined) throw new Error(`no fact ${id} for ${repo}`);
+      if (fact.retired !== undefined) return { fact, already: true };
+      fact.retired = { at: new Date(this.deps.clock.now()).toISOString(), by, reason: clean };
+      await this.write(file, repo, facts);
+      return { fact, already: false };
+    });
+  }
+
+  /**
+   * The repo's live facts, newest first, or only those whose text holds every
+   * term; with `all`, retired ones too. Reads without the lock and writes nothing.
+   */
+  async recall(repoText: string, terms: readonly string[] = [], options: { all?: boolean } = {}): Promise<{ repo: string; facts: Fact[] }> {
     const repo = parseRepoName(repoText);
     const facts = (await this.read(repo))
+      .filter((f) => options.all === true || f.retired === undefined)
       .filter((f) => {
         const text = f.text.toLowerCase();
         return terms.every((t) => text.includes(t));

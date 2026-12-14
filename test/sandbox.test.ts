@@ -72,6 +72,10 @@ describe("buildSessionSettings", () => {
     expect(EXCLUDED_COMMANDS.some((c) => c.startsWith("klyro recall"))).toBe(false);
   });
 
+  it("runs klyro forget outside a worker's sandbox, as it writes the repo memory", () => {
+    expect(EXCLUDED_COMMANDS).toContain("klyro forget *");
+  });
+
   it("refuses a Read and an Edit of a launch record, sessions.json and restore.json for every role", () => {
     // No matcher for Claude Code's Read/Edit rules exists here: each concrete path names the rule that covers it.
     // `sessions/**` is a gitignore pattern that matches every file under sessions/, launch.json included.
