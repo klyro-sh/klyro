@@ -43,6 +43,7 @@ Klyro runs Claude Code sessions on your Mac or Linux box and takes GitHub issues
 - [Update](#update)
 - [Build and contribute](#build-and-contribute)
 - [Documentation](#documentation)
+- [Acknowledgements](#acknowledgements)
 - [License](#license)
 
 ## Why Klyro
@@ -291,6 +292,10 @@ Before you open a pull request:
 | [`plugin/rules/KLYRO-RULES.md`](plugin/rules/KLYRO-RULES.md) | The rules every Klyro session starts with. |
 | [`api/openapi.json`](api/openapi.json) | The HTTP API, generated from the server's routes and schemas. |
 | [`changes/`](changes/README.md) | One changelog entry per pull request, shown on the Updates page. |
+
+## Acknowledgements
+
+Klyro is heavily influenced by Devflow, an internal project at Payhawk created by Atanas ([@atkeranov](https://github.com/atkeranov)). Atanas is the mind behind Devflow, and many of the ideas Klyro builds on began there. Thank you, Atanas.
 
 ## License
 
