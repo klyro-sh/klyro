@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AUTO_SKIP_THRESHOLD, type ChangeEntry, type UpdatesView } from "../../../src/web/shared";
+import { AUTO_SKIP_THRESHOLD, AUTO_TICK_MINUTES, type ChangeEntry, type UpdatesView } from "../../../src/web/shared";
 import { ago, api } from "../api";
 import { usePoll } from "../usePoll";
 
@@ -121,7 +121,7 @@ function AutoLine({ auto }: { auto: UpdatesView["auto"] | undefined }) {
     <>
       {auto.enabled ? (
         <p>
-          Auto update: on, {minutes}; {auto.nextCheckAt !== undefined ? `next check at ${clock(auto.nextCheckAt)}.` : "next check within 10 minutes."}
+          Auto update: on, {minutes}; {auto.nextCheckAt !== undefined ? `next check at ${clock(auto.nextCheckAt)}.` : `next check within ${AUTO_TICK_MINUTES} minutes.`}
         </p>
       ) : (
         <p>

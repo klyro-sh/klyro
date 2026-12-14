@@ -427,6 +427,9 @@ export interface UpdatesView {
 /** Consecutive counted skips after which auto update warns (`klyro doctor`, Needs you, the Updates page). */
 export const AUTO_SKIP_THRESHOLD = 3;
 
+/** How often the `autoupdate` job runs its tick, in minutes (src/install.ts JOBS). */
+export const AUTO_TICK_MINUTES = 10;
+
 /** Auto update's settings and state, from the config and update/auto.json. */
 export interface AutoUpdateView {
   readonly enabled: boolean;
