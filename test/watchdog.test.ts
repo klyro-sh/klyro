@@ -880,6 +880,21 @@ describe("stall watchdog automatic fixes", () => {
     ]);
   });
 
+  it("leaves entries unchanged when this run could not read the ticket's PR", async () => {
+    const w = await reviewWorld();
+    await seedFixes(w, [{ outcome: "pending" }, { action: "raise", outcome: "raised", count: 1 }]);
+    w.linked.get = () => {
+      throw new Error("GitHub is down");
+    };
+    const report = await w.run();
+    expect(report.notes.some((n) => n.includes("GitHub is down"))).toBe(true);
+    expect((await w.state()).tickets["o/r#2"]).toMatchObject({ status: "review" });
+    expect((await w.state()).stallFixes.map((f) => [f.outcome, f.outcomeAt])).toEqual([
+      ["pending", undefined],
+      ["raised", undefined],
+    ]);
+  });
+
   it("clears an entry logged with a ticket ref in another case", async () => {
     const w = await reviewWorld();
     await seedFixes(w, [{ ticket: "O/R#2" }]);
@@ -1070,7 +1085,6 @@ describe("stall watchdog automatic fixes", () => {
     const now = 1_000 * 24 * 60 * MIN;
     const s = emptyState();
     const entry = (at: number, what: string): StallFix => ({ at, session: WORKER, track: TRACK, cause: "unsent-prompt", action: "report", what, outcome: "reported" });
-    for (let i = 0; i < 5; i += 1) s.stallFixes.push(entry(now - 8 * 24 * 60 * MIN, `old ${i}`));
     for (let i = 0; i < 120; i += 1) s.stallFixes.push(entry(now - (120 - i) * MIN, `new ${i}`));
     const store = new ClerkStateStore(join(dir, "clerk.json"));
     await store.write(s, now);
@@ -1078,6 +1092,11 @@ describe("stall watchdog automatic fixes", () => {
     expect(read.stallFixes).toHaveLength(100);
     expect(read.stallFixes[0]?.what).toBe("new 20");
     expect(read.stallFixes[99]?.what).toBe("new 119");
+    // Entries past 7 days go, even when fewer than 100 are left and they come last.
+    const few = emptyState();
+    few.stallFixes.push(entry(now - MIN, "recent"), entry(now - 7 * 24 * 60 * MIN - 1, "old"), entry(now - 7 * 24 * 60 * MIN, "exactly 7 days"));
+    await store.write(few, now);
+    expect((await store.read()).stallFixes.map((f) => f.what)).toEqual(["recent", "exactly 7 days"]);
   });
 
   it("gives the Health page the last 20 fixes, newest first, and none when clerk.json is missing or cannot be read", async () => {

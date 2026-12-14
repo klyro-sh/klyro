@@ -358,8 +358,9 @@ class Watchdog {
   /**
    * Settles each review-finding message and raise still open: `ended` once
    * its session is gone, `cleared` once its ticket is closed, out of review or
-   * no longer has changes requested. A ticket the clerk never read leaves it
-   * as it is. A dry run changes nothing.
+   * no longer has changes requested. A ticket the clerk never read, or one in
+   * review whose PR this run could not read, leaves it as it is. A dry run
+   * changes nothing.
    */
   private clearFixes(): void {
     if (this.dry) return;
@@ -370,7 +371,9 @@ class Watchdog {
       if (!live) outcome = "ended";
       else {
         const ticket = fix.ticket === undefined ? undefined : this.state.tickets[fix.ticket.toLowerCase()];
-        if (ticket !== undefined && (ticket.closed || ticket.status !== "review" || ticket.pull?.changesRequested !== true)) outcome = "cleared";
+        // A ticket in review whose PR this run could not read has no `pull`: nothing is known, so nothing changes.
+        const unread = ticket !== undefined && !ticket.closed && ticket.status === "review" && ticket.pull === undefined;
+        if (ticket !== undefined && !unread && (ticket.closed || ticket.status !== "review" || ticket.pull?.changesRequested !== true)) outcome = "cleared";
       }
       if (outcome !== undefined) {
         fix.outcome = outcome;
