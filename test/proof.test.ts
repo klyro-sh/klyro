@@ -686,8 +686,23 @@ describe("Klyro's own proof settings", () => {
   });
 
   it("runs ./zuke proof", async () => {
-    const parsed = parseProofSettings(await readFile(join(REPO, ".klyro", "proof.json"), "utf8"));
+    const text = await readFile(join(REPO, ".klyro", "proof.json"), "utf8");
+    const parsed = parseProofSettings(text);
     expect("settings" in parsed && parsed.settings.command).toEqual(["./zuke", "proof"]);
+    expect(JSON.parse(text)).toEqual({
+      version: 1,
+      command: ["./zuke", "proof"],
+      tests: ["test/!(admin.test.ts|inbox-server.test.ts|portal-actions.test.ts|remote.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.tsx"],
+    });
+  });
+
+  it("names the proof target and its list in build.ts and AGENTS.md", async () => {
+    const build = await readFile(join(REPO, "build.ts"), "utf8");
+    expect(build).toMatch(/^ {2}proof = target\(\)$/m);
+    const agents = await readFile(join(REPO, "AGENTS.md"), "utf8");
+    const row = agents.split("\n").find((line) => line.startsWith("| `.klyro/proof.json` |"));
+    expect(row).toContain("`./zuke proof`");
+    expect(row).toContain("`test/local-port-suites.json`");
   });
 
   it("calls a file a test exactly when isTestPath does and it is not a listed suite", async () => {
@@ -720,6 +735,5 @@ describe("Klyro's own proof settings", () => {
     expect(proofExcludeArgs(["test/a.test.ts", "test/b.test.ts"])).toEqual(["--exclude", "test/a.test.ts", "--exclude", "test/b.test.ts"]);
     expect(proofExcludeArgs([])).toEqual([]);
     expect(proofExcludeArgs(listed)).toEqual(listed.flatMap((suite) => ["--exclude", suite]));
-    expect(proofExcludeArgs(listed)).toHaveLength(10);
   });
 });
