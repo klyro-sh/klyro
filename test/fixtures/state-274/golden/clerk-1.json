@@ -1,0 +1,14 @@
+{
+  "busy": false,
+  "actions": [
+    "move Zed/App#11 to done",
+    "move Zed/App#14 to review (Zed/App#21 is open)",
+    "ask in the inbox whether to accept Zed/App#16's result",
+    "move Zed/App#17 to done",
+    "move Zed/App#18 to done"
+  ],
+  "notes": [
+    "Zed/App#22: ready; merges after it settles for 120s"
+  ],
+  "events": 7
+}

@@ -1,0 +1,188 @@
+{
+  "track": {
+    "ref": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 1
+    },
+    "title": "App track",
+    "url": "https://github.com/Zed/App/issues/1",
+    "closed": false,
+    "labelled": true,
+    "tickets": [
+      {
+        "ref": {
+          "owner": "Zed",
+          "repo": "App",
+          "number": 10
+        },
+        "title": "Ticket 10",
+        "url": "https://github.com/Zed/App/issues/10",
+        "closed": true,
+        "status": "done",
+        "labels": [
+          "klyro:done"
+        ],
+        "blockedBy": [],
+        "blockersUnread": 0,
+        "askBeforeMerge": false
+      },
+      {
+        "ref": {
+          "owner": "Zed",
+          "repo": "App",
+          "number": 11
+        },
+        "title": "Ticket 11",
+        "url": "https://github.com/Zed/App/issues/11",
+        "closed": true,
+        "status": "done",
+        "labels": [
+          "Klyro:Review"
+        ],
+        "blockedBy": [],
+        "blockersUnread": 0,
+        "askBeforeMerge": false
+      },
+      {
+        "ref": {
+          "owner": "Zed",
+          "repo": "App",
+          "number": 12
+        },
+        "title": "Ticket 12",
+        "url": "https://github.com/Zed/App/issues/12",
+        "closed": true,
+        "status": "done",
+        "labels": [],
+        "blockedBy": [],
+        "blockersUnread": 0,
+        "askBeforeMerge": false
+      },
+      {
+        "ref": {
+          "owner": "Zed",
+          "repo": "App",
+          "number": 13
+        },
+        "title": "Ticket 13",
+        "url": "https://github.com/Zed/App/issues/13",
+        "closed": true,
+        "status": "done",
+        "labels": [
+          "klyro:ready"
+        ],
+        "blockedBy": [],
+        "blockersUnread": 0,
+        "askBeforeMerge": false
+      },
+      {
+        "ref": {
+          "owner": "Zed",
+          "repo": "App",
+          "number": 14
+        },
+        "title": "Ticket 14",
+        "url": "https://github.com/Zed/App/issues/14",
+        "closed": false,
+        "status": "working",
+        "labels": [
+          "klyro:working"
+        ],
+        "blockedBy": [],
+        "blockersUnread": 0,
+        "askBeforeMerge": false
+      },
+      {
+        "ref": {
+          "owner": "Zed",
+          "repo": "App",
+          "number": 15
+        },
+        "title": "Ticket 15",
+        "url": "https://github.com/Zed/App/issues/15",
+        "closed": false,
+        "status": "review",
+        "labels": [
+          "klyro:review",
+          "klyro:ask-before-merge"
+        ],
+        "blockedBy": [],
+        "blockersUnread": 0,
+        "askBeforeMerge": true
+      },
+      {
+        "ref": {
+          "owner": "Zed",
+          "repo": "App",
+          "number": 16
+        },
+        "title": "Ticket 16",
+        "url": "https://github.com/Zed/App/issues/16",
+        "closed": false,
+        "status": "review",
+        "labels": [
+          "klyro:review"
+        ],
+        "blockedBy": [],
+        "blockersUnread": 0,
+        "askBeforeMerge": false
+      },
+      {
+        "ref": {
+          "owner": "Zed",
+          "repo": "App",
+          "number": 17
+        },
+        "title": "Ticket 17",
+        "url": "https://github.com/Zed/App/issues/17",
+        "closed": true,
+        "status": "done",
+        "labels": [
+          "klyro:held"
+        ],
+        "blockedBy": [],
+        "blockersUnread": 0,
+        "askBeforeMerge": false
+      },
+      {
+        "ref": {
+          "owner": "Zed",
+          "repo": "App",
+          "number": 18
+        },
+        "title": "Ticket 18",
+        "url": "https://github.com/Zed/App/issues/18",
+        "closed": true,
+        "status": "done",
+        "labels": [
+          "klyro:working"
+        ],
+        "blockedBy": [],
+        "blockersUnread": 0,
+        "askBeforeMerge": false
+      }
+    ],
+    "ticketsTruncated": false,
+    "fetchedAt": "2026-12-10T12:00:00.000Z"
+  },
+  "fresh": true,
+  "entry": {
+    "ref": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 1
+    },
+    "addedAt": "2026-12-10T12:00:00.000Z",
+    "switches": {
+      "autoMerge": true,
+      "requireSignature": true,
+      "scenarioBeforeMerge": false,
+      "requireBriefReview": true,
+      "paused": false,
+      "readyFloor": 0,
+      "qualityGate": true,
+      "holdNewDependencies": true
+    }
+  }
+}

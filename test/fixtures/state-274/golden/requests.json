@@ -1,0 +1,637 @@
+[
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 2
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 1
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "viewer",
+    "variables": {}
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 1
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 11,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 14,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 15,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 16,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroIssueBrief",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 16
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroResultComment",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 16
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 17,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 18,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 2
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "viewer",
+    "variables": {}
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 1
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 11,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues/11",
+    "authorization": "token t"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/labels",
+    "authorization": "token t"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels",
+    "authorization": "token t",
+    "body": {
+      "name": "klyro:new",
+      "color": "ededed",
+      "description": "Klyro: not yet briefed"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels",
+    "authorization": "token t",
+    "body": {
+      "name": "klyro:ready",
+      "color": "0e8a16",
+      "description": "Klyro: briefed, startable once unblocked"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels",
+    "authorization": "token t",
+    "body": {
+      "name": "klyro:working",
+      "color": "1d76db",
+      "description": "Klyro: a worker has claimed it"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels",
+    "authorization": "token t",
+    "body": {
+      "name": "klyro:review",
+      "color": "fbca04",
+      "description": "Klyro: PR open, waiting on CI or review"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels",
+    "authorization": "token t",
+    "body": {
+      "name": "klyro:held",
+      "color": "d93f0b",
+      "description": "Klyro: waiting on the owner"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels",
+    "authorization": "token t",
+    "body": {
+      "name": "klyro:done",
+      "color": "5319e7",
+      "description": "Klyro: PR merged"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels",
+    "authorization": "token t",
+    "body": {
+      "name": "klyro:track",
+      "color": "000000",
+      "description": "Klyro: a track; its sub-issues are the tickets"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels",
+    "authorization": "token t",
+    "body": {
+      "name": "klyro:ask-before-merge",
+      "color": "b60205",
+      "description": "Klyro: ask the owner before merging"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/issues/11/labels",
+    "authorization": "token t",
+    "body": {
+      "labels": [
+        "klyro:done"
+      ]
+    }
+  },
+  {
+    "method": "DELETE",
+    "path": "/repos/Zed/App/issues/11/labels/Klyro:Review",
+    "authorization": "token t"
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 14,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues/14",
+    "authorization": "token t"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/issues/14/labels",
+    "authorization": "token t",
+    "body": {
+      "labels": [
+        "klyro:review"
+      ]
+    }
+  },
+  {
+    "method": "DELETE",
+    "path": "/repos/Zed/App/issues/14/labels/klyro:working",
+    "authorization": "token t"
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 15,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 16,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroIssueBrief",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 16
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroResultComment",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 16
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 17,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues/17",
+    "authorization": "token t"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/issues/17/labels",
+    "authorization": "token t",
+    "body": {
+      "labels": [
+        "klyro:done"
+      ]
+    }
+  },
+  {
+    "method": "DELETE",
+    "path": "/repos/Zed/App/issues/17/labels/klyro:held",
+    "authorization": "token t"
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 18,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues/18",
+    "authorization": "token t"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/issues/18/labels",
+    "authorization": "token t",
+    "body": {
+      "labels": [
+        "klyro:done"
+      ]
+    }
+  },
+  {
+    "method": "DELETE",
+    "path": "/repos/Zed/App/issues/18/labels/klyro:working",
+    "authorization": "token t"
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 2
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "viewer",
+    "variables": {}
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 1
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 14,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 15,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroIssueBrief",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 15
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/pulls/22/files",
+    "authorization": "token t"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues/15",
+    "authorization": "token t"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/labels",
+    "authorization": "token t"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/issues/15/labels",
+    "authorization": "token t",
+    "body": {
+      "labels": [
+        "klyro:held"
+      ]
+    }
+  },
+  {
+    "method": "DELETE",
+    "path": "/repos/Zed/App/issues/15/labels/klyro:review",
+    "authorization": "token t"
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 16,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroIssueBrief",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 16
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroResultComment",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 16
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 2
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "viewer",
+    "variables": {}
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 1
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 14,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 15,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroIssueBrief",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 15
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedPulls",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 16,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroIssueBrief",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 16
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroResultComment",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 16
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 2
+    }
+  }
+]

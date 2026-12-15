@@ -1,0 +1,60 @@
+Usage: klyro track [options] [command]
+
+Run parent issues as tracks; their sub-issues are the tickets
+
+Options:
+  -h, --help                    display help for command
+
+Commands:
+  add <issue>                   Run a parent issue as a track here: labels it
+                                klyro:track and registers it
+  remove <issue>                Stop running a track here and remove its
+                                klyro:track label; tickets keep their labels
+  list [options]                List the tracks on this machine and their
+                                switches, without calling GitHub
+  show [options] [issue]        Read tracks from GitHub and show each ticket's
+                                status; every track here when no issue is named
+  set <issue> <switch> <value>  Set a track switch: autoMerge, requireSignature,
+                                scenarioBeforeMerge, requireBriefReview, paused,
+                                readyFloor, qualityGate, holdNewDependencies
+  help [command]                display help for command
+
+Usage: klyro track add [options] <issue>
+
+Run a parent issue as a track here: labels it klyro:track and registers it
+
+Options:
+  -h, --help  display help for command
+
+Usage: klyro track remove [options] <issue>
+
+Stop running a track here and remove its klyro:track label; tickets keep their
+labels
+
+Options:
+  -h, --help  display help for command
+
+Usage: klyro finding [options] [command]
+
+Small problems noticed outside a ticket, too minor for one of their own
+
+Options:
+  -h, --help                   display help for command
+
+Commands:
+  add [options] <repo> <what>  Record a low-priority problem, or count it when
+                               it is already recorded
+  list [options] [repo]        Print open findings, of every repo or the one
+                               named
+  dismiss [options] <id>       Close a finding that needs no work
+  promote [options] <id>       Turn a finding into a klyro:new ticket on a track
+                               of its repo
+  help [command]               display help for command
+
+Usage: klyro finding promote [options] <id>
+
+Turn a finding into a klyro:new ticket on a track of its repo
+
+Options:
+  --track <owner/repo#n>  a track of the finding's repo, registered here
+  -h, --help              display help for command

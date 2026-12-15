@@ -1,0 +1,115 @@
+{
+  "decision": {
+    "version": 1,
+    "status": "open",
+    "postedAt": "2026-12-10T12:00:00.000Z",
+    "digest": "1c694a2e6343b98607c115ff4046aaa1f4d1bc15c5674bcefc7fddd1117d1948",
+    "posted": {
+      "id": "accept-16-7a08db5c35-9001-724249655e49",
+      "track": "zed/app#1",
+      "ticket": "zed/app#16",
+      "session": "clerk",
+      "kind": "approval",
+      "question": "Accept the result reported on Zed/App#16 and close it?",
+      "why": "Zed/App#16's brief says ships: none, so no PR is reviewed or merged; Klyro closes it only with your go-ahead.",
+      "evidence": [
+        {
+          "fact": "Result comment 9001 on Zed/App#16, posted from your login by a worker with klyro worker report or by you; read it before you accept",
+          "source": "https://github.com/Zed/App/issues/16#issuecomment-9001"
+        },
+        {
+          "fact": "The brief's acceptance lists what the result must show",
+          "source": "https://github.com/Zed/App/issues/16"
+        },
+        {
+          "fact": "The brief's ships: none line was not reviewed (review: missing)",
+          "source": "https://github.com/Zed/App/issues/16"
+        }
+      ],
+      "options": [
+        {
+          "id": "accept",
+          "label": "Accept and close",
+          "effect": "The clerk closes Zed/App#16 and moves it to done on its next run.",
+          "example": "Zed/App#16 moves to done within about ten minutes."
+        },
+        {
+          "id": "hold",
+          "label": "Hold it",
+          "effect": "Zed/App#16 stays held until you set it back to review.",
+          "example": "You read the result yourself first, then set the ticket back to klyro:review to be asked again."
+        }
+      ],
+      "recommended": "hold",
+      "recommendedBecause": "A worker or you posted this result from your login, so the login says nothing about who wrote it; read the comment against the brief's acceptance, then answer accept if it shows everything listed.",
+      "meanwhile": "Zed/App#16 stays in review. A new or edited result withdraws this question and asks again.",
+      "askFirst": "merge",
+      "important": false
+    }
+  },
+  "needsSignature": true,
+  "signature": {
+    "state": "unsigned"
+  },
+  "settled": false
+}
+{
+  "decision": {
+    "version": 1,
+    "status": "open",
+    "postedAt": "2026-12-10T12:02:00.000Z",
+    "digest": "b3fde587190ff0172d7ad4d9570a48abc388e83d8039e9d5ac242935c99e23c2",
+    "posted": {
+      "id": "merge-22-d1a9b12d1e-aaaaaaaaaaaa",
+      "track": "zed/app#1",
+      "ticket": "zed/app#15",
+      "pr": "zed/app#22",
+      "session": "clerk",
+      "kind": "approval",
+      "question": "Merge Zed/App#22 for Zed/App#15 into main?",
+      "why": "Zed/App#15 is labelled klyro:ask-before-merge, so Klyro merges only with your go-ahead.",
+      "evidence": [
+        {
+          "fact": "Checks passed on the head commit aaaaaaa",
+          "source": "https://github.com/Zed/App/pull/22"
+        },
+        {
+          "fact": "A reviewer with write access approved this head, and no change request stands",
+          "source": "https://github.com/Zed/App/pull/22/files"
+        },
+        {
+          "fact": "GitHub reports the merge as clean, into the default branch main",
+          "source": "https://github.com/Zed/App/pull/22"
+        },
+        {
+          "fact": "Klyro's security gate, code review and proof passed on this head (klyro/security, klyro/review, klyro/proof)",
+          "source": "https://github.com/Zed/App/pull/22#security-and-review"
+        }
+      ],
+      "options": [
+        {
+          "id": "merge",
+          "label": "Merge it",
+          "effect": "The clerk squash-merges Zed/App#22 at aaaaaaa on its next run and closes Zed/App#15.",
+          "example": "Zed/App#15 moves to done within about ten minutes."
+        },
+        {
+          "id": "hold",
+          "label": "Hold it",
+          "effect": "Zed/App#22 stays open and Zed/App#15 stays held until you set it back to review.",
+          "example": "You look at the change yourself first, then set the ticket back to klyro:review to be asked again."
+        }
+      ],
+      "recommended": "merge",
+      "recommendedBecause": "It is green, approved on its head and has settled; nothing the clerk checks stands in the way.",
+      "meanwhile": "The ticket stays held. A new push withdraws this question and asks again for the new head.",
+      "askFirst": "merge",
+      "important": false
+    }
+  },
+  "needsSignature": true,
+  "signature": {
+    "state": "unsigned"
+  },
+  "settled": false
+}
