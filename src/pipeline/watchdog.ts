@@ -8,11 +8,11 @@ import { DecisionNotFoundError } from "../decisions/store.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { LockTimeoutError } from "../lock.js";
 import type { SessionActivity } from "../sessions/activity.js";
-import { API_ERRORS } from "../sessions/api-errors.js";
+import { API_ERRORS, type ApiErrorWord } from "../sessions/api-errors.js";
 import { restartPrompt, RETRY_WAITS_MS } from "../sessions/failures.js";
 import type { SessionRestore } from "../sessions/restore.js";
 import { plainScreen, promptBox, screenRows, undimmedRows, withoutPromptMark } from "../sessions/screen-redact.js";
-import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
+import type { ResumeOutcome, SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
 import { parseTicketRef } from "../refs.js";
 import type { ClerkState, StallCause, StallEntry, StallFix } from "./state.js";
@@ -576,7 +576,24 @@ class Watchdog {
       this.act(`restart ${name} with its conversation (${what})`);
       return;
     }
-    // Someone may have typed since the classification: a kill would lose their line.
+    await this.restartWorker(entry, session, activity, head, what, error, restorer);
+  }
+
+  /**
+   * Restarts a worker the steps above let through: reads its screen again, so
+   * a line typed since the classification is never lost to the kill, builds
+   * the restore's start with the restart prompt, and restarts it.
+   */
+  private async restartWorker(
+    entry: StallEntry,
+    session: SessionView,
+    activity: SessionActivity,
+    head: string,
+    what: string,
+    error: ApiErrorWord,
+    restorer: Pick<SessionRestore, "resumeStart">,
+  ): Promise<void> {
+    const name = session.record.name;
     const screen = await this.deps.sessions.readScreen(name, { styles: true });
     if (screen === undefined) {
       this.report.notes.push(`${name}: its screen could not be read; not restarted`);
@@ -593,18 +610,7 @@ class Watchdog {
       this.raiseApiError(entry, session, activity, head, what, undefined);
       return;
     }
-    const restart = (outcome: "pending" | "not-cleared"): void => {
-      this.log({
-        ...this.fixFields(entry, name, undefined),
-        head,
-        cause: "api-error",
-        action: "restart",
-        what: `restarted ${name} with its conversation after ${what}`,
-        outcome,
-        ...(outcome === "not-cleared" ? { outcomeAt: this.now } : {}),
-      });
-    };
-    let outcome;
+    let outcome: ResumeOutcome;
     try {
       outcome = await this.deps.sessions.restart(name, session.record.startedAt, Number(head), { ...built.start, prompt: restartPrompt(error) });
     } catch (thrown) {
@@ -613,10 +619,16 @@ class Watchdog {
         return;
       }
       this.report.notes.push(`${name}: Klyro could not restart it (${(thrown as Error).message})`);
-      restart("not-cleared");
+      this.logRestart(entry, name, head, what, "not-cleared");
       this.raiseApiError(entry, session, activity, head, what, undefined);
       return;
     }
+    this.settleRestart(entry, session, activity, head, what, outcome);
+  }
+
+  /** Notes, logs and raises what `SessionService.restart` returned. */
+  private settleRestart(entry: StallEntry, session: SessionView, activity: SessionActivity, head: string, what: string, outcome: ResumeOutcome): void {
+    const name = session.record.name;
     switch (outcome.kind) {
       case "not-gone":
         this.report.notes.push(`${name}: it was stopped or started again meanwhile; not restarted`);
@@ -630,7 +642,7 @@ class Watchdog {
         return;
       case "tmux-failed":
         this.report.notes.push(`${name}: tmux could not start it again (${outcome.message})`);
-        restart("not-cleared");
+        this.logRestart(entry, name, head, what, "not-cleared");
         this.raiseApiError(entry, session, activity, head, what, undefined);
         return;
       case "record-failed":
@@ -639,9 +651,22 @@ class Watchdog {
       case "started":
         break;
     }
-    restart("pending");
+    this.logRestart(entry, name, head, what, "pending");
     entry.lastFixAt = this.now;
     this.act(`restart ${name} with its conversation (${what})`);
+  }
+
+  /** Logs a restart that killed the session: `pending`, or `not-cleared` when it did not start again. */
+  private logRestart(entry: StallEntry, name: string, head: string, what: string, outcome: "pending" | "not-cleared"): void {
+    this.log({
+      ...this.fixFields(entry, name, undefined),
+      head,
+      cause: "api-error",
+      action: "restart",
+      what: `restarted ${name} with its conversation after ${what}`,
+      outcome,
+      ...(outcome === "not-cleared" ? { outcomeAt: this.now } : {}),
+    });
   }
 
   /** Raises an api-error to the owner: after `count` restarts, or, with no count, because Klyro could not restart it. */
