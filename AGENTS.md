@@ -139,7 +139,8 @@ SPEC.md "Threat model" and "Session sandbox" are the reference. In short:
 - One change per PR, with its changelog entry. The PR body says what changed and why, what was reviewed, the findings declined or deferred with their reason, and what was not verified on a real machine (real Claude Code, Docker, Tailscale, a phone).
 - A change of scope, behaviour or a security boundary updates SPEC.md in the same PR.
 - Keep `./zuke` green before pushing; CI runs the same check.
-- Every push to a PR starts an AI review that approves the PR or requests changes, so batch the fixes for a review's findings into one push. Comment `@klyro-worker-bee review` only when there is nothing to push: after answering findings without a code change, or when the review failed to run. After a push it would cancel the review already running and pay for a second one.
+- Every push to a PR starts an AI review that approves the PR or requests changes, so batch the fixes for a review's findings into one push. **Never comment `@klyro-worker-bee review` in a round where you push a commit**, before or after the push. The push already starts the review, and the comment would run it a second time: it cancels the review already running and pays for another.
+- When you answer a review without pushing a commit, comment `@klyro-worker-bee review` on the PR as your last step. That covers replying in a finding's thread, contesting a finding, resolving a thread, or posting any other PR comment. Do the same when the review failed to run. A reply or a resolved thread starts no review, so without that comment the PR keeps "changes requested" and waits with nobody acting.
 
 ## Token cost
 
