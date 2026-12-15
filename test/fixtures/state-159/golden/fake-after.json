@@ -1,0 +1,69 @@
+{
+  "merges": [
+    {
+      "pull": "Zed/App#20",
+      "merge_method": "squash",
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "statuses": [],
+  "issues": [
+    {
+      "ref": "Zed/App#1",
+      "state": "OPEN",
+      "labels": [
+        "klyro:track"
+      ]
+    },
+    {
+      "ref": "Zed/App#10",
+      "state": "CLOSED",
+      "labels": [
+        "klyro:done"
+      ]
+    },
+    {
+      "ref": "Zed/App#11",
+      "state": "OPEN",
+      "labels": [
+        "klyro:ready"
+      ]
+    },
+    {
+      "ref": "Zed/App#12",
+      "state": "OPEN",
+      "labels": [
+        "klyro:review"
+      ]
+    },
+    {
+      "ref": "Zed/App#13",
+      "state": "OPEN",
+      "labels": [
+        "klyro:held"
+      ]
+    }
+  ],
+  "pulls": [
+    {
+      "ref": "Zed/App#20",
+      "state": "MERGED",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "ref": "Zed/App#21",
+      "state": "OPEN",
+      "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "ref": "Zed/App#22",
+      "state": "OPEN",
+      "head": "cccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "ref": "Zed/App#23",
+      "state": "OPEN",
+      "head": "dddddddddddddddddddddddddddddddddddddddd"
+    }
+  ]
+}

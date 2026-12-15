@@ -1,0 +1,14 @@
+{
+  "busy": false,
+  "actions": [
+    "squash-merge Zed/App#20 at aaaaaaa",
+    "close Zed/App#10 (Zed/App#20 merged)",
+    "move Zed/App#10 to done",
+    "ask in the inbox whether to merge Zed/App#23",
+    "hold Zed/App#13 for your merge approval"
+  ],
+  "notes": [
+    "Zed/App#10: ignored Zed/App#21 by mallory; only your own PRs count"
+  ],
+  "events": 2
+}

@@ -1,0 +1,10 @@
+{
+  "busy": false,
+  "actions": [],
+  "notes": [
+    "Zed/App#10: ignored Zed/App#21 by mallory; only your own PRs count",
+    "Zed/App#20: ready; merges after it settles for 120s",
+    "Zed/App#23: ready; merges after it settles for 120s"
+  ],
+  "events": 4
+}
