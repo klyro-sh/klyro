@@ -140,7 +140,7 @@ SPEC.md "Threat model" and "Session sandbox" are the reference. In short:
 - A change of scope, behaviour or a security boundary updates SPEC.md in the same PR.
 - Keep `./zuke` green before pushing; CI runs the same check.
 - Every push to a PR starts an AI review that approves the PR or requests changes, so batch the fixes for a review's findings into one push. **Never comment `@klyro-worker-bee review` in a round where you push a commit**, before or after the push. The push already starts the review, and the comment would run it a second time: it cancels the review already running and pays for another.
-- When you answer a review without pushing a commit, comment `@klyro-worker-bee review` on the PR as your last step. That covers replying in a finding's thread, contesting a finding, resolving a thread, or posting any other PR comment. Do the same when the review failed to run. A reply or a resolved thread starts no review, so without that comment the PR keeps "changes requested" and waits with nobody acting.
+- When you answer a review's open findings without pushing a commit (replying in a finding's thread, contesting it, or resolving its thread) while the PR still has "changes requested" or open findings, comment `@klyro-worker-bee review` on the PR as your last step. Do the same when the review failed to run. A reply or a resolved thread starts no review, so without that comment the PR keeps "changes requested" and waits with nobody acting. Any other comment, such as a status note or a reply on an approved PR, needs no review, so do not ask for one (see "Token cost").
 
 ## Token cost
 
