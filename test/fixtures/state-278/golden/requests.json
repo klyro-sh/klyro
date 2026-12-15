@@ -1,0 +1,42 @@
+[
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "authorization": "token test-token"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/o/lib",
+    "authorization": "token test-token"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/o/lib/branches/trunk/protection",
+    "authorization": "token test-token"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/o/lib/rules/branches/trunk",
+    "authorization": "token test-token"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/o/r",
+    "authorization": "token test-token"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/o/r/branches/main/protection",
+    "authorization": "token test-token"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/o/r/rules/branches/main",
+    "authorization": "token test-token"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/o/r/rulesets/7",
+    "authorization": "token test-token"
+  }
+]

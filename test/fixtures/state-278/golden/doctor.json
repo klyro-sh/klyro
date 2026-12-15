@@ -1,0 +1,102 @@
+{
+  "token": [
+    {
+      "name": "github",
+      "status": "ok",
+      "detail": "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left"
+    },
+    {
+      "name": "branch protection",
+      "status": "warn",
+      "detail": "o/lib trunk: pull requests need no approval, no status check is required, admins (classic protection does not include administrators) can bypass it. Add a branch ruleset that requires a pull request with at least one approval and your CI checks. Remove the bypass on GitHub, or keep it and stop this warning",
+      "fixes": [
+        {
+          "kind": "setting",
+          "key": "github.acceptedBypass",
+          "value": "[\"o/lib\"]",
+          "add": true,
+          "label": "Keep the bypass",
+          "command": "klyro config set github.acceptedBypass '[\"o/lib\"]'",
+          "why": "records that you keep the bypass on purpose; nothing changes on GitHub, and a missing rule still warns"
+        }
+      ]
+    }
+  ],
+  "gh": [
+    {
+      "name": "github",
+      "status": "ok",
+      "detail": "signed in as octo (token from gh auth token); 4900/5000 API points left"
+    },
+    {
+      "name": "branch protection",
+      "status": "warn",
+      "detail": "o/lib trunk: pull requests need no approval, no status check is required, admins (classic protection does not include administrators) can bypass it. Add a branch ruleset that requires a pull request with at least one approval and your CI checks. Remove the bypass on GitHub, or keep it and stop this warning",
+      "fixes": [
+        {
+          "kind": "setting",
+          "key": "github.acceptedBypass",
+          "value": "[\"o/lib\"]",
+          "add": true,
+          "label": "Keep the bypass",
+          "command": "klyro config set github.acceptedBypass '[\"o/lib\"]'",
+          "why": "records that you keep the bypass on purpose; nothing changes on GitHub, and a missing rule still warns"
+        }
+      ]
+    }
+  ],
+  "no-token": [
+    {
+      "name": "github",
+      "status": "fail",
+      "detail": "No GitHub token: set GITHUB_TOKEN, or sign in with `gh auth login`.",
+      "fixes": [
+        {
+          "kind": "command",
+          "command": "gh auth login",
+          "why": "signs you in to GitHub in a browser; only you can do that"
+        }
+      ]
+    },
+    {
+      "name": "branch protection",
+      "status": "warn",
+      "detail": "not checked: no GitHub token"
+    }
+  ],
+  "timeout": [
+    {
+      "name": "github",
+      "status": "warn",
+      "detail": "not checked: `gh auth token` did not answer within 30 seconds. The machine may be busy; run the checks again"
+    },
+    {
+      "name": "branch protection",
+      "status": "warn",
+      "detail": "not checked: `gh auth token` did not answer within 30 seconds"
+    }
+  ],
+  "bad-credentials": [
+    {
+      "name": "github",
+      "status": "fail",
+      "detail": "Bad credentials"
+    },
+    {
+      "name": "branch protection",
+      "status": "warn",
+      "detail": "o/lib trunk: pull requests need no approval, no status check is required, admins (classic protection does not include administrators) can bypass it. Add a branch ruleset that requires a pull request with at least one approval and your CI checks. Remove the bypass on GitHub, or keep it and stop this warning",
+      "fixes": [
+        {
+          "kind": "setting",
+          "key": "github.acceptedBypass",
+          "value": "[\"o/lib\"]",
+          "add": true,
+          "label": "Keep the bypass",
+          "command": "klyro config set github.acceptedBypass '[\"o/lib\"]'",
+          "why": "records that you keep the bypass on purpose; nothing changes on GitHub, and a missing rule still warns"
+        }
+      ]
+    }
+  ]
+}

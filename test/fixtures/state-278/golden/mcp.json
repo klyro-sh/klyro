@@ -1,0 +1,20 @@
+{
+  "no-token": {
+    "code": "not_signed_in",
+    "field": null,
+    "retryable": false,
+    "message": "No GitHub token: set GITHUB_TOKEN, or sign in with `gh auth login`."
+  },
+  "timeout": {
+    "code": "not_signed_in",
+    "field": null,
+    "retryable": true,
+    "message": "`gh auth token` did not answer within 30 seconds"
+  },
+  "rate-limited": {
+    "code": "rate_limited",
+    "field": null,
+    "retryable": true,
+    "message": "GitHub is rate limited until 2027-01-01T00:00:00.000Z and no earlier answer is kept for \"track:o/r#1\""
+  }
+}

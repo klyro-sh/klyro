@@ -1,0 +1,27 @@
+{
+  "repos": {
+    "o/lib": {
+      "at": 1796904000000,
+      "result": {
+        "repo": "o/lib",
+        "branch": "trunk",
+        "requiresPullRequest": true,
+        "approvals": 0,
+        "statusChecks": 0,
+        "bypass": [
+          "admins (classic protection does not include administrators)"
+        ]
+      }
+    },
+    "o/r": {
+      "at": 1796904000000,
+      "result": {
+        "repo": "o/r",
+        "branch": "main",
+        "requiresPullRequest": true,
+        "approvals": 1,
+        "statusChecks": 1
+      }
+    }
+  }
+}
