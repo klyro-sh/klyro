@@ -9,6 +9,8 @@ import {
   EmptyState,
   ErrorState,
   IconButton,
+  ListField,
+  type ListFieldProps,
   LoadingState,
   Menu,
   Select,
@@ -56,6 +58,19 @@ const ROW_COLUMNS: TableColumn<Row>[] = [
 
 function TableDemo({ state, rows }: { state: string; rows: readonly Row[] }) {
   return <Table caption={`Tickets (${state})`} columns={ROW_COLUMNS} rows={rows} rowKey={(r) => r.ticket} />;
+}
+
+const HOSTS = ["github.com", "*.npmjs.org"];
+const SCANNERS = [
+  { value: "gitleaks", label: "gitleaks" },
+  { value: "osv-scanner", label: "osv-scanner" },
+  { value: "semgrep", label: "semgrep" },
+];
+const noSpaces = (item: string) => (item.includes(" ") ? "Must be a host, with no spaces." : undefined);
+
+function ListDemo({ initial, ...rest }: Omit<ListFieldProps, "items" | "onChange"> & { initial: readonly string[] }) {
+  const [items, setItems] = useState<readonly string[]>(initial);
+  return <ListField {...rest} items={items} onChange={setItems} />;
 }
 
 function RetryDemo() {
@@ -192,6 +207,13 @@ export const DEMOS: Readonly<Record<string, readonly Demo[]>> = {
     { state: "checked", Example: () => <CheckDemo toggle state="checked" checked /> },
     { state: "focus", force: "focus", Example: () => <CheckDemo toggle state="focus" /> },
     { state: "disabled", Example: () => <CheckDemo toggle state="disabled" disabled /> },
+  ],
+  ListField: [
+    { state: "empty", Example: () => <ListDemo label="Allowed hosts (empty)" initial={[]} /> },
+    { state: "items", Example: () => <ListDemo label="Allowed hosts (items)" initial={HOSTS} validate={noSpaces} /> },
+    { state: "choices", Example: () => <ListDemo label="Required scanners (choices)" initial={["gitleaks"]} choices={SCANNERS} /> },
+    { state: "error", Example: () => <ListDemo label="Allowed hosts (error)" initial={HOSTS} error="The server refused this list." /> },
+    { state: "disabled", Example: () => <ListDemo label="Allowed hosts (disabled)" initial={HOSTS} disabled /> },
   ],
   Badge: (["neutral", "accent", "good", "warn", "bad"] as const).map((tone) => ({ state: tone, Example: () => <Badge tone={tone}>{tone}</Badge> })),
   Card: [

@@ -14,6 +14,7 @@ const STATES: Record<string, string[]> = {
   Select: ["default", "focus", "disabled", "error"],
   Checkbox: ["default", "checked", "focus", "disabled"],
   Toggle: ["default", "checked", "focus", "disabled"],
+  ListField: ["empty", "items", "choices", "error", "disabled"],
   Badge: ["neutral", "accent", "good", "warn", "bad"],
   Card: ["default", "untitled"],
   Table: ["default", "empty"],
