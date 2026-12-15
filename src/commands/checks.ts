@@ -135,7 +135,8 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     const viewer = (await fetchViewer(client)).login;
     const pull = (await fetchLinkedPulls(client, toTicketRef(ticket))).find((p) => p.state === "open" && p.author.toLowerCase() === viewer.toLowerCase());
     if (pull === undefined) throw new Error(`${formatIssueRef(ticket)} has no open pull request of yours that closes it`);
-    const { git } = await openAt(workspaces.repoDir(githubParts(pull.ref).owner, githubParts(pull.ref).repo), dir);
+    const pullRef = githubParts(pull.ref);
+    const { git } = await openAt(workspaces.repoDir(pullRef.owner, pullRef.repo), dir);
     const local = await git(["rev-parse", "HEAD"]);
     const head = local.stdout.trim();
     if (local.code !== 0 || head !== pull.headSha) {
@@ -199,14 +200,15 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
   const reportFindings = async (kind: FindingsKind, findings: FindingsFile, ticket: IssueRef, dir: string): Promise<void> => {
     const at = await pullAtHead(ticket, dir);
     const { pull, head } = at;
+    const pullRef = githubParts(pull.ref);
     const rollback = kind === "review" ? await briefRiskProblem(ticket, at) : undefined;
     const { config } = await loadConfig(deps.paths.configFile);
-    const scan = kind === "security" ? await loadScan(deps.paths.stateDir, `${githubParts(pull.ref).owner}/${githubParts(pull.ref).repo}`, head) : undefined;
+    const scan = kind === "security" ? await loadScan(deps.paths.stateDir, `${pullRef.owner}/${pullRef.repo}`, head) : undefined;
     // The PR's own base, fresh: what the scan must cover and what review history is measured against.
     const base = `origin/${pull.baseRef}`;
     // The history comes from Klyro's copy, as GitHub has it: a worker's clone can show other content under a sha.
     // A reviewed head a rebase left behind may be gone from GitHub; the history then asks for that review again.
-    const { git } = await fetched(githubParts(pull.ref).owner, githubParts(pull.ref).repo, head, [findings.reviewedHead]);
+    const { git } = await fetched(pullRef.owner, pullRef.repo, head, [findings.reviewedHead]);
     const settlement = settle({
       kind,
       file: findings,
@@ -233,11 +235,12 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     const { result } = parsed;
     const at = await pullAtHead(ticketRef(), dir);
     const { pull, head } = at;
+    const pullRef = githubParts(pull.ref);
     if (result.head !== head) {
       throw new Error(`the proof ran on ${result.head.slice(0, 7)} but ${formatChangeRef(pull.ref)} is at ${head.slice(0, 7)}; run klyro prove again on that head`);
     }
     // Never the worker's clone: it can show other content under a sha.
-    const { git } = await fetched(githubParts(pull.ref).owner, githubParts(pull.ref).repo, head);
+    const { git } = await fetched(pullRef.owner, pullRef.repo, head);
     const base = `origin/${pull.baseRef}`;
     const again = `run klyro worker fetch, then klyro prove --base ${base} again`;
     if (result.base !== base) throw new Error(`the proof ran against ${safeText(result.base)} but ${formatChangeRef(pull.ref)} goes into ${base}; ${again}`);

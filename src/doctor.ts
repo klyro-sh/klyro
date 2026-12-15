@@ -586,7 +586,8 @@ async function trackRepos(deps: DoctorDeps): Promise<string[]> {
   const repos = new Set<string>();
   const add = (owner: string, repo: string) => repos.add(`${owner}/${repo}`.toLowerCase());
   for (const entry of entries) {
-    add(githubParts(entry.ref).owner, githubParts(entry.ref).repo);
+    const entryRef = githubParts(entry.ref);
+    add(entryRef.owner, entryRef.repo);
     const track = await cache.peek<TrackJson>(trackKey(entry.ref)).catch(() => undefined);
     for (const ticket of track?.tickets ?? []) add(ticket.ref.owner, ticket.ref.repo);
   }
