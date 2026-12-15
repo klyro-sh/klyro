@@ -124,7 +124,7 @@ export function waitOutcomeText(pr: ChangeRef, outcome: WaitOutcome): string {
     case "approved":
       return `${where} is approved on its head (checks: ${snapshot.checks}). Nothing is left to settle unless a check fails.`;
     case "timeout":
-      return `No new review landed on ${where} before the wait ended (review decision: ${snapshot.decision}, checks: ${snapshot.checks}). Read the PR yourself with \`gh pr view ${githubParts(pr).number} --comments\`; if no review is running, ask for one the way the repo says.`;
+      return `No new review landed on ${where} before the wait ended (review decision: ${snapshot.decision}, checks: ${snapshot.checks}). Do not wait again: end your turn. Klyro's clerk and stall watchdog tell you when the review lands.`;
     case "reviewed": {
       const reviews = outcome.fresh.map((r) => `${safeIdentifier(r.author)} ${safeIdentifier(r.state)}`).join(", ");
       const next =

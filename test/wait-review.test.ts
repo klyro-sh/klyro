@@ -14,7 +14,8 @@ import {
   waitOutcomeText,
   workerOpenPull,
 } from "../src/sessions/wait-review.js";
-import { FakeClock, tempDir, tempPaths } from "./helpers.js";
+import { buildProgram } from "../src/cli.js";
+import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const HEAD = "a".repeat(40);
 const NEXT = "b".repeat(40);
@@ -119,6 +120,10 @@ describe("waitOutcomeText", () => {
     expect(text).toContain("A review landed on o/r#7 at aaaaaaa: bee[bot]b COMMENTED");
     expect(text).toContain("gh pr view 7 --comments");
     expect(text).toContain("settle each one now");
+  });
+
+  it("tells the worker not to wait again after a timeout", () => {
+    expect(waitOutcomeText(PR, { kind: "timeout", snapshot: snap() })).toContain("Do not wait again: end your turn.");
   });
 
   it("says nothing is left to settle once approved", () => {
@@ -246,3 +251,24 @@ function pullNode(number: number, state: "OPEN" | "CLOSED", over: { author?: str
     latestOpinionatedReviews: { nodes: [] },
   };
 }
+
+describe("klyro worker wait-review", () => {
+  it("refuses a --timeout outside 1 to 120 whole minutes before any GitHub call", async () => {
+    const paths = await tempPaths();
+    for (const timeout of ["0", "121", "1.5", "x"]) {
+      const program = buildProgram({
+        env: { KLYRO_ROLE: "worker", KLYRO_SESSION: "klyro-worker-a" },
+        paths,
+        run: fakeRunner(() => {
+          throw new Error("no command may run");
+        }).run,
+        out: () => {},
+        fail: () => {},
+        interactive: async () => 0,
+        clock: new FakeClock(),
+      });
+      program.exitOverride();
+      await expect(program.parseAsync(["node", "klyro", "worker", "wait-review", "--timeout", timeout])).rejects.toThrow(/--timeout takes whole minutes from 1 to 120/);
+    }
+  });
+});

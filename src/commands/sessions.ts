@@ -6,7 +6,7 @@ import { readReviewSnapshot, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitForReview
 import { reportResult } from "../sessions/report.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
-import { InvalidRequest } from "../refusal.js";
+import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
 import { type Role, SessionRegistry } from "../sessions/registry.js";
 import { SessionError, type SessionView } from "../sessions/service.js";
@@ -223,7 +223,7 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       const outcome = await waitForReview({ read: () => readReviewSnapshot(client, pr), clock: deps.clock ?? systemClock, timeoutMs: minutes * 60_000 });
       const text = waitOutcomeText(pr, outcome);
       // A timeout exits non-zero, so the worker can tell it from a review that landed.
-      if (outcome.kind === "timeout") throw new Error(text);
+      if (outcome.kind === "timeout") throw new Refusal(text);
       print(text);
     });
 
