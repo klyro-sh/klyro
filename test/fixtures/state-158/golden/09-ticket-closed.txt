@@ -1,0 +1,1 @@
+error: Zed/App#11 is closed; reopen it before setting it to working

@@ -1,0 +1,18 @@
+{
+  "text": "## Goal\n\nMake the thing.\n\n## Acceptance\n\n- `x --y` prints Z\n\n## Security\n\n- Inputs: the `--y` flag, typed by the owner.\n- Trust boundaries: none; the CLI runs as the owner.\n- Secrets: the GitHub token, which must never be printed.\n- Authorization: only the owner runs the CLI.\n- Data at risk: none; nothing is written.\n- Threats: a token leaking into the output.\n\n## Out of scope\n\nNone.\n\n## Accepted edge cases\n\nNone.",
+  "brief": {
+    "sections": {
+      "Goal": "Make the thing.",
+      "Acceptance": "- `x --y` prints Z",
+      "Scenario": "",
+      "Security": "- Inputs: the `--y` flag, typed by the owner.\n- Trust boundaries: none; the CLI runs as the owner.\n- Secrets: the GitHub token, which must never be printed.\n- Authorization: only the owner runs the CLI.\n- Data at risk: none; nothing is written.\n- Threats: a token leaking into the output.",
+      "Out of scope": "None.",
+      "Accepted edge cases": "None."
+    },
+    "acceptance": [
+      "`x --y` prints Z"
+    ]
+  },
+  "review": "current",
+  "status": "ready"
+}

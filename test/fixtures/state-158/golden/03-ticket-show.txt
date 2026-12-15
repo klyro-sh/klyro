@@ -1,0 +1,24 @@
+{
+  "ticket": {
+    "ref": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 10
+    },
+    "title": "New one",
+    "url": "https://github.com/Zed/App/issues/10",
+    "closed": false,
+    "status": "new",
+    "labels": [
+      "klyro:new"
+    ],
+    "blockedBy": [],
+    "blockersUnread": 0,
+    "askBeforeMerge": false
+  },
+  "parent": {
+    "owner": "Zed",
+    "repo": "App",
+    "number": 1
+  }
+}

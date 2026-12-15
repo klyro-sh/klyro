@@ -1,0 +1,238 @@
+[
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 1
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/issues/1/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 1
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 1
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTicket",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 10
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/issues"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/issues/1/sub_issues"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues/10"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues/10"
+  },
+  {
+    "method": "PATCH",
+    "path": "/repos/Zed/App/issues/10"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues/10"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues/10"
+  },
+  {
+    "method": "PATCH",
+    "path": "/repos/Zed/App/issues/10"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues/10"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/issues/10/labels"
+  },
+  {
+    "method": "DELETE",
+    "path": "/repos/Zed/App/issues/10/labels/klyro:new"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/issues/10/comments"
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroIssueBrief",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 10
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues/10"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/issues/10/labels"
+  },
+  {
+    "method": "DELETE",
+    "path": "/repos/Zed/App/issues/10/labels/klyro:ready"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues/11"
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTicket",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 99
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 1
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "viewer",
+    "variables": {}
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/labels"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/issues"
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTrack",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 1
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroTicket",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 13
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/issues/13"
+  },
+  {
+    "method": "POST",
+    "path": "/repos/Zed/App/issues/1/sub_issues"
+  },
+  {
+    "method": "DELETE",
+    "path": "/repos/Zed/App/issues/1/labels/klyro:track"
+  }
+]
