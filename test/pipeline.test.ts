@@ -3382,7 +3382,7 @@ describe("linked pull requests", () => {
     gh.addIssue("o/r#2");
     gh.addPull("o/r#10", { closes: ["o/r#2"], ...fields });
     const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
-    const [pull] = await fetchLinkedPulls(client, parseIssueRef("o/r#2"));
+    const [pull] = await fetchLinkedPulls(client, parseTicketRef("o/r#2"));
     if (pull === undefined) throw new Error("no pull");
     return pull;
   };
