@@ -16,7 +16,6 @@ import { pluginDir } from "../plugin/hooks.js";
 import { parseTicketRef } from "../refs.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
-import { githubParts } from "../github/refs.js";
 
 function friction(deps: ContextDeps): FrictionLog {
   return new FrictionLog({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
@@ -238,7 +237,7 @@ async function tokenCostReport(deps: ContextDeps, days: number): Promise<string[
   const bus = eventBus(deps);
   const events = [];
   // A log that cannot be read fails the command: without its events the ticket numbers would be wrong.
-  for (const entry of await registry.list()) events.push(...(await bus.read(githubParts(entry.ref))));
+  for (const entry of await registry.list()) events.push(...(await bus.read(entry.ref)));
   const cost = await readTokenCost({ projectsDir: claudeProjectsDir(deps.env), stateDir: deps.paths.stateDir, events, now: (deps.clock ?? systemClock).now(), days });
   if ("unavailable" in cost) throw new Error(`the token cost is not available: ${cost.unavailable}`);
   return [`The last ${days} days, against the ${days} days before.`, "", ...tokenCostLines(cost)];

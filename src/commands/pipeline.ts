@@ -2,7 +2,7 @@ import type { Command } from "commander";
 import { type ContextDeps, eventBus } from "../context.js";
 import type { KlyroEvent } from "../events/bus.js";
 import { installJobs, uninstallJobs, type InstallDeps } from "../install.js";
-import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
+import { formatTicketRef, parseTicketRef } from "../refs.js";
 import { approveMerge, claimTicket, clerkLines, clerkOnce, runnerOnce } from "../pipeline/actions.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
@@ -24,9 +24,9 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
     .action(async (options: { peek?: boolean; json?: boolean; ticket?: string }) => {
       if (options.ticket !== undefined) {
         if (options.peek) throw new Error("--ticket claims a ticket; it cannot be combined with --peek");
-        const ref = parseIssueRef(options.ticket);
+        const ref = parseTicketRef(options.ticket);
         const claimed = await claimTicket(deps, ref);
-        if (options.json) return print(JSON.stringify({ claimed: formatIssueRef(ref), track: claimed.track, session: claimed.session, notes: claimed.notes }, null, 2));
+        if (options.json) return print(JSON.stringify({ claimed: formatTicketRef(ref), track: claimed.track, session: claimed.session, notes: claimed.notes }, null, 2));
         print(claimed.text);
         for (const note of claimed.notes) print(`  ${safeText(note)}`);
         return;
@@ -56,7 +56,7 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
     .option("--after <id>", "only events after this id", "0")
     .option("--json", "print as JSON lines")
     .action(async (track: string, options: { after: string; json?: boolean }) => {
-      const list = await eventBus(deps).read(parseIssueRef(track), Number(options.after));
+      const list = await eventBus(deps).read(parseTicketRef(track), Number(options.after));
       for (const e of list) print(options.json ? JSON.stringify(e) : formatEvent(e));
     });
 
@@ -66,7 +66,7 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
     .option("--timeout-minutes <n>", "give up after this many minutes", "720")
     .option("--json", "print as JSON lines")
     .action(async (track: string, options: { timeoutMinutes: string; json?: boolean }) => {
-      const ref = parseIssueRef(track);
+      const ref = parseTicketRef(track);
       const bus = eventBus(deps);
       const minutes = Number(options.timeoutMinutes);
       if (!Number.isFinite(minutes) || minutes <= 0) throw new Error("--timeout-minutes must be a positive number");
@@ -80,7 +80,7 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
       if (first > after + 1) print(`TRIMMED ${first - after - 1} older events were dropped from the log before they were read`);
       for (const e of list) print(options.json ? JSON.stringify(e) : formatEvent(e));
       const last = list.at(-1)?.id ?? 0;
-      print(`ACK with: klyro events ack ${formatIssueRef(ref)} ${last}`);
+      print(`ACK with: klyro events ack ${formatTicketRef(ref)} ${last}`);
     });
 
   events
@@ -89,9 +89,9 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
     .action(async (track: string, id: string) => {
       const value = Number(id);
       if (!Number.isInteger(value) || value < 0) throw new Error(`"${id}" is not an event id`);
-      const ref = parseIssueRef(track);
+      const ref = parseTicketRef(track);
       await eventBus(deps).setCursor(ref, value);
-      print(`${formatIssueRef(ref)}: handled up to ${value}.`);
+      print(`${formatTicketRef(ref)}: handled up to ${value}.`);
     });
 
   const ticket = program.commands.find((c) => c.name() === "ticket") ?? program.command("ticket");
@@ -99,7 +99,7 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
     .command("approve-merge <issue>")
     .description("Let the clerk merge this ticket's open PR at its current head, on a track that does not require signatures")
     .action(async (issue: string) => {
-      print(await approveMerge(deps, parseIssueRef(issue)));
+      print(await approveMerge(deps, parseTicketRef(issue)));
     });
 
   program

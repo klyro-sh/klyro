@@ -4,6 +4,7 @@ import { promoteFinding, promotedText } from "../findings-promote.js";
 import { safeText } from "../text.js";
 import { loadConfig } from "../config.js";
 import { formatIssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
+import { formatTicketRef, parseTicketRef } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { GitError } from "../sessions/git.js";
 import { SessionError } from "../sessions/service.js";
@@ -73,10 +74,10 @@ export function portalActions(deps: ContextDeps): PortalActions {
       return result(request, `Started ${started.record.name}.`, { session: started.record.name });
     },
     claimTicket: async (issue) => {
-      const ref = parseIssueRef(issue);
+      const ref = parseTicketRef(issue);
       // The session the runner started, by the name it got, not one rebuilt here.
       const claimed = await claimTicket(deps, ref);
-      return result({ kind: "ticket-claim", issue: formatIssueRef(ref) }, `${claimed.text}.`, { session: claimed.session });
+      return result({ kind: "ticket-claim", issue: formatTicketRef(ref) }, `${claimed.text}.`, { session: claimed.session });
     },
     stopSession: async (session, options) => {
       const stopped = await (await sessions()).stop(session, options);
@@ -105,8 +106,8 @@ export function portalActions(deps: ContextDeps): PortalActions {
       return result({ kind: "ticket-status", issue: name, status }, `${name} is now ${status}.`);
     },
     approveMerge: async (issue) => {
-      const ref = parseIssueRef(issue);
-      return result({ kind: "approve-merge", issue: formatIssueRef(ref) }, await approveMerge(deps, ref));
+      const ref = parseTicketRef(issue);
+      return result({ kind: "approve-merge", issue: formatTicketRef(ref) }, await approveMerge(deps, ref));
     },
     runRunner: async (peek) => {
       const run = await runnerOnce(deps, { peek });

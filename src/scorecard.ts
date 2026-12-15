@@ -11,7 +11,6 @@ import { safeText, sharesWords } from "./text.js";
 import { readTokenCost, tokenCostLines } from "./token-cost.js";
 import type { TrackRegistry } from "./tracks/registry.js";
 import { describeRun, type TriageRun } from "./triage-cost.js";
-import { githubParts } from "./github/refs.js";
 
 const DAY = 24 * 60 * 60_000;
 
@@ -159,7 +158,7 @@ export async function writeScorecard(deps: ScorecardDeps, options: { days?: numb
   const before = from - days * DAY;
 
   const events: KlyroEvent[] = [];
-  for (const entry of await deps.registry.list()) events.push(...(await deps.events.read(githubParts(entry.ref)).catch(() => [])));
+  for (const entry of await deps.registry.list()) events.push(...(await deps.events.read(entry.ref).catch(() => [])));
   const thisPeriod = stageTimes(events, from, now);
   const lastPeriod = stageTimes(events, before, from);
 

@@ -10,7 +10,7 @@ import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
 import { changeUrl, formatTicketRef, parseChangeRef, ticketUrl } from "../refs.js";
-import { formatIssueRef, type IssueRef, toChangeRef, toTicketRef } from "../tickets/ref.js";
+import { formatIssueRef, type IssueRef, toTicketRef } from "../tickets/ref.js";
 import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
 import {
@@ -173,7 +173,7 @@ export class WebViews {
     const unread: string[] = [];
     for (const entry of await this.deps.registry.list()) {
       // One unreadable log leaves out that track only.
-      const events = await this.deps.events.read(githubParts(entry.ref)).catch(() => {
+      const events = await this.deps.events.read(entry.ref).catch(() => {
         unread.push(formatTicketRef(entry.ref));
         return [];
       });
@@ -273,7 +273,7 @@ export class WebViews {
       if (e.session === CLERK_SESSION) {
         const stuck = e.state === "review-stuck";
         const pull = stuck ? reviewStuckPull(e.text) : failedQuestionPull(e.text);
-        const link = pull === undefined ? undefined : changeUrl(toChangeRef(pull));
+        const link = pull === undefined ? undefined : changeUrl(pull);
         items.push({
           kind: "ticket",
           text: stuck
@@ -332,7 +332,7 @@ export class WebViews {
     if (manager === undefined || manager.state === "exited" || manager.state === "gone") {
       return { name, status: "warn", detail: "no manager is running", actions: [{ id: "start-manager", label: "Start manager", issue: ref }] };
     }
-    const [events, cursor] = await Promise.all([this.deps.events.read(githubParts(entry.ref)), this.deps.events.cursor(githubParts(entry.ref))]);
+    const [events, cursor] = await Promise.all([this.deps.events.read(entry.ref), this.deps.events.cursor(entry.ref)]);
     const waiting = events.filter((e) => e.id > cursor).length;
     // A manager that waits on a prompt, went quiet or stalled on an API error handles no events: only the owner can clear it.
     if (manager.activity !== undefined && OWNER_NOW.has(manager.activity.state)) {

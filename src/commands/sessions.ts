@@ -10,11 +10,11 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
 import { type Role, SessionRegistry } from "../sessions/registry.js";
 import { SessionError, type SessionView } from "../sessions/service.js";
-import { formatIssueRef, type IssueRef, parseIssueRef } from "../tickets/ref.js";
+import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
 import { activityText } from "../web/shared.js";
 import { GH_CREDENTIALS, guardRepo, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import type { CommandIo } from "./tracks.js";
-import { githubParts } from "../github/refs.js";
+import { formatTicketRef, parseTicketRef, type TicketRef } from "../refs.js";
 
 export interface SessionCommandIo extends CommandIo {
   /** Runs a program attached to this terminal and resolves with its exit code. */
@@ -184,7 +184,7 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       const [event] = await eventBus(deps).append(track, [{ type: "worker-question", ticket, session, detail: question }]);
       await recordActivity(deps.paths.stateDir, session, { event: "worker-ask", message: question }, (deps.clock ?? systemClock).now());
       print(
-        `Asked the manager of ${formatIssueRef(track)} (event ${event?.id ?? "?"}). Keep working on what does not depend on the answer, or end your turn; the answer arrives as a message in this session.`,
+        `Asked the manager of ${formatTicketRef(track)} (event ${event?.id ?? "?"}). Keep working on what does not depend on the answer, or end your turn; the answer arrives as a message in this session.`,
       );
     });
 
@@ -331,15 +331,15 @@ export async function workerFetch(deps: WorkerGitDeps): Promise<string> {
  * The track a worker's ticket belongs to: from the environment or the session
  * record the runner wrote, else the track whose events name the ticket.
  */
-async function workerTrack(deps: ContextDeps, session: string, ticket: string): Promise<IssueRef> {
+async function workerTrack(deps: ContextDeps, session: string, ticket: string): Promise<TicketRef> {
   const record = await new SessionRegistry(join(deps.paths.stateDir, "sessions.json")).get(session).catch(() => undefined);
   const named = deps.env.KLYRO_TRACK ?? record?.track;
-  if (named !== undefined && named !== "") return parseIssueRef(named);
+  if (named !== undefined && named !== "") return parseTicketRef(named);
   const wanted = formatIssueRef(parseIssueRef(ticket)).toLowerCase();
   const bus = eventBus(deps);
   for (const entry of await trackRegistry(deps.paths).list()) {
-    const events = await bus.read(githubParts(entry.ref)).catch(() => []);
-    if (events.some((e) => e.ticket?.toLowerCase() === wanted)) return githubParts(entry.ref);
+    const events = await bus.read(entry.ref).catch(() => []);
+    if (events.some((e) => e.ticket?.toLowerCase() === wanted)) return entry.ref;
   }
   throw new Error(`no track here names ${ticket}; ask the owner to start this worker through the runner`);
 }

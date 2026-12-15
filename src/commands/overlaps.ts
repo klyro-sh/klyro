@@ -4,6 +4,7 @@ import { type ContextDeps, createOverlapChecker, overlapStore, trackRegistry } f
 import { briefFiles, overlapLines, type OverlapReport } from "../pipeline/overlaps.js";
 import { parseBrief } from "../tickets/brief.js";
 import { formatIssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
+import { parseTicketRef } from "../refs.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 
@@ -47,7 +48,7 @@ export function registerOverlapCommands(program: Command, deps: ContextDeps, io:
         return show(await checker.check({ draft: { ticket, files } }), options.json === true);
       }
       const { checker } = await createOverlapChecker(deps);
-      return show(await checker.check(trackRef !== undefined ? { track: trackRef } : {}), options.json === true);
+      return show(await checker.check(trackRef !== undefined ? { track: toTicketRef(trackRef) } : {}), options.json === true);
     });
 
   const show = (report: OverlapReport, json: boolean) => {
@@ -61,8 +62,8 @@ export function registerOverlapCommands(program: Command, deps: ContextDeps, io:
     .description("Record that two tickets may run together, whatever files they share")
     .requiredOption("--reason <why>", "why the pair may run together")
     .action(async (ticket: string, other: string, options: { reason: string }) => {
-      const a = parseIssueRef(ticket);
-      const b = parseIssueRef(other);
+      const a = parseTicketRef(ticket);
+      const b = parseTicketRef(other);
       const entry = await overlapStore(deps).accept(a, b, options.reason);
       print(`Accepted: ${entry.pair[0]} and ${entry.pair[1]} may run together.`);
     });

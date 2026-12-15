@@ -15,8 +15,9 @@ import type { SessionRecord, SessionRegistry } from "../sessions/registry.js";
 import { cloneProblem, driverOff, GH_CREDENTIALS, guardRepo, NOT_A_WORKTREE, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type TrustedWorktree, trustWorktree } from "../sessions/safe-git.js";
 import { awaitsRestore } from "../sessions/restore.js";
 import { SessionService, type SessionState, type SessionView } from "../sessions/service.js";
-import { formatTicketRef, ticketFromPathSegments, ticketIdentity } from "../refs.js";
-import { formatIssueRef, fromTicketRef, parseIssueRef } from "../tickets/ref.js";
+import { formatTicketRef, parseChangeRef, parseTicketRef, ticketFromPathSegments, ticketIdentity } from "../refs.js";
+import { formatIssueRef, fromTicketRef } from "../tickets/ref.js";
+import { githubParts } from "../github/refs.js";
 import type { TrackJson } from "../github/ref-json.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { trackKey } from "../tracks/service.js";
@@ -514,12 +515,12 @@ export class Janitor {
   private async pullNumbers(c: Candidate, clerk: Tickets): Promise<number[]> {
     const track = clerk.tickets[c.ticket]?.track;
     if (track === undefined || this.deps.events === undefined) return [];
-    const events = await this.deps.events.read(parseIssueRef(track), 0).catch(() => []);
+    const events = await this.deps.events.read(parseTicketRef(track), 0).catch(() => []);
     const numbers = new Set<number>();
     for (const e of events) {
       if (e.ticket?.toLowerCase() !== c.ticket || e.pr === undefined) continue;
       try {
-        const pr = parseIssueRef(e.pr);
+        const pr = githubParts(parseChangeRef(e.pr));
         if (pr.owner.toLowerCase() === c.owner && pr.repo.toLowerCase() === c.repo) numbers.add(pr.number);
       } catch {
         // not a PR ref
@@ -697,7 +698,7 @@ export class Janitor {
     }
     for (const [track, items] of byTrack) {
       try {
-        await this.deps.events?.append(parseIssueRef(track), items.map((i) => i.event));
+        await this.deps.events?.append(parseTicketRef(track), items.map((i) => i.event));
         for (const { key } of items) state.reported[key] = this.now;
       } catch (error) {
         report.notes.push(`${track}: could not tell the manager about kept worktrees (${(error as Error).message})`);
