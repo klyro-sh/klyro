@@ -1079,7 +1079,7 @@ describe("stall watchdog automatic fixes", () => {
     expect(s.stallFixes[0]?.outcome).toBe("cleared");
   });
 
-  it("keeps the fix log to 7 days and the newest 100 entries", async () => {
+  it("keeps the fix log to 7 days and the newest 100 entries, and every open entry", async () => {
     const dir = await tempDir();
     const now = 1_000 * 24 * 60 * MIN;
     const s = emptyState();
@@ -1096,6 +1096,18 @@ describe("stall watchdog automatic fixes", () => {
     few.stallFixes.push(entry(now - MIN, "recent"), entry(now - 7 * 24 * 60 * MIN - 1, "old"), entry(now - 7 * 24 * 60 * MIN, "exactly 7 days"));
     await store.write(few, now);
     expect((await store.read()).stallFixes.map((f) => f.what)).toEqual(["recent", "exactly 7 days"]);
+    // An open entry (a pending message, a raise) stays past 7 days and past the cap, so the stop rule still counts it.
+    const open = emptyState();
+    open.stallFixes.push(
+      { ...entry(now - 8 * 24 * 60 * MIN, "old pending"), cause: "review-finding", action: "message", outcome: "pending" },
+      { ...entry(now - 8 * 24 * 60 * MIN, "old raise"), cause: "review-finding", action: "raise", outcome: "raised", count: 2 },
+    );
+    for (let i = 0; i < 120; i += 1) open.stallFixes.push(entry(now - (120 - i) * MIN, `new ${i}`));
+    await store.write(open, now);
+    const kept = (await store.read()).stallFixes;
+    expect(kept).toHaveLength(100);
+    expect(kept.slice(0, 3).map((f) => f.what)).toEqual(["old pending", "old raise", "new 22"]);
+    expect(kept[99]?.what).toBe("new 119");
   });
 
   it("reads a clerk.json written without stallFixes, losing nothing else", async () => {

@@ -113,7 +113,13 @@ const stallFixSchema = z.strictObject({
 
 export type StallFix = z.infer<typeof stallFixSchema>;
 
-/** Fix log entries older than this are dropped, and at most STALL_FIXES_KEPT of the newest are kept. */
+/**
+ * Settled fix log entries older than this are dropped, and at most
+ * STALL_FIXES_KEPT entries are kept, the newest settled ones after the open
+ * ones. An open entry (a pending message or a raise) stays until the watchdog
+ * settles it, since it counts toward the stop rule and the next nudge; there
+ * are at most a few per live session.
+ */
 export const STALL_FIX_RETENTION_MS = 7 * 24 * 60 * 60_000;
 export const STALL_FIXES_KEPT = 100;
 
@@ -234,7 +240,11 @@ export class ClerkStateStore {
     }
     for (const [key, entry] of Object.entries(state.pullHeads)) if (now - entry.at > SENT_RETENTION_MS) delete state.pullHeads[key];
     for (const [key, entry] of Object.entries(state.trust)) if (now - entry.at > SENT_RETENTION_MS) delete state.trust[key];
-    state.stallFixes = state.stallFixes.filter((f) => now - f.at <= STALL_FIX_RETENTION_MS).slice(-STALL_FIXES_KEPT);
+    const open = (f: StallFix): boolean => f.outcome === "pending" || f.outcome === "raised";
+    const openCount = state.stallFixes.filter(open).length;
+    const settled = state.stallFixes.filter((f) => !open(f) && now - f.at <= STALL_FIX_RETENTION_MS);
+    const kept = new Set(openCount >= STALL_FIXES_KEPT ? [] : settled.slice(-(STALL_FIXES_KEPT - openCount)));
+    state.stallFixes = state.stallFixes.filter((f) => open(f) || kept.has(f));
     await writeFileAtomic(this.file, `${JSON.stringify(state, null, 2)}\n`);
   }
 }
