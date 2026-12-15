@@ -497,9 +497,11 @@ export class TrackRun {
   }
 
   /** Queues an event unless one with this key was already sent or queued. */
-  private emit(key: string, event: NewEvent): void {
-    if (this.state.sent[key] !== undefined || this.pending.some((p) => p.key === key)) return;
+  /** Queues the event once per key; true when it was queued now, false when the key was already sent or queued. */
+  private emit(key: string, event: NewEvent): boolean {
+    if (this.state.sent[key] !== undefined || this.pending.some((p) => p.key === key)) return false;
     this.pending.push({ key, event });
+    return true;
   }
 
   private act(line: string): void {
@@ -663,15 +665,14 @@ export class TrackRun {
     }
     // Keyed by the newest writer's changes-requested review seen too, so a new one on the same head wakes the worker again.
     const reviewKey = `changes-requested:${atHead}:${this.state.reviewSeen[key]?.review || "-"}`;
-    const reviewNew = pull.reviewDecision === "changes_requested" && this.state.sent[reviewKey] === undefined && !this.pending.some((p) => p.key === reviewKey);
-    if (pull.reviewDecision === "changes_requested") {
+    const reviewNew =
+      pull.reviewDecision === "changes_requested" &&
       this.emit(reviewKey, {
         type: "changes-requested",
         ticket: t,
         pr,
         detail: `${pr}: a reviewer asked for changes`,
       });
-    }
     // New or reopened review threads wake the worker whatever GitHub's decision, unless the review event above already does.
     if (!reviewNew && (activity.added.length > 0 || activity.reopened.length > 0)) {
       const parts = [
