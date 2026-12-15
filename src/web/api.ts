@@ -235,7 +235,7 @@ export type RouteHandler = (ctx: RouteContext) => Promise<unknown>;
 export const STREAMED: unique symbol = Symbol("streamed");
 export type Handlers = Readonly<Partial<Record<string, RouteHandler>>>;
 
-/** The admin routes (Health, Improve, and Settings' admin sections): a server without the admin service answers each with 404. */
+/** The admin routes (Health, Improve, Memory, and Settings' admin sections): a server without the admin service answers each with 404. */
 export const ADMIN_ROUTE_IDS: readonly string[] = API_ROUTES.filter((r) => /^\/(health|improve|admin|memory)(\/|$)/.test(r.path)).map((r) => r.id);
 
 // ---- OpenAPI ----

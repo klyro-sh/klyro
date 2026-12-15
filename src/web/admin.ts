@@ -289,10 +289,11 @@ export class AdminService {
     } catch (error) {
       return { repos: [], facts: [], error: safeText(`${join(this.deps.stateDir, "memory")} could not be listed: ${errorMessage(error)}`) };
     }
+    const factsOf = (name: string): Promise<Fact[] | Error> => this.deps.memory.facts(name).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
     const read = new Map<string, Fact[] | Error>();
     const repos: MemoryRepoRow[] = [];
     for (const name of names) {
-      const facts = await this.deps.memory.facts(name).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+      const facts = await factsOf(name);
       read.set(name, facts);
       if (facts instanceof Error) repos.push({ repo: safeText(name), error: safeText(facts.message) });
       else {
@@ -303,7 +304,7 @@ export class AdminService {
     const repo = wanted ?? names[0];
     if (repo === undefined) return { repos, facts: [] };
     let facts = read.get(repo);
-    if (facts === undefined) facts = await this.deps.memory.facts(repo).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+    if (facts === undefined) facts = await factsOf(repo);
     if (facts instanceof Error) return { repos, repo: safeText(repo), facts: [], error: safeText(facts.message) };
     return { repos, repo: safeText(repo), facts: pickFacts(facts, terms, query.all).map(memoryFactRow) };
   }

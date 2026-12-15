@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { MemoryStore, memoryFile } from "../src/memory.js";
 import { InvalidRequest, Refusal } from "../src/refusal.js";
 import { type AdminDeps, AdminService } from "../src/web/admin.js";
+import { actionCommand } from "../src/web/shared-actions.js";
 import { memoryViewSchema } from "../src/web/schemas-admin.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
@@ -87,5 +88,11 @@ describe("AdminService.forgetFact", () => {
     await expect(admin.forgetFact("o/r", "M-0000ff", "gone")).rejects.toThrow("no fact M-0000ff for o/r");
     await expect(admin.forgetFact("o/r", "M-000001", "x".repeat(241))).rejects.toThrow("the reason has 241 characters; keep it to 240");
     await expect(admin.forgetFact("o/r", "M-000001", "bell\u0007")).rejects.toThrow(Refusal);
+  });
+});
+
+describe("the klyro forget command", () => {
+  it("quotes the reason as the shell reads it", () => {
+    expect(actionCommand({ kind: "memory-forget", repo: "o/r", id: "M-abc123", reason: "it's gone" })).toBe("klyro forget o/r M-abc123 --reason 'it'\\''s gone'");
   });
 });
