@@ -1143,8 +1143,8 @@ export class TrackRun {
 
   /**
    * Compares this run's review activity on a PR with the last run's, in
-   * `reviewSeen`, and records it. Reports the ids of new trusted threads on
-   * the same head and of threads reopened since they were seen resolved; a
+   * `reviewSeen`, and records it. Reports the ids of new trusted threads, on
+   * any head, and of threads reopened since they were seen resolved; a
    * new writer changes-requested review only moves `markAt`, since the review
    * event's own key tells it apart. The first run that sees
    * a PR reports nothing, so a fresh state does not flood events.
@@ -1157,7 +1157,6 @@ export class TrackRun {
     if (entry === undefined) {
       this.state.reviewSeen[key] = {
         at: this.now,
-        head: pull.headSha,
         review: last?.id ?? "",
         reviewAt: last?.at ?? "",
         threads: threads.map((th) => th.id),
@@ -1186,7 +1185,6 @@ export class TrackRun {
     entry.threads = [...seen];
     entry.resolved = [...resolved];
     entry.at = this.now;
-    entry.head = pull.headSha;
     // Keep the newest review seen: an approval that exposes an older change request must not key a new event.
     if (newReview) {
       entry.review = last.id;

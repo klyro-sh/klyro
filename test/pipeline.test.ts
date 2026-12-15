@@ -3293,7 +3293,7 @@ describe("ClerkStateStore", () => {
     const now = Date.UTC(2026, 11, 10);
     const old = now - 31 * 24 * 60 * 60_000;
     const state = await store.read();
-    const entry = { head: "h", review: "", reviewAt: "", threads: [], resolved: [], markAt: 0 };
+    const entry = { review: "", reviewAt: "", threads: [], resolved: [], markAt: 0 };
     state.reviewSeen = { "o/r#1": { ...entry, at: old }, "o/r#2": { ...entry, at: now } };
     await store.write(state, now);
     expect(Object.keys((await store.read()).reviewSeen)).toEqual(["o/r#2"]);

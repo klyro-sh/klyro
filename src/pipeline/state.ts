@@ -126,8 +126,6 @@ export const STALL_FIXES_KEPT = 100;
 const reviewSeenSchema = z.strictObject({
   /** When this entry was last updated. */
   at: z.number(),
-  /** The head seen last run. */
-  head: z.string(),
   /** Id and submittedAt of the newest writer changes-requested review seen ("" for none). */
   review: z.string(),
   reviewAt: z.string(),
