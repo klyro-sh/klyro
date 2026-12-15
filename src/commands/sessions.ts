@@ -10,11 +10,11 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
 import { type Role, SessionRegistry } from "../sessions/registry.js";
 import { SessionError, type SessionView } from "../sessions/service.js";
-import { formatIssueRef, parseIssueRef } from "../tickets/ref.js";
+import { parseIssueRef } from "../tickets/ref.js";
 import { activityText } from "../web/shared.js";
 import { GH_CREDENTIALS, guardRepo, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import type { CommandIo } from "./tracks.js";
-import { formatTicketRef, parseTicketRef, type TicketRef } from "../refs.js";
+import { formatTicketRef, parseTicketRef, ticketIdentity, type TicketRef } from "../refs.js";
 
 export interface SessionCommandIo extends CommandIo {
   /** Runs a program attached to this terminal and resolves with its exit code. */
@@ -335,7 +335,7 @@ async function workerTrack(deps: ContextDeps, session: string, ticket: string): 
   const record = await new SessionRegistry(join(deps.paths.stateDir, "sessions.json")).get(session).catch(() => undefined);
   const named = deps.env.KLYRO_TRACK ?? record?.track;
   if (named !== undefined && named !== "") return parseTicketRef(named);
-  const wanted = formatIssueRef(parseIssueRef(ticket)).toLowerCase();
+  const wanted = ticketIdentity(parseTicketRef(ticket));
   const bus = eventBus(deps);
   for (const entry of await trackRegistry(deps.paths).list()) {
     const events = await bus.read(entry.ref).catch(() => []);
