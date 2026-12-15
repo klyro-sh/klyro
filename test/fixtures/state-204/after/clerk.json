@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "sent": {
+    "ready-low:zed/app#1": 1796904000000,
+    "pr-opened:zed/other#30": 1796904000000,
+    "ready-low:zed/other#1": 1796904000000
+  },
+  "readySince": {},
+  "blockedSince": {},
+  "gateMissingSince": {},
+  "heldForMerge": {},
+  "workerMissing": {},
+  "outbox": [],
+  "approvals": {},
+  "escalated": {},
+  "tickets": {
+    "zed/app#10": {
+      "track": "Zed/App#1",
+      "status": "ready",
+      "closed": false,
+      "ciPending": false
+    },
+    "zed/app#11": {
+      "track": "Zed/App#1",
+      "status": "done",
+      "closed": true,
+      "ciPending": false
+    },
+    "zed/other#2": {
+      "track": "Zed/Other#1",
+      "status": "ready",
+      "closed": false,
+      "ciPending": false
+    },
+    "zed/other#4": {
+      "track": "Zed/Other#1",
+      "status": "ready",
+      "closed": false,
+      "ciPending": false
+    },
+    "zed/other#5": {
+      "track": "Zed/Other#1",
+      "status": "review",
+      "closed": false,
+      "ciPending": true,
+      "pull": {
+        "pr": "Zed/Other#30",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "approved": true,
+        "changesRequested": false
+      }
+    }
+  },
+  "dependencies": {},
+  "scenarios": {},
+  "scenarioTold": {},
+  "pullHeads": {
+    "zed/other#5": {
+      "at": 1796904000000,
+      "heads": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    }
+  },
+  "trust": {},
+  "watchdog": {},
+  "stallFixes": [],
+  "reviewSeen": {
+    "zed/other#30": {
+      "at": 1796904000000,
+      "review": "",
+      "reviewAt": "",
+      "threads": [],
+      "resolved": [],
+      "markAt": 0
+    }
+  }
+}
