@@ -3226,6 +3226,20 @@ describe("clerk: review activity on the same head", () => {
     }
   });
 
+  it("keeps activity seen while the PR closes several tickets, and sends it once the PR is back to one", async () => {
+    const w = await setup({ reviewDecision: "REVIEW_REQUIRED", reviews: [], threads: [bot("T1")] });
+    await w.run();
+    w.pull.closes = ["o/r#2", "o/r#9"];
+    w.pull.threads = [bot("T1"), bot("T2")];
+    await w.run();
+    expect(await w.changes()).toEqual([]);
+    w.pull.closes = ["o/r#2"];
+    await w.run();
+    const events = await w.changes();
+    expect(events).toHaveLength(1);
+    expect(events[0]?.detail).toContain("new T2;");
+  });
+
   it("keys events by the lowercased PR ref", async () => {
     const w = await setup({ threads: [bot("T1")] }, "O/R#10");
     await w.run();

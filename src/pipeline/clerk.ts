@@ -629,7 +629,6 @@ export class TrackRun {
     const pr = formatChangeRef(pull.ref);
     const key = pr.toLowerCase();
     const atHead = `${key}:${pull.headSha}`;
-    const activity = this.reviewActivity(key, pull);
 
     if (pull.closesCount > 1) {
       this.emit(`merge-blocked:several:${key}`, {
@@ -649,6 +648,8 @@ export class TrackRun {
       });
       return this.notReady(key);
     }
+    // After the early returns: activity seen on a run that leaves before the emit would be stored as seen and never sent.
+    const activity = this.reviewActivity(key, pull);
     if (pull.conflicting || pull.mergeState === "dirty") {
       this.emit(`conflicts:${atHead}`, {
         type: "conflicts",
