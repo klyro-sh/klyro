@@ -100,19 +100,19 @@ export function isColour(value: string): boolean {
 }
 
 /** The shape of each group's sample, a class in views/design.css; Layers has none. */
-const SAMPLE_SHAPES: Record<string, string> = {
-  Colour: "sample-swatch",
-  Spacing: "sample-bar",
-  Type: "sample-type",
-  Radius: "sample-box",
-  Elevation: "sample-raised",
-};
+const SAMPLE_SHAPES: ReadonlyMap<string, string> = new Map([
+  ["Colour", "sample-swatch"],
+  ["Spacing", "sample-bar"],
+  ["Type", "sample-type"],
+  ["Radius", "sample-box"],
+  ["Elevation", "sample-raised"],
+]);
 
 /** The shape class of a token's sample, or undefined for none: an Other token gets a swatch only for a colour. */
 export function sampleShape(token: DesignToken): string | undefined {
-  const shape = SAMPLE_SHAPES[token.group];
+  const shape = SAMPLE_SHAPES.get(token.group);
   if (shape !== undefined) return shape;
-  return token.group === "Other" && isColour(token.light) ? SAMPLE_SHAPES.Colour : undefined;
+  return token.group === "Other" && isColour(token.light) ? SAMPLE_SHAPES.get("Colour") : undefined;
 }
 
 /** Whether the page shows a sample for this token, through its `.sample--<name>` class in views/design.css. */

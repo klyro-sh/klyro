@@ -64,6 +64,10 @@ describe("parseTokens", () => {
     expect(parseTokens(":root {\n  --a: 1px;\n}")).toEqual([{ name: "--a", group: "Other", light: "1px", dark: "1px" }]);
   });
 
+  it("gives no sample to a group named like an object's own key", () => {
+    for (const group of ["constructor", "toString", "__proto__"]) expect(sampleShape({ name: "--x", group, light: "1px", dark: "1px" }), group).toBeUndefined();
+  });
+
   it("knows a colour by its form and the named colours", () => {
     for (const c of ["#fff", "#a1b2c3", "rgb(0 0 0 / 0.35)", "rgba(0,0,0,1)", "hsl(0 0% 50%)", "hsla(0, 0%, 0%, 1)", ...CSS_NAMED_COLOURS]) expect(isColour(c), c).toBe(true);
     for (const v of ["0.125rem", "11px", "999px", "10", "-apple-system, sans-serif", "0 1px 2px rgb(0 0 0 / 0.08)", "transparent", "inherit", ""]) expect(isColour(v), v).toBe(false);
