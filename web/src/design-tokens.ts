@@ -71,10 +71,7 @@ export function parseTokens(css: string): DesignToken[] {
   return tokens;
 }
 
-/**
- * The CSS Color 4 named colours. test/design-rules.ts keeps the same list for the literal rule, and
- * Design.test.tsx fails while the two differ: the web bundle does not import from test/.
- */
+/** The CSS Color 4 named colours; test/design-rules.ts reads this list for the literal rule. */
 export const NAMED_COLOURS: ReadonlySet<string> = new Set(
   (
     "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue " +

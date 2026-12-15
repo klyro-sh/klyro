@@ -4,7 +4,7 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CSS_NAMED_COLOURS } from "../../../test/design-rules";
 import { App, viewFor } from "../App";
-import { type DesignToken, isColour, NAMED_COLOURS, parseTokens, sampleShape } from "../design-tokens";
+import { type DesignToken, isColour, parseTokens, sampleShape } from "../design-tokens";
 import { setTheme } from "../theme";
 import tokensCss from "../tokens.css?raw";
 import { Design } from "./Design";
@@ -54,10 +54,6 @@ describe("parseTokens", () => {
   it("reads past a } inside a comment", () => {
     const css = ":root {\n  /* Colour: not a {block}. */\n  --bg: #fff;\n  --line: #ddd;\n}";
     expect(parseTokens(css).map((t) => `${t.name} ${t.group}`)).toEqual(["--bg Colour", "--line Colour"]);
-  });
-
-  it("keeps the same named colours as the literal rule", () => {
-    expect([...NAMED_COLOURS].sort()).toEqual([...CSS_NAMED_COLOURS].sort());
   });
 
   it("puts a token before any heading under Other", () => {
