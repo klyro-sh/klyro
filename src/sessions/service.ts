@@ -663,10 +663,10 @@ export class SessionService {
    * the activity record is still the stop-failure of the run of failures
    * starting at `expectRunAt`, kills the tmux session, waits until tmux no
    * longer lists it, and starts it again as `resume` does. It never removes
-   * the worktree, the record, the activity folder or `failures.json`. Throws
-   * only when the lock cannot be taken (`LockTimeoutError` when its wait
-   * ends), before anything is killed; an error after the kill returns
-   * `tmux-failed`.
+   * the worktree, the record, the activity folder or `failures.json`. An
+   * error after the kill returns `tmux-failed`. Throws only from the sessions
+   * lock: `LockTimeoutError` when its wait ends, or another error taking it
+   * (before any kill) or releasing it (after one).
    */
   restart(name: string, startedAt: string, expectRunAt: number, start: ResumeStart): Promise<ResumeOutcome> {
     return this.locked(async () => {

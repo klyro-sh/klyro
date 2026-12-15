@@ -1452,19 +1452,9 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
     expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
   });
 
-  it("raises on an error thrown by the restart, which kills nothing, with no restart entry", async () => {
-    const w = await apiWorld();
-    w.restartWith.outcome = new Error("lock file unreadable");
-    w.at(M);
-    const report = await w.run();
-    expect(report.notes).toContain(`${WORKER}: Klyro could not restart it (lock file unreadable)`);
-    const s = await w.state();
-    expect(s.stallFixes.map((f) => [f.action, f.outcome])).toEqual([["raise", "raised"]]);
-    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
-  });
-
   it.each([
     ["tmux-failed", { kind: "tmux-failed", message: "no server" } as ResumeOutcome, `${WORKER}: tmux could not start it again (no server)`],
+    ["a thrown error", new Error("EPERM: sessions.lock"), `${WORKER}: Klyro could not restart it (EPERM: sessions.lock)`],
   ])("logs a not-cleared restart and raises on %s", async (_name, outcome, note) => {
     const w = await apiWorld();
     w.restartWith.outcome = outcome;

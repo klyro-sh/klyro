@@ -618,8 +618,10 @@ class Watchdog {
         this.report.notes.push(`${name}: the sessions lock is held; the restart is tried again next run`);
         return;
       }
-      // `restart` throws only before its kill: nothing was killed, so no restart is logged.
+      // `restart` throws only from the sessions lock: taking it, before any kill, or releasing it, after a
+      // kill that may have happened. Logged as a not-cleared restart, so stopAfter and the same-run check count it.
       this.report.notes.push(`${name}: Klyro could not restart it (${(thrown as Error).message})`);
+      this.logRestart(entry, name, head, what, "not-cleared");
       this.raiseApiError(entry, session, activity, head, what, undefined);
       return;
     }
