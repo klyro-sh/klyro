@@ -98,6 +98,9 @@ export const STALL_FIX_CAUSES = [
 ] as const;
 
 /** One row of the Health page's Automatic fixes section: a message, report or raise of the stall watchdog. */
+/** The stall watchdog fixes the Health page lists, at most. */
+export const STALL_FIX_ROWS = 20;
+
 export interface StallFixRow {
   readonly at: string;
   readonly session: string;
@@ -113,7 +116,7 @@ export interface HealthView {
   readonly checks: readonly HealthCheck[];
   /** Whether a passkey is registered: then uninstalling the jobs is signed. */
   readonly passkey: boolean;
-  /** The stall watchdog's last fixes, at most 20, newest first. */
+  /** The stall watchdog's last fixes, at most STALL_FIX_ROWS, newest first. */
   readonly fixes: readonly StallFixRow[];
 }
 

@@ -807,6 +807,8 @@ describe("stall watchdog automatic fixes", () => {
     w.at(2 * M + 30 * MIN);
     await w.run();
     expect(w.sent).toHaveLength(count);
+    // The new head's entry counts every message still pending, the first head's too.
+    expect((await w.state()).watchdog[`session:${WORKER}`]).toMatchObject({ head: HEAD2, fixes: count });
     if (count === 2) expect(w.sent[1]?.text).toBe(fixMessage(15, HEAD2));
     // The manager hears of the new head either way.
     expect((await stallEvents(w)).map((e) => e.detail)).toEqual([sentDetail(15), count === 2 ? sentDetail(15, HEAD2) : noMessageDetail(15, HEAD2)]);
@@ -844,6 +846,8 @@ describe("stall watchdog automatic fixes", () => {
     expect(raises).toEqual([
       expect.objectContaining({ outcome: "raised", count: 2, head: HEAD3, pr: "o/r#9", what: `raised ${WORKER} to Needs you after 2 automatic message(s)` }),
     ]);
+    // The stop settled both messages: none is pending any more.
+    expect(s.watchdog[`session:${WORKER}`]).toMatchObject({ head: HEAD3, fixes: 0 });
     const first = s.escalated[`stall:review-finding:${WORKER}`];
     // Later runs send nothing, keep the item with the same text, and add no second raise line.
     w.at(3 * M + 12 * MIN);

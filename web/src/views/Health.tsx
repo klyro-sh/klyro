@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, HealthView, JobsRun } from "../../../src/web/shared-admin";
-import type { StallFixRow } from "../../../src/web/shared-admin";
+import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, HealthView, JobsRun, StallFixRow } from "../../../src/web/shared-admin";
 import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS, STALL_FIX_OUTCOME_LABELS } from "../../../src/web/shared-admin";
 import { ago, api } from "../api";
 import { usePoll } from "../usePoll";

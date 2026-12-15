@@ -34,6 +34,7 @@ import {
   type MemoryDigestView,
   type PasskeyStatus,
   type RemoteView,
+  STALL_FIX_ROWS,
   type StallFixRow,
 } from "./shared-admin.js";
 import type { StallFix } from "../pipeline/state.js";
@@ -80,8 +81,6 @@ const JOBS_BUSY_MS = 2 * 60_000;
 const JOBS_LOCK = "jobs.lock";
 const FRICTION_SHOWN = 200;
 const SCORECARD_MAX = 200_000;
-/** The stall watchdog fixes the Health page lists. */
-const STALL_FIX_ROWS = 20;
 
 /**
  * What the Health and Improve pages and the admin sections of Settings read
@@ -98,7 +97,7 @@ export class AdminService {
     return { at: new Date(this.deps.clock.now()).toISOString(), checks, passkey: registered, fixes: await this.stallFixes() };
   }
 
-  /** The stall watchdog's last 20 fixes from clerk.json, newest first; none when the file cannot be read. */
+  /** The stall watchdog's last STALL_FIX_ROWS fixes from clerk.json, newest first; none when the file cannot be read. */
   private async stallFixes(): Promise<StallFixRow[]> {
     let fixes: readonly StallFix[];
     try {

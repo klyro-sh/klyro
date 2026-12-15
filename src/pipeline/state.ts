@@ -76,7 +76,7 @@ const stallSchema = z.strictObject({
   since: z.number(),
   /** What keeps it the same stall: an API error run, a ready-short digest, or the PR's head. */
   head: z.string().optional(),
-  /** Automatic messages sent for this cause that are still waiting to clear (`stallFixes`). */
+  /** On a review-finding entry: the session's automatic messages still pending in `stallFixes`, counted each run. */
   fixes: z.number().int().min(0).default(0),
   lastFixAt: z.number().optional(),
   /** When its "Needs you" item was first written. */

@@ -309,6 +309,8 @@ class Watchdog {
       entry = { ...entry, activitySince: activity.since };
     }
     this.state.watchdog[key] = entry;
+    // Counted afresh each run, so a new head, a stop and a clearing all show in it.
+    if (stall.cause === "review-finding") entry.fixes = this.pendingMessages(record.name).length;
     if (this.now - entry.since < this.thresholdMs) return;
     // The Now page already shows such a manager at once.
     if (role === "manager" && MANAGER_SHOWN.has(activity.state)) return;
@@ -317,6 +319,7 @@ class Watchdog {
     if (role === "worker" && stall.cause === "review-finding" && ticket?.pull !== undefined) {
       // The message goes first, so the event can say whether it went out.
       const sent = await this.fixReviewFinding(entry, session, activity, ticket.pull);
+      entry.fixes = this.pendingMessages(record.name).length;
       await this.reportStall(entry, record.name, ticket.pull, sent);
       return;
     }
@@ -469,7 +472,6 @@ class Watchdog {
         outcome: "pending",
       });
       entry.lastFixAt = this.now;
-      entry.fixes = this.pendingMessages(name).length;
     }
     this.act(`send ${name} a message to settle the review findings on ${pull.pr}`);
     return true;

@@ -13,6 +13,7 @@ import {
   type RemoteView,
   STALL_FIX_CAUSES,
   STALL_FIX_OUTCOMES,
+  STALL_FIX_ROWS,
 } from "./shared-admin.js";
 import type { STALL_CAUSES } from "../pipeline/state.js";
 
@@ -48,7 +49,7 @@ const stallFixRow = z
   })
   .meta({ id: "StallFixRow" });
 export const healthSchema = z
-  .strictObject({ at: iso, checks: z.array(healthCheck), passkey: z.boolean(), fixes: z.array(stallFixRow).max(20) })
+  .strictObject({ at: iso, checks: z.array(healthCheck), passkey: z.boolean(), fixes: z.array(stallFixRow).max(STALL_FIX_ROWS) })
   .meta({ id: "HealthView" });
 
 /** One Health action; uninstalling the jobs carries an assertion once a passkey is registered. */
