@@ -218,6 +218,7 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       if (!Number.isInteger(minutes) || minutes < 1 || minutes * 60_000 > WAIT_TIMEOUT_MAX_MS) {
         throw new InvalidRequest(`--timeout takes whole minutes from 1 to ${WAIT_TIMEOUT_MAX_MS / 60_000}`);
       }
+      // GitHub-only until a repo can name its code host (klyro-sh/klyro#161): the ticket is read from the session record inside workerOpenPull.
       const host = (await signInCodeHosts(deps)).github;
       const pr = await workerOpenPull({ env: deps.env, stateDir: deps.paths.stateDir }, host);
       const outcome = await waitForReview({ read: () => host.readReview(pr), clock: deps.clock ?? systemClock, timeoutMs: minutes * 60_000 });

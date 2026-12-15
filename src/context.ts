@@ -146,6 +146,7 @@ function overlapCheckerFor(deps: ContextDeps, client: GitHubClient, tracks: Trac
     pulls: {
       linked: (ticket) => codeHostFor(hosts, ticket).changesClosing(ticket),
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
+      // The owner's login on GitHub, the only code host until a repo can name its own (klyro-sh/klyro#161).
       viewer: async () => (login ??= await hosts.github.owner()),
     },
     accepted: overlapStore(deps),
@@ -461,6 +462,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
       closeIssue: (ref) => trackerFor(trackers, ref).closeTicket(ref),
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
       body: (pull) => codeHostFor(hosts, pull).readChange(pull).then((p) => p.body),
+      // The owner's login on GitHub, the only code host until a repo can name its own (klyro-sh/klyro#161).
       viewer: async () => (login ??= await hosts.github.owner()),
     },
     state: clerkStateStore(deps),

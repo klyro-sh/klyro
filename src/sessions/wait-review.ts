@@ -1,10 +1,13 @@
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
+import type { CodeHost, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
 import { githubParts } from "../github/refs.js";
 import { type ChangeRef, formatChangeRef } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { formatIssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
 import { SessionRegistry } from "./registry.js";
+
+export type { HeadChecks, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
 
 /**
  * `klyro worker wait-review`: a worker waits, in code, for the review of its
@@ -27,9 +30,6 @@ export const WAIT_TIMEOUT_MAX_MS = 120 * 60_000;
 export const CHECKS_GRACE_MS = 10 * 60_000;
 /** Failed reads in a row a wait rides out (a 502, a rate-limit answer) before it gives up. */
 export const MAX_READ_FAILURES = 5;
-
-export type { HeadChecks, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
-import type { CodeHost, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
 
 export type WaitOutcome =
   | { readonly kind: "reviewed"; readonly snapshot: ReviewSnapshot; readonly fresh: readonly SeenReview[] }
