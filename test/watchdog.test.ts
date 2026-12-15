@@ -981,6 +981,27 @@ describe("stall watchdog automatic fixes", () => {
     expect(w.sent).toHaveLength(1);
   });
 
+  it("tells the manager nothing when review-stuck named the head after new review activity", async () => {
+    const w = await reviewWorld();
+    const s = await w.state();
+    s.sent[`review-stuck:o/r#9:${HEAD}:${w.t0}`] = w.t0;
+    await new ClerkStateStore(join(w.dir, "clerk.json")).write(s, w.t0);
+    w.at(M);
+    await w.run();
+    expect(await stallEvents(w)).toEqual([]);
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("still tells the manager when review-stuck named only another head", async () => {
+    const w = await reviewWorld();
+    const s = await w.state();
+    s.sent[`review-stuck:o/r#9:${HEAD}0:${w.t0}`] = w.t0;
+    await new ClerkStateStore(join(w.dir, "clerk.json")).write(s, w.t0);
+    w.at(M);
+    await w.run();
+    expect(await stallEvents(w)).toHaveLength(1);
+  });
+
   it("tells the manager once of a worker's unsent line, never sending to it or keeping the line", async () => {
     const w = await world();
     w.worker({ state: "idle", since: w.t0 - MIN }, boxed(["> secret plan"]));

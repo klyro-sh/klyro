@@ -488,7 +488,9 @@ class Watchdog {
     let key = `stall:unsent-prompt:${name.toLowerCase()}:${entry.since}`;
     if (pull !== undefined) {
       key = `stall:review-finding:${name.toLowerCase()}:${pull.head}`;
-      if (this.state.sent[`review-stuck:${pull.pr.toLowerCase()}:${pull.head}`] !== undefined) return;
+      // The clerk keys review-stuck by head, with `:<markAt>` after new review activity (clerk.ts watchReview).
+      const stuck = `review-stuck:${pull.pr.toLowerCase()}:${pull.head}`;
+      if (Object.keys(this.state.sent).some((k) => k === stuck || k.startsWith(`${stuck}:`))) return;
     }
     if (this.state.sent[key] !== undefined) return;
     const minutes = Math.floor((this.now - entry.since) / 60_000);
