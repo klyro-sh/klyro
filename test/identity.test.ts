@@ -325,6 +325,15 @@ describe("guard", () => {
     for (const role of roles) for (const command of refused) expect(guardBash(command, role, context), `${role} ${command}`).toBeDefined();
   });
 
+  it("reads a long run of options and separators in linear time", () => {
+    // CodeQL: "·-" repeated made the option pattern backtrack exponentially.
+    // Each ' '- reads as "·-" once the quotes are gone; 32 of them took the old pattern seconds.
+    const command = `klyro config set ${"' '-".repeat(32)}x`;
+    const started = performance.now();
+    expect(guardBash(command, "manager", context)).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it("still lets the manager set other keys", () => {
     expect(guardBash("klyro config set timeZone UTC", "manager", context)).toBeUndefined();
     expect(guardBash("klyro config set identityx 1", "manager", context)).toBeUndefined();

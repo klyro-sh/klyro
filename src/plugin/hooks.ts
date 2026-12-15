@@ -426,8 +426,8 @@ const GIT = String.raw`${START}git(?:\s+-C\s+\S+|\s+-c\s+\S+)*\s+`;
  * quoted `sh -c` string, whose spaces withoutQuoted turned into "·".
  */
 const IDENTITY_CALL = /(?<![A-Za-z0-9_.-])(?:klyro|dist\/bin\.js)[\s\u00b7]+identity(?![A-Za-z0-9_-])/;
-/** `klyro config set identity…` anywhere in a part: the sign-in switch and everything under it. */
-const IDENTITY_CONFIG = /(?<![A-Za-z0-9_.-])(?:klyro|dist\/bin\.js)[\s\u00b7]+config[\s\u00b7]+set(?:[\s\u00b7]+-\S*)*[\s\u00b7]+["']?identity(?=[.\s\u00b7]|$)/i;
+/** `klyro config set identity` anywhere in a part. An option holds no space or "·", so a long run of them has one reading and cannot backtrack exponentially. */
+const IDENTITY_CONFIG = /(?<![A-Za-z0-9_.-])(?:klyro|dist\/bin\.js)[\s\u00b7]+config[\s\u00b7]+set(?:[\s\u00b7]+-[^\s\u00b7]*)*[\s\u00b7]+["']?identity(?=[.\s\u00b7]|$)/i;
 const IDENTITY_REASON = "Sign-in to Klyro's web app is the owner's: only they run `klyro identity` or change `identity` settings, in their own terminal.";
 
 const RULES: ReadonlyArray<readonly [RegExp, string]> = [
