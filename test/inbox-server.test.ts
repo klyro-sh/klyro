@@ -164,7 +164,7 @@ describe("inbox server", () => {
   });
 
   it("moves the sign-in devices to the new passkey when the passkey is replaced", async () => {
-    const { api, origin, passkeys, identity } = await serve({ identity: true });
+    const { api, origin, passkeys, identity, dir } = await serve({ identity: true });
     if (identity === undefined) throw new Error("no identity store");
     const old = new SoftAuthenticator(origin);
     const first = await api("/api/passkey/options", {});
@@ -172,6 +172,11 @@ describe("inbox server", () => {
     const record = await passkeys.read();
     if (record === undefined) throw new Error("no passkey");
     await identity.addDevice({ kind: "local-browser", label: "Safari", credentialId: record.id, publicKey: record.publicKey });
+    // Another algorithm on record, so only the new key's own can put -7 back.
+    const devicesFile = join(dir, "identity", "devices.json");
+    const stored = JSON.parse(await readFile(devicesFile, "utf8")) as { version: 1; devices: Array<Record<string, unknown>> };
+    for (const d of stored.devices) d.alg = -257;
+    await writeFile(devicesFile, JSON.stringify(stored));
     const action = { kind: "admin", action: { id: "passkey-replace" } };
     const challenge = await api("/api/admin/sign", { action });
     expect(challenge.status).toBe(200);
@@ -181,7 +186,7 @@ describe("inbox server", () => {
     const registered = await api("/api/passkey/register", { response: next.register(replace.body.options as { challenge: string }) });
     expect(registered).toMatchObject({ status: 200, body: { registered: true } });
     expect((await passkeys.read())?.id).toBe(next.id);
-    expect((await identity.devices()).map((d) => d.credentialId)).toEqual([next.id]);
+    expect((await identity.devices()).map((d) => [d.credentialId, d.alg])).toEqual([[next.id, -7]]);
   });
 
   it("still reports a replaced passkey as registered when the sign-in devices cannot be moved", async () => {
