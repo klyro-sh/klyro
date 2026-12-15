@@ -9,7 +9,6 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { FindingStore, findingsFile } from "../src/findings.js";
 import { EventBus } from "../src/events/bus.js";
 import { parseTicketRef } from "../src/refs.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { API_PREFIX, API_ROUTES, apiPath, assertHandlers, buildOpenApi, matchRoute, openApiText } from "../src/web/api.js";
 import { FEED_HEARTBEAT_MS, FEED_POLL_MS, LiveFeed, type LiveFeedDeps, MAX_LISTENERS } from "../src/web/feed.js";
@@ -119,7 +118,7 @@ async function feedWorld(options: Pick<LiveFeedDeps, "watch" | "stamp"> = {}) {
   const clock = new FakeClock();
   const store = new DecisionStore({ dir: join(dir, "decisions"), clock });
   const registry = new TrackRegistry(join(dir, "tracks.json"));
-  const track = parseIssueRef("o/r#1");
+  const track = parseTicketRef("o/r#1");
   await registry.add(parseTicketRef("o/r#1"), new Date(0));
   const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
   let timers = 0;
@@ -306,7 +305,7 @@ describe("the live event stream", () => {
     const s = fakeStream();
     const serving = w.feed.serve(s.req, s.res);
     await w.feed.poll();
-    const later = parseIssueRef("o/r#50");
+    const later = parseTicketRef("o/r#50");
     await w.events.append(later, [{ type: "merged", ticket: "o/r#51", detail: "history" }]);
     await w.registry.add(parseTicketRef("o/r#50"), new Date(0));
     await w.feed.poll();

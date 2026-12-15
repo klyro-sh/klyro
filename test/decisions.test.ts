@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { formatTicketRef } from "../src/refs.js";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -422,7 +423,7 @@ describe("batch answers to trust decisions", () => {
       registry: { list: async () => [] },
       events: {
         append: async (track, events) => {
-          for (const e of events) appended.push({ track: `${track.owner}/${track.repo}#${track.number}`, type: e.type, detail: e.detail ?? "" });
+          for (const e of events) appended.push({ track: formatTicketRef(track), type: e.type, detail: e.detail ?? "" });
           return [] as never;
         },
       },

@@ -12,7 +12,6 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import type { RunOptions } from "../src/exec.js";
 import { guardBash } from "../src/plugin/hooks.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { loadConfig } from "../src/config.js";
@@ -182,7 +181,7 @@ describe("inbox server", () => {
     });
     expect(answered.status).toBe(200);
     expect(answered.body).toMatchObject({ settled: true, told: true, signature: { state: "signed" } });
-    expect((await events.read(parseIssueRef("o/r#1"))).map((e) => e.type)).toEqual(["decision-answered"]);
+    expect((await events.read(parseTicketRef("o/r#1"))).map((e) => e.type)).toEqual(["decision-answered"]);
 
     // A stale page, or a signature for another option, is refused.
     const again = await api("/api/decisions/deploy/challenge", { chosen: "none", note: "" });
@@ -240,7 +239,7 @@ describe("trust-folder decisions on the page", () => {
     });
     expect(answered.body).toMatchObject({ settled: true, signature: { state: "signed" } });
     expect(JSON.stringify(answered.body)).not.toContain("rawPosted");
-    const [event] = await events.read(parseIssueRef("o/r#1"));
+    const [event] = await events.read(parseTicketRef("o/r#1"));
     expect(event?.detail).toBe('trust-w-1: the owner chose "trust" (Trust this folder); Klyro\'s clerk acts on it; do nothing.');
     expect(event?.detail).not.toContain("klyro decision acted");
   });
@@ -256,7 +255,7 @@ describe("web app API", () => {
 
   it("shows now, shipped and settings, keeping a GitHub failure on the page", async () => {
     const { api, events } = await serve();
-    await events.append(parseIssueRef("o/r#1"), [{ type: "merged", ticket: "o/r#2", pr: "o/r#9", detail: "o/r#9 merged; o/r#2 is done" }]);
+    await events.append(parseTicketRef("o/r#1"), [{ type: "merged", ticket: "o/r#2", pr: "o/r#9", detail: "o/r#9 merged; o/r#2 is done" }]);
     const now = await api("/api/now");
     expect(now.status).toBe(200);
     expect(now.body).toMatchObject({ tracks: [{ ref: "o/r#1", error: "not signed in to GitHub" }], sessions: [] });
@@ -569,7 +568,7 @@ describe("batch answers to trust decisions on the page", () => {
     });
     expect(JSON.stringify(answered.body)).not.toContain("rawPosted");
     expect(s.recorded).toEqual(["trust-a", "trust-b"]);
-    expect((await s.events.read(parseIssueRef("o/r#1"))).map((e) => e.type)).toEqual(["decision-answered", "decision-answered"]);
+    expect((await s.events.read(parseTicketRef("o/r#1"))).map((e) => e.type)).toEqual(["decision-answered", "decision-answered"]);
   });
 
   it("refuses an empty or too long list, and an id outside the decisions folder, before issuing a challenge", async () => {
@@ -604,7 +603,7 @@ describe("batch answers to trust decisions on the page", () => {
     }
     expect(answer.status).toBe(500);
     expect(s.recorded).toEqual([]);
-    expect(await s.events.read(parseIssueRef("o/r#1"))).toEqual([]);
+    expect(await s.events.read(parseTicketRef("o/r#1"))).toEqual([]);
     expect((await s.inbox.store.get("trust-a")).status).toBe("answered");
     expect((await s.inbox.store.get("trust-b")).status).toBe("open");
   });

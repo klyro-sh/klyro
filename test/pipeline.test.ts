@@ -26,9 +26,9 @@ import type { JobSpec, Scheduler } from "../src/platform/types.js";
 import { SessionRestore } from "../src/sessions/restore.js";
 import { SessionService, type SessionView } from "../src/sessions/service.js";
 import { briefHash, parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/brief.js";
-import { formatIssueRef, parseIssueRef, type IssueRef, toChangeRef, toTicketRef } from "../src/tickets/ref.js";
+import { formatIssueRef, parseIssueRef, type IssueRef } from "../src/tickets/ref.js";
 import { githubParts } from "../src/github/refs.js";
-import { formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../src/refs.js";
+import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
 import { depLine, depLines, isDependencyFact, packageJsonPatch, shownDependencies } from "./dependency-fixtures.js";
@@ -62,7 +62,7 @@ const naming = (ref: string, ...files: string[]) => {
 async function world(
   tickets: Record<string, string[]> = {},
   switches: Record<string, string> = {},
-  options: { inbox?: boolean; files?: (pull: IssueRef) => Promise<PullFile[]>; checksApp?: number | null } = {},
+  options: { inbox?: boolean; files?: (pull: ChangeRef) => Promise<PullFile[]>; checksApp?: number | null } = {},
 ) {
   const gh = new FakeGitHub();
   for (const name of ["new", "ready", "working", "review", "held", "done", "track", "ask-before-merge"]) {
@@ -158,15 +158,15 @@ async function world(
       sessions: sessionHost,
       events,
       pulls: {
-        linked: (t) => fetchLinkedPulls(client, toTicketRef(t), options.checksApp !== undefined ? { checksApp: options.checksApp } : {}),
-        merge: (p, sha) => squashMerge(client, toChangeRef(p), sha),
+        linked: (t) => fetchLinkedPulls(client, t, options.checksApp !== undefined ? { checksApp: options.checksApp } : {}),
+        merge: (p, sha) => squashMerge(client, p, sha),
         closeIssue: async (r) => {
           if (clerkFail.close !== undefined) throw clerkFail.close;
-          return closeIssue(client, toTicketRef(r));
+          return closeIssue(client, r);
         },
         body: async (p) => {
           if (clerkFail.body !== undefined) throw clerkFail.body;
-          return (await readPull(client, toChangeRef(p))).body;
+          return (await readPull(client, p)).body;
         },
         viewer: async () => {
           if (githubDown) throw new Error("Bad credentials");
@@ -187,7 +187,7 @@ async function world(
   let eventReads = 0;
   const runnerEvents = {
     append: events.append.bind(events),
-    read: (track: IssueRef, after?: number) => {
+    read: (track: TicketRef, after?: number) => {
       eventReads += 1;
       return events.read(track, after);
     },
@@ -214,12 +214,12 @@ async function world(
     registry,
     pulls: {
       linked: (t) => {
-        flight.linked.push(formatIssueRef(t));
-        return fetchLinkedPulls(client, toTicketRef(t));
+        flight.linked.push(formatTicketRef(t));
+        return fetchLinkedPulls(client, t);
       },
       files: async (p) => {
         if (flight.filesError !== undefined) throw flight.filesError;
-        return fetchPullFiles(client, toChangeRef(p));
+        return fetchPullFiles(client, p);
       },
       viewer: async () => {
         if (flight.viewerError !== undefined) throw flight.viewerError;
@@ -253,7 +253,7 @@ async function world(
     new PipelineRunner({ tracks: runnerTracks, registry, sessions: sessionHost, events: runnerEvents, overlaps, config: { maxWorkingSessions: max }, stateDir: dir, clock });
   /** The track's events; pr-opened, which every PR gets once, is left out unless asked for. */
   const log = async (withOpened = false): Promise<KlyroEvent[]> =>
-    (await events.read(parseIssueRef(TRACK))).filter((e) => withOpened || e.type !== "pr-opened");
+    (await events.read(parseTicketRef(TRACK))).filter((e) => withOpened || e.type !== "pr-opened");
   return {
     gh,
     dir,
@@ -293,7 +293,7 @@ describe("runner", () => {
   it("claims the first startable ticket, starts its worker and writes an event", async () => {
     const w = await world({ "o/r#2": ["klyro:new"], "o/r#3": ["klyro:ready"], "o/r#4": ["klyro:ready"] });
     const outcome = await w.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#3")], failed: [] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#3")], failed: [] });
     expect(w.labels("o/r#3")).toEqual(["klyro:working"]);
     expect(w.labels("o/r#4")).toEqual(["klyro:ready"]);
     expect((await w.log()).map((e) => [e.type, e.ticket])).toEqual([["claimed", "o/r#3"]]);
@@ -301,19 +301,19 @@ describe("runner", () => {
 
   it("claims one named ticket with a run's checks, and says why it refuses one", async () => {
     const w = await world({ "o/r#2": ["klyro:new"], "o/r#3": ["klyro:ready"], "o/r#4": ["klyro:ready"] });
-    await expect(w.runner().claimTicket(parseIssueRef("o/r#2"))).rejects.toThrow(/o\/r#2 cannot start/);
-    await expect(w.runner().claimTicket(parseIssueRef("o/r#9"))).rejects.toThrow(/not a ticket of any track here/);
+    await expect(w.runner().claimTicket(parseTicketRef("o/r#2"))).rejects.toThrow(/o\/r#2 cannot start/);
+    await expect(w.runner().claimTicket(parseTicketRef("o/r#9"))).rejects.toThrow(/not a ticket of any track here/);
     // Not the top ticket: the one the owner named.
-    expect(await w.runner().claimTicket(parseIssueRef("o/r#4"))).toEqual({ track: parseIssueRef(TRACK), ticket: parseIssueRef("o/r#4"), session: "w-4", notes: [] });
+    expect(await w.runner().claimTicket(parseTicketRef("o/r#4"))).toEqual({ track: parseTicketRef(TRACK), ticket: parseTicketRef("o/r#4"), session: "w-4", notes: [] });
     expect(w.labels("o/r#4")).toEqual(["klyro:working"]);
     expect(w.labels("o/r#3")).toEqual(["klyro:ready"]);
     expect(w.startedOn).toEqual([TRACK]);
     expect((await w.log()).map((e) => [e.type, e.ticket])).toEqual([["claimed", "o/r#4"]]);
-    await expect(w.runner().claimTicket(parseIssueRef("o/r#4"))).rejects.toThrow(/already has a running worker/);
-    await expect(w.runner(1).claimTicket(parseIssueRef("o/r#3"))).rejects.toThrow(/1 workers are running, the limit \(1\)/);
+    await expect(w.runner().claimTicket(parseTicketRef("o/r#4"))).rejects.toThrow(/already has a running worker/);
+    await expect(w.runner(1).claimTicket(parseTicketRef("o/r#3"))).rejects.toThrow(/1 workers are running, the limit \(1\)/);
 
     const paused = await world({ "o/r#2": ["klyro:ready"] }, { paused: "true" });
-    await expect(paused.runner().claimTicket(parseIssueRef("o/r#2"))).rejects.toThrow(/o\/r#1 is paused/);
+    await expect(paused.runner().claimTicket(parseTicketRef("o/r#2"))).rejects.toThrow(/o\/r#1 is paused/);
     expect(paused.labels("o/r#2")).toEqual(["klyro:ready"]);
   });
 
@@ -323,8 +323,8 @@ describe("runner", () => {
     await w.registry.remove(parseTicketRef(TRACK));
     await w.registry.add(parseTicketRef("o/gone#1"), new Date(w.clock.now()));
     await w.registry.add(parseTicketRef(TRACK), new Date(w.clock.now()));
-    await expect(w.runner().claimTicket(parseIssueRef("o/r#9"))).rejects.toThrow(/o\/r#9 was not found: o\/gone#1 could not be read/);
-    expect((await w.runner().claimTicket(parseIssueRef("o/r#2"))).session).toBe("w-2");
+    await expect(w.runner().claimTicket(parseTicketRef("o/r#9"))).rejects.toThrow(/o\/r#9 was not found: o\/gone#1 could not be read/);
+    expect((await w.runner().claimTicket(parseTicketRef("o/r#2"))).session).toBe("w-2");
   });
 
   it("skips a blocked ticket and one that already has a live worker", async () => {
@@ -368,7 +368,7 @@ describe("runner", () => {
     const w = await world({ "o/r#2": ["klyro:ready"] });
     await appendFile(join(w.dir, "events"), "not a folder");
     const outcome = await w.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#2")] });
     expect(w.labels("o/r#2")).toEqual(["klyro:working"]);
   });
 
@@ -377,7 +377,7 @@ describe("runner", () => {
     w.gh.issue("o/r#2").body = "Just a title, labelled ready by hand.";
     w.gh.issue("o/r#3").body = "<!-- klyro:brief -->\n## Goal\n\nG\n<!-- /klyro:brief -->";
     const outcome = await w.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#4")], failed: [] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#4")], failed: [] });
     if (outcome.kind !== "ran") throw new Error("expected a run");
     expect(outcome.notes).toContain("o/r#2: not claimed: it has no brief");
     expect(outcome.notes.find((n) => n.startsWith("o/r#3: not claimed:"))).toMatch(/Acceptance" is missing/);
@@ -391,7 +391,7 @@ describe("runner", () => {
     w.gh.issue("o/r#2").body = OLD_BRIEF;
     w.gh.issue("o/r#3").body = briefed("o/r#3").replace("rewords a help line", "rewords two help lines");
     const outcome = await w.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#4")] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#4")] });
     if (outcome.kind !== "ran") throw new Error("expected a run");
     expect(outcome.notes.find((n) => n.startsWith("o/r#2: not claimed:"))).toMatch(/brief not reviewed, and it does not pass the write checks: "## Security" is missing/);
     expect(outcome.notes).toContain("o/r#3: not claimed: brief not reviewed: it changed after its review");
@@ -415,7 +415,7 @@ describe("runner", () => {
 
     // Reviewed again: claimed.
     w.gh.issue("o/r#3").body = briefed("o/r#3");
-    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#3")] });
+    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#3")] });
   });
 
   it("does not trust a recomputed marker from someone other than the owner, or a reviewed block copied to another issue", async () => {
@@ -430,7 +430,7 @@ describe("runner", () => {
     // An issue filed by someone else, never edited, with a block copied from o/r#4.
     w.gh.issue("o/r#3").body = briefed("o/r#4");
     const outcome = await w.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#4")] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#4")] });
     if (outcome.kind !== "ran") throw new Error("expected a run");
     expect(outcome.notes).toContain("o/r#2: not claimed: brief not reviewed: someone other than the owner last edited the issue");
     expect(outcome.notes).toContain("o/r#3: not claimed: brief not reviewed: it changed after its review");
@@ -445,13 +445,13 @@ describe("runner", () => {
     // Reviewed under older, looser checks: no Security section, a vague check.
     const old = parseBrief("## Goal\n\nG\n\n## Acceptance\n\n- it works well\n\n## Out of scope\n\nNone.\n\n## Accepted edge cases\n\nNone.");
     w.gh.issue("o/r#2").body = withBrief("", old, briefHash(old, parseTicketRef("o/r#2")));
-    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
+    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#2")] });
   });
 
   it("claims an unreviewed but complete brief on a track with requireBriefReview off", async () => {
     const w = await world({ "o/r#2": ["klyro:ready"] }, { requireBriefReview: "false" });
     w.gh.issue("o/r#2").body = OLD_BRIEF;
-    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
+    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#2")] });
     expect((await w.log()).map((e) => e.type)).toEqual(["claimed"]);
   });
 
@@ -461,9 +461,9 @@ describe("runner", () => {
     it("starts the worker small through a run, and a ticket without the line without a size", async () => {
       const w = await world({ "o/r#2": ["klyro:ready"] });
       w.gh.issue("o/r#2").body = briefedSmall("o/r#2");
-      expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
+      expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#2")] });
       const plain = await world({ "o/r#2": ["klyro:ready"] });
-      expect(await plain.runner().run()).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
+      expect(await plain.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#2")] });
       expect(w.startOptions).toEqual([{ track: TRACK, size: "small" }]);
       expect(plain.startOptions).toEqual([{ track: TRACK }]);
     });
@@ -471,8 +471,8 @@ describe("runner", () => {
     it("starts the worker small through claimTicket, and a ticket without the line without a size", async () => {
       const w = await world({ "o/r#2": ["klyro:ready"], "o/r#3": ["klyro:ready"] });
       w.gh.issue("o/r#2").body = briefedSmall("o/r#2");
-      expect((await w.runner().claimTicket(parseIssueRef("o/r#2"))).notes).toEqual([]);
-      await w.runner().claimTicket(parseIssueRef("o/r#3"));
+      expect((await w.runner().claimTicket(parseTicketRef("o/r#2"))).notes).toEqual([]);
+      await w.runner().claimTicket(parseTicketRef("o/r#3"));
       expect(w.startOptions).toEqual([{ track: TRACK, size: "small" }, { track: TRACK }]);
     });
 
@@ -484,13 +484,13 @@ describe("runner", () => {
         w.gh.issue("o/r#2").body = body;
         expect((await w.tracksReadBrief("o/r#2")).review, review).toBe(review);
         const outcome = await w.runner().run();
-        expect(outcome, review).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
+        expect(outcome, review).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#2")] });
         if (outcome.kind !== "ran") throw new Error("expected a run");
         expect(outcome.notes.filter((n) => n.includes("size: small ignored")), review).toEqual([]);
 
         const c = await world({ "o/r#2": ["klyro:ready"] }, { requireBriefReview: "false" });
         c.gh.issue("o/r#2").body = body;
-        expect((await c.runner().claimTicket(parseIssueRef("o/r#2"))).notes.filter((n) => n.includes("size: small ignored")), review).toEqual([]);
+        expect((await c.runner().claimTicket(parseTicketRef("o/r#2"))).notes.filter((n) => n.includes("size: small ignored")), review).toEqual([]);
         expect([...w.startOptions, ...c.startOptions], review).toEqual([{ track: TRACK, size: "small" }, { track: TRACK, size: "small" }]);
       }
     });
@@ -506,11 +506,11 @@ describe("runner", () => {
       };
       const w = await edited();
       const outcome = await w.runner().run();
-      expect(outcome).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
+      expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#2")] });
       if (outcome.kind !== "ran") throw new Error("expected a run");
       expect(outcome.notes).toContain(IGNORED);
       const c = await edited();
-      expect((await c.runner().claimTicket(parseIssueRef("o/r#2"))).notes).toContain(IGNORED);
+      expect((await c.runner().claimTicket(parseTicketRef("o/r#2"))).notes).toContain(IGNORED);
       expect([...w.startOptions, ...c.startOptions]).toEqual([{ track: TRACK }, { track: TRACK }]);
     });
 
@@ -530,7 +530,7 @@ describe("runner", () => {
       gone.claimHooks.onClaim = () => {
         gone.gh.issue("o/r#2").body = briefed("o/r#2");
       };
-      const notes = (await gone.runner().claimTicket(parseIssueRef("o/r#2"))).notes;
+      const notes = (await gone.runner().claimTicket(parseTicketRef("o/r#2"))).notes;
       expect(notes).toContain("o/r#2: size: small ignored: the brief no longer says size: small at claim time");
 
       // Read, but its end marker is gone: the note gives the brief's problem, not a failed read.
@@ -539,7 +539,7 @@ describe("runner", () => {
       broken.claimHooks.onClaim = () => {
         broken.gh.issue("o/r#2").body = "<!-- klyro:brief -->\n## Goal\n\nG";
       };
-      const brokenNotes = (await broken.runner().claimTicket(parseIssueRef("o/r#2"))).notes;
+      const brokenNotes = (await broken.runner().claimTicket(parseTicketRef("o/r#2"))).notes;
       expect(brokenNotes.find((n) => n.startsWith("o/r#2: size: small ignored:"))).toMatch(/^o\/r#2: size: small ignored: at claim time the brief no longer parses \(.+\)$/);
       expect(brokenNotes).not.toContain(unread);
 
@@ -549,7 +549,7 @@ describe("runner", () => {
       none.claimHooks.onClaim = () => {
         none.gh.issue("o/r#2").body = "Just a title.";
       };
-      expect((await none.runner().claimTicket(parseIssueRef("o/r#2"))).notes).toContain("o/r#2: size: small ignored: at claim time the issue no longer has a brief");
+      expect((await none.runner().claimTicket(parseTicketRef("o/r#2"))).notes).toContain("o/r#2: size: small ignored: at claim time the issue no longer has a brief");
       expect([...w.startOptions, ...gone.startOptions, ...broken.startOptions, ...none.startOptions]).toEqual([{ track: TRACK }, { track: TRACK }, { track: TRACK }, { track: TRACK }]);
     });
 
@@ -559,14 +559,14 @@ describe("runner", () => {
       w.gh.issue("o/r#2").lastEditedBy = "mallory";
       expect((await w.tracksReadBrief("o/r#2")).review).toBe("untrusted");
       const outcome = await w.runner().run();
-      expect(outcome).toMatchObject({ kind: "ran", claimed: [parseIssueRef("o/r#2")] });
+      expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#2")] });
       if (outcome.kind !== "ran") throw new Error("expected a run");
       expect(outcome.notes).toContain(IGNORED);
 
       const c = await world({ "o/r#2": ["klyro:ready"] }, { requireBriefReview: "false" });
       c.gh.issue("o/r#2").body = briefedSmall("o/r#2");
       c.gh.issue("o/r#2").lastEditedBy = "mallory";
-      expect((await c.runner().claimTicket(parseIssueRef("o/r#2"))).notes).toContain(IGNORED);
+      expect((await c.runner().claimTicket(parseTicketRef("o/r#2"))).notes).toContain(IGNORED);
       expect([...w.startOptions, ...c.startOptions]).toEqual([{ track: TRACK }, { track: TRACK }]);
     });
   });
@@ -616,7 +616,7 @@ describe("runner overlap hold", () => {
   it("holds a ready ticket that shares a file with a working one, claims the next, and tells the manager once per pair", async () => {
     const w = await abc();
     const outcome = await w.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(C)] });
     expect(notesOf(outcome)).toContain(`${B}: not claimed: it changes the same files as ${A} (working): src/a.ts`);
     expect(w.labels(B)).toEqual(["klyro:ready"]);
     let told = await overlapEvents(w);
@@ -624,7 +624,7 @@ describe("runner overlap hold", () => {
     expect(told[0]?.ticket).toBe(B);
     expect(told[0]?.pr).toBeUndefined();
     expect(told[0]?.detail).toContain(`klyro overlaps accept ${B} ${A}`);
-    expect(told[0]?.detail.endsWith(overlapMark(ref(A), ref(B)))).toBe(true);
+    expect(told[0]?.detail.endsWith(overlapMark(parseTicketRef(A), parseTicketRef(B)))).toBe(true);
 
     // The same state: held again, no second event.
     expect(notesOf(await w.runner().run())).toContain(`${B}: not claimed: it changes the same files as ${A} (working): src/a.ts`);
@@ -649,7 +649,7 @@ describe("runner overlap hold", () => {
     const closed = await abc();
     closed.gh.issue(C).labels = ["klyro:new"];
     closed.gh.issue(A).state = "CLOSED";
-    expect(await closed.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(await closed.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
 
     for (const [x, y] of [
       [A, B],
@@ -657,8 +657,8 @@ describe("runner overlap hold", () => {
     ] as const) {
       const w = await abc();
       w.gh.issue(C).labels = ["klyro:new"];
-      await new OverlapStore({ stateDir: w.dir, clock: w.clock }).accept(ref(x), ref(y), "they touch separate functions");
-      expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+      await new OverlapStore({ stateDir: w.dir, clock: w.clock }).accept(parseTicketRef(x), parseTicketRef(y), "they touch separate functions");
+      expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
       expect(await overlapEvents(w)).toEqual([]);
     }
   });
@@ -670,7 +670,7 @@ describe("runner overlap hold", () => {
     w.gh.issue(C).body = naming(C, "src/a.ts");
     w.gh.addPull("o/r#10", { closes: [A], files: [{ filename: "src/b.ts", status: "modified" }] });
     const outcome = await w.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(C)] });
     expect(notesOf(outcome)).toContain(`${B}: not claimed: it changes the same files as ${A} (review, o/r#10): src/b.ts`);
 
     const d = await world({ [A]: ["klyro:review"], [B]: ["klyro:ready"], [C]: ["klyro:ready"] });
@@ -693,23 +693,23 @@ describe("runner overlap hold", () => {
     const review = await abc("review");
     review.gh.issue(C).labels = ["klyro:new"];
     review.gh.addPull("o/r#10", { closes: [A], author: "stranger", files: [{ filename: "src/a.ts", status: "modified" }] });
-    expect(await review.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(await review.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
 
     // Working with only a stranger's PR: its brief's files hold B.
     const working = await abc();
     working.gh.addPull("o/r#10", { closes: [A], author: "stranger", files: [{ filename: "src/z.ts", status: "modified" }] });
-    expect(await working.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+    expect(await working.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef(C)] });
 
     // Held without an open PR: not in flight.
     const held = await abc("held");
     held.gh.issue(C).labels = ["klyro:new"];
-    expect(await held.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(await held.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
 
     // Working with a brief someone else edited, and no PR: nothing to compare.
     const untrusted = await abc();
     untrusted.gh.issue(C).labels = ["klyro:new"];
     untrusted.gh.issue(A).lastEditedBy = "mallory";
-    expect(await untrusted.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(await untrusted.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
   });
 
   it("holds for a ticket on a paused, a closed or another track of the same repo, never for another repo", async () => {
@@ -726,7 +726,7 @@ describe("runner overlap hold", () => {
     const other = await world({ [B]: ["klyro:ready"] });
     other.gh.issue(B).body = naming(B, "src/a.ts");
     await secondTrack(other, "x/y#50", [["x/y#51", "working", ["src/a.ts"]]]);
-    expect(await other.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(await other.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
   });
 
   it("does not hold for shared files only", async () => {
@@ -734,7 +734,7 @@ describe("runner overlap hold", () => {
     w.gh.issue(A).body = naming(A, "changes/x.md");
     w.gh.issue(B).body = naming(B, "changes/x.md");
     w.gh.addPull("o/r#10", { closes: [A], files: [{ filename: "SPEC.md", status: "modified" }, { filename: "changes/x.md", status: "added" }] });
-    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
     expect(await overlapEvents(w)).toEqual([]);
   });
 
@@ -743,18 +743,18 @@ describe("runner overlap hold", () => {
     w.gh.issue(B).body = naming(B, "src/a.ts");
     await secondTrack(w, T2, [["o/r#52", "ready", ["src/a.ts"]]]);
     const peek = await w.runner().peek({ overlaps: true });
-    expect(peek.held.map((h) => [formatIssueRef(h.ticket), formatIssueRef(h.other), h.picked])).toEqual([["o/r#52", B, true]]);
+    expect(peek.held.map((h) => [formatTicketRef(h.ticket), formatTicketRef(h.other), h.picked])).toEqual([["o/r#52", B, true]]);
     const outcome = await w.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
     expect(notesOf(outcome)).toContain(`o/r#52: not claimed: it changes the same files as ${B} (picked in this run): src/a.ts`);
-    expect(await w.events.read(ref(T2))).toEqual([]);
+    expect(await w.events.read(parseTicketRef(T2))).toEqual([]);
     expect(await overlapEvents(w)).toEqual([]);
 
     const accepted = await world({ [B]: ["klyro:ready"] });
     accepted.gh.issue(B).body = naming(B, "src/a.ts");
     await secondTrack(accepted, T2, [["o/r#52", "ready", ["src/a.ts"]]]);
-    await new OverlapStore({ stateDir: accepted.dir, clock: accepted.clock }).accept(ref("o/r#52"), ref(B), "separate functions");
-    expect(await accepted.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B), ref("o/r#52")] });
+    await new OverlapStore({ stateDir: accepted.dir, clock: accepted.clock }).accept(parseTicketRef("o/r#52"), parseTicketRef(B), "separate functions");
+    expect(await accepted.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B), parseTicketRef("o/r#52")] });
   });
 
   /** A (o/r#51) working on T2 with the owner's PR o/r#60 on src/a.ts; B (src/a.ts) and C (src/c.ts) ready on o/r#1. */
@@ -771,25 +771,25 @@ describe("runner overlap hold", () => {
     const track = await split();
     track.flight.failTracks.add(T2);
     let outcome = await track.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
     expect(notesOf(outcome)).toContain(`overlap check: ${T2}: the track could not be read (Could not resolve to an Issue); its tickets are not compared`);
 
     const login = await split();
     login.flight.viewerError = new Error("Bad credentials");
     outcome = await login.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(C)] });
     expect(notesOf(outcome)).toContain("overlap check: the GitHub login could not be read (Bad credentials); tickets are compared by their briefs' files");
 
     const files = await split();
     files.flight.filesError = new Error("Server Error");
     outcome = await files.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(C)] });
     expect(notesOf(outcome)).toContain("overlap check: o/r#51: the files of o/r#60 could not be read (Server Error); its brief's files are compared");
 
     const thrown = await split();
     thrown.flight.error = new Error("disk full");
     outcome = await thrown.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
     expect(notesOf(outcome)).toContain("overlap check failed (disk full); tickets are claimed without it");
 
     // A thrown value that is not an Error still says what failed.
@@ -808,7 +808,7 @@ describe("runner overlap hold", () => {
     const two = await world({ [B]: ["klyro:ready"] });
     two.gh.issue(B).body = naming(B, "src/b.ts");
     await secondTrack(two, T2, [["o/r#52", "ready", ["src/x.ts"]]]);
-    expect(await two.runner().run()).toMatchObject({ kind: "ran", claimed: [ref(B), ref("o/r#52")] });
+    expect(await two.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B), parseTicketRef("o/r#52")] });
     expect(two.flight.calls).toBe(1);
     // A ready ticket's PRs are never read.
     expect(two.flight.linked).not.toContain("o/r#52");
@@ -833,13 +833,13 @@ describe("runner overlap hold", () => {
       }),
     );
     let outcome = await w.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(C)] });
     expect(notesOf(outcome).filter((n) => n.includes("overlaps.json") || n.includes("999"))).toEqual([]);
 
     const broken = await abc();
     await writeFile(join(broken.dir, "overlaps.json"), '{"version": 1, "accepted": [{"pair": ["o/r#2", "o/r#3"]');
     outcome = await broken.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(C)] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(C)] });
     expect(notesOf(outcome).some((n) => n.startsWith("overlap check: ") && n.includes(join(broken.dir, "overlaps.json")))).toBe(true);
   });
 
@@ -849,7 +849,7 @@ describe("runner overlap hold", () => {
     w.gh.issue(B).body = naming(B, "src/a.ts");
     w.gh.issue(B).lastEditedBy = "mallory";
     const outcome = await w.runner().run();
-    expect(outcome).toMatchObject({ kind: "ran", claimed: [ref(B)] });
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
     expect(notesOf(outcome)).toContain(`overlap check: ${B}: its brief was last edited by someone other than the owner; its files are not compared`);
   });
 
@@ -864,11 +864,11 @@ describe("runner overlap hold", () => {
 });
 
 describe("heldBy and overlapMark", () => {
-  const side = (ref: string, files: string[]) => ({ ticket: { ref: parseTicketRef(ref), status: "working" as const } as never, track: parseIssueRef(TRACK), files: new Set(files) });
+  const side = (ref: string, files: string[]) => ({ ticket: { ref: parseTicketRef(ref), status: "working" as const } as never, track: parseTicketRef(TRACK), files: new Set(files) });
 
   it("gives every shared file, sorted, and the note lists ten and counts the rest", () => {
     const many = Array.from({ length: 12 }, (_, i) => `src/f${String(11 - i).padStart(2, "0")}.ts`);
-    const holds = heldBy(parseIssueRef("o/r#3"), many, { tickets: [side("o/r#2", many)], accepted: [] });
+    const holds = heldBy(parseTicketRef("o/r#3"), many, { tickets: [side("o/r#2", many)], accepted: [] });
     expect(holds).toHaveLength(1);
     expect(holds[0]?.files).toEqual([...many].sort());
     expect(listFiles(holds[0]?.files ?? [])).toBe(`${[...many].sort().slice(0, 10).join(", ")} and 2 more`);
@@ -879,12 +879,12 @@ describe("heldBy and overlapMark", () => {
       tickets: [side("o/r#9", ["src/a.ts"]), side("O/R#3", ["src/a.ts"]), side("x/y#2", ["src/a.ts"]), side("o/r#4", ["src/a.ts"]), side("o/r#5", ["src/a.ts"])],
       accepted: [{ pair: ["o/r#3", "o/r#5"] as [string, string], at: "2026-12-01T00:00:00.000Z", reason: "fine" }],
     };
-    expect(heldBy(parseIssueRef("o/r#3"), ["src/a.ts"], flight).map((h) => h.other.ref)).toEqual(["o/r#4", "o/r#9"]);
+    expect(heldBy(parseTicketRef("o/r#3"), ["src/a.ts"], flight).map((h) => h.other.ref)).toEqual(["o/r#4", "o/r#9"]);
   });
 
   it("marks a pair the same in either order and any case", () => {
-    const mark = overlapMark(parseIssueRef("o/r#2"), parseIssueRef("o/r#3"));
-    expect(overlapMark(parseIssueRef("o/r#3"), parseIssueRef("O/R#2"))).toBe(mark);
+    const mark = overlapMark(parseTicketRef("o/r#2"), parseTicketRef("o/r#3"));
+    expect(overlapMark(parseTicketRef("o/r#3"), parseTicketRef("O/R#2"))).toBe(mark);
     expect(mark).toMatch(/^\[overlap [0-9a-f]{16}\]$/);
   });
 });
@@ -1322,7 +1322,7 @@ describe("clerk", () => {
       expect(reads()).toBe(before + 1);
 
       w.gh.issue("o/r#2").body = bodyWith(EDITED);
-      await w.clerk().approveMerge(parseIssueRef("o/r#2"));
+      await w.clerk().approveMerge(parseTicketRef("o/r#2"));
       await w.clerk().run();
       expect(w.gh.merges).toEqual([]);
       expect((await w.log()).filter((e) => e.type === "scenario-missing")).toHaveLength(1);
@@ -1364,8 +1364,8 @@ describe("clerk", () => {
 
   it("holds a PR that adds a dependency for the owner, reading its files once per head", async () => {
     const reads: string[] = [];
-    const files = async (pull: IssueRef): Promise<PullFile[]> => {
-      reads.push(`${pull.owner}/${pull.repo}#${pull.number}`);
+    const files = async (pull: ChangeRef): Promise<PullFile[]> => {
+      reads.push(formatChangeRef(pull));
       return [{ filename: "package.json", status: "modified", patch: '@@ -1,3 +1,4 @@\n   "dependencies": {\n+    "left-pad": "^1.3.0",\n     "zod": "4.1.0"' }];
     };
     const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" }, { files });
@@ -1528,7 +1528,7 @@ describe("clerk", () => {
         const entry = state.escalated[`merge-question:o/r#10:${HEAD}`];
         expect(entry).toEqual(expect.objectContaining({ session: "clerk", ticket: "o/r#2", state: "merge-question-failed" }));
         // The Now page reads the PR back from the text for its link.
-        expect(failedQuestionPull(entry?.text ?? "")).toEqual(parseIssueRef("o/r#10"));
+        expect(failedQuestionPull(entry?.text ?? "")).toEqual(parseChangeRef("o/r#10"));
       }
 
       w.inbox.post = post;
@@ -1538,7 +1538,7 @@ describe("clerk", () => {
     });
 
     it("reads the PR back from a refused merge question's text, and from no other text", () => {
-      expect(failedQuestionPull(failedQuestionText("O/R#10", "o/r#2", "x: y#3: z"))).toEqual(parseIssueRef("O/R#10"));
+      expect(failedQuestionPull(failedQuestionText("O/R#10", "o/r#2", "x: y#3: z"))).toEqual(parseChangeRef("O/R#10"));
       expect(failedQuestionPull("o/r#7: worker quiet for 40 min")).toBeUndefined();
       expect(failedQuestionPull("https://evil.example/o#1: the merge question for o/r#2")).toBeUndefined();
     });
@@ -1713,7 +1713,7 @@ describe("clerk", () => {
     expect(w.labels("o/r#2")).toEqual(["klyro:held"]);
     expect((await w.log()).map((e) => e.type)).toEqual(["merge-needs-approval"]);
 
-    await w.clerk().approveMerge(parseIssueRef("o/r#2"));
+    await w.clerk().approveMerge(parseTicketRef("o/r#2"));
     // A push after the approval needs a new one.
     pull.headRefOid = NEW_HEAD;
     pull.reviews = [{ state: "APPROVED", oid: NEW_HEAD }];
@@ -1723,7 +1723,7 @@ describe("clerk", () => {
     expect(w.gh.merges).toEqual([]);
     expect((await w.log()).map((e) => e.type)).toEqual(["merge-needs-approval", "merge-needs-approval"]);
 
-    await w.clerk().approveMerge(parseIssueRef("o/r#2"));
+    await w.clerk().approveMerge(parseTicketRef("o/r#2"));
     await w.clerk().run();
     expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: NEW_HEAD }]);
     expect(w.labels("o/r#2")).toEqual(["klyro:done"]);
@@ -1835,7 +1835,7 @@ describe("clerk", () => {
 
       await expect(w.inbox.answer(w.id, { chosen: "merge", by: "cli" })).rejects.toThrow(/answer it on the inbox page/);
       // An unsigned go-ahead from the terminal does not count on a track that requires signatures.
-      await w.clerk().approveMerge(parseIssueRef("o/r#2"));
+      await w.clerk().approveMerge(parseTicketRef("o/r#2"));
       await w.clerk().run();
       expect(w.gh.merges).toEqual([]);
 
@@ -2241,7 +2241,7 @@ describe("clerk", () => {
 
       it("never acts on an accept- decision the clerk did not ask, and asks its own", async () => {
         const w = await noPr();
-        const id = acceptQuestionId(parseIssueRef("o/r#2"), { id: w.comment?.id ?? 0, sha256: createHash("sha256").update(RESULT).digest("hex") });
+        const id = acceptQuestionId(parseTicketRef("o/r#2"), { id: w.comment?.id ?? 0, sha256: createHash("sha256").update(RESULT).digest("hex") });
         await w.inbox.store.post({
           id,
           track: TRACK,
@@ -2858,7 +2858,7 @@ describe("clerk", () => {
       await required.clerk().run();
       const raised = Object.values((await required.saved()).escalated).map((e) => e.text);
       expect(raised).toEqual(["o/r#10: o/r#2 waits in review, approved on aaaaaaa but not by GitHub (review required)"]);
-      expect(reviewStuckPull(raised[0] ?? "")).toEqual(parseIssueRef("o/r#10"));
+      expect(reviewStuckPull(raised[0] ?? "")).toEqual(parseChangeRef("o/r#10"));
 
       const changes = await setup("idle", { reviews: [{ state: "APPROVED", oid: HEAD }], reviewDecision: "CHANGES_REQUESTED" });
       await runs(changes, 3, REVIEW_STUCK_MS);
@@ -2953,7 +2953,7 @@ describe("clerk", () => {
           text: "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)",
         },
       ]);
-      expect(reviewStuckPull(reviewStuckText("o/r#10", "o/r#2", "aaaaaaa", "review required"))).toEqual(parseIssueRef("o/r#10"));
+      expect(reviewStuckPull(reviewStuckText("o/r#10", "o/r#2", "aaaaaaa", "review required"))).toEqual(parseChangeRef("o/r#10"));
       expect(reviewStuckPull("o/r#10: the merge question for o/r#2 could not be posted to the inbox (x)")).toBeUndefined();
 
       approve(w.pull, HEAD);
@@ -3309,7 +3309,7 @@ describe("ClerkStateStore", () => {
 });
 
 describe("EventBus", () => {
-  const track = parseIssueRef(TRACK);
+  const track = parseTicketRef(TRACK);
 
   it("numbers events per track and reads those after an id", async () => {
     const bus = new EventBus({ dir: await tempDir(), clock: new FakeClock() });
@@ -3710,7 +3710,7 @@ describe("install", () => {
 
 describe("runner CLI", () => {
   it("fails the same way with and without --json when a ticket was not claimed", async () => {
-    const run = vi.spyOn(PipelineRunner.prototype, "run").mockResolvedValue({ kind: "ran", claimed: [parseIssueRef("o/r#2")], failed: ["o/r#3: no worker"], notes: [] });
+    const run = vi.spyOn(PipelineRunner.prototype, "run").mockResolvedValue({ kind: "ran", claimed: [parseTicketRef("o/r#2")], failed: ["o/r#3: no worker"], notes: [] });
     const restore = vi.spyOn(SessionRestore.prototype, "run").mockResolvedValue({ dryRun: false, restored: [], failed: [], skipped: [] });
     try {
       const paths = await tempPaths();
@@ -3783,7 +3783,7 @@ describe("runner CLI overlap hold", () => {
       }
       return { output, failed, error: undefined };
     };
-    const events = () => new EventBus({ dir: join(paths.stateDir, "events"), clock }).read(parseIssueRef(TRACK));
+    const events = () => new EventBus({ dir: join(paths.stateDir, "events"), clock }).read(parseTicketRef(TRACK));
     const addTrack = async (track: string) => new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(track), new Date(clock.now()));
     return { gh, klyro, events, addTrack };
   }
@@ -3870,8 +3870,8 @@ describe("events CLI", () => {
     const paths = await tempPaths();
     const clock = new FakeClock();
     const bus = new EventBus({ dir: join(paths.stateDir, "events"), clock });
-    await bus.append(parseIssueRef(TRACK), [{ type: "merged", ticket: "o/r#2", pr: "o/r#10", detail: "done" }, { type: "ready-low", detail: "brief more" }]);
-    await bus.setCursor(parseIssueRef(TRACK), 1);
+    await bus.append(parseTicketRef(TRACK), [{ type: "merged", ticket: "o/r#2", pr: "o/r#10", detail: "done" }, { type: "ready-low", detail: "brief more" }]);
+    await bus.setCursor(parseTicketRef(TRACK), 1);
     let output = "";
     const deps = {
       env: {},
@@ -3894,7 +3894,7 @@ describe("events CLI", () => {
     const paths = await tempPaths();
     const clock = new FakeClock();
     const bus = new EventBus({ dir: join(paths.stateDir, "events"), clock });
-    await bus.append(parseIssueRef(TRACK), Array.from({ length: 2001 }, (_, i) => ({ type: "claimed" as const, detail: String(i) })));
+    await bus.append(parseTicketRef(TRACK), Array.from({ length: 2001 }, (_, i) => ({ type: "claimed" as const, detail: String(i) })));
     let output = "";
     const deps = {
       env: {},

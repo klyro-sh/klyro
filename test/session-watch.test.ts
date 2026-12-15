@@ -562,7 +562,7 @@ describe("klyro worker ask", () => {
     const k = await cli({ ...worker, KLYRO_TRACK: "o/r#1" });
     const out = await k.run(["worker", "ask", "Which cache? Checked the brief; I recommend disk."]);
     expect(out).toContain("Asked the manager of o/r#1 (event 1)");
-    const events = await new EventBus({ dir: join(k.paths.stateDir, "events"), clock: k.clock }).read(parseIssueRef("o/r#1"));
+    const events = await new EventBus({ dir: join(k.paths.stateDir, "events"), clock: k.clock }).read(parseTicketRef("o/r#1"));
     expect(events.map((e) => [e.type, e.ticket, e.session, e.detail])).toEqual([
       ["worker-question", "o/r#2", "klyro-worker-a", "Which cache? Checked the brief; I recommend disk."],
     ]);
@@ -575,9 +575,9 @@ describe("klyro worker ask", () => {
     await registry.add(parseTicketRef("o/r#9"), new Date(T0));
     await registry.add(parseTicketRef("o/r#1"), new Date(T0));
     const bus = new EventBus({ dir: join(k.paths.stateDir, "events"), clock: k.clock });
-    await bus.append(parseIssueRef("o/r#1"), [{ type: "claimed", ticket: "o/r#2", detail: "claimed" }]);
+    await bus.append(parseTicketRef("o/r#1"), [{ type: "claimed", ticket: "o/r#2", detail: "claimed" }]);
     await k.run(["worker", "ask", "Which cache?"]);
-    expect((await bus.read(parseIssueRef("o/r#1"))).map((e) => e.type)).toEqual(["claimed", "worker-question"]);
+    expect((await bus.read(parseTicketRef("o/r#1"))).map((e) => e.type)).toEqual(["claimed", "worker-question"]);
   });
 
   it("runs only inside a worker session, and the guard lets a worker run it", async () => {

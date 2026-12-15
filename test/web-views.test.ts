@@ -9,7 +9,6 @@ import type { Escalation } from "../src/pipeline/state.js";
 import type { SessionView } from "../src/sessions/service.js";
 import { SettingsService } from "../src/settings.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
 import { parseTicketRef } from "../src/refs.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
@@ -309,8 +308,8 @@ describe("Now view", () => {
 
   it("counts a manager's unhandled events, and warns when a track has no manager", async () => {
     const w = await world();
-    await w.events.append(parseIssueRef("o/r#1"), [{ type: "pr-opened", detail: "x" }, { type: "ci-failed", detail: "y" }]);
-    await w.events.setCursor(parseIssueRef("o/r#1"), 1);
+    await w.events.append(parseTicketRef("o/r#1"), [{ type: "pr-opened", detail: "x" }, { type: "ci-failed", detail: "y" }]);
+    await w.events.setCursor(parseTicketRef("o/r#1"), 1);
     expect((await w.views.now()).health.at(-1)?.detail).toBe("listening; 1 event not handled yet");
     w.setSessions([]);
     const health = (await w.views.now()).health.at(-1);
@@ -345,7 +344,7 @@ describe("Now view", () => {
 describe("Shipped view", () => {
   it("groups merges of the last seven days by day in the owner's time zone, newest first", async () => {
     const w = await world();
-    const track = parseIssueRef("o/r#1");
+    const track = parseTicketRef("o/r#1");
     const at = (iso: string) => (w.clock.time = Date.parse(iso));
     at("2026-12-01T10:00:00Z");
     await w.events.append(track, [{ type: "merged", ticket: "o/r#9", pr: "o/r#19", detail: "too old" }]);

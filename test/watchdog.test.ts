@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
+import { githubParts } from "../src/github/refs.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { postSchema } from "../src/decisions/model.js";
 import { PasskeyStore } from "../src/decisions/passkey.js";
@@ -24,7 +25,6 @@ import type { SessionActivity } from "../src/sessions/activity.js";
 import { promptBox, screenLines } from "../src/sessions/screen-redact.js";
 import type { SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
 import { DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -266,7 +266,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
         },
       },
       pulls: {
-        linked: async (ref) => linked.get(ref.number) ?? [],
+        linked: async (ref) => linked.get(githubParts(ref).number) ?? [],
         merge: async () => {},
         closeIssue: async () => {},
         body: async () => "",
@@ -387,7 +387,7 @@ describe("stall watchdog in the clerk run", () => {
   it("raises a manager's unsent line to Needs you, never storing the line", async () => {
     const w = await world();
     w.track.tickets = [];
-    await w.events.append(parseIssueRef(TRACK), [{ type: "ready-low", detail: "x" }]);
+    await w.events.append(parseTicketRef(TRACK), [{ type: "ready-low", detail: "x" }]);
     w.manager({ state: "idle", since: w.t0 - MIN }, boxed(["> brief o/r#3 next"]));
     await w.run();
     w.at(M - MIN);
@@ -446,7 +446,7 @@ describe("stall watchdog in the clerk run", () => {
     const s = emptyState();
     s.tickets["o/r#2"] = { track: TRACK, status: "review", closed: false, ciPending: false, pull: { ...stored } };
     const report: ClerkReport = { busy: false, actions: [], notes: [], events: 0 };
-    const run = new TrackRun(w.deps(), s, report, parseIssueRef(TRACK), { ...DEFAULT_SWITCHES }, "owner", async () => {});
+    const run = new TrackRun(w.deps(), s, report, parseTicketRef(TRACK), { ...DEFAULT_SWITCHES }, "owner", async () => {});
     w.linked.set(2, [pull(9, { state: "closed" })]);
     await run.ticket(ticket(2, "review"), true, "idle");
     expect(s.tickets["o/r#2"]).toMatchObject({ track: TRACK, status: "review" });
@@ -474,7 +474,7 @@ describe("stall watchdog in the clerk run", () => {
   it.each(["waiting-permission", "waiting-input", "quiet", "stalled"] as const)("only records a manager that is %s with events waiting", async (state) => {
     const w = await world();
     w.track.tickets = [];
-    await w.events.append(parseIssueRef(TRACK), [{ type: "ready-low", detail: "x" }]);
+    await w.events.append(parseTicketRef(TRACK), [{ type: "ready-low", detail: "x" }]);
     w.manager({ state, since: w.t0 - MIN, ...(state === "stalled" ? { failure: { retries: 0, runAt: 1, ownerOnly: false } } : {}) }, "Claude usage limit reached");
     await w.run();
     w.at(2 * M + MIN);
@@ -622,7 +622,7 @@ describe("stall watchdog in the clerk run", () => {
   it("leaves a manager's entry alone, with a note, when its event cursor cannot be read", async () => {
     const w = await world();
     w.track.tickets = [];
-    await w.events.append(parseIssueRef(TRACK), [{ type: "ready-low", detail: "x" }]);
+    await w.events.append(parseTicketRef(TRACK), [{ type: "ready-low", detail: "x" }]);
     w.manager({ state: "idle", since: w.t0 - MIN });
     await w.run();
     const before = (await w.state()).watchdog[`session:${MANAGER}`];
@@ -704,7 +704,7 @@ async function reviewWorld(options: Parameters<typeof world>[0] = {}) {
   return w;
 }
 
-const stallEvents = async (w: World) => (await w.events.read(parseIssueRef(TRACK))).filter((e) => e.type === "stall");
+const stallEvents = async (w: World) => (await w.events.read(parseTicketRef(TRACK))).filter((e) => e.type === "stall");
 
 /** Moves the PR to a new head; the stall entry starts over at the next run. */
 const newHead = (w: World, sha: string) => w.linked.set(2, [pull(9, { headSha: sha })]);
@@ -1041,7 +1041,7 @@ describe("stall watchdog automatic fixes", () => {
   it("never messages a manager or tells of one with a stall event", async () => {
     const w = await world();
     w.track.tickets = [];
-    await w.events.append(parseIssueRef(TRACK), [{ type: "ready-low", detail: "x" }]);
+    await w.events.append(parseTicketRef(TRACK), [{ type: "ready-low", detail: "x" }]);
     w.manager({ state: "idle", since: w.t0 - MIN }, boxed(["> brief o/r#3"]));
     await w.run();
     w.at(2 * M);

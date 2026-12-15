@@ -17,7 +17,7 @@ import { activityFile } from "../src/sessions/activity.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { SessionService, type TmuxHost } from "../src/sessions/service.js";
 import type { NamedKey, NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
-import { formatIssueRef, type IssueRef, parseIssueRef } from "../src/tickets/ref.js";
+import { parseIssueRef } from "../src/tickets/ref.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { projectFolderName } from "../src/transcripts.js";
@@ -170,8 +170,8 @@ async function world(options: { home?: string } = {}) {
       registry: tracks,
       sessions,
       events: {
-        append: async (track: IssueRef, events: readonly NewEvent[]) => {
-          for (const event of events) appended.push({ track: formatIssueRef(track), ...event });
+        append: async (track: TicketRef, events: readonly NewEvent[]) => {
+          for (const event of events) appended.push({ track: formatTicketRef(track), ...event });
           return [] as never;
         },
         read: async () => [],

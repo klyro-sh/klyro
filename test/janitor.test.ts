@@ -16,8 +16,8 @@ import { activityFile, recordActivity } from "../src/sessions/activity.js";
 import { awaitsRestore } from "../src/sessions/restore.js";
 import { exitedFile, SessionService, type SessionState, type SessionView } from "../src/sessions/service.js";
 import type { TrackEntry } from "../src/tracks/registry.js";
-import { type IssueRef, parseIssueRef } from "../src/tickets/ref.js";
-import { parseTicketRef } from "../src/refs.js";
+import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef, type TicketRef } from "../src/refs.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 const DAY = 24 * 60 * 60_000;
@@ -203,7 +203,7 @@ async function setup(options: SetupOptions = {}) {
   const world = new World(stateDir);
   const clock = new FakeClock();
   const registry = new SessionRegistry(join(stateDir, "sessions.json"));
-  const events: Array<{ track: IssueRef; events: NewEvent[] }> = [];
+  const events: Array<{ track: TicketRef; events: NewEvent[] }> = [];
   let live = new Set(options.live ?? []);
   const sessions = {
     list: async (): Promise<SessionView[]> => {
@@ -988,7 +988,7 @@ describe("Janitor: workers waiting to be restored", () => {
     expect(world.removed).toEqual([]);
     expect(report.kept).toEqual([expected]);
     expect(events).toHaveLength(1);
-    expect(events[0]?.track).toMatchObject({ owner: "o", repo: "r", number: 100 });
+    expect(events[0]?.track).toEqual(parseTicketRef("o/r#100"));
     expect(events[0]?.events).toEqual([
       {
         type: "worktree-kept",

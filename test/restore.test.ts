@@ -42,7 +42,7 @@ import {
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
 import { formatIssueRef, type IssueRef, parseIssueRef, toTicketRef } from "../src/tickets/ref.js";
-import { formatTicketRef } from "../src/refs.js";
+import { formatTicketRef, parseTicketRef } from "../src/refs.js";
 import { projectFolderName } from "../src/transcripts.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -675,9 +675,9 @@ describe("runnerOnce restores first", () => {
     const order: string[] = [];
     const runner = vi.spyOn(PipelineRunner.prototype, "run").mockImplementation(async () => {
       order.push("runner");
-      return { kind: "ran", claimed: [parseIssueRef("o/r#2")], failed: [], notes: [] };
+      return { kind: "ran", claimed: [parseTicketRef("o/r#2")], failed: [], notes: [] };
     });
-    const peek = vi.spyOn(PipelineRunner.prototype, "peek").mockResolvedValue({ candidates: [], notes: [], held: [] } as unknown as Awaited<ReturnType<PipelineRunner["peek"]>>);
+    const peek = vi.spyOn(PipelineRunner.prototype, "peek").mockResolvedValue({ candidates: [], unreviewed: [], notes: [], held: [] } as unknown as Awaited<ReturnType<PipelineRunner["peek"]>>);
     const restoreSpy = vi.spyOn(SessionRestore.prototype, "run").mockImplementation(async () => {
       order.push("restore");
       return restore();

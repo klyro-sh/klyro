@@ -474,7 +474,7 @@ describe("the report's places", () => {
   it("fails when a track's events cannot be read, instead of printing wrong ticket numbers", async () => {
     const s = await setup();
     await s.transcript(s.worker, "w");
-    const ref = { owner: "o", repo: "r", number: 1 };
+    const ref = parseTicketRef("o/r#1");
     await trackRegistry(s.paths).add(parseTicketRef("o/r#1"), new Date(NOW));
     expect(await s.cli("stats", "--cost")).toContain("| Worker | 1 |");
     await mkdir(join(s.paths.stateDir, "events", `${trackKey(ref)}.jsonl`), { recursive: true });

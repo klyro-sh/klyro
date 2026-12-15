@@ -12,7 +12,6 @@ import { parseBrief, withBrief } from "../src/tickets/brief.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
 import { formatGitHubRef, githubParts } from "../src/github/refs.js";
 import { type ChangeRef, parseChangeRef, parseTicketRef, type TicketRef } from "../src/refs.js";
-import { toChangeRef, toTicketRef } from "../src/tickets/ref.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackEntry } from "../src/tracks/registry.js";
@@ -178,7 +177,7 @@ class World {
           return this.viewer;
         },
         linked: async (ref) => {
-          const list = this.pulls.get(key(toTicketRef(ref)));
+          const list = this.pulls.get(key(ref));
           if (list instanceof Error) throw list;
           return (list ?? []).map(
             (p) =>
@@ -186,7 +185,7 @@ class World {
           );
         },
         files: async (ref) => {
-          const files = findPull(toChangeRef(ref))?.files ?? [];
+          const files = findPull(ref)?.files ?? [];
           if (files instanceof Error) throw files;
           return files;
         },

@@ -109,12 +109,12 @@ describe("state on disk, read through each store", () => {
     const { paths, clock } = await fixture();
     const bus = new EventBus({ dir: join(paths.stateDir, "events"), clock });
     for (const track of ["o/r#1", "O/R#1"]) {
-      expect((await bus.read(ref(track))).map((e) => [e.id, e.type, e.track, e.ticket, e.pr])).toEqual([
+      expect((await bus.read(parseTicketRef(track))).map((e) => [e.id, e.type, e.track, e.ticket, e.pr])).toEqual([
         [1, "claimed", "o/r#1", "o/r#12", undefined],
         [2, "pr-opened", "o/r#1", "o/r#12", "o/r#30"],
         [3, "merged", "o/r#1", "o/r#12", "o/r#30"],
       ]);
-      expect(await bus.cursor(ref(track))).toBe(2);
+      expect(await bus.cursor(parseTicketRef(track))).toBe(2);
     }
   });
 });
@@ -131,7 +131,7 @@ describe("state written back through each store", () => {
   it("keeps overlaps.json byte for byte", async () => {
     const { paths, clock } = await fixture();
     const before = await readFile(overlapsFile(paths.stateDir), "utf8");
-    await new OverlapStore({ stateDir: paths.stateDir, clock }).accept(ref("Zed/App#11"), ref("zed/app#10"), "one renames");
+    await new OverlapStore({ stateDir: paths.stateDir, clock }).accept(parseTicketRef("Zed/App#11"), parseTicketRef("zed/app#10"), "one renames");
     expect(await readFile(overlapsFile(paths.stateDir), "utf8")).toBe(before);
   });
 
@@ -189,7 +189,7 @@ describe("names derived from Owner/Repo.x#12", () => {
     expect(new Workspaces(fakeRunner(() => undefined).run, "/state").branchFor(ticket)).toBe("klyro/12");
     expect(SessionService.nameFor("worker", ticket)).toBe("klyro-worker-owner-repo-x-12-07dc01");
     expect(SessionService.nameFor("manager", ticket)).toBe("klyro-manager-owner-repo-x-12-07dc01");
-    expect(trackKey(ticket)).toBe("owner__repo.x__12");
+    expect(trackKey(parseTicketRef("Owner/Repo.x#12"))).toBe("owner__repo.x__12");
   });
 
   it("keeps the manager's folder", async () => {
@@ -207,7 +207,7 @@ describe("names derived from Owner/Repo.x#12", () => {
   });
 
   it("keeps the ids of the clerk's accept and merge questions", () => {
-    expect(acceptQuestionId(ticket, { id: 987654, sha256: "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789" })).toBe(
+    expect(acceptQuestionId(parseTicketRef("Owner/Repo.x#12"), { id: 987654, sha256: "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789" })).toBe(
       "accept-12-07dc01624b-987654-abcdef012345",
     );
     expect(mergeQuestionId({ ref: parseChangeRef("Owner/Repo.x#12"), headSha: "0123456789ABCDEF0123456789abcdef01234567" })).toBe("merge-12-07dc01624b-0123456789ab");

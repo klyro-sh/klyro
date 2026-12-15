@@ -164,8 +164,8 @@ describe("refs with case, Zed/App#1 registered", () => {
 
 describe("overlap names", () => {
   it("keeps overlapMark and pairKey for Owner/Repo.x#12 and owner/repo.x#3", () => {
-    const a = parseIssueRef("Owner/Repo.x#12");
-    const b = parseIssueRef("owner/repo.x#3");
+    const a = parseTicketRef("Owner/Repo.x#12");
+    const b = parseTicketRef("owner/repo.x#3");
     expect(overlapMark(a, b)).toBe("[overlap 30a48908c325e8c4]");
     expect(overlapMark(b, a)).toBe("[overlap 30a48908c325e8c4]");
     expect(pairKey(a, b)).toEqual(["owner/repo.x#12", "owner/repo.x#3"]);
