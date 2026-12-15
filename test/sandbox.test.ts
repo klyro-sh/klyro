@@ -342,8 +342,11 @@ describe("readCheckFile", () => {
     await expect(readCheckFile("/w/closed.json", list, fsWith({ realpath: failing("EACCES") }), "linux")).rejects.toThrow("/w/closed.json could not be opened (EACCES)");
   });
 
-  function swapping(second: string, ino: number, checkedIno = 1): CheckFileSystem {
+  const entry = (kind: "file" | "folder" | "link", ino: number) => ({ isFile: () => kind === "file", isDirectory: () => kind === "folder", dev: 1, ino });
+
+  function swapping(second: string, ino: number, checkedIno = 1, folder: (call: number) => ReturnType<typeof entry> = () => entry("folder", 9)): CheckFileSystem {
     let calls = 0;
+    let folderCalls = 0;
     const handle: CheckFileHandle = {
       stat: async () => ({ isFile: () => true, nlink: 1, size: 2, dev: 1, ino: 1 }),
       read: async () => ({ bytesRead: 0 }),
@@ -354,7 +357,10 @@ describe("readCheckFile", () => {
         calls += 1;
         return calls === 1 ? path : second;
       },
-      lstat: async () => ({ isFile: () => true, dev: 1, ino: checkedIno }),
+      lstat: async (path) => {
+        if (path === "/w") return folder((folderCalls += 1));
+        return path === "/" ? entry("folder", 2) : entry("file", checkedIno);
+      },
       open: async () => handle,
       stat: async () => ({ dev: 1, ino }),
     };
@@ -366,6 +372,20 @@ describe("readCheckFile", () => {
     // A folder in the path swapped between the check and the open: the opened file is not the checked one.
     await expect(readCheckFile("/w/f.json", list, swapping("/w/f.json", 1, 3), "linux")).rejects.toThrow("/w/f.json changed while Klyro read it");
     expect(await readCheckFile("/w/f.json", list, swapping("/w/f.json", 1), "linux")).toBe("");
+  });
+
+  it("refuses a file under a folder that is a symlink, or that was swapped during the open", async () => {
+    await expect(readCheckFile("/w/f.json", list, swapping("/w/f.json", 1, 1, () => entry("link", 9)), "linux")).rejects.toThrow("/w/f.json changed while Klyro read it");
+    // The folder is a real one before the open and another one after it.
+    await expect(readCheckFile("/w/f.json", list, swapping("/w/f.json", 1, 1, (call) => entry("folder", call === 1 ? 9 : 10)), "linux")).rejects.toThrow("/w/f.json changed while Klyro read it");
+    await expect(readCheckFile("/w/f.json", list, swapping("/w/f.json", 1, 1, (call) => (call === 1 ? entry("folder", 9) : entry("link", 9))), "linux")).rejects.toThrow("/w/f.json changed while Klyro read it");
+  });
+
+  it("refuses a handle the platform says names another path", async () => {
+    const elsewhere = { ...swapping("/w/f.json", 1), openedPath: async () => "/home/u/.ssh/id_x" };
+    await expect(readCheckFile("/w/f.json", list, elsewhere, "linux")).rejects.toThrow("/w/f.json changed while Klyro read it");
+    const same = { ...swapping("/w/f.json", 1), openedPath: async () => "/w/f.json" };
+    expect(await readCheckFile("/w/f.json", list, same, "linux")).toBe("");
   });
 
   it("refuses a FIFO at once instead of waiting on it", { timeout: 1000 }, async () => {

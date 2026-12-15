@@ -1031,13 +1031,16 @@ describe("klyro check report", () => {
       await writeFile(malformed, `{"a": ${short}}`);
       const badEnum = join(w.worktree, "enum.json");
       await writeFile(badEnum, JSON.stringify({ version: 1, reviewedHead: HEAD, findings: [{ ...REVIEW_FINDING, severity: short }] }));
-      // zod's own text names an unrecognized key; one that is not a plain name stays out.
+      // zod's own text names an unrecognized key; none is named, plain or not.
       const unknownKey = join(w.worktree, "key.json");
       await writeFile(unknownKey, JSON.stringify({ version: 1, reviewedHead: HEAD, findings: [], [`${short} secret`]: 1 }));
+      const plainKey = join(w.worktree, "plain-key.json");
+      await writeFile(plainKey, JSON.stringify({ version: 1, reviewedHead: HEAD, findings: [], [`${short}secret`]: 1, [`${short}more`]: 2 }));
       for (const [kind, path, expected] of [
         ["security", malformed, /not valid JSON/],
         ["security", badEnum, /findings\[0\]\.severity/],
-        ["security", unknownKey, /Unrecognized key: 1 other/],
+        ["security", unknownKey, /1 extra key the schema does not allow/],
+        ["security", plainKey, /2 extra keys the schema does not allow/],
         ["scenario", malformed, /not valid JSON/],
         ["proof", malformed, /not valid JSON/],
       ] as const) {

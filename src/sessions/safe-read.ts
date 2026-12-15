@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
-import { lstat, open, realpath, stat } from "node:fs/promises";
+import { lstat, open, readlink, realpath, stat } from "node:fs/promises";
+import { dirname } from "node:path";
 import type { Refusal } from "../refusal.js";
 
 /**
@@ -10,6 +11,8 @@ import type { Refusal } from "../refusal.js";
 
 /** What a safe read needs from an open file: its own stat, reads and close. */
 export interface SafeFileHandle {
+  /** The descriptor, where the platform can say which path it names. */
+  readonly fd?: number;
   stat(): Promise<{ isFile(): boolean; nlink: number; size: number; dev: number; ino: number }>;
   read(buffer: Uint8Array, offset: number, length: number, position: number): Promise<{ bytesRead: number }>;
   close(): Promise<void>;
@@ -18,9 +21,19 @@ export interface SafeFileHandle {
 /** The file calls a safe read makes; `node:fs/promises` by default, a fake in tests. */
 export interface SafeFileSystem {
   realpath(path: string): Promise<string>;
-  lstat(path: string): Promise<{ isFile(): boolean; dev: number; ino: number }>;
+  lstat(path: string): Promise<SafeEntry>;
   open(path: string, flags: number): Promise<SafeFileHandle>;
   stat(path: string): Promise<{ dev: number; ino: number }>;
+  /** The path an open handle names, where the platform tells it (Linux); undefined elsewhere. */
+  openedPath?(handle: SafeFileHandle): Promise<string | undefined>;
+}
+
+/** What `lstat` says about one path: its kind and identity. */
+export interface SafeEntry {
+  isFile(): boolean;
+  isDirectory(): boolean;
+  dev: number;
+  ino: number;
 }
 
 export const nodeSafeFileSystem: SafeFileSystem = {
@@ -28,7 +41,30 @@ export const nodeSafeFileSystem: SafeFileSystem = {
   lstat: (path) => lstat(path),
   open: (path, flags) => open(path, flags),
   stat: (path) => stat(path),
+  openedPath: async (handle) => (process.platform === "linux" && handle.fd !== undefined ? readlink(`/proc/self/fd/${handle.fd}`) : undefined),
 };
+
+/**
+ * Each folder above a real path, from the root down, as `lstat` sees it: every
+ * one must be a real folder, never a symlink. Undefined when one is not.
+ */
+async function parentsOf(real: string, fs: SafeFileSystem): Promise<{ dev: number; ino: number }[] | undefined> {
+  const folders: string[] = [];
+  for (let at = dirname(real); ; at = dirname(at)) {
+    folders.unshift(at);
+    if (dirname(at) === at) break;
+  }
+  const seen: { dev: number; ino: number }[] = [];
+  for (const folder of folders) {
+    const entry = await fs.lstat(folder).catch(() => undefined);
+    if (entry === undefined || !entry.isDirectory()) return undefined;
+    seen.push({ dev: entry.dev, ino: entry.ino });
+  }
+  return seen;
+}
+
+const sameParents = (a: readonly { dev: number; ino: number }[], b: readonly { dev: number; ino: number }[]): boolean =>
+  a.length === b.length && a.every((p, i) => p.dev === b[i]?.dev && p.ino === b[i]?.ino);
 
 /** The refusals a caller words for its own command. */
 export interface SafeReadRefusals {
@@ -57,9 +93,12 @@ export function codeOf(error: unknown): string {
 }
 
 /**
- * Reads a checked real path once. It must be a regular file before the open
- * (`lstat`, so a FIFO is never opened), and the opened file must be the file
- * that `lstat` saw (its dev and ino). It is
+ * Reads a checked real path once. Every folder above it must be a real folder,
+ * not a symlink, and the same folders (dev and ino) before and after the open,
+ * since `O_NOFOLLOW` covers only the last name. It must be a regular file
+ * before the open (`lstat`, so a FIFO is never opened), and the opened file
+ * must be the file that `lstat` saw (its dev and ino); where the platform says
+ * which path a handle names (Linux), that must be the checked real path. It is
  * opened without following a symlink and without blocking, must have one
  * link and at most `maxBytes`, and the given path must still resolve to an
  * allowed real path naming the same file after the open. The bytes come from
@@ -67,7 +106,9 @@ export function codeOf(error: unknown): string {
  */
 export async function readVerified(input: SafeReadInput, fs: SafeFileSystem = nodeSafeFileSystem): Promise<string> {
   const { refuse } = input;
-  let checked: { isFile(): boolean; dev: number; ino: number };
+  const parents = await parentsOf(input.real, fs);
+  if (parents === undefined) throw refuse.changed();
+  let checked: SafeEntry;
   try {
     checked = await fs.lstat(input.real);
   } catch {
@@ -103,6 +144,15 @@ export async function readVerified(input: SafeReadInput, fs: SafeFileSystem = no
       throw refuse.changed();
     }
     if (now.dev !== info.dev || now.ino !== info.ino) throw refuse.changed();
+    let opened: string | undefined;
+    try {
+      opened = await fs.openedPath?.(handle);
+    } catch {
+      throw refuse.changed();
+    }
+    if (opened !== undefined && opened !== input.real) throw refuse.changed();
+    const after = await parentsOf(input.real, fs);
+    if (after === undefined || !sameParents(parents, after)) throw refuse.changed();
     const buffer = new Uint8Array(input.maxBytes + 1);
     let length = 0;
     while (length < buffer.length) {

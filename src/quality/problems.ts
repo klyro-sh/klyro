@@ -4,7 +4,8 @@ import type { z } from "zod";
  * Problems in a result file, told without its content. `klyro check report`
  * runs outside a worker's sandbox and prints these to the worker, so a parse
  * error never quotes what the file holds: `JSON.parse`'s own message can
- * quote a stretch of the text, and zod's names unrecognized keys.
+ * quote a stretch of the text, and zod's names unrecognized keys, which only
+ * the file chose: they are counted, never named.
  */
 
 /** `not valid JSON`, with the position the parser stopped at when its message gives one. */
@@ -14,7 +15,11 @@ export function jsonProblem(error: unknown): string {
   return position === undefined ? "not valid JSON" : `not valid JSON at position ${position}`;
 }
 
-/** A key a schema names: short and plain. Any other key came from the file, and is not quoted. */
+/**
+ * A key in an issue's path. The schemas read here are objects and arrays with
+ * no records or catch-alls, so a string in a path is a key the schema names;
+ * one that is not short and plain is still left out, in case a schema grows one.
+ */
 const PLAIN_KEY = /^[A-Za-z_$][A-Za-z0-9_$-]{0,39}$/;
 
 function pathText(path: readonly PropertyKey[]): string {
@@ -29,11 +34,8 @@ function pathText(path: readonly PropertyKey[]): string {
 
 function messageOf(issue: z.core.$ZodIssue): string {
   if (issue.code === "unrecognized_keys") {
-    const plain = issue.keys.filter((k) => PLAIN_KEY.test(k));
-    const named = plain.map((k) => `"${k}"`).join(", ");
-    const rest = issue.keys.length - plain.length;
-    const parts = [...(named !== "" ? [named] : []), ...(rest > 0 ? [`${rest} other${rest === 1 ? "" : "s"}`] : [])];
-    return `Unrecognized key${issue.keys.length > 1 ? "s" : ""}: ${parts.join(", ")}`;
+    const count = issue.keys.length;
+    return `${count} extra key${count === 1 ? "" : "s"} the schema does not allow`;
   }
   return issue.message;
 }
@@ -42,8 +44,7 @@ function messageOf(issue: z.core.$ZodIssue): string {
  * A schema's problems as zod's `prettifyError` lays them out, one `✖` line per
  * issue with `→ at <path>` under it, from the field path and the rule only:
  * the issue's own message names what was expected and the received type,
- * never the received value, and an unrecognized key is named only when it is
- * a plain short name.
+ * never the received value, and unrecognized keys are only counted.
  */
 export function schemaProblems(error: z.ZodError): string {
   const issues = [...error.issues].sort((a, b) => a.path.length - b.path.length);
