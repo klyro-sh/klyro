@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
-import { lstat, open, readlink, realpath, stat } from "node:fs/promises";
+import { lstat, open, realpath, stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import { openedPathOf } from "../platform/open-path.js";
 import type { Refusal } from "../refusal.js";
 
 /**
@@ -41,7 +42,7 @@ export const nodeSafeFileSystem: SafeFileSystem = {
   lstat: (path) => lstat(path),
   open: (path, flags) => open(path, flags),
   stat: (path) => stat(path),
-  openedPath: async (handle) => (process.platform === "linux" && handle.fd !== undefined ? readlink(`/proc/self/fd/${handle.fd}`) : undefined),
+  openedPath: async (handle) => (handle.fd === undefined ? undefined : openedPathOf(handle.fd)),
 };
 
 /**

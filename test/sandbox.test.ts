@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { open, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -14,7 +15,8 @@ import {
 } from "../src/sessions/sandbox.js";
 import { type CheckFileHandle, type CheckFileSystem, isProtectedPath, protectedReadPaths, readCheckFile } from "../src/sessions/protected-paths.js";
 import { runProcess } from "../src/exec.js";
-import { fakeRunner, tempDir } from "./helpers.js";
+import { openedPathOf } from "../src/platform/open-path.js";
+import { fakeRunner, rejectionWithin, tempDir } from "./helpers.js";
 
 const base = { stateDir: "/Users/me/.local/state/klyro", configDir: "/Users/me/.config/klyro", allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "owner" } as const;
 
@@ -388,10 +390,23 @@ describe("readCheckFile", () => {
     expect(await readCheckFile("/w/f.json", list, same, "linux")).toBe("");
   });
 
-  it("refuses a FIFO at once instead of waiting on it", { timeout: 1000 }, async () => {
+  it("asks the OS which path an open file names only on Linux", async () => {
+    const file = join(await realpath(await tempDir()), "f.json");
+    await writeFile(file, "{}");
+    const handle = await open(file, "r");
+    try {
+      expect(await openedPathOf(handle.fd, "darwin")).toBeUndefined();
+      if (process.platform === "linux") expect(await openedPathOf(handle.fd, "linux")).toBe(file);
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it("refuses a FIFO at once instead of waiting on it", async () => {
     const dir = await tempDir();
     const fifo = join(dir, "fifo");
     expect((await runProcess("mkfifo", [fifo])).code).toBe(0);
-    await expect(readCheckFile(fifo, [])).rejects.toThrow(/is not a regular file/);
+    // Only the read is timed: one that waited on the FIFO would never return.
+    expect(await rejectionWithin(readCheckFile(fifo, []), 1000)).toMatch(/is not a regular file/);
   });
 });

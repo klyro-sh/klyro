@@ -68,3 +68,23 @@ export function fakeGraphQlFetch(answer: { status?: number; body: unknown; heade
   }) as typeof fetch;
   return { fetch: fetchImpl, requests };
 }
+
+/**
+ * How `work` ends within `ms`: its rejection's message, "resolved", or
+ * "timed out". It times only `work`, so a test's setup never counts.
+ */
+export async function rejectionWithin(work: Promise<unknown>, ms: number): Promise<string> {
+  let timer: NodeJS.Timeout | undefined;
+  const watchdog = new Promise<string>((done) => {
+    timer = setTimeout(() => done("timed out"), ms);
+  });
+  const ended = work.then(
+    () => "resolved",
+    (error: unknown) => (error instanceof Error ? error.message : String(error)),
+  );
+  try {
+    return await Promise.race([ended, watchdog]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

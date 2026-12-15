@@ -10,7 +10,7 @@ import { nodeResultFileSystem, readResultFile, type ResultFileSystem } from "../
 import { parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/brief.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
 import { FakeGitHub } from "./fake-github.js";
-import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { FakeClock, fakeRunner, rejectionWithin, tempDir, tempPaths } from "./helpers.js";
 
 const BRIEF_TEXT = `## Goal
 
@@ -316,10 +316,11 @@ describe("readResultFile", () => {
     await expect(readResultFile(s.worktree, "r.md", fs)).rejects.toThrow("changed while Klyro read it");
   });
 
-  it("refuses a FIFO at once instead of waiting on it, and opens without blocking", { timeout: 1000 }, async () => {
+  it("refuses a FIFO at once instead of waiting on it, and opens without blocking", async () => {
     const s = await setup();
     expect((await runProcess("mkfifo", [join(s.worktree, "fifo.md")])).code).toBe(0);
-    await expect(readResultFile(s.worktree, "fifo.md", s.fs)).rejects.toThrow("fifo.md is not a regular file");
+    // Only the read is timed: one that waited on the FIFO would never return.
+    expect(await rejectionWithin(readResultFile(s.worktree, "fifo.md", s.fs), 1000)).toContain("fifo.md is not a regular file");
     expect(s.flags).toEqual([]);
     expect(await readResultFile(s.worktree, "r.md", s.fs)).toBe("Found X");
     expect((s.flags[0] ?? 0) & constants.O_NONBLOCK).toBe(constants.O_NONBLOCK);
