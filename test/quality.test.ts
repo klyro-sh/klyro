@@ -1429,6 +1429,9 @@ describe("klyro check report", () => {
       }
       for (const call of w.gh.requests.filter((r) => r.path.includes("/check-runs"))) expect(call.authorization).toBe(`token ${w.gh.installationToken}`);
       expect(bodyWrites(w).map((r) => r.authorization)).toEqual(["token t"]);
+      // The installation token is revoked once the run is posted, as the report's last App call.
+      const revoke = w.gh.requests.at(-1);
+      expect([revoke?.method, revoke?.path, revoke?.authorization]).toEqual(["DELETE", "/installation/token", `token ${w.gh.installationToken}`]);
       await expectNoSecrets(w, result);
     });
 
@@ -1470,6 +1473,7 @@ describe("klyro check report", () => {
       expect(result.failed).toBe(true);
       expect(result.error).toMatch(/^GitHub refused the check run \(422\): /);
       expect(w.gh.checkRuns.map((r) => r.status)).toEqual(["in_progress"]);
+      expect(w.gh.requests.filter((r) => r.method === "DELETE" && r.path === "/installation/token")).toHaveLength(1);
       expect(w.gh.requests.some((r) => r.path.includes("/statuses/"))).toBe(false);
       await expectNoSecrets(w, result);
     });

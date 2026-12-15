@@ -520,6 +520,7 @@ export class FakeGitHub {
       if (Number(m[1]) !== this.appInstallationId) return json(404, { message: "Not Found" });
       return json(201, { token: this.installationToken, expires_at: "2026-12-10T13:00:00Z", permissions: body?.permissions });
     }
+    if (path === "/installation/token" && method === "DELETE") return new Response(null, { status: 204 });
     m = /^\/repos\/([^/]+)\/([^/]+)\/check-runs(?:\/(\d+))?$/.exec(path);
     if (m && ((method === "POST" && m[3] === undefined) || (method === "PATCH" && m[3] !== undefined))) {
       const index = this.checkRunCalls.length;

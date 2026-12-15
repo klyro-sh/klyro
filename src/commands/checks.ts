@@ -3,14 +3,14 @@ import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, createTrackService, signIn } from "../context.js";
-import { installationClient, postCheckRun, readAppKey } from "../github/app.js";
+import { installationClient, postCheckRun, readAppKey, revokeInstallationToken } from "../github/app.js";
 import { fetchViewer, type GitHubClient } from "../github/client.js";
-import { checkRunOutput } from "../quality/check-run.js";
 import { fetchLinkedPulls, type LinkedPull, readPull, setCommitStatus, setPullBody } from "../github/pulls.js";
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { parseProofResult, proofPlan, proofRefusal, prove, renderProofBlock, settleProof } from "../quality/proof.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
+import { checkRunOutput } from "../quality/check-run.js";
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
 import { filterHint, isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
 import { Workspaces } from "../sessions/git.js";
@@ -194,23 +194,28 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
   ): Promise<void> => {
     const { client, pull, head } = at;
     const app = await appClientFor(kind, pull);
-    const fresh = await readPull(client, pull.ref);
-    if (fresh.headSha !== head) throw new Error(`${formatChangeRef(pull.ref)} got a new push meanwhile (${fresh.headSha.slice(0, 7)}); check and report that head`);
-    await setPullBody(client, pull.ref, upsertQualitySection(fresh.body, kind, block));
     const targetUrl = `${pull.url}#security-and-review`;
-    if (app !== undefined && kind !== "scenario") {
-      await postCheckRun(app, githubParts(pull.ref), {
-        name: CHECK_CONTEXT[kind],
-        headSha: head,
-        conclusion: outcome.state,
-        completedAt: new Date((deps.clock ?? systemClock).now()).toISOString(),
-        detailsUrl: targetUrl,
-        output: checkRunOutput(kind, block, findings),
-      });
-      print(`${CHECK_CONTEXT[kind]} check run is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
-    } else {
-      await setCommitStatus(client, pull.ref, head, { context: CHECK_CONTEXT[kind], state: outcome.state, description: outcome.description, targetUrl });
-      print(`${CHECK_CONTEXT[kind]} is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
+    try {
+      const fresh = await readPull(client, pull.ref);
+      if (fresh.headSha !== head) throw new Error(`${formatChangeRef(pull.ref)} got a new push meanwhile (${fresh.headSha.slice(0, 7)}); check and report that head`);
+      await setPullBody(client, pull.ref, upsertQualitySection(fresh.body, kind, block));
+      if (app !== undefined && kind !== "scenario") {
+        await postCheckRun(app, githubParts(pull.ref), {
+          name: CHECK_CONTEXT[kind],
+          headSha: head,
+          conclusion: outcome.state,
+          completedAt: new Date((deps.clock ?? systemClock).now()).toISOString(),
+          detailsUrl: targetUrl,
+          output: checkRunOutput(kind, block, findings),
+        });
+        print(`${CHECK_CONTEXT[kind]} check run is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
+      } else {
+        await setCommitStatus(client, pull.ref, head, { context: CHECK_CONTEXT[kind], state: outcome.state, description: outcome.description, targetUrl });
+        print(`${CHECK_CONTEXT[kind]} is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
+      }
+    } finally {
+      // The token dies with the report, whatever happened after the sign-in.
+      if (app !== undefined) await revokeInstallationToken(app);
     }
     for (const problem of outcome.problems) print(`  open: ${safeText(problem)}`);
     if (outcome.state !== "success") io.fail();

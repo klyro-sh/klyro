@@ -285,7 +285,7 @@ function pathReason(raw: string, context: GuardContext): string | undefined {
     const inState = relative(context.stateDir, resolve(path));
     if (/^(?:decisions(?:\/|$)|passkey\.json$|remote-(?:keys|enroll)\.json$)/.test(inState)) return CREDENTIAL_REASON;
   }
-  if (context.configDir !== undefined && isAbsolute(path) && relative(context.configDir, resolve(path)) === "github-app.pem") return CREDENTIAL_REASON;
+  if (context.configDir !== undefined && isAppKey(path, context)) return CREDENTIAL_REASON;
   const name = path.split("/").at(-1) ?? "";
   if (context.root !== undefined && ENV_FILE.test(name) && !/[*?$`]/.test(path)) {
     const full = resolve(context.cwd ?? context.root, path);
@@ -293,6 +293,26 @@ function pathReason(raw: string, context: GuardContext): string | undefined {
     if (inside.startsWith("..") || isAbsolute(inside)) return ENV_REASON;
   }
   return undefined;
+}
+
+/** The App key's file name, as a case-insensitive volume (macOS) would match it. */
+const APP_KEY_NAME = /(?:^|\/)github-app\.pem$/i;
+
+/**
+ * Whether a path names `<configDir>/github-app.pem`: as written, from the
+ * session's current folder, and, where the file exists, by its real path, so
+ * a link to the folder or another letter case is seen as the key too.
+ */
+function isAppKey(path: string, context: GuardContext): boolean {
+  const configDir = context.configDir;
+  if (configDir === undefined || !APP_KEY_NAME.test(path)) return false;
+  const full = resolve(context.cwd ?? context.root ?? configDir, path);
+  if (relative(configDir, full) === "github-app.pem") return true;
+  try {
+    return realpathSync.native(full) === join(realpathSync.native(configDir), "github-app.pem");
+  } catch {
+    return false;
+  }
 }
 
 /** `~/x`, `$HOME/x` and `${HOME}/x` as an absolute path, when the home is known. */

@@ -130,6 +130,16 @@ export async function installationClient(input: {
   return createGitHubClient({ token, ...input.github });
 }
 
+/**
+ * Revokes the installation token a report signed in with, once its run is
+ * posted or refused, so it is dead before its hour is up. Best effort: the
+ * report's result is already decided, and a token left alive is still limited
+ * to one repo's checks.
+ */
+export async function revokeInstallationToken(client: GitHubClient): Promise<void> {
+  await client.request("DELETE /installation/token").catch(() => undefined);
+}
+
 export interface CheckRunAnnotation {
   readonly path: string;
   readonly start_line: number;

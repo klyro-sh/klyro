@@ -1,4 +1,4 @@
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -1269,6 +1269,21 @@ describe("guardBash", () => {
         expect(runGuardHook("guard-bash", at, JSON.stringify({ tool_input: { command: `cat ${configDir}/config.json` } }), "/s", configDir)).toBe("");
       }
     }
+  });
+
+  it("refuses the App key named from the current folder, through a link to the config folder, or in other letter case", async () => {
+    const root = await tempDir();
+    const configDir = join(root, "config");
+    await mkdir(configDir);
+    await writeFile(join(configDir, "github-app.pem"), "not a key");
+    await symlink(configDir, join(root, "alias"));
+    const at = { home: "/Users/me", stateDir: "/s", configDir, root: "/w", cwd: configDir };
+    for (const command of ["cat github-app.pem", `cat ${join(root, "alias", "github-app.pem")}`, `cp ${join(root, "alias")}/./github-app.pem x`]) {
+      expect(guardBash(command, "manager", at), command).toMatch(/Klyro's GitHub App key/);
+    }
+    expect(guardFile(join(root, "alias", "github-app.pem"), at)).toMatch(/Klyro's GitHub App key/);
+    if (process.platform === "darwin") expect(guardBash(`cat ${join(configDir, "GitHub-App.pem")}`, "manager", at)).toMatch(/Klyro's GitHub App key/);
+    expect(guardBash("cat config.json", "manager", at)).toBeUndefined();
   });
 
   it("runs the guards from a light entry that bin.ts loads without the CLI", async () => {
