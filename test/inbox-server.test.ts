@@ -21,7 +21,8 @@ import { pluginDir } from "../src/plugin/hooks.js";
 import { rolesView } from "../src/roles.js";
 import { WebViews } from "../src/web/views.js";
 import { LiveFeed } from "../src/web/feed.js";
-import { decisionsSchema, settingsSchema, shippedSchema } from "../src/web/schemas.js";
+import { decisionsSchema, settingsHelpSchema, settingsSchema, shippedSchema } from "../src/web/schemas.js";
+import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { UpdateRefused, type UpdatesService } from "../src/updates.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
@@ -780,6 +781,15 @@ describe("API v1 on the localhost page", () => {
     expect((await api("/api/v1/sign/challenge", { action: { kind: "update" } })).status).toBe(404);
     expect((await api("/api/v1/passkey/options", { code: "ABCDE-FGHJK" })).status).toBe(400);
     expect((await api("/api/v1/events")).status).toBe(404);
+  });
+
+  it("answers the settings help catalogue with X-Klyro: 1, and refuses a call without it", async () => {
+    const { api } = await serve();
+    const help = await api("/api/v1/settings/help");
+    expect(help.status).toBe(200);
+    expect(settingsHelpSchema.parse(help.body)).toEqual(SETTINGS_HELP);
+    expect(help.body["track.autoMerge"]).toMatchObject({ risk: "high", confirm: { value: true } });
+    expect((await api("/api/v1/settings/help", undefined, { "X-Klyro": "" })).status).toBe(403);
   });
 
   it("shows sessions.worker.small in the worker's settings", async () => {

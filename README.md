@@ -239,6 +239,7 @@ Settings live in `~/.config/klyro/config.json`, validated on every read. State, 
 
 ```bash
 klyro config show                                # every setting, defaults included
+klyro config explain maxWorkingSessions           # what a setting does, its default, range and risk
 klyro config set maxWorkingSessions 2
 klyro track set owner/repo#123 autoMerge false
 klyro role set worker model opus

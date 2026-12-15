@@ -155,6 +155,36 @@
         }
       }
     },
+    "/settings/help": {
+      "get": {
+        "operationId": "getSettingsHelp",
+        "summary": "Help for every setting and track switch: what it does, its default, range, risk and when it takes effect",
+        "description": "Served over Tailscale.",
+        "x-klyro-remote": "read",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsHelp"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/updates": {
       "get": {
         "operationId": "getUpdates",
@@ -5093,6 +5123,107 @@
         ],
         "additionalProperties": false
       },
+      "SettingHelp": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "when": {
+            "type": "string"
+          },
+          "default": {
+            "type": "string"
+          },
+          "units": {
+            "type": "string"
+          },
+          "range": {
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "value",
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "low",
+              "high"
+            ]
+          },
+          "confirm": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "boolean"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          "takesEffect": {
+            "type": "string",
+            "enum": [
+              "now",
+              "next-session",
+              "restart"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "what",
+          "when",
+          "default",
+          "risk",
+          "takesEffect",
+          "source",
+          "related"
+        ],
+        "additionalProperties": false
+      },
       "SettingsChange": {
         "oneOf": [
           {
@@ -5174,6 +5305,15 @@
             "additionalProperties": false
           }
         ]
+      },
+      "SettingsHelp": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "$ref": "#/components/schemas/SettingHelp"
+        }
       },
       "SettingsRequest": {
         "oneOf": [

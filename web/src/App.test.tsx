@@ -4,6 +4,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DecisionViewJson, NowView, RolesView, SettingsView, UpdatesView } from "../../src/web/shared";
 import type { ConfigView, HealthView, RemoteView } from "../../src/web/shared-admin";
+import { SETTINGS_HELP } from "../../src/web/shared-settings-help";
 import { ActionHost } from "./action-dialog";
 import { App, isRemote, viewFor } from "./App";
 import { Markdown } from "./views/Improve";
@@ -922,6 +923,9 @@ describe("Settings", () => {
     const box = await screen.findByLabelText("o/r#1 merge without asking");
     await act(async () => fireEvent.click(box));
     expect(confirm).toHaveBeenCalledOnce();
+    // The question is the catalogue's, word for word.
+    expect(confirm).toHaveBeenCalledWith(`o/r#1: ${SETTINGS_HELP["track.autoMerge"]?.confirm?.text}`);
+    expect(confirm).toHaveBeenCalledWith("o/r#1: The clerk will merge this track's approved PRs without asking you. Turn it on?");
     expect(calls.find((c) => c.body !== undefined)?.body).toEqual({ kind: "switch", track: "o/r#1", name: "autoMerge", value: "true" });
   });
 
@@ -935,6 +939,20 @@ describe("Settings", () => {
     expect(box.getAttribute("title")).toBe("klyro track set o/r#1 requireSignature false");
     fireEvent.click(box);
     expect(confirm).toHaveBeenCalledOnce();
+    expect(confirm).toHaveBeenCalledWith(`o/r#1: ${SETTINGS_HELP["track.requireSignature"]?.confirm?.text}`);
+    expect(confirm).toHaveBeenCalledWith("o/r#1: Answers to ask-first decisions on this track, merges included, will no longer need your passkey. Turn it off?");
+    expect(calls.filter((c) => c.body !== undefined)).toEqual([]);
+  });
+
+  it("sends no change when the owner cancels turning auto merge on", async () => {
+    at("/settings?section=tracks");
+    routes["GET /api/settings"] = settingsView;
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    render(<App />);
+    const box = await screen.findByLabelText("o/r#1 merge without asking");
+    fireEvent.click(box);
+    expect(confirm).toHaveBeenCalledWith(`o/r#1: ${SETTINGS_HELP["track.autoMerge"]?.confirm?.text}`);
     expect(calls.filter((c) => c.body !== undefined)).toEqual([]);
   });
 });

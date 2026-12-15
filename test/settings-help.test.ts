@@ -1,0 +1,204 @@
+import { access } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { parseConfig } from "../src/config.js";
+import { DEFAULT_SWITCHES, SWITCH_NAMES } from "../src/tracks/registry.js";
+import { configFields } from "../src/web/admin.js";
+import type { ConfigField } from "../src/web/shared-admin.js";
+import { configChangeSigned, SIGNED_SWITCHES } from "../src/web/shared-admin.js";
+import { type SettingHelp, SETTINGS_HELP, type SettingsHelp } from "../src/web/shared-settings-help.js";
+
+/**
+ * The catalogue checked against the schema, the switches and the signed lists.
+ * Each check returns its problems, so a test proves it passes on the real
+ * catalogue and fails on a broken one.
+ */
+
+const ROOT = join(import.meta.dirname, "..");
+/** Shown read-only by configFields() through ELSEWHERE; listed here too, since the brief names it. */
+const EXTRA_CONFIG_KEYS = ["sessions.agents"];
+
+const fields: readonly ConfigField[] = configFields(parseConfig({ timeZone: "UTC" }), {});
+const fieldOf = new Map(fields.map((f) => [f.key, f]));
+const configKeys = (help: SettingsHelp) => Object.keys(help).filter((k) => !k.startsWith("track."));
+const switchKeys = (help: SettingsHelp) => Object.keys(help).filter((k) => k.startsWith("track."));
+
+function missingOrExtraConfig(help: SettingsHelp): string[] {
+  const wanted = new Set([...fields.map((f) => f.key), ...EXTRA_CONFIG_KEYS]);
+  const have = new Set(configKeys(help));
+  return [...[...wanted].filter((k) => !have.has(k)).map((k) => `missing ${k}`), ...[...have].filter((k) => !wanted.has(k)).map((k) => `not in the schema: ${k}`)];
+}
+
+function missingOrExtraSwitches(help: SettingsHelp): string[] {
+  const wanted = new Set(SWITCH_NAMES.map((n) => `track.${n}`));
+  const have = new Set(switchKeys(help));
+  return [...[...wanted].filter((k) => !have.has(k)).map((k) => `missing ${k}`), ...[...have].filter((k) => !wanted.has(k)).map((k) => `not a switch: ${k}`)];
+}
+
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && new Set(a).size === a.length && a.every((v) => b.includes(v));
+
+function badOptions(help: SettingsHelp): string[] {
+  const problems: string[] = [];
+  const check = (key: string, want: readonly string[] | undefined, entry: SettingHelp) => {
+    const got = entry.options?.map((o) => o.value);
+    if (want === undefined) return;
+    if (got === undefined || !sameSet(got, want)) problems.push(`${key}: options ${JSON.stringify(got)} are not ${JSON.stringify(want)}`);
+  };
+  for (const [key, entry] of Object.entries(help)) {
+    if (key.startsWith("track.")) {
+      const name = key.slice("track.".length) as keyof typeof DEFAULT_SWITCHES;
+      check(key, typeof DEFAULT_SWITCHES[name] === "boolean" ? ["true", "false"] : undefined, entry);
+      continue;
+    }
+    const field = fieldOf.get(key);
+    if (field === undefined) continue;
+    check(key, field.choices ?? (field.type === "boolean" ? ["true", "false"] : undefined), entry);
+  }
+  return problems;
+}
+
+function badRisk(help: SettingsHelp): string[] {
+  const problems: string[] = [];
+  const mustBeHigh = [
+    ...fields.filter((f) => configChangeSigned(f.key)).map((f) => f.key),
+    ...Object.keys(SIGNED_SWITCHES).map((n) => `track.${n}`),
+    "remote.full",
+  ];
+  for (const key of mustBeHigh) if (help[key]?.risk !== "high") problems.push(`${key} must be high risk`);
+  for (const [key, entry] of Object.entries(help)) {
+    if (entry.risk === "high" && (entry.confirm?.text ?? "").trim() === "") problems.push(`${key} is high risk without a confirmation`);
+  }
+  return problems;
+}
+
+function badSwitchConfirms(help: SettingsHelp): string[] {
+  return Object.entries(SIGNED_SWITCHES)
+    .filter(([name, value]) => help[`track.${name}`]?.confirm?.value !== value)
+    .map(([name, value]) => `track.${name}: confirm.value must be ${String(value)}`);
+}
+
+/** A default as the field holds it (JSON) shown in the sentence: each item of a list, else the value as text. */
+function defaultShown(sentence: string, json: string): boolean {
+  const value: unknown = JSON.parse(json);
+  if (Array.isArray(value)) return value.every((item) => sentence.includes(String(item)));
+  return sentence.includes(typeof value === "object" && value !== null ? json : String(value));
+}
+
+function badRangesAndDefaults(help: SettingsHelp): string[] {
+  const problems: string[] = [];
+  for (const key of configKeys(help)) {
+    const entry = help[key] as SettingHelp;
+    const field = fieldOf.get(key);
+    if (field === undefined) continue;
+    if (entry.range?.min !== field.min || entry.range?.max !== field.max) problems.push(`${key}: range ${JSON.stringify(entry.range)} is not ${field.min} to ${field.max}`);
+    if (key !== "timeZone") {
+      if (field.default === undefined) problems.push(`${key}: the field has no default`);
+      else if (!defaultShown(entry.default, field.default)) problems.push(`${key}: default "${entry.default}" does not say ${field.default}`);
+    }
+  }
+  for (const name of SWITCH_NAMES) {
+    const entry = help[`track.${name}`];
+    if (entry === undefined) continue;
+    if (!entry.default.includes(String(DEFAULT_SWITCHES[name]))) problems.push(`track.${name}: default "${entry.default}" does not say ${String(DEFAULT_SWITCHES[name])}`);
+    const want = name === "readyFloor" ? { min: 0, max: 50 } : undefined;
+    if (entry.range?.min !== want?.min || entry.range?.max !== want?.max) problems.push(`track.${name}: range ${JSON.stringify(entry.range)} is not ${JSON.stringify(want)}`);
+  }
+  return problems;
+}
+
+function badRelated(help: SettingsHelp): string[] {
+  return Object.entries(help).flatMap(([key, entry]) => entry.related.filter((r) => !Object.hasOwn(help, r)).map((r) => `${key}: related ${r} is not in the catalogue`));
+}
+
+async function badSources(help: SettingsHelp): Promise<string[]> {
+  const problems: string[] = [];
+  for (const [key, entry] of Object.entries(help)) {
+    if (!/^src\/[\w./-]+\.ts$/.test(entry.source) || entry.source.includes("..")) {
+      problems.push(`${key}: source ${entry.source} is not a file under src/`);
+      continue;
+    }
+    await access(join(ROOT, entry.source)).catch(() => problems.push(`${key}: source ${entry.source} does not exist`));
+  }
+  return problems;
+}
+
+/** A copy of the catalogue with one entry replaced, or removed when `entry` is undefined. */
+function withEntry(key: string, entry: SettingHelp | undefined): SettingsHelp {
+  const copy: Record<string, SettingHelp> = { ...SETTINGS_HELP };
+  if (entry === undefined) delete copy[key];
+  else copy[key] = entry;
+  return copy;
+}
+const entry = (key: string): SettingHelp => SETTINGS_HELP[key] as SettingHelp;
+
+describe("settings help catalogue", () => {
+  it("has an entry for every config field and sessions.agents, and none the schema lacks", () => {
+    expect(missingOrExtraConfig(SETTINGS_HELP)).toEqual([]);
+    expect(missingOrExtraConfig(withEntry("maxWorkingSessions", undefined))).toEqual(["missing maxWorkingSessions"]);
+    expect(missingOrExtraConfig(withEntry("sessions.agents", undefined))).toEqual(["missing sessions.agents"]);
+    expect(missingOrExtraConfig(withEntry("sessions.nope", entry("sessions.claude")))).toEqual(["not in the schema: sessions.nope"]);
+  });
+
+  it("has a track.<name> entry for every switch, and no other track. entry", () => {
+    expect(missingOrExtraSwitches(SETTINGS_HELP)).toEqual([]);
+    expect(missingOrExtraSwitches(withEntry("track.autoMerge", undefined))).toEqual(["missing track.autoMerge"]);
+    expect(missingOrExtraSwitches(withEntry("track.nope", entry("track.paused")))).toEqual(["not a switch: track.nope"]);
+  });
+
+  it("explains exactly the choices of every enum and list, and true and false for every boolean", () => {
+    expect(badOptions(SETTINGS_HELP)).toEqual([]);
+    const permission = entry("sessions.permissionMode");
+    expect(badOptions(withEntry("sessions.permissionMode", { ...permission, options: permission.options?.slice(1) ?? [] }))).toHaveLength(1);
+    const scanners = entry("qualityGate.requiredScanners");
+    expect(badOptions(withEntry("qualityGate.requiredScanners", { ...scanners, options: [...(scanners.options ?? []), { value: "trivy", text: "x" }] }))).toHaveLength(1);
+    const { options: _plugin, ...plugin } = entry("sessions.plugin");
+    expect(badOptions(withEntry("sessions.plugin", plugin))).toHaveLength(1);
+    const { options: _merge, ...merge } = entry("track.autoMerge");
+    expect(badOptions(withEntry("track.autoMerge", merge))).toHaveLength(1);
+  });
+
+  it("marks every signed key, every signed switch and remote.full high risk, each with a confirmation", () => {
+    expect(badRisk(SETTINGS_HELP)).toEqual([]);
+    expect(badRisk(withEntry("sessions.sandbox.enabled", { ...entry("sessions.sandbox.enabled"), risk: "low" }))).toEqual(["sessions.sandbox.enabled must be high risk"]);
+    expect(badRisk(withEntry("remote.full", { ...entry("remote.full"), risk: "low" }))).toEqual(["remote.full must be high risk"]);
+    expect(badRisk(withEntry("track.qualityGate", { ...entry("track.qualityGate"), risk: "low" }))).toEqual(["track.qualityGate must be high risk"]);
+    const { confirm: _confirm, ...noConfirm } = entry("updates.auto");
+    expect(badRisk(withEntry("updates.auto", noConfirm))).toEqual(["updates.auto is high risk without a confirmation"]);
+    expect(badRisk(withEntry("updates.auto", { ...entry("updates.auto"), confirm: { text: " " } }))).toEqual(["updates.auto is high risk without a confirmation"]);
+  });
+
+  it("asks on each signed switch at exactly the value SIGNED_SWITCHES holds", () => {
+    expect(badSwitchConfirms(SETTINGS_HELP)).toEqual([]);
+    expect(Object.keys(SIGNED_SWITCHES).sort()).toEqual(["autoMerge", "holdNewDependencies", "qualityGate", "requireBriefReview", "requireSignature", "scenarioBeforeMerge"]);
+    const merge = entry("track.autoMerge");
+    expect(badSwitchConfirms(withEntry("track.autoMerge", { ...merge, confirm: { value: false, text: merge.confirm?.text ?? "" } }))).toEqual(["track.autoMerge: confirm.value must be true"]);
+    // Strict: the text "true" is not the boolean.
+    const loose = { ...merge, confirm: { value: "true", text: "x" } } as unknown as SettingHelp;
+    expect(badSwitchConfirms(withEntry("track.autoMerge", loose))).toEqual(["track.autoMerge: confirm.value must be true"]);
+  });
+
+  it("matches each field's range and default, and each switch's default, with readyFloor from 0 to 50", () => {
+    expect(badRangesAndDefaults(SETTINGS_HELP)).toEqual([]);
+    expect(entry("track.readyFloor").range).toEqual({ min: 0, max: 50 });
+    const most = entry("maxWorkingSessions");
+    expect(badRangesAndDefaults(withEntry("maxWorkingSessions", { ...most, range: { min: 1, max: 10 } }))).toHaveLength(1);
+    expect(badRangesAndDefaults(withEntry("maxWorkingSessions", { ...most, default: "Four workers." }))).toHaveLength(1);
+    const { range: _range, ...noRange } = entry("inbox.port");
+    expect(badRangesAndDefaults(withEntry("inbox.port", noRange))).toHaveLength(1);
+    expect(badRangesAndDefaults(withEntry("sessions.plugin", { ...entry("sessions.plugin"), range: { min: 0 } }))).toHaveLength(1);
+    expect(badRangesAndDefaults(withEntry("janitor.disposableIgnored", { ...entry("janitor.disposableIgnored"), default: "node_modules and dist." }))).toHaveLength(1);
+    expect(badRangesAndDefaults(withEntry("track.autoMerge", { ...entry("track.autoMerge"), default: "On." }))).toHaveLength(1);
+    expect(badRangesAndDefaults(withEntry("track.readyFloor", { ...entry("track.readyFloor"), range: { min: 0, max: 20 } }))).toHaveLength(1);
+  });
+
+  it("names only catalogue keys as related", () => {
+    expect(badRelated(SETTINGS_HELP)).toEqual([]);
+    expect(badRelated(withEntry("timeZone", { ...entry("timeZone"), related: ["awayHours", "track.nope"] }))).toEqual(["timeZone: related track.nope is not in the catalogue"]);
+  });
+
+  it("names a source file that exists under src/ for every entry", async () => {
+    expect(await badSources(SETTINGS_HELP)).toEqual([]);
+    expect(await badSources(withEntry("timeZone", { ...entry("timeZone"), source: "src/nope.ts" }))).toEqual(["timeZone: source src/nope.ts does not exist"]);
+    expect(await badSources(withEntry("timeZone", { ...entry("timeZone"), source: "test/helpers.ts" }))).toEqual(["timeZone: source test/helpers.ts is not a file under src/"]);
+  });
+});

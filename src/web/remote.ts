@@ -18,6 +18,7 @@ import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, withdrawBody } from "./schemas-actions.js";
 import type { AwayControl } from "./actions.js";
 import { actionCommand } from "./shared-actions.js";
+import { SETTINGS_HELP } from "./shared-settings-help.js";
 import type { WebViews } from "./views.js";
 
 /** The only pages of the React app served over Tailscale. */
@@ -256,6 +257,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer): Handlers {
     getNow: async ({ query }) => deps.views.now({ refresh: query.get("refresh") === "1" }),
     getShipped: async () => deps.views.shipped(),
     getSettings: async () => deps.views.settings(),
+    getSettingsHelp: async () => SETTINGS_HELP,
     getUpdates: async () => {
       if (updates === undefined) throw new HttpError(404, "not found");
       return updates.view();

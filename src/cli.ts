@@ -33,6 +33,7 @@ import { runUpdate, short, UpdateError, type UpdateResult } from "./update.js";
 import { QUIET_GIT_ENV, UpdateRecorder } from "./updates.js";
 import { autoUpdateTick, recordRun, type RunRecord, runRecordFor } from "./autoupdate.js";
 import { CLONE_ROOT } from "./root.js";
+import { explainSetting } from "./settings-explain.js";
 
 function packageVersion(): string {
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
@@ -125,6 +126,15 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
     .action(async (key: string) => {
       const { config: current } = await loadConfig(paths.configFile);
       deps.out(`${JSON.stringify(getConfigValue(current, key))}\n`);
+    });
+
+  config
+    .command("explain <key>")
+    .description("Explain one setting or track switch (track.<name>): what it does, its default, range, risk and when it takes effect")
+    .action((key: string) => {
+      const { found, text } = explainSetting(key);
+      deps.out(text);
+      if (!found) deps.fail();
     });
 
   config

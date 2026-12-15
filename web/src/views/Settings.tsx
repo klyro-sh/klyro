@@ -2,6 +2,7 @@ import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import type { RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
 import { EFFORTS, changeCommand } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
+import { SETTINGS_HELP } from "../../../src/web/shared-settings-help";
 import { useActions } from "../action-dialog";
 import { ago, api } from "../api";
 import { signWithPasskey } from "../passkey";
@@ -13,16 +14,6 @@ interface Result {
   readonly text: string;
   readonly error: boolean;
 }
-
-/** Changes that loosen a safety check ask once more before they run. */
-const CONFIRM: Partial<Record<SwitchKey, { value: string; text: string }>> = {
-  requireSignature: { value: "false", text: "Answers to ask-first decisions on this track, merges included, will no longer need your passkey. Turn it off?" },
-  autoMerge: { value: "true", text: "The clerk will merge this track's approved PRs without asking you. Turn it on?" },
-  scenarioBeforeMerge: { value: "false", text: "The clerk will merge this track's PRs without their brief's scenario having passed. Turn it off?" },
-  requireBriefReview: { value: "false", text: "The runner will start workers on ready tickets whose brief was never checked and reviewed, or changed after its review. Turn it off?" },
-  qualityGate: { value: "false", text: "The clerk will merge this track's PRs without Klyro's security and code review statuses. Turn the quality gate off?" },
-  holdNewDependencies: { value: "false", text: "PRs that add or change a dependency will merge without asking you. Turn it off?" },
-};
 
 /** The page shows one section at a time, named in its address (`?section=`). */
 export const SECTIONS = [
@@ -362,8 +353,9 @@ function TrackCard({ track, switches, open, apply }: { track: string; switches: 
   const [floor, setFloor] = useDraft(String(switches.readyFloor));
   const toggle = (name: Toggle, checked: boolean) => {
     const value = String(checked);
-    const ask = CONFIRM[name];
-    if (ask?.value === value && !confirm(`${track}: ${ask.text}`)) return;
+    // Changes that loosen a safety check ask once more before they run; the question is the catalogue's.
+    const ask = SETTINGS_HELP[`track.${name}`]?.confirm;
+    if (ask?.value !== undefined && String(ask.value) === value && !confirm(`${track}: ${ask.text}`)) return;
     void apply({ kind: "switch", track, name, value });
   };
   const floorChange: SettingsChange | undefined = floor !== String(switches.readyFloor) ? { kind: "switch", track, name: "readyFloor", value: floor } : undefined;

@@ -11,6 +11,7 @@ import {
 } from "../src/config.js";
 import { buildProgram } from "../src/cli.js";
 import { configChangeSigned } from "../src/web/shared-admin.js";
+import { explainSetting, levenshtein, suggestSettings } from "../src/settings-explain.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
 describe("config", () => {
@@ -130,6 +131,70 @@ describe("config", () => {
     expect(configChangeSigned("remote.full")).toBe(false);
     expect(configChangeSigned("remote.enabled")).toBe(true);
     expect(configChangeSigned("remote")).toBe(true);
+  });
+
+  it("explains a setting or a switch with klyro config explain, and suggests keys for an unknown one", async () => {
+    const paths = await tempPaths();
+    let out = "";
+    let failed = 0;
+    const program = buildProgram({
+      env: {},
+      paths,
+      run: async () => ({ code: 0, stdout: "", stderr: "" }),
+      out: (t) => {
+        out += t;
+      },
+      fail: () => {
+        failed++;
+      },
+      interactive: async () => 0,
+      clock: new FakeClock(),
+    });
+    program.exitOverride();
+    const explain = async (key: string) => {
+      out = "";
+      failed = 0;
+      await program.parseAsync(["node", "klyro", "config", "explain", key]);
+      return out;
+    };
+
+    const most = await explain("maxWorkingSessions");
+    expect(failed).toBe(0);
+    expect(most).toContain("maxWorkingSessions: Most workers at once");
+    expect(most).toContain("Default: 3 workers.");
+    expect(most).toContain("Range: 1 to 20");
+    expect(most).toContain("Takes effect: now");
+
+    const merge = await explain("track.autoMerge");
+    expect(failed).toBe(0);
+    expect(merge).toContain("Confirmation (asked when set to true): The clerk will merge this track's approved PRs without asking you. Turn it on?");
+    expect(merge).toContain("Risk: high");
+
+    const nope = await explain("nope");
+    expect(failed).toBe(1);
+    expect(nope).toBe("Unknown setting: nope\n");
+
+    const typo = await explain("maxWorkingSession");
+    expect(failed).toBe(1);
+    expect(typo).toBe("Unknown setting: maxWorkingSession\nDid you mean:\n  maxWorkingSessions\n");
+
+    // No key contains it, so the nearest within three edits are offered.
+    const near = await explain("timezon");
+    expect(near).toContain("Did you mean:\n  timeZone\n");
+    // The key is looked up, never read as a path or a prototype key.
+    expect(await explain("__proto__")).toBe("Unknown setting: __proto__\n");
+    expect(failed).toBe(1);
+  });
+
+  it("suggests at most three keys, those containing the text first, else within three edits", () => {
+    const keys = ["janitor.enabled", "janitor.docker", "janitor.warnGb", "janitor.intervalMinutes", "timeZone"];
+    expect(suggestSettings("JANITOR", keys)).toHaveLength(3);
+    expect(suggestSettings("Janitor.Docker", keys)).toEqual(["janitor.docker"]);
+    expect(suggestSettings("tmeZon", keys)).toEqual(["timeZone"]);
+    expect(suggestSettings("somethingelse", keys)).toEqual([]);
+    expect(suggestSettings("", keys)).toEqual([]);
+    expect(levenshtein("kitten", "sitting")).toBe(3);
+    expect(explainSetting("x", {}).text).toBe("Unknown setting: x\n");
   });
 
   it("defaults the memory digest and validates its settings", () => {

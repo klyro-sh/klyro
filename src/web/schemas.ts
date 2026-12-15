@@ -21,6 +21,7 @@ import {
 } from "./shared.js";
 import { awayAction, ownerActionSchema } from "./schemas-actions.js";
 import type { Assert, Matches, Mutable } from "./schema-checks.js";
+import type { SettingHelp } from "./shared-settings-help.js";
 
 /**
  * The API's bodies and answers as zod schemas: the server parses requests
@@ -350,6 +351,26 @@ export const promptResult = z
   .meta({ id: "PromptResult" });
 export const registeredSchema = z.strictObject({ registered: z.literal(true) }).meta({ id: "PasskeyRegistered" });
 
+/** One setting's help (src/web/shared-settings-help.ts). */
+const settingHelpSchema = z
+  .strictObject({
+    title: z.string(),
+    what: z.string(),
+    when: z.string(),
+    default: z.string(),
+    units: z.string().optional(),
+    range: z.strictObject({ min: z.number().optional(), max: z.number().optional() }).optional(),
+    options: z.array(z.strictObject({ value: z.string(), text: z.string() })).optional(),
+    risk: z.enum(["low", "high"]),
+    confirm: z.strictObject({ value: z.boolean().optional(), text: z.string() }).optional(),
+    takesEffect: z.enum(["now", "next-session", "restart"]),
+    source: z.string(),
+    related: z.array(z.string()),
+  })
+  .meta({ id: "SettingHelp" });
+/** Help for every config key and every track switch (`track.<name>`), keyed as `klyro config explain` takes them. */
+export const settingsHelpSchema = z.record(z.string(), settingHelpSchema).meta({ id: "SettingsHelp" });
+
 
 // ---- compile-time checks: each answer schema describes the type the server sends ----
 
@@ -360,6 +381,7 @@ export type SchemaChecks = [
   Assert<Matches<z.infer<typeof updatesSchema>, UpdatesView>>,
   Assert<Matches<z.infer<typeof sessionsSchema>, SessionsResponse>>,
   Assert<Matches<z.infer<typeof rolesSchema>, RolesView>>,
+  Assert<Matches<z.infer<typeof settingHelpSchema>, SettingHelp>>,
   // Decisions are open objects: only the schema's side must fit the type.
   Assert<[Mutable<z.infer<typeof decisionsSchema>>] extends [Mutable<DecisionsResponse>] ? true : false>,
   Assert<[Mutable<z.infer<typeof decisionViewSchema>>] extends [Mutable<DecisionViewJson>] ? true : false>,

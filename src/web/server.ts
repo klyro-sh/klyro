@@ -48,6 +48,7 @@ import { actionCommand } from "./shared-actions.js";
 import type { AdminService } from "./admin.js";
 import type { adminActionBody, adminChallengeBody, configSetBody, healthActionBody, memoryForgetBody, signedBody } from "./schemas-admin.js";
 import { adminCommand, configChangeSigned, switchChangeSigned } from "./shared-admin.js";
+import { SETTINGS_HELP } from "./shared-settings-help.js";
 
 /** Where Vite writes the web app: dist/ui beside the compiled dist/web/server.js. */
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
@@ -331,6 +332,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
     getNow: async ({ query }) => deps.views.now({ refresh: query.get("refresh") === "1" }),
     getShipped: async () => deps.views.shipped(),
     getSettings: async () => deps.views.settings(),
+    getSettingsHelp: async () => SETTINGS_HELP,
     getUpdates: updates !== undefined ? async () => updates.view() : none,
     getDecisions: async ({ query }) => {
       const all = query.get("all") === "1";
