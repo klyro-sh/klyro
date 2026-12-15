@@ -12,8 +12,7 @@ import { PasskeyStore } from "./decisions/passkey.js";
 import { DecisionStore } from "./decisions/store.js";
 import type { Runner } from "./exec.js";
 import { EventBus } from "./events/bus.js";
-import { createGitHubClient, fetchViewer, type GitHubClient, type GitHubClientOptions } from "./github/client.js";
-import { closeIssue, fetchLinkedPulls, fetchPullFiles, readPull, squashMerge } from "./github/pulls.js";
+import { createGitHubClient, type GitHubClient, type GitHubClientOptions } from "./github/client.js";
 import { Clerk } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
@@ -29,7 +28,8 @@ import { Tmux } from "./sessions/tmux.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import { TrackRegistry } from "./tracks/registry.js";
 import { TrackService } from "./tracks/service.js";
-import { createTrackers } from "./tracker/registry.js";
+import { createTrackers, trackerFor } from "./tracker/registry.js";
+import { type CodeHosts, codeHostFor, createCodeHosts } from "./codehost/registry.js";
 import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
@@ -139,13 +139,14 @@ export async function createOverlapChecker(deps: ContextDeps): Promise<{ checker
 /** The overlap check over one signed-in client and track service; `klyro overlaps` and the runner share it. */
 function overlapCheckerFor(deps: ContextDeps, client: GitHubClient, tracks: TrackService): OverlapChecker {
   let login: string | undefined;
+  const hosts = createCodeHosts(client);
   return new OverlapChecker({
     tracks,
     registry: trackRegistry(deps.paths),
     pulls: {
-      linked: (ticket) => fetchLinkedPulls(client, ticket),
-      files: (pull) => fetchPullFiles(client, pull),
-      viewer: async () => (login ??= (await fetchViewer(client)).login),
+      linked: (ticket) => codeHostFor(hosts, ticket).changesClosing(ticket),
+      files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
+      viewer: async () => (login ??= await hosts.github.owner()),
     },
     accepted: overlapStore(deps),
   });
@@ -297,6 +298,11 @@ export async function signIn(deps: ContextDeps): Promise<GitHubClient> {
   return createGitHubClient({ token: token.token, ...deps.github });
 }
 
+/** The code hosts, signed in with the owner's token. */
+export async function signInCodeHosts(deps: ContextDeps): Promise<CodeHosts> {
+  return createCodeHosts(await signIn(deps));
+}
+
 function trackServiceFor(deps: ContextDeps, client: GitHubClient): TrackService {
   const clock = deps.clock ?? systemClock;
   return new TrackService({
@@ -440,6 +446,8 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
   const clock = deps.clock ?? systemClock;
   const { config } = await loadConfig(deps.paths.configFile);
   const client = await signIn(deps);
+  const hosts = createCodeHosts(client);
+  const trackers = createTrackers(client);
   let login: string | undefined;
   return new Clerk({
     tracks: trackServiceFor(deps, client),
@@ -448,12 +456,12 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     events: eventBus(deps),
     pulls: {
       // Only the clerk reads check runs, and only from the owner's own App.
-      linked: (ticket) => fetchLinkedPulls(client, ticket, { checksApp: config.github.checksApp.id }),
-      merge: (pull, sha) => squashMerge(client, pull, sha),
-      closeIssue: (ref) => closeIssue(client, ref),
-      files: (pull) => fetchPullFiles(client, pull),
-      body: (pull) => readPull(client, pull).then((p) => p.body),
-      viewer: async () => (login ??= (await fetchViewer(client)).login),
+      linked: (ticket) => codeHostFor(hosts, ticket).changesClosing(ticket, { checksApp: config.github.checksApp.id }),
+      merge: (pull, sha) => codeHostFor(hosts, pull).merge(pull, sha),
+      closeIssue: (ref) => trackerFor(trackers, ref).closeTicket(ref),
+      files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
+      body: (pull) => codeHostFor(hosts, pull).readChange(pull).then((p) => p.body),
+      viewer: async () => (login ??= await hosts.github.owner()),
     },
     state: clerkStateStore(deps),
     inbox: (await createInbox(deps)).inbox,

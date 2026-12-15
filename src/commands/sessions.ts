@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
-import { type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, signIn, trackRegistry } from "../context.js";
-import { readReviewSnapshot, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitForReview, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
+import { type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, signInCodeHosts, trackRegistry } from "../context.js";
+import { WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitForReview, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { reportResult } from "../sessions/report.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
@@ -218,9 +218,9 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       if (!Number.isInteger(minutes) || minutes < 1 || minutes * 60_000 > WAIT_TIMEOUT_MAX_MS) {
         throw new InvalidRequest(`--timeout takes whole minutes from 1 to ${WAIT_TIMEOUT_MAX_MS / 60_000}`);
       }
-      const client = await signIn(deps);
-      const pr = await workerOpenPull({ env: deps.env, stateDir: deps.paths.stateDir }, client);
-      const outcome = await waitForReview({ read: () => readReviewSnapshot(client, pr), clock: deps.clock ?? systemClock, timeoutMs: minutes * 60_000 });
+      const host = (await signInCodeHosts(deps)).github;
+      const pr = await workerOpenPull({ env: deps.env, stateDir: deps.paths.stateDir }, host);
+      const outcome = await waitForReview({ read: () => host.readReview(pr), clock: deps.clock ?? systemClock, timeoutMs: minutes * 60_000 });
       const text = waitOutcomeText(pr, outcome);
       // A timeout exits non-zero, so the worker can tell it from a review that landed.
       if (outcome.kind === "timeout") throw new Refusal(text);

@@ -94,4 +94,6 @@ export interface Tracker {
   createUnlinked(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }>;
   listOpenBy(repo: { owner: string; repo: string }, creator: string, since: string): Promise<ListedTicket[]>;
   linkTicket(track: TicketRef, ticket: TicketRef): Promise<void>;
+  /** Closes a ticket as completed, for a change that merged without closing it. */
+  closeTicket(ref: TicketRef): Promise<void>;
 }

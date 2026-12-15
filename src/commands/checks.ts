@@ -2,10 +2,11 @@ import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { type ContextDeps, createTrackService, signIn } from "../context.js";
+import type { CodeHost, LinkedPull } from "../codehost/codehost.js";
+import { codeHostFor } from "../codehost/registry.js";
+import { type ContextDeps, createTrackService, signInCodeHosts } from "../context.js";
 import { installationClient, postCheckRun, readAppKey, revokeInstallationToken } from "../github/app.js";
-import { fetchViewer, type GitHubClient } from "../github/client.js";
-import { fetchLinkedPulls, type LinkedPull, readPull, setCommitStatus, setPullBody } from "../github/pulls.js";
+import type { GitHubClient } from "../github/client.js";
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { parseProofResult, proofPlan, proofRefusal, prove, renderProofBlock, settleProof } from "../quality/proof.js";
@@ -134,10 +135,10 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     });
 
   /** The ticket's open PR by the owner, whose head this worktree must be at. */
-  const pullAtHead = async (ticket: IssueRef, dir: string): Promise<{ client: GitHubClient; pull: LinkedPull; head: string; git: WorktreeGit }> => {
-    const client = await signIn(deps);
-    const viewer = (await fetchViewer(client)).login;
-    const pull = (await fetchLinkedPulls(client, toTicketRef(ticket))).find((p) => p.state === "open" && p.author.toLowerCase() === viewer.toLowerCase());
+  const pullAtHead = async (ticket: IssueRef, dir: string): Promise<{ host: CodeHost; pull: LinkedPull; head: string; git: WorktreeGit }> => {
+    const host = codeHostFor(await signInCodeHosts(deps), toTicketRef(ticket));
+    const viewer = await host.owner();
+    const pull = (await host.changesClosing(toTicketRef(ticket))).find((p) => p.state === "open" && p.author.toLowerCase() === viewer.toLowerCase());
     if (pull === undefined) throw new Error(`${formatIssueRef(ticket)} has no open pull request of yours that closes it`);
     const pullRef = githubParts(pull.ref);
     const { git } = await openAt(workspaces.repoDir(pullRef.owner, pullRef.repo), dir);
@@ -146,7 +147,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     if (local.code !== 0 || head !== pull.headSha) {
       throw new Error(`this worktree is at ${head.slice(0, 7) || "an unknown commit"} but ${formatChangeRef(pull.ref)} is at ${pull.headSha.slice(0, 7)}; push or pull first, so the report covers the PR's head`);
     }
-    return { client, pull, head, git };
+    return { host, pull, head, git };
   };
 
   /** Klyro's copy of the repo with the PR's head and the branches fetched from GitHub. */
@@ -186,19 +187,19 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
    * record written down.
    */
   const publish = async (
-    at: { client: GitHubClient; pull: LinkedPull; head: string },
+    at: { host: CodeHost; pull: LinkedPull; head: string },
     kind: CheckKind,
     block: string,
     outcome: { state: "success" | "failure"; description: string; problems: readonly string[] },
     findings?: readonly Finding[],
   ): Promise<void> => {
-    const { client, pull, head } = at;
+    const { host, pull, head } = at;
     const app = await appClientFor(kind, pull);
     const targetUrl = `${pull.url}#security-and-review`;
     try {
-      const fresh = await readPull(client, pull.ref);
+      const fresh = await host.readChange(pull.ref);
       if (fresh.headSha !== head) throw new Error(`${formatChangeRef(pull.ref)} got a new push meanwhile (${fresh.headSha.slice(0, 7)}); check and report that head`);
-      await setPullBody(client, pull.ref, upsertQualitySection(fresh.body, kind, block));
+      await host.writeChangeBody(pull.ref, upsertQualitySection(fresh.body, kind, block));
       if (app !== undefined && kind !== "scenario") {
         await postCheckRun(app, githubParts(pull.ref), {
           name: CHECK_CONTEXT[kind],
@@ -209,7 +210,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
           output: checkRunOutput(kind, block, findings),
         });
       } else {
-        await setCommitStatus(client, pull.ref, head, { context: CHECK_CONTEXT[kind], state: outcome.state, description: outcome.description, targetUrl });
+        await host.setStatus(pull.ref, head, { context: CHECK_CONTEXT[kind], state: outcome.state, description: outcome.description, targetUrl });
       }
       const recorded = app !== undefined && kind !== "scenario" ? `${CHECK_CONTEXT[kind]} check run` : CHECK_CONTEXT[kind];
       print(`${recorded} is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
@@ -231,14 +232,14 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
    * no `## Rollback` section with text, or undefined. The problem is fixed
    * text and the level, never text from the brief or the body.
    */
-  const briefRiskProblem = async (ticket: IssueRef, at: { client: GitHubClient; pull: LinkedPull }): Promise<string | undefined> => {
+  const briefRiskProblem = async (ticket: IssueRef, at: { host: CodeHost; pull: LinkedPull }): Promise<string | undefined> => {
     const { brief, problem, review, editedByOther } = await (await createTrackService(deps)).readBrief(toTicketRef(ticket));
     if (problem !== undefined) throw new Error(`${formatIssueRef(ticket)} has a brief that cannot be read: ${problem}`);
     if (review === "untrusted" || (brief === undefined && editedByOther === true)) {
       throw new Error(`someone other than the owner last edited ${formatIssueRef(ticket)}; ask your manager with \`klyro worker ask\` before going on`);
     }
     if (brief?.risk === undefined) return undefined;
-    const { body } = await readPull(at.client, at.pull.ref);
+    const { body } = await at.host.readChange(at.pull.ref);
     if (hasRollbackSection(body)) return undefined;
     return `the brief says risk: ${brief.risk}; add a "## Rollback" section to the PR body saying how to undo this change, then report again`;
   };

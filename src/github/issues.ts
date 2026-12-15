@@ -488,3 +488,15 @@ export async function commentOnIssue(client: GitHubClient, ref: TicketRef, body:
   const { data } = await client.rest.issues.createComment({ ...issueParams(ref), body });
   return { id: Number(data.id), url: data.html_url };
 }
+
+/** Closes a ticket as completed, for a PR that merged without closing it. */
+export async function closeIssue(client: GitHubClient, ref: TicketRef): Promise<void> {
+  const { owner, repo, number } = githubParts(ref);
+  await client.rest.issues.update({
+    owner,
+    repo,
+    issue_number: number,
+    state: "closed",
+    state_reason: "completed",
+  });
+}

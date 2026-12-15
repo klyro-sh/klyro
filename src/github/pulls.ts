@@ -2,101 +2,13 @@ import { type ChangeRef, formatChangeRef, type TicketRef } from "../refs.js";
 import type { GitHubClient } from "./client.js";
 import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
+import type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 
-/** GitHub's combined state of every check run and commit status on a commit. */
-export type ChecksState = "success" | "pending" | "failure" | "none";
-
-/** GitHub's `mergeStateStatus`, lowercased. */
-export type MergeState = "behind" | "blocked" | "clean" | "dirty" | "draft" | "has_hooks" | "unknown" | "unstable";
-
-export type ReviewDecision = "approved" | "changes_requested" | "review_required" | "none";
-
-/** A commit status on the head commit, as its newest report per context. */
-export interface CommitStatus {
-  readonly context: string;
-  readonly state: "success" | "pending" | "failure" | "error";
-  /** GitHub login of whoever set it; Klyro trusts its own statuses only when the owner's login set them. */
-  readonly creator: string;
-  /** What its reporter wrote; empty when GitHub has none. */
-  readonly description: string;
-}
-
-/**
- * A check run on the head commit from the App the clerk was told to read
- * (`github.checksApp.id`): the latest run per name in each of that App's suites.
- */
-export interface CheckRunSummary {
-  readonly name: string;
-  /** The numeric id of the GitHub App whose suite holds the run. */
-  readonly appId: number;
-  /** The run's numeric id; a newer run has a higher one. */
-  readonly id: number;
-  /** GitHub's run status, lowercased, such as `queued`, `in_progress` or `completed`. */
-  readonly status: string;
-  /** GitHub's conclusion, lowercased, such as `success` or `failure`; null until the run completes. */
-  readonly conclusion: string | null;
-}
-
-/** A pull request that closes a ticket when it merges. */
-export interface LinkedPull {
-  readonly ref: ChangeRef;
-  readonly url: string;
-  readonly state: "open" | "closed" | "merged";
-  readonly draft: boolean;
-  readonly headSha: string;
-  readonly headRef: string;
-  readonly checks: ChecksState;
-  readonly mergeState: MergeState;
-  readonly reviewDecision: ReviewDecision;
-  /**
-   * A reviewer with write access, other than the author, approved the head
-   * commit, and no such reviewer's newest verdict asks for changes.
-   */
-  readonly approvedAtHead: boolean;
-  /** How many issues this PR closes on merge. */
-  readonly closesCount: number;
-  readonly mergedAt?: string;
-  /** GitHub login of the PR's author. */
-  readonly author: string;
-  readonly baseRef: string;
-  /** The repo's default branch; Klyro merges only PRs into it. */
-  readonly defaultBranch: string;
-  /** GitHub's `mergeable`: false only when it found conflicts. */
-  readonly conflicting: boolean;
-  /** Commit statuses on the head commit; empty when the head has none. */
-  readonly statuses: readonly CommitStatus[];
-  /**
-   * Check runs on the head commit from the App `fetchLinkedPulls` was given;
-   * empty without one, and empty when the last commit is not the head.
-   */
-  readonly checkRuns: readonly CheckRunSummary[];
-  /**
-   * GitHub holds more of the App's suites, or more latest runs in a suite,
-   * than were read: an unread run may be newer than every one read.
-   */
-  readonly checkRunsTruncated: boolean;
-  /**
-   * The newest `CHANGES_REQUESTED` review, by `submittedAt`, among the
-   * writers' reviews above, whose id passes `SAFE_ID`. Undefined when none.
-   */
-  readonly lastChangesReview?: { readonly id: string; readonly at: string };
-  /** The PR's review threads whose id passes `SAFE_ID`; undefined means none. */
-  readonly reviewThreads?: readonly ReviewThread[];
-}
+export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
 
 /** How many of the App's suites, and latest runs per suite, are read; a run not read is not counted. */
 const CHECK_SUITES_PER_HEAD = 10;
 const CHECK_RUNS_PER_SUITE = 20;
-
-/** A review thread, by id only: Klyro never reads its text. */
-export interface ReviewThread {
-  readonly id: string;
-  readonly resolved: boolean;
-  /** Login of the thread's first comment; "" when GitHub gives none. */
-  readonly author: string;
-  /** The author is a Bot, or a writer with a review on the PR. */
-  readonly trusted: boolean;
-}
 
 /**
  * The only GitHub ids that reach Klyro's state keys or event text: no space,
@@ -373,18 +285,6 @@ export async function fetchPullFiles(client: GitHubClient, pull: ChangeRef): Pro
   }));
 }
 
-/** Closes a ticket as completed, for a PR that merged without closing it. */
-export async function closeIssue(client: GitHubClient, ref: TicketRef): Promise<void> {
-  const { owner, repo, number } = githubParts(ref);
-  await client.rest.issues.update({
-    owner,
-    repo,
-    issue_number: number,
-    state: "closed",
-    state_reason: "completed",
-  });
-}
-
 /** Sets a commit status. GitHub keeps every report; the newest per context counts. */
 export async function setCommitStatus(
   client: GitHubClient,
@@ -419,4 +319,63 @@ export async function setPullBody(client: GitHubClient, pull: ChangeRef, body: s
 function pullParams(pull: ChangeRef): { owner: string; repo: string; pull_number: number } {
   const { owner, repo, number } = githubParts(pull);
   return { owner, repo, pull_number: number };
+}
+
+const REVIEW_QUERY = `
+query KlyroWaitReview($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      state headRefOid reviewDecision
+      author { login }
+      commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+      reviews(last: 50) { nodes { id state author { login } commit { oid } } }
+    }
+  }
+}`;
+
+interface GqlWait {
+  repository: {
+    pullRequest: {
+      state: "OPEN" | "CLOSED" | "MERGED";
+      headRefOid: string;
+      reviewDecision: string | null;
+      author: { login: string } | null;
+      commits: { nodes: Array<{ commit: { oid: string; statusCheckRollup: { state: string } | null } } | null> | null };
+      reviews: { nodes: Array<{ id: string; state: string; author: { login: string } | null; commit: { oid: string } | null } | null> | null };
+    } | null;
+  } | null;
+}
+
+/** One read of the PR: its head, decision, head checks and reviews by anyone but its author. */
+export async function readReviewSnapshot(client: GitHubClient, pr: ChangeRef): Promise<ReviewSnapshot> {
+  const data = await client.graphql<GqlWait>(REVIEW_QUERY, { ...githubParts(pr) });
+  const pull = data.repository?.pullRequest;
+  if (pull === null || pull === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pr)}`);
+  const author = (pull.author?.login ?? "").toLowerCase();
+  const head = pull.commits.nodes?.at(-1)?.commit;
+  return {
+    state: pull.state === "MERGED" ? "merged" : pull.state === "CLOSED" ? "closed" : "open",
+    headSha: pull.headRefOid,
+    decision: (pull.reviewDecision ?? "none").toLowerCase(),
+    // Checks on another commit than the head say nothing about the head.
+    checks: head?.oid === pull.headRefOid ? headChecks(head.statusCheckRollup?.state) : "pending",
+    reviews: (pull.reviews.nodes ?? [])
+      .filter((r): r is NonNullable<typeof r> => r !== null && r.author !== null && r.author.login.toLowerCase() !== author)
+      .map((r) => ({ id: r.id, state: r.state, author: r.author?.login ?? "", commit: r.commit?.oid ?? "" })),
+  };
+}
+
+function headChecks(state: string | undefined): HeadChecks {
+  switch (state) {
+    case "SUCCESS":
+      return "success";
+    case "FAILURE":
+    case "ERROR":
+      return "failure";
+    case "PENDING":
+    case "EXPECTED":
+      return "pending";
+    default:
+      return "none";
+  }
 }

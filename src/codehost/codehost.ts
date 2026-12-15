@@ -1,0 +1,149 @@
+import type { PullFile } from "../pipeline/dependencies.js";
+import type { ChangeRef, ProviderId, TicketRef } from "../refs.js";
+
+/**
+ * The code host: where a ticket's changes live, are reviewed, checked and
+ * merged (SPEC "Providers"). GitHub is the only one today
+ * (src/github/codehost.ts); the registry (./registry.ts) picks one by a ref's
+ * provider.
+ */
+
+/** GitHub's combined state of every check run and commit status on a commit. */
+export type ChecksState = "success" | "pending" | "failure" | "none";
+
+/** GitHub's `mergeStateStatus`, lowercased. */
+export type MergeState = "behind" | "blocked" | "clean" | "dirty" | "draft" | "has_hooks" | "unknown" | "unstable";
+
+export type ReviewDecision = "approved" | "changes_requested" | "review_required" | "none";
+
+/** A commit status on the head commit, as its newest report per context. */
+export interface CommitStatus {
+  readonly context: string;
+  readonly state: "success" | "pending" | "failure" | "error";
+  /** GitHub login of whoever set it; Klyro trusts its own statuses only when the owner's login set them. */
+  readonly creator: string;
+  /** What its reporter wrote; empty when GitHub has none. */
+  readonly description: string;
+}
+
+/**
+ * A check run on the head commit from the App the clerk was told to read
+ * (`github.checksApp.id`): the latest run per name in each of that App's suites.
+ */
+export interface CheckRunSummary {
+  readonly name: string;
+  /** The numeric id of the GitHub App whose suite holds the run. */
+  readonly appId: number;
+  /** The run's numeric id; a newer run has a higher one. */
+  readonly id: number;
+  /** GitHub's run status, lowercased, such as `queued`, `in_progress` or `completed`. */
+  readonly status: string;
+  /** GitHub's conclusion, lowercased, such as `success` or `failure`; null until the run completes. */
+  readonly conclusion: string | null;
+}
+
+/** A pull request that closes a ticket when it merges. */
+export interface LinkedPull {
+  readonly ref: ChangeRef;
+  readonly url: string;
+  readonly state: "open" | "closed" | "merged";
+  readonly draft: boolean;
+  readonly headSha: string;
+  readonly headRef: string;
+  readonly checks: ChecksState;
+  readonly mergeState: MergeState;
+  readonly reviewDecision: ReviewDecision;
+  /**
+   * A reviewer with write access, other than the author, approved the head
+   * commit, and no such reviewer's newest verdict asks for changes.
+   */
+  readonly approvedAtHead: boolean;
+  /** How many issues this PR closes on merge. */
+  readonly closesCount: number;
+  readonly mergedAt?: string;
+  /** GitHub login of the PR's author. */
+  readonly author: string;
+  readonly baseRef: string;
+  /** The repo's default branch; Klyro merges only PRs into it. */
+  readonly defaultBranch: string;
+  /** GitHub's `mergeable`: false only when it found conflicts. */
+  readonly conflicting: boolean;
+  /** Commit statuses on the head commit; empty when the head has none. */
+  readonly statuses: readonly CommitStatus[];
+  /**
+   * Check runs on the head commit from the App `fetchLinkedPulls` was given;
+   * empty without one, and empty when the last commit is not the head.
+   */
+  readonly checkRuns: readonly CheckRunSummary[];
+  /**
+   * GitHub holds more of the App's suites, or more latest runs in a suite,
+   * than were read: an unread run may be newer than every one read.
+   */
+  readonly checkRunsTruncated: boolean;
+  /**
+   * The newest `CHANGES_REQUESTED` review, by `submittedAt`, among the
+   * writers' reviews above, whose id passes `SAFE_ID`. Undefined when none.
+   */
+  readonly lastChangesReview?: { readonly id: string; readonly at: string };
+  /** The PR's review threads whose id passes `SAFE_ID`; undefined means none. */
+  readonly reviewThreads?: readonly ReviewThread[];
+}
+
+/** A review thread, by id only: Klyro never reads its text. */
+export interface ReviewThread {
+  readonly id: string;
+  readonly resolved: boolean;
+  /** Login of the thread's first comment; "" when GitHub gives none. */
+  readonly author: string;
+  /** The author is a Bot, or a writer with a review on the PR. */
+  readonly trusted: boolean;
+}
+
+export type HeadChecks = "success" | "failure" | "pending" | "none";
+
+/** A review on the PR, by anyone but its author. */
+export interface SeenReview {
+  /** GitHub's node id: a new review has an id not seen before. */
+  readonly id: string;
+  /** GitHub's state, such as `COMMENTED`, `CHANGES_REQUESTED` or `APPROVED`. */
+  readonly state: string;
+  /** The reviewer's login. */
+  readonly author: string;
+  /** The commit the review is on. */
+  readonly commit: string;
+}
+
+/** What one read of the PR returns. */
+export interface ReviewSnapshot {
+  readonly state: "open" | "closed" | "merged";
+  readonly headSha: string;
+  /** GitHub's review decision, lowercased; `none` when it has none. */
+  readonly decision: string;
+  /** The head commit's combined checks. */
+  readonly checks: HeadChecks;
+  /** Reviews on the PR by anyone but its author, oldest first. */
+  readonly reviews: readonly SeenReview[];
+}
+
+/** A commit status to set on a change's head. Its context is Klyro's own name, such as `klyro/review`. */
+export interface StatusWrite {
+  context: string;
+  state: "success" | "failure" | "pending";
+  description: string;
+  targetUrl?: string;
+}
+
+export interface CodeHost {
+  readonly provider: ProviderId;
+  /** The login Klyro writes with: the owner. Only changes it opened and statuses it set count. */
+  owner(): Promise<string>;
+  /** Changes that close the ticket on merge, open ones first; with checksApp, that App's check runs on each head. */
+  changesClosing(ticket: TicketRef, options?: { checksApp?: number | null }): Promise<LinkedPull[]>;
+  readChange(change: ChangeRef): Promise<{ body: string; headSha: string }>;
+  changeFiles(change: ChangeRef): Promise<PullFile[]>;
+  readReview(change: ChangeRef): Promise<ReviewSnapshot>;
+  writeChangeBody(change: ChangeRef, body: string): Promise<void>;
+  setStatus(change: ChangeRef, sha: string, status: StatusWrite): Promise<void>;
+  /** Merges only while the head is still headSha. */
+  merge(change: ChangeRef, headSha: string): Promise<void>;
+}

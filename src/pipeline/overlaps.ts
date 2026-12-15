@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
-import type { LinkedPull } from "../github/pulls.js";
+import type { LinkedPull } from "../codehost/codehost.js";
 import { withLock } from "../lock.js";
 import { type Brief, Fences } from "../tickets/brief.js";
 import type { Ticket } from "../tickets/model.js";

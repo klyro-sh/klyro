@@ -1,7 +1,5 @@
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
-import { fetchViewer, type GitHubClient } from "../github/client.js";
-import { fetchLinkedPulls } from "../github/pulls.js";
 import { githubParts } from "../github/refs.js";
 import { type ChangeRef, formatChangeRef } from "../refs.js";
 import { Refusal } from "../refusal.js";
@@ -30,31 +28,8 @@ export const CHECKS_GRACE_MS = 10 * 60_000;
 /** Failed reads in a row a wait rides out (a 502, a rate-limit answer) before it gives up. */
 export const MAX_READ_FAILURES = 5;
 
-export type HeadChecks = "success" | "failure" | "pending" | "none";
-
-/** A review on the PR, by anyone but its author. */
-export interface SeenReview {
-  /** GitHub's node id: a new review has an id not seen before. */
-  readonly id: string;
-  /** GitHub's state, such as `COMMENTED`, `CHANGES_REQUESTED` or `APPROVED`. */
-  readonly state: string;
-  /** The reviewer's login. */
-  readonly author: string;
-  /** The commit the review is on. */
-  readonly commit: string;
-}
-
-/** What one read of the PR returns. */
-export interface ReviewSnapshot {
-  readonly state: "open" | "closed" | "merged";
-  readonly headSha: string;
-  /** GitHub's review decision, lowercased; `none` when it has none. */
-  readonly decision: string;
-  /** The head commit's combined checks. */
-  readonly checks: HeadChecks;
-  /** Reviews on the PR by anyone but its author, oldest first. */
-  readonly reviews: readonly SeenReview[];
-}
+export type { HeadChecks, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
+import type { CodeHost, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
 
 export type WaitOutcome =
   | { readonly kind: "reviewed"; readonly snapshot: ReviewSnapshot; readonly fresh: readonly SeenReview[] }
@@ -151,65 +126,6 @@ function safeIdentifier(text: string): string {
   return text.replace(/[^A-Za-z0-9_[\].-]/g, "").slice(0, 60);
 }
 
-const REVIEW_QUERY = `
-query KlyroWaitReview($owner: String!, $repo: String!, $number: Int!) {
-  repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) {
-      state headRefOid reviewDecision
-      author { login }
-      commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
-      reviews(last: 50) { nodes { id state author { login } commit { oid } } }
-    }
-  }
-}`;
-
-interface GqlWait {
-  repository: {
-    pullRequest: {
-      state: "OPEN" | "CLOSED" | "MERGED";
-      headRefOid: string;
-      reviewDecision: string | null;
-      author: { login: string } | null;
-      commits: { nodes: Array<{ commit: { oid: string; statusCheckRollup: { state: string } | null } } | null> | null };
-      reviews: { nodes: Array<{ id: string; state: string; author: { login: string } | null; commit: { oid: string } | null } | null> | null };
-    } | null;
-  } | null;
-}
-
-/** One read of the PR: its head, decision, head checks and reviews by anyone but its author. */
-export async function readReviewSnapshot(client: GitHubClient, pr: ChangeRef): Promise<ReviewSnapshot> {
-  const data = await client.graphql<GqlWait>(REVIEW_QUERY, { ...githubParts(pr) });
-  const pull = data.repository?.pullRequest;
-  if (pull === null || pull === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pr)}`);
-  const author = (pull.author?.login ?? "").toLowerCase();
-  const head = pull.commits.nodes?.at(-1)?.commit;
-  return {
-    state: pull.state === "MERGED" ? "merged" : pull.state === "CLOSED" ? "closed" : "open",
-    headSha: pull.headRefOid,
-    decision: (pull.reviewDecision ?? "none").toLowerCase(),
-    // Checks on another commit than the head say nothing about the head.
-    checks: head?.oid === pull.headRefOid ? headChecks(head.statusCheckRollup?.state) : "pending",
-    reviews: (pull.reviews.nodes ?? [])
-      .filter((r): r is NonNullable<typeof r> => r !== null && r.author !== null && r.author.login.toLowerCase() !== author)
-      .map((r) => ({ id: r.id, state: r.state, author: r.author?.login ?? "", commit: r.commit?.oid ?? "" })),
-  };
-}
-
-function headChecks(state: string | undefined): HeadChecks {
-  switch (state) {
-    case "SUCCESS":
-      return "success";
-    case "FAILURE":
-    case "ERROR":
-      return "failure";
-    case "PENDING":
-    case "EXPECTED":
-      return "pending";
-    default:
-      return "none";
-  }
-}
-
 export interface WorkerPullDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly stateDir: string;
@@ -221,7 +137,7 @@ export interface WorkerPullDeps {
  * ticket and branch come from the session's record, never from the model;
  * `KLYRO_REF`, when set, must name the same ticket.
  */
-export async function workerOpenPull(deps: WorkerPullDeps, client: GitHubClient): Promise<ChangeRef> {
+export async function workerOpenPull(deps: WorkerPullDeps, host: Pick<CodeHost, "owner" | "changesClosing">): Promise<ChangeRef> {
   const session = deps.env.KLYRO_SESSION;
   if (deps.env.KLYRO_ROLE !== "worker" || session === undefined || session === "") {
     throw new Refusal("`klyro worker wait-review` runs only inside a Klyro worker session");
@@ -236,8 +152,8 @@ export async function workerOpenPull(deps: WorkerPullDeps, client: GitHubClient)
   const branch = record.worktree?.branch;
   if (branch === undefined || branch === "") throw new Refusal(`Klyro has no branch on record for ${session}`);
   // Anyone can open a PR that closes the ticket; only the owner's PR from this session's branch is the worker's.
-  const owner = (await fetchViewer(client)).login.toLowerCase();
-  const mine = (await fetchLinkedPulls(client, toTicketRef(ticket))).filter(
+  const owner = (await host.owner()).toLowerCase();
+  const mine = (await host.changesClosing(toTicketRef(ticket))).filter(
     (p) => p.state === "open" && p.author.toLowerCase() === owner && p.headRef === branch,
   );
   const pull = mine[0];

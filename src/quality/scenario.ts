@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { CHECK_CONTEXT, inline } from "./report.js";
-import type { CommitStatus } from "../github/pulls.js";
+import type { CommitStatus } from "../codehost/codehost.js";
 import { jsonProblem, schemaProblems } from "./problems.js";
 
 /**

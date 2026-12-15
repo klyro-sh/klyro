@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { NewEvent } from "../events/bus.js";
-import type { LinkedPull } from "../github/pulls.js";
+import type { LinkedPull } from "../codehost/codehost.js";
 import type { Inbox } from "../decisions/inbox.js";
 import type { Decision } from "../decisions/model.js";
 import type { Ticket } from "../tickets/model.js";

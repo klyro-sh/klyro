@@ -4,6 +4,7 @@ import { readStatus, type TicketStatus } from "../tickets/status.js";
 import type { ListedTicket, ResultComment, SetStatusOptions, TicketBrief, TicketText, TicketWithParent, Tracker } from "../tracker/tracker.js";
 import { fetchViewer, type GitHubClient } from "./client.js";
 import {
+  closeIssue,
   commentOnIssue,
   createNewIssue,
   createTicket,
@@ -92,5 +93,9 @@ export class GitHubTracker implements Tracker {
 
   linkTicket(track: TicketRef, ticket: TicketRef): Promise<void> {
     return linkSubIssue(this.client, track, ticket);
+  }
+
+  closeTicket(ref: TicketRef): Promise<void> {
+    return closeIssue(this.client, ref);
   }
 }

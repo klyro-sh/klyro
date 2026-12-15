@@ -6,7 +6,6 @@ import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js
 import {
   CHECKS_GRACE_MS,
   MAX_READ_FAILURES,
-  readReviewSnapshot,
   type ReviewSnapshot,
   type SeenReview,
   WAIT_POLL_MS,
@@ -16,6 +15,9 @@ import {
   workerOpenPull,
 } from "../src/sessions/wait-review.js";
 import { buildProgram } from "../src/cli.js";
+import { readReviewSnapshot } from "../src/github/pulls.js";
+import { GitHubCodeHost } from "../src/github/codehost.js";
+import type { CodeHost } from "../src/codehost/codehost.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const HEAD = "a".repeat(40);
@@ -217,12 +219,12 @@ describe("workerOpenPull", () => {
   }
 
   /** GitHub answers as the owner `owner`, with these PRs closing the ticket. */
-  function linkedTo(...nodes: ReturnType<typeof pullNode>[]): GitHubClient {
-    return client((query) =>
+  function linkedTo(...nodes: ReturnType<typeof pullNode>[]): CodeHost {
+    return new GitHubCodeHost(client((query) =>
       query.includes("viewer")
         ? { viewer: { login: "Owner" }, rateLimit: { remaining: 1, limit: 1, resetAt: "" } }
         : { repository: { issue: { closedByPullRequestsReferences: { nodes } } } },
-    );
+    ));
   }
   const linked = linkedTo(pullNode(5, "CLOSED"), pullNode(7, "OPEN"));
 
