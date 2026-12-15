@@ -28,10 +28,10 @@ import { resolvePaths } from "./paths.js";
 import { detectPlatform } from "./platform/index.js";
 import { type InstallDeps, JOBS } from "./install.js";
 import { LockTimeoutError, withLock } from "./lock.js";
-import { systemClock } from "./clock.js";
+import { type Clock, systemClock } from "./clock.js";
 import { runUpdate, short, UpdateError, type UpdateResult } from "./update.js";
 import { QUIET_GIT_ENV, UpdateRecorder } from "./updates.js";
-import { autoUpdateTick, recordRun, type RunRecord } from "./autoupdate.js";
+import { autoUpdateTick, recordRun, type RunRecord, runRecordFor } from "./autoupdate.js";
 import { CLONE_ROOT } from "./root.js";
 
 function packageVersion(): string {
@@ -171,23 +171,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
         return deps.fail();
       }
       if (scheduled) {
-        try {
-          const { config: current } = await loadConfig(paths.configFile);
-          const tick = await autoUpdateTick({
-            config: current,
-            stateDir: paths.stateDir,
-            root,
-            run: deps.run,
-            clock,
-            node: install.node,
-            launch: (argv, launchOptions) =>
-              (deps.detach ?? detectPlatform({ platform: process.platform, run: deps.run, paths, env: deps.env }).detach)(argv, launchOptions),
-          });
-          deps.out(`${tick.line}\n`);
-        } catch (error) {
-          deps.out(`klyro update: ${(error as Error).message}\n`);
-          deps.fail();
-        }
+        await runScheduledTick(deps, root, clock, install.node);
         return;
       }
       const by = auto ? "auto" : options.fromPage === true ? "page" : "cli";
@@ -239,16 +223,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
         await recordAuto({ kind: "succeeded" });
         if (result.doctorFailed) deps.fail();
       } catch (error) {
-        if (autoSha !== undefined) {
-          const message = error instanceof Error ? error.message : String(error);
-          await recordAuto(
-            error instanceof LockTimeoutError && !held
-              ? { kind: "locked" }
-              : error instanceof UpdateError && error.kind === "commit"
-                ? { kind: "failed", commit: autoSha, message }
-                : { kind: "skipped", message },
-          );
-        }
+        if (autoSha !== undefined) await recordAuto(runRecordFor(error, autoSha, held));
         if (!(error instanceof UpdateError) && !(error instanceof LockTimeoutError)) throw error;
         deps.out(`klyro update: ${error.message}\n`);
         deps.fail();
@@ -282,6 +257,28 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
   registerRepoTrustCommands(program, deps, { out: deps.out });
 
   return program;
+}
+
+/** `klyro update --scheduled`: one auto update tick, printed as one line. */
+async function runScheduledTick(deps: ProgramDeps, root: string, clock: Clock, node: string): Promise<void> {
+  const { paths } = deps;
+  try {
+    const { config: current } = await loadConfig(paths.configFile);
+    const tick = await autoUpdateTick({
+      config: current,
+      stateDir: paths.stateDir,
+      root,
+      run: deps.run,
+      clock,
+      node,
+      launch: (argv, launchOptions) =>
+        (deps.detach ?? detectPlatform({ platform: process.platform, run: deps.run, paths, env: deps.env }).detach)(argv, launchOptions),
+    });
+    deps.out(`${tick.line}\n`);
+  } catch (error) {
+    deps.out(`klyro update: ${(error as Error).message}\n`);
+    deps.fail();
+  }
 }
 
 function pick(result: UpdateResult): { from?: string; to?: string } {

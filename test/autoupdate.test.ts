@@ -12,6 +12,7 @@ import {
   readAutoState,
   recordRun,
   redactUrl,
+  runRecordFor,
 } from "../src/autoupdate.js";
 import { buildProgram } from "../src/cli.js";
 import type { Clock } from "../src/clock.js";
@@ -21,6 +22,7 @@ import { checkAutoUpdate } from "../src/doctor.js";
 import { EventBus } from "../src/events/bus.js";
 import { runProcess, type Runner, type RunOptions, type RunResult } from "../src/exec.js";
 import { JOBS } from "../src/install.js";
+import { LockTimeoutError } from "../src/lock.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { SettingsService } from "../src/settings.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
@@ -390,6 +392,16 @@ async function pathsFor(stateDir: string, config: unknown): Promise<KlyroPaths> 
 }
 
 describe("auto update's state", () => {
+  it("maps how an auto run failed to what it records", () => {
+    const sha = "a".repeat(40);
+    const lock = new LockTimeoutError("update.lock", "pid 1");
+    expect(runRecordFor(lock, sha, false)).toEqual({ kind: "locked" });
+    expect(runRecordFor(lock, sha, true)).toEqual({ kind: "skipped", message: lock.message });
+    expect(runRecordFor(new UpdateError("the build failed", "commit"), sha, true)).toEqual({ kind: "failed", commit: sha, message: "the build failed" });
+    expect(runRecordFor(new UpdateError("no upstream"), sha, true)).toEqual({ kind: "skipped", message: "no upstream" });
+    expect(runRecordFor("odd", sha, true)).toEqual({ kind: "skipped", message: "odd" });
+  });
+
   it("never writes the credentials in a URL", () => {
     expect(redactUrl("fatal: unable to access 'https://u:secret@github.com/o/r/': 403")).toBe("fatal: unable to access 'https://***@github.com/o/r/': 403");
     expect(redactUrl("ssh://git@host/x and https://github.com/o/r")).toBe("ssh://***@host/x and https://github.com/o/r");

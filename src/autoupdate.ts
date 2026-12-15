@@ -5,8 +5,8 @@ import type { Clock } from "./clock.js";
 import type { KlyroConfig } from "./config.js";
 import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
-import { withLock } from "./lock.js";
-import { firstLine, PREVIOUS_DIR, short } from "./update.js";
+import { LockTimeoutError, withLock } from "./lock.js";
+import { firstLine, PREVIOUS_DIR, short, UpdateError } from "./update.js";
 import type { Assert, Matches } from "./web/schema-checks.js";
 import { AUTO_OUTCOMES, type AutoFailed, type AutoLast, type AutoOutcome } from "./web/shared.js";
 import { type AutoUpdateView, type IsAlive, LAUNCH_LOG, UPDATE_FILES, updateDir, updateRunning, UpdatesService, type UpdatesDeps } from "./updates.js";
@@ -283,6 +283,18 @@ export type RunRecord =
   | { readonly kind: "failed"; readonly commit: string; readonly message: string }
   | { readonly kind: "skipped"; readonly message: string }
   | { readonly kind: "locked" };
+
+/**
+ * What a failed auto run to `commit` records: the lock refused it before it
+ * started (`held` false), it failed at a step that commits to the update
+ * (build, install or start), or it stopped earlier and counts as a skip.
+ */
+export function runRecordFor(error: unknown, commit: string, held: boolean): RunRecord {
+  if (error instanceof LockTimeoutError && !held) return { kind: "locked" };
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof UpdateError && error.kind === "commit") return { kind: "failed", commit, message };
+  return { kind: "skipped", message };
+}
 
 /**
  * Records how a run ended. A success clears `failed` and the skips (only when
