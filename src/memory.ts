@@ -73,10 +73,15 @@ export function memoryFile(stateDir: string, repo: string): string {
   return join(stateDir, "memory", owner, `${name}.json`);
 }
 
+/** How long `cleanShort` counts a text: code points once whitespace is collapsed and trimmed and the text is NFC. */
+export function shortLength(text: string): number {
+  return [...text.replace(/\s+/g, " ").trim().normalize("NFC")].length;
+}
+
 /** Whitespace collapsed and trimmed, NFC, at most 240 code points, nothing hidden; `name` names the text in each message. */
 export function cleanShort(text: string, name: string): string {
   const normal = text.replace(/\s+/g, " ").trim().normalize("NFC");
-  const length = [...normal].length;
+  const length = shortLength(normal);
   if (length > MAX_FACT) throw new Error(`${name} has ${length} characters; keep it to ${MAX_FACT}`);
   const clean = cleanText(normal, name);
   if (hasUnsafeChar(clean)) throw new Error(`${name} holds a control or hidden character`);

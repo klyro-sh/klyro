@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_FACT } from "../memory.js";
+import { MAX_FACT, shortLength } from "../memory.js";
 import type { Mutable } from "./schema-checks.js";
 import { webauthnOptionsSchema } from "./schemas.js";
 import {
@@ -160,7 +160,16 @@ export const memoryViewSchema = z
   })
   .meta({ id: "MemoryView" });
 export const memoryForgetBody = z
-  .strictObject({ repo: z.string().trim().min(1).max(200), id: z.string().regex(/^M-[0-9a-f]{6}$/), reason: z.string().trim().min(1).max(MAX_FACT) })
+  .strictObject({
+    repo: z.string().trim().min(1).max(200),
+    id: z.string().regex(/^M-[0-9a-f]{6}$/),
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .refine((reason) => shortLength(reason) <= MAX_FACT, { error: (issue) => `the reason has ${shortLength(String(issue.input))} characters; keep it to ${MAX_FACT}` })
+      .meta({ description: `At most ${MAX_FACT} characters once runs of whitespace are one space, counted as \`klyro forget\` counts them.` }),
+  })
   .meta({ id: "MemoryForgetRequest" });
 
 const configField = z

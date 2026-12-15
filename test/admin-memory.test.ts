@@ -79,6 +79,9 @@ describe("the Memory view schema", () => {
     const body = { repo: "o/r", id: "M-000001" };
     expect(memoryForgetBody.safeParse({ ...body, reason: "x".repeat(240) }).success).toBe(true);
     expect(memoryForgetBody.safeParse({ ...body, reason: "x".repeat(241) }).success).toBe(false);
+    expect(memoryForgetBody.safeParse({ ...body, reason: "\u{1F600}".repeat(240) }).success).toBe(true);
+    expect(memoryForgetBody.safeParse({ ...body, reason: `${"x ".repeat(100)}\n\n        ${"y".repeat(39)}` }).success).toBe(true);
+    expect(memoryForgetBody.safeParse({ ...body, reason: "x".repeat(241) }).error?.issues[0]?.message).toBe("the reason has 241 characters; keep it to 240");
   });
 
   it("refuses a negative count", () => {

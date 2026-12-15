@@ -4215,7 +4215,7 @@
           "reason": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 240
+            "description": "At most 240 characters once runs of whitespace are one space, counted as `klyro forget` counts them."
           }
         },
         "required": [
