@@ -717,8 +717,10 @@ describe("klyro passkey remove", () => {
       const device = await identity.addDevice({ kind: "local-browser", label: "Safari", credentialId: record.id, publicKey: record.publicKey });
       await identity.startSession(device.id, "http://localhost:6767");
     }
+    let failed = false;
     const remove = async () => {
       let output = "";
+      failed = false;
       const program = buildProgram({
         env: {},
         paths,
@@ -726,7 +728,9 @@ describe("klyro passkey remove", () => {
         out: (text) => {
           output += text;
         },
-        fail: () => {},
+        fail: () => {
+          failed = true;
+        },
         interactive: async () => 0,
         clock,
         stdin: async () => "",
@@ -736,7 +740,7 @@ describe("klyro passkey remove", () => {
       await program.parseAsync(["node", "klyro", "passkey", "remove"]);
       return output;
     };
-    return { paths, passkeys, identity, remove };
+    return { paths, passkeys, identity, remove, failed: () => failed };
   }
 
   it("forgets the removed key's devices and their sessions, and prints today's text", async () => {
@@ -745,6 +749,7 @@ describe("klyro passkey remove", () => {
     expect(await w.passkeys.read()).toBeUndefined();
     expect(await w.identity.devices()).toEqual([]);
     expect(JSON.parse(await readFile(join(w.paths.stateDir, "identity", "sessions.json"), "utf8"))).toEqual({ version: 1, sessions: [] });
+    expect(w.failed()).toBe(false);
   });
 
   it("leaves no identity folder where none was", async () => {
@@ -762,6 +767,7 @@ describe("klyro passkey remove", () => {
     const out = await w.remove();
     expect(out).toMatch(/^Removed the passkey\. Register a new one on the inbox page\.\nCould not forget the devices it signed in: .*EISDIR/);
     expect(await w.passkeys.read()).toBeUndefined();
+    expect(w.failed()).toBe(true);
   });
 
   it("removes the passkey even when the device store does not parse, and leaves that file as it was", async () => {

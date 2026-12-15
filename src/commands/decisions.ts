@@ -228,6 +228,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       } catch (error) {
         // A store that does not parse, a held lock or a failed write alike: the passkey is removed already.
         print(`Could not forget the devices it signed in: ${(error as Error).message}`);
+        io.fail();
       }
     });
 }
