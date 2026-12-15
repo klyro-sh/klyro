@@ -240,6 +240,7 @@ export const updates = {
   unlisted: 1,
   repoUrl: "https://github.com/klyro-sh/klyro",
   log: [`fetched ${LONG_BRANCH}`, "done"],
+  auto: { enabled: true, intervalMinutes: 30, lastCheckAt: AT, nextCheckAt: AT, last: { outcome: "current", message: `up to date with ${LONG_BRANCH}` }, skips: 0 },
 } satisfies UpdatesView;
 
 export const health = {
