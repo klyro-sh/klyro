@@ -23,9 +23,12 @@ import {
   typedPromptText,
   watchStalls,
 } from "../src/pipeline/watchdog.js";
+import { LockTimeoutError } from "../src/lock.js";
 import type { SessionActivity } from "../src/sessions/activity.js";
+import { restartPrompt } from "../src/sessions/failures.js";
 import { promptBox } from "../src/sessions/screen-redact.js";
-import type { SessionView } from "../src/sessions/service.js";
+import type { SessionRecord } from "../src/sessions/registry.js";
+import type { ResumeOutcome, ResumeStart, SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";
 import { DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -182,7 +185,7 @@ const WORKER = "klyro-worker-o-r-2";
 const MANAGER = "klyro-manager-o-r-1";
 
 /** A clerk over a fake track and sessions, with a real event bus, decision store and state file. */
-async function world(options: { inbox?: boolean; thresholdMinutes?: number; watchdog?: Record<string, unknown> } = {}) {
+async function world(options: { inbox?: boolean; thresholdMinutes?: number; watchdog?: Record<string, unknown>; restorer?: boolean } = {}) {
   const dir = await tempDir();
   const clock = new FakeClock();
   const t0 = clock.now();
@@ -221,6 +224,13 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
   const sent: Array<{ name: string; text: string }> = [];
   /** Screens returned by the next readScreen calls, before `screens`: the recheck before a send reads one. */
   const nextScreens: Array<string | undefined> = [];
+  /** The restarts asked of the sessions service, and what the next ones answer. */
+  const restarts: Array<{ name: string; startedAt: string; expectRunAt: number; start: ResumeStart }> = [];
+  const restartWith: { outcome: ResumeOutcome | Error } = { outcome: { kind: "started", startedAt: "2026-12-10T12:00:00.000Z" } };
+  const resumeStarts: string[] = [];
+  const resumeStartWith: { result: { fail: string } | { start: ResumeStart } } = {
+    result: { start: { argv: ["claude", "--resume", "11111111-1111-4111-8111-111111111111"], cwd: "/w", env: { A: "1" }, prompt: "restore prompt" } },
+  };
   const deps = (dryRun = false): ClerkDeps => ({
       tracks: {
         read: async (ref) => {
@@ -254,7 +264,22 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
           sent.push({ name, text });
           return {} as never;
         },
+        restart: async (name: string, startedAt: string, expectRunAt: number, start: ResumeStart) => {
+          restarts.push({ name, startedAt, expectRunAt, start });
+          if (restartWith.outcome instanceof Error) throw restartWith.outcome;
+          return restartWith.outcome;
+        },
       },
+      ...(options.restorer === false
+        ? {}
+        : {
+            restorer: {
+              resumeStart: async (record: SessionRecord) => {
+                resumeStarts.push(record.name);
+                return resumeStartWith.result;
+              },
+            },
+          }),
       events: {
         append: async (ref, list) => {
           if (fail.append !== undefined) throw fail.append;
@@ -307,6 +332,10 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
     screenReads,
     sent,
     nextScreens,
+    restarts,
+    restartWith,
+    resumeStarts,
+    resumeStartWith,
     dir,
     setSwitches: (next: Partial<TrackSwitches>) => {
       switches = { ...switches, ...next };
@@ -1144,6 +1173,425 @@ describe("stall watchdog automatic fixes", () => {
     expect(read.stallFixes).toEqual([]);
     expect(read.watchdog[`session:${WORKER}`]).toEqual({ cause: "unclassified", ownerOnly: false, track: TRACK, since: 1, fixes: 0 });
     expect(read.approvals).toEqual({ "o/r#9@abc": 5 });
+  });
+});
+
+const OVERLOAD = "a server error or overload";
+const RUN_AT = Date.UTC(2026, 11, 10, 11, 0, 0);
+
+/** A worker stalled on `error` after `retries` retries, in the run of failures that began at `runAt`. */
+const stalledOn = (since: number, runAt = RUN_AT, failure: Partial<NonNullable<SessionActivity["failure"]>> = {}): SessionActivity => ({
+  state: "stalled",
+  since,
+  failure: { retries: 3, runAt, ownerOnly: false, error: "overloaded", ...failure },
+});
+
+const restartedEscalation = (n: number) =>
+  `${WORKER} stalled on ${OVERLOAD} after its automatic retries, and Klyro has restarted it ${n} time(s) in the last 7 days; open its terminal to look, then tell it what to do next`;
+const couldNotEscalation = `${WORKER} stalled on ${OVERLOAD} after its automatic retries, and Klyro could not restart it; open its terminal to look, then tell it what to do next`;
+
+/** A clerk with a worker stalled on `overloaded` after its 3 retries, first seen at t0. */
+async function apiWorld(options: Parameters<typeof world>[0] = {}, failure: Partial<NonNullable<SessionActivity["failure"]>> = {}) {
+  const w = await world(options);
+  w.worker(stalledOn(w.t0 - MIN, RUN_AT, failure), "API Error: 529");
+  await w.run();
+  return w;
+}
+
+const restartFix = (w: { t0: number }, at: number, outcome: StallFix["outcome"], runAt = RUN_AT): StallFix => ({
+  at: w.t0 + at,
+  session: WORKER,
+  track: TRACK,
+  ticket: "o/r#2",
+  head: String(runAt),
+  cause: "api-error",
+  action: "restart",
+  what: `restarted ${WORKER} with its conversation after ${OVERLOAD}`,
+  outcome,
+  ...(outcome === "not-cleared" ? { outcomeAt: w.t0 + at } : {}),
+});
+
+describe("stall watchdog restart of a worker stalled on an API error", () => {
+  it("gives the restart prompt in fixed words", () => {
+    expect(restartPrompt("overloaded")).toBe(
+      "Klyro: your last turn ended on a server error or overload, and 3 automatic retries did not get past it, so Klyro restarted this session with its conversation. Processes you started before are gone. Check your branch, your pull request and its checks, then carry on where you stopped, and check what already ran before you repeat it.",
+    );
+  });
+
+  it("restarts at the threshold, not a minute before, with the record's startedAt and the restart prompt, and logs it", async () => {
+    const w = await apiWorld();
+    w.at(M - MIN);
+    await w.run();
+    expect(w.restarts).toEqual([]);
+    expect(w.resumeStarts).toEqual([]);
+    expect((await w.state()).stallFixes).toEqual([]);
+    w.at(M);
+    const report = await w.run();
+    expect(w.resumeStarts).toEqual([WORKER]);
+    expect(w.restarts).toEqual([
+      {
+        name: WORKER,
+        startedAt: new Date(w.t0 - 60 * MIN).toISOString(),
+        expectRunAt: RUN_AT,
+        start: { argv: ["claude", "--resume", "11111111-1111-4111-8111-111111111111"], cwd: "/w", env: { A: "1" }, prompt: restartPrompt("overloaded") },
+      },
+    ]);
+    const s = await w.state();
+    expect(s.stallFixes).toEqual([restartFix(w, M, "pending")]);
+    expect(s.stallFixes[0]?.pr).toBeUndefined();
+    expect(s.watchdog[`session:${WORKER}`]).toMatchObject({ cause: "api-error", head: String(RUN_AT), lastFixAt: w.t0 + M });
+    expect(report.actions).toContain(`restart ${WORKER} with its conversation (${OVERLOAD})`);
+  });
+
+  it.each([
+    ["2 retries", { state: "stalled", since: 0, failure: { retries: 2, runAt: RUN_AT, ownerOnly: false, error: "overloaded" } }],
+    ["a not-retried error", { state: "stalled", since: 0, failure: { retries: 3, runAt: RUN_AT, ownerOnly: false, error: "invalid_request" } }],
+    ["a missing error", { state: "stalled", since: 0, failure: { retries: 3, runAt: RUN_AT, ownerOnly: false } }],
+  ] as Array<[string, SessionActivity]>)("restarts nothing for %s", async (_name, activity) => {
+    const w = await world();
+    w.worker({ ...activity, since: w.t0 - MIN }, "API Error");
+    await w.run();
+    w.at(M + MIN);
+    await w.run();
+    expect(w.resumeStarts).toEqual([]);
+    expect(w.restarts).toEqual([]);
+    expect((await w.state()).stallFixes).toEqual([]);
+  });
+
+  it("restarts nothing for an owner-only error or a manager", async () => {
+    const owner = await world();
+    owner.worker(stalledOn(owner.t0 - MIN, RUN_AT, { error: "billing_error", ownerOnly: true }), "API Error");
+    await owner.run();
+    owner.at(M + MIN);
+    await owner.run();
+    expect(owner.restarts).toEqual([]);
+    const manager = await world();
+    await manager.events.append(parseTicketRef(TRACK), [{ type: "pr-opened", ticket: "o/r#2", detail: "x" }]);
+    manager.manager(stalledOn(manager.t0 - MIN), "API Error");
+    await manager.run();
+    manager.at(M + MIN);
+    await manager.run();
+    expect(manager.resumeStarts).toEqual([]);
+    expect(manager.restarts).toEqual([]);
+  });
+
+  it("raises instead of a second restart in the same run of failures, once, and keeps the item", async () => {
+    const w = await apiWorld();
+    w.at(M);
+    await w.run();
+    w.setActivity(WORKER, { state: "working", since: w.t0 + M + MIN });
+    w.at(M + MIN);
+    await w.run();
+    expect((await w.state()).stallFixes).toEqual([{ ...restartFix(w, M, "pending"), outcome: "cleared", outcomeAt: w.t0 + M + MIN }]);
+    w.setActivity(WORKER, stalledOn(w.t0 + M + 2 * MIN));
+    w.at(M + 2 * MIN);
+    await w.run();
+    w.at(2 * M + 2 * MIN);
+    const report = await w.run();
+    expect(w.restarts).toHaveLength(1);
+    const s = await w.state();
+    expect(s.stallFixes).toEqual([
+      { ...restartFix(w, M, "pending"), outcome: "not-cleared", outcomeAt: w.t0 + 2 * M + 2 * MIN },
+      {
+        at: w.t0 + 2 * M + 2 * MIN,
+        session: WORKER,
+        track: TRACK,
+        ticket: "o/r#2",
+        head: String(RUN_AT),
+        cause: "api-error",
+        action: "raise",
+        what: `raised ${WORKER} to Needs you after 1 restart(s)`,
+        outcome: "raised",
+        count: 1,
+      },
+    ]);
+    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(restartedEscalation(1));
+    expect(report.actions).toContain(`raise ${WORKER} (api-error) to Needs you after 1 restart(s)`);
+    w.at(2 * M + 3 * MIN);
+    const later = await w.run();
+    expect(w.restarts).toHaveLength(1);
+    expect(w.resumeStarts).toHaveLength(1);
+    expect((await w.state()).escalated[`stall:api-error:${WORKER}`]?.text).toBe(restartedEscalation(1));
+    expect(later.actions.filter((a) => a.startsWith(`raise ${WORKER}`))).toEqual([]);
+    expect((await w.state()).stallFixes).toHaveLength(2);
+  });
+
+  it("stops after stopAfter restarts on separate runs of failures", async () => {
+    const w = await apiWorld({ watchdog: { stopAfter: 2, capPerHour: 6 } });
+    w.at(M);
+    await w.run();
+    w.setActivity(WORKER, { state: "working", since: w.t0 + M + MIN });
+    w.at(M + MIN);
+    await w.run();
+    const second = RUN_AT + 40 * MIN;
+    w.setActivity(WORKER, stalledOn(w.t0 + M + 2 * MIN, second));
+    w.at(M + 2 * MIN);
+    await w.run();
+    w.at(2 * M + 2 * MIN);
+    await w.run();
+    expect(w.restarts.map((r) => r.expectRunAt)).toEqual([RUN_AT, second]);
+    w.setActivity(WORKER, { state: "working", since: w.t0 + 2 * M + 3 * MIN });
+    w.at(2 * M + 3 * MIN);
+    await w.run();
+    expect((await w.state()).stallFixes.map((f) => f.outcome)).toEqual(["cleared", "cleared"]);
+    const third = second + 40 * MIN;
+    w.setActivity(WORKER, stalledOn(w.t0 + 2 * M + 4 * MIN, third));
+    w.at(2 * M + 4 * MIN);
+    await w.run();
+    w.at(3 * M + 4 * MIN);
+    await w.run();
+    expect(w.restarts).toHaveLength(2);
+    const s = await w.state();
+    expect(s.stallFixes.at(-1)).toMatchObject({ action: "raise", count: 2, head: String(third) });
+    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(restartedEscalation(2));
+  });
+
+  it.each([
+    [1, 1],
+    [2, 2],
+  ])("with capPerHour %i, a second run of failures 30 minutes after a restart gets %i restart(s) in all", async (capPerHour, expected) => {
+    const w = await apiWorld({ watchdog: { capPerHour } });
+    w.at(M);
+    await w.run();
+    w.setActivity(WORKER, { state: "working", since: w.t0 + M + MIN });
+    w.at(M + MIN);
+    await w.run();
+    w.setActivity(WORKER, stalledOn(w.t0 + 2 * M, RUN_AT + 45 * MIN));
+    w.at(2 * M);
+    await w.run();
+    w.at(3 * M);
+    await w.run();
+    expect(w.restarts).toHaveLength(expected);
+  });
+
+  it("counts a message to the same session within the hour toward the cap", async () => {
+    const w = await apiWorld();
+    const state = await w.state();
+    state.stallFixes.push({ ...restartFix(w, 0, "pending"), cause: "review-finding", action: "message", what: "sent", head: "c".repeat(40), outcome: "cleared" });
+    await new ClerkStateStore(join(w.dir, "clerk.json")).write(state, w.t0);
+    w.at(M);
+    await w.run();
+    expect(w.restarts).toEqual([]);
+  });
+
+  it("restarts nothing with autoFix off or with no restorer", async () => {
+    for (const w of [await apiWorld({ watchdog: { autoFix: false } }), await apiWorld({ restorer: false })]) {
+      w.at(M);
+      await w.run();
+      expect(w.resumeStarts).toEqual([]);
+      expect(w.restarts).toEqual([]);
+      expect((await w.state()).stallFixes).toEqual([]);
+    }
+  });
+
+  it("raises when the restart command cannot be built, and builds it no more", async () => {
+    const w = await apiWorld();
+    w.resumeStartWith.result = { fail: "its worktree is gone" };
+    w.at(M);
+    const report = await w.run();
+    expect(w.restarts).toEqual([]);
+    expect(report.notes).toContain(`${WORKER}: Klyro could not restart it (its worktree is gone)`);
+    const s = await w.state();
+    expect(s.stallFixes).toEqual([
+      {
+        at: w.t0 + M,
+        session: WORKER,
+        track: TRACK,
+        ticket: "o/r#2",
+        head: String(RUN_AT),
+        cause: "api-error",
+        action: "raise",
+        what: `raised ${WORKER} to Needs you: Klyro could not restart it`,
+        outcome: "raised",
+      },
+    ]);
+    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
+    expect(report.actions).toContain(`raise ${WORKER} (api-error) to Needs you: Klyro could not restart it`);
+    w.at(M + MIN);
+    await w.run();
+    expect(w.resumeStarts).toHaveLength(1);
+    expect((await w.state()).escalated[`stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
+  });
+
+  it("notes a held sessions lock, logs nothing, and restarts on the next run", async () => {
+    const w = await apiWorld();
+    w.restartWith.outcome = new LockTimeoutError("sessions.lock", "pid 1");
+    w.at(M);
+    const report = await w.run();
+    expect(report.notes).toContain(`${WORKER}: the sessions lock is held; the restart is tried again next run`);
+    expect((await w.state()).stallFixes).toEqual([]);
+    w.restartWith.outcome = { kind: "started", startedAt: "2026-12-10T12:20:00.000Z" };
+    w.at(M + MIN);
+    await w.run();
+    expect(w.restarts).toHaveLength(2);
+    expect((await w.state()).stallFixes).toEqual([restartFix(w, M + MIN, "pending")]);
+  });
+
+  it.each([
+    [{ kind: "not-gone" } as ResumeOutcome, `${WORKER}: it was stopped or started again meanwhile; not restarted`],
+    [{ kind: "not-stalled" } as ResumeOutcome, `${WORKER}: it is no longer stalled on that run of failures; not restarted`],
+  ])("notes %o and logs and raises nothing", async (outcome, note) => {
+    const w = await apiWorld();
+    w.restartWith.outcome = outcome;
+    w.at(M);
+    const report = await w.run();
+    expect(report.notes).toContain(note);
+    const s = await w.state();
+    expect(s.stallFixes).toEqual([]);
+    expect(s.escalated[`stall:api-error:${WORKER}`]).toBeUndefined();
+  });
+
+  it("raises on kill-failed with no restart entry", async () => {
+    const w = await apiWorld();
+    w.restartWith.outcome = { kind: "kill-failed", message: "tmux still lists it 5 s after the kill" };
+    w.at(M);
+    const report = await w.run();
+    expect(report.notes).toContain(`${WORKER}: Klyro could not stop it to restart it (tmux still lists it 5 s after the kill)`);
+    const s = await w.state();
+    expect(s.stallFixes.map((f) => [f.action, f.outcome])).toEqual([["raise", "raised"]]);
+    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
+  });
+
+  it.each([
+    ["tmux-failed", { kind: "tmux-failed", message: "no server" } as ResumeOutcome, `${WORKER}: tmux could not start it again (no server)`],
+    ["a thrown error", new Error("disk full"), `${WORKER}: Klyro could not restart it (disk full)`],
+  ])("logs a not-cleared restart and raises on %s", async (_name, outcome, note) => {
+    const w = await apiWorld();
+    w.restartWith.outcome = outcome;
+    w.at(M);
+    const report = await w.run();
+    expect(report.notes).toContain(note);
+    const s = await w.state();
+    expect(s.stallFixes[0]).toEqual(restartFix(w, M, "not-cleared"));
+    expect(s.stallFixes[1]).toMatchObject({ action: "raise", outcome: "raised" });
+    expect(s.stallFixes[1]?.count).toBeUndefined();
+    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
+  });
+
+  it("after tmux-failed and a restore, raises with 1 restart when the same run of failures stalls again", async () => {
+    const w = await apiWorld();
+    w.restartWith.outcome = { kind: "tmux-failed", message: "no server" };
+    w.at(M);
+    await w.run();
+    // Gone: the raise ends. Then the restore brings it back and it works.
+    const view = w.sessions[0]!;
+    w.sessions.splice(0, 1);
+    w.at(M + MIN);
+    await w.run();
+    w.sessions.push({ ...view, activity: { state: "working", since: w.t0 + M + 2 * MIN } });
+    w.at(M + 2 * MIN);
+    await w.run();
+    expect((await w.state()).stallFixes.map((f) => f.outcome)).toEqual(["not-cleared", "ended"]);
+    w.setActivity(WORKER, stalledOn(w.t0 + M + 3 * MIN));
+    w.at(M + 3 * MIN);
+    await w.run();
+    w.restartWith.outcome = { kind: "started", startedAt: "2026-12-10T13:00:00.000Z" };
+    w.at(2 * M + 3 * MIN);
+    await w.run();
+    expect(w.restarts).toHaveLength(1);
+    expect((await w.state()).escalated[`stall:api-error:${WORKER}`]?.text).toBe(restartedEscalation(1));
+  });
+
+  it("goes on as started on record-failed, with a note", async () => {
+    const w = await apiWorld();
+    w.restartWith.outcome = { kind: "record-failed", message: "disk full" };
+    w.at(M);
+    const report = await w.run();
+    expect(report.notes).toContain(`${WORKER}: restarted, but its record was not updated (disk full)`);
+    expect((await w.state()).stallFixes).toEqual([restartFix(w, M, "pending")]);
+    expect(report.actions).toContain(`restart ${WORKER} with its conversation (${OVERLOAD})`);
+  });
+
+  it("restarts nothing when the screen read again shows a typed line, and raises the unsent-prompt text", async () => {
+    const w = await apiWorld();
+    // The classification reads it first, then the recheck before the restart.
+    w.nextScreens.push("API Error: 529", boxed(["> wait, do this"]));
+    w.at(M);
+    await w.run();
+    expect(w.resumeStarts).toEqual([]);
+    expect(w.restarts).toEqual([]);
+    const s = await w.state();
+    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(
+      `${WORKER} has had a line typed in its prompt and not sent for 15 min; open its terminal and send or clear it`,
+    );
+    expect(s.stallFixes).toEqual([]);
+  });
+
+  it("reads the screen again with its styles, so a dim suggestion does not stop the restart", async () => {
+    const w = await apiWorld();
+    w.nextScreens.push("API Error: 529", DIM_SCREEN);
+    const calls: unknown[] = [];
+    const deps = w.deps();
+    const read = deps.sessions.readScreen.bind(deps.sessions);
+    w.at(M);
+    await new Clerk({ ...deps, sessions: { ...deps.sessions, readScreen: async (name, options) => (calls.push(options), read(name, options)) } }).run();
+    expect(calls).toEqual([{ styles: true }, { styles: true }]);
+    expect(w.restarts).toHaveLength(1);
+  });
+
+  it("restarts nothing and notes it when the screen read again is undefined", async () => {
+    const w = await apiWorld();
+    w.screens.delete(WORKER);
+    w.at(M);
+    const report = await w.run();
+    expect(w.restarts).toEqual([]);
+    expect(report.notes).toContain(`${WORKER}: its screen could not be read; not restarted`);
+  });
+
+  it("in a dry run, builds and restarts nothing and logs nothing", async () => {
+    const w = await apiWorld();
+    w.at(M);
+    const report = await w.run(true);
+    expect(w.resumeStarts).toEqual([]);
+    expect(w.restarts).toEqual([]);
+    expect((await w.state()).stallFixes).toEqual([]);
+    expect(report.actions).toContain(`would restart ${WORKER} with its conversation (${OVERLOAD})`);
+  });
+
+  it("settles a pending restart: ended when the session is gone, cleared with no failure or another run", async () => {
+    const gone = await apiWorld();
+    gone.at(M);
+    await gone.run();
+    gone.sessions.splice(0, 1);
+    gone.at(M + MIN);
+    await gone.run();
+    expect((await gone.state()).stallFixes[0]).toMatchObject({ outcome: "ended", outcomeAt: gone.t0 + M + MIN });
+    const idle = await apiWorld();
+    idle.at(M);
+    await idle.run();
+    idle.setActivity(WORKER, { state: "idle", since: idle.t0 + M });
+    idle.at(M + MIN);
+    await idle.run();
+    expect((await idle.state()).stallFixes[0]).toMatchObject({ outcome: "cleared" });
+    const other = await apiWorld();
+    other.at(M);
+    await other.run();
+    other.setActivity(WORKER, stalledOn(other.t0 + M, RUN_AT + 40 * MIN));
+    other.at(M + MIN);
+    await other.run();
+    expect((await other.state()).stallFixes[0]).toMatchObject({ outcome: "cleared" });
+    // A raise clears by the same rules.
+    const raised = await apiWorld();
+    raised.resumeStartWith.result = { fail: "its worktree is gone" };
+    raised.at(M);
+    await raised.run();
+    raised.setActivity(WORKER, { state: "working", since: raised.t0 + M });
+    raised.at(M + MIN);
+    await raised.run();
+    expect((await raised.state()).stallFixes[0]).toMatchObject({ action: "raise", outcome: "cleared" });
+  });
+
+  it("reads and writes back a clerk.json holding a restart entry", async () => {
+    const w = await apiWorld();
+    w.at(M);
+    await w.run();
+    const file = join(w.dir, "clerk.json");
+    const before = JSON.parse(await readFile(file, "utf8")) as { stallFixes: unknown[] };
+    const store = new ClerkStateStore(file);
+    const read = await store.read();
+    expect(read.stallFixes).toEqual(before.stallFixes);
+    await store.write(read, w.t0 + M);
+    expect((await store.read()).stallFixes).toEqual(before.stallFixes);
   });
 });
 

@@ -212,7 +212,7 @@ export class SessionRestore {
     for (const record of candidates) {
       const entry = { session: record.name, ref: record.ref };
       const verdict = "error" in tracks ? fail(`${TRACK_UNREAD}: ${tracks.error}`) : trackVerdict(record, tracks);
-      const checked = "ok" in verdict ? await this.checks(record) : verdict;
+      const checked = "ok" in verdict ? await this.resumeStart(record) : verdict;
       if ("skip" in checked) {
         report.skipped.push({ ...entry, why: checked.skip });
         continue;
@@ -236,7 +236,11 @@ export class SessionRestore {
             report.restored.push(entry);
             break;
           case "not-gone":
+          case "not-stalled":
             report.skipped.push({ ...entry, why: NOT_GONE });
+            break;
+          case "kill-failed":
+            report.failed.push({ ...entry, reason: `tmux could not stop it: ${outcome.message}` });
             break;
           case "tmux-failed":
             report.failed.push({ ...entry, reason: `tmux could not start it: ${outcome.message}` });
@@ -272,8 +276,12 @@ export class SessionRestore {
     return report;
   }
 
-  /** The checks before a start, in order; the first that fails is the reason. */
-  private async checks(record: SessionRecord): Promise<{ readonly fail: string } | { readonly start: ResumeStart }> {
+  /**
+   * The checks before a start, in order; the first that fails is the reason.
+   * Also the stall watchdog's, before it restarts a running session with
+   * its conversation (`SessionService.restart`).
+   */
+  async resumeStart(record: SessionRecord): Promise<{ readonly fail: string } | { readonly start: ResumeStart }> {
     const { sessions } = this.deps;
     // 1. Its folder.
     if (record.role === "worker") {

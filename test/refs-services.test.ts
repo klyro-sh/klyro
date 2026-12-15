@@ -287,6 +287,7 @@ async function trustWorld() {
       answerTrust: svc.answerTrust.bind(svc),
       readScreen: svc.readScreen.bind(svc),
       send: svc.send.bind(svc),
+      restart: svc.restart.bind(svc),
       stop: async () => ({}) as never,
     },
     events: {

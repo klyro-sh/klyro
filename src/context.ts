@@ -455,6 +455,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     tracks: trackServiceFor(deps, client),
     registry: trackRegistry(deps.paths),
     sessions: await createSessionService(deps),
+    restorer: await createRestore(deps),
     events: eventBus(deps),
     pulls: {
       // Only the clerk reads check runs, and only from the owner's own App.

@@ -6,7 +6,11 @@ import type { Inbox } from "../decisions/inbox.js";
 import { MAX_FACT, type postSchema } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
+import { LockTimeoutError } from "../lock.js";
 import type { SessionActivity } from "../sessions/activity.js";
+import { API_ERRORS } from "../sessions/api-errors.js";
+import { restartPrompt, RETRY_WAITS_MS } from "../sessions/failures.js";
+import type { SessionRestore } from "../sessions/restore.js";
 import { plainScreen, promptBox, screenRows, undimmedRows, withoutPromptMark } from "../sessions/screen-redact.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
@@ -21,7 +25,9 @@ import type { ClerkState, StallCause, StallEntry, StallFix } from "./state.js";
  * track, and records a health issue for what it cannot name. For a worker idle
  * on a review that asks for changes it sends one fixed message, within caps and
  * a stop rule, and it tells the manager of that cause and of a worker's unsent
- * line with a `stall` event. Each message, report and raise goes to the fix log
+ * line with a `stall` event. A worker stalled on a retried API error after its
+ * automatic retries is restarted once with its conversation, within the same
+ * caps. Each message, restart, report and raise goes to the fix log
  * (`stallFixes`).
  */
 
@@ -160,6 +166,16 @@ export function stallLine(entry: StallEntry, now: number): string {
   return `${safeText(entry.session ?? "")}: ${role} on ${safeText(entry.ticket ?? entry.track)}, stalled ${minutes} min, ${cause}`;
 }
 
+/** The owner's "Needs you" text once restarts did not get a worker past an API error. */
+function restartedText(session: string, what: string, n: number): string {
+  return `${session} stalled on ${what} after its automatic retries, and Klyro has restarted it ${n} time(s) in the last 7 days; open its terminal to look, then tell it what to do next`;
+}
+
+/** The owner's "Needs you" text when Klyro could not restart a worker stalled on an API error. */
+function couldNotRestartText(session: string, what: string): string {
+  return `${session} stalled on ${what} after its automatic retries, and Klyro could not restart it; open its terminal to look, then tell it what to do next`;
+}
+
 /** The owner's "Needs you" text once automatic messages did not clear a review-finding. */
 function stopText(session: string, pr: string, n: number): string {
   return `${session} stayed idle on ${pr} with changes requested after ${n} automatic message(s); check whether a re-review is due, or open its terminal and tell it what to do next`;
@@ -184,7 +200,9 @@ export interface WatchedTrack {
 }
 
 export interface WatchdogDeps {
-  readonly sessions: Pick<SessionService, "readScreen" | "send">;
+  readonly sessions: Pick<SessionService, "readScreen" | "send" | "restart">;
+  /** Builds a worker's restart command; without it, no worker is restarted. */
+  readonly restorer?: Pick<SessionRestore, "resumeStart">;
   readonly events: Pick<EventBus, "read" | "cursor" | "append">;
   readonly inbox?: Pick<Inbox, "post" | "store">;
   readonly clock: Clock;
@@ -344,6 +362,10 @@ class Watchdog {
       await this.reportStall(entry, record.name, ticket.pull, sent);
       return;
     }
+    if (role === "worker" && stall.cause === "api-error" && head !== undefined) {
+      await this.fixApiError(entry, session, activity, head);
+      return;
+    }
     if (role === "worker" && stall.cause === "unsent-prompt") {
       await this.reportStall(entry, record.name, undefined, false);
       return;
@@ -380,24 +402,34 @@ class Watchdog {
   }
 
   /**
-   * Settles each review-finding message and raise still open: `ended` once
-   * its session is gone, `cleared` once its ticket is closed, out of review or
-   * no longer has changes requested. A ticket the clerk never read, or one in
-   * review whose PR this run could not read, leaves it as it is. A dry run
-   * changes nothing.
+   * Settles each open fix log entry. A review-finding message or raise:
+   * `ended` once its session is gone, `cleared` once its ticket is closed,
+   * out of review or no longer has changes requested; a ticket the clerk never
+   * read, or one in review whose PR this run could not read, leaves it as it
+   * is. An api-error restart or raise: `ended` once its session is gone,
+   * `cleared` once the session is past that run of failures; a session with no
+   * activity leaves it as it is. A dry run changes nothing.
    */
   private clearFixes(): void {
     if (this.dry) return;
     for (const fix of this.state.stallFixes) {
-      if (fix.cause !== "review-finding" || (fix.outcome !== "pending" && fix.outcome !== "raised")) continue;
-      const live = this.sessions.some((s) => s.record.name.toLowerCase() === fix.session.toLowerCase() && LIVE.has(s.state));
+      if (fix.outcome !== "pending" && fix.outcome !== "raised") continue;
+      const session = this.sessions.find((s) => s.record.name.toLowerCase() === fix.session.toLowerCase() && LIVE.has(s.state));
       let outcome: StallFix["outcome"] | undefined;
-      if (!live) outcome = "ended";
-      else {
-        const ticket = fix.ticket === undefined ? undefined : this.state.tickets[fix.ticket.toLowerCase()];
-        // A ticket in review whose PR this run could not read has no `pull`: nothing is known, so nothing changes.
-        const unread = ticket !== undefined && !ticket.closed && ticket.status === "review" && ticket.pull === undefined;
-        if (ticket !== undefined && !unread && (ticket.closed || ticket.status !== "review" || ticket.pull?.changesRequested !== true)) outcome = "cleared";
+      if (fix.cause === "review-finding") {
+        if (session === undefined) outcome = "ended";
+        else {
+          const ticket = fix.ticket === undefined ? undefined : this.state.tickets[fix.ticket.toLowerCase()];
+          // A ticket in review whose PR this run could not read has no `pull`: nothing is known, so nothing changes.
+          const unread = ticket !== undefined && !ticket.closed && ticket.status === "review" && ticket.pull === undefined;
+          if (ticket !== undefined && !unread && (ticket.closed || ticket.status !== "review" || ticket.pull?.changesRequested !== true)) outcome = "cleared";
+        }
+      } else if (fix.cause === "api-error" && ((fix.action === "restart" && fix.outcome === "pending") || (fix.action === "raise" && fix.outcome === "raised"))) {
+        if (session === undefined) outcome = "ended";
+        else if (session.activity !== undefined) {
+          const failure = session.activity.failure;
+          if (failure === undefined || String(failure.runAt) !== fix.head) outcome = "cleared";
+        }
       }
       if (outcome !== undefined) {
         fix.outcome = outcome;
@@ -496,6 +528,138 @@ class Watchdog {
     }
     this.act(`send ${name} a message to settle the review findings on ${pull.pr}`);
     return true;
+  }
+
+  /**
+   * A worker stalled past the threshold on an API error: once its hook's
+   * automatic retries of a retried error are spent, it is restarted once per
+   * run of failures with its conversation, within the hourly cap, until
+   * `stopAfter` restarts; then, or when the restart did not get it past that
+   * run, or when Klyro could not restart it, it is raised to the owner.
+   * `head` is the run of failures' start, as the entry keeps it.
+   */
+  private async fixApiError(entry: StallEntry, session: SessionView, activity: SessionActivity, head: string): Promise<void> {
+    const name = session.record.name;
+    const failure = activity.failure;
+    const what = API_ERRORS[failure?.error ?? "unknown"].what;
+    const fixes = this.fixesOf(name, "api-error");
+    const raised = fixes.findLast((f) => f.action === "raise" && f.outcome === "raised");
+    if (raised !== undefined) {
+      const text = raised.count !== undefined ? restartedText(name, what, raised.count) : couldNotRestartText(name, what);
+      this.raise(entry, session, activity, text, null);
+      return;
+    }
+    const error = failure?.error;
+    if (failure === undefined || error === undefined || API_ERRORS[error].group !== "retried" || failure.retries < RETRY_WAITS_MS.length) return;
+    const restarts = fixes.filter((f) => f.action === "restart");
+    // The restart did not get it past this run of failures.
+    const same = restarts.findLast((f) => f.head === head);
+    if (same !== undefined) {
+      if (!this.dry) {
+        same.outcome = "not-cleared";
+        same.outcomeAt = this.now;
+      }
+      this.raiseApiError(entry, session, activity, head, what, restarts.length);
+      return;
+    }
+    if (restarts.length >= this.settings.stopAfter) {
+      this.raiseApiError(entry, session, activity, head, what, restarts.length);
+      return;
+    }
+    const restorer = this.deps.restorer;
+    if (!this.settings.autoFix || restorer === undefined) return;
+    const lastHour = this.state.stallFixes.filter(
+      (f) => f.session.toLowerCase() === name.toLowerCase() && (f.action === "message" || f.action === "restart") && f.at > this.now - 60 * 60_000,
+    );
+    if (lastHour.length >= this.settings.capPerHour) return;
+    if (this.dry) {
+      this.act(`restart ${name} with its conversation (${what})`);
+      return;
+    }
+    // Someone may have typed since the classification: a kill would lose their line.
+    const screen = await this.deps.sessions.readScreen(name, { styles: true });
+    if (screen === undefined) {
+      this.report.notes.push(`${name}: its screen could not be read; not restarted`);
+      return;
+    }
+    if (typedPromptText(screen) !== undefined) {
+      const text = needsYouText("unsent-prompt", name, Math.floor((this.now - entry.since) / 60_000));
+      if (text !== undefined) this.raise(entry, session, activity, text);
+      return;
+    }
+    const built = await restorer.resumeStart(session.record);
+    if ("fail" in built) {
+      this.report.notes.push(`${name}: Klyro could not restart it (${built.fail})`);
+      this.raiseApiError(entry, session, activity, head, what, undefined);
+      return;
+    }
+    const restart = (outcome: "pending" | "not-cleared"): void => {
+      this.log({
+        ...this.fixFields(entry, name, undefined),
+        head,
+        cause: "api-error",
+        action: "restart",
+        what: `restarted ${name} with its conversation after ${what}`,
+        outcome,
+        ...(outcome === "not-cleared" ? { outcomeAt: this.now } : {}),
+      });
+    };
+    let outcome;
+    try {
+      outcome = await this.deps.sessions.restart(name, session.record.startedAt, Number(head), { ...built.start, prompt: restartPrompt(error) });
+    } catch (thrown) {
+      if (thrown instanceof LockTimeoutError) {
+        this.report.notes.push(`${name}: the sessions lock is held; the restart is tried again next run`);
+        return;
+      }
+      this.report.notes.push(`${name}: Klyro could not restart it (${(thrown as Error).message})`);
+      restart("not-cleared");
+      this.raiseApiError(entry, session, activity, head, what, undefined);
+      return;
+    }
+    switch (outcome.kind) {
+      case "not-gone":
+        this.report.notes.push(`${name}: it was stopped or started again meanwhile; not restarted`);
+        return;
+      case "not-stalled":
+        this.report.notes.push(`${name}: it is no longer stalled on that run of failures; not restarted`);
+        return;
+      case "kill-failed":
+        this.report.notes.push(`${name}: Klyro could not stop it to restart it (${outcome.message})`);
+        this.raiseApiError(entry, session, activity, head, what, undefined);
+        return;
+      case "tmux-failed":
+        this.report.notes.push(`${name}: tmux could not start it again (${outcome.message})`);
+        restart("not-cleared");
+        this.raiseApiError(entry, session, activity, head, what, undefined);
+        return;
+      case "record-failed":
+        this.report.notes.push(`${name}: restarted, but its record was not updated (${outcome.message})`);
+        break;
+      case "started":
+        break;
+    }
+    restart("pending");
+    entry.lastFixAt = this.now;
+    this.act(`restart ${name} with its conversation (${what})`);
+  }
+
+  /** Raises an api-error to the owner: after `count` restarts, or, with no count, because Klyro could not restart it. */
+  private raiseApiError(entry: StallEntry, session: SessionView, activity: SessionActivity, head: string, what: string, count: number | undefined): void {
+    const name = session.record.name;
+    const restarted = count !== undefined;
+    this.log({
+      ...this.fixFields(entry, name, undefined),
+      head,
+      cause: "api-error",
+      action: "raise",
+      what: restarted ? `raised ${name} to Needs you after ${count} restart(s)` : `raised ${name} to Needs you: Klyro could not restart it`,
+      outcome: "raised",
+      ...(restarted ? { count } : {}),
+    });
+    const text = restarted ? restartedText(name, what, count) : couldNotRestartText(name, what);
+    const action = restarted ? `raise ${name} (api-error) to Needs you after ${count} restart(s)` : `raise ${name} (api-error) to Needs you: Klyro could not restart it`;
+    this.raise(entry, session, activity, text, action);
   }
 
   /**

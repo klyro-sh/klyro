@@ -173,7 +173,15 @@ export type ResumeOutcome =
   /** tmux refused; the record is as it was. */
   | { readonly kind: "tmux-failed"; readonly message: string }
   /** It started, but its record still names the old run. */
-  | { readonly kind: "record-failed"; readonly message: string };
+  | { readonly kind: "record-failed"; readonly message: string }
+  /** `restart` only: the session is no longer stalled on that run of failures; nothing changed. */
+  | { readonly kind: "not-stalled" }
+  /** `restart` only: tmux could not end it; nothing started. */
+  | { readonly kind: "kill-failed"; readonly message: string };
+
+/** How long `restart` waits for tmux to stop listing a killed session, and how often it looks. */
+const KILL_WAIT_MS = 5_000;
+const KILL_POLL_MS = 200;
 
 /** `sessions/<session>/exited.json`: a pane `list` saw exited, for the run that started at `startedAt`. */
 export interface Exited {
@@ -644,25 +652,63 @@ export class SessionService {
       const record = await this.deps.registry.get(name);
       if (record === undefined || record.startedAt !== startedAt) return { kind: "not-gone" };
       if ((await this.deps.tmux.list()).some((s) => s.name === name)) return { kind: "not-gone" };
-      const now = new Date(this.deps.clock.now()).toISOString();
-      const argv = [...start.argv, "--", start.prompt];
-      const command = this.deps.keepAwake !== undefined ? await this.deps.keepAwake(argv) : argv;
-      // Klyro's prompt, not the owner's: it must not end away mode.
-      await recordSent(this.deps.stateDir, name, start.prompt);
-      await rm(exitedFile(this.deps.stateDir, name), { force: true });
-      try {
-        await this.deps.tmux.newSession({ name, cwd: start.cwd, command, env: { ...start.env } });
-      } catch (error) {
-        return { kind: "tmux-failed", message: (error as Error).message };
-      }
-      const { leftTrustAt: _old, ...rest } = record;
-      try {
-        await this.deps.registry.put({ ...rest, startedAt: now });
-      } catch (error) {
-        return { kind: "record-failed", message: (error as Error).message };
-      }
-      return { kind: "started", startedAt: now };
+      return this.startAgain(name, record, start);
     });
+  }
+
+  /**
+   * Restarts a running session stalled on an API error with its own
+   * conversation, for the stall watchdog (src/pipeline/watchdog.ts): under the
+   * sessions lock it checks that the record is the run the scan saw and that
+   * the activity record is still the stop-failure of the run of failures
+   * starting at `expectRunAt`, kills the tmux session, waits until tmux no
+   * longer lists it, and starts it again as `resume` does. It never removes
+   * the worktree, the record, the activity folder or `failures.json`. Throws
+   * `LockTimeoutError` when the lock wait ends.
+   */
+  restart(name: string, startedAt: string, expectRunAt: number, start: ResumeStart): Promise<ResumeOutcome> {
+    return this.locked(async () => {
+      const record = await this.deps.registry.get(name);
+      if (record === undefined || record.startedAt !== startedAt) return { kind: "not-gone" };
+      // Someone may have sent it a message since the scan, or it failed again in a new run.
+      const activity = await readActivity(this.deps.stateDir, name).catch(() => undefined);
+      if (activity === undefined || activity.event !== "stop-failure") return { kind: "not-stalled" };
+      if (Date.parse(activity.runAt ?? activity.at) !== expectRunAt) return { kind: "not-stalled" };
+      if (!(await this.deps.tmux.list()).some((s) => s.name === name)) return { kind: "not-gone" };
+      try {
+        await this.deps.tmux.kill(name);
+      } catch (error) {
+        return { kind: "kill-failed", message: (error as Error).message };
+      }
+      const deadline = this.deps.clock.now() + KILL_WAIT_MS;
+      while ((await this.deps.tmux.list()).some((s) => s.name === name)) {
+        if (this.deps.clock.now() >= deadline) return { kind: "kill-failed", message: "tmux still lists it 5 s after the kill" };
+        await this.deps.clock.sleep(KILL_POLL_MS);
+      }
+      return this.startAgain(name, record, start);
+    });
+  }
+
+  /** The start steps `resume` and `restart` share, under the sessions lock, once tmux no longer lists the session. */
+  private async startAgain(name: string, record: SessionRecord, start: ResumeStart): Promise<ResumeOutcome> {
+    const now = new Date(this.deps.clock.now()).toISOString();
+    const argv = [...start.argv, "--", start.prompt];
+    const command = this.deps.keepAwake !== undefined ? await this.deps.keepAwake(argv) : argv;
+    // Klyro's prompt, not the owner's: it must not end away mode.
+    await recordSent(this.deps.stateDir, name, start.prompt);
+    await rm(exitedFile(this.deps.stateDir, name), { force: true });
+    try {
+      await this.deps.tmux.newSession({ name, cwd: start.cwd, command, env: { ...start.env } });
+    } catch (error) {
+      return { kind: "tmux-failed", message: (error as Error).message };
+    }
+    const { leftTrustAt: _old, ...rest } = record;
+    try {
+      await this.deps.registry.put({ ...rest, startedAt: now });
+    } catch (error) {
+      return { kind: "record-failed", message: (error as Error).message };
+    }
+    return { kind: "started", startedAt: now };
   }
 
   /** Whether the Bash sandbox can run here, or undefined when the service has no sandbox host. */

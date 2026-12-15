@@ -76,3 +76,12 @@ export function carryOnPrompt(error: ApiErrorWord, retries: number): string {
     "Carry on where you stopped, and check what already ran before you repeat it."
   );
 }
+
+/** What a worker reads when the stall watchdog restarts it with its conversation after its automatic retries; Klyro's fixed words only. */
+export function restartPrompt(error: ApiErrorWord): string {
+  return (
+    `Klyro: your last turn ended on ${API_ERRORS[error].what}, and ${RETRY_WAITS_MS.length} automatic retries did not get past it, ` +
+    "so Klyro restarted this session with its conversation. Processes you started before are gone. " +
+    "Check your branch, your pull request and its checks, then carry on where you stopped, and check what already ran before you repeat it."
+  );
+}

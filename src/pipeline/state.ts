@@ -107,12 +107,12 @@ const stallFixSchema = z.strictObject({
   pr: z.string().optional(),
   head: z.string().optional(),
   cause: z.enum(STALL_CAUSES),
-  action: z.enum(["message", "report", "raise"]),
+  action: z.enum(["message", "report", "raise", "restart"]),
   /** One of the watchdog's fixed texts. */
   what: z.string(),
   outcome: z.enum(["pending", "cleared", "not-cleared", "raised", "ended", "reported"]),
   outcomeAt: z.number().optional(),
-  /** On a `raise` entry: the number of messages that did not clear. */
+  /** On a `raise` entry: the number of messages that did not clear, or of restarts. */
   count: z.number().int().min(1).optional(),
 });
 

@@ -11,6 +11,7 @@ import { PipelineRunner } from "../src/pipeline/runner.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { additionsFile } from "../src/roles.js";
 import { activityFile } from "../src/sessions/activity.js";
+import { failuresFile } from "../src/sessions/failures.js";
 import { Workspaces } from "../src/sessions/git.js";
 import { LAUNCH_MISMATCH, LOOSER, SETTINGS_CHANGED } from "../src/sessions/launch-record.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
@@ -608,6 +609,133 @@ describe("resume: never two copies", () => {
     expect(rest).toEqual(before);
     expect(await w.registry.markLeftTrust(name, record.startedAt, iso(w.clock.now()))).toBe(false);
     expect((await w.registry.get(name))?.leftTrustAt).toBeUndefined();
+  });
+});
+
+describe("SessionService.restart: a running session stalled on an API error", () => {
+  const RUN = Date.UTC(2026, 11, 10, 11, 0, 0);
+  const START = { argv: ["claude", "--resume", "11111111-1111-4111-8111-111111111111"], cwd: "/w", env: { A: "1" }, prompt: "Klyro: restarted" };
+
+  /** A running worker whose last record is a stop-failure in the run of failures that began at RUN, with a failures.json. */
+  async function stalled() {
+    const ended = vi.fn(async () => {});
+    const w = await world({}, { ended });
+    const view = await w.svc.startWorker(TICKET, { track: TRACK });
+    const name = view.record.name;
+    await w.activity(name, { event: "stop-failure", error: "overloaded", retries: 3, runAt: iso(RUN) });
+    await writeFile(failuresFile(w.stateDir, name), JSON.stringify({ failures: [{ at: RUN, error: "overloaded" }] }));
+    w.tmux.started.length = 0;
+    const calls: string[] = [];
+    const kill = w.tmux.kill.bind(w.tmux);
+    const newSession = w.tmux.newSession.bind(w.tmux);
+    vi.spyOn(w.tmux, "kill").mockImplementation(async (n) => {
+      calls.push(`kill ${n}`);
+      return kill(n);
+    });
+    vi.spyOn(w.tmux, "newSession").mockImplementation(async (o) => {
+      calls.push(`new ${o.name}`);
+      return newSession(o);
+    });
+    const removeWorktree = vi.spyOn(w.deps.workspaces, "removeWorktree");
+    const remove = vi.spyOn(w.registry, "remove");
+    return { ...w, name, record: view.record, calls, ended, removeWorktree, remove };
+  }
+
+  it("kills, then starts it again with its conversation in its folder, and keeps its worktree, record, activity and failures", async () => {
+    const w = await stalled();
+    w.clock.advance(5000);
+    const outcome = await w.svc.restart(w.name, w.record.startedAt, RUN, START);
+    expect(outcome).toEqual({ kind: "started", startedAt: iso(w.clock.now()) });
+    expect(w.calls).toEqual([`kill ${w.name}`, `new ${w.name}`]);
+    expect(w.tmux.started).toEqual([{ name: w.name, cwd: "/w", command: [...START.argv, "--", START.prompt], env: { A: "1" } }]);
+    const after = await w.registry.get(w.name);
+    expect(after?.startedAt).toBe(iso(w.clock.now()));
+    expect(after?.leftTrustAt).toBeUndefined();
+    expect(w.removeWorktree).not.toHaveBeenCalled();
+    expect(w.remove).not.toHaveBeenCalled();
+    expect(w.ended).not.toHaveBeenCalled();
+    await expect(stat(activityFile(w.stateDir, w.name))).resolves.toBeDefined();
+    await expect(stat(failuresFile(w.stateDir, w.name))).resolves.toBeDefined();
+  });
+
+  it("returns not-gone and kills nothing for another run's record, a missing record, or a session tmux does not list", async () => {
+    const w = await stalled();
+    expect(await w.svc.restart(w.name, iso(0), RUN, START)).toEqual({ kind: "not-gone" });
+    expect(await w.svc.restart("klyro-worker-nobody", w.record.startedAt, RUN, START)).toEqual({ kind: "not-gone" });
+    w.tmux.sessions.delete(w.name);
+    expect(await w.svc.restart(w.name, w.record.startedAt, RUN, START)).toEqual({ kind: "not-gone" });
+    expect(w.calls).toEqual([]);
+  });
+
+  it("returns not-stalled and kills nothing once a prompt replaced the record, or for another run of failures", async () => {
+    const w = await stalled();
+    expect(await w.svc.restart(w.name, w.record.startedAt, RUN - 60_000, START)).toEqual({ kind: "not-stalled" });
+    await w.activity(w.name, { event: "prompt" });
+    expect(await w.svc.restart(w.name, w.record.startedAt, RUN, START)).toEqual({ kind: "not-stalled" });
+    expect(w.calls).toEqual([]);
+  });
+
+  it("reads the run start from the record's time when it has no runAt", async () => {
+    const w = await stalled();
+    await w.activity(w.name, { event: "stop-failure", error: "overloaded", retries: 3 });
+    const at = w.clock.now();
+    expect(await w.svc.restart(w.name, w.record.startedAt, at, START)).toMatchObject({ kind: "started" });
+  });
+
+  it("returns kill-failed and starts nothing when the kill throws", async () => {
+    const w = await stalled();
+    vi.spyOn(w.tmux, "kill").mockRejectedValue(new Error("no server running"));
+    expect(await w.svc.restart(w.name, w.record.startedAt, RUN, START)).toEqual({ kind: "kill-failed", message: "no server running" });
+    expect(w.tmux.started).toEqual([]);
+  });
+
+  it("returns kill-failed and starts nothing while tmux still lists it 5 s after the kill", async () => {
+    const w = await stalled();
+    vi.spyOn(w.tmux, "kill").mockResolvedValue(true);
+    const t = w.clock.now();
+    expect(await w.svc.restart(w.name, w.record.startedAt, RUN, START)).toEqual({ kind: "kill-failed", message: "tmux still lists it 5 s after the kill" });
+    expect(w.clock.now() - t).toBe(5000);
+    expect(new Set(w.clock.sleeps)).toEqual(new Set([200]));
+    expect(w.tmux.started).toEqual([]);
+  });
+
+  it("returns record-failed when the record cannot be written after the start", async () => {
+    const w = await stalled();
+    vi.spyOn(w.registry, "put").mockRejectedValue(new Error("disk full"));
+    expect(await w.svc.restart(w.name, w.record.startedAt, RUN, START)).toEqual({ kind: "record-failed", message: "disk full" });
+    expect(w.tmux.started).toHaveLength(1);
+  });
+});
+
+describe("SessionRestore and the restart outcomes", () => {
+  it("resumeStart gives the start that run uses", async () => {
+    const w = await world();
+    const { record, id } = await w.gone("worker");
+    const built = await w.restore().resumeStart(record);
+    if (!("start" in built)) throw new Error(`no start: ${built.fail}`);
+    expect(built.start.argv.slice(-2)).toEqual(["--resume", id]);
+    await w.restore().run({ dryRun: false });
+    expect(w.tmux.started[0]?.command).toEqual([...built.start.argv, "--", built.start.prompt]);
+    expect(w.tmux.started[0]?.cwd).toBe(built.start.cwd);
+  });
+
+  it.each([
+    [{ kind: "kill-failed", message: "no server" } as const, "failed"],
+    [{ kind: "not-stalled" } as const, "skipped"],
+  ])("reports %o as %s", async (outcome, how) => {
+    const w = await world();
+    const { name } = await w.gone("worker");
+    const sessions: RestoreDeps["sessions"] = {
+      list: (o) => w.svc.list(o),
+      launchCurrent: (r) => w.svc.launchCurrent(r),
+      sandboxSupport: () => w.svc.sandboxSupport(),
+      projectsDir: () => w.svc.projectsDir(),
+      stateDir: w.stateDir,
+      resume: async () => outcome,
+    };
+    const report = await w.restore(sessions).run({ dryRun: false });
+    if (how === "failed") expect(report.failed).toEqual([{ session: name, ref: "o/r#12", reason: "tmux could not stop it: no server" }]);
+    else expect(report.skipped).toEqual([{ session: name, ref: "o/r#12", why: NOT_GONE }]);
   });
 });
 

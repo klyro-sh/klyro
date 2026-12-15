@@ -220,13 +220,13 @@ export const configSchema = z.strictObject({
     .prefault({}),
   watchdog: z
     .strictObject({
-      /** Let the clerk fix a stall by itself: today, one message to a worker idle on a review that asks for changes. Off: it only reports. */
+      /** Let the clerk fix a stall by itself: one message to a worker idle on a review that asks for changes, and one restart with its conversation of a worker stalled on an API error after its retries. Off: it only reports. */
       autoFix: z.boolean().default(true),
       /** How long a session must stay stalled, or a track short of startable tickets, before the clerk acts. */
       thresholdMinutes: z.number().int().min(5).max(240).default(15),
-      /** At most this many automatic messages to one session in any 60 minutes. */
+      /** At most this many automatic messages and restarts for one session in any 60 minutes. */
       capPerHour: z.number().int().min(1).max(6).default(1),
-      /** After this many automatic messages that did not clear the cause, raise it to the owner and send no more. */
+      /** After this many automatic messages that did not clear the cause, or this many restarts of one session in the fix log, raise it to the owner and stop. */
       stopAfter: z.number().int().min(1).max(10).default(2),
     })
     .prefault({}),

@@ -100,6 +100,8 @@ export interface SessionActivity {
     readonly runAt: number;
     /** A login, account or billing problem: no retry or message helps. */
     readonly ownerOnly: boolean;
+    /** The API error word, when the record has one. */
+    readonly error?: ApiErrorWord;
   };
 }
 
@@ -358,6 +360,7 @@ export function deriveActivity(input: DeriveInput): SessionActivity {
           retries: record.retries ?? 0,
           runAt: record.runAt !== undefined ? Date.parse(record.runAt) : recordAt,
           ownerOnly: record.error !== undefined && API_ERRORS[record.error].group === "owner",
+          ...(record.error !== undefined ? { error: record.error } : {}),
         };
         const retrying = record.retryAt !== undefined && now < Date.parse(record.retryAt) + RETRY_GRACE_MS;
         return { state: retrying ? "retrying" : "stalled", since: recordAt, ...detail, failure };

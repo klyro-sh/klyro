@@ -102,6 +102,7 @@ async function world(
     answerTrust: async () => {},
     readScreen: async () => undefined,
     send: async () => ({}) as never,
+    restart: async () => ({ kind: "not-gone" }) as const,
     stop: async (name: string, options: { keepWorktree?: boolean } = {}) => {
       if (stopError) throw stopError;
       const at = sessions.findIndex((s) => s.record.name === name);

@@ -456,9 +456,17 @@ describe("the retrying and stalled states", () => {
 
   it("is retrying until two minutes after the retry was due, then stalled", () => {
     const due = T0 + 3 * MIN + RETRY_GRACE_MS;
-    const failure = { retries: 1, runAt: T0 - MIN, ownerOnly: false };
+    const failure = { retries: 1, runAt: T0 - MIN, ownerOnly: false, error: "server_error" };
     expect(derive(due - 1)).toEqual({ state: "retrying", since: T0, detail: "a server error or overload", failure });
     expect(derive(due)).toEqual({ state: "stalled", since: T0, detail: "a server error or overload", failure });
+  });
+
+  it("carries the record's error word on the stalled failure, and none when the record has none", () => {
+    expect(derive(T0 + 10 * MIN, { error: "overloaded", retries: 3 }).failure).toEqual({ retries: 3, runAt: T0 - MIN, ownerOnly: false, error: "overloaded" });
+    const { error: _e, ...noError } = record;
+    const bare = deriveActivity({ tmux: "running", record: noError, transcriptAt: T0, startedAt: T0 - 60 * MIN, now: T0 + 10 * MIN });
+    expect(bare.state).toBe("stalled");
+    expect(bare.failure).toEqual({ retries: 1, runAt: T0 - MIN, ownerOnly: false });
   });
 
   it("is stalled at once when no retry is coming, and says when only the owner can help", () => {
