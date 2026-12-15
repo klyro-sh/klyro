@@ -75,6 +75,13 @@ describe("the provider import boundary", () => {
     expect(offences("commands/checks.ts", 'import type { GitHubClient } from "../github/codehost.js";')).toEqual([]);
   });
 
+  it("keeps sign-in private to the context, and searches, the viewer and Klyro's bar off the code host and protection.ts", async () => {
+    const read = (file: string) => readFile(join(SRC, file), "utf8");
+    expect(await read("context.ts")).not.toMatch(/^export (async )?function signIn\(/m);
+    expect(await read("codehost/codehost.ts")).not.toMatch(/search/i);
+    for (const file of ["codehost/codehost.ts", "github/protection.ts"]) expect(await read(file)).not.toMatch(/\bviewer\(|ruleGaps|bypassGaps/);
+  });
+
   it("lets only each module's named importers import token.ts, protection.ts, search-cache.ts and client.ts", async () => {
     const found: string[] = [];
     for (const path of await sourceFiles(SRC)) {
