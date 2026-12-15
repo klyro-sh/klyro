@@ -97,10 +97,10 @@ export const STALL_FIX_CAUSES = [
   "unclassified",
 ] as const;
 
-/** One row of the Health page's Automatic fixes section: a message, report or raise of the stall watchdog. */
 /** The stall watchdog fixes the Health page lists, at most. */
 export const STALL_FIX_ROWS = 20;
 
+/** One row of the Health page's Automatic fixes section: a message, report or raise of the stall watchdog. */
 export interface StallFixRow {
   readonly at: string;
   readonly session: string;
