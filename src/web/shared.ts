@@ -450,7 +450,7 @@ export interface AutoUpdateView {
   readonly enabled: boolean;
   readonly intervalMinutes: number;
   readonly lastCheckAt?: string;
-  /** lastCheckAt plus the interval; absent before the first check. */
+  /** The first 10-minute tick at which the next check is due, when it runs (`nextCheckAt` in autoupdate.ts); absent before the first check. */
   readonly nextCheckAt?: string;
   readonly last?: AutoLast;
   /** Consecutive skips that count toward the doctor's warning. */
