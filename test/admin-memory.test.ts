@@ -74,6 +74,15 @@ describe("AdminService.memory", () => {
   });
 });
 
+describe("the Memory view schema", () => {
+  it("refuses a negative count", () => {
+    const row = { id: "M-000001", text: "t", savedAt: at(1), savedBy: "w1", lastSeenAt: at(1), lastSeenBy: "w1", seen: 1 };
+    expect(memoryViewSchema.safeParse({ repos: [], facts: [row] }).success).toBe(true);
+    expect(memoryViewSchema.safeParse({ repos: [], facts: [{ ...row, seen: -1 }] }).success).toBe(false);
+    expect(memoryViewSchema.safeParse({ repos: [], facts: [{ ...row, recalled: { count: -1, at: at(1) } }] }).success).toBe(false);
+  });
+});
+
 describe("AdminService.forgetFact", () => {
   it("retires a fact for the owner, says so once, and refuses what the store refuses", async () => {
     const { admin, write } = await service();

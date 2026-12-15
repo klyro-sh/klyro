@@ -102,6 +102,19 @@ describe("the Memory page", () => {
     expect(gets().at(-1)).toBe("/api/memory?repo=o%2Fr&words=run");
   });
 
+  it("keeps the words typed but not yet filtered when the owner picks another repo or shows retired facts", async () => {
+    await show(view([fact("M-000001")], { repos: [{ repo: "o/r", live: 1, retired: 0 }, { repo: "a/b", live: 1, retired: 0 }] }));
+    await screen.findByText("M-000001");
+    fireEvent.change(screen.getByLabelText("Words"), { target: { value: " run " } });
+    routes["GET /api/memory?repo=a%2Fb&words=run"] = ok(view([], { repo: "a/b" }));
+    await act(async () => fireEvent.change(screen.getByLabelText("Repo"), { target: { value: "a/b" } }));
+    expect(gets().at(-1)).toBe("/api/memory?repo=a%2Fb&words=run");
+    fireEvent.change(screen.getByLabelText("Words"), { target: { value: "zuke" } });
+    routes["GET /api/memory?repo=a%2Fb&words=zuke&all=1"] = ok(view([], { repo: "a/b" }));
+    await act(async () => fireEvent.click(screen.getByLabelText("Show retired")));
+    expect(gets().at(-1)).toBe("/api/memory?repo=a%2Fb&words=zuke&all=1");
+  });
+
   it("shows retired facts with when, by whom and why, and no Retire button", async () => {
     const retired = fact("M-000002", { retired: { at: "2026-12-06T10:00:00.000Z", by: "m1", reason: "moved to vitest" } });
     await show(view([fact("M-000001")]));

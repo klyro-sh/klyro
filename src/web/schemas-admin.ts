@@ -142,8 +142,8 @@ const memoryFactRow = z
     savedBy: z.string(),
     lastSeenAt: iso,
     lastSeenBy: z.string(),
-    seen: z.number().int(),
-    recalled: z.strictObject({ count: z.number().int(), at: iso }).optional(),
+    seen: count,
+    recalled: z.strictObject({ count, at: iso }).optional(),
     retired: z.strictObject({ at: iso, by: z.string(), reason: z.string() }).optional(),
   })
   .meta({ id: "MemoryFactRow" });

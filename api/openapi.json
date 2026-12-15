@@ -4145,7 +4145,7 @@
           },
           "seen": {
             "type": "integer",
-            "minimum": -9007199254740991,
+            "minimum": 0,
             "maximum": 9007199254740991
           },
           "recalled": {
@@ -4153,7 +4153,7 @@
             "properties": {
               "count": {
                 "type": "integer",
-                "minimum": -9007199254740991,
+                "minimum": 0,
                 "maximum": 9007199254740991
               },
               "at": {

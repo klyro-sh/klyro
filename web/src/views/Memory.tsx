@@ -39,8 +39,14 @@ export function Memory() {
     setRepo(shown);
     setWords(typed.trim());
   };
+  // Every change of the filter also takes the words typed so far, so none are dropped unseen.
+  const pickRepo = (value: string) => {
+    setRepo(value);
+    setWords(typed.trim());
+  };
   const showRetired = (on: boolean) => {
     setRepo(shown);
+    setWords(typed.trim());
     setAll(on);
   };
 
@@ -63,7 +69,7 @@ export function Memory() {
                 label="Repo"
                 value={data.repo ?? ""}
                 options={data.repos.map((r) => ({ value: r.repo, label: "error" in r ? `${r.repo} (cannot be read)` : `${r.repo} (${r.live} live, ${r.retired} retired)` }))}
-                onChange={(value) => setRepo(value)}
+                onChange={pickRepo}
               />
               <TextField label="Words" value={typed} maxLength={200} onChange={(e) => setTyped(e.target.value)} />
               <Button type="submit" variant="secondary">
