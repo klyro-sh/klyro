@@ -153,5 +153,5 @@ function Facts({ repo, rows, words }: { repo: string; rows: readonly MemoryFactR
     },
   ];
   const empty = words === "" ? `No facts for ${repo}.` : `No facts for ${repo} match: ${words}.`;
-  return <Table caption="Facts" captionHidden columns={columns} rows={rows} rowKey={(row) => row.id} empty={<EmptyState title={empty} />} />;
+  return <Table caption="Facts" columns={columns} rows={rows} rowKey={(row) => row.id} empty={<EmptyState title={empty} />} />;
 }
