@@ -60,15 +60,15 @@ describe("AdminService.memory", () => {
   it("refuses a repo that is not one, and words that hold a hidden character or run over 200 characters", async () => {
     const { admin } = await service();
     await expect(admin.memory({ repo: "../x", all: false })).rejects.toThrow(InvalidRequest);
-    await expect(admin.memory({ words: "a‮b", all: false })).rejects.toThrow(InvalidRequest);
+    await expect(admin.memory({ words: "a\u202eb", all: false })).rejects.toThrow(InvalidRequest);
     await expect(admin.memory({ words: "a".repeat(201), all: false })).rejects.toThrow(InvalidRequest);
   });
 
   it("writes a session's hidden character as its escape", async () => {
     const { admin, write } = await service();
-    await write("o/r", { version: 1, repo: "o/r", facts: [{ id: "M-000001", text: "evil‮text", seen: [{ at: at(1), by: "w\u001b1" }] }] });
+    await write("o/r", { version: 1, repo: "o/r", facts: [{ id: "M-000001", text: "evil\u202etext", seen: [{ at: at(1), by: "w\u001b1" }] }] });
     const [row] = (await admin.memory({ all: false })).facts;
-    expect(row?.text).not.toContain("‮");
+    expect(row?.text).not.toContain("\u202e");
     expect(row?.savedBy).not.toContain("\u001b");
   });
 });
