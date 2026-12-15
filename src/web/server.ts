@@ -465,7 +465,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
           await deps.identity.moveCredential(result.replaced, result.id, (await deps.passkeys.read())?.publicKey);
         } catch (error) {
           // A store that does not parse, a held lock or a failed write alike: the passkey is replaced already.
-          (deps.log ?? ((line: string) => process.stderr.write(`${line}\n`)))(`The passkey was replaced, but its sign-in devices were not moved to it: ${(error as Error).message}`);
+          deps.log?.(`The passkey was replaced, but its sign-in devices were not moved to it: ${(error as Error).message}`);
         }
       }
       return { registered: true };
