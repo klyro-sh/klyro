@@ -1,0 +1,32 @@
+/* The Now page: what needs the owner, the track boards, add track and the health summary. Classes start now-. */
+.now-needs { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+.now-need { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-5); display: flex; justify-content: space-between; gap: var(--space-6); flex-wrap: wrap; }
+.now-need > * { min-width: 0; overflow-wrap: anywhere; }
+.now-need-health, .now-need-ticket { border-left-color: var(--warn); }
+.now-need-held { border-left-color: var(--good); }
+.now-need-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+
+.now-board { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-5) var(--space-6); margin-bottom: var(--space-6); }
+.now-board-head { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-4); }
+.now-board-head > a { min-width: 0; overflow-wrap: anywhere; color: var(--text); text-decoration: none; }
+.now-manager { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-left: auto; }
+.now-columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); gap: var(--space-4); }
+.now-column { min-width: 0; min-height: 4rem; background: var(--bg); border-radius: var(--radius-sm); padding: var(--space-3); }
+.now-column h3 { margin: var(--space-1) var(--space-2) var(--space-3); display: flex; justify-content: space-between; }
+.now-column-held h3 { color: var(--good); }
+.now-count { font-weight: 400; }
+.now-ticket { display: flex; align-items: start; gap: var(--space-3); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-3); font-size: var(--text-sm); }
+.now-ticket:hover { border-color: var(--accent); }
+.now-ticket-link { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text); text-decoration: none; }
+.now-ticket-ref { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-sm); }
+.now-ticket-flags { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.now-flag, .now-ticket-ref { min-width: 0; overflow-wrap: anywhere; }
+
+.now-add-track { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); margin: var(--space-4) 0 var(--space-6); }
+.now-add-track-field { flex: 1 1 14rem; min-width: 0; }
+.now-add-track .command { min-width: 0; overflow-wrap: anywhere; }
+
+.now-health { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.now-health > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--line); font-size: var(--text-sm); }
+.now-health > li:last-child { border-bottom: none; }
+.now-health-detail { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); min-width: 0; overflow-wrap: anywhere; color: var(--muted); }

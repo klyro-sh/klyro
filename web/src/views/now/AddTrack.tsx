@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { actionCommand } from "../../../../src/web/shared-actions";
 import { useActions } from "../../action-dialog";
+import { Button, TextField } from "../../components";
 
 /** Runs a parent issue as a track, as `klyro track add` does. */
 export function AddTrack() {
@@ -9,7 +10,7 @@ export function AddTrack() {
   const trimmed = issue.trim();
   return (
     <form
-      className="add-track"
+      className="now-add-track"
       onSubmit={(e) => {
         e.preventDefault();
         if (trimmed === "") return;
@@ -22,11 +23,17 @@ export function AddTrack() {
         setIssue("");
       }}
     >
-      <label htmlFor="add-track">Add a track</label>
-      <input id="add-track" type="text" value={issue} placeholder="owner/repo#123 or the issue's URL" onChange={(e) => setIssue(e.target.value)} />
-      <button type="submit" disabled={trimmed === ""}>
+      <TextField
+        label="Add a track"
+        className="now-add-track-field"
+        type="text"
+        value={issue}
+        placeholder="owner/repo#123 or the issue's URL"
+        onChange={(e) => setIssue(e.target.value)}
+      />
+      <Button type="submit" disabled={trimmed === ""}>
         Add track
-      </button>
+      </Button>
       {trimmed !== "" && <code className="command">{actionCommand({ kind: "track-add", issue: trimmed })}</code>}
     </form>
   );

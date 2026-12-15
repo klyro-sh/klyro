@@ -3,6 +3,8 @@ import { activityText } from "../../../../src/web/shared";
 import { terminalLink } from "../../../../src/web/shared-actions";
 import { useActions } from "../../action-dialog";
 import { specs } from "../../action-specs";
+import { Badge, Button } from "../../components";
+import "../sessions.css";
 
 const LIVE_STATES: ReadonlySet<string> = new Set(["running", "needs-trust", "needs-attention"]);
 
@@ -12,27 +14,27 @@ export function Manager({ board, sessions, now }: { board: TrackBoard; sessions:
   const row = sessions.find((s) => s.role === "manager" && s.ref.toLowerCase() === board.ref.toLowerCase() && LIVE_STATES.has(s.state));
   const state = row === undefined ? "no manager running" : row.state === "needs-trust" ? "manager waits for you to trust its folder" : row.activity !== undefined ? `manager ${activityText(row.activity, now)}` : `manager ${row.state}`;
   return (
-    <span className="lane-tools">
-      <span className={`badge${row === undefined || row.state !== "running" ? " disagree" : ""}`}>{state}</span>
+    <span className="now-manager">
+      <Badge tone={row === undefined || row.state !== "running" ? "bad" : "neutral"}>{state}</Badge>
       {row !== undefined && (
-        <a className="button-link" href={terminalLink(row.name)}>
+        <a className="session-terminal-link" href={terminalLink(row.name)}>
           Open terminal
         </a>
       )}
       {canAct && row === undefined && (
-        <button type="button" className="secondary small-button" onClick={() => ask(specs.start("manager", board.ref))}>
+        <Button variant="secondary" size="sm" onClick={() => ask(specs.start("manager", board.ref))}>
           Start manager
-        </button>
+        </Button>
       )}
       {canAct && row !== undefined && (
-        <button type="button" className="secondary small-button" onClick={() => ask(specs.stop(row.name, false))}>
+        <Button variant="danger" size="sm" onClick={() => ask(specs.stop(row.name, false))}>
           Stop manager
-        </button>
+        </Button>
       )}
       {canAct && (
-        <button
-          type="button"
-          className="secondary small-button"
+        <Button
+          variant="secondary"
+          size="sm"
           onClick={() =>
             ask({
               title: `${board.paused ? "Resume" : "Pause"} ${board.ref}?`,
@@ -43,12 +45,12 @@ export function Manager({ board, sessions, now }: { board: TrackBoard; sessions:
           }
         >
           {board.paused ? "Resume" : "Pause"}
-        </button>
+        </Button>
       )}
       {canAct && (
-        <button
-          type="button"
-          className="secondary small-button"
+        <Button
+          variant="danger"
+          size="sm"
           onClick={() =>
             ask({
               title: `Remove ${board.ref}?`,
@@ -59,7 +61,7 @@ export function Manager({ board, sessions, now }: { board: TrackBoard; sessions:
           }
         >
           Remove track
-        </button>
+        </Button>
       )}
     </span>
   );

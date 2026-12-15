@@ -6,6 +6,7 @@ import "@xterm/xterm/css/xterm.css";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { FINAL_TERMINAL_CLOSE, type SessionScreen } from "../../../../src/web/shared";
 import { api } from "../../api";
+import { Button } from "../../components";
 import { onThemeChange } from "../../theme";
 import { backoff, chunks, forwardable, openLink, SCREEN_POLL_MS, screenPath, serverError, terminalUrl } from "./protocol";
 
@@ -221,15 +222,15 @@ export function LiveTerminal({ name }: { name: string }) {
       {finding && (
         <form className="terminal-find" onSubmit={find} role="search">
           <input ref={findInput} type="search" aria-label="Find in the terminal" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={findKeys} placeholder="Find" />
-          <button type="submit" className="secondary">
+          <Button type="submit" variant="secondary" size="sm">
             Next
-          </button>
-          <button type="button" className="secondary" onClick={() => query !== "" && search.current?.findPrevious(query)}>
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => query !== "" && search.current?.findPrevious(query)}>
             Previous
-          </button>
-          <button type="button" className="secondary" onClick={() => setFinding(false)}>
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => setFinding(false)}>
             Close
-          </button>
+          </Button>
         </form>
       )}
       <div className="terminal-screen" ref={box} />

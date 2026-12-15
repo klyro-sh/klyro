@@ -6,9 +6,7 @@
 .pane-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-6); margin-bottom: var(--space-4); }
 .pane-bar .pane-name { font-weight: 600; }
 .pane-bar .pane-state { color: var(--muted); }
-.pane-bar button { margin-left: auto; }
-.table tr.selected td { background: var(--accent-soft); }
-button.link { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; text-align: left; }
+.pane-bar .k-button { margin-left: auto; }
 .terminal { display: flex; flex-direction: column; gap: var(--space-3); }
 .terminal-screen { height: 70vh; min-height: 260px; font-family: var(--font-mono); font-size: var(--text-sm); background: var(--term-bg); border-radius: var(--radius); padding: var(--space-3); overflow: hidden; }
 .terminal-plain { margin: 0; color: var(--term-fg); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.2; overflow: auto; white-space: pre; }

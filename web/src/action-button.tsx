@@ -1,6 +1,8 @@
 import { type OwnerAction, terminalLink } from "../../src/web/shared-actions";
 import { type ActionSpec, useActions } from "./action-dialog";
 import { specs } from "./action-specs";
+import { Button } from "./components";
+import "./views/sessions.css";
 
 /** One button the server offered; open-terminal is a link to the Sessions page's terminal. */
 export function ActionButton({ action }: { action: OwnerAction }) {
@@ -10,7 +12,7 @@ export function ActionButton({ action }: { action: OwnerAction }) {
   const id = action.id;
   if (id === "open-terminal") {
     return (
-      <a className="button-link" href={terminalLink(session)}>
+      <a className="session-terminal-link" href={terminalLink(session)}>
         {action.label}
       </a>
     );
@@ -38,8 +40,8 @@ export function ActionButton({ action }: { action: OwnerAction }) {
     }
   };
   return (
-    <button type="button" className="secondary small-button" onClick={() => ask(spec())}>
+    <Button variant="secondary" size="sm" onClick={() => ask(spec())}>
       {action.label}
-    </button>
+    </Button>
   );
 }

@@ -3,11 +3,13 @@ import type { HealthItem, NeedItem, NowView, SessionRow, TicketCard, TrackBoard 
 import { activityText, TICKET_STATUSES } from "../../../src/web/shared";
 import { ActionButton } from "../action-button";
 import { ago, api } from "../api";
+import { Badge, type BadgeTone, EmptyState, ErrorState, LoadingState } from "../components";
 import { usePoll } from "../usePoll";
 import { AddTrack } from "./now/AddTrack";
 import { Jobs } from "./now/Jobs";
 import { Manager } from "./now/Manager";
 import { TicketMenu } from "./now/TicketMenu";
+import "./now/now.css";
 import { SessionTable } from "./Sessions";
 
 /** Done tickets are many and old; the board shows the newest few. */
@@ -55,18 +57,18 @@ export function Now() {
           <Jobs />
         </div>
       </div>
-      {polled.error !== undefined && <p className="status error">Could not load: {polled.error}</p>}
-      {data === undefined && polled.error === undefined && <p className="muted">Loading…</p>}
+      {polled.error !== undefined && <ErrorState title="Could not load" message={polled.error} onRetry={polled.reload} />}
+      {data === undefined && polled.error === undefined && <LoadingState />}
       {data !== undefined && (
         <>
           <section aria-labelledby="needs">
             <h2 id="needs">Needs you</h2>
-            {data.needsYou.length === 0 ? <p className="empty">Nothing needs you.</p> : <ul className="needs">{data.needsYou.map((n, i) => <Need key={i} item={n} />)}</ul>}
+            {data.needsYou.length === 0 ? <EmptyState title="Nothing needs you." /> : <ul className="now-needs">{data.needsYou.map((n, i) => <Need key={i} item={n} />)}</ul>}
           </section>
 
           <section aria-labelledby="tracks">
             <h2 id="tracks">Tracks</h2>
-            {data.tracks.length === 0 && <p className="empty">No tracks yet. Add a parent issue below to run it as a track.</p>}
+            {data.tracks.length === 0 && <EmptyState title="No tracks yet. Add a parent issue below to run it as a track." />}
             {data.tracks.map((t) => (
               <Board key={t.ref} board={t} sessions={data.sessions} now={Date.parse(data.at)} />
             ))}
@@ -75,12 +77,12 @@ export function Now() {
 
           <section aria-labelledby="sessions">
             <h2 id="sessions">Sessions</h2>
-            {data.sessionsError !== undefined && <p className="status error">Could not list sessions: {data.sessionsError}</p>}
-            <SessionTable sessions={data.sessions} now={Date.parse(data.at)} />
+            {data.sessionsError !== undefined && <ErrorState title="Could not list sessions" message={data.sessionsError} />}
+            <SessionTable caption="All sessions" sessions={data.sessions} now={Date.parse(data.at)} />
           </section>
 
-          <section aria-labelledby="health">
-            <h2 id="health">Health</h2>
+          <section aria-labelledby="health-summary">
+            <h2 id="health-summary">Health</h2>
             <HealthSummary items={data.health} />
           </section>
         </>
@@ -90,14 +92,14 @@ export function Now() {
 }
 
 /** A compact summary: what is not ok, one line each; the Health page has every check and its fixes. */
-function HealthSummary({ items }: { items: NowView["health"] }) {
+function HealthSummary({ items }: { items: readonly HealthItem[] }) {
   const problems = items.filter((h) => h.status !== "ok");
   return (
     <>
       {problems.length === 0 ? (
-        <p className="empty">All {items.length} checks are ok.</p>
+        <EmptyState title={`All ${items.length} checks are ok.`} />
       ) : (
-        <ul className="health">
+        <ul className="now-health">
           {problems.map((h) => (
             <Health key={h.name} item={h} />
           ))}
@@ -113,7 +115,7 @@ function HealthSummary({ items }: { items: NowView["health"] }) {
 function Need({ item }: { item: NeedItem }) {
   const external = item.link !== undefined && !item.link.startsWith("/");
   return (
-    <li className={`need need-${item.kind}`}>
+    <li className={`now-need now-need-${item.kind}`}>
       {item.link !== undefined ? (
         <a href={item.link} {...(external ? { target: "_blank", rel: "noreferrer" } : {})}>
           {item.text}
@@ -122,7 +124,7 @@ function Need({ item }: { item: NeedItem }) {
         <span>{item.text}</span>
       )}
       {item.actions !== undefined && item.actions.length > 0 && (
-        <span className="need-actions">
+        <span className="now-need-actions">
           {item.actions.map((a, i) => (
             <ActionButton key={i} action={a} />
           ))}
@@ -134,56 +136,64 @@ function Need({ item }: { item: NeedItem }) {
   );
 }
 
+/** A ticket card's flag: a badge that wraps inside the card. */
+function Flag({ tone, children }: { tone: BadgeTone; children: string }) {
+  return (
+    <Badge tone={tone} className={`now-flag`}>
+      {children}
+    </Badge>
+  );
+}
+
+const HEALTH_TONE: Record<HealthItem["status"], BadgeTone> = { ok: "good", warn: "warn", fail: "bad" };
+
 function Health({ item }: { item: HealthItem }) {
   return (
-    <li className={`check check-${item.status}`}>
-      <span className="dot" aria-hidden="true" />
-      <span className="check-name">{item.name}</span>
-      <span className="check-detail">
+    <li>
+      <Badge tone={HEALTH_TONE[item.status]}>{item.status}</Badge>
+      <strong>{item.name}</strong>
+      <span className="now-health-detail">
         {item.detail}
         {item.actions?.map((a, i) => (
           <ActionButton key={i} action={a} />
         ))}
       </span>
-      <span className="sr-only">{item.status}</span>
     </li>
   );
 }
 
 function Board({ board, sessions, now }: { board: TrackBoard; sessions: readonly SessionRow[]; now: number }) {
   return (
-    <article className="board" aria-label={`Track ${board.ref}`}>
-      <header className="board-head">
+    <article className="now-board" aria-label={`Track ${board.ref}`}>
+      <header className="now-board-head">
         <a href={board.url} target="_blank" rel="noreferrer">
           <strong>{board.ref}</strong> {board.title}
         </a>
-        {board.paused && <span className="badge">paused</span>}
-        {!board.fresh && board.error === undefined && <span className="badge disagree">rate limited; last good copy</span>}
-        {board.error !== undefined && <span className="badge disagree">{board.error}</span>}
+        {board.paused && <Badge>paused</Badge>}
+        {!board.fresh && board.error === undefined && <Badge tone="bad">rate limited; last good copy</Badge>}
+        {board.error !== undefined && <Badge tone="bad">{board.error}</Badge>}
         <Manager board={board} sessions={sessions} now={now} />
       </header>
-      <div className="columns">
+      <div className="now-columns">
         {TICKET_STATUSES.map((status) => {
           const cards = board.columns[status];
           const shown = shownCards(status, cards);
           return (
-            <section key={status} className={`column column-${status}`} aria-label={`${status}, ${cards.length}`}>
+            <section key={status} className={`now-column now-column-${status}`} aria-label={`${status}, ${cards.length}`}>
               <h3>
-                {status} <span className="count">{cards.length}</span>
+                {status} <span className="now-count">{cards.length}</span>
               </h3>
               {shown.map((c) => (
-                <div key={c.ref} className="ticket-wrap">
-                  <a className="ticket" href={c.url} target="_blank" rel="noreferrer">
-                    <span className="ticket-ref">{c.ref.replace(/^.*#/, "#")}</span> {c.title}
+                <div key={c.ref} className="now-ticket">
+                  <a className="now-ticket-link" href={c.url} target="_blank" rel="noreferrer">
+                    <span className="now-ticket-ref">{c.ref.replace(/^.*#/, "#")}</span> {c.title}
                     {(c.blocked || c.askBeforeMerge || c.problem !== undefined || c.activity !== undefined || c.heldReason !== undefined) && (
-                      <span className="ticket-flags">
-                        {c.activity !== undefined && (
-                          <span className={`flag activity${stuck(c) ? " warn" : ""}`}>{activityText(c.activity, now)}</span>
-                        )}
-                        {c.blocked && <span className="flag">blocked</span>}
-                        {c.askBeforeMerge && <span className="flag">asks before merge</span>}
-                        {c.problem !== undefined && <span className="flag warn">{c.problem}</span>}
-                        {c.heldReason !== undefined && <span className="flag">{c.heldReason}</span>}
+                      <span className="now-ticket-flags">
+                        {c.activity !== undefined && <Flag tone={stuck(c) ? "warn" : "accent"}>{activityText(c.activity, now)}</Flag>}
+                        {c.blocked && <Flag tone="accent">blocked</Flag>}
+                        {c.askBeforeMerge && <Flag tone="accent">asks before merge</Flag>}
+                        {c.problem !== undefined && <Flag tone="warn">{c.problem}</Flag>}
+                        {c.heldReason !== undefined && <Flag tone="accent">{c.heldReason}</Flag>}
                       </span>
                     )}
                   </a>

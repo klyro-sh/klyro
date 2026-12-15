@@ -63,7 +63,7 @@ The page `/design` shows every token in both themes: its name, a live sample, an
 
 ## Components
 
-Klyro has its own small component library in [`web/src/components/`](../web/src/components/), imported from `web/src/components/index.ts`. Its styles are in `components.css`, which `web/src/main.tsx` imports after `styles.css`. Views use these components; a new control is added here first, with its tests, and then used in a view. Every class starts with `k-`, so none collides with the legacy rules in `styles.css` that views still use until they move (klyro-sh/klyro#168, #169).
+Klyro has its own small component library in [`web/src/components/`](../web/src/components/), imported from `web/src/components/index.ts`. Its styles are in `components.css`, which `web/src/main.tsx` imports after `styles.css`. Views use these components; a new control is added here first, with its tests, and then used in a view. Every class starts with `k-`, so none collides with the legacy rules in `styles.css` that views still use until they move (klyro-sh/klyro#168, #169). A view keeps its own layout rules in a CSS file beside it, which it imports, with classes that start with its name: `web/src/views/now/now.css` (`now-`), `web/src/views/sessions.css` (`session-`) and `web/src/views/terminal/terminal.css`.
 
 | Component | Props | Classes | Tokens |
 | --- | --- | --- | --- |

@@ -138,10 +138,9 @@ describe("owner actions on the Now page", () => {
     routes["POST /api/tickets/status"] = { command: "klyro ticket status o/r#2 held", text: "o/r#2 is now held." };
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Actions for o/r#2" }));
-    const menu = screen.getByRole("group", { name: "o/r#2 actions" });
-    expect(within(menu).queryByRole("button", { name: "Restart worker" })).toBeNull();
-    expect(within(menu).getByRole("link", { name: "Open issue" }).getAttribute("href")).toBe("https://github.com/o/r/issues/2");
-    fireEvent.click(within(menu).getByRole("button", { name: "Set status" }));
+    const menu = screen.getByRole("menu", { name: "Actions for o/r#2" });
+    expect(within(menu).queryByRole("menuitem", { name: "Restart worker" })).toBeNull();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Set status" }));
     const dialog = screen.getByRole("dialog");
     // The choice starts at the ticket's own status.
     expect((within(dialog).getByLabelText("Status") as HTMLSelectElement).value).toBe("ready");
@@ -160,7 +159,7 @@ describe("owner actions on the Now page", () => {
     routes["POST /api/sessions/start"] = { command: "klyro session start worker o/r#6 --track o/r#1", text: "Started.", session: "klyro-worker-o-r-6-abc" };
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Actions for o/r#2" }));
-    fireEvent.click(within(screen.getByRole("group", { name: "o/r#2 actions" })).getByRole("button", { name: "Start worker" }));
+    fireEvent.click(within(screen.getByRole("menu", { name: "Actions for o/r#2" })).getByRole("menuitem", { name: "Start worker" }));
     const claim = screen.getByRole("dialog");
     expect(within(claim).getByText("klyro runner --ticket o/r#2")).toBeTruthy();
     await act(async () => fireEvent.click(within(claim).getByRole("button", { name: "Claim and start" })));
@@ -170,9 +169,9 @@ describe("owner actions on the Now page", () => {
     fireEvent.click(within(claim).getByRole("button", { name: "Close" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Actions for o/r#6" }));
-    const menu = screen.getByRole("group", { name: "o/r#6 actions" });
-    expect(within(menu).queryByRole("button", { name: "Start worker" })).toBeNull();
-    fireEvent.click(within(menu).getByRole("button", { name: "Restart worker" }));
+    const menu = screen.getByRole("menu", { name: "Actions for o/r#6" });
+    expect(within(menu).queryByRole("menuitem", { name: "Start worker" })).toBeNull();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Restart worker" }));
     const restart = screen.getByRole("dialog");
     await act(async () => fireEvent.click(within(restart).getByRole("button", { name: "Start worker" })));
     expect(posted("/api/sessions/start")).toEqual({ role: "worker", issue: "o/r#6", track: "o/r#1" });
@@ -184,14 +183,15 @@ describe("owner actions on the Now page", () => {
     render(<App />);
     const open = await screen.findByRole("button", { name: "Actions for o/r#2" });
     fireEvent.click(open);
-    const set = within(screen.getByRole("group", { name: "o/r#2 actions" })).getByRole("button", { name: "Set status" });
+    const set = within(screen.getByRole("menu", { name: "Actions for o/r#2" })).getByRole("menuitem", { name: "Set status" });
     set.focus();
     fireEvent.click(set);
     const dialog = screen.getByRole("dialog");
     expect(dialog.contains(document.activeElement)).toBe(true);
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(set);
+    // The menu closed when its item was chosen and gave focus back to its trigger.
+    expect(document.activeElement).toBe(open);
   });
 
   it("points a held ticket to the signed answer on a track that requires signatures", async () => {
@@ -199,11 +199,41 @@ describe("owner actions on the Now page", () => {
     const view = nowView();
     routes["GET /api/now"] = { ...view, tracks: [{ ...view.tracks[0], requireSignature: true }] };
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Actions for o/r#4" }));
-    const menu = screen.getByRole("group", { name: "o/r#4 actions" });
-    expect(within(menu).queryByRole("button", { name: "Approve merge" })).toBeNull();
-    expect(within(menu).getByRole("link", { name: "Approve on Decisions (signed)" }).getAttribute("href")).toBe("/decisions");
-    expect(within(menu).getByRole("link", { name: "Open PR" }).getAttribute("href")).toContain("head%3Aklyro%2F4");
+    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+    const trigger = await screen.findByRole("button", { name: "Actions for o/r#4" });
+    fireEvent.click(trigger);
+    const menu = screen.getByRole("menu", { name: "Actions for o/r#4" });
+    expect(within(menu).queryByRole("menuitem", { name: "Approve merge" })).toBeNull();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Open PR" }));
+    expect(opened).toHaveBeenCalledOnce();
+    const [url, target, features] = opened.mock.calls[0] ?? [];
+    expect(String(url)).toContain("head%3Aklyro%2F4");
+    expect([target, features]).toEqual(["_blank", "noopener,noreferrer"]);
+    opened.mockRestore();
+
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole("menu", { name: "Actions for o/r#4" })).getByRole("menuitem", { name: "Approve on Decisions (signed)" }));
+    expect(location.pathname).toBe("/decisions");
+  });
+
+  it("opens a ticket's issue in a new tab, and only over https", async () => {
+    at("/now");
+    const view = nowView();
+    const unsafe = { ...card(5), url: "javascript:alert(1)" };
+    routes["GET /api/now"] = { ...view, tracks: [{ ...view.tracks[0]!, columns: { ...view.tracks[0]!.columns, new: [unsafe] } }] };
+    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Actions for o/r#2" }));
+    fireEvent.click(within(screen.getByRole("menu", { name: "Actions for o/r#2" })).getByRole("menuitem", { name: "Open issue" }));
+    expect(opened).toHaveBeenCalledExactlyOnceWith("https://github.com/o/r/issues/2", "_blank", "noopener,noreferrer");
+
+    opened.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for o/r#5" }));
+    const item = within(screen.getByRole("menu", { name: "Actions for o/r#5" })).getByRole("menuitem", { name: "Open issue" });
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(item);
+    expect(opened).not.toHaveBeenCalled();
+    opened.mockRestore();
   });
 
   it("peeks at a session at once, and stops a worker keeping its worktree", async () => {

@@ -1,4 +1,5 @@
 import { useActions } from "../../action-dialog";
+import { Button } from "../../components";
 
 /** "Run runner now" and "Run clerk now": each shows what it would do first, then runs on the owner's word. */
 export function Jobs() {
@@ -6,9 +7,8 @@ export function Jobs() {
   if (!canAct) return null;
   return (
     <>
-      <button
-        type="button"
-        className="secondary"
+      <Button
+        variant="secondary"
         onClick={() =>
           ask({
             title: "Run the runner now",
@@ -20,10 +20,9 @@ export function Jobs() {
         }
       >
         Run runner
-      </button>
-      <button
-        type="button"
-        className="secondary"
+      </Button>
+      <Button
+        variant="secondary"
         onClick={() =>
           ask({
             title: "Run the clerk now",
@@ -35,7 +34,7 @@ export function Jobs() {
         }
       >
         Run clerk
-      </button>
+      </Button>
     </>
   );
 }

@@ -268,10 +268,10 @@ describe("over Tailscale with remote.full", () => {
       }
       expect(await screen.findByText("klyro-worker-o-r-7 waits")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Actions for o/r#2" }));
-      const menu = within(screen.getByRole("group", { name: "o/r#2 actions" }));
+      const menu = within(screen.getByRole("menu", { name: "Actions for o/r#2" }));
       return {
         buttons: ["Run runner", "Run clerk", "Start manager", "Pause", "Remove track", "Peek"].map((name) => screen.queryByRole("button", { name }) !== null),
-        menu: ["Set status", "Start worker"].map((name) => menu.queryByRole("button", { name }) !== null),
+        menu: ["Set status", "Start worker"].map((name) => menu.queryByRole("menuitem", { name }) !== null),
       };
     };
     expect(await show(true)).toEqual({ buttons: [true, true, true, true, true, true], menu: [true, true] });
@@ -1137,6 +1137,50 @@ describe("Now", () => {
     expect(screen.getByRole("cell", { name: "waiting for permission 12 min" })).toBeTruthy();
     // Set in an effect, which can run after the column is on the page.
     await waitFor(() => expect(document.title).toBe("(1) Now · Klyro"));
+  });
+
+  it("puts the sessions in a named table, the card menu beside its link, states in toned badges and problems in the health list", async () => {
+    at("/now");
+    const at0 = Date.parse("2026-12-10T12:00:00Z");
+    const ago = (min: number) => new Date(at0 - min * 60_000).toISOString();
+    const card = (n: number, extra: Partial<NowView["tracks"][number]["columns"]["working"][number]> = {}) => ({
+      ref: `o/r#${n}`,
+      title: `T${n}`,
+      url: `https://github.com/o/r/issues/${n}`,
+      askBeforeMerge: false,
+      blocked: false,
+      ...extra,
+    });
+    const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
+    routes["GET /api/now"] = {
+      at: new Date(at0).toISOString(),
+      needsYou: [],
+      tracks: [{ ref: "o/r#1", title: "Cache work", url: "https://github.com/o/r/issues/1", paused: false, requireSignature: false, fresh: true, columns: { ...empty, ready: [card(2, { blocked: true })], review: [card(3, { problem: "checks failed" })] } }],
+      sessions: [{ name: "w-3", role: "worker", ref: "o/r#3", state: "needs-attention", startedAt: ago(60), attach: "klyro session attach w-3", activity: { state: "waiting-permission", since: ago(12) } }],
+      health: [{ name: "gh", status: "fail", detail: "x" }],
+    } satisfies NowView;
+    render(<App />);
+
+    const table = await screen.findByRole("region", { name: "All sessions" });
+    const cell = within(table).getByRole("cell", { name: "waiting for permission 12 min" });
+    expect(cell.querySelector(".k-badge-warn")?.textContent).toBe("waiting for permission 12 min");
+
+    const ready = screen.getByRole("region", { name: "ready, 1" });
+    const link = within(ready).getByRole("link");
+    const trigger = within(ready).getByRole("button", { name: "Actions for o/r#2" });
+    expect(link.contains(trigger)).toBe(false);
+    expect(within(link).getByText("blocked").classList.contains("k-badge-accent")).toBe(true);
+    const review = screen.getByRole("region", { name: "review, 1" });
+    expect(within(review).getByText("checks failed").classList.contains("k-badge-warn")).toBe(true);
+
+    const lane = screen.getByRole("article", { name: "Track o/r#1" });
+    expect(within(lane).getByText("no manager running").classList.contains("k-badge-bad")).toBe(true);
+
+    const health = screen.getByRole("heading", { name: "Health" }).closest("section");
+    const problem = within(health as HTMLElement).getByRole("listitem");
+    const badge = within(problem).getByText("fail");
+    expect(badge.classList.contains("k-badge-bad")).toBe(true);
+    expect(within(problem).getByText("gh").tagName).toBe("STRONG");
   });
 });
 
