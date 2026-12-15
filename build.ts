@@ -43,13 +43,6 @@ export async function auditDependencies(githubActions: string | undefined): Prom
 }
 
 /**
- * zizmor, the workflow security linter the `lintWorkflows` target runs: one
- * release, and the SHA-256 of each release archive it may run, keyed
- * `<platform>-<arch>` as Node names them. Each archive holds one file,
- * `zizmor`. Dependabot cannot track this pin: a bump is an edit here that the
- * owner approves, as is any new ignore in .github/zizmor.yml.
- */
-/**
  * Sets 0755 on `file`. tsc writes dist/bin.js as 0644, and `npm link` points the
  * owner's `klyro` command at it, so every build keeps that command runnable.
  */
@@ -57,6 +50,13 @@ export async function markExecutable(file: string): Promise<void> {
   await chmod(file, 0o755);
 }
 
+/**
+ * zizmor, the workflow security linter the `lintWorkflows` target runs: one
+ * release, and the SHA-256 of each release archive it may run, keyed
+ * `<platform>-<arch>` as Node names them. Each archive holds one file,
+ * `zizmor`. Dependabot cannot track this pin: a bump is an edit here that the
+ * owner approves, as is any new ignore in .github/zizmor.yml.
+ */
 export const ZIZMOR = {
   version: "1.33.1",
   builds: {

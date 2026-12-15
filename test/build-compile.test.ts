@@ -27,9 +27,11 @@ describe("compile", () => {
 
   it("marks dist/bin.js executable after tsc and before it stamps dist/build.json", async () => {
     const source = await readFile(new URL("../build.ts", import.meta.url), "utf8");
-    const start = source.indexOf("  compile = target()");
+    // The compile target's text runs from its own `target()` to the next target's.
+    const start = source.indexOf("compile = target()");
     expect(start).toBeGreaterThan(-1);
-    const end = source.indexOf("\n  });", start);
+    const end = source.indexOf("= target()", start + "compile = target()".length);
+    expect(end).toBeGreaterThan(start);
     const body = source.slice(start, end);
     const tsc = body.indexOf('TscTasks.tsc((s) => s.project("tsconfig.build.json"))');
     const mark = body.indexOf('await markExecutable("dist/bin.js")');
