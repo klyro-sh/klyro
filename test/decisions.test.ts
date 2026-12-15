@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { formatTicketRef } from "../src/refs.js";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -751,6 +751,17 @@ describe("klyro passkey remove", () => {
     const w = await removeWorld({ identity: false });
     expect(await w.remove()).toBe("Removed the passkey. Register a new one on the inbox page.\n");
     await expect(stat(join(w.paths.stateDir, "identity"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("removes the passkey and says so when the device store fails with any other error", async () => {
+    const w = await removeWorld();
+    const sessions = join(w.paths.stateDir, "identity", "sessions.json");
+    // A folder where the sessions file should be: reading it fails with EISDIR, not an IdentityStoreError.
+    await rm(sessions);
+    await mkdir(sessions);
+    const out = await w.remove();
+    expect(out).toMatch(/^Removed the passkey\. Register a new one on the inbox page\.\nCould not forget the devices it signed in: .*EISDIR/);
+    expect(await w.passkeys.read()).toBeUndefined();
   });
 
   it("removes the passkey even when the device store does not parse, and leaves that file as it was", async () => {

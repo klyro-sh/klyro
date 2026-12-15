@@ -184,6 +184,26 @@ describe("inbox server", () => {
     expect((await identity.devices()).map((d) => d.credentialId)).toEqual([next.id]);
   });
 
+  it("still reports a replaced passkey as registered when the sign-in devices cannot be moved", async () => {
+    const { api, origin, passkeys, identity, dir } = await serve({ identity: true });
+    if (identity === undefined) throw new Error("no identity store");
+    const old = new SoftAuthenticator(origin);
+    const first = await api("/api/passkey/options", {});
+    await api("/api/passkey/register", { response: old.register(first.body as { challenge: string }) });
+    const record = await passkeys.read();
+    if (record === undefined) throw new Error("no passkey");
+    await identity.addDevice({ kind: "local-browser", label: "Safari", credentialId: record.id, publicKey: record.publicKey });
+    // A folder where the sessions file should be: moving the devices fails with EISDIR, not an IdentityStoreError.
+    await mkdir(join(dir, "identity", "sessions.json"));
+    const challenge = await api("/api/admin/sign", { action: { kind: "admin", action: { id: "passkey-replace" } } });
+    const replace = await api("/api/admin/passkey/replace", { assertion: old.sign(challenge.body as { challenge: string }) });
+    const next = new SoftAuthenticator(origin);
+    const registered = await api("/api/passkey/register", { response: next.register(replace.body.options as { challenge: string }) });
+    expect(registered).toMatchObject({ status: 200, body: { registered: true } });
+    expect((await passkeys.read())?.id).toBe(next.id);
+    expect((await identity.devices()).map((d) => d.credentialId)).toEqual([record.id]);
+  });
+
   it("registers a passkey, signs an ask-first answer, and tells the track's manager", async () => {
     const recorded: string[] = [];
     const { api, origin, inbox, events } = await serve({ onAnswered: (id) => recorded.push(id) });
