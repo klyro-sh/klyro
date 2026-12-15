@@ -307,8 +307,6 @@ function trackServiceFor(deps: ContextDeps, client: GitHubClient): TrackService 
   return new TrackService({
     trackers: createTrackers(client),
     registry: trackRegistry(deps.paths),
-    // GraphQL reads have their own rate limit, separate from search's, so
-    // they keep their own pause; they need no spacing.
     cache: createReadCache(deps.paths.cacheDir, clock),
     clock,
   });

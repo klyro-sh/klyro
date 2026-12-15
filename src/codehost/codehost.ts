@@ -168,6 +168,10 @@ export interface CodeHost {
   setStatus(change: ChangeRef, sha: string, status: StatusWrite): Promise<void>;
   /** Merges only while the head is still headSha. */
   merge(change: ChangeRef, headSha: string): Promise<void>;
-  /** Read branch protection (SPEC.md:82): the rules that guard owner/repo's default branch. */
+  /**
+   * Read branch protection (SPEC "Providers"): the rules that guard owner/repo's
+   * default branch. owner and repo are GitHub-shaped until a second code host
+   * needs a provider-neutral repo id (#161).
+   */
   branchProtection(owner: string, repo: string): Promise<BranchProtection>;
 }

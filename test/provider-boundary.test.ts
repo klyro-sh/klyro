@@ -31,7 +31,13 @@ function specifiers(source: string): string[] {
   return found;
 }
 
-/** Each guarded module under src/github, and the files under src that may import it. */
+/**
+ * Each guarded module under src/github, and the files under src that may
+ * import it. The `GitHubClient` type stays reachable outside src/github only
+ * through the re-exports in github/codehost.ts and github/tracker.ts, on
+ * purpose: it is an opaque handle the registries and checks.ts pass along,
+ * and no caller outside src/github calls its methods (brief of #278).
+ */
 const ALLOWED: Record<string, readonly string[]> = {
   "github/token.ts": ["github/codehost.ts"],
   "github/protection.ts": ["github/codehost.ts"],
