@@ -139,7 +139,8 @@ describe("GitHubCodeHost", () => {
     const gh = new FakeGitHub();
     gh.addIssue("Zed/App#10", { title: "Ten" });
     await trackerFor(createTrackers(client(gh)), ticket).closeTicket(ticket);
-    expect(gh.requests).toEqual([{ method: "PATCH", path: "/repos/Zed/App/issues/10" }]);
+    expect(gh.requests).toHaveLength(1);
+    expect(gh.requests[0]).toMatchObject({ method: "PATCH", path: "/repos/Zed/App/issues/10", body: { state: "closed", state_reason: "completed" } });
     expect(gh.issue("Zed/App#10").state).toBe("CLOSED");
   });
 
