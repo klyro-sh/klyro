@@ -258,6 +258,10 @@ export const WORKER_DENY: readonly string[] = [
   "Bash(klyro mcp*)",
   "Bash(*dist/bin.js mcp*)",
   "Bash(env * klyro mcp*)",
+  // Sign-in codes and reset are the owner's, in their own terminal.
+  "Bash(klyro identity*)",
+  "Bash(*dist/bin.js identity*)",
+  "Bash(env * klyro identity*)",
   // Claude Code runs the plugin's hooks itself, not through Bash: only a worker writing another session's activity matches.
   "Bash(klyro hook*)",
 ];

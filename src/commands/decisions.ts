@@ -15,6 +15,8 @@ import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
 import { createAdminService } from "./admin.js";
+import { IdentityStoreError } from "../identity/store.js";
+import { identityStore } from "./identity.js";
 
 export interface DecisionIo extends BriefIo {
   /** Keeps `klyro inbox serve` running until the process is stopped; tests resolve it at once. */
@@ -150,7 +152,8 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const away = awayControl(deps);
       const admin = createAdminService(deps, views, passkeys);
       const onAnswered = clerkAfterMergeAnswer(() => clerkOnce(deps, { dryRun: false }), print);
-      const running = await startInboxServer({ inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, terminal, admin, onAnswered });
+      const identity = identityStore(deps);
+      const running = await startInboxServer({ inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, terminal, admin, identity, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
       // The remote settings and the serve record are read again on every tick, so
       // `klyro remote setup` and `klyro remote off` take effect within REBIND_EVERY_MS, with no restart.
@@ -219,7 +222,15 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
     .description("Forget the registered passkey, to register another on the inbox page; signed answers it made stop verifying")
     .action(async () => {
       const removed = await (await createInbox(deps)).passkeys.remove();
-      print(removed ? "Removed the passkey. Register a new one on the inbox page." : "No passkey was registered.");
+      print(removed !== undefined ? "Removed the passkey. Register a new one on the inbox page." : "No passkey was registered.");
+      if (removed === undefined) return;
+      // The devices that passkey signed in go with it; the passkey stays removed if this fails.
+      try {
+        await identityStore(deps).removeForCredential(removed.id);
+      } catch (error) {
+        if (!(error instanceof IdentityStoreError)) throw error;
+        print(`Could not forget the devices it signed in: ${error.message}`);
+      }
     });
 }
 

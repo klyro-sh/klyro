@@ -280,10 +280,10 @@ function pathReason(raw: string, context: GuardContext): string | undefined {
   if (CREDENTIAL_SEGMENT.test(path)) return CREDENTIAL_REASON;
   const atHome = home !== undefined && isAbsolute(path) ? resolve(path) : undefined;
   if (atHome !== undefined && home !== undefined && relative(home, atHome).match(HOME_CREDENTIAL) !== null) return CREDENTIAL_REASON;
-  if (/(?:^|\/)klyro\/(?:decisions(?:\/|$)|passkey\.json$|remote-(?:keys|enroll)\.json$|github-app\.pem$)/.test(path)) return CREDENTIAL_REASON;
+  if (/(?:^|\/)klyro\/(?:decisions(?:\/|$)|identity(?:\/|$)|passkey\.json$|remote-(?:keys|enroll)\.json$|github-app\.pem$)/.test(path)) return CREDENTIAL_REASON;
   if (context.stateDir !== undefined && isAbsolute(path)) {
     const inState = relative(context.stateDir, resolve(path));
-    if (/^(?:decisions(?:\/|$)|passkey\.json$|remote-(?:keys|enroll)\.json$)/.test(inState)) return CREDENTIAL_REASON;
+    if (/^(?:decisions(?:\/|$)|identity(?:\/|$)|passkey\.json$|remote-(?:keys|enroll)\.json$)/.test(inState)) return CREDENTIAL_REASON;
   }
   if (context.configDir !== undefined && isAppKey(path, context)) return CREDENTIAL_REASON;
   const name = path.split("/").at(-1) ?? "";
@@ -420,6 +420,16 @@ export function onlyPlainText(command: string): boolean {
 
 const GIT = String.raw`${START}git(?:\s+-C\s+\S+|\s+-c\s+\S+)*\s+`;
 
+/**
+ * `klyro identity` anywhere in a part, as FREE_TEXT_CALL is read: after a
+ * wrapper (`npx`, `env -u …`, `timeout`, `script`, `xargs`) and inside a
+ * quoted `sh -c` string, whose spaces withoutQuoted turned into "·".
+ */
+const IDENTITY_CALL = /(?<![A-Za-z0-9_.-])(?:klyro|dist\/bin\.js)[\s\u00b7]+identity(?![A-Za-z0-9_-])/;
+/** `klyro config set identity…` anywhere in a part: the sign-in switch and everything under it. */
+const IDENTITY_CONFIG = /(?<![A-Za-z0-9_.-])(?:klyro|dist\/bin\.js)[\s\u00b7]+config[\s\u00b7]+set(?:[\s\u00b7]+-\S*)*[\s\u00b7]+["']?identity(?=[.\s\u00b7]|$)/i;
+const IDENTITY_REASON = "Sign-in to Klyro's web app is the owner's: only they run `klyro identity` or change `identity` settings, in their own terminal.";
+
 const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${START}gh\\s+pr\\s+merge\\b`), "The clerk merges PRs; no session runs `gh pr merge`."],
   [new RegExp(`${START}gh\\s+api\\b.*\\/pulls\\/\\d+\\/merge\\b`), "The clerk merges PRs; no session calls the merge API."],
@@ -429,6 +439,8 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${GIT}push\\b.*(?:\\s--force(?=\\s|$)|\\s-f(?=\\s|$)|\\s\\+\\S)`), "Force-push only with `--force-with-lease`."],
   [new RegExp(`${START}klyro\\s+decision\\s+answer\\b`), "Only the owner answers decisions."],
   [new RegExp(`${START}klyro\\s+passkey\\b`), "The passkey is the owner's."],
+  [IDENTITY_CALL, IDENTITY_REASON],
+  [IDENTITY_CONFIG, IDENTITY_REASON],
   [new RegExp(`${START}(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:\\S*\\/)?(?:klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+role\\s+(?:set|prompt)\\b`), "Only the owner changes a role's settings or prompt additions, in the terminal or on the Settings page."],
   [
     new RegExp(
@@ -624,7 +636,7 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${START}klyro\\s+decision\\s+(?:post|withdraw)\\b`), "A worker asks through its manager: `klyro worker ask '<question>'`."],
   [new RegExp(`${START}klyro\\s+session\\s+(?:choose|send)\\b`), "A worker never answers another session's prompts; its manager does."],
   [
-    new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set)|finding\\s+(?:dismiss|promote)|overlaps|config|away|remote|install|uninstall|update|decision|passkey|ticket|session|runner|clerk|role|janitor|hook|repo-trust)\\b`),
+    new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set)|finding\\s+(?:dismiss|promote)|overlaps|config|away|remote|install|uninstall|update|decision|passkey|identity|ticket|session|runner|clerk|role|janitor|hook|repo-trust)\\b`),
     "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro check` and `klyro track list`; switches, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
   ],
 ];

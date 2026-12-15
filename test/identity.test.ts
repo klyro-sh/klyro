@@ -1,0 +1,334 @@
+import { createHash } from "node:crypto";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { buildProgram } from "../src/cli.js";
+import { identityCodes, NO_SIGN_IN_CODE } from "../src/commands/identity.js";
+import { PasskeyStore, SignatureError, Signer } from "../src/decisions/passkey.js";
+import { EnrollmentError, EnrollmentStore } from "../src/decisions/remote-keys.js";
+import { IdentityStore, IdentityStoreError } from "../src/identity/store.js";
+import { guardBash, guardFile } from "../src/plugin/hooks.js";
+import { Refusal } from "../src/refusal.js";
+import { SoftAuthenticator } from "./soft-authenticator.js";
+import { FakeClock, tempDir, tempPaths } from "./helpers.js";
+
+const ORIGIN = "http://localhost:6767";
+const HOUR = 60 * 60_000;
+const DAY = 24 * HOUR;
+
+/** A state dir with a registered local passkey and one enrolled device. */
+async function world() {
+  const stateDir = await tempDir();
+  const clock = new FakeClock();
+  const passkeys = new PasskeyStore(join(stateDir, "passkey.json"));
+  const signer = new Signer({ passkeys, clock, origin: ORIGIN });
+  const key = new SoftAuthenticator(ORIGIN);
+  await signer.register(key.register(await signer.registrationOptions()) as never);
+  const record = await passkeys.read();
+  if (record === undefined) throw new Error("no passkey");
+  const store = new IdentityStore(stateDir, clock);
+  const device = await store.addDevice({ kind: "local-browser", label: "Safari", credentialId: record.id, publicKey: record.publicKey });
+  const devicesFile = join(stateDir, "identity", "devices.json");
+  const sessionsFile = join(stateDir, "identity", "sessions.json");
+  return { stateDir, clock, passkeys, signer, key, record, store, device, devicesFile, sessionsFile };
+}
+
+describe("IdentityStore", () => {
+  it("starts a session whose token checks, stored only as its SHA-256 in an owner-only file", async () => {
+    const w = await world();
+    expect(w.device).toMatchObject({ kind: "local-browser", credentialId: w.record.id, alg: -7, scopes: ["read", "answer", "act", "admin"] });
+    const { token, expiresAt } = await w.store.startSession(w.device.id, ORIGIN);
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(expiresAt).toBe(new Date(w.clock.now() + 12 * HOUR).toISOString());
+    expect(await w.store.check(token, ORIGIN)).toMatchObject({ device: w.device.id, origin: ORIGIN });
+    const text = await readFile(w.sessionsFile, "utf8");
+    expect(text).not.toContain(token);
+    expect(text).toContain(createHash("sha256").update(token).digest("hex"));
+    expect((await stat(w.sessionsFile)).mode & 0o777).toBe(0o600);
+    expect((await stat(w.devicesFile)).mode & 0o777).toBe(0o600);
+  });
+
+  it("fails a session 12 h 1 min idle", async () => {
+    const w = await world();
+    const { token } = await w.store.startSession(w.device.id, ORIGIN);
+    w.clock.advance(12 * HOUR + 60_000);
+    expect(await w.store.check(token, ORIGIN)).toBeUndefined();
+  });
+
+  it("fails a session 7 days after it started, even checked every hour, and ends it at createdAt + 7 d near the end", async () => {
+    const w = await world();
+    const started = w.clock.now();
+    const { token } = await w.store.startSession(w.device.id, ORIGIN);
+    for (let hour = 1; hour < 7 * 24; hour++) {
+      w.clock.advance(HOUR);
+      const session = await w.store.check(token, ORIGIN);
+      expect(session, `hour ${hour}`).toBeDefined();
+      if (hour === 6 * 24 + 20) expect(session?.expiresAt).toBe(new Date(started + 7 * DAY).toISOString());
+    }
+    w.clock.advance(HOUR);
+    expect(await w.store.check(token, ORIGIN)).toBeUndefined();
+  });
+
+  it("fails after endSession and on another origin", async () => {
+    const w = await world();
+    const { token } = await w.store.startSession(w.device.id, ORIGIN);
+    expect(await w.store.check(token, "http://localhost:6768")).toBeUndefined();
+    expect(await w.store.check(token, ORIGIN)).toBeDefined();
+    await w.store.endSession(token);
+    expect(await w.store.check(token, ORIGIN)).toBeUndefined();
+  });
+
+  it("answers undefined, without throwing, for a token of the wrong shape", async () => {
+    const w = await world();
+    await w.store.startSession(w.device.id, ORIGIN);
+    for (const token of ["", "x", "a".repeat(44)]) expect(await w.store.check(token, ORIGIN), JSON.stringify(token)).toBeUndefined();
+  });
+
+  it("sees another instance's reset and removal at once, with no in-memory copy", async () => {
+    for (const change of [(s: IdentityStore) => s.reset(), (s: IdentityStore, id: string) => s.removeForCredential(id)]) {
+      const w = await world();
+      const { token } = await w.store.startSession(w.device.id, ORIGIN);
+      expect(await w.store.check(token, ORIGIN)).toBeDefined();
+      await change(new IdentityStore(w.stateDir, w.clock), w.record.id);
+      expect(await w.store.check(token, ORIGIN)).toBeUndefined();
+    }
+  });
+
+  it("fails a session whose device record is gone, even when the session row is kept", async () => {
+    const w = await world();
+    const { token } = await w.store.startSession(w.device.id, ORIGIN);
+    await writeFile(w.devicesFile, JSON.stringify({ version: 1, devices: [] }));
+    expect(JSON.parse(await readFile(w.sessionsFile, "utf8")).sessions).toHaveLength(1);
+    expect(await w.store.check(token, ORIGIN)).toBeUndefined();
+  });
+
+  it("never writes back a session a reset removed while a check waited to record lastSeenAt", async () => {
+    const w = await world();
+    const { token } = await w.store.startSession(w.device.id, ORIGIN);
+    const other = new IdentityStore(w.stateDir, w.clock);
+    let held = false;
+    const checking = new IdentityStore(w.stateDir, w.clock, {
+      beforeTouch: async () => {
+        held = true;
+        await other.reset();
+      },
+    });
+    w.clock.advance(2 * 60_000);
+    expect(await checking.check(token, ORIGIN)).toBeUndefined();
+    expect(held).toBe(true);
+    expect(JSON.parse(await readFile(w.sessionsFile, "utf8"))).toEqual({ version: 1, sessions: [] });
+    expect(await w.store.check(token, ORIGIN)).toBeUndefined();
+  });
+
+  it("refuses a store that does not parse, and never rewrites it; reset replaces both", async () => {
+    for (const which of ["devices", "sessions"] as const) {
+      const w = await world();
+      const { token } = await w.store.startSession(w.device.id, ORIGIN);
+      const file = which === "devices" ? w.devicesFile : w.sessionsFile;
+      await writeFile(file, "{");
+      expect(await w.store.check(token, ORIGIN)).toBeUndefined();
+      expect(await readFile(file, "utf8")).toBe("{");
+      await expect(w.store.removeForCredential(w.record.id)).rejects.toBeInstanceOf(IdentityStoreError);
+      expect(await readFile(file, "utf8")).toBe("{");
+      await expect(w.store.moveCredential(w.record.id, "new-id")).rejects.toBeInstanceOf(IdentityStoreError);
+      expect(await readFile(file, "utf8")).toBe("{");
+      await w.store.reset();
+      expect(JSON.parse(await readFile(w.devicesFile, "utf8"))).toEqual({ version: 1, devices: [] });
+      expect(JSON.parse(await readFile(w.sessionsFile, "utf8"))).toEqual({ version: 1, sessions: [] });
+    }
+  });
+
+  it("creates no identity folder when there is nothing to remove or move", async () => {
+    const stateDir = await tempDir();
+    const store = new IdentityStore(stateDir, new FakeClock());
+    await store.removeForCredential("abc");
+    await store.moveCredential("abc", "def");
+    await expect(stat(join(stateDir, "identity"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("moves a device to a replaced passkey's id, and removes it with its sessions", async () => {
+    const w = await world();
+    const { token } = await w.store.startSession(w.device.id, ORIGIN);
+    await w.store.moveCredential(w.record.id, "new-id");
+    expect((await w.store.devices()).map((d) => d.credentialId)).toEqual(["new-id"]);
+    expect(await w.store.check(token, ORIGIN)).toBeDefined();
+    await w.store.removeForCredential("new-id");
+    expect(await w.store.devices()).toEqual([]);
+    expect(JSON.parse(await readFile(w.sessionsFile, "utf8")).sessions).toEqual([]);
+  });
+
+  it("keeps at most 20 sessions: the 21st drops the oldest", async () => {
+    const w = await world();
+    const tokens: string[] = [];
+    for (let i = 0; i < 21; i++) {
+      tokens.push((await w.store.startSession(w.device.id, ORIGIN)).token);
+      w.clock.advance(1000);
+    }
+    expect(JSON.parse(await readFile(w.sessionsFile, "utf8")).sessions).toHaveLength(20);
+    expect(await w.store.check(tokens[0] ?? "", ORIGIN)).toBeUndefined();
+    expect(await w.store.check(tokens[1] ?? "", ORIGIN)).toBeDefined();
+    expect(await w.store.check(tokens[20] ?? "", ORIGIN)).toBeDefined();
+  });
+});
+
+describe("sign-in codes", () => {
+  it("say to run klyro identity code when none waits; the remote store keeps its text", async () => {
+    const dir = await tempDir();
+    const clock = new FakeClock();
+    const codes = identityCodes({ paths: { stateDir: dir } as never, clock });
+    await expect(codes.take("ABCDE-FGHJK")).rejects.toThrow(NO_SIGN_IN_CODE);
+    expect(NO_SIGN_IN_CODE).toContain("klyro identity code");
+    expect(codes.file).toBe(join(dir, "identity", "enroll.json"));
+    const remote = new EnrollmentStore(join(dir, "remote-enroll.json"), clock);
+    await expect(remote.take("ABCDE-FGHJK")).rejects.toThrow(new EnrollmentError("no enrollment code is waiting; generate one on Klyro's local Settings page"));
+    const { code } = await codes.issue();
+    await expect(codes.take(code)).resolves.toBeUndefined();
+  });
+});
+
+describe("klyro identity", () => {
+  async function cli(options: { env?: Record<string, string>; terminal?: boolean } = {}) {
+    const paths = await tempPaths();
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC" }));
+    let out = "";
+    const run = async (...args: string[]) => {
+      out = "";
+      const program = buildProgram({
+        env: options.env ?? {},
+        isTerminal: () => options.terminal ?? true,
+        paths,
+        clock: new FakeClock(),
+        run: async () => ({ code: 0, stdout: "", stderr: "" }),
+        out: (t) => {
+          out += t;
+        },
+        fail: () => {},
+        interactive: async () => 0,
+        stdin: async () => "",
+      });
+      program.exitOverride();
+      for (const command of program.commands) command.exitOverride();
+      await program.parseAsync(["node", "klyro", ...args]);
+      return out;
+    };
+    return { run, paths };
+  }
+
+  it("refuses inside a session, even with an empty variable, and without a terminal", async () => {
+    for (const options of [{ env: { KLYRO_ROLE: "" } }, { env: { KLYRO_SESSION: "x" } }, { terminal: false }]) {
+      const k = await cli(options);
+      for (const command of ["code", "reset"]) {
+        await expect(k.run("identity", command), `${JSON.stringify(options)} ${command}`).rejects.toBeInstanceOf(Refusal);
+      }
+      await expect(stat(join(k.paths.stateDir, "identity"))).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  });
+
+  it("prints a code and the local page, and says nothing takes it yet", async () => {
+    const k = await cli();
+    const out = await k.run("identity", "code");
+    expect(out).toMatch(/^Code: [A-Z2-9]{5}-[A-Z2-9]{5}$/m);
+    expect(out).toContain("http://localhost:6767/now");
+    expect(out).toContain("#209");
+  });
+
+  it("reset empties both stores, leaves the passkey alone, and prints a new code", async () => {
+    const k = await cli();
+    const w = await world();
+    const passkeyFile = join(k.paths.stateDir, "passkey.json");
+    await mkdir(k.paths.stateDir, { recursive: true });
+    await writeFile(passkeyFile, await readFile(join(w.stateDir, "passkey.json")));
+    const before = await readFile(passkeyFile);
+    const store = new IdentityStore(k.paths.stateDir, new FakeClock());
+    const device = await store.addDevice({ kind: "local-browser", label: "Safari", credentialId: w.record.id, publicKey: w.record.publicKey });
+    await store.startSession(device.id, ORIGIN);
+    const out = await k.run("identity", "reset");
+    expect(out).toMatch(/^Code: /m);
+    expect(JSON.parse(await readFile(join(k.paths.stateDir, "identity", "devices.json"), "utf8"))).toEqual({ version: 1, devices: [] });
+    expect(JSON.parse(await readFile(join(k.paths.stateDir, "identity", "sessions.json"), "utf8"))).toEqual({ version: 1, sessions: [] });
+    expect((await readFile(passkeyFile)).equals(before)).toBe(true);
+  });
+});
+
+describe("Signer sign-in", () => {
+  it("verifies a sign-in assertion once", async () => {
+    const w = await world();
+    const assertion = w.key.sign(await w.signer.signInOptions());
+    expect(await w.signer.verifySignIn(assertion as never)).toEqual({ credentialId: w.record.id });
+    await expect(w.signer.verifySignIn(assertion as never)).rejects.toBeInstanceOf(SignatureError);
+  });
+
+  it("refuses an assertion made without user verification", async () => {
+    const w = await world();
+    w.key.userVerified = false;
+    await expect(w.signer.verifySignIn(w.key.sign(await w.signer.signInOptions()) as never)).rejects.toBeInstanceOf(SignatureError);
+  });
+
+  it("never takes an action signature as a sign-in, nor a sign-in as an action", async () => {
+    const w = await world();
+    const action = { kind: "update" } as const;
+    await expect(w.signer.verifySignIn(w.key.sign(await w.signer.actionOptions(action)) as never)).rejects.toBeInstanceOf(SignatureError);
+    await expect(w.signer.verifyAction(action, w.key.sign(await w.signer.signInOptions()) as never)).rejects.toBeInstanceOf(SignatureError);
+  });
+
+  it("has no sign-in options without a passkey", async () => {
+    const dir = await tempDir();
+    const signer = new Signer({ passkeys: new PasskeyStore(join(dir, "passkey.json")), clock: new FakeClock(), origin: ORIGIN });
+    await expect(signer.signInOptions()).rejects.toBeInstanceOf(SignatureError);
+  });
+
+  it("says whether a registration's options were issued after a code was taken", async () => {
+    for (const codeTaken of [true, false]) {
+      const dir = await tempDir();
+      const signer = new Signer({ passkeys: new PasskeyStore(join(dir, "passkey.json")), clock: new FakeClock(), origin: ORIGIN });
+      const options = await signer.registrationOptions(codeTaken ? { codeTaken: true } : {});
+      const result = await signer.register(new SoftAuthenticator(ORIGIN).register(options) as never);
+      expect(result.codeTaken).toBe(codeTaken);
+      expect(result.replaced).toBeUndefined();
+    }
+  });
+});
+
+describe("guard", () => {
+  const stateDir = "/Users/me/.local/state/klyro";
+  const context = { stateDir, home: "/Users/me" };
+  const roles = ["manager", "worker", "triage", undefined] as const;
+
+  it("refuses klyro identity and identity settings in every spelling, for every role", () => {
+    const refused = [
+      "klyro identity code",
+      "npx klyro identity reset",
+      "env -u KLYRO_SESSION klyro identity code",
+      "node dist/bin.js identity code",
+      "bash -c 'klyro identity code'",
+      `sh -c "npx klyro identity reset"`,
+      "timeout 5 klyro identity code",
+      "true && klyro identity code",
+      "(klyro identity code)",
+      "echo $(klyro identity code)",
+      "script -q /dev/null klyro identity code",
+      "xargs klyro identity <<< code",
+      "env -u KLYRO_ROLE klyro config set identity.signIn false",
+      `npx klyro config set identity '{"signIn":false}'`,
+      "node dist/bin.js config set identity.signIn false",
+      `klyro config set "identity.signIn" false`,
+      "klyro config set -- identity.signIn false",
+      "klyro config set IDENTITY.signIn false",
+    ];
+    for (const role of roles) for (const command of refused) expect(guardBash(command, role, context), `${role} ${command}`).toBeDefined();
+  });
+
+  it("still lets the manager set other keys", () => {
+    expect(guardBash("klyro config set timeZone UTC", "manager", context)).toBeUndefined();
+    expect(guardBash("klyro config set identityx 1", "manager", context)).toBeUndefined();
+  });
+
+  it("keeps every role's file tools and Bash out of the identity store", () => {
+    for (const role of roles) {
+      expect(guardFile(`${stateDir}/identity/devices.json`, context), String(role)).toBeDefined();
+      expect(guardFile("~/.local/state/klyro/identity/sessions.json", context), String(role)).toBeDefined();
+      expect(guardBash(`cat ${stateDir}/identity/sessions.json`, role, context), String(role)).toBeDefined();
+    }
+  });
+});

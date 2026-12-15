@@ -1,0 +1,283 @@
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
+import { z } from "zod";
+import type { Clock } from "../clock.js";
+import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { withLock } from "../lock.js";
+
+/**
+ * Sign-in state for the web app (SPEC "Identity"): the devices that signed in
+ * with the owner's passkey, and the sessions they hold. Nothing reads it yet;
+ * the gate that does lands with the `identity.signIn` switch.
+ *
+ * Both files live in `<state>/identity/`, owner-only, and change only under
+ * their own lock. A session token is shown once and stored only as its
+ * SHA-256. `check` reads both files on every call, so a reset or a removed
+ * passkey takes effect in every process at once.
+ */
+export const SESSION_IDLE_MS = 12 * 60 * 60_000;
+export const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+/** The most sessions kept; a new one past this drops the oldest. */
+export const MAX_SESSIONS = 20;
+/** `check` records `lastSeenAt` at most this often. */
+const TOUCH_EVERY_MS = 60_000;
+const LOCK = { waitMs: 10_000, retryMs: 50 } as const;
+/** 32 random bytes as base64url, without padding. */
+const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+
+export const DEVICE_SCOPES = ["read", "answer", "act", "admin"] as const;
+
+const deviceSchema = z.strictObject({
+  id: z.string().min(1),
+  kind: z.literal("local-browser"),
+  label: z.string().max(80),
+  credentialId: z.string().min(1),
+  /** The COSE algorithm of the passkey that enrolled the device. */
+  alg: z.number().int(),
+  scopes: z.array(z.enum(DEVICE_SCOPES)),
+  enrolledAt: z.iso.datetime(),
+  lastSeenAt: z.iso.datetime(),
+});
+export type Device = z.infer<typeof deviceSchema>;
+
+const sessionSchema = z.strictObject({
+  /** Hex SHA-256 of the token. */
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+  device: z.string().min(1),
+  origin: z.string().min(1),
+  createdAt: z.iso.datetime(),
+  lastSeenAt: z.iso.datetime(),
+});
+export type IdentitySessionRecord = z.infer<typeof sessionSchema>;
+/** A session `check` accepted, with when it now ends. */
+export type IdentitySession = IdentitySessionRecord & { readonly expiresAt: string };
+
+const devicesFile = z.strictObject({ version: z.literal(1), devices: z.array(deviceSchema) });
+const sessionsFile = z.strictObject({ version: z.literal(1), sessions: z.array(sessionSchema) });
+
+export class IdentityStoreError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "IdentityStoreError";
+  }
+}
+
+export interface IdentityStoreHooks {
+  /** Tests: runs in `check` after its read and before it takes the lock to write `lastSeenAt`. */
+  readonly beforeTouch?: () => Promise<void>;
+}
+
+/** What `addDevice` takes: `publicKey` is the passkey's COSE key, base64url, as `passkey.json` stores it. */
+export interface NewDevice {
+  readonly kind: "local-browser";
+  readonly label: string;
+  readonly credentialId: string;
+  readonly publicKey: string;
+}
+
+export class IdentityStore {
+  readonly devicesFile: string;
+  readonly sessionsFile: string;
+
+  constructor(
+    stateDir: string,
+    private readonly clock: Clock,
+    private readonly hooks: IdentityStoreHooks = {},
+  ) {
+    this.devicesFile = join(stateDir, "identity", "devices.json");
+    this.sessionsFile = join(stateDir, "identity", "sessions.json");
+  }
+
+  async devices(): Promise<Device[]> {
+    return (await this.readDevices()) ?? [];
+  }
+
+  async addDevice(input: NewDevice): Promise<Device> {
+    const alg = coseAlgorithm(input.publicKey);
+    const at = this.iso(this.clock.now());
+    const device: Device = {
+      id: randomUUID(),
+      kind: input.kind,
+      label: input.label.slice(0, 80),
+      credentialId: input.credentialId,
+      alg,
+      scopes: [...DEVICE_SCOPES],
+      enrolledAt: at,
+      lastSeenAt: at,
+    };
+    await this.lockDevices(async () => {
+      const devices = (await this.readDevices()) ?? [];
+      await this.writeDevices([...devices, device]);
+    });
+    return device;
+  }
+
+  /** Deletes the devices the passkey `credentialId` enrolled, and their sessions. */
+  async removeForCredential(credentialId: string): Promise<void> {
+    // Nothing was ever enrolled: no file, and no folder made for one.
+    if ((await this.readDevices()) === undefined) return;
+    await this.lockBoth(async () => {
+      const devices = (await this.readDevices()) ?? [];
+      const sessions = (await this.readSessions()) ?? [];
+      const gone = new Set(devices.filter((d) => d.credentialId === credentialId).map((d) => d.id));
+      if (gone.size === 0) return;
+      await this.writeDevices(devices.filter((d) => !gone.has(d.id)));
+      if (sessions.some((s) => gone.has(s.device))) await this.writeSessions(sessions.filter((s) => !gone.has(s.device)));
+    });
+  }
+
+  /** Points the devices of passkey `oldId` at `newId`, after the passkey was replaced. */
+  async moveCredential(oldId: string, newId: string): Promise<void> {
+    if ((await this.readDevices()) === undefined) return;
+    await this.lockBoth(async () => {
+      const devices = (await this.readDevices()) ?? [];
+      // Read to refuse a store that does not parse, as removeForCredential does; it is not changed.
+      await this.readSessions();
+      if (!devices.some((d) => d.credentialId === oldId)) return;
+      await this.writeDevices(devices.map((d) => (d.credentialId === oldId ? { ...d, credentialId: newId } : d)));
+    });
+  }
+
+  /** Starts a session for a device on one origin. The token is returned once and stored only as its hash. */
+  async startSession(deviceId: string, origin: string): Promise<{ token: string; expiresAt: string }> {
+    const devices = (await this.readDevices()) ?? [];
+    if (!devices.some((d) => d.id === deviceId)) throw new IdentityStoreError("no such device");
+    const token = randomBytes(32).toString("base64url");
+    const now = this.clock.now();
+    const record: IdentitySessionRecord = { hash: hashToken(token), device: deviceId, origin, createdAt: this.iso(now), lastSeenAt: this.iso(now) };
+    await this.lockSessions(async () => {
+      const sessions = (await this.readSessions()) ?? [];
+      await this.writeSessions([...sessions, record].slice(-MAX_SESSIONS));
+    });
+    return { token, expiresAt: this.iso(expiresAt(record)) };
+  }
+
+  /**
+   * The session `token` opens on `origin`, or undefined. Reads both files on
+   * every call and never throws: a malformed token, another origin, a removed
+   * device, an expired session or a file that does not parse all answer undefined.
+   */
+  async check(token: string, origin: string): Promise<IdentitySession | undefined> {
+    try {
+      if (!TOKEN.test(token)) return undefined;
+      const hash = Buffer.from(hashToken(token), "hex");
+      const sessions = (await this.readSessions()) ?? [];
+      const devices = (await this.readDevices()) ?? [];
+      const found = sessions.find((s) => timingSafeEqual(Buffer.from(s.hash, "hex"), hash));
+      if (found === undefined || found.origin !== origin) return undefined;
+      if (!devices.some((d) => d.id === found.device)) return undefined;
+      const now = this.clock.now();
+      if (now >= expiresAt(found)) return undefined;
+      if (now - Date.parse(found.lastSeenAt) < TOUCH_EVERY_MS) return { ...found, expiresAt: this.iso(expiresAt(found)) };
+      await this.hooks.beforeTouch?.();
+      return await this.lockSessions(async () => {
+        // Read again under the lock: a reset or sign-out since the read above wins.
+        const current = (await this.readSessions()) ?? [];
+        const row = current.find((s) => s.hash === found.hash);
+        if (row === undefined) return undefined;
+        const touched = { ...row, lastSeenAt: this.iso(now) };
+        if (now >= expiresAt(touched)) return undefined;
+        await this.writeSessions(current.map((s) => (s === row ? touched : s)));
+        return { ...touched, expiresAt: this.iso(expiresAt(touched)) };
+      });
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Signs one session out. */
+  async endSession(token: string): Promise<void> {
+    if (!TOKEN.test(token) || (await this.readSessions()) === undefined) return;
+    const hash = hashToken(token);
+    await this.lockSessions(async () => {
+      const sessions = (await this.readSessions()) ?? [];
+      if (sessions.some((s) => s.hash === hash)) await this.writeSessions(sessions.filter((s) => s.hash !== hash));
+    });
+  }
+
+  /** Forgets every device and session, without reading the files: a torn or hand-edited store is replaced too. */
+  async reset(): Promise<void> {
+    await this.lockBoth(async () => {
+      await this.writeDevices([]);
+      await this.writeSessions([]);
+    });
+  }
+
+  private iso(ms: number): string {
+    return new Date(ms).toISOString();
+  }
+
+  private lockDevices<T>(fn: () => Promise<T>): Promise<T> {
+    return withLock(`${this.devicesFile}.lock`, { clock: this.clock, ...LOCK }, fn);
+  }
+
+  private lockSessions<T>(fn: () => Promise<T>): Promise<T> {
+    return withLock(`${this.sessionsFile}.lock`, { clock: this.clock, ...LOCK }, fn);
+  }
+
+  /** Devices first, then sessions: every method that holds both takes them in this order. */
+  private lockBoth<T>(fn: () => Promise<T>): Promise<T> {
+    return this.lockDevices(() => this.lockSessions(fn));
+  }
+
+  private async readDevices(): Promise<Device[] | undefined> {
+    const data = await readStore(this.devicesFile, devicesFile);
+    return data?.devices;
+  }
+
+  private async readSessions(): Promise<IdentitySessionRecord[] | undefined> {
+    const data = await readStore(this.sessionsFile, sessionsFile);
+    return data?.sessions;
+  }
+
+  private async writeDevices(devices: readonly Device[]): Promise<void> {
+    await writeFileAtomic(this.devicesFile, `${JSON.stringify({ version: 1, devices }, null, 2)}\n`);
+  }
+
+  private async writeSessions(sessions: readonly IdentitySessionRecord[]): Promise<void> {
+    await writeFileAtomic(this.sessionsFile, `${JSON.stringify({ version: 1, sessions }, null, 2)}\n`);
+  }
+}
+
+/** The file's contents, undefined when it is missing; IdentityStoreError when it does not parse. */
+async function readStore<T>(file: string, schema: z.ZodType<T>): Promise<T | undefined> {
+  let text: string;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (error) {
+    if (isNotFound(error)) return undefined;
+    throw error;
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new IdentityStoreError(`${file} is not valid JSON; run \`klyro identity reset\` to start over`);
+  }
+  const parsed = schema.safeParse(json);
+  if (!parsed.success) throw new IdentityStoreError(`${file} does not match its schema; run \`klyro identity reset\` to start over`);
+  return parsed.data;
+}
+
+function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+/** When a session ends: 12 hours after it was last seen, and never later than 7 days after it started. */
+function expiresAt(session: Pick<IdentitySessionRecord, "createdAt" | "lastSeenAt">): number {
+  return Math.min(Date.parse(session.createdAt) + SESSION_MAX_AGE_MS, Date.parse(session.lastSeenAt) + SESSION_IDLE_MS);
+}
+
+/** The COSE algorithm (`alg`, label 3) of a base64url COSE public key. */
+function coseAlgorithm(publicKey: string): number {
+  let alg: unknown;
+  try {
+    alg = decodeCredentialPublicKey(new Uint8Array(Buffer.from(publicKey, "base64url"))).get(3);
+  } catch {
+    throw new IdentityStoreError("the passkey's public key does not decode");
+  }
+  if (typeof alg !== "number" || !Number.isInteger(alg)) throw new IdentityStoreError("the passkey's public key names no algorithm");
+  return alg;
+}

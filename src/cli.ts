@@ -21,6 +21,7 @@ import { registerOverlapCommands } from "./commands/overlaps.js";
 import { registerJanitorCommands } from "./commands/janitor.js";
 import { registerRoleCommands } from "./commands/roles.js";
 import { registerRemoteCommands } from "./commands/remote.js";
+import { registerIdentityCommands } from "./commands/identity.js";
 import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
 import { openApiText } from "./web/api.js";
 import { runProcess } from "./exec.js";
@@ -245,6 +246,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
   registerMemoryCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerOverlapCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerRemoteCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerIdentityCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerMcpCommands(program, deps, { out: deps.out, fail: deps.fail, ...(deps.mcpStdio !== undefined ? { stdio: deps.mcpStdio } : {}) });
   program
     .command("api")

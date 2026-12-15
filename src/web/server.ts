@@ -8,6 +8,7 @@ import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { type PasskeyStore, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
+import { type IdentityStore, IdentityStoreError } from "../identity/store.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
 import { isNotFound } from "../fsutil.js";
@@ -100,6 +101,10 @@ export interface InboxServerDeps {
   readonly away?: AwayControl;
   /** Health, Improve and the admin sections of Settings; absent, their routes answer 404. */
   readonly admin?: AdminService;
+  /** Sign-in devices and sessions; absent, a passkey replacement leaves them as they are. */
+  readonly identity?: IdentityStore;
+  /** Where the server reports what it could not do after a change succeeded; absent, standard error. */
+  readonly log?: (line: string) => void;
   /** 0 picks a free port (tests). */
   readonly port: number;
   /** The built web app; tests pass their own. */
@@ -453,7 +458,16 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       return deps.signer.registrationOptions();
     },
     postPasskeyRegister: async ({ body }) => {
-      await deps.signer.register((body as z.infer<typeof registerBody>).response as never);
+      const result = await deps.signer.register((body as z.infer<typeof registerBody>).response as never);
+      if (result.replaced !== undefined && deps.identity !== undefined) {
+        // The devices the old passkey signed in follow the new one; the replacement stands if this fails.
+        try {
+          await deps.identity.moveCredential(result.replaced, result.id);
+        } catch (error) {
+          if (!(error instanceof IdentityStoreError)) throw error;
+          (deps.log ?? ((line: string) => process.stderr.write(`${line}\n`)))(`The passkey was replaced, but its sign-in devices were not moved to it: ${error.message}`);
+        }
+      }
       return { registered: true };
     },
     ...adminHandlers(deps, mode),

@@ -118,6 +118,8 @@ export class EnrollmentStore {
   constructor(
     readonly file: string,
     private readonly clock: Clock,
+    /** What `take` says when no code is waiting: where the owner makes one. */
+    private readonly noCodeText = "no enrollment code is waiting; generate one on Klyro's local Settings page",
   ) {}
 
   /** Makes a new code, replacing any outstanding one. */
@@ -137,7 +139,7 @@ export class EnrollmentStore {
       const current = await this.read();
       if (current === undefined || current.expires <= this.clock.now()) {
         await rm(this.file, { force: true });
-        throw new EnrollmentError("no enrollment code is waiting; generate one on Klyro's local Settings page");
+        throw new EnrollmentError(this.noCodeText);
       }
       const given = Buffer.from(hashCode(normalizeCode(code)), "hex");
       if (!timingSafeEqual(given, Buffer.from(current.hash, "hex"))) {

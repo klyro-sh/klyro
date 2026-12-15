@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { formatTicketRef } from "../src/refs.js";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -10,6 +10,7 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { BLIND_TIMEOUT_MS } from "../src/decisions/blind.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
+import { IdentityStore } from "../src/identity/store.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
@@ -696,5 +697,68 @@ describe("batch answers to trust decisions", () => {
     expect((await w.store.get("trust-a")).status).toBe("answered");
     expect(await w.verify("trust-a")).toMatch(/^SIGNED "trust"/);
     expect((await w.store.get("trust-b")).status).toBe("open");
+  });
+});
+
+describe("klyro passkey remove", () => {
+  /** A state dir with a registered passkey, one sign-in device for it and that device's session. */
+  async function removeWorld(options: { identity?: boolean } = {}) {
+    const paths = await tempPaths();
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC" }));
+    const clock = new FakeClock();
+    const passkeys = new PasskeyStore(join(paths.stateDir, "passkey.json"));
+    const signer = new Signer({ passkeys, clock, origin: "http://localhost:6767" });
+    await signer.register(new SoftAuthenticator("http://localhost:6767").register(await signer.registrationOptions()) as never);
+    const record = await passkeys.read();
+    if (record === undefined) throw new Error("no passkey");
+    const identity = new IdentityStore(paths.stateDir, clock);
+    if (options.identity !== false) {
+      const device = await identity.addDevice({ kind: "local-browser", label: "Safari", credentialId: record.id, publicKey: record.publicKey });
+      await identity.startSession(device.id, "http://localhost:6767");
+    }
+    const remove = async () => {
+      let output = "";
+      const program = buildProgram({
+        env: {},
+        paths,
+        run: async () => ({ code: 0, stdout: "", stderr: "" }),
+        out: (text) => {
+          output += text;
+        },
+        fail: () => {},
+        interactive: async () => 0,
+        clock,
+        stdin: async () => "",
+        untilStopped: async () => {},
+      });
+      program.exitOverride();
+      await program.parseAsync(["node", "klyro", "passkey", "remove"]);
+      return output;
+    };
+    return { paths, passkeys, identity, remove };
+  }
+
+  it("forgets the removed key's devices and their sessions, and prints today's text", async () => {
+    const w = await removeWorld();
+    expect(await w.remove()).toBe("Removed the passkey. Register a new one on the inbox page.\n");
+    expect(await w.passkeys.read()).toBeUndefined();
+    expect(await w.identity.devices()).toEqual([]);
+    expect(JSON.parse(await readFile(join(w.paths.stateDir, "identity", "sessions.json"), "utf8"))).toEqual({ version: 1, sessions: [] });
+  });
+
+  it("leaves no identity folder where none was", async () => {
+    const w = await removeWorld({ identity: false });
+    expect(await w.remove()).toBe("Removed the passkey. Register a new one on the inbox page.\n");
+    await expect(stat(join(w.paths.stateDir, "identity"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("removes the passkey even when the device store does not parse, and leaves that file as it was", async () => {
+    const w = await removeWorld();
+    const devices = join(w.paths.stateDir, "identity", "devices.json");
+    await writeFile(devices, "{");
+    expect(await w.remove()).toMatch(/^Removed the passkey\. Register a new one on the inbox page\.\n/);
+    expect(await w.passkeys.read()).toBeUndefined();
+    expect(await readFile(devices, "utf8")).toBe("{");
   });
 });

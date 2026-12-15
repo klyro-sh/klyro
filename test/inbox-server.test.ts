@@ -26,6 +26,7 @@ import { type RunningInboxServer, startInboxServer } from "../src/web/server.js"
 import { UpdateRefused, type UpdatesService } from "../src/updates.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
+import { IdentityStore } from "../src/identity/store.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
 /** Makes the nth write of a decision file fail with "disk full", once armed. */
@@ -37,7 +38,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
 });
 
-async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean } = {}) {
+async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; identity?: boolean } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   if (options.ui !== false) {
@@ -84,6 +85,7 @@ async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean;
     clock,
   });
   const feed = options.feed === true ? new LiveFeed({ store: inbox.store, registry, events, clock, every: () => () => {} }) : undefined;
+  const identity = options.identity === true ? new IdentityStore(dir, clock) : undefined;
   const server = await startInboxServer({
     inbox,
     passkeys,
@@ -96,6 +98,8 @@ async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean;
     onAnswered: (d) => options.onAnswered?.(d.posted.id),
     ...(options.updates !== undefined ? { updates: options.updates } : {}),
     ...(feed !== undefined ? { feed } : {}),
+    // The passkey replace route is an admin route; it calls no admin service.
+    ...(identity !== undefined ? { identity, admin: {} as never } : {}),
   });
   servers.push(server);
   const origin = `http://localhost:${server.port}`;
@@ -107,7 +111,7 @@ async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean;
     });
     return { status: response.status, body: (await response.json().catch(() => ({}))) as Record<string, unknown>, headers: response.headers };
   };
-  return { server, origin, api, inbox, events, dir, configFile, configDir };
+  return { server, origin, api, inbox, events, dir, configFile, configDir, passkeys, identity };
 }
 
 /** A raw request, for headers fetch will not let a page set. */
@@ -157,6 +161,27 @@ describe("inbox server", () => {
     expect(noOrigin.status).toBe(403);
     expect((await api("/api/passkey/options", {}, { "Content-Type": "text/plain" })).status).toBe(415);
     expect((await api("/api/passkey/options", { pad: "x".repeat(300_000) })).status).toBe(413);
+  });
+
+  it("moves the sign-in devices to the new passkey when the passkey is replaced", async () => {
+    const { api, origin, passkeys, identity } = await serve({ identity: true });
+    if (identity === undefined) throw new Error("no identity store");
+    const old = new SoftAuthenticator(origin);
+    const first = await api("/api/passkey/options", {});
+    expect((await api("/api/passkey/register", { response: old.register(first.body as { challenge: string }) })).body).toEqual({ registered: true });
+    const record = await passkeys.read();
+    if (record === undefined) throw new Error("no passkey");
+    await identity.addDevice({ kind: "local-browser", label: "Safari", credentialId: record.id, publicKey: record.publicKey });
+    const action = { kind: "admin", action: { id: "passkey-replace" } };
+    const challenge = await api("/api/admin/sign", { action });
+    expect(challenge.status).toBe(200);
+    const replace = await api("/api/admin/passkey/replace", { assertion: old.sign(challenge.body as { challenge: string }) });
+    expect(replace.status).toBe(200);
+    const next = new SoftAuthenticator(origin);
+    const registered = await api("/api/passkey/register", { response: next.register(replace.body.options as { challenge: string }) });
+    expect(registered).toMatchObject({ status: 200, body: { registered: true } });
+    expect((await passkeys.read())?.id).toBe(next.id);
+    expect((await identity.devices()).map((d) => d.credentialId)).toEqual([next.id]);
   });
 
   it("registers a passkey, signs an ask-first answer, and tells the track's manager", async () => {

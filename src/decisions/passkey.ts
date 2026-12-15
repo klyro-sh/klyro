@@ -74,8 +74,9 @@ export class PasskeyStore {
     await writeFileAtomic(this.file, `${JSON.stringify(record, null, 2)}\n`);
   }
 
-  async remove(): Promise<boolean> {
-    const had = (await this.read().catch(() => undefined)) !== undefined;
+  /** Removes the passkey; returns the record it removed, or undefined when none was readable. */
+  async remove(): Promise<PasskeyRecord | undefined> {
+    const had = await this.read().catch(() => undefined);
     await rm(this.file, { force: true });
     return had;
   }
@@ -183,9 +184,22 @@ export function actionChallenge(nonce: Uint8Array, origin: string, action: Signe
   return out;
 }
 
+/** The bytes a passkey signs to sign in on the page at `origin`. Its prefix differs from every other challenge's, so no other signature passes as a sign-in. */
+export function signInChallenge(nonce: Uint8Array, origin: string): Uint8Array<ArrayBuffer> {
+  const bound = createHash("sha256").update(`klyro-sign-in\0${origin}`).digest();
+  const out = new Uint8Array(nonce.length + bound.length);
+  out.set(nonce, 0);
+  out.set(bound, nonce.length);
+  return out;
+}
+
 type Issued =
-  /** `replace`: issued after the current passkey signed its own replacement. */
-  | { readonly kind: "register"; readonly expires: number; readonly replace?: true }
+  /**
+   * `replace`: issued after the current passkey signed its own replacement.
+   * `codeTaken`: issued after the server took a one-time enrollment code.
+   */
+  | { readonly kind: "register"; readonly expires: number; readonly replace?: true; readonly codeTaken?: true }
+  | { readonly kind: "sign-in"; readonly expires: number }
   | { readonly kind: "prompt"; readonly expires: number; readonly role: string; readonly text: string }
   | {
       readonly kind: "answer";
@@ -281,13 +295,13 @@ export class Signer {
    * Tailscale page takes up to MAX_REMOTE_KEYS, each only after the server
    * took a one-time enrollment code.
    */
-  async registrationOptions(): Promise<PublicKeyCredentialCreationOptionsJSON> {
+  async registrationOptions(options: { readonly codeTaken?: boolean } = {}): Promise<PublicKeyCredentialCreationOptionsJSON> {
     const existing = await this.keys();
     if (this.local && existing.length > 0) throw new SignatureError("a passkey is already registered; replace it in Settings, or remove it with `klyro passkey remove` in a terminal");
     if (!this.local && (await this.deps.remoteKeys?.list() ?? []).length >= MAX_REMOTE_KEYS) {
       throw new SignatureError(`at most ${MAX_REMOTE_KEYS} remote passkeys; remove one on Klyro's local Settings page first`);
     }
-    return this.newRegistration(existing.map((k) => ({ id: k.id })), false);
+    return this.newRegistration(existing.map((k) => ({ id: k.id })), false, options.codeTaken === true);
   }
 
   /**
@@ -298,11 +312,11 @@ export class Signer {
   async replaceOptions(): Promise<PublicKeyCredentialCreationOptionsJSON> {
     if (!this.local) throw new SignatureError("the passkey is replaced only on the localhost page");
     if (!(await this.registered())) throw new SignatureError("no passkey is registered; register one instead");
-    return this.newRegistration([], true);
+    return this.newRegistration([], true, false);
   }
 
   /** One set of registration rules for a first passkey and a replacement alike. */
-  private async newRegistration(exclude: Array<{ id: string }>, replace: boolean): Promise<PublicKeyCredentialCreationOptionsJSON> {
+  private async newRegistration(exclude: Array<{ id: string }>, replace: boolean, codeTaken: boolean): Promise<PublicKeyCredentialCreationOptionsJSON> {
     const options = await generateRegistrationOptions({
       rpName: "Klyro",
       rpID: this.rpId,
@@ -313,14 +327,25 @@ export class Signer {
       // The inventory, not the library's default, decides what Klyro offers (docs/security/crypto-policy.md).
       supportedAlgorithmIDs: [...WEBAUTHN_ALGORITHM_IDS],
     });
-    this.remember(options.challenge, { kind: "register", expires: this.deps.clock.now() + CHALLENGE_TTL_MS, ...(replace ? { replace: true } : {}) });
+    this.remember(options.challenge, {
+      kind: "register",
+      expires: this.deps.clock.now() + CHALLENGE_TTL_MS,
+      ...(replace ? { replace: true } : {}),
+      ...(codeTaken ? { codeTaken: true } : {}),
+    });
     return options;
   }
 
-  async register(response: RegistrationResponseJSON, label = "remote passkey"): Promise<{ id: string }> {
+  /**
+   * Registers a passkey with options this signer issued. Returns its id,
+   * whether its options were issued after an enrollment code was taken, and,
+   * after a replacement, the id of the local passkey it replaced.
+   */
+  async register(response: RegistrationResponseJSON, label = "remote passkey"): Promise<{ id: string; codeTaken: boolean; replaced?: string }> {
     const challenge = clientChallenge(response.response.clientDataJSON);
     const issued = this.take(challenge, "register");
     const replacing = issued.kind === "register" && issued.replace === true;
+    const codeTaken = issued.kind === "register" && issued.codeTaken === true;
     if (this.local && !replacing && (await this.registered())) throw new SignatureError("a passkey is already registered");
     let verification;
     try {
@@ -341,7 +366,9 @@ export class Signer {
     const at = new Date(this.deps.clock.now()).toISOString();
     const transports = credential.transports !== undefined ? { transports: [...credential.transports] } : {};
     const publicKey = Buffer.from(credential.publicKey).toString("base64url");
+    let replaced: string | undefined;
     if (this.local) {
+      if (replacing) replaced = (await this.deps.passkeys?.read().catch(() => undefined))?.id;
       await this.deps.passkeys?.save({ id: credential.id, publicKey, counter: credential.counter, ...transports, registeredAt: at });
     } else {
       // A remote key never takes the local passkey's id: a stored signature names its key by id alone.
@@ -362,7 +389,29 @@ export class Signer {
         throw new SignatureError(`the passkey was not registered: ${(error as Error).message}`);
       }
     }
-    return { id: credential.id };
+    return { id: credential.id, codeTaken, ...(replaced !== undefined ? { replaced } : {}) };
+  }
+
+  /** Options to sign in on this page with its passkey: a fresh nonce bound to this origin, good once for two minutes. */
+  async signInOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    const keys = await this.keys();
+    if (keys.length === 0) throw new SignatureError(this.local ? "no passkey is registered yet; register one on the inbox page" : "no passkey is registered for this page yet");
+    const options = await this.requestOptions(keys, signInChallenge(randomBytes(16), this.deps.origin));
+    this.remember(options.challenge, { kind: "sign-in", expires: this.deps.clock.now() + CHALLENGE_TTL_MS });
+    return options;
+  }
+
+  /** Checks a sign-in assertion against a challenge issued for sign-in on this page; returns the key that signed. */
+  verifySignIn(assertion: AuthenticationResponseJSON): Promise<{ credentialId: string }> {
+    return this.serial(async () => {
+      const challenge = clientChallenge(assertion.response.clientDataJSON);
+      const issued = this.take(challenge, "sign-in");
+      if (issued.kind !== "sign-in") throw new SignatureError("that challenge was not issued for sign-in");
+      const key = await this.keyFor(assertion);
+      const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
+      await this.saveCounter(key, verified.newCounter);
+      return { credentialId: key.id };
+    });
   }
 
   /** Options to sign one answer. The page passes them to the browser's passkey prompt. */

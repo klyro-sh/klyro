@@ -82,6 +82,16 @@ describe("buildSessionSettings", () => {
     }
   });
 
+  it("keeps every role's file tools out of the sign-in store, and a worker from running klyro identity", () => {
+    const state = base.stateDir.slice(1);
+    for (const role of ["manager", "worker", "triage"] as const) {
+      const deny = (buildSessionSettings({ ...base, role, sandbox: role === "worker", failIfUnavailable: role === "worker" }).permissions as { deny: string[] }).deny;
+      expect(deny).toContain(`Read(//${state}/identity/**)`);
+      expect(deny).toContain(`Edit(//${state}/identity/**)`);
+    }
+    expect(WORKER_DENY).toEqual(expect.arrayContaining(["Bash(klyro identity*)", "Bash(*dist/bin.js identity*)", "Bash(env * klyro identity*)"]));
+  });
+
   it("runs klyro remember outside a worker's sandbox and keeps klyro recall inside it", () => {
     expect(EXCLUDED_COMMANDS).toContain("klyro remember *");
     expect(EXCLUDED_COMMANDS.some((c) => c.startsWith("klyro recall"))).toBe(false);
