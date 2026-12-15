@@ -31,12 +31,12 @@ export interface TicketWithParent {
 export interface SetStatusOptions {
   /**
    * Refuse unless the ticket's current status is one of these, read fresh from
-   * GitHub just before the write. The runner's claim passes `["ready"]`.
+   * the tracker just before the write. The runner's claim passes `["ready"]`.
    */
   readonly from?: readonly TicketStatus[];
 }
 
-/** A `ships: none` ticket's result comment, as GitHub returned it. */
+/** A `ships: none` ticket's result comment, as the tracker returned it. */
 export interface ResultComment {
   /** The comment's database id. */
   readonly id: number;
@@ -88,7 +88,9 @@ export interface Tracker {
   setStatus(ref: TicketRef, status: TicketStatus, options?: SetStatusOptions): Promise<void>;
   comment(ref: TicketRef, body: string): Promise<{ id: number; url: string }>;
   readResult(ref: TicketRef): Promise<ResultComment | undefined>;
+  /** Opens a new ticket on the track. Callers name it by its ref only, so no link is returned. */
   createTicket(track: TicketRef, repo: { owner: string; repo: string }, title: string, body: string): Promise<TicketRef>;
+  /** Opens a new ticket on no track; `klyro finding promote` prints and records its link, so it is returned. */
   createUnlinked(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }>;
   listOpenBy(repo: { owner: string; repo: string }, creator: string, since: string): Promise<ListedTicket[]>;
   linkTicket(track: TicketRef, ticket: TicketRef): Promise<void>;
