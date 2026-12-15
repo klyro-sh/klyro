@@ -25,7 +25,7 @@ import { JOBS } from "../src/install.js";
 import { LockTimeoutError } from "../src/lock.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { SettingsService } from "../src/settings.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { Platform } from "../src/platform/index.js";
 import { PREVIOUS_DIR, runUpdate, STAGING_DIR, UpdateError } from "../src/update.js";
@@ -456,10 +456,10 @@ describe("auto update's state", () => {
     const dir = await tempDir();
     const clock = new FakeClock();
     const registry = new TrackRegistry(join(dir, "tracks.json"));
-    await registry.add(parseIssueRef("o/r#1"), new Date(0));
+    await registry.add(parseTicketRef("o/r#1"), new Date(0));
     const views = new WebViews({
       registry,
-      tracks: async () => ({ read: async () => ({ ref: parseIssueRef("o/r#1"), url: "", title: "t", columns: { new: [], ready: [], working: [], review: [], held: [], done: [] }, fresh: true }) as never }),
+      tracks: async () => ({ read: async () => ({ ref: parseTicketRef("o/r#1"), url: "", title: "t", columns: { new: [], ready: [], working: [], review: [], held: [], done: [] }, fresh: true }) as never }),
       sessions: async () => ({ list: async () => [] }),
       store: new DecisionStore({ dir: join(dir, "decisions"), clock }),
       settled: async () => true,
