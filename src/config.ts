@@ -224,7 +224,7 @@ export const configSchema = z.strictObject({
       autoFix: z.boolean().default(true),
       /** How long a session must stay stalled, or a track short of startable tickets, before the clerk acts. */
       thresholdMinutes: z.number().int().min(5).max(240).default(15),
-      /** At most this many automatic messages and restarts for one session in any 60 minutes. */
+      /** At most this many automatic fixes for one session in any 60 minutes: a message counts the session's earlier messages, a restart its earlier messages and restarts. */
       capPerHour: z.number().int().min(1).max(6).default(1),
       /** After this many automatic messages that did not clear the cause, or this many restarts of one session in the fix log, raise it to the owner and stop. */
       stopAfter: z.number().int().min(1).max(10).default(2),
