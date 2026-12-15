@@ -41,6 +41,7 @@ import { WebViews } from "./web/views.js";
 import { SessionTerminals } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
+import { codexReadiness } from "./sessions/codex.js";
 import { claudeProjectsDir, triageResumedFile, triageRunsFile } from "./triage-cost.js";
 import { FindingStore, findingsFile } from "./findings.js";
 import { MemoryStore } from "./memory.js";
@@ -340,7 +341,7 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
     sandbox: {
       configDir: deps.paths.configDir,
       // Probed once, when the first worker starts: the OS sandbox and Claude Code's version.
-      support: () => (support ??= sandboxReadiness(process.platform, deps.run, config.sessions.claude)),
+      support: () => (support ??= config.sessions.runtime === "codex" ? codexReadiness(deps.run) : sandboxReadiness(process.platform, deps.run, config.sessions.claude)),
     },
   });
 }

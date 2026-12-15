@@ -37,6 +37,8 @@ This document records what v1 is and why. It is the source of truth for scope. A
 
 ## Providers
 
+The session runtime defaults to Claude Code. With sessions.runtime set to codex, managers, workers and triage run the Codex CLI under tmux with workspace-write, on-request approvals, scoped hooks and Klyro role instructions. Restore checks the original launch against current settings and requires a matching Codex session transcript. Codex may need manual hook trust and command approvals. Claude-specific helpers and one-shot blind decisions remain separate.
+
 Klyro reaches the outside world through two providers. The rest of this document describes what Klyro does in their terms; "GitHub model" describes the only implementation of each.
 
 - **Tracker:** where tracks and tickets live. GitHub Issues is the only implementation.

@@ -105,9 +105,23 @@ GitHub Issues is the only tracker and GitHub the only code host. They are the on
 - macOS (launchd) or Linux (systemd user units)
 - Node 26 or newer
 - `git`, `tmux`, and the GitHub CLI (`gh`) signed in with `gh auth login`
-- Claude Code (`claude`) 2.1.314 or newer
+- Claude Code (`claude`) 2.1.314 or newer, or Codex CLI for experimental sessions
 - `gitleaks`, for the quality gate's secret scan
 - Optional: Tailscale, to reach Klyro from your phone
+
+### Codex CLI sessions (experimental)
+
+Claude Code is the default. To use a signed-in Codex CLI on PATH for new workers, managers and triage sessions, run the following before setup or after installation.
+
+```bash
+codex login
+klyro config set sessions.runtime codex
+klyro doctor
+```
+
+Codex uses its own model selection, workspace-write sandbox and on-request command approvals. Klyro loads the role rules and points the session to its playbook. It supplies inline hooks for session start, prompts, shell guards and stop events. Open `/hooks` inside a Klyro-launched Codex session. Review the Node executable, Klyro entry point and each hook command (`session-start`, `prompt`, `guard-bash`, `stop`). Only approve commands and working directories you trust. Run `klyro doctor` to recheck hook trust. Older CLIs may lack the hooks/list API, in which case check manually. The CLI may ask for permission to perform GitHub and network operations. Do not leave a session unattended while permissions or hook trust are unresolved.
+
+The runtime switch affects new sessions. It does not convert an existing Claude conversation. Restore requires a hook-recorded Codex transcript whose folder and thread ID match the original session. Claude-specific helper agent configuration, file hooks, usage reports, Remote Control and blind picks do not transfer to Codex. If an independent reviewer is unavailable, the worker must stop at that gate. Use `klyro config set sessions.runtime claude` to return to Claude Code.
 
 ## Install
 

@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { createReadStream } from "node:fs";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
@@ -311,11 +312,14 @@ export class SessionRestore {
     const plugin = pluginAt === -1 ? undefined : launch.argv[pluginAt + 1];
     if (plugin !== undefined && !(await isDirectory(plugin))) return fail("its plugin folder is gone");
     // 6. Its own conversation.
-    const conversation = await this.conversation(record);
+    const codex = launch.argv[0] === "codex" && launch.argv[1] === "--sandbox";
+    const conversation = codex
+      ? await codexConversation(this.deps.sessions.stateDir, record)
+      : await this.conversation(record);
     if ("fail" in conversation) return conversation;
     const role = record.role === "worker" ? "worker" : "manager";
     return {
-      start: { argv: [...launch.argv, "--resume", conversation.id], cwd: launch.cwd, env: { ...launch.env }, prompt: RESTORE_PROMPT[role] },
+      start: { argv: [...launch.argv, codex ? "resume" : "--resume", conversation.id], cwd: launch.cwd, env: { ...launch.env }, prompt: RESTORE_PROMPT[role] },
     };
   }
 
@@ -440,4 +444,29 @@ export function restoreLines(report: RestoreReport): string[] {
 /** What `--json` prints and the runner's JSON carries under `restore`: raw reasons. */
 export function restoreJson(report: RestoreReport): object {
   return { dryRun: report.dryRun, restored: report.restored, failed: report.failed, skipped: report.skipped };
+}
+
+/** Codex records the thread id and working directory in the first session_meta event. */
+export async function codexConversation(stateDir: string, record: SessionRecord, root = process.env.CODEX_HOME ?? join(homedir(), ".codex")) {
+  const fail = { fail: "no matching Codex session transcript" };
+  const path = (await readActivity(stateDir, record.name).catch(() => undefined))?.transcriptPath;
+  if (!path) return fail;
+  const dir = join(root, "sessions");
+  if (!path.startsWith(dir + "/") || !/^\d{4}\/\d\d\/\d\d\/rollout-[^/]+\.jsonl$/.test(path.slice(dir.length + 1))) return fail;
+  const canonicalRoot = await realpath(root).catch(() => undefined);
+  if (!canonicalRoot || await realpath(path).catch(() => "") !== join(canonicalRoot, path.slice(root.length))) return fail;
+  if (!(await lstat(path).catch(() => undefined))?.isFile()) return fail;
+  const stream = createReadStream(path, { encoding: "utf8", end: 1024 * 1024 });
+  const lines = createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    for await (const line of lines) {
+      const first = JSON.parse(line);
+      const id: unknown = first?.payload?.id;
+      if (first?.type !== "session_meta" || typeof id !== "string" || !UUID.test(id) ||
+          !path.endsWith("-" + id + ".jsonl") || first.payload.cwd !== record.cwd) return fail;
+      return { id };
+    }
+  } catch { return fail; }
+  finally { lines.close(); stream.destroy(); }
+  return fail;
 }

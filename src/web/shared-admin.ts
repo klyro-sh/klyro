@@ -281,6 +281,7 @@ export const SIGNED_CONFIG_PREFIXES = [
   "qualityGate.",
   "sessions.permissionMode",
   "sessions.plugin",
+  "sessions.runtime",
   "sessions.claude",
   "janitor.disposableIgnored",
   "selfImprovement.repo",

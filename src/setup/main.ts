@@ -53,7 +53,7 @@ try {
     state: {
       settings: async () => {
         const { config } = await loadConfig(paths.configFile);
-        return { timeZone: config.timeZone, maxWorkingSessions: config.maxWorkingSessions, inboxPort: config.inbox.port, remoteEnabled: config.remote.enabled };
+        return { runtime: config.sessions.runtime, timeZone: config.timeZone, maxWorkingSessions: config.maxWorkingSessions, inboxPort: config.inbox.port, remoteEnabled: config.remote.enabled };
       },
       passkeyRegistered: async () => (await new PasskeyStore(join(paths.stateDir, "passkey.json")).read()) !== undefined,
       jobsInstalled: async () => (await Promise.all(JOBS.map((job) => scheduler.status(job.name)))).every((status) => status.installed),

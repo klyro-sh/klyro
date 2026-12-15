@@ -26,7 +26,7 @@ export interface Captured {
 
 /** What the wizard reads about this machine; each reader is cheap and makes no change. */
 export interface WizardState {
-  settings(): Promise<{ readonly timeZone: string; readonly maxWorkingSessions: number; readonly inboxPort: number; readonly remoteEnabled: boolean }>;
+  settings(): Promise<{ readonly runtime?: string; readonly timeZone: string; readonly maxWorkingSessions: number; readonly inboxPort: number; readonly remoteEnabled: boolean }>;
   passkeyRegistered(): Promise<boolean>;
   /** Whether every scheduled job is installed. */
   jobsInstalled(): Promise<boolean>;
@@ -139,7 +139,12 @@ export function summary(results: readonly StepResult[]): string {
 
 async function missingTools(deps: WizardDeps): Promise<Tool[]> {
   const missing: Tool[] = [];
-  for (const tool of TOOLS) if ((await deps.run(tool.name, tool.probe)).code === 127) missing.push(tool);
+  const runtime = await deps.state.settings().then(s => s.runtime, () => undefined);
+  for (const candidate of TOOLS) {
+    const tool = candidate.name === "claude" && runtime === "codex"
+      ? { name: "codex", probe: ["--version"], hint: "Install Codex CLI and run codex login" } : candidate;
+    if ((await deps.run(tool.name, tool.probe)).code === 127) missing.push(tool);
+  }
   return missing;
 }
 

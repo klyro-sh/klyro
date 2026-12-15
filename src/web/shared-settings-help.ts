@@ -178,6 +178,21 @@ const CONFIG_HELP: SettingsHelp = {
   },
 
   // ---- Sessions ----
+  "sessions.runtime": {
+    title: "Session runtime",
+    what: "The coding CLI for new managers, workers and triage sessions.",
+    when: "Choose Codex when signed in with codex login and ready to review hooks and command approvals.",
+    default: "claude",
+    options: [
+      { value: "claude", text: "Claude Code with the Klyro plugin." },
+      { value: "codex", text: "Codex CLI with workspace-write and on-request approvals." },
+    ],
+    risk: "high",
+    confirm: { text: "New sessions will use a different sandbox and approval model. Switch runtime?" },
+    takesEffect: "next-session",
+    source: "src/sessions/service.ts",
+    related: ["sessions.plugin", "sessions.claude"],
+  },
   "sessions.claude": {
     title: "Claude Code command",
     what: "The Claude Code CLI Klyro runs for every session: a name on PATH or an absolute path.",

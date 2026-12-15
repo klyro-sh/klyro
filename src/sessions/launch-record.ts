@@ -33,6 +33,7 @@ export type LaunchRecord = z.infer<typeof launchRecordSchema>;
 
 /** What the caller read now, to compare a launch record with. */
 export interface LaunchCurrent {
+  readonly codex?: readonly string[];
   /** `sessions.claude`. */
   readonly claude: string;
   /** `sessions.permissionMode`. */
@@ -91,6 +92,16 @@ function check(record: LaunchRecord, registryRecord: SessionRecord, current: Lau
   const mismatch = refuse(LAUNCH_MISMATCH);
   // 1. The program.
   const [program, ...rest] = record.argv;
+  if (current.codex) {
+    if (JSON.stringify(record.argv) !== JSON.stringify(current.codex) || !record.sandbox) return mismatch;
+    // Reuse the same role, folder, environment and settings checks. No value
+    // parsed out of a persisted Codex command is ever executed independently.
+    const { codex: _, ...base } = current;
+    const argv = [base.claude, "--name", registryRecord.name,
+      ...(base.pluginDir ? ["--plugin-dir", base.pluginDir] : []),
+      "--settings", settingsFile(base.stateDir, registryRecord.name)];
+    return check({ ...record, argv }, registryRecord, { ...base, permissionMode: null, model: null, effort: null, appendSystemPrompt: null });
+  }
   if (program !== current.claude) return mismatch;
   // 2. Known flags as pairs, each once, in launch's order, with --name.
   if (rest.length % 2 !== 0) return mismatch;

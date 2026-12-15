@@ -754,3 +754,24 @@ describe("klyro worker push and fetch", () => {
     expect(EXCLUDED_COMMANDS.some((c) => c.startsWith("git "))).toBe(false);
   });
 });
+
+it("starts a Codex worker on its own branch with the owner approval policy and scoped hooks", async () => {
+  const stateDir = await tempDir();
+  const tmux = new FakeTmux();
+  const svc = new SessionService({
+    tmux, stateDir, workspaces: new FakeWorkspaces(), clock: new FakeClock(),
+    registry: new SessionRegistry(join(stateDir, "sessions.json")),
+    config: parseConfig({ sessions: { runtime: "codex" } }),
+    node: process.execPath, pluginDir: join(import.meta.dirname, "../plugin"),
+    roles: { configDir: stateDir, bin: join(stateDir, "cli.js") },
+    sandbox: { configDir: stateDir, support: async () => ({ ok: true, detail: "fixture" }) },
+  });
+  const { record } = await svc.startWorker(parseIssueRef("o/r#2"));
+  const args = tmux.sessions.get(record.name)!.options.command;
+  expect(args[0]).toBe("codex");
+  expect(args).toContain("workspace-write");
+  expect(args).toContain("on-request");
+  expect(args).not.toContain("--plugin-dir");
+  expect(args.at(-1)).toContain("klyro/2");
+  expect((await svc.launchCurrent(record)).codex).toEqual(args.slice(0, -2));
+});

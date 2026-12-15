@@ -58,6 +58,7 @@ export const configSchema = z.strictObject({
   sessions: z
     .strictObject({
       /** The Claude Code CLI to run; a name on PATH or an absolute path. */
+      runtime: z.enum(["claude", "codex"]).default("claude"),
       claude: z.string().min(1).default("claude"),
       /** Passed as `--permission-mode`; unset leaves Claude Code's own default. */
       permissionMode: z.enum(PERMISSION_MODES).nullable().default(null),

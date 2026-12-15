@@ -27,6 +27,7 @@ import {
 import type { Workspaces } from "./git.js";
 import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
+import { codexCommand } from "./codex.js";
 import { buildBaseSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
 
@@ -614,6 +615,7 @@ export class SessionService {
     // A worker may have started small; a restore accepts either pair the owner set.
     const small = role === "worker" ? sessionParams(config, "worker", "small") : undefined;
     return {
+      ...(config.sessions.runtime === "codex" ? { codex: await codexArgv(deps, role, plugin ?? undefined, additions) } : {}),
       claude: config.sessions.claude,
       permissionMode: config.sessions.permissionMode,
       sandbox: (settings.sandbox as { enabled?: boolean } | undefined)?.enabled === true,
@@ -733,7 +735,7 @@ export class SessionService {
     const settings = input.settings ?? await writeSessionSettings(this.deps, input.name, input.role);
     const additions = await this.additions(input.role);
     const plugin = sessions.plugin ? await this.plugin() : undefined;
-    const claude = [
+    const claude = sessions.runtime === "codex" ? await codexArgv(this.deps, input.role, plugin, additions) : [
       sessions.claude,
       "--name",
       input.name,
@@ -797,7 +799,13 @@ export class SessionService {
 }
 
 /** What the bottom of a running session's screen says: a trust prompt, another menu, or neither. */
+async function codexArgv(deps: SessionServiceDeps, role: Role, plugin: string | undefined, additions: string) {
+  if (!plugin || !deps.node || !deps.roles) throw new SessionError("Codex needs Klyro's plugin and hook paths");
+  return codexCommand(role, plugin, deps.node, deps.roles.bin, additions);
+}
+
 function screenState(screen: string): SessionState {
+  if (/Would you like to run the following command|Do you trust the contents of this directory|Would you like to make the following edits/i.test(screen.slice(-1500))) return "needs-attention";
   const bottom = screen.trimEnd().split("\n").slice(-25).join("\n");
   if (TRUST_PROMPT.test(bottom)) return "needs-trust";
   if (MENU_PROMPT.test(bottom)) return "needs-attention";
@@ -821,6 +829,12 @@ function hadTurn(activity: { readonly event: string; readonly at: string } | und
  */
 export async function sessionSettingsJson(deps: SessionServiceDeps, _name: string, role: Role): Promise<Record<string, unknown>> {
   const { sandbox: host, config, stateDir } = deps;
+  if (config.sessions.runtime === "codex") {
+    if (!config.sessions.plugin) throw new SessionError("Codex requires the Klyro role files");
+    const support = await host?.support();
+    if (!support?.ok) throw new SessionError(support?.detail ?? "No Codex readiness probe");
+    return { runtime: "codex", sandbox: { enabled: true }, mode: "workspace-write", approval: "untrusted" };
+  }
   const options = config.sessions.sandbox;
   const { autoCompactPercent, remoteControl } = config.sessions[role];
   if (host === undefined || !options.enabled) return buildBaseSettings({ autoCompactPercent, remoteControl });
