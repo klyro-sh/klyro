@@ -23,7 +23,6 @@ import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService, type TmuxHost } from "../src/sessions/service.js";
 import type { NamedKey, NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import { parseBrief, withBrief } from "../src/tickets/brief.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { sampleDecision } from "./decision-fixtures.js";
@@ -252,7 +251,7 @@ async function trustWorld() {
   await state.write(current, clock.now());
 
   // The worker for Zed/App#10 at the prompt in its own worktree.
-  const folder = worktreePathIn(stateDir, parseIssueRef("Zed/App#10"));
+  const folder = worktreePathIn(stateDir, parseTicketRef("Zed/App#10"));
   await mkdir(folder, { recursive: true });
   await sessions.put({
     name: WORKER,

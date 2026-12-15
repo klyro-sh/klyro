@@ -41,8 +41,8 @@ import {
 } from "../src/sessions/service.js";
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
-import { formatIssueRef, type IssueRef, parseIssueRef, toTicketRef } from "../src/tickets/ref.js";
-import { formatTicketRef, parseTicketRef } from "../src/refs.js";
+import { githubParts } from "../src/github/refs.js";
+import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { projectFolderName } from "../src/transcripts.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -75,23 +75,23 @@ class FakeTmux implements TmuxHost {
   }
 }
 
-const TRACK = parseIssueRef("o/r#1");
-const TICKET = parseIssueRef("o/r#12");
+const TRACK = parseTicketRef("o/r#1");
+const TICKET = parseTicketRef("o/r#12");
 
-function ticket(ref: IssueRef, over: Partial<Ticket> = {}): Ticket {
-  return { ref: toTicketRef(ref), title: "t", url: "", closed: false, status: "working", labels: [], blockedBy: [], blockersUnread: 0, askBeforeMerge: false, ...over };
+function ticket(ref: TicketRef, over: Partial<Ticket> = {}): Ticket {
+  return { ref: ref, title: "t", url: "", closed: false, status: "working", labels: [], blockedBy: [], blockersUnread: 0, askBeforeMerge: false, ...over };
 }
 
 type Result = Awaited<ReturnType<TrackReader["readAll"]>>[number];
 
-function trackResult(ref: IssueRef, tickets: Ticket[], over: { closed?: boolean; fresh?: boolean } = {}): Result {
-  const track = { ref: toTicketRef(ref), title: "track", url: "", closed: over.closed ?? false, labelled: true, tickets, ticketsTruncated: false } as unknown as Track;
-  const entry = { ref: toTicketRef(ref), addedAt: "2026-12-01T00:00:00.000Z", switches: {} } as Result["entry"];
+function trackResult(ref: TicketRef, tickets: Ticket[], over: { closed?: boolean; fresh?: boolean } = {}): Result {
+  const track = { ref: ref, title: "track", url: "", closed: over.closed ?? false, labelled: true, tickets, ticketsTruncated: false } as unknown as Track;
+  const entry = { ref: ref, addedAt: "2026-12-01T00:00:00.000Z", switches: {} } as Result["entry"];
   return { entry, view: { entry, track, fresh: over.fresh ?? true } };
 }
 
-function trackError(ref: IssueRef, message: string): Result {
-  return { entry: { ref: toTicketRef(ref), addedAt: "2026-12-01T00:00:00.000Z", switches: {} } as Result["entry"], error: new Error(message) };
+function trackError(ref: TicketRef, message: string): Result {
+  return { entry: { ref: ref, addedAt: "2026-12-01T00:00:00.000Z", switches: {} } as Result["entry"], error: new Error(message) };
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -104,10 +104,10 @@ async function world(config: Record<string, unknown> = {}, extra: Partial<Sessio
   const clock = new FakeClock();
   const paths = new Workspaces(noRun, stateDir);
   const workspaces = {
-    ensureWorktree: async (ref: IssueRef) => {
+    ensureWorktree: async (ref: TicketRef) => {
       const path = paths.worktreePath(ref);
       await mkdir(path, { recursive: true });
-      return { repoDir: paths.repoDir(ref.owner, ref.repo), path, branch: `klyro/${ref.number}` };
+      return { repoDir: paths.repoDir(githubParts(ref).owner, githubParts(ref).repo), path, branch: `klyro/${githubParts(ref).number}` };
     },
     removeWorktree: async () => {},
   };
@@ -152,7 +152,7 @@ async function world(config: Record<string, unknown> = {}, extra: Partial<Sessio
   };
 
   /** Starts a session, gives it a conversation, then ends its tmux session: it is gone. */
-  const gone = async (role: "worker" | "manager", ref: IssueRef = role === "worker" ? TICKET : TRACK, options: { track?: IssueRef | null } = {}) => {
+  const gone = async (role: "worker" | "manager", ref: TicketRef = role === "worker" ? TICKET : TRACK, options: { track?: TicketRef | null } = {}) => {
     const track = options.track === null ? undefined : (options.track ?? TRACK);
     const view = role === "worker" ? await svc.startWorker(ref, track !== undefined ? { track } : {}) : await svc.startManager(ref);
     const name = view.record.name;
@@ -226,7 +226,7 @@ describe("restore: starts what a reboot ended", () => {
   it("starts a restored worker even when maxWorkingSessions workers are live", async () => {
     const w = await world({ maxWorkingSessions: 1 });
     const { name } = await w.gone("worker");
-    const other = parseIssueRef("o/r#13");
+    const other = parseTicketRef("o/r#13");
     await w.svc.startWorker(other, { track: TRACK });
     w.setResults([trackResult(TRACK, [ticket(TICKET), ticket(other)])]);
     w.tmux.started.length = 0;
@@ -279,16 +279,16 @@ it("still reports what it restored when restore.json cannot be written", async (
 describe("restore: silent skips", () => {
   it("starts and reports none of: running, exited, triage, an exited.json of this run, an exit or logout of this run", async () => {
     const w = await world();
-    const running = await w.svc.startManager(parseIssueRef("o/r#2"));
-    const exited = await w.svc.startManager(parseIssueRef("o/r#3"));
+    const running = await w.svc.startManager(parseTicketRef("o/r#2"));
+    const exited = await w.svc.startManager(parseTicketRef("o/r#3"));
     w.tmux.sessions.set(exited.record.name, { name: exited.record.name, alive: false, exitCode: 0, createdAt: "" });
     await w.svc.startTriage("triage");
     w.tmux.sessions.delete(TRIAGE_SESSION);
-    const marked = await w.gone("manager", parseIssueRef("o/r#4"));
+    const marked = await w.gone("manager", parseTicketRef("o/r#4"));
     await writeFile(exitedFile(w.stateDir, marked.name), JSON.stringify({ at: iso(w.clock.now()), startedAt: marked.record.startedAt }));
-    const quit = await w.gone("manager", parseIssueRef("o/r#5"));
+    const quit = await w.gone("manager", parseTicketRef("o/r#5"));
     await w.activity(quit.name, { event: "session-end", message: "prompt_input_exit", transcriptPath: quit.file });
-    const logout = await w.gone("manager", parseIssueRef("o/r#6"));
+    const logout = await w.gone("manager", parseTicketRef("o/r#6"));
     await w.activity(logout.name, { event: "session-end", message: "logout", transcriptPath: logout.file });
     w.tmux.started.length = 0;
     const report = await w.restore().run({ dryRun: false });
@@ -344,13 +344,13 @@ describe("restore: silent skips", () => {
 
   it("restores a session whose logout is from an earlier run, and one whose exited.json is older or unreadable", async () => {
     const w = await world();
-    const early = await w.gone("manager", parseIssueRef("o/r#2"));
+    const early = await w.gone("manager", parseTicketRef("o/r#2"));
     await writeFile(activityFile(w.stateDir, early.name), JSON.stringify({ event: "session-end", message: "logout", at: "2020-01-01T00:00:00.000Z", transcriptPath: early.file }));
-    const older = await w.gone("manager", parseIssueRef("o/r#3"));
+    const older = await w.gone("manager", parseTicketRef("o/r#3"));
     await writeFile(exitedFile(w.stateDir, older.name), JSON.stringify({ at: "2020-01-01T00:00:00.000Z", startedAt: "2020-01-01T00:00:00.000Z" }));
-    const broken = await w.gone("manager", parseIssueRef("o/r#4"));
+    const broken = await w.gone("manager", parseTicketRef("o/r#4"));
     await writeFile(exitedFile(w.stateDir, broken.name), "{not json");
-    w.setResults([2, 3, 4].map((n) => trackResult(parseIssueRef(`o/r#${n}`), [])));
+    w.setResults([2, 3, 4].map((n) => trackResult(parseTicketRef(`o/r#${n}`), [])));
     const report = await w.restore().run({ dryRun: false });
     expect(report.restored.map((r) => r.session).sort()).toEqual([early.name, older.name, broken.name].sort());
   });
@@ -475,7 +475,7 @@ describe("restore: reported reasons", () => {
   });
 
   describe("tracks and tickets", () => {
-    const other = parseIssueRef("o/r#2");
+    const other = parseTicketRef("o/r#2");
     const cases: Array<[string, () => Result[], string]> = [
       ["the ticket on no track", () => [trackResult(TRACK, [])], "its ticket is on no track Klyro reads"],
       ["the ticket on no track while another track is stale", () => [trackResult(TRACK, []), trackResult(other, [], { fresh: false })], "GitHub is rate limited; its track was not read fresh"],
@@ -617,7 +617,7 @@ describe("restore --dry-run", () => {
     const ok = await w.gone("worker");
     const bad = await w.gone("manager");
     await rm(bad.record.cwd, { recursive: true });
-    const exited = await w.svc.startManager(parseIssueRef("o/r#3"));
+    const exited = await w.svc.startManager(parseTicketRef("o/r#3"));
     w.tmux.sessions.set(exited.record.name, { name: exited.record.name, alive: false, exitCode: 1, createdAt: "" });
     await w.svc.startTriage("triage");
     w.tmux.sessions.delete(TRIAGE_SESSION);
@@ -831,7 +831,7 @@ describe("awaitsRestore agrees with a restore dry run", () => {
     const tracks = new Map(results.map((r) => [formatTicketRef(r.entry.ref).toLowerCase(), r.view?.track.closed === true]));
     const view = (await w.svc.list({ record: false })).find((v) => v.record.name === g.name);
     expect(view?.state).toBe("gone");
-    const waiting = await awaitsRestore(w.stateDir, view as SessionView, { track: formatIssueRef(TRACK), status: arranged.status ?? "working", closed: false }, tracks);
+    const waiting = await awaitsRestore(w.stateDir, view as SessionView, { track: formatTicketRef(TRACK), status: arranged.status ?? "working", closed: false }, tracks);
     expect({ restores, waiting }).toEqual({ restores: waits, waiting: waits });
   });
 });

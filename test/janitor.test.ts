@@ -16,12 +16,11 @@ import { activityFile, recordActivity } from "../src/sessions/activity.js";
 import { awaitsRestore } from "../src/sessions/restore.js";
 import { exitedFile, SessionService, type SessionState, type SessionView } from "../src/sessions/service.js";
 import type { TrackEntry } from "../src/tracks/registry.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
 import { parseTicketRef, type TicketRef } from "../src/refs.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 const DAY = 24 * 60 * 60_000;
-const name = (ref: string) => SessionService.nameFor("worker", parseIssueRef(ref));
+const name = (ref: string) => SessionService.nameFor("worker", parseTicketRef(ref));
 /** A fake commit id: git ids are 40 hex digits. */
 const sha = (s: string) => s.padEnd(40, "0");
 
@@ -870,11 +869,11 @@ describe("Janitor against real git", () => {
     const marker = join(stateDir, "pwned");
     await trap(join(repo, ".git", "hooks", "post-checkout"), marker);
     const ws = new Workspaces(run, stateDir);
-    await ws.ensureWorktree(parseIssueRef("o/r#5"));
+    await ws.ensureWorktree(parseTicketRef("o/r#5"));
     expect(await exists(join(stateDir, "worktrees", "o", "r", "5", ".gitignore"))).toBe(true);
     expect(await exists(marker)).toBe(false);
     await g(repo, "config", "core.hooksPath", join(stateDir, "hooks"));
-    await expect(ws.ensureWorktree(parseIssueRef("o/r#6"))).rejects.toThrow(/sets core.hookspath/);
+    await expect(ws.ensureWorktree(parseTicketRef("o/r#6"))).rejects.toThrow(/sets core.hookspath/);
   });
 });
 

@@ -28,7 +28,7 @@ import type { JobSpec, Scheduler } from "../src/platform/types.js";
 import { SessionRestore } from "../src/sessions/restore.js";
 import { SessionService, type SessionView } from "../src/sessions/service.js";
 import { briefHash, parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/brief.js";
-import { formatIssueRef, parseIssueRef, type IssueRef } from "../src/tickets/ref.js";
+import { parseIssueRef } from "../src/tickets/ref.js";
 import { githubParts } from "../src/github/refs.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
@@ -86,7 +86,7 @@ async function world(
   });
   const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
   const sessions: SessionView[] = [];
-  const started: IssueRef[] = [];
+  const started: TicketRef[] = [];
   /** The track each worker was started on, as `owner/repo#n`. */
   const startedOn: Array<string | undefined> = [];
   /** The options each worker was started with, track as `owner/repo#n`. */
@@ -111,13 +111,13 @@ async function world(
       stops.push({ name, keepWorktree: options.keepWorktree === true });
       return view;
     },
-    startWorker: async (ref: IssueRef, options: { track?: IssueRef; size?: "small" } = {}) => {
+    startWorker: async (ref: TicketRef, options: { track?: TicketRef; size?: "small" } = {}) => {
       if (startError) throw startError;
       started.push(ref);
-      startOptions.push({ ...(options.track !== undefined ? { track: formatIssueRef(options.track) } : {}), ...(options.size !== undefined ? { size: options.size } : {}) });
-      startedOn.push(options.track !== undefined ? formatIssueRef(options.track) : undefined);
+      startOptions.push({ ...(options.track !== undefined ? { track: formatTicketRef(options.track) } : {}), ...(options.size !== undefined ? { size: options.size } : {}) });
+      startedOn.push(options.track !== undefined ? formatTicketRef(options.track) : undefined);
       const view: SessionView = {
-        record: { name: `w-${ref.number}`, role: "worker", ref: `${ref.owner}/${ref.repo}#${ref.number}`, cwd: "/w", startedAt: new Date(clock.now()).toISOString() },
+        record: { name: `w-${githubParts(ref).number}`, role: "worker", ref: `${githubParts(ref).owner}/${githubParts(ref).repo}#${githubParts(ref).number}`, cwd: "/w", startedAt: new Date(clock.now()).toISOString() },
         state: "running",
       };
       sessions.push(view);
@@ -3790,8 +3790,8 @@ describe("runner CLI overlap hold", () => {
     return { gh, klyro, events, addTrack };
   }
 
-  const view = (ref: IssueRef): SessionView => ({
-    record: { name: `w-${ref.number}`, role: "worker", ref: formatIssueRef(ref), cwd: "/w", startedAt: "2026-12-10T12:00:00.000Z" },
+  const view = (ref: TicketRef): SessionView => ({
+    record: { name: `w-${githubParts(ref).number}`, role: "worker", ref: formatTicketRef(ref), cwd: "/w", startedAt: "2026-12-10T12:00:00.000Z" },
     state: "running",
   });
 

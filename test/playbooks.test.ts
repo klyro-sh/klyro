@@ -9,7 +9,6 @@ import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService } from "../src/sessions/service.js";
 import { BRIEF_END, BRIEF_START, BriefError, BriefMarkerError, briefHash, extractBrief, numberedSteps, parseBrief, renderBrief, SECURITY_TEMPLATE, withBrief } from "../src/tickets/brief.js";
 import { parseReviewRecord, ReviewRecordError } from "../src/tickets/review.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -1950,7 +1949,7 @@ describe("sessions load the plugin", () => {
         pluginDir: "/k/plugin",
         node: "/usr/local/bin/node",
       });
-      await svc.startWorker(parseIssueRef("o/r#2"));
+      await svc.startWorker(parseTicketRef("o/r#2"));
       const [first] = started;
       expect(first?.command.includes("--plugin-dir")).toBe(plugin);
       if (plugin) expect(first?.command.slice(first.command.indexOf("--plugin-dir"), first.command.indexOf("--plugin-dir") + 2)).toEqual(["--plugin-dir", "/k/plugin"]);

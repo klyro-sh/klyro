@@ -12,7 +12,8 @@ import { workerFetch, workerPush } from "../src/commands/sessions.js";
 import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
 import { wasSentByKlyro } from "../src/away.js";
 import { Tmux, type NewSessionOptions, type TmuxSession } from "../src/sessions/tmux.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { githubParts } from "../src/github/refs.js";
+import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import type { KlyroPaths } from "../src/paths.js";
 
@@ -138,9 +139,9 @@ class FakeWorkspaces implements WorkspaceHost {
   readonly removed: Array<{ path: string; force: boolean }> = [];
   readonly ensured: string[] = [];
   dirty = false;
-  async ensureWorktree(ref: ReturnType<typeof parseIssueRef>) {
-    this.ensured.push(`${ref.repo}#${ref.number}`);
-    return { repoDir: `/repos/${ref.repo}`, path: `/wt/${ref.repo}/${ref.number}`, branch: `klyro/${ref.number}` };
+  async ensureWorktree(ref: ReturnType<typeof parseTicketRef>) {
+    this.ensured.push(`${githubParts(ref).repo}#${githubParts(ref).number}`);
+    return { repoDir: `/repos/${githubParts(ref).repo}`, path: `/wt/${githubParts(ref).repo}/${githubParts(ref).number}`, branch: `klyro/${githubParts(ref).number}` };
   }
   async removeWorktree(worktree: { path: string }, force = false) {
     if (this.dirty && !force) throw new Error("contains modified or untracked files, use --force to delete it");
@@ -164,9 +165,9 @@ async function service(config: Record<string, unknown> = {}, extra: Pick<Session
   return { svc, tmux, workspaces, stateDir };
 }
 
-const ticket = parseIssueRef("Octo/App#12");
+const ticket = parseTicketRef("Octo/App#12");
 const W = SessionService.nameFor("worker", ticket);
-const M1 = SessionService.nameFor("manager", parseIssueRef("o/r#1"));
+const M1 = SessionService.nameFor("manager", parseTicketRef("o/r#1"));
 
 describe("SessionService", () => {
   it("reads a session's screen for the stall watchdog without listing sessions, and is undefined when tmux fails", async () => {
@@ -249,7 +250,7 @@ describe("SessionService", () => {
     await svc.stop(W);
     await svc.startWorker(ticket);
     expect(pair(W)).toEqual(["opus", "high"]);
-    await svc.startManager(parseIssueRef("o/r#1"));
+    await svc.startManager(parseTicketRef("o/r#1"));
     await svc.startTriage("go");
     expect(pair(M1)).toEqual(["sonnet", "medium"]);
     expect(pair(TRIAGE_SESSION)).toEqual(["fable", "max"]);
@@ -273,7 +274,7 @@ describe("SessionService", () => {
     }
 
     // A manager gets the deny rules only; its Bash is not sandboxed.
-    await svc.startManager(parseIssueRef("o/r#1"));
+    await svc.startManager(parseTicketRef("o/r#1"));
     const managerSettings = JSON.parse(await readFile(join(stateDir, "sessions", M1, "settings.json"), "utf8"));
     expect(managerSettings.sandbox).toBeUndefined();
     expect(managerSettings.permissions.deny).toContain("Read(~/.aws/**)");
@@ -290,7 +291,7 @@ describe("SessionService", () => {
       throw new Error("docker hung");
     } });
     await svc.startWorker(ticket);
-    await svc.startManager(parseIssueRef("o/r#1"));
+    await svc.startManager(parseTicketRef("o/r#1"));
     await svc.stop(W);
     await svc.stop(M1);
     // Only a worker has a worktree and Docker work to clean.
@@ -332,7 +333,7 @@ describe("SessionService", () => {
     async function started(sessions: Record<string, unknown>) {
       const sandbox = { configDir: "/cfg", support: async () => ({ ok: true, detail: "ok" }) };
       const { svc, stateDir } = await service({ sessions }, { sandbox });
-      await svc.startManager(parseIssueRef("o/r#1"));
+      await svc.startManager(parseTicketRef("o/r#1"));
       await svc.startWorker(ticket);
       await svc.startTriage("go");
       const read = async (name: string) => JSON.parse(await readFile(join(stateDir, "sessions", name, "settings.json"), "utf8")) as Record<string, unknown>;
@@ -364,7 +365,7 @@ describe("SessionService", () => {
 
   it("passes no model, effort or permission mode when nothing is configured", async () => {
     const { svc, tmux, stateDir } = await service();
-    await svc.startManager(parseIssueRef("o/r#1"));
+    await svc.startManager(parseTicketRef("o/r#1"));
     const command = tmux.sessions.get(M1)?.options.command ?? [];
     expect(command.slice(0, 6)).toEqual(["claude", "--name", M1, "--settings", join(stateDir, "sessions", M1, "settings.json"), "--"]);
     expect(command[6]).toMatch(/Klyro manager for the track o\/r#1/);
@@ -383,11 +384,11 @@ describe("SessionService", () => {
   it("keeps running workers under maxWorkingSessions", async () => {
     const { svc, tmux } = await service({ maxWorkingSessions: 1 });
     await svc.startWorker(ticket);
-    await expect(svc.startWorker(parseIssueRef("o/r#2"))).rejects.toThrow(/maxWorkingSessions/);
+    await expect(svc.startWorker(parseTicketRef("o/r#2"))).rejects.toThrow(/maxWorkingSessions/);
     tmux.exit(W, 0);
-    await svc.startWorker(parseIssueRef("o/r#2"));
+    await svc.startWorker(parseTicketRef("o/r#2"));
     // Managers do not count.
-    await svc.startManager(parseIssueRef("o/r#1"));
+    await svc.startManager(parseTicketRef("o/r#1"));
   });
 
   it("finds a session by name or by its issue, and sends to running ones only", async () => {
@@ -426,13 +427,13 @@ describe("SessionService", () => {
     const { svc, tmux } = await service({ maxWorkingSessions: 1 });
     await svc.startWorker(ticket);
     tmux.screens.set(W, "   Yes, I trust this folder and its repository\n");
-    await expect(svc.startWorker(parseIssueRef("o/r#2"))).rejects.toThrow(/maxWorkingSessions/);
+    await expect(svc.startWorker(parseTicketRef("o/r#2"))).rejects.toThrow(/maxWorkingSessions/);
   });
 
   it("gives issues whose readable names match their own session names", async () => {
-    expect(SessionService.nameFor("worker", parseIssueRef("a-b/c#1"))).not.toBe(SessionService.nameFor("worker", parseIssueRef("a/b-c#1")));
-    expect(SessionService.nameFor("worker", parseIssueRef("o/my.repo#3"))).not.toBe(SessionService.nameFor("worker", parseIssueRef("o/my-repo#3")));
-    expect(SessionService.nameFor("worker", parseIssueRef("O/R#3"))).toBe(SessionService.nameFor("worker", parseIssueRef("o/r#3")));
+    expect(SessionService.nameFor("worker", parseTicketRef("a-b/c#1"))).not.toBe(SessionService.nameFor("worker", parseTicketRef("a/b-c#1")));
+    expect(SessionService.nameFor("worker", parseTicketRef("o/my.repo#3"))).not.toBe(SessionService.nameFor("worker", parseTicketRef("o/my-repo#3")));
+    expect(SessionService.nameFor("worker", parseTicketRef("O/R#3"))).toBe(SessionService.nameFor("worker", parseTicketRef("o/r#3")));
     expect(W).toMatch(/^klyro-worker-octo-app-12-[0-9a-f]{6}$/);
   });
 
@@ -523,7 +524,7 @@ describe("Workspaces against real git", () => {
   it("clones once, makes a worktree on klyro/<n> from the default branch, and reuses it", async () => {
     const state = await tempDir();
     const ws = new Workspaces(runner, state);
-    const ref = parseIssueRef("o/r#7");
+    const ref = parseTicketRef("o/r#7");
     const first = await ws.ensureWorktree(ref);
     expect(first).toEqual({ repoDir: join(state, "repos/o/r"), path: join(state, "worktrees/o/r/7"), branch: "klyro/7" });
     const branch = await runProcess("git", ["-C", first.path, "branch", "--show-current"]);
@@ -541,7 +542,7 @@ describe("Workspaces against real git", () => {
   it("refuses to remove a worktree with uncommitted changes unless forced, and keeps the branch", async () => {
     const state = await tempDir();
     const ws = new Workspaces(runner, state);
-    const wt = await ws.ensureWorktree(parseIssueRef("o/r#8"));
+    const wt = await ws.ensureWorktree(parseTicketRef("o/r#8"));
     await mkdir(join(wt.path, "src"));
     await writeFile(join(wt.path, "src", "new.ts"), "x\n");
     await expect(ws.removeWorktree(wt)).rejects.toThrow(/untracked|modified/);
@@ -549,7 +550,7 @@ describe("Workspaces against real git", () => {
     const branches = await runProcess("git", ["-C", wt.repoDir, "branch", "--list", "klyro/8"]);
     expect(branches.stdout).toContain("klyro/8");
     // The kept branch comes back as the worktree on the next start.
-    const again = await ws.ensureWorktree(parseIssueRef("o/r#8"));
+    const again = await ws.ensureWorktree(parseTicketRef("o/r#8"));
     expect(again.path).toBe(wt.path);
   });
 });

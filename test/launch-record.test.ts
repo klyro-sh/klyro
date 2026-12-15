@@ -27,7 +27,8 @@ import {
   type TmuxHost,
 } from "../src/sessions/service.js";
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { githubParts } from "../src/github/refs.js";
+import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 /** A fixture the tests change field by field. */
@@ -66,7 +67,7 @@ async function service(config: Record<string, unknown> = {}, extra: Partial<Pick
   const paths = new Workspaces(noRun, stateDir);
   let dirty = false;
   const workspaces = {
-    ensureWorktree: async (ref: ReturnType<typeof parseIssueRef>) => ({ repoDir: paths.repoDir(ref.owner, ref.repo), path: paths.worktreePath(ref), branch: `klyro/${ref.number}` }),
+    ensureWorktree: async (ref: ReturnType<typeof parseTicketRef>) => ({ repoDir: paths.repoDir(githubParts(ref).owner, githubParts(ref).repo), path: paths.worktreePath(ref), branch: `klyro/${githubParts(ref).number}` }),
     removeWorktree: async () => {
       if (dirty) throw new Error("contains modified or untracked files, use --force to delete it");
     },
@@ -87,9 +88,9 @@ async function readRecord(stateDir: string, name: string): Promise<LaunchRecord>
   return launchRecordSchema.parse(JSON.parse(await readFile(launchRecordFile(stateDir, name), "utf8")));
 }
 
-const ticket = parseIssueRef("Octo/App#12");
+const ticket = parseTicketRef("Octo/App#12");
 const W = SessionService.nameFor("worker", ticket);
-const track = parseIssueRef("o/r#1");
+const track = parseTicketRef("o/r#1");
 const M1 = SessionService.nameFor("manager", track);
 
 describe("launch.json", () => {

@@ -23,7 +23,6 @@ import {
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService } from "../src/sessions/service.js";
 import type { TmuxSession } from "../src/sessions/tmux.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { lastEntryAt, TRANSCRIPT_SCAN_BYTES, type TranscriptFileSystem } from "../src/transcripts.js";
@@ -689,7 +688,7 @@ describe("session service", () => {
       stateDir,
       clock: new FakeClock(T0),
     });
-    const view = await svc.startWorker(parseIssueRef("o/r#2"), { track: parseIssueRef("o/r#1") });
+    const view = await svc.startWorker(parseTicketRef("o/r#2"), { track: parseTicketRef("o/r#1") });
     expect(view.record.track).toBe("o/r#1");
     expect(started[0]?.KLYRO_TRACK).toBe("o/r#1");
     expect(JSON.parse(await readFile(join(stateDir, "sessions.json"), "utf8")).sessions[0].track).toBe("o/r#1");

@@ -6,7 +6,8 @@ import { parseConfig } from "../src/config.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { SessionService, type TmuxHost } from "../src/sessions/service.js";
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { githubParts } from "../src/github/refs.js";
+import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 /** The real prompt of Claude Code 2.1.346, captured with `tmux capture-pane -p -J` at 200x50; only the folder line was replaced. */
@@ -38,8 +39,8 @@ class FakeTmux implements TmuxHost {
 }
 
 class FakeWorkspaces {
-  async ensureWorktree(ref: ReturnType<typeof parseIssueRef>) {
-    return { repoDir: `/repos/${ref.repo}`, path: `/wt/${ref.repo}/${ref.number}`, branch: `klyro/${ref.number}` };
+  async ensureWorktree(ref: ReturnType<typeof parseTicketRef>) {
+    return { repoDir: `/repos/${githubParts(ref).repo}`, path: `/wt/${githubParts(ref).repo}/${githubParts(ref).number}`, branch: `klyro/${githubParts(ref).number}` };
   }
   async removeWorktree() {}
 }
@@ -55,7 +56,7 @@ async function setup() {
   return { stateDir, clock, file, registry, tmux, svc, stored };
 }
 
-const ticket = parseIssueRef("o/r#2");
+const ticket = parseTicketRef("o/r#2");
 const W = SessionService.nameFor("worker", ticket);
 
 /** Writes the session's activity record, as its hooks do: "prompt" is a turn, "start" is not. */
@@ -108,7 +109,7 @@ describe("leftTrustAt", () => {
     tmux.screens.set(W, " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n");
     await svc.list();
     expect(await stored(W)).toBeDefined();
-    const other = parseIssueRef("o/r#3");
+    const other = parseTicketRef("o/r#3");
     const O = SessionService.nameFor("worker", other);
     await svc.startWorker(other);
     await turn(stateDir, O);
@@ -165,7 +166,7 @@ describe("leftTrustAt", () => {
     await svc.startWorker(ticket);
     tmux.screens.set(W, "\n");
     // The second start lists the first worker right after its launch, before Claude Code drew anything.
-    await svc.startWorker(parseIssueRef("o/r#3"));
+    await svc.startWorker(parseTicketRef("o/r#3"));
     expect(await stored(W)).toBeUndefined();
     await turn(stateDir, W, "start");
     await svc.list();
@@ -178,7 +179,7 @@ describe("leftTrustAt", () => {
     expect(await stored(W)).toBeUndefined();
     // Once its hooks record a turn, the list a start runs under the sessions lock sets it.
     await turn(stateDir, W);
-    await svc.startWorker(parseIssueRef("o/r#4"));
+    await svc.startWorker(parseTicketRef("o/r#4"));
     expect(await stored(W)).toBeDefined();
   });
 });

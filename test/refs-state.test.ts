@@ -23,14 +23,13 @@ import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService, type TmuxHost, type WorkspaceHost } from "../src/sessions/service.js";
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import { parseBrief, withBrief } from "../src/tickets/brief.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "state-157");
-const ref = parseIssueRef;
+const ref = parseTicketRef;
 
 /** The fixture copied into fresh config and state folders. */
 async function fixture() {

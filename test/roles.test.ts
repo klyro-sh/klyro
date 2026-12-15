@@ -13,7 +13,7 @@ import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService, TRIAGE_SESSION, type TmuxHost } from "../src/sessions/service.js";
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import { SettingsService } from "../src/settings.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -264,7 +264,7 @@ describe("sessions with role settings", () => {
 
   it("adds nothing for a role without additions, and loads the generated plugin it records while the session runs", async () => {
     const { svc, tmux, registry, stateDir } = await start({ sessions: { agents: { "klyro-gatherer": "haiku" } } });
-    const view = await svc.startManager(parseIssueRef("o/r#1"), { prompt: "go" });
+    const view = await svc.startManager(parseTicketRef("o/r#1"), { prompt: "go" });
     const command = tmux.sessions.get(view.record.name)?.options.command ?? [];
     expect(command).not.toContain("--append-system-prompt");
     const plugin = command[command.indexOf("--plugin-dir") + 1] ?? "";
@@ -274,7 +274,7 @@ describe("sessions with role settings", () => {
 
   it("refuses to start a session whose additions file was edited by hand into something invalid", async () => {
     const { svc } = await start({}, { worker: "bad\u0007bell" });
-    await expect(svc.startWorker(parseIssueRef("o/r#2"), { prompt: "go" })).rejects.toThrow("additions for worker are not valid");
+    await expect(svc.startWorker(parseTicketRef("o/r#2"), { prompt: "go" })).rejects.toThrow("additions for worker are not valid");
   });
 });
 

@@ -27,7 +27,6 @@ import { workerOpenPull } from "../src/sessions/wait-review.js";
 import { SettingsService } from "../src/settings.js";
 import { parseBrief, withBrief } from "../src/tickets/brief.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { projectFolderName } from "../src/transcripts.js";
 import { portalActions } from "../src/web/actions.js";
@@ -37,7 +36,7 @@ import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "state-195");
 /** How this suite makes the refs it hands the sessions layer and its callers. */
-const issue = parseIssueRef;
+const issue = parseTicketRef;
 type Ref = ReturnType<typeof issue>;
 
 function golden(name: string): string {
