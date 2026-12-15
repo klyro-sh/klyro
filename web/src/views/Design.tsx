@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { Table, type TableColumn } from "../components/display";
-import { type DesignToken, hasSample, parseTokens, sampleClass } from "../design-tokens";
+import { type DesignToken, parseTokens, sampleClass, sampleShape } from "../design-tokens";
 import { appliedTheme, onThemeChange } from "../theme";
 import tokensCss from "../tokens.css?raw";
 import "./design.css";
@@ -23,7 +23,15 @@ export function Design() {
     {
       key: "sample",
       header: "Sample",
-      render: (t) => (hasSample(t) ? <span className={`sample ${sampleClass(t)}`} aria-hidden="true">{t.group === "Type" ? "Aa" : null}</span> : null),
+      render: (t) => {
+        const shape = sampleShape(t);
+        if (shape === undefined) return null;
+        return (
+          <span className={`sample ${shape} ${sampleClass(t)}`} aria-hidden="true">
+            {t.group === "Type" ? "Aa" : null}
+          </span>
+        );
+      },
     },
     { key: "light", header: theme === "light" ? "Light (shown)" : "Light", render: (t) => <code>{t.light}</code> },
     { key: "dark", header: theme === "dark" ? "Dark (shown)" : "Dark", render: (t) => <code>{t.dark}</code> },

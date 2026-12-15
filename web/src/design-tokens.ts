@@ -16,13 +16,23 @@ export interface DesignToken {
 
 const DARK_SELECTOR = ':root[data-theme="dark"]';
 
-/** The body of the first block whose selector is exactly `selector`, or "" when there is none. */
+/**
+ * The body of the first block whose selector is exactly `selector`, or "" when there is none.
+ * It ends at the first `}` outside a comment, so a `}` inside a heading comment does not cut it short.
+ */
 function blockBody(css: string, selector: string): string {
   const open = `${selector} {`;
   const start = css.indexOf(open);
   if (start < 0) return "";
-  const end = css.indexOf("}", start);
-  return css.slice(start + open.length, end < 0 ? undefined : end);
+  const from = start + open.length;
+  let i = from;
+  while (i < css.length && css[i] !== "}") {
+    if (css.startsWith("/*", i)) {
+      const close = css.indexOf("*/", i + 2);
+      i = close < 0 ? css.length : close + 2;
+    } else i++;
+  }
+  return css.slice(from, i);
 }
 
 /** Each custom property declared in a block body, in order, with the last comment before it. */
@@ -61,8 +71,11 @@ export function parseTokens(css: string): DesignToken[] {
   return tokens;
 }
 
-/** The CSS Color 4 named colours; test/design-rules.ts keeps the same list for the literal rule. */
-const NAMED_COLOURS = new Set(
+/**
+ * The CSS Color 4 named colours. test/design-rules.ts keeps the same list for the literal rule, and
+ * Design.test.tsx fails while the two differ: the web bundle does not import from test/.
+ */
+export const NAMED_COLOURS: ReadonlySet<string> = new Set(
   (
     "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue " +
     "chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey " +
@@ -86,16 +99,28 @@ export function isColour(value: string): boolean {
   return /^#[0-9a-f]{3,8}$/.test(v) || /^(rgba?|hsla?)\(/.test(v) || NAMED_COLOURS.has(v);
 }
 
-/** The groups whose every token has a sample; Layers has none, and Other only for a colour. */
-const SAMPLED_GROUPS = new Set(["Colour", "Spacing", "Type", "Radius", "Elevation"]);
+/** The shape of each group's sample, a class in views/design.css; Layers has none. */
+const SAMPLE_SHAPES: Record<string, string> = {
+  Colour: "sample-swatch",
+  Spacing: "sample-bar",
+  Type: "sample-type",
+  Radius: "sample-box",
+  Elevation: "sample-raised",
+};
+
+/** The shape class of a token's sample, or undefined for none: an Other token gets a swatch only for a colour. */
+export function sampleShape(token: DesignToken): string | undefined {
+  const shape = SAMPLE_SHAPES[token.group];
+  if (shape !== undefined) return shape;
+  return token.group === "Other" && isColour(token.light) ? SAMPLE_SHAPES.Colour : undefined;
+}
 
 /** Whether the page shows a sample for this token, through its `.sample--<name>` class in views/design.css. */
 export function hasSample(token: DesignToken): boolean {
-  if (SAMPLED_GROUPS.has(token.group)) return true;
-  return token.group === "Other" && isColour(token.light);
+  return sampleShape(token) !== undefined;
 }
 
-/** The class of a token's sample: `.sample` and the token's name, as in `sample--bg`. */
+/** The token's own sample class: `.sample` and the token's name, as in `sample--bg`. */
 export function sampleClass(token: DesignToken): string {
   return `sample${token.name}`;
 }

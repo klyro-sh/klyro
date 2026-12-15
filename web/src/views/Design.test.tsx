@@ -4,7 +4,7 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CSS_NAMED_COLOURS } from "../../../test/design-rules";
 import { App, viewFor } from "../App";
-import { type DesignToken, isColour, parseTokens } from "../design-tokens";
+import { type DesignToken, isColour, NAMED_COLOURS, parseTokens, sampleShape } from "../design-tokens";
 import { setTheme } from "../theme";
 import tokensCss from "../tokens.css?raw";
 import { Design } from "./Design";
@@ -49,6 +49,15 @@ describe("parseTokens", () => {
       { name: "--only-dark-b", group: "Other", light: "", dark: "2px" },
       { name: "--only-dark-a", group: "Other", light: "", dark: "red" },
     ]);
+  });
+
+  it("reads past a } inside a comment", () => {
+    const css = ":root {\n  /* Colour: not a {block}. */\n  --bg: #fff;\n  --line: #ddd;\n}";
+    expect(parseTokens(css).map((t) => `${t.name} ${t.group}`)).toEqual(["--bg Colour", "--line Colour"]);
+  });
+
+  it("keeps the same named colours as the literal rule", () => {
+    expect([...NAMED_COLOURS].sort()).toEqual([...CSS_NAMED_COLOURS].sort());
   });
 
   it("puts a token before any heading under Other", () => {
@@ -100,10 +109,13 @@ describe("the Design page", () => {
     for (const token of tokens) {
       const sample = within(rowFor(token.name)).getAllByRole("cell")[1]?.querySelector(".sample");
       const rule = new RegExp(`\\.sample${token.name}\\s*\\{[^}]*var\\(${token.name}\\)`).test(designCss);
-      const named = designCss.includes(`.sample${token.name} `);
+      // Any selector naming the class, however it is followed (`{`, `,`, `:hover`, a space).
+      const named = new RegExp(`\\.sample${token.name}(?![\\w-])`).test(designCss);
       if (sampled.has(token.group) || (token.group === "Other" && isColour(token.light))) {
         if (!rule) missing.push(`${token.name}: no .sample${token.name} rule using var(${token.name}) in web/src/views/design.css`);
         expect(sample?.classList.contains(`sample${token.name}`), token.name).toBe(true);
+        expect(sample?.classList.contains(sampleShape(token) ?? ""), token.name).toBe(true);
+        expect(new RegExp(`\\.${sampleShape(token)}\\s*\\{`).test(designCss), `${token.name} shape`).toBe(true);
       } else {
         expect(sample ?? null, token.name).toBeNull();
         expect(named, token.name).toBe(false);

@@ -1,7 +1,9 @@
 /*
- * The /design page (Design.tsx): one sample rule per token, named .sample and the
- * token, such as .sample--bg. A new token needs its rule here unless it is a
- * layer (a z-index shows nothing on its own); Design.test.tsx names any that lacks one.
+ * The /design page (Design.tsx). Each sample takes a shape class for its group
+ * (.sample-swatch, .sample-bar, .sample-type, .sample-box, .sample-raised) and
+ * its own rule, named .sample and the token, such as .sample--bg, that sets the
+ * token. A new token needs its own rule here unless it is a layer (a z-index
+ * shows nothing on its own); Design.test.tsx names any that lacks one.
  * Sample boxes take layout sizes in literals, as docs/design.md allows.
  */
 .design-page section {
@@ -13,185 +15,140 @@
   vertical-align: middle;
 }
 
-.sample--bg {
+.sample-swatch {
   width: 1.5rem;
   height: 1.5rem;
-  background: var(--bg);
   border: 1px solid var(--line);
+}
+
+.sample-bar {
+  height: 0.75rem;
+  background: var(--accent);
+}
+
+.sample-type {
+  line-height: 1;
+}
+
+.sample-box {
+  width: 2rem;
+  height: 1.5rem;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+}
+
+.sample-raised {
+  width: 2rem;
+  height: 1.5rem;
+  background: var(--panel);
+}
+
+.sample--bg {
+  background: var(--bg);
 }
 
 .sample--panel {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--panel);
-  border: 1px solid var(--line);
 }
 
 .sample--text {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--text);
-  border: 1px solid var(--line);
 }
 
 .sample--muted {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--muted);
-  border: 1px solid var(--line);
 }
 
 .sample--line {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--line);
-  border: 1px solid var(--line);
 }
 
 .sample--control-edge {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--control-edge);
-  border: 1px solid var(--line);
 }
 
 .sample--accent {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--accent);
-  border: 1px solid var(--line);
 }
 
 .sample--accent-text {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--accent-text);
-  border: 1px solid var(--line);
 }
 
 .sample--accent-soft {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--accent-soft);
-  border: 1px solid var(--line);
 }
 
 .sample--good {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--good);
-  border: 1px solid var(--line);
 }
 
 .sample--good-soft {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--good-soft);
-  border: 1px solid var(--line);
 }
 
 .sample--warn {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--warn);
-  border: 1px solid var(--line);
 }
 
 .sample--warn-soft {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--warn-soft);
-  border: 1px solid var(--line);
 }
 
 .sample--bad {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--bad);
-  border: 1px solid var(--line);
 }
 
 .sample--bad-soft {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--bad-soft);
-  border: 1px solid var(--line);
 }
 
 .sample--knob {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--knob);
-  border: 1px solid var(--line);
 }
 
 .sample--term-bg {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--term-bg);
-  border: 1px solid var(--line);
 }
 
 .sample--term-fg {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--term-fg);
-  border: 1px solid var(--line);
 }
 
 .sample--backdrop {
-  width: 1.5rem;
-  height: 1.5rem;
   background: var(--backdrop);
-  border: 1px solid var(--line);
 }
 
 .sample--space-1 {
   width: var(--space-1);
-  height: 0.75rem;
-  background: var(--accent);
 }
 
 .sample--space-2 {
   width: var(--space-2);
-  height: 0.75rem;
-  background: var(--accent);
 }
 
 .sample--space-3 {
   width: var(--space-3);
-  height: 0.75rem;
-  background: var(--accent);
 }
 
 .sample--space-4 {
   width: var(--space-4);
-  height: 0.75rem;
-  background: var(--accent);
 }
 
 .sample--space-5 {
   width: var(--space-5);
-  height: 0.75rem;
-  background: var(--accent);
 }
 
 .sample--space-6 {
   width: var(--space-6);
-  height: 0.75rem;
-  background: var(--accent);
 }
 
 .sample--space-7 {
   width: var(--space-7);
-  height: 0.75rem;
-  background: var(--accent);
 }
 
 .sample--space-8 {
   width: var(--space-8);
-  height: 0.75rem;
-  background: var(--accent);
 }
 
 .sample--font-sans {
@@ -223,47 +180,25 @@
 }
 
 .sample--radius-sm {
-  width: 2rem;
-  height: 1.5rem;
   border-radius: var(--radius-sm);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent);
 }
 
 .sample--radius {
-  width: 2rem;
-  height: 1.5rem;
   border-radius: var(--radius);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent);
 }
 
 .sample--radius-lg {
-  width: 2rem;
-  height: 1.5rem;
   border-radius: var(--radius-lg);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent);
 }
 
 .sample--radius-full {
-  width: 2rem;
-  height: 1.5rem;
   border-radius: var(--radius-full);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent);
 }
 
 .sample--shadow-1 {
-  width: 2rem;
-  height: 1.5rem;
-  background: var(--panel);
   box-shadow: var(--shadow-1);
 }
 
 .sample--shadow-2 {
-  width: 2rem;
-  height: 1.5rem;
-  background: var(--panel);
   box-shadow: var(--shadow-2);
 }
