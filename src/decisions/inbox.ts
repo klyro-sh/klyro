@@ -1,13 +1,12 @@
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import type { EventBus } from "../events/bus.js";
-import { parseIssueRef, sameIssue } from "../tickets/ref.js";
+import { parseTicketRef, sameTicket } from "../refs.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
 import { type BlindPick, type Decision, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
 import { batchKindProblem, batchShapeProblem, checkSignedAnswer, type PasskeyStore, type SignatureCheck, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
 import { DecisionError, type DecisionStore } from "./store.js";
-import { githubParts } from "../github/refs.js";
 
 export interface InboxDeps {
   readonly store: DecisionStore;
@@ -151,7 +150,7 @@ export class Inbox {
     });
     let told = true;
     try {
-      await this.deps.events.append(parseIssueRef(answered.posted.track), [
+      await this.deps.events.append(parseTicketRef(answered.posted.track), [
         {
           type: "decision-answered",
           ...(answered.posted.ticket !== undefined ? { ticket: answered.posted.ticket } : {}),
@@ -201,7 +200,7 @@ export class Inbox {
     for (const decision of answered) {
       const id = decision.posted.id;
       try {
-        await this.deps.events.append(parseIssueRef(decision.posted.track), [
+        await this.deps.events.append(parseTicketRef(decision.posted.track), [
           {
             type: "decision-answered",
             ...(decision.posted.ticket !== undefined ? { ticket: decision.posted.ticket } : {}),
@@ -218,8 +217,8 @@ export class Inbox {
   }
 
   private async requireSignature(decision: Decision): Promise<boolean> {
-    const track = parseIssueRef(decision.posted.track);
-    const entry = (await this.deps.registry.list()).find((e) => sameIssue(githubParts(e.ref), track));
+    const track = parseTicketRef(decision.posted.track);
+    const entry = (await this.deps.registry.list()).find((e) => sameTicket(e.ref, track));
     // Signing stays on unless the track turned it off.
     return entry?.switches.requireSignature !== false;
   }

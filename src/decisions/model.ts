@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { parseIssueRef } from "../tickets/ref.js";
+import { parseTicketRef } from "../refs.js";
 
 /**
  * A question for the owner, posted by a session (or the clerk) instead of
@@ -28,7 +28,7 @@ export const MAX_FACT = 1000;
 const issueRef = z.string().refine(
   (text) => {
     try {
-      parseIssueRef(text);
+      parseTicketRef(text);
       return true;
     } catch {
       return false;

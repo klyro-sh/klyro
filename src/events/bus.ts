@@ -5,8 +5,7 @@ import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
-import { ticketPathSegments } from "../refs.js";
-import { formatIssueRef, type IssueRef, toTicketRef } from "../tickets/ref.js";
+import { formatTicketRef, type TicketRef, ticketPathSegments } from "../refs.js";
 
 /** What happened. Managers read these and decide what to do next. */
 export const EVENT_TYPES = [
@@ -117,7 +116,7 @@ export interface EventBusOptions {
 export class EventBus {
   constructor(private readonly options: EventBusOptions) {}
 
-  async append(track: IssueRef, events: readonly NewEvent[]): Promise<KlyroEvent[]> {
+  async append(track: TicketRef, events: readonly NewEvent[]): Promise<KlyroEvent[]> {
     if (events.length === 0) return [];
     await ensurePrivateDir(this.options.dir);
     const file = this.fileFor(track);
@@ -125,7 +124,7 @@ export class EventBus {
       const existing = await this.readFile(file);
       let next = (existing.at(-1)?.id ?? 0) + 1;
       const at = new Date(this.options.clock.now()).toISOString();
-      const added = events.map((event) => eventSchema.parse({ ...event, id: next++, at, track: formatIssueRef(track) }));
+      const added = events.map((event) => eventSchema.parse({ ...event, id: next++, at, track: formatTicketRef(track) }));
       const all = [...existing, ...added];
       if (all.length > MAX_EVENTS) {
         await writeFileAtomic(file, lines(all.slice(-KEEP_EVENTS)));
@@ -137,7 +136,7 @@ export class EventBus {
   }
 
   /** Events with an id above `after`, oldest first. */
-  async read(track: IssueRef, after = 0): Promise<KlyroEvent[]> {
+  async read(track: TicketRef, after = 0): Promise<KlyroEvent[]> {
     return (await this.readFile(this.fileFor(track))).filter((event) => event.id > after);
   }
 
@@ -145,7 +144,7 @@ export class EventBus {
    * Returns the events after `after`, waiting up to `timeoutMs` for the first
    * one. An empty list means the wait timed out.
    */
-  async wait(track: IssueRef, after: number, timeoutMs: number): Promise<KlyroEvent[]> {
+  async wait(track: TicketRef, after: number, timeoutMs: number): Promise<KlyroEvent[]> {
     await ensurePrivateDir(this.options.dir);
     const waitForChange = this.options.waitForChange ?? watchForChange;
     const deadline = this.options.clock.now() + timeoutMs;
@@ -160,7 +159,7 @@ export class EventBus {
   }
 
   /** The id a reader last took, kept so a manager resumes where it stopped. */
-  async cursor(track: IssueRef): Promise<number> {
+  async cursor(track: TicketRef): Promise<number> {
     try {
       const value = Number((await readFile(this.cursorFile(track), "utf8")).trim());
       return Number.isInteger(value) && value >= 0 ? value : 0;
@@ -170,15 +169,15 @@ export class EventBus {
     }
   }
 
-  async setCursor(track: IssueRef, id: number): Promise<void> {
+  async setCursor(track: TicketRef, id: number): Promise<void> {
     await writeFileAtomic(this.cursorFile(track), `${id}\n`);
   }
 
-  private fileFor(track: IssueRef): string {
+  private fileFor(track: TicketRef): string {
     return join(this.options.dir, `${trackKey(track)}.jsonl`);
   }
 
-  private cursorFile(track: IssueRef): string {
+  private cursorFile(track: TicketRef): string {
     return join(this.options.dir, `${trackKey(track)}.cursor`);
   }
 
@@ -206,8 +205,8 @@ export class EventBus {
 }
 
 /** A file name for a track: `owner__repo__n`, lowercased, with only safe characters. */
-export function trackKey(ref: IssueRef): string {
-  return ticketPathSegments(toTicketRef(ref)).join("__").toLowerCase().replace(/[^a-z0-9_.-]/g, "-");
+export function trackKey(ref: TicketRef): string {
+  return ticketPathSegments(ref).join("__").toLowerCase().replace(/[^a-z0-9_.-]/g, "-");
 }
 
 function lines(events: readonly KlyroEvent[]): string {
