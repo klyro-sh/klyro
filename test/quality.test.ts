@@ -39,7 +39,7 @@ import { hiddenFromStatus, noRepoEnv, openWorktree, type OpenWorktree, safeGitEn
 import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
 import { qualityGateGaps } from "../src/pipeline/clerk.js";
 import { FakeGitHub } from "./fake-github.js";
-import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { FakeClock, fakeRunner, rejectionWithin, tempDir, tempPaths } from "./helpers.js";
 
 const HEAD = "a".repeat(40);
 const MB = "c".repeat(40);
@@ -994,15 +994,7 @@ describe("klyro check report", () => {
       const fifo = join(w.worktree, "fifo.json");
       expect((await runProcess("mkfifo", [fifo])).code).toBe(0);
       // Only the report is timed: a read that waited on the FIFO would never return.
-      const started = performance.now();
-      let timer: NodeJS.Timeout | undefined;
-      const watchdog = new Promise<string>((done) => {
-        timer = setTimeout(() => done("timed out"), 1000);
-      });
-      const refused = await Promise.race([refusal(w, "security", fifo), watchdog]);
-      clearTimeout(timer);
-      expect(refused).toMatch(/is not a regular file/);
-      expect(performance.now() - started).toBeLessThan(1000);
+      expect(await rejectionWithin(w.report("security", fifo), 1000)).toMatch(/is not a regular file/);
     });
 
     it("refuses a secret named in other letter case on a case-insensitive Mac volume", async (context) => {
