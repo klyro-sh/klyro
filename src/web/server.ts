@@ -53,7 +53,7 @@ import { adminCommand, configChangeSigned, switchChangeSigned } from "./shared-a
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
 
 /** Paths the web app handles itself; each serves its index.html. */
-export const APP_ROUTES: ReadonlySet<string> = new Set(["/now", "/decisions", "/shipped", "/settings", "/updates", "/inbox", "/sessions", "/health", "/improve"]);
+export const APP_ROUTES: ReadonlySet<string> = new Set(["/now", "/decisions", "/shipped", "/settings", "/updates", "/inbox", "/sessions", "/health", "/improve", "/design"]);
 
 const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",

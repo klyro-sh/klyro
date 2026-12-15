@@ -6,6 +6,8 @@ The web app (`web/`) is a tool the owner reads many times a day. It should feel 
 
 Every design value lives in one file, [`web/src/tokens.css`](../web/src/tokens.css), as a CSS custom property on `:root`. `web/src/main.tsx` imports it before `styles.css`. Add a token there before you use a new value anywhere else.
 
+The page `/design` shows every token in both themes: its name, a live sample, and its light and dark values, read from `tokens.css` itself. It is not in the header nav. A new token needs its `.sample--<name>` rule in [`web/src/views/design.css`](../web/src/views/design.css) unless it is a layer, and `web/src/views/Design.test.tsx` names any that lacks one.
+
 ### Colour
 
 | Token | Use |

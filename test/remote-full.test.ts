@@ -217,6 +217,7 @@ describe("remote.full off", () => {
       expect([answer.status, answer.json().error], route.id).toEqual([403, NOT_SERVED]);
     }
     expect((await r.call("/now")).status).toBe(404);
+    expect((await r.call("/design")).status).toBe(404);
     // The scenario's step 4: the same send that full mode serves.
     const send = await r.call("/api/v1/sessions/send", { body: { session: "klyro-worker-x", text: "hi" } });
     expect([send.status, send.json().error]).toEqual([403, NOT_SERVED]);
@@ -247,6 +248,14 @@ describe("the page's full-mode signal", () => {
 });
 
 describe("remote.full on", () => {
+  it("serves the app's pages, the design tokens page among them", async () => {
+    const r = await serve({ full: true });
+    for (const path of ["/now", "/design"]) {
+      const page = await r.call(path);
+      expect([path, page.status, page.body]).toEqual([path, 200, "<!doctype html>app"]);
+    }
+  });
+
   it("hands over exactly the 28 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     expect(new Set(Object.keys(r.local.fullRemote))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));

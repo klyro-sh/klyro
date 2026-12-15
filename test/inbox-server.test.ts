@@ -124,7 +124,7 @@ function raw(port: number, path: string, headers: Record<string, string>): Promi
 describe("inbox server", () => {
   it("serves the web app as localhost only, with a strict CSP", async () => {
     const { server, origin } = await serve();
-    for (const path of ["/now", "/decisions", "/shipped", "/settings", "/updates", "/inbox"]) {
+    for (const path of ["/now", "/decisions", "/shipped", "/settings", "/updates", "/inbox", "/design"]) {
       const page = await fetch(`${origin}${path}`);
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("/assets/app-1a2b.js");

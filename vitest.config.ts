@@ -8,5 +8,7 @@ export default defineConfig({
     include: ["test/**/*.test.ts", "web/src/**/*.test.tsx"],
     environment: "node",
     maxWorkers: 2,
+    // Vitest empties every .css import; the /design page and its test read tokens.css?raw and design.css?raw as text, so keep those.
+    css: { include: [/tokens\.css\?raw$/, /views\/design\.css\?raw$/] },
   },
 });

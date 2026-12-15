@@ -9,6 +9,7 @@ import { liveState, onLiveState } from "./live";
 import { appliedTheme, getTheme, onThemeChange, setTheme, THEME_CHOICES, type ThemeChoice } from "./theme";
 import { usePoll } from "./usePoll";
 import { Decisions } from "./views/Decisions";
+import { Design } from "./views/Design";
 import { Health } from "./views/Health";
 import { Improve } from "./views/Improve";
 import { Now } from "./views/Now";
@@ -33,7 +34,9 @@ export const REMOTE_VIEWS = [
   { path: "/decisions", label: "Decisions" },
   { path: "/sessions", label: "Sessions" },
 ] as const;
-type ViewPath = (typeof VIEWS)[number]["path"] | (typeof REMOTE_VIEWS)[number]["path"];
+/** A view the address reaches that the header does not link to: the design tokens reference. */
+const DESIGN = { path: "/design", label: "Design" } as const;
+type ViewPath = (typeof VIEWS)[number]["path"] | (typeof REMOTE_VIEWS)[number]["path"] | typeof DESIGN.path;
 
 /** The page is remote when it is not reached as this machine's loopback. */
 export function isRemote(hostname: string): boolean {
@@ -46,6 +49,7 @@ export function isRemote(hostname: string): boolean {
  */
 export function viewFor(pathname: string, remote = false, full = false): ViewPath {
   if (pathname === "/inbox") return "/decisions";
+  if (pathname === DESIGN.path && (!remote || full)) return DESIGN.path;
   const views: ReadonlyArray<{ path: ViewPath }> = remote && !full ? REMOTE_VIEWS : VIEWS;
   return views.find((v) => v.path === pathname)?.path ?? (remote ? "/decisions" : "/now");
 }
@@ -81,7 +85,7 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
   }, [remote, full]);
 
   useEffect(() => {
-    const label = views.find((v) => v.path === path)?.label ?? "";
+    const label = path === DESIGN.path ? DESIGN.label : (views.find((v) => v.path === path)?.label ?? "");
     document.title = `${label} · Klyro`;
   }, [path, views]);
 
@@ -122,6 +126,7 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
           {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
           {known && path === "/health" && <Health />}
           {known && path === "/improve" && <Improve />}
+          {known && path === "/design" && <Design />}
         </main>
       </div>
     </ActionHost>
