@@ -37,7 +37,6 @@ import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 const FIXTURE = join(import.meta.dirname, "fixtures", "state-195");
 /** How this suite makes the refs it hands the sessions layer and its callers. */
 const issue = parseTicketRef;
-type Ref = ReturnType<typeof issue>;
 
 function golden(name: string): string {
   return join(FIXTURE, "golden", name);
@@ -445,7 +444,7 @@ describe("the first clone and worktree of a ticket", () => {
   it("runs the same programs as on main", async () => {
     const stateDir = await tempDir();
     const runner = fakeRunner(() => ({ code: 0 }));
-    const result = await outcome(() => new Workspaces(runner.run, stateDir).ensureWorktree(issue("Zed/App#10") as Ref));
+    const result = await outcome(() => new Workspaces(runner.run, stateDir).ensureWorktree(issue("Zed/App#10")));
     await expect(stable({ calls: runner.calls, result }, stateDir)).toMatchFileSnapshot(golden("clone.json"));
   });
 });
