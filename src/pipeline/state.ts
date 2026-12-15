@@ -133,8 +133,8 @@ const reviewSeenSchema = z.strictObject({
   reviewAt: z.string(),
   /** Every review thread id seen on this PR. */
   threads: z.array(z.string()),
-  /** Thread ids seen resolved, with the run time each was first seen resolved. */
-  resolved: z.record(z.string(), z.number()),
+  /** Thread ids seen resolved and not reopened since. */
+  resolved: z.array(z.string()),
   /** When the clerk last saw a new review, a new thread or a reopen on this PR; 0 for never. */
   markAt: z.number(),
 });

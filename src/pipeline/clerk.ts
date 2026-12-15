@@ -1155,15 +1155,13 @@ export class TrackRun {
     const entry = this.state.reviewSeen[key];
     const result = { added: [] as string[], reopened: [] as string[] };
     if (entry === undefined) {
-      const resolved: Record<string, number> = {};
-      for (const th of threads) if (th.resolved) resolved[th.id] = this.now;
       this.state.reviewSeen[key] = {
         at: this.now,
         head: pull.headSha,
         review: last?.id ?? "",
         reviewAt: last?.at ?? "",
         threads: threads.map((th) => th.id),
-        resolved,
+        resolved: threads.filter((th) => th.resolved).map((th) => th.id),
         markAt: 0,
       };
       return result;
@@ -1171,6 +1169,7 @@ export class TrackRun {
     // An id change with an older or equal time is a writer's newer verdict exposing an older review, not a new one.
     const newReview = last !== undefined && last.id !== entry.review && laterThan(last.at, entry.reviewAt);
     const seen = new Set(entry.threads);
+    const resolved = new Set(entry.resolved);
     const viewer = this.viewer.toLowerCase();
     for (const th of threads) {
       if (!seen.has(th.id)) {
@@ -1178,14 +1177,14 @@ export class TrackRun {
         seen.add(th.id);
       }
       if (th.resolved) {
-        entry.resolved[th.id] ??= this.now;
-      } else if (entry.resolved[th.id] !== undefined) {
+        resolved.add(th.id);
+      } else if (resolved.delete(th.id)) {
         result.reopened.push(th.id);
-        delete entry.resolved[th.id];
       }
     }
     if (newReview || result.added.length > 0 || result.reopened.length > 0) entry.markAt = this.now;
     entry.threads = [...seen];
+    entry.resolved = [...resolved];
     entry.at = this.now;
     entry.head = pull.headSha;
     // Keep the newest review seen: an approval that exposes an older change request must not key a new event.
