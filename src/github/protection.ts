@@ -1,34 +1,5 @@
+import type { BranchProtection } from "../codehost/codehost.js";
 import type { GitHubClient } from "./client.js";
-
-/** What guards a repo's default branch: classic branch protection and rulesets together. */
-export interface BranchProtection {
-  readonly repo: string;
-  readonly branch: string;
-  /** A pull request is required before anything reaches the branch. */
-  readonly requiresPullRequest: boolean;
-  /** The most approvals any rule requires. */
-  readonly approvals: number;
-  /** How many status checks must pass. */
-  readonly statusChecks: number;
-  /** Set when classic protection could not be read (it needs admin access); rulesets were still read. */
-  readonly classicUnreadable?: string;
-  /** Who can skip the rules: classic protection that does not bind admins, or a ruleset's bypass list. */
-  readonly bypass?: readonly string[];
-}
-
-/** The rules missing from Klyro's bar: a PR, at least one approval, and at least one required check. */
-export function ruleGaps(p: BranchProtection): string[] {
-  const gaps: string[] = [];
-  if (!p.requiresPullRequest) gaps.push("no rule requires a pull request");
-  else if (p.approvals < 1) gaps.push("pull requests need no approval");
-  if (p.statusChecks < 1) gaps.push("no status check is required");
-  return gaps;
-}
-
-/** Who can skip the rules, each as a gap. */
-export function bypassGaps(p: BranchProtection): string[] {
-  return (p.bypass ?? []).map((who) => `${who} can bypass it`);
-}
 
 interface BypassActor {
   readonly actor_type?: string;

@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { bypassGaps, ruleGaps } from "../src/github/protection.js";
+import { bypassGaps, ruleGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
 import { fixText, formatReport, PROTECTION_CACHE_MS, runDoctor, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
 import { SearchCache } from "../src/github/search-cache.js";

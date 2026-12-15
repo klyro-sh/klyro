@@ -1,8 +1,10 @@
+import { join } from "node:path";
+import type { Clock } from "../clock.js";
 import type { TicketRef } from "../refs.js";
 import type { Track } from "../tickets/model.js";
 import type { TicketStatus } from "../tickets/status.js";
 import { readStatus } from "./labels.js";
-import type { ListedTicket, ResultComment, SetStatusOptions, TicketBrief, TicketText, TicketWithParent, Tracker } from "../tracker/tracker.js";
+import type { ListedTicket, ReadCache, ResultComment, SetStatusOptions, TicketBrief, TicketText, TicketWithParent, Tracker } from "../tracker/tracker.js";
 import { fetchViewer, type GitHubClient } from "./client.js";
 import {
   closeIssue,
@@ -22,6 +24,9 @@ import {
   updateIssueBody,
 } from "./issues.js";
 import { ticketFromParts } from "./refs.js";
+import { SearchCache } from "./search-cache.js";
+
+export type { GitHubClient } from "./client.js";
 
 /**
  * The GitHub Issues tracker: each method calls the src/github/issues.ts
@@ -99,4 +104,13 @@ export class GitHubTracker implements Tracker {
   closeTicket(ref: TicketRef): Promise<void> {
     return closeIssue(this.client, ref);
   }
+}
+
+/**
+ * GitHub's read cache: kept answers and the rate-limit pause in
+ * <cacheDir>/graphql. GraphQL reads have their own rate limit, separate from
+ * search's, so they keep their own pause; they need no spacing.
+ */
+export function githubReadCache(cacheDir: string, clock: Clock): ReadCache {
+  return new SearchCache({ dir: join(cacheDir, "graphql"), clock, spacingMs: 0 });
 }

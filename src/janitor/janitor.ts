@@ -8,7 +8,7 @@ import type { EventBus, NewEvent } from "../events/bus.js";
 import type { Runner } from "../exec.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
-import type { SearchCache } from "../github/search-cache.js";
+import type { ReadCache } from "../tracker/tracker.js";
 import type { ClerkState } from "../pipeline/state.js";
 import { readActivity } from "../sessions/activity.js";
 import type { SessionRecord, SessionRegistry } from "../sessions/registry.js";
@@ -874,7 +874,7 @@ export async function cleanEndedSession(
  * copy the GraphQL cache kept of it; no GitHub call. A track with no kept
  * copy, or one that cannot be read, counts as open.
  */
-export async function trackClosures(registry: Pick<TrackRegistry, "list">, cache: Pick<SearchCache, "peek">): Promise<Map<string, boolean>> {
+export async function trackClosures(registry: Pick<TrackRegistry, "list">, cache: Pick<ReadCache, "peek">): Promise<Map<string, boolean>> {
   const out = new Map<string, boolean>();
   for (const entry of await registry.list()) {
     const kept = await cache.peek<TrackJson>(trackKey(entry.ref)).catch(() => undefined);

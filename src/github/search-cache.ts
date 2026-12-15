@@ -4,16 +4,11 @@ import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import { withLock } from "../lock.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
+import { RateLimitedError, type ReadResult } from "../tracker/tracker.js";
 
-export interface SearchResult<T> {
-  readonly value: T;
-  /** False when GitHub was rate limited and this is the last good answer. */
-  readonly fresh: boolean;
-  /** When the value was read from GitHub, ISO 8601. */
-  readonly fetchedAt: string;
-}
+export type SearchResult<T> = ReadResult<T>;
 
-export class GitHubUnavailableError extends Error {
+export class GitHubUnavailableError extends RateLimitedError {
   constructor(
     readonly key: string,
     readonly pausedUntil: number,

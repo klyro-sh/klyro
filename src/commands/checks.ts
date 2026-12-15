@@ -6,7 +6,7 @@ import type { CodeHost, LinkedPull } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
 import { type ContextDeps, createTrackService, signInCodeHosts } from "../context.js";
 import { installationClient, postCheckRun, readAppKey, revokeInstallationToken } from "../github/app.js";
-import type { GitHubClient } from "../github/client.js";
+import type { GitHubClient } from "../github/codehost.js";
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { parseProofResult, proofPlan, proofRefusal, prove, renderProofBlock, settleProof } from "../quality/proof.js";

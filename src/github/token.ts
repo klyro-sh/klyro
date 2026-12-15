@@ -1,3 +1,4 @@
+import { NotSignedInError, SignInTimeoutError } from "../codehost/codehost.js";
 import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
 
@@ -8,7 +9,7 @@ export interface ResolvedToken {
   readonly source: TokenSource;
 }
 
-export class NoTokenError extends Error {
+export class NoTokenError extends NotSignedInError {
   constructor() {
     super("No GitHub token: set GITHUB_TOKEN, or sign in with `gh auth login`.");
     this.name = "NoTokenError";
@@ -19,7 +20,7 @@ export class NoTokenError extends Error {
 const GH_TIMEOUT_MS = 30_000;
 
 /** `gh` was asked and did not answer in time: the owner may well be signed in. */
-export class TokenTimeoutError extends Error {
+export class TokenTimeoutError extends SignInTimeoutError {
   constructor() {
     super(`\`gh auth token\` did not answer within ${GH_TIMEOUT_MS / 1000} seconds`);
     this.name = "TokenTimeoutError";

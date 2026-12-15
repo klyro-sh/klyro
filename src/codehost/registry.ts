@@ -1,4 +1,4 @@
-import type { GitHubClient } from "../github/client.js";
+import type { GitHubClient } from "../github/codehost.js";
 import { GitHubCodeHost } from "../github/codehost.js";
 import type { ChangeRef, ProviderId, TicketRef } from "../refs.js";
 import type { CodeHost } from "./codehost.js";

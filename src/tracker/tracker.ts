@@ -23,6 +23,22 @@ export class StatusConflictError extends Error {
   }
 }
 
+export interface ReadResult<T> {
+  readonly value: T;
+  /** False when GitHub was rate limited and this is the last good answer. */
+  readonly fresh: boolean;
+  /** When the value was read from GitHub, ISO 8601. */
+  readonly fetchedAt: string;
+}
+
+export interface ReadCache {
+  search<T>(key: string, run: () => Promise<T>): Promise<ReadResult<T>>;
+  peek<T>(key: string): Promise<T | undefined>;
+}
+
+/** The tracker is paused and no earlier answer is kept: `rate_limited`, retryable. */
+export class RateLimitedError extends Error {}
+
 export interface TicketWithParent {
   readonly ticket: Ticket;
   readonly parent?: TicketRef;

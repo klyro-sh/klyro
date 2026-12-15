@@ -12,13 +12,11 @@ import { PasskeyStore } from "./decisions/passkey.js";
 import { DecisionStore } from "./decisions/store.js";
 import type { Runner } from "./exec.js";
 import { EventBus } from "./events/bus.js";
-import { createGitHubClient, type GitHubClient, type GitHubClientOptions } from "./github/client.js";
+import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
 import { Clerk } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
 import { ClerkStateStore, healthStalls } from "./pipeline/state.js";
-import { SearchCache } from "./github/search-cache.js";
-import { resolveToken } from "./github/token.js";
 import { Workspaces } from "./sessions/git.js";
 import { SessionRegistry } from "./sessions/registry.js";
 import { SessionRestore } from "./sessions/restore.js";
@@ -28,7 +26,7 @@ import { Tmux } from "./sessions/tmux.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import { TrackRegistry } from "./tracks/registry.js";
 import { TrackService } from "./tracks/service.js";
-import { createTrackers, trackerFor } from "./tracker/registry.js";
+import { createReadCache, createTrackers, trackerFor } from "./tracker/registry.js";
 import { type CodeHosts, codeHostFor, createCodeHosts } from "./codehost/registry.js";
 import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
@@ -70,7 +68,7 @@ export interface ContextDeps {
   /** Klyro's plugin folder; tests pass their own. */
   readonly pluginDir?: string;
   /** Lets tests reach a fake GitHub. */
-  readonly github?: Pick<GitHubClientOptions, "fetch" | "throttle">;
+  readonly github?: Pick<GitHubConnection, "fetch" | "throttle">;
   /** Starts a process that outlives this one; tests pass a fake. Defaults to the platform's. */
   readonly detach?: Platform["detach"];
   /** The folder a command runs in; tests pass their own. Defaults to the process's. */
@@ -295,9 +293,8 @@ export async function createTrackService(deps: ContextDeps): Promise<TrackServic
 }
 
 /** A GitHub client signed in with the owner's token. */
-export async function signIn(deps: ContextDeps): Promise<GitHubClient> {
-  const token = await resolveToken(deps.env, deps.run);
-  return createGitHubClient({ token: token.token, ...deps.github });
+async function signIn(deps: ContextDeps): Promise<GitHubClient> {
+  return (await obtainCredentials(deps.env, deps.run, deps.github)).client;
 }
 
 /** The code hosts, signed in with the owner's token. */
@@ -312,7 +309,7 @@ function trackServiceFor(deps: ContextDeps, client: GitHubClient): TrackService 
     registry: trackRegistry(deps.paths),
     // GraphQL reads have their own rate limit, separate from search's, so
     // they keep their own pause; they need no spacing.
-    cache: new SearchCache({ dir: join(deps.paths.cacheDir, "graphql"), clock, spacingMs: 0 }),
+    cache: createReadCache(deps.paths.cacheDir, clock),
     clock,
   });
 }
@@ -489,7 +486,7 @@ export async function createJanitor(deps: ContextDeps): Promise<{ janitor: Janit
     registry: sessionRegistry(deps.paths),
     clerkState: () => clerkStateStore(deps).read(),
     // The copies restore's track reads keep; read without calling GitHub.
-    tracks: () => trackClosures(trackRegistry(deps.paths), new SearchCache({ dir: join(deps.paths.cacheDir, "graphql"), clock, spacingMs: 0 })),
+    tracks: () => trackClosures(trackRegistry(deps.paths), createReadCache(deps.paths.cacheDir, clock)),
     events: eventBus(deps),
   });
   return { janitor, config };

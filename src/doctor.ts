@@ -4,15 +4,15 @@ import { join } from "node:path";
 import { ConfigError, loadConfig } from "./config.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
-import { type BranchProtection, bypassGaps, readBranchProtection, ruleGaps } from "./github/protection.js";
-import { SearchCache } from "./github/search-cache.js";
+import { type BranchProtection, SignInTimeoutError } from "./codehost/codehost.js";
+import { createCodeHosts } from "./codehost/registry.js";
+import { createReadCache } from "./tracker/registry.js";
 import { type SandboxSupport, sandboxReadiness } from "./sessions/sandbox.js";
 import type { TrackJson } from "./github/ref-json.js";
 import { githubParts } from "./github/refs.js";
 import { TrackRegistry } from "./tracks/registry.js";
 import { trackKey } from "./tracks/service.js";
-import { createGitHubClient, fetchViewer, type GitHubClientOptions } from "./github/client.js";
-import { resolveToken, TokenTimeoutError } from "./github/token.js";
+import { GitHubCodeHost, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
@@ -58,7 +58,7 @@ export interface DoctorDeps {
   /** The clone Klyro runs from; with it, doctor checks the clone and its build are current. */
   readonly root?: string;
   /** Lets tests reach a fake GitHub. */
-  readonly github?: Pick<GitHubClientOptions, "fetch" | "throttle">;
+  readonly github?: Pick<GitHubConnection, "fetch" | "throttle">;
 }
 
 const MIN_NODE: readonly [number, number] = [26, 0];
@@ -354,12 +354,12 @@ async function checkTriage(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
 }
 
 async function checkGitHub(deps: DoctorDeps): Promise<CheckResult> {
-  let token;
+  let credentials;
   try {
-    token = await resolveToken(deps.env, deps.run);
+    credentials = await obtainCredentials(deps.env, deps.run, { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {} });
   } catch (error) {
     // Says nothing about the sign-in, so it must not send the owner to sign in again.
-    if (error instanceof TokenTimeoutError) {
+    if (error instanceof SignInTimeoutError) {
       return { name: "github", status: "warn", detail: `not checked: ${error.message}. The machine may be busy; run the checks again` };
     }
     return {
@@ -370,18 +370,12 @@ async function checkGitHub(deps: DoctorDeps): Promise<CheckResult> {
     };
   }
   return guard("github", async () => {
-    const client = createGitHubClient({
-      token: token.token,
-      ...deps.github,
-      maxRetryAfterSeconds: 0,
-      onWarn: () => {},
-    });
-    const viewer = await fetchViewer(client);
+    const viewer = await new GitHubCodeHost(credentials.client).viewer();
     const { remaining, limit, resetAt } = viewer.rateLimit;
     const low = remaining < limit * 0.1;
     return {
       status: low ? "warn" : "ok",
-      detail: `signed in as ${viewer.login} (token from ${token.source}); ${remaining}/${limit} API points left${low ? `, resets ${resetAt}` : ""}`,
+      detail: `signed in as ${viewer.login} (token from ${credentials.source}); ${remaining}/${limit} API points left${low ? `, resets ${resetAt}` : ""}`,
     };
   });
 }
@@ -513,6 +507,20 @@ interface ProtectionCache {
   readonly repos: Record<string, { readonly at: number; readonly result?: BranchProtection; readonly error?: string }>;
 }
 
+/** The rules missing from Klyro's bar: a PR, at least one approval, and at least one required check. */
+export function ruleGaps(p: BranchProtection): string[] {
+  const gaps: string[] = [];
+  if (!p.requiresPullRequest) gaps.push("no rule requires a pull request");
+  else if (p.approvals < 1) gaps.push("pull requests need no approval");
+  if (p.statusChecks < 1) gaps.push("no status check is required");
+  return gaps;
+}
+
+/** Who can skip the rules, each as a gap. */
+export function bypassGaps(p: BranchProtection): string[] {
+  return (p.bypass ?? []).map((who) => `${who} can bypass it`);
+}
+
 /**
  * Checks that the default branch of every repo a track works in requires a
  * PR, an approval and a status check. The repos are the tracks' own and those
@@ -535,17 +543,17 @@ async function checkBranchProtection(deps: DoctorDeps): Promise<Omit<CheckResult
     return kept === undefined || now - kept.at > (kept.error !== undefined ? PROTECTION_RETRY_MS : PROTECTION_CACHE_MS);
   });
   if (stale.length > 0) {
-    let token;
+    let credentials;
     try {
-      token = await resolveToken(deps.env, deps.run);
+      credentials = await obtainCredentials(deps.env, deps.run, { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {} });
     } catch (error) {
-      return { status: "warn", detail: `not checked: ${error instanceof TokenTimeoutError ? error.message : "no GitHub token"}` };
+      return { status: "warn", detail: `not checked: ${error instanceof SignInTimeoutError ? error.message : "no GitHub token"}` };
     }
-    const client = createGitHubClient({ token: token.token, ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {} });
+    const host = createCodeHosts(credentials.client).github;
     for (const repo of stale) {
       const [owner = "", name = ""] = repo.split("/");
       try {
-        cache.repos[repo] = { at: now, result: await readBranchProtection(client, owner, name) };
+        cache.repos[repo] = { at: now, result: await host.branchProtection(owner, name) };
       } catch (error) {
         cache.repos[repo] = { at: now, error: (error as Error).message };
       }
@@ -609,7 +617,7 @@ async function acceptedBypass(deps: DoctorDeps): Promise<readonly string[]> {
 /** Every repo the registered tracks work in: each track's repo, and its tickets' repos from the last read kept. */
 async function trackRepos(deps: DoctorDeps): Promise<string[]> {
   const entries = await new TrackRegistry(join(deps.paths.configDir, "tracks.json")).list();
-  const cache = new SearchCache({ dir: join(deps.paths.cacheDir, "graphql"), clock: systemClock, spacingMs: 0 });
+  const cache = createReadCache(deps.paths.cacheDir, systemClock);
   const repos = new Set<string>();
   const add = (owner: string, repo: string) => repos.add(`${owner}/${repo}`.toLowerCase());
   for (const entry of entries) {

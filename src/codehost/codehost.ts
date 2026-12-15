@@ -8,6 +8,28 @@ import type { ChangeRef, ProviderId, TicketRef } from "../refs.js";
  * provider.
  */
 
+/** What guards a repo's default branch: classic branch protection and rulesets together. */
+export interface BranchProtection {
+  readonly repo: string;
+  readonly branch: string;
+  /** A pull request is required before anything reaches the branch. */
+  readonly requiresPullRequest: boolean;
+  /** The most approvals any rule requires. */
+  readonly approvals: number;
+  /** How many status checks must pass. */
+  readonly statusChecks: number;
+  /** Set when classic protection could not be read (it needs admin access); rulesets were still read. */
+  readonly classicUnreadable?: string;
+  /** Who can skip the rules: classic protection that does not bind admins, or a ruleset's bypass list. */
+  readonly bypass?: readonly string[];
+}
+
+/** No credentials could be found: `not_signed_in`, not retryable. */
+export class NotSignedInError extends Error {}
+
+/** Asking for credentials took too long: `not_signed_in`, retryable. */
+export class SignInTimeoutError extends Error {}
+
 /** GitHub's combined state of every check run and commit status on a commit. */
 export type ChecksState = "success" | "pending" | "failure" | "none";
 
@@ -146,4 +168,6 @@ export interface CodeHost {
   setStatus(change: ChangeRef, sha: string, status: StatusWrite): Promise<void>;
   /** Merges only while the head is still headSha. */
   merge(change: ChangeRef, headSha: string): Promise<void>;
+  /** Read branch protection (SPEC.md:82): the rules that guard owner/repo's default branch. */
+  branchProtection(owner: string, repo: string): Promise<BranchProtection>;
 }

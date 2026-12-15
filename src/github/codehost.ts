@@ -1,7 +1,10 @@
-import type { CodeHost, LinkedPull, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, CodeHost, LinkedPull, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { Runner } from "../exec.js";
+import type { Env } from "../paths.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import type { ChangeRef, TicketRef } from "../refs.js";
-import { fetchViewer, type GitHubClient } from "./client.js";
+import { createGitHubClient, fetchViewer, type GitHubClient, type GitHubClientOptions, type ViewerInfo } from "./client.js";
+import { readBranchProtection } from "./protection.js";
 import {
   fetchLinkedPulls,
   fetchPullFiles,
@@ -11,6 +14,29 @@ import {
   setPullBody,
   squashMerge,
 } from "./pulls.js";
+import { resolveToken, type TokenSource } from "./token.js";
+
+export type { GitHubClient, ViewerInfo } from "./client.js";
+export type { TokenSource } from "./token.js";
+
+/** How the client reaches GitHub; tests pass a fake fetch. */
+export type GitHubConnection = Pick<GitHubClientOptions, "fetch" | "throttle" | "maxRetryAfterSeconds" | "onWarn">;
+
+/** The owner's sign-in: a client that carries the token, and where the token came from. Never the token itself. */
+export interface GitHubCredentials {
+  readonly client: GitHubClient;
+  readonly source: TokenSource;
+}
+
+/**
+ * Obtain credentials (SPEC.md "Providers"): finds the owner's token and builds
+ * a client with it. The resolved token wins over any `token` a connection
+ * carries. Throws a NotSignedInError or a SignInTimeoutError.
+ */
+export async function obtainCredentials(env: Env, run: Runner, connection: GitHubConnection = {}): Promise<GitHubCredentials> {
+  const token = await resolveToken(env, run);
+  return { client: createGitHubClient({ ...connection, token: token.token }), source: token.source };
+}
 
 /**
  * GitHub as a code host: each method is one call into src/github/pulls.ts,
@@ -52,5 +78,14 @@ export class GitHubCodeHost implements CodeHost {
 
   merge(change: ChangeRef, headSha: string): Promise<void> {
     return squashMerge(this.client, change, headSha);
+  }
+
+  branchProtection(owner: string, repo: string): Promise<BranchProtection> {
+    return readBranchProtection(this.client, owner, repo);
+  }
+
+  /** The signed-in login and GitHub's rate limit; GitHub's alone, so not on CodeHost. */
+  viewer(): Promise<ViewerInfo> {
+    return fetchViewer(this.client);
   }
 }
