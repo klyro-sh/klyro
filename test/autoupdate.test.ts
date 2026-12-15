@@ -9,6 +9,8 @@ import {
   autoFile,
   autoUpdateTick,
   autoUpdateView,
+  checkDue,
+  nextCheckAt,
   readAutoState,
   recordRun,
   redactUrl,
@@ -434,6 +436,17 @@ describe("auto update's state", () => {
     await mkdir(join(stateDir, "update"), { recursive: true });
     await writeFile(autoFile(stateDir), JSON.stringify({ lastCheckAt: "2026-12-10T14:00:00.000Z", skips: 0 }));
     expect((await autoUpdateView(config, stateDir)).nextCheckAt).toBe("2026-12-10T14:30:00.000Z");
+  });
+
+  it("shows the next check at the tick that runs it when the interval is not a multiple of 10 minutes", () => {
+    const state = { lastCheckAt: "2026-12-10T14:00:00.000Z", skips: 0 };
+    expect(nextCheckAt(state, 15)).toBe("2026-12-10T14:20:00.000Z");
+    expect(nextCheckAt(state, 45)).toBe("2026-12-10T14:50:00.000Z");
+    expect(nextCheckAt(state, 10)).toBe("2026-12-10T14:10:00.000Z");
+    // It is the first 10-minute tick at which the check is due, and the tick before it is not.
+    const last = Date.parse(state.lastCheckAt);
+    expect(checkDue(state, 15, last + 20 * 60_000)).toBe(true);
+    expect(checkDue(state, 15, last + 10 * 60_000)).toBe(false);
   });
 
   it("is reported by doctor: off, a failed commit with its fix, and a config that cannot be read", async () => {

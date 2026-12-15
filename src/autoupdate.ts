@@ -8,7 +8,7 @@ import { writeFileAtomic } from "./fsutil.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { firstLine, PREVIOUS_DIR, short, UpdateError } from "./update.js";
 import type { Assert, Matches } from "./web/schema-checks.js";
-import { AUTO_OUTCOMES, type AutoFailed, type AutoLast, type AutoOutcome } from "./web/shared.js";
+import { AUTO_OUTCOMES, AUTO_TICK_MINUTES, type AutoFailed, type AutoLast, type AutoOutcome } from "./web/shared.js";
 import { type AutoUpdateView, type IsAlive, LAUNCH_LOG, UPDATE_FILES, updateDir, updateRunning, UpdatesService, type UpdatesDeps } from "./updates.js";
 
 /**
@@ -132,12 +132,18 @@ export function checkDue(state: AutoState, intervalMinutes: number, now: number)
   return now - last >= intervalMinutes * 60_000 - DUE_SLACK_MS;
 }
 
-/** When the next check is due, as the page shows it; none before the first check. */
+/**
+ * When the next check runs, as the page and the tick show it; none before the first check. The job
+ * ticks every AUTO_TICK_MINUTES from the last check, so this is the first tick at which `checkDue`
+ * holds: 15 minutes after a check at 14:00 is the 14:20 tick, not 14:15.
+ */
 export function nextCheckAt(state: AutoState, intervalMinutes: number): string | undefined {
   if (state.lastCheckAt === undefined) return undefined;
   const last = Date.parse(state.lastCheckAt);
   if (Number.isNaN(last)) return undefined;
-  return new Date(last + intervalMinutes * 60_000).toISOString();
+  const tickMs = AUTO_TICK_MINUTES * 60_000;
+  const ticks = Math.ceil((intervalMinutes * 60_000 - DUE_SLACK_MS) / tickMs);
+  return new Date(last + ticks * tickMs).toISOString();
 }
 
 /**
