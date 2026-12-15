@@ -115,11 +115,6 @@ export function sampleShape(token: DesignToken): string | undefined {
   return token.group === "Other" && isColour(token.light) ? SAMPLE_SHAPES.get("Colour") : undefined;
 }
 
-/** Whether the page shows a sample for this token, through its `.sample--<name>` class in views/design.css. */
-export function hasSample(token: DesignToken): boolean {
-  return sampleShape(token) !== undefined;
-}
-
 /** The token's own sample class: `.sample` and the token's name, as in `sample--bg`. */
 export function sampleClass(token: DesignToken): string {
   return `sample${token.name}`;
