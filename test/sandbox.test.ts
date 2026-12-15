@@ -21,6 +21,14 @@ import { fakeRunner, rejectionWithin, tempDir } from "./helpers.js";
 const base = { stateDir: "/Users/me/.local/state/klyro", configDir: "/Users/me/.config/klyro", allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "owner" } as const;
 
 describe("buildSessionSettings", () => {
+  it("denies a worker its config folder, which holds the GitHub App key, to read and to edit", () => {
+    const deny = (buildSessionSettings({ ...base, role: "worker", sandbox: true, failIfUnavailable: true }).permissions as { deny: string[] }).deny;
+    expect(deny).toContain(`Read(/${base.configDir}/**)`);
+    expect(deny).toContain(`Edit(/${base.configDir}/**)`);
+    const key = `${base.configDir}/github-app.pem`;
+    expect(key.startsWith(`${base.configDir}/`)).toBe(true);
+  });
+
   it("denies credentials and Klyro's secrets to the file tools, with absolute and home-relative patterns only", () => {
     const settings = buildSessionSettings({ ...base, role: "worker", sandbox: true, failIfUnavailable: true });
     const deny = (settings.permissions as { deny: string[] }).deny;
@@ -344,13 +352,13 @@ describe("readCheckFile", () => {
     await expect(readCheckFile("/w/closed.json", list, fsWith({ realpath: failing("EACCES") }), "linux")).rejects.toThrow("/w/closed.json could not be opened (EACCES)");
   });
 
-  const entry = (kind: "file" | "folder" | "link", ino: number) => ({ isFile: () => kind === "file", isDirectory: () => kind === "folder", dev: 1, ino });
+  const entry = (kind: "file" | "folder" | "link", ino: number) => ({ isFile: () => kind === "file", isDirectory: () => kind === "folder", isSymbolicLink: () => kind === "link", dev: 1, ino });
 
   function swapping(second: string, ino: number, checkedIno = 1, folder: (call: number) => ReturnType<typeof entry> = () => entry("folder", 9)): CheckFileSystem {
     let calls = 0;
     let folderCalls = 0;
     const handle: CheckFileHandle = {
-      stat: async () => ({ isFile: () => true, nlink: 1, size: 2, dev: 1, ino: 1 }),
+      stat: async () => ({ isFile: () => true, nlink: 1, size: 2, dev: 1, ino: 1, uid: 501, mode: 0o100600 }),
       read: async () => ({ bytesRead: 0 }),
       close: async () => undefined,
     };

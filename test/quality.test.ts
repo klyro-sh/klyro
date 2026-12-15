@@ -1,4 +1,4 @@
-import { access, link, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { access, chmod, link, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
@@ -38,6 +38,7 @@ import { type ProofPlan, type ProofResult, renderProofBlock } from "../src/quali
 import { hiddenFromStatus, noRepoEnv, openWorktree, type OpenWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
 import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
 import { qualityGateGaps } from "../src/pipeline/clerk.js";
+import { generateKeyPairSync, verify } from "node:crypto";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, rejectionWithin, tempDir, tempPaths } from "./helpers.js";
 
@@ -901,7 +902,7 @@ describe("klyro check report", () => {
       return path;
     };
     const proof = (path: string) => report("proof", path);
-    return { gh, paths, calls, gitDirs, report, file, scenario, scenarioFile, proofFile, proof, home, dir, worktree };
+    return { gh, paths, calls, gitDirs, report, file, scenario, scenarioFile, proofFile, proof, home, dir, worktree, printed: () => output };
   }
 
   it("records settled findings in the PR body and sets the status on the head", async () => {
@@ -1314,6 +1315,225 @@ describe("klyro check report", () => {
     const w = await world({ proof: {} });
     await expect(w.report("prove", await w.proofFile())).rejects.toThrow('--kind must be one of security, review, proof, scenario, not "prove"');
     expect(w.gh.statuses).toEqual([]);
+  });
+
+  describe("with the owner's Klyro GitHub App", () => {
+    const APP_ID = 31337;
+    const APP_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const APP_PEM = APP_KEY.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const appPath = (path: string) => path.startsWith("/app/") || path.includes("/check-runs") || path.includes("/installation");
+    const appRequests = (w: { gh: FakeGitHub }) => w.gh.requests.filter((r) => appPath(r.path));
+    const bodyWrites = (w: { gh: FakeGitHub }) => w.gh.requests.filter((r) => r.method === "PATCH" && /^\/repos\/o\/r\/pulls\/10$/.test(r.path));
+
+    /** A world whose config sets the App id, with the key at `<configDir>/github-app.pem` unless `key` says otherwise. */
+    async function appWorld(options: Parameters<typeof world>[0] & { key?: "valid" | "missing" | "open"; config?: Record<string, unknown> } = {}) {
+      const w = await world(options);
+      await mkdir(w.paths.configDir, { recursive: true });
+      await writeFile(w.paths.configFile, JSON.stringify({ version: 1, github: { checksApp: { id: APP_ID } }, ...options.config }));
+      const keyPath = join(w.paths.configDir, "github-app.pem");
+      if (options.key !== "missing") {
+        const mode = options.key === "open" ? 0o644 : 0o600;
+        await writeFile(keyPath, APP_PEM, { mode });
+        await chmod(keyPath, mode);
+      }
+      return { ...w, keyPath };
+    }
+
+    /** Runs a report, keeping its output, error and what it wrote to stderr. */
+    async function attempt(w: Awaited<ReturnType<typeof world>>, run: () => Promise<{ output: string; failed: boolean }>) {
+      let stderr = "";
+      const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
+        stderr += String(chunk);
+        return true;
+      });
+      try {
+        const done = await run();
+        return { ...done, error: "", stderr };
+      } catch (error) {
+        return { output: w.printed(), failed: true, error: (error as Error).message, stderr };
+      } finally {
+        spy.mockRestore();
+      }
+    }
+
+    /** Every file under a folder, as text. */
+    async function filesUnder(dir: string): Promise<string> {
+      const entries = await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => []);
+      const texts = await Promise.all(entries.filter((e) => e.isFile()).map((e) => readFile(join(e.parentPath, e.name), "utf8").catch(() => "")));
+      return texts.join("\n");
+    }
+
+    /** No key, JWT or installation token in what the report printed, threw, wrote or sent, but the access-token call. */
+    async function expectNoSecrets(w: Awaited<ReturnType<typeof appWorld>>, result: { output: string; error: string; stderr: string }) {
+      const sent = w.gh.requests.filter((r) => !r.path.endsWith("/access_tokens")).map((r) => JSON.stringify(r.body ?? {}));
+      const texts = [result.output, result.error, result.stderr, w.gh.pulls[0]?.body ?? "", ...sent, await filesUnder(w.paths.stateDir), await filesUnder(w.paths.cacheDir)];
+      for (const text of texts) {
+        expect(text).not.toContain("PRIVATE KEY");
+        expect(text).not.toContain("ghs_");
+        expect(text).not.toContain("eyJ");
+      }
+    }
+
+    const lined = (count: number) => Array.from({ length: count }, (_, i) => ({ ...REVIEW_FINDING, id: `R${i + 1}`, line: i + 1 }));
+
+    it("with the App id null, sets every kind's status and makes no App request", async () => {
+      const w = await world({ proof: {}, issue: briefWith(SCENARIO) });
+      await saveScan(w.paths.stateDir, scan(ALL_RAN));
+      expect((await w.report("security", await w.file([REVIEW_FINDING]))).failed).toBe(false);
+      expect((await w.report("review", await w.file([]))).failed).toBe(false);
+      expect((await w.proof(await w.proofFile())).failed).toBe(false);
+      expect((await w.scenario(await w.scenarioFile([PASSED]))).failed).toBe(false);
+      expect(w.gh.statuses.map((s) => s.context)).toEqual(["klyro/security", "klyro/review", "klyro/proof", "klyro/scenario"]);
+      expect(appRequests(w)).toEqual([]);
+    });
+
+    it("posts security as one completed check run with its annotations, signed in as the App, and sets no status", async () => {
+      const w = await appWorld();
+      await saveScan(w.paths.stateDir, scan(ALL_RAN));
+      const three = [
+        { ...REVIEW_FINDING, id: "S1", severity: "critical", line: 1 },
+        { ...REVIEW_FINDING, id: "S2", severity: "medium", line: 2, disposition: { kind: "declined", reason: "Out of scope: the brief leaves it out." } },
+        { ...REVIEW_FINDING, id: "S3", severity: "low", line: 3 },
+      ];
+      const result = await attempt(w, async () => w.report("security", await w.file(three)));
+      expect(result.error).toBe("");
+      expect(result.failed).toBe(false);
+      expect(result.output).toContain("klyro/security check run is success on o/r#10 at aaaaaaa");
+      expect(w.gh.statuses).toEqual([]);
+      expect(w.gh.requests.some((r) => r.path.includes("/statuses/"))).toBe(false);
+      const posts = w.gh.requests.filter((r) => r.method === "POST" && r.path === "/repos/o/r/check-runs");
+      expect(posts).toHaveLength(1);
+      const body = posts[0]?.body ?? {};
+      expect(body).toMatchObject({ name: "klyro/security", head_sha: HEAD, status: "completed", conclusion: "success" });
+      expect(body.details_url).toMatch(/\/o\/r\/pull\/10#security-and-review$/);
+      const output = body.output as { title: string; summary: string; annotations: Array<{ title: string; annotation_level: string }> };
+      expect(w.gh.pulls[0]?.body).toContain(output.summary);
+      expect(output.summary.startsWith("### ")).toBe(true);
+      expect(output.annotations.map((a) => [a.title, a.annotation_level])).toEqual([
+        ["S1 critical", "failure"],
+        ["S2 medium", "warning"],
+        ["S3 low", "notice"],
+      ]);
+      expect(w.gh.requests.filter((r) => r.path.includes("/check-runs") && r.method === "PATCH")).toEqual([]);
+
+      // The access token is for this repo's name alone, with checks: write only.
+      const tokenCall = w.gh.requests.find((r) => r.path === `/app/installations/${w.gh.appInstallationId}/access_tokens`);
+      expect(JSON.stringify(tokenCall?.body)).toBe('{"repositories":["r"],"permissions":{"checks":"write"}}');
+
+      // The JWT for the App calls, the installation token for the run, the owner's token for the PR body.
+      const jwtOf = (r: { authorization?: string } | undefined) => (r?.authorization ?? "").replace(/^bearer /i, "");
+      for (const call of [w.gh.requests.find((r) => r.path === "/repos/o/r/installation"), tokenCall]) {
+        const [header = "", payload = "", signature = ""] = jwtOf(call).split(".");
+        expect(verify("RSA-SHA256", Buffer.from(`${header}.${payload}`), APP_KEY.publicKey, Buffer.from(signature, "base64url"))).toBe(true);
+        expect(JSON.parse(Buffer.from(payload, "base64url").toString()).iss).toBe(String(APP_ID));
+      }
+      for (const call of w.gh.requests.filter((r) => r.path.includes("/check-runs"))) expect(call.authorization).toBe(`token ${w.gh.installationToken}`);
+      expect(bodyWrites(w).map((r) => r.authorization)).toEqual(["token t"]);
+      await expectNoSecrets(w, result);
+    });
+
+    it("posts proof as a run without annotations, and keeps scenario a status that never reads the key", async () => {
+      const w = await appWorld({ proof: {} });
+      const proof = await attempt(w, async () => w.proof(await w.proofFile()));
+      expect(proof.failed).toBe(false);
+      expect(w.gh.checkRuns.map((r) => [r.name, r.status, r.conclusion, r.output.annotations.length])).toEqual([["klyro/proof", "completed", "success", 0]]);
+      expect(w.gh.statuses).toEqual([]);
+      await expectNoSecrets(w, proof);
+
+      const s = await appWorld({ issue: briefWith(SCENARIO), key: "missing" });
+      expect((await s.scenario(await s.scenarioFile([PASSED]))).failed).toBe(false);
+      expect(s.gh.statuses.map((x) => [x.context, x.state])).toEqual([["klyro/scenario", "success"]]);
+      expect(appRequests(s)).toEqual([]);
+    });
+
+    it("sends more than 50 annotations in batches, and completes the run only with the last one", async () => {
+      const w = await appWorld();
+      const result = await attempt(w, async () => w.report("review", await w.file(lined(120))));
+      expect(result.error).toBe("");
+      const calls = w.gh.checkRunCalls;
+      expect(calls.map((c) => [c.method, (c.body.output as { annotations: unknown[] }).annotations.length, c.body.status, c.body.conclusion])).toEqual([
+        ["POST", 50, "in_progress", undefined],
+        ["PATCH", 50, undefined, undefined],
+        ["PATCH", 20, "completed", "success"],
+      ]);
+      const outputs = calls.map((c) => c.body.output as { title: string; summary: string });
+      for (const output of outputs) expect([output.title, output.summary]).toEqual([outputs[0]?.title, outputs[0]?.summary]);
+      expect(calls[2]?.body.completed_at).toBe("2026-12-10T12:00:00.000Z");
+      expect(w.gh.statuses).toEqual([]);
+      await expectNoSecrets(w, result);
+    });
+
+    it("leaves the run in progress and sets no status when a batch is refused", async () => {
+      const w = await appWorld();
+      w.gh.failCheckRunCall = { index: 2, status: 422 };
+      const result = await attempt(w, async () => w.report("review", await w.file(lined(120))));
+      expect(result.failed).toBe(true);
+      expect(result.error).toMatch(/^GitHub refused the check run \(422\): /);
+      expect(w.gh.checkRuns.map((r) => r.status)).toEqual(["in_progress"]);
+      expect(w.gh.requests.some((r) => r.path.includes("/statuses/"))).toBe(false);
+      await expectNoSecrets(w, result);
+    });
+
+    it("fails closed when the App sign-in or the run is refused", async () => {
+      for (const fail of ["installation", "token"] as const) {
+        const w = await appWorld();
+        await saveScan(w.paths.stateDir, scan(ALL_RAN));
+        if (fail === "installation") w.gh.failInstallation = 404;
+        else w.gh.failAccessToken = 422;
+        const result = await attempt(w, async () => w.report("security", await w.file([REVIEW_FINDING])));
+        expect(result.failed).toBe(true);
+        expect(result.error).toMatch(fail === "installation" ? /^GitHub refused the App sign-in \(404\): / : /^GitHub refused the App sign-in \(422\): /);
+        expect(bodyWrites(w)).toEqual([]);
+        expect(w.gh.requests.some((r) => r.path.includes("/check-runs") || r.path.includes("/statuses/"))).toBe(false);
+        await expectNoSecrets(w, result);
+      }
+      const w = await appWorld();
+      await saveScan(w.paths.stateDir, scan(ALL_RAN));
+      w.gh.failCheckRunCall = { index: 0, status: 422 };
+      const result = await attempt(w, async () => w.report("security", await w.file([REVIEW_FINDING])));
+      expect(result.error).toMatch(/^GitHub refused the check run \(422\): /);
+      expect(w.gh.requests.some((r) => r.path.includes("/statuses/"))).toBe(false);
+      await expectNoSecrets(w, result);
+    });
+
+    it("refuses while sessions are not sandboxed, before writing or asking GitHub anything", async () => {
+      const cases = [
+        [{ sessions: { sandbox: { enabled: false } } }, /^sessions\.sandbox\.enabled is off/],
+        [{ sessions: { sandbox: { whenUnavailable: "guard-only" } } }, /^sessions\.sandbox\.whenUnavailable is "guard-only"/],
+      ] as const;
+      for (const [config, why] of cases) {
+        const w = await appWorld({ config });
+        await saveScan(w.paths.stateDir, scan(ALL_RAN));
+        const result = await attempt(w, async () => w.report("security", await w.file([REVIEW_FINDING])));
+        expect(result.failed).toBe(true);
+        expect(result.error).toMatch(why);
+        expect(bodyWrites(w)).toEqual([]);
+        expect(appRequests(w)).toEqual([]);
+        expect(w.gh.statuses).toEqual([]);
+      }
+    });
+
+    it("refuses a missing key or one others can read, before writing or asking GitHub anything", async () => {
+      for (const [key, why] of [["missing", /is missing or changed while it was read$/], ["open", /can be read or written by others \(mode 0644\); run chmod 600 /]] as const) {
+        const w = await appWorld({ key });
+        await saveScan(w.paths.stateDir, scan(ALL_RAN));
+        const before = w.gh.pulls[0]?.body;
+        const result = await attempt(w, async () => w.report("security", await w.file([REVIEW_FINDING])));
+        expect(result.failed).toBe(true);
+        expect(result.error).toContain(`the GitHub App key ${w.keyPath} `);
+        expect(result.error).toMatch(why);
+        expect(w.gh.pulls[0]?.body).toBe(before);
+        expect(appRequests(w)).toEqual([]);
+        expect(w.gh.statuses).toEqual([]);
+        await expectNoSecrets(w, result);
+      }
+    });
+
+    it("refuses the key as a --file before reading it", async () => {
+      const w = await appWorld();
+      await expect(w.report("security", w.keyPath)).rejects.toThrow(/is a protected Klyro or credential path/);
+      expect(w.gh.requests).toEqual([]);
+    });
   });
 });
 

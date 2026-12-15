@@ -17,7 +17,8 @@ try {
     // A hook of every turn end and notification: recorded without the whole CLI.
   } else if (command === "hook" && hook !== undefined && GUARD_HOOKS.includes(hook)) {
     const [{ runGuardHook }, { resolvePaths }] = await Promise.all([import("./plugin/guard-hook.js"), import("./paths.js")]);
-    const output = runGuardHook(hook, process.env, await readStdin(), resolvePaths().stateDir);
+    const paths = resolvePaths();
+    const output = runGuardHook(hook, process.env, await readStdin(), paths.stateDir, paths.configDir);
     if (output !== "") process.stdout.write(`${output}\n`);
   } else {
     const { buildProgram } = await import("./cli.js");

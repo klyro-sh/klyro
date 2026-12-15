@@ -235,7 +235,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       .command(name)
       .description(name === "guard-bash" ? "Refuse Bash commands a Klyro session must not run" : "Refuse file tool calls on credentials, Klyro's secrets, or a .env file outside the session's folder")
       .action(async () => {
-        const output = runGuardHook(name, deps.env, await io.stdin(), deps.paths.stateDir);
+        const output = runGuardHook(name, deps.env, await io.stdin(), deps.paths.stateDir, deps.paths.configDir);
         if (output !== "") print(output);
       });
   }

@@ -297,6 +297,15 @@ describe("Klyro's code follows the crypto policy", () => {
     expect(checkUsedIn(usesByFile)).toEqual([]);
   });
 
+  it("signs only the GitHub App JWT: createSign(\"RSA-SHA256\") in src/github/app.ts is the only createSign call under src/", async () => {
+    const calls: string[] = [];
+    for (const file of (await sourceFiles()).filter((f) => f.startsWith("src/"))) {
+      const text = stripComments(await readFile(join(ROOT, file), "utf8"), file);
+      for (const m of text.matchAll(/\bcreateSign\s*\(([^)]*)\)/g)) calls.push(`${file} ${m[1]}`);
+    }
+    expect(calls).toEqual(['src/github/app.ts "RSA-SHA256"']);
+  });
+
   it("keeps the policy's allowlist table in step with the inventory", async () => {
     expect(checkPolicyTable(await readFile(POLICY, "utf8"))).toEqual([]);
   });
@@ -312,8 +321,8 @@ describe("Klyro's code follows the crypto policy", () => {
     }
   });
 
-  it("holds the seven entries in order, with ML-DSA-44 quantum-safe", () => {
-    expect(CRYPTO_INVENTORY.map((e) => e.name)).toEqual(["sha256", "CSPRNG", "timingSafeEqual", "ML-DSA-44", "EdDSA", "ES256", "RS256"]);
+  it("holds the eight entries in order, with ML-DSA-44 quantum-safe", () => {
+    expect(CRYPTO_INVENTORY.map((e) => e.name)).toEqual(["sha256", "CSPRNG", "timingSafeEqual", "ML-DSA-44", "EdDSA", "ES256", "RS256", "RSA-SHA256"]);
     expect(CRYPTO_INVENTORY.find((e) => e.name === "ML-DSA-44")?.quantumSafe).toBe(true);
     expect(WEBAUTHN_ALGORITHM_IDS).toEqual([-48, -8, -7, -257]);
   });

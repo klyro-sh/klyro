@@ -105,6 +105,23 @@ export interface FakeRequest {
   readonly operation?: string;
   /** The variables a GraphQL request sent. */
   readonly variables?: Record<string, unknown>;
+  /** The Authorization header a REST request sent. */
+  readonly authorization?: string;
+  /** The JSON body a REST request sent. */
+  readonly body?: Record<string, unknown>;
+}
+
+/** A check run as the App posted it, with the requests that made it. */
+export interface FakeCheckRun {
+  id: number;
+  repo: string;
+  name: string;
+  headSha: string;
+  status: string;
+  conclusion?: string;
+  completedAt?: string;
+  detailsUrl?: string;
+  output: { title?: string; summary?: string; annotations: unknown[] };
 }
 
 export class FakeGitHub {
@@ -134,6 +151,20 @@ export class FakeGitHub {
   failAddLabels = false;
   /** When true, making an issue a sub-issue fails as GitHub does at its limit of sub-issues per parent. */
   subIssueLimit = false;
+  /** The owner's Klyro GitHub App: its installation id and the token it hands out. */
+  appInstallationId = 4242;
+  readonly installationToken = "ghs_FakeInstallationToken0123456789";
+  /** Answers `GET /repos/{o}/{r}/installation` with this status, when set. */
+  failInstallation: number | undefined;
+  /** Answers `POST /app/installations/{id}/access_tokens` with this status, when set. */
+  failAccessToken: number | undefined;
+  /** Answers the nth check-run call (0 the create, then each PATCH) with this status. */
+  failCheckRunCall: { index: number; status: number } | undefined;
+  /** Check runs the App posted, and each call made on them. */
+  readonly checkRuns: FakeCheckRun[] = [];
+  readonly checkRunCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+  private nextCheckRunId = 900;
+
   /** The time the fake stamps on issues it creates. */
   now = "2026-12-10T12:00:00Z";
   /** How many issues `POST /repos/{o}/{r}/issues` created. */
@@ -232,7 +263,13 @@ export class FakeGitHub {
       });
     }
     if (url.pathname === "/graphql") return this.graphql(body);
-    this.requests.push({ method, path: decodeURIComponent(url.pathname) });
+    const authorization = new Headers(init?.headers).get("authorization") ?? undefined;
+    this.requests.push({
+      method,
+      path: decodeURIComponent(url.pathname),
+      ...(authorization !== undefined ? { authorization } : {}),
+      ...(body !== undefined ? { body } : {}),
+    });
     return this.rest(method, decodeURIComponent(url.pathname), body, url.search);
   }) as typeof fetch;
 
@@ -471,6 +508,47 @@ export class FakeGitHub {
       if (pull.state !== "OPEN") return json(405, { message: "Pull Request is not mergeable" });
       pull.state = "MERGED";
       return json(200, { merged: true, sha: "m".repeat(40) });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/installation$/.exec(path);
+    if (m && method === "GET") {
+      if (this.failInstallation !== undefined) return json(this.failInstallation, { message: "Not Found" });
+      return json(200, { id: this.appInstallationId, account: { login: m[1] } });
+    }
+    m = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path);
+    if (m && method === "POST") {
+      if (this.failAccessToken !== undefined) return json(this.failAccessToken, { message: "Validation Failed" });
+      if (Number(m[1]) !== this.appInstallationId) return json(404, { message: "Not Found" });
+      return json(201, { token: this.installationToken, expires_at: "2026-12-10T13:00:00Z", permissions: body?.permissions });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/check-runs(?:\/(\d+))?$/.exec(path);
+    if (m && ((method === "POST" && m[3] === undefined) || (method === "PATCH" && m[3] !== undefined))) {
+      const index = this.checkRunCalls.length;
+      this.checkRunCalls.push({ method, body: body ?? {} });
+      const fail = this.failCheckRunCall;
+      if (fail !== undefined && fail.index === index) return json(fail.status, { message: "Validation Failed" });
+      const output = (body?.output ?? {}) as { title?: string; summary?: string; annotations?: unknown[] };
+      if (method === "POST") {
+        const run: FakeCheckRun = {
+          id: this.nextCheckRunId++,
+          repo: `${m[1]}/${m[2]}`,
+          name: String(body?.name),
+          headSha: String(body?.head_sha),
+          status: String(body?.status ?? "queued"),
+          ...(typeof body?.conclusion === "string" ? { conclusion: body.conclusion } : {}),
+          ...(typeof body?.completed_at === "string" ? { completedAt: body.completed_at } : {}),
+          ...(typeof body?.details_url === "string" ? { detailsUrl: body.details_url } : {}),
+          output: { ...(output.title !== undefined ? { title: output.title } : {}), ...(output.summary !== undefined ? { summary: output.summary } : {}), annotations: [...(output.annotations ?? [])] },
+        };
+        this.checkRuns.push(run);
+        return json(201, { id: run.id, name: run.name, status: run.status });
+      }
+      const run = this.checkRuns.find((r) => r.id === Number(m?.[3]));
+      if (run === undefined) return json(404, { message: "Not Found" });
+      if (typeof body?.status === "string") run.status = body.status;
+      if (typeof body?.conclusion === "string") run.conclusion = body.conclusion;
+      if (typeof body?.completed_at === "string") run.completedAt = body.completed_at;
+      run.output.annotations.push(...(output.annotations ?? []));
+      return json(200, { id: run.id, name: run.name, status: run.status });
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/statuses\/([0-9a-f]{40})$/.exec(path);
     if (m && method === "POST") {

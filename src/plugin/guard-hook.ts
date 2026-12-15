@@ -9,9 +9,9 @@ import { type GuardContext, type GuardInput, guardBash, guardFile } from "./hook
 export const GUARD_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-file"]);
 
 /** The hook's stdout: a deny decision as JSON, or "" when the call may run. Unreadable input counts as empty. */
-export function runGuardHook(hook: string, env: Env, stdin: string, stateDir: string): string {
+export function runGuardHook(hook: string, env: Env, stdin: string, stateDir: string, configDir: string): string {
   const input = parseJson(stdin);
-  const context = guardContext(env, input, stateDir);
+  const context = guardContext(env, input, stateDir, configDir);
   let reason: string | undefined;
   if (hook === "guard-bash") {
     const command = typeof input.tool_input?.command === "string" ? input.tool_input.command : "";
@@ -30,12 +30,13 @@ export function runGuardHook(hook: string, env: Env, stdin: string, stateDir: st
   });
 }
 
-/** Paths the guard resolves against: the session's folder (KLYRO_ROOT), its current folder, home and state. */
-function guardContext(env: Env, input: Partial<GuardInput>, stateDir: string): GuardContext {
+/** Paths the guard resolves against: the session's folder (KLYRO_ROOT), its current folder, home, state and config. */
+function guardContext(env: Env, input: Partial<GuardInput>, stateDir: string, configDir: string): GuardContext {
   const root = env.KLYRO_ROOT;
   return {
     ...(env.HOME !== undefined ? { home: env.HOME } : {}),
     stateDir,
+    configDir,
     ...(root !== undefined && root !== "" ? { root } : {}),
     ...(typeof input.cwd === "string" ? { cwd: input.cwd } : {}),
   };

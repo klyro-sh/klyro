@@ -128,6 +128,13 @@ export const CRYPTO_INVENTORY = [
     quantumSafe: false,
     usedIn: ["src/decisions/passkey.ts"],
   },
+  {
+    name: "RSA-SHA256",
+    primitive: "signature",
+    oid: "1.2.840.113549.1.1.11",
+    quantumSafe: false,
+    usedIn: ["src/github/app.ts"],
+  },
 ] as const satisfies readonly CryptoAlgorithm[];
 
 /**

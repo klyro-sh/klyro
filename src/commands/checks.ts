@@ -3,9 +3,11 @@ import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, createTrackService, signIn } from "../context.js";
+import { installationClient, postCheckRun, readAppKey } from "../github/app.js";
 import { fetchViewer, type GitHubClient } from "../github/client.js";
+import { checkRunOutput } from "../quality/check-run.js";
 import { fetchLinkedPulls, type LinkedPull, readPull, setCommitStatus, setPullBody } from "../github/pulls.js";
-import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
+import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { parseProofResult, proofPlan, proofRefusal, prove, renderProofBlock, settleProof } from "../quality/proof.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
@@ -155,24 +157,61 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     return checked;
   };
 
-  /** Writes the block into the PR body, then sets the status: a passed gate always has its record written down. */
+  /**
+   * With `github.checksApp.id` set, signs in as the owner's Klyro GitHub App
+   * for a security, review or proof report, before anything is written. Any
+   * failure throws: no PR body write, no run and no status, never a fallback
+   * to statuses. Undefined for a scenario report or with the id null.
+   */
+  const appClientFor = async (kind: CheckKind, pull: LinkedPull): Promise<GitHubClient | undefined> => {
+    if (kind === "scenario") return undefined;
+    const { config } = await loadConfig(deps.paths.configFile);
+    const appId = config.github.checksApp.id;
+    if (appId === null) return undefined;
+    // The key is kept from sessions by their sandbox and deny rules: without them it is not.
+    if (!config.sessions.sandbox.enabled) {
+      throw new Error("sessions.sandbox.enabled is off, so sessions are not denied the App key; turn it on or set github.checksApp.id to null");
+    }
+    if (config.sessions.sandbox.whenUnavailable === "guard-only") {
+      throw new Error('sessions.sandbox.whenUnavailable is "guard-only", so workers may run without the Bash sandbox; set it to "refuse" or set github.checksApp.id to null');
+    }
+    const key = await readAppKey(deps.paths.configDir);
+    const now = Math.floor((deps.clock ?? systemClock).now() / 1000);
+    return installationClient({ appId, key, repo: githubParts(pull.ref), now, github: deps.github });
+  };
+
+  /**
+   * Writes the block into the PR body, then sets the status, or posts the
+   * check run as the owner's Klyro GitHub App: a passed gate always has its
+   * record written down.
+   */
   const publish = async (
     at: { client: GitHubClient; pull: LinkedPull; head: string },
     kind: CheckKind,
     block: string,
     outcome: { state: "success" | "failure"; description: string; problems: readonly string[] },
+    findings?: readonly Finding[],
   ): Promise<void> => {
     const { client, pull, head } = at;
+    const app = await appClientFor(kind, pull);
     const fresh = await readPull(client, pull.ref);
     if (fresh.headSha !== head) throw new Error(`${formatChangeRef(pull.ref)} got a new push meanwhile (${fresh.headSha.slice(0, 7)}); check and report that head`);
     await setPullBody(client, pull.ref, upsertQualitySection(fresh.body, kind, block));
-    await setCommitStatus(client, pull.ref, head, {
-      context: CHECK_CONTEXT[kind],
-      state: outcome.state,
-      description: outcome.description,
-      targetUrl: `${pull.url}#security-and-review`,
-    });
-    print(`${CHECK_CONTEXT[kind]} is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
+    const targetUrl = `${pull.url}#security-and-review`;
+    if (app !== undefined && kind !== "scenario") {
+      await postCheckRun(app, githubParts(pull.ref), {
+        name: CHECK_CONTEXT[kind],
+        headSha: head,
+        conclusion: outcome.state,
+        completedAt: new Date((deps.clock ?? systemClock).now()).toISOString(),
+        detailsUrl: targetUrl,
+        output: checkRunOutput(kind, block, findings),
+      });
+      print(`${CHECK_CONTEXT[kind]} check run is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
+    } else {
+      await setCommitStatus(client, pull.ref, head, { context: CHECK_CONTEXT[kind], state: outcome.state, description: outcome.description, targetUrl });
+      print(`${CHECK_CONTEXT[kind]} is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
+    }
     for (const problem of outcome.problems) print(`  open: ${safeText(problem)}`);
     if (outcome.state !== "success") io.fail();
   };
@@ -219,7 +258,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       history: [...(await scanCoverage(git, scan, base, head)), ...(await historyProblems(git, findings, head, base))],
       ...(rollback !== undefined ? { rollback } : {}),
     });
-    await publish(at, kind, renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}) }), settlement);
+    await publish(at, kind, renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}) }), settlement, findings.findings);
   };
 
   /**

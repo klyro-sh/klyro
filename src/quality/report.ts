@@ -349,7 +349,7 @@ export function renderBlock(input: { kind: FindingsKind; file: FindingsFile; set
   return defuseMarkers(lines.join("\n"));
 }
 
-function dispositionText(f: Finding): string {
+export function dispositionText(f: Finding): string {
   const d = f.disposition;
   switch (d.kind) {
     case "fixed":

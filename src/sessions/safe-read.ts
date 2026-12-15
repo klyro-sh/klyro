@@ -14,9 +14,20 @@ import type { Refusal } from "../refusal.js";
 export interface SafeFileHandle {
   /** The descriptor, where the platform can say which path it names. */
   readonly fd?: number;
-  stat(): Promise<{ isFile(): boolean; nlink: number; size: number; dev: number; ino: number }>;
+  stat(): Promise<SafeOpenedInfo>;
   read(buffer: Uint8Array, offset: number, length: number, position: number): Promise<{ bytesRead: number }>;
   close(): Promise<void>;
+}
+
+/** What the opened handle's own stat says: its kind, links, size, identity, owner and mode. */
+export interface SafeOpenedInfo {
+  isFile(): boolean;
+  nlink: number;
+  size: number;
+  dev: number;
+  ino: number;
+  uid: number;
+  mode: number;
 }
 
 /** The file calls a safe read makes; `node:fs/promises` by default, a fake in tests. */
@@ -33,6 +44,7 @@ export interface SafeFileSystem {
 export interface SafeEntry {
   isFile(): boolean;
   isDirectory(): boolean;
+  isSymbolicLink(): boolean;
   dev: number;
   ino: number;
 }
@@ -74,6 +86,8 @@ export interface SafeReadRefusals {
   readonly hardLinks: () => Refusal;
   readonly tooBig: () => Refusal;
   readonly openFailed: (code: string) => Refusal;
+  /** A symlink at the path (`lstat` sees one, or the open fails with ELOOP); without it, a symlink gets notRegular or changed. */
+  readonly symlink?: () => Refusal;
 }
 
 export interface SafeReadInput {
@@ -85,6 +99,8 @@ export interface SafeReadInput {
   /** The caller's rule for the real path the second resolve gives. */
   readonly stillAllowed: (again: string) => boolean;
   readonly refuse: SafeReadRefusals;
+  /** A check of the opened handle's stat, after the kind and before the size; a refusal to throw, or undefined. */
+  readonly checkOpened?: (info: SafeOpenedInfo) => Refusal | undefined;
 }
 
 /** The `code` of a file-system error, or "error" when it has none. */
@@ -115,12 +131,14 @@ export async function readVerified(input: SafeReadInput, fs: SafeFileSystem = no
   } catch {
     throw refuse.changed();
   }
+  if (refuse.symlink !== undefined && checked.isSymbolicLink()) throw refuse.symlink();
   if (!checked.isFile()) throw refuse.notRegular();
   let handle: SafeFileHandle;
   try {
     handle = await fs.open(input.real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     const code = codeOf(error);
+    if (code === "ELOOP" && refuse.symlink !== undefined) throw refuse.symlink();
     if (code === "ELOOP" || code === "ENOENT") throw refuse.changed();
     throw refuse.openFailed(code);
   }
@@ -129,6 +147,8 @@ export async function readVerified(input: SafeReadInput, fs: SafeFileSystem = no
     if (!info.isFile()) throw refuse.notRegular();
     // The file opened is the file lstat saw: an inode is unique on its device.
     if (info.dev !== checked.dev || info.ino !== checked.ino) throw refuse.changed();
+    const opened = input.checkOpened?.(info);
+    if (opened !== undefined) throw opened;
     if (info.nlink > 1) throw refuse.hardLinks();
     if (info.size > input.maxBytes) throw refuse.tooBig();
     let again: string;
@@ -145,13 +165,13 @@ export async function readVerified(input: SafeReadInput, fs: SafeFileSystem = no
       throw refuse.changed();
     }
     if (now.dev !== info.dev || now.ino !== info.ino) throw refuse.changed();
-    let opened: string | undefined;
+    let openedPath: string | undefined;
     try {
-      opened = await fs.openedPath?.(handle);
+      openedPath = await fs.openedPath?.(handle);
     } catch {
       throw refuse.changed();
     }
-    if (opened !== undefined && opened !== input.real) throw refuse.changed();
+    if (openedPath !== undefined && openedPath !== input.real) throw refuse.changed();
     const after = await parentsOf(input.real, fs);
     if (after === undefined || !sameParents(parents, after)) throw refuse.changed();
     const buffer = new Uint8Array(input.maxBytes + 1);

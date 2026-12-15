@@ -73,6 +73,8 @@ export interface GuardInput {
 export interface GuardContext {
   readonly home?: string;
   readonly stateDir?: string;
+  /** Klyro's config folder, which holds the GitHub App key. */
+  readonly configDir?: string;
   /** The session's own folder (a worker's worktree); a `.env` file outside it is refused. */
   readonly root?: string;
   /** The folder relative paths start from; the root when unset. */
@@ -256,7 +258,7 @@ const HOME_CREDENTIAL = /^(?:\.npmrc|\.yarnrc\.yml|\.gitconfig)$/;
 /** A .env file: `.env`, `.env.local`, `.env.production`; not `.envrc` or `env.ts`. */
 const ENV_FILE = /^\.env(?:\.[^/]*)?$/;
 const CREDENTIAL_REASON =
-  "Klyro sessions never read or copy credentials (~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh, cloud and registry tokens) or Klyro's decisions and passkey; gh and git read their own sign-in.";
+  "Klyro sessions never read or copy credentials (~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh, cloud and registry tokens) or Klyro's decisions and passkey or Klyro's GitHub App key; gh and git read their own sign-in.";
 const ENV_REASON = "A session reads .env files only inside its own folder; another checkout's .env holds the owner's secrets.";
 
 /**
@@ -278,11 +280,12 @@ function pathReason(raw: string, context: GuardContext): string | undefined {
   if (CREDENTIAL_SEGMENT.test(path)) return CREDENTIAL_REASON;
   const atHome = home !== undefined && isAbsolute(path) ? resolve(path) : undefined;
   if (atHome !== undefined && home !== undefined && relative(home, atHome).match(HOME_CREDENTIAL) !== null) return CREDENTIAL_REASON;
-  if (/(?:^|\/)klyro\/(?:decisions(?:\/|$)|passkey\.json$|remote-(?:keys|enroll)\.json$)/.test(path)) return CREDENTIAL_REASON;
+  if (/(?:^|\/)klyro\/(?:decisions(?:\/|$)|passkey\.json$|remote-(?:keys|enroll)\.json$|github-app\.pem$)/.test(path)) return CREDENTIAL_REASON;
   if (context.stateDir !== undefined && isAbsolute(path)) {
     const inState = relative(context.stateDir, resolve(path));
     if (/^(?:decisions(?:\/|$)|passkey\.json$|remote-(?:keys|enroll)\.json$)/.test(inState)) return CREDENTIAL_REASON;
   }
+  if (context.configDir !== undefined && isAbsolute(path) && relative(context.configDir, resolve(path)) === "github-app.pem") return CREDENTIAL_REASON;
   const name = path.split("/").at(-1) ?? "";
   if (context.root !== undefined && ENV_FILE.test(name) && !/[*?$`]/.test(path)) {
     const full = resolve(context.cwd ?? context.root, path);

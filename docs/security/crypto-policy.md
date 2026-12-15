@@ -74,3 +74,4 @@ One row per entry of [`src/crypto/inventory.ts`](../../src/crypto/inventory.ts),
 | EdDSA | signature | Passkeys, verified only: `src/decisions/passkey.ts` | no |
 | ES256 | signature | Passkeys, verified only: `src/decisions/passkey.ts` | no |
 | RS256 | signature | Passkeys, verified only: `src/decisions/passkey.ts` | no |
+| RSA-SHA256 | signature | GitHub App JWT, signing only; GitHub sets the algorithm: `src/github/app.ts` | no |
