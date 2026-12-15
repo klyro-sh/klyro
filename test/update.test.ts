@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type * as fsp from "node:fs/promises";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runProcess, type RunResult } from "../src/exec.js";
@@ -199,6 +199,8 @@ describe("klyro update", () => {
     let stagedMode: number | undefined;
     const build = async (dir: string) => {
       await fakeBuild(dir);
+      // tsc's mode under the usual umask, set here so another umask cannot change the test.
+      await chmod(join(dir, "dist", "bin.js"), 0o644);
       stagedMode = (await stat(join(dir, "dist", "bin.js"))).mode & 0o777;
       return ok();
     };
