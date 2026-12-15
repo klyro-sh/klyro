@@ -35,8 +35,6 @@ import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "state-195");
-/** How this suite makes the refs it hands the sessions layer and its callers. */
-const issue = parseTicketRef;
 
 function golden(name: string): string {
   return join(FIXTURE, "golden", name);
@@ -190,8 +188,8 @@ function cli(deps: { env: Record<string, string>; paths: Awaited<ReturnType<type
 describe("sessions started for refs with case and links", () => {
   it("keep sessions.json, tmux names, folders, prompts and find as on main", async () => {
     const w = await sessionWorld();
-    const worker = await w.svc.startWorker(issue("zed/app#10"), { track: issue("https://github.com/Zed/App/issues/1") });
-    const manager = await w.svc.startManager(issue("Zed/App#1"));
+    const worker = await w.svc.startWorker(parseTicketRef("zed/app#10"), { track: parseTicketRef("https://github.com/Zed/App/issues/1") });
+    const manager = await w.svc.startManager(parseTicketRef("Zed/App#1"));
     expect(worker.record.name).toBe("klyro-worker-zed-app-10-3e9409");
     expect(manager.record.name).toBe("klyro-manager-zed-app-1-327694");
 
@@ -397,8 +395,8 @@ describe("restore of a worker whose ticket moved", () => {
       await writeFile(activity, JSON.stringify({ at: new Date(w.clock.now()).toISOString(), event: "stop", transcriptPath: transcript }));
       w.tmux.sessions.delete(view.record.name);
     };
-    await gone(await w.svc.startWorker(issue("zed/app#10"), { track: issue("Zed/App#1") }));
-    await gone(await w.svc.startManager(issue("Zed/App#1")));
+    await gone(await w.svc.startWorker(parseTicketRef("zed/app#10"), { track: parseTicketRef("Zed/App#1") }));
+    await gone(await w.svc.startManager(parseTicketRef("Zed/App#1")));
     const restore = new SessionRestore({
       sessions: w.svc,
       tracks: async () => ({ readAll: async () => [trackResult("Zed/App#1", []), trackResult("Zed/App#2", [ticketOf("zed/app#10")])] }),
@@ -444,7 +442,7 @@ describe("the first clone and worktree of a ticket", () => {
   it("runs the same programs as on main", async () => {
     const stateDir = await tempDir();
     const runner = fakeRunner(() => ({ code: 0 }));
-    const result = await outcome(() => new Workspaces(runner.run, stateDir).ensureWorktree(issue("Zed/App#10")));
+    const result = await outcome(() => new Workspaces(runner.run, stateDir).ensureWorktree(parseTicketRef("Zed/App#10")));
     await expect(stable({ calls: runner.calls, result }, stateDir)).toMatchFileSnapshot(golden("clone.json"));
   });
 });
