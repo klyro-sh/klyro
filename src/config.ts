@@ -201,6 +201,8 @@ export const configSchema = z.strictObject({
        * The owner's own Klyro GitHub App. With its numeric App id set, the clerk
        * also counts that App's newest check run on a PR's head for each quality
        * gate context, and the run then decides alone (SPEC "Quality gate").
+       * Only for an App whose private key no workflow a PR's branch can change
+       * can read (never an Actions secret): such a workflow could post passing runs.
        */
       checksApp: z
         .strictObject({
