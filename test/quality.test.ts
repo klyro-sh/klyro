@@ -1,3 +1,4 @@
+import { generateKeyPairSync, verify } from "node:crypto";
 import { access, chmod, link, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -38,7 +39,6 @@ import { type ProofPlan, type ProofResult, renderProofBlock } from "../src/quali
 import { hiddenFromStatus, noRepoEnv, openWorktree, type OpenWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
 import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
 import { qualityGateGaps } from "../src/pipeline/clerk.js";
-import { generateKeyPairSync, verify } from "node:crypto";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, rejectionWithin, tempDir, tempPaths } from "./helpers.js";
 
