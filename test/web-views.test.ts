@@ -155,13 +155,15 @@ describe("Now view", () => {
     ]);
   });
 
-  it("still answers, with no stall item, when the stalled sessions cannot be read", async () => {
+  it("still answers, with no stall item, when the stalled sessions cannot be read, and keeps the stalls check's item", async () => {
     const w = await world();
+    w.setStallCheck(true);
     w.setStalls(() => {
       throw new Error("clerk.json could not be read");
     });
     const needsYou = (await w.views.now()).needsYou;
-    expect(needsYou.filter((n) => n.text.includes("stalled"))).toEqual([]);
+    expect(needsYou.filter((n) => n.kind === "session" && n.text.includes("stalled"))).toEqual([]);
+    expect(needsYou.filter((n) => n.kind === "health" && n.text.startsWith("stalls: "))).toHaveLength(1);
   });
 
   it("drops a held ticket once its merge question is settled, not merely answered", async () => {

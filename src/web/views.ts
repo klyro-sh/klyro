@@ -112,8 +112,12 @@ export class WebViews {
     for (const d of open) needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions" });
     for (const item of await this.stillStuck(sessions.rows)) needsYou.push(item);
     // One short line per stalled session, with no screen text; it replaces the `stalls` check's item.
-    const stalls = await (this.deps.stalls?.() ?? Promise.resolve([])).catch((): readonly StallEntry[] => []);
-    for (const e of stalls) {
+    // When the stalled sessions cannot be read, the check's own item stays, so the warning is not lost.
+    const stalls = await (this.deps.stalls?.() ?? Promise.resolve([])).then(
+      (list): readonly StallEntry[] | undefined => list,
+      () => undefined,
+    );
+    for (const e of stalls ?? []) {
       const row = sessions.rows.find((r) => r.name === e.session);
       if (row === undefined) continue;
       needsYou.push({ kind: "session", text: stallLine(e, now), actions: sessionActions(row, ["peek", "open-terminal"]) });
@@ -155,8 +159,8 @@ export class WebViews {
     }
     // A setup check is fixed on the Health page; a manager's check names its own command.
     for (const h of health) {
-      // Each stalled session has its own item above.
-      if (h.name === "stalls") continue;
+      // Each stalled session has its own item above, unless they could not be read.
+      if (h.name === "stalls" && stalls !== undefined) continue;
       if (h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health" });
     }
     for (const h of managers) {
