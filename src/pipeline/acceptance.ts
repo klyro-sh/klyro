@@ -5,11 +5,9 @@ import type { Inbox } from "../decisions/inbox.js";
 import type { Decision } from "../decisions/model.js";
 import type { Ticket } from "../tickets/model.js";
 import { type Brief, RESULT_MARKER } from "../tickets/brief.js";
-import { formatChangeRef, formatTicketRef, ticketIdentity, ticketShortId } from "../refs.js";
-import { formatIssueRef, type IssueRef, toTicketRef } from "../tickets/ref.js";
+import { formatChangeRef, formatTicketRef, type TicketRef, ticketIdentity, ticketShortId } from "../refs.js";
 import type { BriefReview, TrackService } from "../tracks/service.js";
 import type { PullHost } from "./clerk.js";
-import { githubParts } from "../github/refs.js";
 
 /** What the acceptance flow needs from the clerk's services. */
 export interface AcceptanceDeps {
@@ -21,9 +19,9 @@ export interface AcceptanceDeps {
 
 /** What the acceptance flow shares with the clerk's run of one track. */
 export interface AcceptanceRun {
-  readonly track: IssueRef;
+  readonly track: TicketRef;
   /** The ticket's brief, read once per run and shared with the clerk's other checks. */
-  readBrief(ref: IssueRef): ReturnType<TrackService["readBrief"]>;
+  readBrief(ref: TicketRef): ReturnType<TrackService["readBrief"]>;
   /** Queues an event unless one with this key was already sent or queued. */
   emit(key: string, event: NewEvent): void;
   /** Records an action the clerk took (or would take on a dry run). */
@@ -106,7 +104,7 @@ export class Acceptance {
     const t = formatTicketRef(ticket.ref);
     let read;
     try {
-      read = await this.run.readBrief(githubParts(ticket.ref));
+      read = await this.run.readBrief(ticket.ref);
     } catch (error) {
       this.run.note(`${t}: could not read its brief to check its ships: line (${(error as Error).message}); followed next run`);
       return;
@@ -154,7 +152,7 @@ export class Acceptance {
       }
       return;
     }
-    const id = acceptQuestionId(githubParts(ticket.ref), result);
+    const id = acceptQuestionId(ticket.ref, result);
     if (!finishOnly) await this.withdraw(ticket, id, `${t} has a newer result`);
     let decision = await inbox.store.latest(id);
     // Only the clerk's own answered question is read for its signature.
@@ -208,7 +206,7 @@ export class Acceptance {
   private async questionsOf(ticket: Ticket): Promise<Decision[]> {
     const inbox = this.deps.inbox;
     if (inbox === undefined) return [];
-    this.questions ??= inbox.store.list({ track: formatIssueRef(this.run.track) }).then((all) => all.filter(isClerkAcceptQuestion));
+    this.questions ??= inbox.store.list({ track: formatTicketRef(this.run.track) }).then((all) => all.filter(isClerkAcceptQuestion));
     const t = formatTicketRef(ticket.ref).toLowerCase();
     return (await this.questions).filter((d) => d.posted.ticket?.toLowerCase() === t);
   }
@@ -247,7 +245,7 @@ export class Acceptance {
     const inbox = this.deps.inbox;
     if (!ticket.closed) {
       this.run.act(`close ${t} (you accepted its result in ${decision.posted.id})`);
-      if (!this.dry) await this.deps.pulls.closeIssue(githubParts(ticket.ref));
+      if (!this.dry) await this.deps.pulls.closeIssue(ticket.ref);
     }
     // Marked only once the ticket is closed: an acted accept on an open ticket means it was reopened.
     if (!this.dry && inbox !== undefined && decision.acted === undefined) await inbox.store.acted(decision.posted.id, "accept");
@@ -263,7 +261,7 @@ export class Acceptance {
     const riskTag = brief.risk === undefined ? "" : ` (risk: ${brief.risk})`;
     return {
       id,
-      track: formatIssueRef(this.run.track),
+      track: formatTicketRef(this.run.track),
       ticket: t,
       session: "clerk",
       kind: "approval",
@@ -314,8 +312,7 @@ export function isClerkAcceptQuestion(decision: Pick<Decision, "posted">): boole
  * edit to the comment, or a newer result, gives another id, so an answer
  * always refers to the exact text the clerk read.
  */
-export function acceptQuestionId(ticket: IssueRef, result: { id: number; sha256: string }): string {
-  const ref = toTicketRef(ticket);
-  const repo = createHash("sha256").update(ticketIdentity(ref)).digest("hex").slice(0, 10);
-  return `accept-${ticketShortId(ref)}-${repo}-${result.id}-${result.sha256.slice(0, 12).toLowerCase()}`;
+export function acceptQuestionId(ticket: TicketRef, result: { id: number; sha256: string }): string {
+  const repo = createHash("sha256").update(ticketIdentity(ticket)).digest("hex").slice(0, 10);
+  return `accept-${ticketShortId(ticket)}-${repo}-${result.id}-${result.sha256.slice(0, 12).toLowerCase()}`;
 }

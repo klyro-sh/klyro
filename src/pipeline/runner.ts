@@ -7,11 +7,10 @@ import { createHash } from "node:crypto";
 import { BriefError, parseBrief } from "../tickets/brief.js";
 import { isStartable, type Ticket, whyNotStartable } from "../tickets/model.js";
 import { Refusal } from "../refusal.js";
-import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue, toTicketRef } from "../tickets/ref.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import { briefFiles, type Hold, heldBy, type InFlight, type InFlightTicket, errorMessage, listFiles, type OverlapChecker, overlapMark, statusLabel } from "./overlaps.js";
-import { formatTicketRef } from "../refs.js";
+import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
 import { githubParts } from "../github/refs.js";
 
 /** States in which a worker holds a working slot (as SessionService counts them). */
@@ -37,7 +36,7 @@ export interface Peek {
 }
 
 export interface Candidate {
-  readonly track: IssueRef;
+  readonly track: TicketRef;
   readonly ticket: Ticket;
   /** From a `size: small` brief the owner last edited at scan time; `claim` reads the brief again before it starts the worker small. */
   readonly size?: "small";
@@ -45,8 +44,8 @@ export interface Candidate {
 
 /** A ready ticket skipped because its brief is not reviewed as it stands; its manager hears once per brief text. */
 interface Unreviewed {
-  readonly track: IssueRef;
-  readonly ticket: IssueRef;
+  readonly track: TicketRef;
+  readonly ticket: TicketRef;
   readonly why: string;
   /** sha256 of the brief text as it is on GitHub; any edit gives a new one. */
   readonly textHash: string;
@@ -54,9 +53,9 @@ interface Unreviewed {
 
 /** A ready ticket not claimed because it changes the same files as a ticket in flight, or one picked earlier in the run. */
 export interface Held {
-  readonly track: IssueRef;
-  readonly ticket: IssueRef;
-  readonly other: IssueRef;
+  readonly track: TicketRef;
+  readonly ticket: TicketRef;
+  readonly other: TicketRef;
   /** `(working, o/r#10)` for a ticket in flight; `(picked in this run)` for one picked earlier in this run, which gets no event. */
   readonly otherLabel: string;
   readonly picked: boolean;
@@ -72,10 +71,10 @@ function overlapFailed(error: unknown): string {
 }
 
 /** The files a ready ticket's brief names, for the overlap check; none, with a note, when its brief is `untrusted`. */
-function readyFiles(ref: IssueRef, read: BriefRead, notes: string[]): string[] {
+function readyFiles(ref: TicketRef, read: BriefRead, notes: string[]): string[] {
   if (read.brief === undefined) return [];
   if (read.review === "untrusted") {
-    notes.push(`overlap check: ${formatIssueRef(ref)}: its brief was last edited by someone other than the owner; its files are not compared`);
+    notes.push(`overlap check: ${formatTicketRef(ref)}: its brief was last edited by someone other than the owner; its files are not compared`);
     return [];
   }
   return briefFiles(read.brief);
@@ -88,36 +87,36 @@ const OWNER_EDITED: ReadonlyArray<BriefRead["review"]> = ["current", "missing", 
  * `"small"` when the brief says `size: small` and the owner last edited the
  * issue; a `size: small` someone else left is dropped, with a note.
  */
-function briefSize(ref: IssueRef, read: BriefRead, notes: string[]): "small" | undefined {
+function briefSize(ref: TicketRef, read: BriefRead, notes: string[]): "small" | undefined {
   if (read.brief?.size !== "small") return undefined;
   if (OWNER_EDITED.includes(read.review)) return "small";
-  notes.push(`${formatIssueRef(ref)}: size: small ignored: someone other than the owner last edited the issue`);
+  notes.push(`${formatTicketRef(ref)}: size: small ignored: someone other than the owner last edited the issue`);
   return undefined;
 }
 
 /** The note on a `size: small` dropped because the claim-time read of the brief failed. */
-function sizeUnread(ref: IssueRef): string {
-  return `${formatIssueRef(ref)}: size: small ignored: the brief could not be read again at claim time`;
+function sizeUnread(ref: TicketRef): string {
+  return `${formatTicketRef(ref)}: size: small ignored: the brief could not be read again at claim time`;
 }
 
 function clause(h: Pick<Held, "otherLabel" | "files" | "other">): string {
-  return `it changes the same files as ${formatIssueRef(h.other)} ${h.otherLabel}: ${listFiles(h.files)}`;
+  return `it changes the same files as ${formatTicketRef(h.other)} ${h.otherLabel}: ${listFiles(h.files)}`;
 }
 
-function acceptCommand(ticket: IssueRef, other: IssueRef): string {
-  return `\`klyro overlaps accept ${formatIssueRef(ticket)} ${formatIssueRef(other)} --reason "<why>"\``;
+function acceptCommand(ticket: TicketRef, other: TicketRef): string {
+  return `\`klyro overlaps accept ${formatTicketRef(ticket)} ${formatTicketRef(other)} --reason "<why>"\``;
 }
 
-function asHeld(track: IssueRef, ticket: IssueRef, hold: Hold, picked: boolean): Held {
+function asHeld(track: TicketRef, ticket: TicketRef, hold: Hold, picked: boolean): Held {
   const otherLabel = picked ? "(picked in this run)" : statusLabel(hold.other);
-  return { track, ticket, other: parseIssueRef(hold.other.ref), otherLabel, picked, files: hold.files };
+  return { track, ticket, other: parseTicketRef(hold.other.ref), otherLabel, picked, files: hold.files };
 }
 
 export type RunnerOutcome =
   | { readonly kind: "busy" }
   | { readonly kind: "full"; readonly working: number; readonly limit: number }
   | { readonly kind: "nothing"; readonly notes: readonly string[] }
-  | { readonly kind: "ran"; readonly claimed: readonly IssueRef[]; readonly failed: readonly string[]; readonly notes: readonly string[] };
+  | { readonly kind: "ran"; readonly claimed: readonly TicketRef[]; readonly failed: readonly string[]; readonly notes: readonly string[] };
 
 /**
  * The runner: claims the top startable ticket of each active track and starts
@@ -152,7 +151,7 @@ export class PipelineRunner {
     const picked: InFlightTicket[] = [];
     let flight: Promise<InFlight | null> | undefined;
     const readFlight = (): Promise<InFlight | null> => (flight ??= this.readInFlight(notes));
-    const busy = live.map((v) => parseIssueRef(v.record.ref));
+    const busy = live.map((v) => parseTicketRef(v.record.ref));
     const candidates: Candidate[] = [];
     for (const entry of await this.deps.registry.list()) {
       const name = formatTicketRef(entry.ref);
@@ -178,21 +177,21 @@ export class PipelineRunner {
       let ticket: Candidate["ticket"] | undefined;
       let size: Candidate["size"];
       for (const t of view.track.tickets) {
-        if (!isStartable(t) || busy.some((b) => sameIssue(b, githubParts(t.ref)))) continue;
+        if (!isStartable(t) || busy.some((b) => sameTicket(b, t.ref))) continue;
         // A ready label set by hand skips `klyro brief write`; a worker cannot deliver without a brief.
-        const checked = await this.briefProblem(githubParts(t.ref), entry.switches.requireBriefReview);
+        const checked = await this.briefProblem(t.ref, entry.switches.requireBriefReview);
         if ("why" in checked) {
           notes.push(`${formatTicketRef(t.ref)}: not claimed: ${checked.why}`);
-          if (checked.textHash !== undefined) unreviewed.push({ track: githubParts(entry.ref), ticket: githubParts(t.ref), why: checked.why, textHash: checked.textHash });
+          if (checked.textHash !== undefined) unreviewed.push({ track: entry.ref, ticket: t.ref, why: checked.why, textHash: checked.textHash });
           continue;
         }
-        const files = options.overlaps ? readyFiles(githubParts(t.ref), checked.read, notes) : [];
+        const files = options.overlaps ? readyFiles(t.ref, checked.read, notes) : [];
         if (files.length > 0) {
           const inFlight = await readFlight();
           if (inFlight !== null) {
             const holds = [
-              ...heldBy(githubParts(t.ref), files, inFlight).map((h) => asHeld(githubParts(entry.ref), githubParts(t.ref), h, false)),
-              ...heldBy(githubParts(t.ref), files, { tickets: picked, accepted: inFlight.accepted }).map((h) => asHeld(githubParts(entry.ref), githubParts(t.ref), h, true)),
+              ...heldBy(t.ref, files, inFlight).map((h) => asHeld(entry.ref, t.ref, h, false)),
+              ...heldBy(t.ref, files, { tickets: picked, accepted: inFlight.accepted }).map((h) => asHeld(entry.ref, t.ref, h, true)),
             ];
             if (holds.length > 0) {
               for (const h of holds) notes.push(`${formatTicketRef(t.ref)}: not claimed: ${clause(h)}`);
@@ -200,14 +199,14 @@ export class PipelineRunner {
               continue;
             }
           }
-          picked.push({ ticket: t, track: githubParts(entry.ref), files: new Set(files) });
+          picked.push({ ticket: t, track: entry.ref, files: new Set(files) });
         }
         ticket = t;
-        size = briefSize(githubParts(t.ref), checked.read, notes);
+        size = briefSize(t.ref, checked.read, notes);
         break;
       }
       if (ticket === undefined) notes.push(`${name}: nothing startable`);
-      else candidates.push({ track: githubParts(entry.ref), ticket, ...(size !== undefined ? { size } : {}) });
+      else candidates.push({ track: entry.ref, ticket, ...(size !== undefined ? { size } : {}) });
     }
     return { candidates, notes, working: live.length, unreviewed, held };
   }
@@ -235,7 +234,7 @@ export class PipelineRunner {
    * track's switches want it, then the ready-to-working claim and its
    * `claimed` event. Each refusal says why.
    */
-  async claimTicket(ref: IssueRef): Promise<{ track: IssueRef; ticket: IssueRef; session: string; notes: string[] }> {
+  async claimTicket(ref: TicketRef): Promise<{ track: TicketRef; ticket: TicketRef; session: string; notes: string[] }> {
     try {
       return await withLock(join(this.deps.stateDir, "runner.lock"), { clock: this.deps.clock, waitMs: 0 }, () => this.claimTicketLocked(ref));
     } catch (error) {
@@ -244,10 +243,10 @@ export class PipelineRunner {
     }
   }
 
-  private async claimTicketLocked(ref: IssueRef): Promise<{ track: IssueRef; ticket: IssueRef; session: string; notes: string[] }> {
-    const name = formatIssueRef(ref);
+  private async claimTicketLocked(ref: TicketRef): Promise<{ track: TicketRef; ticket: TicketRef; session: string; notes: string[] }> {
+    const name = formatTicketRef(ref);
     const live = (await this.deps.sessions.list()).filter((v) => v.record.role === "worker" && LIVE.has(v.state));
-    if (live.some((v) => sameIssue(parseIssueRef(v.record.ref), ref))) throw new Refusal(`${name} already has a running worker`);
+    if (live.some((v) => sameTicket(parseTicketRef(v.record.ref), ref))) throw new Refusal(`${name} already has a running worker`);
     const limit = this.deps.config.maxWorkingSessions;
     if (live.length >= limit) throw new Refusal(`${live.length} workers are running, the limit (${limit}); stop one or raise the limit`);
     // Another track that cannot be read does not keep this ticket from starting.
@@ -260,7 +259,7 @@ export class PipelineRunner {
         unread.push(`${formatTicketRef(entry.ref)} could not be read (${(error as Error).message})`);
         continue;
       }
-      const ticket = view.track.tickets.find((t) => sameIssue(githubParts(t.ref), ref));
+      const ticket = view.track.tickets.find((t) => sameTicket(t.ref, ref));
       if (ticket === undefined) continue;
       const track = formatTicketRef(entry.ref);
       if (entry.switches.paused) throw new Refusal(`${track} is paused; resume it first`);
@@ -268,25 +267,25 @@ export class PipelineRunner {
       if (view.track.closed) throw new Refusal(`the track ${track} is closed`);
       const why = whyNotStartable(ticket);
       if (why !== undefined) throw new Refusal(`${name} cannot start: ${why}`);
-      const checked = await this.briefProblem(githubParts(ticket.ref), entry.switches.requireBriefReview);
+      const checked = await this.briefProblem(ticket.ref, entry.switches.requireBriefReview);
       if ("why" in checked) throw new Refusal(`${name} is not claimed: ${checked.why}`);
       const notes: string[] = [];
-      const files = readyFiles(githubParts(ticket.ref), checked.read, notes);
+      const files = readyFiles(ticket.ref, checked.read, notes);
       if (files.length > 0) {
         const inFlight = await this.readInFlight(notes);
         if (inFlight !== null) {
-          const holds = heldBy(githubParts(ticket.ref), files, inFlight).map((h) => asHeld(githubParts(entry.ref), githubParts(ticket.ref), h, false));
+          const holds = heldBy(ticket.ref, files, inFlight).map((h) => asHeld(entry.ref, ticket.ref, h, false));
           if (holds.length > 0) {
             throw new Refusal(
-              `${name} is not claimed: ${holds.map(clause).join("; ")}. If they can run together: ${holds.map((h) => acceptCommand(githubParts(ticket.ref), h.other)).join(" and ")}`,
+              `${name} is not claimed: ${holds.map(clause).join("; ")}. If they can run together: ${holds.map((h) => acceptCommand(ticket.ref, h.other)).join(" and ")}`,
             );
           }
         }
       }
-      const size = briefSize(githubParts(ticket.ref), checked.read, notes);
-      const result = await this.claim({ track: githubParts(entry.ref), ticket, ...(size !== undefined ? { size } : {}) }, notes);
+      const size = briefSize(ticket.ref, checked.read, notes);
+      const result = await this.claim({ track: entry.ref, ticket, ...(size !== undefined ? { size } : {}) }, notes);
       if ("failed" in result) throw new Refusal(`${name}: ${result.failed}`);
-      return { track: githubParts(entry.ref), ticket: githubParts(ticket.ref), session: result.session, notes };
+      return { track: entry.ref, ticket: ticket.ref, session: result.session, notes };
     }
     if (unread.length > 0) throw new Refusal(`${name} was not found: ${unread.join("; ")}`);
     throw new Refusal(`${name} is not a ticket of any track here`);
@@ -316,11 +315,11 @@ export class PipelineRunner {
     await this.tellOverlaps(held.filter((h) => !h.picked));
     if (working >= limit) return { kind: "full", working, limit };
     if (candidates.length === 0) return { kind: "nothing", notes };
-    const claimed: IssueRef[] = [];
+    const claimed: TicketRef[] = [];
     const failed: string[] = [];
     for (const candidate of candidates.slice(0, limit - working)) {
       const result = await this.claim(candidate, notes);
-      if ("session" in result) claimed.push(githubParts(candidate.ticket.ref));
+      if ("session" in result) claimed.push(candidate.ticket.ref);
       else failed.push(`${formatTicketRef(candidate.ticket.ref)}: ${result.failed}`);
     }
     return { kind: "ran", claimed, failed, notes };
@@ -335,10 +334,10 @@ export class PipelineRunner {
    * skip has `textHash`, so its manager hears. A brief that passes comes
    * back as read, so the overlap check reads it no second time.
    */
-  private async briefProblem(ref: IssueRef, requireReview: boolean): Promise<{ why: string; textHash?: string } | { read: BriefRead }> {
+  private async briefProblem(ref: TicketRef, requireReview: boolean): Promise<{ why: string; textHash?: string } | { read: BriefRead }> {
     let brief;
     try {
-      brief = await this.deps.tracks.readBrief(toTicketRef(ref));
+      brief = await this.deps.tracks.readBrief(ref);
     } catch (error) {
       return { why: `its brief could not be read (${(error as Error).message})` };
     }
@@ -365,7 +364,7 @@ export class PipelineRunner {
    */
   private async tellUnreviewed(skipped: readonly Unreviewed[]): Promise<void> {
     const byTrack = new Map<string, Unreviewed[]>();
-    for (const s of skipped) byTrack.set(formatIssueRef(s.track), [...(byTrack.get(formatIssueRef(s.track)) ?? []), s]);
+    for (const s of skipped) byTrack.set(formatTicketRef(s.track), [...(byTrack.get(formatTicketRef(s.track)) ?? []), s]);
     for (const group of byTrack.values()) {
       const track = group[0]?.track;
       if (track === undefined) continue;
@@ -376,7 +375,7 @@ export class PipelineRunner {
         // An unreadable log: tell() reports the write failure, if any.
       }
       for (const { ticket, why, textHash } of group) {
-        const ref = formatIssueRef(ticket);
+        const ref = formatTicketRef(ticket);
         const mark = `[brief ${textHash.slice(0, 16)}]`;
         if (past.some((e) => e.type === "brief-not-reviewed" && e.ticket === ref && e.detail.endsWith(mark))) continue;
         await this.tell(track, {
@@ -395,7 +394,7 @@ export class PipelineRunner {
    */
   private async tellOverlaps(held: readonly Held[]): Promise<void> {
     const byTrack = new Map<string, Held[]>();
-    for (const h of held) byTrack.set(formatIssueRef(h.track), [...(byTrack.get(formatIssueRef(h.track)) ?? []), h]);
+    for (const h of held) byTrack.set(formatTicketRef(h.track), [...(byTrack.get(formatTicketRef(h.track)) ?? []), h]);
     for (const group of byTrack.values()) {
       const track = group[0]?.track;
       if (track === undefined) continue;
@@ -410,8 +409,8 @@ export class PipelineRunner {
         const mark = overlapMark(h.ticket, h.other);
         if (told.has(mark) || past.some((e) => e.type === "overlap" && e.detail.endsWith(mark))) continue;
         told.add(mark);
-        const ref = formatIssueRef(h.ticket);
-        const other = formatIssueRef(h.other);
+        const ref = formatTicketRef(h.ticket);
+        const other = formatTicketRef(h.other);
         await this.tell(track, {
           type: "overlap",
           ticket: ref,
@@ -436,10 +435,10 @@ export class PipelineRunner {
       // Someone else moved it first: nothing to undo and nothing to report.
       return { failed: `not claimed: ${(error as Error).message}` };
     }
-    const startSize = size === undefined ? undefined : await this.sizeAtClaim(githubParts(ticket.ref), notes);
+    const startSize = size === undefined ? undefined : await this.sizeAtClaim(ticket.ref, notes);
     let session;
     try {
-      session = await this.deps.sessions.startWorker(githubParts(ticket.ref), { track, ...(startSize !== undefined ? { size: startSize } : {}) });
+      session = await this.deps.sessions.startWorker(githubParts(ticket.ref), { track: githubParts(track), ...(startSize !== undefined ? { size: startSize } : {}) });
     } catch (error) {
       const why = (error as Error).message;
       // Only a worker that did not start gives the ticket back, so the next run can try again.
@@ -455,28 +454,28 @@ export class PipelineRunner {
   }
 
   /** The size a claimed ticket starts with, from a fresh read of its brief: someone may have edited the issue since the scan. */
-  private async sizeAtClaim(ref: IssueRef, notes: string[]): Promise<"small" | undefined> {
+  private async sizeAtClaim(ref: TicketRef, notes: string[]): Promise<"small" | undefined> {
     let read: BriefRead;
     try {
-      read = await this.deps.tracks.readBrief(toTicketRef(ref));
+      read = await this.deps.tracks.readBrief(ref);
     } catch {
       notes.push(sizeUnread(ref));
       return undefined;
     }
     if (read.brief === undefined) {
       const why = read.problem === undefined ? "the issue no longer has a brief" : `the brief no longer parses (${read.problem})`;
-      notes.push(`${formatIssueRef(ref)}: size: small ignored: at claim time ${why}`);
+      notes.push(`${formatTicketRef(ref)}: size: small ignored: at claim time ${why}`);
       return undefined;
     }
     if (read.brief.size !== "small") {
-      notes.push(`${formatIssueRef(ref)}: size: small ignored: the brief no longer says size: small at claim time`);
+      notes.push(`${formatTicketRef(ref)}: size: small ignored: the brief no longer says size: small at claim time`);
       return undefined;
     }
     return briefSize(ref, read, notes);
   }
 
   /** An event that cannot be written is reported, never allowed to undo a claim. */
-  private async tell(track: IssueRef, event: NewEvent): Promise<void> {
+  private async tell(track: TicketRef, event: NewEvent): Promise<void> {
     try {
       await this.deps.events.append(track, [event]);
     } catch (error) {

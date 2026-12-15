@@ -8,8 +8,7 @@ import { activityJson, type SessionActivity } from "../sessions/activity.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
-import { type ChangeRef, changeIdentity, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef } from "../refs.js";
-import { formatIssueRef, fromChangeRef, type IssueRef, parseIssueRef, sameIssue, toTicketRef } from "../tickets/ref.js";
+import { type ChangeRef, changeIdentity, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity } from "../refs.js";
 import { DEFAULT_SWITCHES, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
@@ -23,7 +22,6 @@ import { watchTrust } from "./trust.js";
 import { type TrackFacts, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
-import { githubParts } from "../github/refs.js";
 
 export { acceptQuestionId, isClerkAcceptQuestion } from "./acceptance.js";
 
@@ -68,11 +66,11 @@ export function failedQuestionText(pr: string, ticket: string, reason: string): 
 }
 
 /** The PR a `failedQuestionText` names, or undefined for any other text. */
-export function failedQuestionPull(text: string): IssueRef | undefined {
+export function failedQuestionPull(text: string): ChangeRef | undefined {
   const head = /^([^\s:]+): the merge question for /.exec(text)?.[1];
   if (head === undefined) return undefined;
   try {
-    return fromChangeRef(parseChangeRef(head));
+    return parseChangeRef(head);
   } catch {
     return undefined;
   }
@@ -90,11 +88,11 @@ export function reviewStuckText(pr: string, ticket: string, sha7: string, review
 }
 
 /** The PR a `reviewStuckText` names, or undefined for any other text. */
-export function reviewStuckPull(text: string): IssueRef | undefined {
+export function reviewStuckPull(text: string): ChangeRef | undefined {
   const head = /^([^\s:]+): \S+ waits in review(?: with no approval on |, approved on )/.exec(text)?.[1];
   if (head === undefined) return undefined;
   try {
-    return fromChangeRef(parseChangeRef(head));
+    return parseChangeRef(head);
   } catch {
     return undefined;
   }
@@ -123,15 +121,15 @@ const MANAGER_LISTENING: ReadonlySet<string> = new Set(["working", "idle", "quie
 
 /** The GitHub calls the clerk makes for PRs; tests pass a fake. */
 export interface PullHost {
-  linked(ticket: IssueRef): Promise<LinkedPull[]>;
-  merge(pull: IssueRef, headSha: string): Promise<void>;
-  closeIssue(ref: IssueRef): Promise<void>;
+  linked(ticket: TicketRef): Promise<LinkedPull[]>;
+  merge(pull: ChangeRef, headSha: string): Promise<void>;
+  closeIssue(ref: TicketRef): Promise<void>;
   /** The signed-in GitHub login. Klyro merges only PRs this login opened. */
   viewer(): Promise<string>;
   /** The PR's changed files with their patches; with it, a PR that adds or changes a dependency waits for the owner. */
-  files?(pull: IssueRef): Promise<PullFile[]>;
+  files?(pull: ChangeRef): Promise<PullFile[]>;
   /** The PR's body, read fresh; the merge question says whether it has a `## Rollback` section. */
-  body(pull: IssueRef): Promise<string>;
+  body(pull: ChangeRef): Promise<string>;
 }
 
 /**
@@ -196,10 +194,10 @@ export class Clerk {
    * Records the owner's go-ahead to merge a ticket's open PR at its current
    * head. A later push makes it stale. Waits for a running clerk to finish.
    */
-  async approveMerge(ticket: IssueRef): Promise<LinkedPull> {
+  async approveMerge(ticket: TicketRef): Promise<LinkedPull> {
     return withLock(this.lockFile(), { clock: this.deps.clock, waitMs: 5 * 60_000 }, async () => {
       const open = (await this.deps.pulls.linked(ticket)).find((p) => p.state === "open");
-      if (open === undefined) throw new Error(`${formatIssueRef(ticket)} has no open pull request that closes it`);
+      if (open === undefined) throw new Error(`${formatTicketRef(ticket)} has no open pull request that closes it`);
       const state = await this.deps.state.read();
       state.approvals[approvalKey(formatChangeRef(open.ref), open.headSha)] = this.deps.clock.now();
       await this.deps.state.write(state, this.deps.clock.now());
@@ -212,7 +210,7 @@ export class Clerk {
     const left: ClerkState["outbox"] = [];
     for (const item of state.outbox) {
       try {
-        await this.deps.events.append(parseIssueRef(item.track), [item.event as unknown as NewEvent]);
+        await this.deps.events.append(parseTicketRef(item.track), [item.event as unknown as NewEvent]);
         (report as { events: number }).events += 1;
       } catch (error) {
         left.push(item);
@@ -270,11 +268,11 @@ export class Clerk {
         state.tickets[formatTicketRef(ticket.ref).toLowerCase()] = { track: name, status: ticket.status, closed: ticket.closed, ciPending: false };
       }
       const save = () => (this.deps.dryRun === true ? Promise.resolve() : this.deps.state.write(state, this.deps.clock.now()));
-      const run = new TrackRun(this.deps, state, report, githubParts(entry.ref), entry.switches, viewer, save);
+      const run = new TrackRun(this.deps, state, report, entry.ref, entry.switches, viewer, save);
       for (const ticket of view.track.tickets) {
         if (!needsClerk(ticket)) continue;
         try {
-          const worker = workers.find((w) => sameIssue(parseIssueRef(w.record.ref), githubParts(ticket.ref)));
+          const worker = workers.find((w) => sameTicket(parseTicketRef(w.record.ref), ticket.ref));
           await run.ticket(ticket, worker !== undefined, worker?.activity?.state);
         } catch (error) {
           report.notes.push(`${formatTicketRef(ticket.ref)}: ${(error as Error).message}`);
@@ -283,8 +281,8 @@ export class Clerk {
       }
       for (const key of run.reviewWaits) reviewWaits.add(key);
       for (const worker of workers) {
-        const ref = parseIssueRef(worker.record.ref);
-        const ticket = view.track.tickets.find((t) => sameIssue(githubParts(t.ref), ref));
+        const ref = parseTicketRef(worker.record.ref);
+        const ticket = view.track.tickets.find((t) => sameTicket(t.ref, ref));
         if (ticket === undefined || !(run.finished.has(formatTicketRef(ticket.ref)) || isFinished(ticket))) continue;
         if (await this.stopFinished(worker, formatTicketRef(ticket.ref), report)) stopped.add(worker.record.name);
       }
@@ -404,7 +402,7 @@ export class Clerk {
     for (const [track, items] of pending) {
       for (const { key } of items) state.sent[key] = now;
       try {
-        if (this.deps.dryRun !== true) await this.deps.events.append(parseIssueRef(track), items.map((i) => i.event));
+        if (this.deps.dryRun !== true) await this.deps.events.append(parseTicketRef(track), items.map((i) => i.event));
         (report as { events: number }).events += items.length;
       } catch (error) {
         for (const { event } of items) state.outbox.push({ track, event: { ...event } });
@@ -455,7 +453,7 @@ export class TrackRun {
     private readonly deps: ClerkDeps,
     private readonly state: ClerkState,
     private readonly report: ClerkReport,
-    private readonly track: IssueRef,
+    private readonly track: TicketRef,
     private readonly switches: TrackSwitches,
     private readonly viewer: string,
     /** Writes the clerk's state now, right after a change on GitHub it must not forget. */
@@ -486,11 +484,11 @@ export class TrackRun {
   }
 
   /** The ticket's brief as GitHub has it on this run: read fresh once per run, never kept across runs. */
-  private readBrief(ref: IssueRef): ReturnType<TrackService["readBrief"]> {
-    const key = formatIssueRef(ref).toLowerCase();
+  private readBrief(ref: TicketRef): ReturnType<TrackService["readBrief"]> {
+    const key = ticketIdentity(ref);
     let read = this.briefs.get(key);
     if (read === undefined) {
-      read = this.deps.tracks.readBrief(toTicketRef(ref));
+      read = this.deps.tracks.readBrief(ref);
       this.briefs.set(key, read);
     }
     return read;
@@ -523,7 +521,7 @@ export class TrackRun {
       await this.deps.events.append(this.track, this.pending.map((p) => p.event));
       (this.report as { events: number }).events += this.pending.length;
     } catch (error) {
-      const track = formatIssueRef(this.track);
+      const track = formatTicketRef(this.track);
       for (const { event } of this.pending) this.state.outbox.push({ track, event: { ...event } });
       throw error;
     }
@@ -540,7 +538,7 @@ export class TrackRun {
     // A ticket held for any other reason is the owner's or the manager's; leave it.
     if (ticket.status === "held" && !clerkHeld) return;
 
-    const linked = await this.deps.pulls.linked(githubParts(ticket.ref));
+    const linked = await this.deps.pulls.linked(ticket.ref);
     // Anyone can write "Closes owner/repo#n" in a PR, even in another repo.
     // Only the owner's own PRs speak for a ticket; the rest are ignored.
     const pulls = linked.filter((p) => p.author.toLowerCase() === this.viewer.toLowerCase());
@@ -727,7 +725,7 @@ export class TrackRun {
     // A ticket that ships nothing never merges a PR, whatever path it would take.
     let shipsRead;
     try {
-      shipsRead = await this.readBrief(githubParts(ticket.ref));
+      shipsRead = await this.readBrief(ticket.ref);
     } catch (error) {
       this.report.notes.push(`${pr}: could not read ${t}'s brief to check its ships: line (${(error as Error).message}); not merged this run`);
       return;
@@ -776,7 +774,7 @@ export class TrackRun {
     if (kept !== undefined && kept.head === pull.headSha) return kept.changes;
     let changes: string[];
     try {
-      changes = dependencyChanges(await files.call(this.deps.pulls, githubParts(pull.ref)));
+      changes = dependencyChanges(await files.call(this.deps.pulls, pull.ref));
     } catch (error) {
       this.report.notes.push(`${formatChangeRef(pull.ref)}: could not read its files to check dependencies (${(error as Error).message}); not merged this run`);
       return undefined;
@@ -808,7 +806,7 @@ export class TrackRun {
     delete this.state.scenarios[key];
     let read;
     try {
-      read = await this.readBrief(githubParts(ticket.ref));
+      read = await this.readBrief(ticket.ref);
     } catch (error) {
       this.report.notes.push(`${formatChangeRef(pull.ref)}: could not read ${t}'s brief to check its scenario (${(error as Error).message}); not merged this run`);
       return { state: "unread" };
@@ -926,7 +924,7 @@ export class TrackRun {
       detail: `${text}; the clerk asks again each run`,
     });
     this.state.escalated[`merge-question:${pr.toLowerCase()}:${pull.headSha}`] = {
-      track: formatIssueRef(this.track),
+      track: formatTicketRef(this.track),
       ticket: t,
       session: CLERK_SESSION,
       state: "merge-question-failed",
@@ -948,7 +946,7 @@ export class TrackRun {
     const pr = formatChangeRef(pull.ref);
     let read;
     try {
-      read = await this.readBrief(githubParts(ticket.ref));
+      read = await this.readBrief(ticket.ref);
     } catch (error) {
       this.report.notes.push(`${pr}: could not read ${t}'s brief to check its risk (${(error as Error).message}); not asked this run`);
       return "unread";
@@ -958,7 +956,7 @@ export class TrackRun {
     const level = read.brief?.risk;
     if (level === undefined) return undefined;
     try {
-      return { level, rollback: hasRollbackSection(await this.deps.pulls.body(githubParts(pull.ref))) };
+      return { level, rollback: hasRollbackSection(await this.deps.pulls.body(pull.ref)) };
     } catch (error) {
       this.report.notes.push(`${pr}: could not read its body to check its ## Rollback section (${(error as Error).message}); not asked this run`);
       return "unread";
@@ -968,7 +966,7 @@ export class TrackRun {
   /** Why a merge waits for the owner, as a clause. */
   private holdReason(ticket: Ticket, dependencies: readonly string[]): string {
     if (ticket.askBeforeMerge) return `${formatTicketRef(ticket.ref)} is labelled klyro:ask-before-merge`;
-    if (!this.switches.autoMerge) return `auto_merge is off on the track ${formatIssueRef(this.track)}`;
+    if (!this.switches.autoMerge) return `auto_merge is off on the track ${formatTicketRef(this.track)}`;
     const count = dependencyCount(dependencies);
     return `it adds or changes ${count === 1 ? "a dependency" : `${count} dependencies`} (hold_new_dependencies is on)`;
   }
@@ -997,7 +995,7 @@ export class TrackRun {
     ];
     return {
       id,
-      track: formatIssueRef(this.track),
+      track: formatTicketRef(this.track),
       ticket: t,
       pr,
       session: "clerk",
@@ -1130,7 +1128,7 @@ export class TrackRun {
     const sentAt = this.state.sent[sentKey];
     if (sentAt !== undefined && this.now - Math.max(sentAt, since.since + REVIEW_STUCK_MS) >= ESCALATE_MS) {
       this.state.escalated[sentKey] = {
-        track: formatIssueRef(this.track),
+        track: formatTicketRef(this.track),
         ticket: t,
         session: CLERK_SESSION,
         state: "review-stuck",
@@ -1257,7 +1255,7 @@ export class TrackRun {
     this.act(`squash-merge ${pr} at ${pull.headSha.slice(0, 7)}`);
     if (this.dry) return;
     try {
-      await this.deps.pulls.merge(githubParts(pull.ref), pull.headSha);
+      await this.deps.pulls.merge(pull.ref, pull.headSha);
     } catch (error) {
       this.emit(`merge-failed:${pr.toLowerCase()}:${pull.headSha}`, {
         type: "merge-failed",
@@ -1278,7 +1276,7 @@ export class TrackRun {
     await this.withdrawStaleMergeQuestions(pull, `${pr} merged`, true);
     if (!ticket.closed) {
       this.act(`close ${t} (${pr} merged)`);
-      if (!this.dry) await this.deps.pulls.closeIssue(githubParts(ticket.ref));
+      if (!this.dry) await this.deps.pulls.closeIssue(ticket.ref);
     }
     this.act(`move ${t} to done`);
     if (!this.dry) {
@@ -1323,7 +1321,7 @@ export class TrackRun {
 
   /** Wakes the manager once each time startable tickets drop below the track's floor. */
   readyFloor(startable: number): void {
-    const key = `ready-low:${formatIssueRef(this.track).toLowerCase()}`;
+    const key = `ready-low:${ticketIdentity(this.track)}`;
     const floor = this.switches.readyFloor ?? DEFAULT_SWITCHES.readyFloor;
     if (startable >= floor) {
       delete this.state.sent[key];

@@ -8,8 +8,8 @@ import type { EventBus } from "../events/bus.js";
 import { StatusConflictError } from "../github/issues.js";
 import { worktreePathIn } from "../sessions/git.js";
 import { CURSOR_MOVED, type SessionService, type SessionView, type TrustProblem, type TrustPromptTarget } from "../sessions/service.js";
-import { parseTicketRef, ticketIdentity, ticketPathSegments } from "../refs.js";
-import { formatIssueRef, type IssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
+import { formatTicketRef, parseTicketRef, type TicketRef, ticketIdentity, ticketPathSegments, ticketRepoKey } from "../refs.js";
+import { githubParts } from "../github/refs.js";
 import type { TrackService } from "../tracks/service.js";
 import { isNotFound } from "../fsutil.js";
 import { type StandingApproval, standingApproval } from "./repo-trust.js";
@@ -462,13 +462,13 @@ class TrustWatch {
   /** The standing approval that may cover this worker session, or undefined when none is active or it was already pressed under. */
   private async standingUse(session: SessionView, trust: TrustTarget): Promise<StandingUse | undefined> {
     const record = session.record;
-    let ticket: IssueRef;
+    let ticket: TicketRef;
     try {
-      ticket = parseIssueRef(record.ref);
+      ticket = parseTicketRef(record.ref);
     } catch {
       return undefined;
     }
-    const repo = `${ticket.owner}/${ticket.repo}`.toLowerCase();
+    const repo = ticketRepoKey(ticket);
     const approval = await standingApproval(this.inbox(), repo, this.now);
     if (approval.state !== "active") return undefined;
     const key = `standing-${trustDecisionId(trust)}`;
@@ -526,7 +526,7 @@ class TrustWatch {
   /** Appends one `repo-trust-used` event to the worker's track; a failed append is a note, and the press stands. */
   private async reportStandingUse(use: StandingUse, track: string, message: string): Promise<void> {
     const { record, folder, repo, approval } = use;
-    const ref = formatIssueRef(use.ticket);
+    const ref = formatTicketRef(use.ticket);
     const under = `under the owner's standing approval ${approval.id} for ${repo} (until ${approval.expiresAt})`;
     const revoke = `the owner revokes it with \`klyro repo-trust revoke ${repo}\``;
     const detail =
@@ -534,7 +534,7 @@ class TrustWatch {
         ? `${record.name}: the clerk trusted \`${folder}\` for ${ref} ${under}. Nothing to do; ${revoke}.`
         : `${record.name}: the clerk sent a key at the folder-trust prompt for \`${folder}\` for ${ref} ${under}, but the prompt may still be open (${message}); the next clerk run asks the owner for this folder. Nothing to do; ${revoke}.`;
     try {
-      await this.deps.events.append(parseIssueRef(track), [{ type: "repo-trust-used", ticket: ref, session: record.name, detail }]);
+      await this.deps.events.append(parseTicketRef(track), [{ type: "repo-trust-used", ticket: ref, session: record.name, detail }]);
     } catch (error) {
       this.note(`${track}: the repo-trust-used event could not be written (${(error as Error).message})`);
     }
@@ -592,7 +592,7 @@ class TrustWatch {
 interface StandingUse {
   readonly record: SessionView["record"];
   readonly folder: string;
-  readonly ticket: IssueRef;
+  readonly ticket: TicketRef;
   /** `owner/repo`, lowercased. */
   readonly repo: string;
   readonly approval: Extract<StandingApproval, { state: "active" }>;
@@ -613,13 +613,13 @@ async function standingProblem(
   use: Pick<StandingUse, "record" | "folder" | "ticket">,
 ): Promise<{ readonly reason: string } | { readonly real: string }> {
   const { record, folder, ticket } = use;
-  const ref = formatIssueRef(ticket);
-  const info = state.tickets[ticketIdentity(toTicketRef(ticket))];
+  const ref = formatTicketRef(ticket);
+  const info = state.tickets[ticketIdentity(ticket)];
   if (info === undefined || info.closed || info.status !== "working") return { reason: "its ticket is not working" };
-  const expected = worktreePathIn(stateDir, ticket);
+  const expected = worktreePathIn(stateDir, githubParts(ticket));
   if (record.worktree === undefined || record.worktree.path !== expected || record.cwd !== expected) return { reason: `it is not Klyro's worktree for ${ref}` };
   // The worktree is `<state>/worktrees/<parent...>/<leaf>`: the leaf is the ticket's own folder.
-  const segments = ticketPathSegments(toTicketRef(ticket));
+  const segments = ticketPathSegments(ticket);
   const leaf = segments.at(-1) ?? "";
   const parent = segments.slice(0, -1);
   let real: string;

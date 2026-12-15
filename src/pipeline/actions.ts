@@ -1,12 +1,11 @@
 import { type ContextDeps, createClerk, createJanitor, createRestore, createRunner, createTrackService } from "../context.js";
 import { formatJanitorReport, type JanitorReport } from "../janitor/janitor.js";
-import { formatIssueRef, type IssueRef, sameIssue } from "../tickets/ref.js";
 import type { ClerkReport } from "./clerk.js";
 import type { RunnerOutcome } from "./runner.js";
 import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
-import { formatChangeRef, formatTicketRef } from "../refs.js";
+import { formatChangeRef, formatTicketRef, sameTicket, type TicketRef } from "../refs.js";
 import { githubParts } from "../github/refs.js";
 
 // The runner and clerk runs, and the merge approval, that `klyro runner`,
@@ -25,18 +24,19 @@ export async function runnerOnce(deps: ContextDeps, options: { peek: boolean }):
   if (options.peek) {
     const peek = await runner.peek({ overlaps: true });
     const lines: string[] = [];
-    for (const c of peek.candidates) lines.push(`CLAIMABLE ${formatTicketRef(c.ticket.ref)} ${formatIssueRef(c.track)}`);
+    for (const c of peek.candidates) lines.push(`CLAIMABLE ${formatTicketRef(c.ticket.ref)} ${formatTicketRef(c.track)}`);
     if (peek.candidates.length === 0) lines.push("NOTHING READY");
     for (const note of peek.notes) lines.push(`  ${safeText(note)}`);
-    const candidates = peek.candidates.map((c) => ({ track: formatIssueRef(c.track), ticket: formatTicketRef(c.ticket.ref) }));
-    const held = peek.held.map((h) => ({ track: formatIssueRef(h.track), ticket: formatIssueRef(h.ticket), other: formatIssueRef(h.other), files: h.files }));
-    return { lines, json: { ...peek, candidates, held }, failed: false };
+    const candidates = peek.candidates.map((c) => ({ track: formatTicketRef(c.track), ticket: formatTicketRef(c.ticket.ref) }));
+    const held = peek.held.map((h) => ({ track: formatTicketRef(h.track), ticket: formatTicketRef(h.ticket), other: formatTicketRef(h.other), files: h.files }));
+    const unreviewed = peek.unreviewed.map((u) => ({ ...u, track: githubParts(u.track), ticket: githubParts(u.ticket) }));
+    return { lines, json: { ...peek, unreviewed, candidates, held }, failed: false };
   }
   const restored = await restoreFirst(deps);
   const outcome = await runner.run();
   const lines = [...restored.lines, ...outcomeLines(outcome)];
   if (outcome.kind !== "ran") return { lines, json: { ...outcome, ...restored.json }, failed: false };
-  return { lines, json: { ...outcome, claimed: outcome.claimed.map(formatIssueRef), ...restored.json }, failed: outcome.failed.length > 0 };
+  return { lines, json: { ...outcome, claimed: outcome.claimed.map(formatTicketRef), ...restored.json }, failed: outcome.failed.length > 0 };
 }
 
 /** The restore a runner run starts with. One that throws is one line, and the run goes on to claim. */
@@ -62,7 +62,7 @@ function outcomeLines(outcome: RunnerOutcome): string[] {
       return ["NOTHING READY", ...outcome.notes.map((note) => `  ${safeText(note)}`)];
     case "ran":
       return [
-        ...outcome.claimed.map((ref) => `claimed ${formatIssueRef(ref)}`),
+        ...outcome.claimed.map((ref) => `claimed ${formatTicketRef(ref)}`),
         ...outcome.failed.map((line) => `not claimed ${safeText(line)}`),
         ...outcome.notes.map((note) => `  ${safeText(note)}`),
       ];
@@ -70,11 +70,11 @@ function outcomeLines(outcome: RunnerOutcome): string[] {
 }
 
 /** Claims one ready ticket through the runner's own checks and starts its worker (`klyro runner --ticket`). */
-export async function claimTicket(deps: ContextDeps, ref: IssueRef): Promise<{ text: string; track: string; session: string; notes: string[] }> {
+export async function claimTicket(deps: ContextDeps, ref: TicketRef): Promise<{ text: string; track: string; session: string; notes: string[] }> {
   const claimed = await (await createRunner(deps)).claimTicket(ref);
-  const track = formatIssueRef(claimed.track);
+  const track = formatTicketRef(claimed.track);
   return {
-    text: `claimed ${formatIssueRef(claimed.ticket)} on ${track}; its worker ${claimed.session} started`,
+    text: `claimed ${formatTicketRef(claimed.ticket)} on ${track}; its worker ${claimed.session} started`,
     track,
     session: claimed.session,
     notes: claimed.notes,
@@ -111,10 +111,10 @@ export function clerkLines(report: ClerkReport, janitor: JanitorReport | undefin
  * page). A track that requires signatures takes merge approvals only as
  * signed answers in the inbox.
  */
-export async function approveMerge(deps: ContextDeps, ref: IssueRef): Promise<string> {
+export async function approveMerge(deps: ContextDeps, ref: TicketRef): Promise<string> {
   const tracks = await (await createTrackService(deps)).readAll();
-  const owning = tracks.find((t) => t.view?.track.tickets.some((k) => sameIssue(githubParts(k.ref), ref)));
-  if (owning === undefined) throw new Refusal(`${formatIssueRef(ref)} is not a ticket of any track here`);
+  const owning = tracks.find((t) => t.view?.track.tickets.some((k) => sameTicket(k.ref, ref)));
+  if (owning === undefined) throw new Refusal(`${formatTicketRef(ref)} is not a ticket of any track here`);
   if (owning.entry.switches.requireSignature !== false) {
     throw new Refusal(`${formatTicketRef(owning.entry.ref)} requires signed merge approvals: answer the merge question on the inbox page (\`klyro inbox url\`)`);
   }

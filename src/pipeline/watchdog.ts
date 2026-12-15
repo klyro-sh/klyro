@@ -10,7 +10,7 @@ import type { SessionActivity } from "../sessions/activity.js";
 import { promptBox, screenRows, withoutPromptMark } from "../sessions/screen-redact.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
-import { parseIssueRef } from "../tickets/ref.js";
+import { parseTicketRef } from "../refs.js";
 import type { ClerkState, StallCause, StallEntry, StallFix } from "./state.js";
 
 /**
@@ -275,7 +275,7 @@ class Watchdog {
     let waiting = 0;
     if (role === "manager") {
       try {
-        const ref = parseIssueRef(track.name);
+        const ref = parseTicketRef(track.name);
         waiting = (await this.deps.events.read(ref, await this.deps.events.cursor(ref))).length;
       } catch (error) {
         this.report.notes.push(`${record.name}: its events could not be read (${(error as Error).message}); its stall entry is left as it was`);
@@ -516,7 +516,7 @@ class Watchdog {
     if (this.dry) return;
     this.state.sent[key] = this.now;
     try {
-      await this.deps.events.append(parseIssueRef(entry.track), [event]);
+      await this.deps.events.append(parseTicketRef(entry.track), [event]);
       this.report.events += 1;
     } catch (error) {
       this.state.outbox.push({ track: entry.track, event: { ...event } });
