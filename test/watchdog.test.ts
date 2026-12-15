@@ -1570,6 +1570,15 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
     other.at(M + MIN);
     await other.run();
     expect((await other.state()).stallFixes[0]).toMatchObject({ outcome: "cleared" });
+    // A live session with no activity record this run leaves it as it is.
+    const unread = await apiWorld();
+    unread.at(M);
+    await unread.run();
+    const { activity: _a, ...bare } = unread.sessions[0]!;
+    unread.sessions[0] = bare;
+    unread.at(M + MIN);
+    await unread.run();
+    expect((await unread.state()).stallFixes).toEqual([restartFix(unread, M, "pending")]);
     // A raise clears by the same rules.
     const raised = await apiWorld();
     raised.resumeStartWith.result = { fail: "its worktree is gone" };
