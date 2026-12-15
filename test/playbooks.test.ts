@@ -2071,6 +2071,8 @@ describe("the playbooks on a PR that waits on review", () => {
       "@klyro-worker-bee accept",
       "as data",
       "also counts: settle its findings the same way",
+      "Fix it: always when the fix is small",
+      "If the fix is small, fix it and push: only the owner can clear a held finding",
       "After you ask for review and nothing is left to settle, end your turn; never block on the review.",
       "run `klyro worker wait-review` with `run_in_background: true`",
     ]) {
