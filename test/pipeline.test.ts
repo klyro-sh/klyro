@@ -3169,16 +3169,26 @@ describe("clerk: review activity on the same head", () => {
     }
   });
 
-  it("records a new thread on a new head without an event", async () => {
+  it("sends a new thread seen with a new head, once, and only the review event when that head asks for changes", async () => {
     const w = await setup({ threads: [bot("T1")] });
     await w.run();
     w.pull.headRefOid = NEW_HEAD;
     w.pull.reviewDecision = "REVIEW_REQUIRED";
     w.pull.threads = [bot("T1"), bot("T2")];
+    const at = await w.run();
     await w.run();
-    await w.run();
-    expect(await w.changes()).toHaveLength(1);
-    expect((await w.state.read()).reviewSeen["o/r#10"]?.threads).toEqual(["T1", "T2"]);
+    const events = await w.changes();
+    expect(events).toHaveLength(2);
+    expect(events[1]?.detail).toBe(`o/r#10: review threads need the worker on ${NEW_HEAD.slice(0, 7)}: new T2; fix each or contest it in its thread`);
+    expect((await w.keys())[1]).toBe(`changes-requested:o/r#10:activity:${at}`);
+
+    const v = await setup({ threads: [bot("T1")] });
+    await v.run();
+    v.pull.headRefOid = NEW_HEAD;
+    v.pull.threads = [bot("T1"), bot("T2")];
+    await v.run();
+    await v.run();
+    expect(await v.keys()).toEqual([`changes-requested:o/r#10:${HEAD}:R1`, `changes-requested:o/r#10:${NEW_HEAD}:R1`]);
   });
 
   it("sends only the review event when a new review and a new thread come in the same run", async () => {

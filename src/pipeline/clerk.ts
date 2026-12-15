@@ -1173,7 +1173,7 @@ export class TrackRun {
     const viewer = this.viewer.toLowerCase();
     for (const th of threads) {
       if (!seen.has(th.id)) {
-        if (!th.resolved && th.trusted && th.author.toLowerCase() !== viewer && pull.headSha === entry.head) result.added.push(th.id);
+        if (!th.resolved && th.trusted && th.author.toLowerCase() !== viewer) result.added.push(th.id);
         seen.add(th.id);
       }
       if (th.resolved) {
