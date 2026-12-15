@@ -163,6 +163,26 @@ describe("IdentityStore", () => {
     expect(JSON.parse(await readFile(w.sessionsFile, "utf8")).sessions).toEqual([]);
   });
 
+  it("records the new passkey's algorithm on a moved device, and keeps it when no key is given", async () => {
+    const w = await world();
+    const devices = JSON.parse(await readFile(w.devicesFile, "utf8")) as { version: 1; devices: Array<Record<string, unknown>> };
+    for (const d of devices.devices) d.alg = -257;
+    await writeFile(w.devicesFile, JSON.stringify(devices));
+    await w.store.moveCredential(w.record.id, "kept");
+    expect((await w.store.devices()).map((d) => d.alg)).toEqual([-257]);
+    await w.store.moveCredential("kept", "new-id", w.record.publicKey);
+    expect((await w.store.devices()).map((d) => [d.credentialId, d.alg])).toEqual([["new-id", -7]]);
+  });
+
+  it("ends only the session its token names", async () => {
+    const w = await world();
+    const first = await w.store.startSession(w.device.id, ORIGIN);
+    const second = await w.store.startSession(w.device.id, ORIGIN);
+    await w.store.endSession(first.token);
+    expect(await w.store.check(first.token, ORIGIN)).toBeUndefined();
+    expect(await w.store.check(second.token, ORIGIN)).toBeDefined();
+  });
+
   it("keeps at most 20 sessions: the 21st drops the oldest", async () => {
     const w = await world();
     const tokens: string[] = [];

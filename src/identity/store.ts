@@ -128,15 +128,20 @@ export class IdentityStore {
     });
   }
 
-  /** Points the devices of passkey `oldId` at `newId`, after the passkey was replaced. */
-  async moveCredential(oldId: string, newId: string): Promise<void> {
+  /**
+   * Points the devices of passkey `oldId` at `newId`, after the passkey was
+   * replaced. With the new passkey's `publicKey` (base64url COSE, as
+   * `passkey.json` stores it), each moved device records the new key's algorithm.
+   */
+  async moveCredential(oldId: string, newId: string, publicKey?: string): Promise<void> {
     if ((await this.readDevices()) === undefined) return;
+    const alg = publicKey === undefined ? undefined : coseAlgorithm(publicKey);
     await this.lockBoth(async () => {
       const devices = (await this.readDevices()) ?? [];
       // Read to refuse a store that does not parse, as removeForCredential does; it is not changed.
       await this.readSessions();
       if (!devices.some((d) => d.credentialId === oldId)) return;
-      await this.writeDevices(devices.map((d) => (d.credentialId === oldId ? { ...d, credentialId: newId } : d)));
+      await this.writeDevices(devices.map((d) => (d.credentialId === oldId ? { ...d, credentialId: newId, ...(alg !== undefined ? { alg } : {}) } : d)));
     });
   }
 
@@ -162,10 +167,10 @@ export class IdentityStore {
   async check(token: string, origin: string): Promise<IdentitySession | undefined> {
     try {
       if (!TOKEN.test(token)) return undefined;
-      const hash = Buffer.from(hashToken(token), "hex");
+      const hash = hashToken(token);
       const sessions = (await this.readSessions()) ?? [];
       const devices = (await this.readDevices()) ?? [];
-      const found = sessions.find((s) => timingSafeEqual(Buffer.from(s.hash, "hex"), hash));
+      const found = sessions.find((s) => sameHash(s.hash, hash));
       if (found === undefined || found.origin !== origin) return undefined;
       if (!devices.some((d) => d.id === found.device)) return undefined;
       const now = this.clock.now();
@@ -175,7 +180,7 @@ export class IdentityStore {
       return await this.lockSessions(async () => {
         // Read again under the lock: a reset or sign-out since the read above wins.
         const current = (await this.readSessions()) ?? [];
-        const row = current.find((s) => s.hash === found.hash);
+        const row = current.find((s) => sameHash(s.hash, found.hash));
         if (row === undefined) return undefined;
         const touched = { ...row, lastSeenAt: this.iso(now) };
         if (now >= expiresAt(touched)) return undefined;
@@ -193,7 +198,7 @@ export class IdentityStore {
     const hash = hashToken(token);
     await this.lockSessions(async () => {
       const sessions = (await this.readSessions()) ?? [];
-      if (sessions.some((s) => s.hash === hash)) await this.writeSessions(sessions.filter((s) => s.hash !== hash));
+      if (sessions.some((s) => sameHash(s.hash, hash))) await this.writeSessions(sessions.filter((s) => !sameHash(s.hash, hash)));
     });
   }
 
@@ -259,6 +264,13 @@ async function readStore<T>(file: string, schema: z.ZodType<T>): Promise<T | und
   const parsed = schema.safeParse(json);
   if (!parsed.success) throw new IdentityStoreError(`${file} does not match its schema; run \`klyro identity reset\` to start over`);
   return parsed.data;
+}
+
+/** Compares two hex SHA-256 hashes in constant time, as the crypto policy asks for every token hash. */
+function sameHash(a: string, b: string): boolean {
+  const left = Buffer.from(a, "hex");
+  const right = Buffer.from(b, "hex");
+  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 function hashToken(token: string): string {
