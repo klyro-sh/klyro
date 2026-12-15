@@ -1,5 +1,6 @@
 import { sep } from "node:path";
 import type { Runner } from "../exec.js";
+import { ticketFromParts } from "../github/refs.js";
 import { SessionService } from "../sessions/service.js";
 
 /**
@@ -198,7 +199,7 @@ export class DockerJanitor {
       if (!path.startsWith(root + sep)) continue;
       const [owner, repo, number] = path.slice(root.length + 1).split(sep);
       if (owner === undefined || repo === undefined || number === undefined || !/^\d+$/.test(number)) return undefined;
-      return SessionService.nameFor("worker", { owner, repo, number: Number(number) });
+      return SessionService.nameFor("worker", ticketFromParts({ owner, repo, number: Number(number) }));
     }
     return undefined;
   }

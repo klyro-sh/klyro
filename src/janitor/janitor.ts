@@ -16,7 +16,6 @@ import { cloneProblem, driverOff, GH_CREDENTIALS, guardRepo, NOT_A_WORKTREE, SAF
 import { awaitsRestore } from "../sessions/restore.js";
 import { SessionService, type SessionState, type SessionView } from "../sessions/service.js";
 import { formatTicketRef, parseChangeRef, parseTicketRef, ticketFromPathSegments, ticketIdentity } from "../refs.js";
-import { formatIssueRef, fromTicketRef } from "../tickets/ref.js";
 import { githubParts } from "../github/refs.js";
 import type { TrackJson } from "../github/ref-json.js";
 import type { TrackRegistry } from "../tracks/registry.js";
@@ -561,7 +560,7 @@ export class Janitor {
         const info = clerk.tickets[ticket];
         if (info === undefined || !(info.closed || info.status === "done")) continue;
         const heads = clerk.pullHeads[ticket]?.heads ?? [];
-        const candidate: Candidate = { owner, repo, number: Number(number), path: "", ticket, session: SessionService.nameFor("worker", fromTicketRef(ref)) };
+        const candidate: Candidate = { owner, repo, number: Number(number), path: "", ticket, session: SessionService.nameFor("worker", ref) };
         let unpushed = await this.notOnGitHub(at, [sha], heads, false);
         if (unpushed > 0 && !dry && (await this.fetchPulls(candidate, clerk, state, report))) unpushed = await this.notOnGitHub(at, [sha], heads, false);
         if (unpushed > 0) {
@@ -930,7 +929,7 @@ export async function listWorktreeFolders(root: string): Promise<Candidate[]> {
           number: Number(n),
           path: join(root, owner, repo, n),
           ticket: ticketIdentity(ref),
-          session: SessionService.nameFor("worker", fromTicketRef(ref)),
+          session: SessionService.nameFor("worker", ref),
         });
       }
     }

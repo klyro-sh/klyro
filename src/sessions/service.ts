@@ -11,8 +11,7 @@ import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { listTranscripts, projectFolderName } from "../transcripts.js";
 import { MENU_PROMPT, readTrustPrompt, TRUST_OPTION, type TrustProblem } from "./trust-prompt.js";
-import { ticketIdentity, ticketPathSegments } from "../refs.js";
-import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue, toTicketRef } from "../tickets/ref.js";
+import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketPathSegments } from "../refs.js";
 import {
   activityFile,
   deriveActivity,
@@ -147,7 +146,7 @@ export interface StartOptions {
   /** The first message. Without one, a short default points the session at its issue. */
   readonly prompt?: string;
   /** The track a worker's ticket belongs to, kept on its record so `klyro worker ask` knows whom to ask. */
-  readonly track?: IssueRef;
+  readonly track?: TicketRef;
   /** A worker only: `"small"` starts it on `sessions.worker.small`'s model and effort; the runner sets it from the brief. */
   readonly size?: "small";
 }
@@ -214,10 +213,9 @@ export class SessionService {
    * readable part can be the same for two issues (`a-b/c#1`, `a/b-c#1`), so
    * a short hash of the issue keeps each name to one issue.
    */
-  static nameFor(role: Role, ref: IssueRef): string {
-    const ticket = toTicketRef(ref);
-    const key = ticketIdentity(ticket);
-    const slug = ticketPathSegments(ticket).join("-").toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+  static nameFor(role: Role, ref: TicketRef): string {
+    const key = ticketIdentity(ref);
+    const slug = ticketPathSegments(ref).join("-").toLowerCase().replace(/[^a-z0-9_-]/g, "-");
     const hash = createHash("sha256").update(key).digest("hex").slice(0, 6);
     return `klyro-${role}-${slug}-${hash}`;
   }
@@ -228,11 +226,11 @@ export class SessionService {
   }
 
   /** Starts the worker for a ticket in the ticket's own worktree. */
-  startWorker(ref: IssueRef, options: StartOptions = {}): Promise<SessionView> {
+  startWorker(ref: TicketRef, options: StartOptions = {}): Promise<SessionView> {
     return this.locked(() => this.startWorkerLocked(ref, options));
   }
 
-  private async startWorkerLocked(ref: IssueRef, options: StartOptions): Promise<SessionView> {
+  private async startWorkerLocked(ref: TicketRef, options: StartOptions): Promise<SessionView> {
     const name = SessionService.nameFor("worker", ref);
     await this.refuseIfRunning(name);
     const working = (await this.list()).filter((v) => v.record.role === "worker" && LIVE.has(v.state)).length;
@@ -247,34 +245,34 @@ export class SessionService {
     const worktree = await this.deps.workspaces.ensureWorktree(ref);
     const prompt =
       options.prompt ??
-      `You are the Klyro worker for ${formatIssueRef(ref)}. Load the klyro:worker skill and follow it to deliver this ticket as one pull request from branch ${worktree.branch}.`;
+      `You are the Klyro worker for ${formatTicketRef(ref)}. Load the klyro:worker skill and follow it to deliver this ticket as one pull request from branch ${worktree.branch}.`;
     return this.launch({
       name,
       role: "worker",
-      ref: formatIssueRef(ref),
+      ref: formatTicketRef(ref),
       cwd: worktree.path,
       worktree,
       prompt,
       settings,
-      ...(options.track !== undefined ? { track: formatIssueRef(options.track) } : {}),
+      ...(options.track !== undefined ? { track: formatTicketRef(options.track) } : {}),
       ...(options.size !== undefined ? { size: options.size } : {}),
     });
   }
 
   /** Starts the manager for a track, in its own folder under the state directory. */
-  startManager(ref: IssueRef, options: StartOptions = {}): Promise<SessionView> {
+  startManager(ref: TicketRef, options: StartOptions = {}): Promise<SessionView> {
     return this.locked(() => this.startManagerLocked(ref, options));
   }
 
-  private async startManagerLocked(ref: IssueRef, options: StartOptions): Promise<SessionView> {
+  private async startManagerLocked(ref: TicketRef, options: StartOptions): Promise<SessionView> {
     const name = SessionService.nameFor("manager", ref);
     await this.refuseIfRunning(name);
-    const cwd = join(this.deps.stateDir, "managers", ...ticketPathSegments(toTicketRef(ref)));
+    const cwd = join(this.deps.stateDir, "managers", ...ticketPathSegments(ref));
     await ensurePrivateDir(cwd);
     const prompt =
       options.prompt ??
-      `You are the Klyro manager for the track ${formatIssueRef(ref)}. Load the klyro:manager skill and follow it.`;
-    return this.launch({ name, role: "manager", ref: formatIssueRef(ref), cwd, prompt });
+      `You are the Klyro manager for the track ${formatTicketRef(ref)}. Load the klyro:manager skill and follow it.`;
+    return this.launch({ name, role: "manager", ref: formatTicketRef(ref), cwd, prompt });
   }
 
   /** Starts the daily friction triage, in its own folder under the state directory. */
@@ -376,13 +374,13 @@ export class SessionService {
     const all = await this.list();
     const byName = all.find((v) => v.record.name === nameOrRef);
     if (byName !== undefined) return byName;
-    let ref: IssueRef | undefined;
+    let ref: TicketRef | undefined;
     try {
-      ref = parseIssueRef(nameOrRef);
+      ref = parseTicketRef(nameOrRef);
     } catch {
       ref = undefined;
     }
-    const matches = ref === undefined ? [] : all.filter((v) => v.record.role !== "triage" && sameIssue(parseIssueRef(v.record.ref), ref));
+    const matches = ref === undefined ? [] : all.filter((v) => v.record.role !== "triage" && sameTicket(parseTicketRef(v.record.ref), ref));
     if (matches.length === 1 && matches[0] !== undefined) return matches[0];
     if (matches.length > 1) {
       throw new SessionError(`${nameOrRef} has several sessions: ${matches.map((m) => m.record.name).join(", ")}; name one`);

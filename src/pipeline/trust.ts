@@ -9,7 +9,6 @@ import { StatusConflictError } from "../tracker/tracker.js";
 import { worktreePathIn } from "../sessions/git.js";
 import { CURSOR_MOVED, type SessionService, type SessionView, type TrustProblem, type TrustPromptTarget } from "../sessions/service.js";
 import { formatTicketRef, parseTicketRef, type TicketRef, ticketIdentity, ticketPathSegments, ticketRepoKey } from "../refs.js";
-import { githubParts } from "../github/refs.js";
 import type { TrackService } from "../tracks/service.js";
 import { isNotFound } from "../fsutil.js";
 import { type StandingApproval, standingApproval } from "./repo-trust.js";
@@ -616,7 +615,7 @@ async function standingProblem(
   const ref = formatTicketRef(ticket);
   const info = state.tickets[ticketIdentity(ticket)];
   if (info === undefined || info.closed || info.status !== "working") return { reason: "its ticket is not working" };
-  const expected = worktreePathIn(stateDir, githubParts(ticket));
+  const expected = worktreePathIn(stateDir, ticket);
   if (record.worktree === undefined || record.worktree.path !== expected || record.cwd !== expected) return { reason: `it is not Klyro's worktree for ${ref}` };
   // The worktree is `<state>/worktrees/<parent...>/<leaf>`: the leaf is the ticket's own folder.
   const segments = ticketPathSegments(ticket);

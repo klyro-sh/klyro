@@ -2,13 +2,13 @@ import { realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Runner } from "../exec.js";
 import { ensurePrivateDir } from "../fsutil.js";
-import { ticketPathSegments, ticketRepo, ticketShortId } from "../refs.js";
-import { type IssueRef, parseRepo, toTicketRef } from "../tickets/ref.js";
+import { parseRepo } from "../github/refs.js";
+import { ticketPathSegments, type TicketRef, ticketRepo, ticketShortId } from "../refs.js";
 import { checkoutTop, cloneProblem, GH_CREDENTIALS, guardRepo, readPlain, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type WorktreeGit } from "./safe-git.js";
 
 /** A ticket's worktree: `<state>/worktrees/<owner lowercased>/<repo lowercased>/<n>`. */
-export function worktreePathIn(stateDir: string, ref: IssueRef): string {
-  return join(stateDir, "worktrees", ...ticketPathSegments(toTicketRef(ref)));
+export function worktreePathIn(stateDir: string, ref: TicketRef): string {
+  return join(stateDir, "worktrees", ...ticketPathSegments(ref));
 }
 
 export class GitError extends Error {
@@ -52,12 +52,12 @@ export class Workspaces {
     return owner === undefined || repo === undefined || repo === "." || repo === ".." ? undefined : this.repoDir(owner, repo);
   }
 
-  worktreePath(ref: IssueRef): string {
+  worktreePath(ref: TicketRef): string {
     return worktreePathIn(this.stateDir, ref);
   }
 
-  branchFor(ref: IssueRef): string {
-    return `klyro/${ticketShortId(toTicketRef(ref))}`;
+  branchFor(ref: TicketRef): string {
+    return `klyro/${ticketShortId(ref)}`;
   }
 
   /** Clones the repo with `gh` on first use, then fetches so new worktrees start from the latest default branch. */
@@ -89,8 +89,8 @@ export class Workspaces {
    * when missing. An existing worktree or branch is reused as it is, so a
    * worker that was stopped picks up where it left off.
    */
-  async ensureWorktree(ref: IssueRef): Promise<Worktree> {
-    const { owner, repo } = parseRepo(ticketRepo(toTicketRef(ref)));
+  async ensureWorktree(ref: TicketRef): Promise<Worktree> {
+    const { owner, repo } = parseRepo(ticketRepo(ref));
     const repoDir = await this.ensureClone(owner, repo);
     const path = this.worktreePath(ref);
     const branch = this.branchFor(ref);
