@@ -3,7 +3,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { identityCodes, NO_SIGN_IN_CODE } from "../src/commands/identity.js";
+import { identityCodes, NO_SIGN_IN_CODE } from "../src/context.js";
 import { PasskeyStore, SignatureError, Signer } from "../src/decisions/passkey.js";
 import { EnrollmentError, EnrollmentStore } from "../src/decisions/remote-keys.js";
 import { IdentityStore, IdentityStoreError } from "../src/identity/store.js";

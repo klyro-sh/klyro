@@ -5,7 +5,7 @@ import { Tailscale } from "../remote/tailscale.js";
 import { startRemoteServer } from "../web/remote.js";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { type ContextDeps, createInbox, createWebViews, enrollmentStore, eventBus, feedWatch, rolesSource, serveRecordStore, sessionTerminals, settingsService, trackRegistry, updatesService } from "../context.js";
+import { type ContextDeps, createInbox, identityStore, createWebViews, enrollmentStore, eventBus, feedWatch, rolesSource, serveRecordStore, sessionTerminals, settingsService, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
 import type { DecisionView } from "../decisions/inbox.js";
 import { isTrustDecision, optionLabel } from "../decisions/model.js";
@@ -15,7 +15,6 @@ import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
 import { createAdminService } from "./admin.js";
-import { identityStore } from "./identity.js";
 
 export interface DecisionIo extends BriefIo {
   /** Keeps `klyro inbox serve` running until the process is stopped; tests resolve it at once. */

@@ -1,27 +1,10 @@
-import { join } from "node:path";
 import type { Command } from "commander";
-import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import type { ContextDeps } from "../context.js";
-import { EnrollmentStore } from "../decisions/remote-keys.js";
-import { IdentityStore } from "../identity/store.js";
+import { type ContextDeps, identityCodes, identityStore } from "../context.js";
 import { Refusal } from "../refusal.js";
 import type { CommandIo } from "./tracks.js";
 
-/** What taking a sign-in code says when none is waiting. */
-export const NO_SIGN_IN_CODE = "no sign-in code is waiting; run `klyro identity code` in a terminal on Klyro's machine";
-
 const OWNER_ONLY = "run `klyro identity` yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";
-
-/** The sign-in devices and sessions in `<state>/identity/`. */
-export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">): IdentityStore {
-  return new IdentityStore(deps.paths.stateDir, deps.clock ?? systemClock);
-}
-
-/** One-time codes from `klyro identity code`, in `<state>/identity/enroll.json`. */
-export function identityCodes(deps: Pick<ContextDeps, "paths" | "clock">): EnrollmentStore {
-  return new EnrollmentStore(join(deps.paths.stateDir, "identity", "enroll.json"), deps.clock ?? systemClock, NO_SIGN_IN_CODE);
-}
 
 /**
  * `klyro identity …`: the owner's way into passkey sign-in (SPEC "Identity").
