@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { aiReviewWorkflow, budget, genericReviewer, type Reviewer, securityReviewer } from "@zuke/ai";
 import { assertFileExists, Build, cicd, EnvTasks, FileTasks, parameter, ProcessTasks, run, target } from "@zuke/core";
@@ -40,6 +40,14 @@ export async function auditDependencies(githubActions: string | undefined): Prom
   } else {
     console.log("audit: registry signatures (npm audit signatures) are checked on CI only.");
   }
+}
+
+/**
+ * Sets 0755 on `file`. tsc writes dist/bin.js as 0644, and `npm link` points the
+ * owner's `klyro` command at it, so every build keeps that command runnable.
+ */
+export async function markExecutable(file: string): Promise<void> {
+  await chmod(file, 0o755);
 }
 
 /**
@@ -318,6 +326,8 @@ class KlyroBuild extends Build {
     .description("Compile src/ to dist/ and stamp dist/build.json with the commit it was built from")
     .executes(async () => {
       await TscTasks.tsc((s) => s.project("tsconfig.build.json"));
+      // The linked `klyro` command runs dist/bin.js itself, so it needs the execute bit tsc leaves off.
+      await markExecutable("dist/bin.js");
       // `klyro update` and `klyro doctor` read the stamp to tell a stale build.
       const git = await gitInfo();
       await FileTasks.writeText("dist/build.json", `${JSON.stringify({ commit: git.commit, dirty: git.dirty })}\n`);

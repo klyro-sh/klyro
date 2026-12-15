@@ -1,4 +1,5 @@
-import { mkdir, writeFile, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bypassGaps, ruleGaps } from "../src/github/protection.js";
@@ -364,6 +365,63 @@ describe("doctor's klyro check", () => {
     expect(plain.check).toEqual({ name: "klyro", status: "ok", detail: `${plain.root} is not a git checkout; not checked` });
     const local = await freshness({ upstream: false, stamp: { commit: HEAD, dirty: false } });
     expect(local.check?.detail).toBe(`aaaaaaa in ${local.root}`);
+  });
+});
+
+describe("doctor's klyro command check", () => {
+  /** Runs doctor on a clone at `root` whose dist/bin.js has `mode`, or none. */
+  async function entryCheck(root: string, mode: number | undefined) {
+    if (mode !== undefined) {
+      await mkdir(join(root, "dist"), { recursive: true });
+      await writeFile(join(root, "dist", "bin.js"), "");
+      await chmod(join(root, "dist", "bin.js"), mode);
+    }
+    const results = await runDoctor(await deps({ root }));
+    return { results, check: results.find((r) => r.name === "klyro command") };
+  }
+
+  it("warns when dist/bin.js is not executable, with a chmod fix", async () => {
+    const root = dirname((await tempPaths()).configDir);
+    const entry = join(root, "dist", "bin.js");
+    const { results, check } = await entryCheck(root, 0o644);
+    expect(check?.status).toBe("warn");
+    expect(check?.detail).toContain("is not executable");
+    expect(check?.detail).toBe(`${entry} is not executable, so the linked \`klyro\` command fails with "permission denied"`);
+    expect(check?.fixes).toEqual([
+      {
+        kind: "command",
+        command: `chmod +x '${entry}'`,
+        why: "makes the linked klyro command run again; builds and updates set it themselves from now on",
+      },
+    ]);
+    expect(formatReport(results)).toContain(`chmod +x '${entry}'`);
+  });
+
+  it("keeps a root with a quote inside the fix's single quotes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "klyro-it's-"));
+    try {
+      const { check } = await entryCheck(root, 0o644);
+      expect(check?.fixes).toEqual([expect.objectContaining({ kind: "command", command: `chmod +x '${root.replaceAll("'", "'\\''")}/dist/bin.js'` })]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("is ok when dist/bin.js is executable or missing", async () => {
+    const root = dirname((await tempPaths()).configDir);
+    const entry = join(root, "dist", "bin.js");
+    expect((await entryCheck(root, undefined)).check).toEqual({ name: "klyro command", status: "ok", detail: `no ${entry}; not checked` });
+    expect((await entryCheck(root, 0o755)).check).toEqual({ name: "klyro command", status: "ok", detail: `${entry} is executable` });
+  });
+
+  it("is not run without a root", async () => {
+    expect((await runDoctor(await deps())).map((r) => r.name)).not.toContain("klyro command");
+  });
+
+  it("comes right after the klyro check", async () => {
+    const root = dirname((await tempPaths()).configDir);
+    const names = (await entryCheck(root, 0o755)).results.map((r) => r.name);
+    expect(names.indexOf("klyro command")).toBe(names.indexOf("klyro") + 1);
   });
 });
 

@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, realpath, rename, rm, utimes } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import type { Runner, RunResult } from "./exec.js";
 
@@ -28,6 +28,19 @@ export async function readBuildStamp(root: string): Promise<BuildStamp | undefin
     // Missing or unreadable: an older build, or one made by hand.
   }
   return undefined;
+}
+
+/**
+ * Whether the owner may run `file` (its owner execute bit, following a
+ * symlink); undefined when there is no such file. Any other error is thrown.
+ */
+export async function entryExecutable(file: string): Promise<boolean | undefined> {
+  try {
+    return ((await stat(file)).mode & 0o100) !== 0;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }
 
 export class UpdateError extends Error {
@@ -115,6 +128,7 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
     if ((await readBuildStamp(staging))?.commit !== target) {
       throw new UpdateError(`the build of ${short(target)} wrote no dist/build.json for it, so nothing changed`);
     }
+    await makeEntryExecutable(join(staging, "dist", "bin.js"), target);
     deps.out("waiting for any runner or clerk run to finish");
     await deps.quiet(async () => {
       deps.out("switching to the new version and restarting the jobs");
@@ -136,6 +150,29 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
   const doctor = await deps.klyro(["doctor"]);
   print(deps, doctor.stdout);
   return { updated: true, doctorFailed: doctor.code !== 0, from: head, to: target };
+}
+
+/**
+ * `npm link` points the owner's `klyro` command at dist/bin.js, and tsc writes
+ * it without the execute bit, so the staged entry gets it before the swap. A
+ * build that has no entry, or one that stays unrunnable, changes nothing.
+ */
+async function makeEntryExecutable(entry: string, target: string): Promise<void> {
+  try {
+    await chmod(entry, 0o755);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new UpdateError(`the build of ${short(target)} wrote no dist/bin.js, so nothing changed`);
+    }
+    throw new UpdateError(`could not make the new dist/bin.js executable (${(error as Error).message}), so nothing changed`);
+  }
+  if ((await entryExecutable(entry)) !== true) {
+    const mode = await stat(entry).then(
+      (s) => (s.mode & 0o777).toString(8).padStart(4, "0"),
+      () => "unknown",
+    );
+    throw new UpdateError(`could not make the new dist/bin.js executable (its mode is still ${mode}), so nothing changed`);
+  }
 }
 
 async function reinstall(deps: UpdateDeps): Promise<void> {
