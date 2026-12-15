@@ -9,7 +9,7 @@ import type { Fact, MemoryStore } from "./memory.js";
 import { reportsDir } from "./scorecard.js";
 import { localDate } from "./snapshot.js";
 import { safeText } from "./text.js";
-import { parseRepoName } from "./tickets/ref.js";
+import { parseRepoName } from "./github/refs.js";
 import type { MemoryDigestRepo } from "./memory-digest-types.js";
 
 /**

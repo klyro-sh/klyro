@@ -9,7 +9,6 @@ import { resolvePaths } from "../paths.js";
 import { detectPlatform } from "../platform/index.js";
 import { TAILSCALE_CANDIDATES } from "../remote/tailscale.js";
 import { CLONE_ROOT } from "../root.js";
-import { formatIssueRef } from "../tickets/ref.js";
 import { TrackRegistry } from "../tracks/registry.js";
 import { findOnPath, ownerPath, portFree, StoppedError, Terminal } from "./terminal.js";
 import { type Captured, runWizard } from "./wizard.js";

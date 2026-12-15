@@ -11,7 +11,6 @@ import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
 import { changeUrl, formatTicketRef, parseChangeRef, ticketUrl } from "../refs.js";
-import { formatIssueRef, type IssueRef, toTicketRef } from "../tickets/ref.js";
 import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
 import {
@@ -31,7 +30,6 @@ import {
 } from "./shared.js";
 import type { OwnerAction } from "./shared-actions.js";
 import type { HealthCheck } from "./shared-admin.js";
-import { githubParts } from "../github/refs.js";
 
 /** A track read from GitHub is reused this long, so a page left open does not use up the GraphQL limit. */
 export const TRACK_TTL_MS = 60_000;
@@ -497,11 +495,10 @@ function emptyColumns(): Record<TicketStatusName, TicketCard[]> {
 }
 
 function emptyBoard(entry: TrackEntry, error: string): TrackBoard {
-  const ref: IssueRef = githubParts(entry.ref);
   return {
-    ref: formatIssueRef(ref),
+    ref: formatTicketRef(entry.ref),
     title: "",
-    url: ticketUrl(toTicketRef(ref)),
+    url: ticketUrl(entry.ref),
     paused: entry.switches.paused,
     requireSignature: entry.switches.requireSignature,
     fresh: false,

@@ -3,7 +3,6 @@ import { type ContextDeps, awayMode, createSessionService, createTrackService, f
 import { promoteFinding, promotedText } from "../findings-promote.js";
 import { safeText } from "../text.js";
 import { loadConfig } from "../config.js";
-import { formatIssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { GitError } from "../sessions/git.js";
@@ -54,23 +53,23 @@ export function portalActions(deps: ContextDeps): PortalActions {
   });
   return refusing({
     addTrack: async (issue) => {
-      const ref = parseIssueRef(issue);
-      const { added } = await (await tracks()).add(toTicketRef(ref));
-      const name = formatIssueRef(ref);
+      const ref = parseTicketRef(issue);
+      const { added } = await (await tracks()).add(ref);
+      const name = formatTicketRef(ref);
       return result({ kind: "track-add", issue: name }, added ? `Added ${name} as a track.` : `${name} was already a track.`);
     },
     removeTrack: async (issue) => {
-      const ref = parseIssueRef(issue);
-      const removed = await (await tracks()).remove(toTicketRef(ref));
-      const name = formatIssueRef(ref);
+      const ref = parseTicketRef(issue);
+      const removed = await (await tracks()).remove(ref);
+      const name = formatTicketRef(ref);
       return result({ kind: "track-remove", issue: name }, removed ? `Removed ${name}.` : `${name} is not a track here.`);
     },
     startSession: async (role, issue, track) => {
-      const ref = parseIssueRef(issue);
+      const ref = parseTicketRef(issue);
       const svc = await sessions();
-      const trackRef = track !== undefined ? parseIssueRef(track) : undefined;
+      const trackRef = track !== undefined ? parseTicketRef(track) : undefined;
       const started = role === "worker" ? await svc.startWorker(ref, trackRef !== undefined ? { track: trackRef } : {}) : await svc.startManager(ref);
-      const request = { kind: "session-start", role, issue: formatIssueRef(ref), ...(trackRef !== undefined ? { track: formatIssueRef(trackRef) } : {}) } as const;
+      const request = { kind: "session-start", role, issue: formatTicketRef(ref), ...(trackRef !== undefined ? { track: formatTicketRef(trackRef) } : {}) } as const;
       return result(request, `Started ${started.record.name}.`, { session: started.record.name });
     },
     claimTicket: async (issue) => {
@@ -100,9 +99,9 @@ export function portalActions(deps: ContextDeps): PortalActions {
       return result({ kind: "session-peek", session, lines }, `The last ${lines} lines of ${session}.`, { screen });
     },
     setTicketStatus: async (issue, status) => {
-      const ref = parseIssueRef(issue);
-      await (await tracks()).setStatusChecked(toTicketRef(ref), status);
-      const name = formatIssueRef(ref);
+      const ref = parseTicketRef(issue);
+      await (await tracks()).setStatusChecked(ref, status);
+      const name = formatTicketRef(ref);
       return result({ kind: "ticket-status", issue: name, status }, `${name} is now ${status}.`);
     },
     approveMerge: async (issue) => {

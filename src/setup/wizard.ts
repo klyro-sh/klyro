@@ -1,4 +1,5 @@
-import { IssueRefError, formatIssueRef, parseIssueRef } from "../tickets/ref.js";
+import { IssueRefError } from "../github/refs.js";
+import { formatTicketRef, parseTicketRef } from "../refs.js";
 
 /**
  * The setup wizard `./zuke setup` runs: it walks a new owner through
@@ -298,7 +299,7 @@ async function trackStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
   const text = await askUntil(io, "Track to add (owner/repo#123 or an issue link; Enter skips)", "", (value) => {
     if (value === "") return undefined;
     try {
-      parseIssueRef(value);
+      parseTicketRef(value);
       return undefined;
     } catch (error) {
       if (error instanceof IssueRefError) return error.message;
@@ -306,7 +307,7 @@ async function trackStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
     }
   });
   if (text === "") return tracks.length > 0 ? { outcome: "done", detail: `${tracks.length} already` } : { outcome: "skipped", detail: "no track yet; `klyro track add owner/repo#n`" };
-  const ref = formatIssueRef(parseIssueRef(text));
+  const ref = formatTicketRef(parseTicketRef(text));
   if ((await deps.klyroInteractive(["track", "add", ref])) !== 0) return { outcome: "attention", detail: `\`klyro track add ${ref}\` failed` };
   if (!(await io.confirm(`Start the track's manager session now (\`klyro session start manager ${ref}\`)?`, true))) {
     return { outcome: "done", detail: `added ${ref}; manager not started` };

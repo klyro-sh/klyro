@@ -6,7 +6,7 @@ import type { Clock } from "./clock.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { cleanText, hasUnsafeChar, safeText } from "./text.js";
-import { parseRepoName } from "./tickets/ref.js";
+import { parseRepoName } from "./github/refs.js";
 
 /**
  * memory/<owner>/<repo>.json: short facts sessions learned about a repo, such

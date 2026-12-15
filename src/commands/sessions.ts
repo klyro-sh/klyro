@@ -10,7 +10,6 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
 import { type Role, SessionRegistry } from "../sessions/registry.js";
 import { SessionError, type SessionView } from "../sessions/service.js";
-import { parseIssueRef } from "../tickets/ref.js";
 import { activityText } from "../web/shared.js";
 import { GH_CREDENTIALS, guardRepo, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import type { CommandIo } from "./tracks.js";
@@ -35,11 +34,11 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
     .option("--track <issue>", "for a worker: the track its ticket belongs to, so `klyro worker ask` reaches its manager")
     .action(async (role: string, issue: string, options: { prompt?: string; track?: string }) => {
       if (role !== "manager" && role !== "worker") throw new Error(`role must be manager or worker, not "${role}"; \`klyro triage\` starts the triage session`);
-      const ref = parseIssueRef(issue);
+      const ref = parseTicketRef(issue);
       const svc = await service();
       const start = {
         ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
-        ...(options.track !== undefined ? { track: parseIssueRef(options.track) } : {}),
+        ...(options.track !== undefined ? { track: parseTicketRef(options.track) } : {}),
       };
       const started = (role as Role) === "worker" ? await svc.startWorker(ref, start) : await svc.startManager(ref, start);
       print(`Started ${started.record.name} in ${started.record.cwd}.`);

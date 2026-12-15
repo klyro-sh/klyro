@@ -3,9 +3,7 @@ import { systemClock } from "../clock.js";
 import { type ContextDeps, createInbox, trackRegistry } from "../context.js";
 import { isRepoTrustDecision } from "../decisions/model.js";
 import { approvalOf, isRepoName, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, type StandingApproval } from "../pipeline/repo-trust.js";
-import { formatIssueRef, parseIssueRef, sameIssue } from "../tickets/ref.js";
-import { formatTicketRef } from "../refs.js";
-import { githubParts } from "../github/refs.js";
+import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketRepoKey } from "../refs.js";
 
 export interface RepoTrustIo {
   readonly out: (text: string) => void;
@@ -101,20 +99,20 @@ export function registerRepoTrustCommands(program: Command, deps: ContextDeps, i
 /** The track `ask` posts on: the one named, which must be registered and in `repo`, or the first registered one in `repo`. */
 async function trackFor(deps: ContextDeps, repo: string, named: string | undefined): Promise<string> {
   const tracks = await trackRegistry(deps.paths).list();
-  const inRepo = (ref: { owner: string; repo: string }) => `${ref.owner}/${ref.repo}`.toLowerCase() === repo;
+  const inRepo = (ref: TicketRef) => ticketRepoKey(ref) === repo;
   if (named !== undefined) {
     let ref;
     try {
-      ref = parseIssueRef(named);
+      ref = parseTicketRef(named);
     } catch {
       throw new Error(`${named} is not a registered track`);
     }
-    const entry = tracks.find((t) => sameIssue(githubParts(t.ref), ref));
+    const entry = tracks.find((t) => sameTicket(t.ref, ref));
     if (entry === undefined) throw new Error(`${named} is not a registered track`);
-    if (!inRepo(githubParts(entry.ref))) throw new Error(`${named} is not in ${repo}`);
+    if (!inRepo(entry.ref)) throw new Error(`${named} is not in ${repo}`);
     return formatTicketRef(entry.ref);
   }
-  const entry = tracks.find((t) => inRepo(githubParts(t.ref)));
+  const entry = tracks.find((t) => inRepo(t.ref));
   if (entry === undefined) throw new Error(`no registered track is in ${repo}; name one with --track <owner/repo#n>`);
   return formatTicketRef(entry.ref);
 }

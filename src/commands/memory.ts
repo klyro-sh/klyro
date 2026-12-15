@@ -1,7 +1,8 @@
 import type { Command } from "commander";
 import { type ContextDeps, memoryStore } from "../context.js";
 import { type Fact, lastSeen, MAX_FACTS, searchTerms } from "../memory.js";
-import { parseIssueRef, parseRepoName } from "../tickets/ref.js";
+import { parseRepoName } from "../github/refs.js";
+import { parseTicketRef, ticketRepoKey } from "../refs.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 
@@ -29,8 +30,7 @@ function refuseOtherRepo(env: ContextDeps["env"], repo: string, verb: "remembers
   if (env.KLYRO_ROLE !== "worker") return;
   let own: string | undefined;
   try {
-    const ref = parseIssueRef(env.KLYRO_REF ?? "");
-    own = `${ref.owner}/${ref.repo}`.toLowerCase();
+    own = ticketRepoKey(parseTicketRef(env.KLYRO_REF ?? ""));
   } catch {
     own = undefined;
   }

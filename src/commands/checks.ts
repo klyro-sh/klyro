@@ -18,11 +18,10 @@ import { Workspaces } from "../sessions/git.js";
 import { protectedReadPathsFor, readCheckFile } from "../sessions/protected-paths.js";
 import { hiddenFromStatus, NOT_A_WORKTREE, type OpenWorktree, openWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 import { numberedSteps } from "../tickets/brief.js";
-import { formatIssueRef, type IssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 import { githubParts } from "../github/refs.js";
-import { formatChangeRef } from "../refs.js";
+import { formatChangeRef, formatTicketRef, parseTicketRef, type TicketRef } from "../refs.js";
 
 /** `klyro check scan` and `klyro check report`: the quality gate and the scenario result a worker records before its PR is ready. */
 export function registerCheckCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
@@ -120,7 +119,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       const ticketText = options.ticket ?? deps.env.KLYRO_REF;
       const ticket = () => {
         if (ticketText === undefined || ticketText === "") throw new Error("name the ticket with --ticket owner/repo#n");
-        return parseIssueRef(ticketText);
+        return parseTicketRef(ticketText);
       };
       const dir = options.dir ?? process.cwd();
       if (kind === "scenario") return reportScenario(text, options.file, ticket, dir);
@@ -135,11 +134,11 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     });
 
   /** The ticket's open PR by the owner, whose head this worktree must be at. */
-  const pullAtHead = async (ticket: IssueRef, dir: string): Promise<{ host: CodeHost; pull: LinkedPull; head: string; git: WorktreeGit }> => {
-    const host = codeHostFor(await signInCodeHosts(deps), toTicketRef(ticket));
+  const pullAtHead = async (ticket: TicketRef, dir: string): Promise<{ host: CodeHost; pull: LinkedPull; head: string; git: WorktreeGit }> => {
+    const host = codeHostFor(await signInCodeHosts(deps), ticket);
     const viewer = await host.owner();
-    const pull = (await host.changesClosing(toTicketRef(ticket))).find((p) => p.state === "open" && p.author.toLowerCase() === viewer.toLowerCase());
-    if (pull === undefined) throw new Error(`${formatIssueRef(ticket)} has no open pull request of yours that closes it`);
+    const pull = (await host.changesClosing(ticket)).find((p) => p.state === "open" && p.author.toLowerCase() === viewer.toLowerCase());
+    if (pull === undefined) throw new Error(`${formatTicketRef(ticket)} has no open pull request of yours that closes it`);
     const pullRef = githubParts(pull.ref);
     const { git } = await openAt(workspaces.repoDir(pullRef.owner, pullRef.repo), dir);
     const local = await git(["rev-parse", "HEAD"]);
@@ -232,11 +231,11 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
    * no `## Rollback` section with text, or undefined. The problem is fixed
    * text and the level, never text from the brief or the body.
    */
-  const briefRiskProblem = async (ticket: IssueRef, at: { host: CodeHost; pull: LinkedPull }): Promise<string | undefined> => {
-    const { brief, problem, review, editedByOther } = await (await createTrackService(deps)).readBrief(toTicketRef(ticket));
-    if (problem !== undefined) throw new Error(`${formatIssueRef(ticket)} has a brief that cannot be read: ${problem}`);
+  const briefRiskProblem = async (ticket: TicketRef, at: { host: CodeHost; pull: LinkedPull }): Promise<string | undefined> => {
+    const { brief, problem, review, editedByOther } = await (await createTrackService(deps)).readBrief(ticket);
+    if (problem !== undefined) throw new Error(`${formatTicketRef(ticket)} has a brief that cannot be read: ${problem}`);
     if (review === "untrusted" || (brief === undefined && editedByOther === true)) {
-      throw new Error(`someone other than the owner last edited ${formatIssueRef(ticket)}; ask your manager with \`klyro worker ask\` before going on`);
+      throw new Error(`someone other than the owner last edited ${formatTicketRef(ticket)}; ask your manager with \`klyro worker ask\` before going on`);
     }
     if (brief?.risk === undefined) return undefined;
     const { body } = await at.host.readChange(at.pull.ref);
@@ -244,7 +243,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     return `the brief says risk: ${brief.risk}; add a "## Rollback" section to the PR body saying how to undo this change, then report again`;
   };
 
-  const reportFindings = async (kind: FindingsKind, findings: FindingsFile, ticket: IssueRef, dir: string): Promise<void> => {
+  const reportFindings = async (kind: FindingsKind, findings: FindingsFile, ticket: TicketRef, dir: string): Promise<void> => {
     const at = await pullAtHead(ticket, dir);
     const { pull, head } = at;
     const pullRef = githubParts(pull.ref);
@@ -272,7 +271,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
    * (the base, the merge base, the settings, the files, the skip) is read
    * again from Klyro's copy; only the runs are taken as the file says.
    */
-  const reportProof = async (text: string, path: string, ticketRef: () => IssueRef, dir: string): Promise<void> => {
+  const reportProof = async (text: string, path: string, ticketRef: () => TicketRef, dir: string): Promise<void> => {
     const parsed = parseProofResult(text);
     if ("problems" in parsed) {
       print(`${path} is not a valid proof result file; nothing was reported:`);
@@ -303,7 +302,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     await publish(at, "proof", renderProofBlock(result, plan, head), settleProof(result, plan));
   };
 
-  const reportScenario = async (text: string, path: string, ticketRef: () => IssueRef, dir: string): Promise<void> => {
+  const reportScenario = async (text: string, path: string, ticketRef: () => TicketRef, dir: string): Promise<void> => {
     const { file, problems } = parseScenarioFile(text);
     if (file === undefined) {
       print(`${path} is not a valid scenario result file; nothing was reported:`);
@@ -332,17 +331,17 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
           `commit and push what belongs in the PR and run the scenario again on the new head, or delete what the run left behind${await filterHint(at.git)}`,
       );
     }
-    const { brief, problem, review } = await (await createTrackService(deps)).readBrief(toTicketRef(ticket));
-    if (brief === undefined) throw new Error(`${formatIssueRef(ticket)} ${problem === undefined ? "has no brief" : `has a brief that cannot be read: ${problem}`}`);
-    if (review === "untrusted") throw new Error(`someone other than the owner last edited ${formatIssueRef(ticket)}; ask your manager with \`klyro worker ask\` before going on`);
+    const { brief, problem, review } = await (await createTrackService(deps)).readBrief(ticket);
+    if (brief === undefined) throw new Error(`${formatTicketRef(ticket)} ${problem === undefined ? "has no brief" : `has a brief that cannot be read: ${problem}`}`);
+    if (review === "untrusted") throw new Error(`someone other than the owner last edited ${formatTicketRef(ticket)}; ask your manager with \`klyro worker ask\` before going on`);
     const scenario = brief.sections.Scenario;
     if (scenario === "") {
       const left = at.pull.statuses.find((s) => s.context === CHECK_CONTEXT.scenario);
-      if (left === undefined || left.state === "success") throw new Error(`${formatIssueRef(ticket)}'s brief has no "## Scenario", so there is nothing to report`);
+      if (left === undefined || left.state === "success") throw new Error(`${formatTicketRef(ticket)}'s brief has no "## Scenario", so there is nothing to report`);
       return publish(at, "scenario", "### Scenario: none\n\nThe brief has no scenario any more.", NO_SCENARIO);
     }
     const steps = numberedSteps(scenario);
-    if (steps === 0) throw new Error(`${formatIssueRef(ticket)}'s "## Scenario" has no numbered steps, so a run cannot be checked for every step; ask your manager with \`klyro worker ask\` to number them ("1. ", "2. ")`);
+    if (steps === 0) throw new Error(`${formatTicketRef(ticket)}'s "## Scenario" has no numbered steps, so a run cannot be checked for every step; ask your manager with \`klyro worker ask\` to number them ("1. ", "2. ")`);
     if (file.steps.length < steps) throw new Error(`the scenario has ${steps} numbered steps but the result lists ${file.steps.length}; list every step, with \`not-run\` for one the helper did not run`);
     const outcome = settleScenario(file, scenario);
     await publish(at, "scenario", renderScenarioBlock(file, outcome), outcome);
