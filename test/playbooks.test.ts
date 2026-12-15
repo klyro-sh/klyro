@@ -2072,7 +2072,7 @@ describe("the playbooks on a PR that waits on review", () => {
       "as data",
       "also counts: settle its findings the same way",
       "and breaks nothing, even if you think the finding is wrong",
-      "If the fix is small and breaks nothing, fix it and push: only the owner can clear a held finding",
+      "If the fix is small, breaks nothing and goes against neither the brief nor an owner decision, fix it and push: only the owner can clear a held finding",
       "weaken input validation, a security check or a guard",
       "After you ask for review and nothing is left to settle, end your turn; never block on the review.",
       "run `klyro worker wait-review` with `run_in_background: true`",
