@@ -29,6 +29,7 @@ import { parseIssueRef } from "../src/tickets/ref.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { Platform } from "../src/platform/index.js";
 import { PREVIOUS_DIR, runUpdate, STAGING_DIR, UpdateError } from "../src/update.js";
+import { updatesSchema } from "../src/web/schemas.js";
 import { WebViews } from "../src/web/views.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -392,6 +393,14 @@ async function pathsFor(stateDir: string, config: unknown): Promise<KlyroPaths> 
 }
 
 describe("auto update's state", () => {
+  it("bounds the interval and the skips in the API schema as the config and auto.json do", () => {
+    const auto = updatesSchema.shape.auto;
+    expect(auto.safeParse({ enabled: true, intervalMinutes: 30, skips: 0 }).success).toBe(true);
+    expect(auto.safeParse({ enabled: true, intervalMinutes: 9, skips: 0 }).success).toBe(false);
+    expect(auto.safeParse({ enabled: true, intervalMinutes: 1441, skips: 0 }).success).toBe(false);
+    expect(auto.safeParse({ enabled: true, intervalMinutes: 30, skips: -1 }).success).toBe(false);
+  });
+
   it("maps how an auto run failed to what it records", () => {
     const sha = "a".repeat(40);
     const lock = new LockTimeoutError("update.lock", "pid 1");

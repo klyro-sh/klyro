@@ -209,11 +209,11 @@ export const updatesSchema = z
     auto: z
       .strictObject({
         enabled: z.boolean(),
-        intervalMinutes: z.number().int(),
+        intervalMinutes: z.number().int().min(10).max(24 * 60),
         lastCheckAt: z.string().optional(),
         nextCheckAt: z.string().optional(),
         last: z.strictObject({ outcome: z.enum(AUTO_OUTCOMES), message: z.string() }).optional(),
-        skips: z.number().int(),
+        skips: z.number().int().min(0),
         failed: z.strictObject({ commit: z.string(), at: z.string(), message: z.string() }).optional(),
       })
       .meta({ id: "AutoUpdateView" }),
