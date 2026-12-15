@@ -17,7 +17,7 @@ import { closeIssue, fetchLinkedPulls, fetchPullFiles, readPull, squashMerge } f
 import { Clerk } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
-import { ClerkStateStore } from "./pipeline/state.js";
+import { ClerkStateStore, healthStalls } from "./pipeline/state.js";
 import { SearchCache } from "./github/search-cache.js";
 import { resolveToken } from "./github/token.js";
 import { Workspaces } from "./sessions/git.js";
@@ -250,7 +250,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     settings: settingsService(deps),
     clock: deps.clock ?? systemClock,
     escalations: async () => Object.values((await clerkStateStore(deps).read()).escalated),
-    stalls: async () => Object.values((await clerkStateStore(deps).read()).watchdog).filter((e) => e.health !== undefined && e.session !== undefined),
+    stalls: async () => healthStalls((await clerkStateStore(deps).read()).watchdog),
     mergeHolds: async () => {
       const state = await clerkStateStore(deps).read();
       return new Map(Object.keys(state.heldForMerge).map((key) => [key.toLowerCase(), state.tickets[key]?.pull?.pr]));

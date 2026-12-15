@@ -12,7 +12,7 @@ import { runDoctor } from "../src/doctor.js";
 import { EVENT_TYPES, EventBus } from "../src/events/bus.js";
 import type { LinkedPull } from "../src/github/pulls.js";
 import { Clerk, type ClerkDeps, type ClerkReport, TrackRun } from "../src/pipeline/clerk.js";
-import { ClerkStateStore, emptyState, type StallFix } from "../src/pipeline/state.js";
+import { ClerkStateStore, emptyState, healthStalls, type StallFix } from "../src/pipeline/state.js";
 import {
   classifyStall,
   MANAGER_EVENT_GRACE_MS,
@@ -1520,6 +1520,11 @@ describe("stall watchdog on a real Claude Code screen (#246)", () => {
 describe("stallLine", () => {
   const now = Date.UTC(2026, 11, 10, 12, 0, 0);
   const entry = { cause: "unclassified" as const, ownerOnly: false, track: TRACK, since: now - 20 * MIN, fixes: 0 };
+
+  it("lists only entries marked as a health issue that name a session", () => {
+    const marked = { ...entry, session: "s1", health: { at: now } };
+    expect(healthStalls({ a: marked, b: { ...entry, session: "s2" }, c: { ...entry, health: { at: now } } })).toEqual([marked]);
+  });
 
   it("names the session, role, ticket or track, minutes and cause, with no screen text", () => {
     expect(stallLine({ ...entry, session: "s1", role: "worker", ticket: "o/r#1" }, now)).toBe("s1: worker on o/r#1, stalled 20 min, no known cause");

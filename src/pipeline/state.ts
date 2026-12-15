@@ -92,6 +92,11 @@ const stallSchema = z.strictObject({
 
 export type StallEntry = z.infer<typeof stallSchema>;
 
+/** The watchdog entries marked as a health issue: a stalled session with nothing the watchdog could name. The doctor and the Now page both list these. */
+export function healthStalls(watchdog: Readonly<Record<string, StallEntry>>): StallEntry[] {
+  return Object.values(watchdog).filter((e) => e.health !== undefined && e.session !== undefined);
+}
+
 /** One automatic fix or report of the stall watchdog, in `stallFixes` (src/pipeline/watchdog.ts). Holds Klyro-made names, refs and SHAs only. */
 const stallFixSchema = z.strictObject({
   /** The clerk run's `now`. */

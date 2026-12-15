@@ -27,7 +27,7 @@ import { DockerJanitor } from "./janitor/docker.js";
 import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
 import { safeText } from "./text.js";
-import { ClerkStateStore } from "./pipeline/state.js";
+import { ClerkStateStore, healthStalls } from "./pipeline/state.js";
 import { stallLine } from "./pipeline/watchdog.js";
 import { claudeProjectsDir, readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
 import { backendUrl, checkServe, ServeRecordStore } from "./remote/serve.js";
@@ -481,7 +481,7 @@ const STALL_ITEMS = 5;
 async function checkStalls(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   const state = await new ClerkStateStore(join(deps.paths.stateDir, "clerk.json")).read();
   const now = deps.now ?? Date.now();
-  const stalled = Object.values(state.watchdog).filter((e) => e.health !== undefined && e.session !== undefined);
+  const stalled = healthStalls(state.watchdog);
   if (stalled.length === 0) return { status: "ok", detail: "no stalled sessions" };
   const items = stalled.slice(0, STALL_ITEMS).map((e) => stallLine(e, now));
   const more = stalled.length > STALL_ITEMS ? `; and ${stalled.length - STALL_ITEMS} more` : "";
