@@ -250,6 +250,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     settings: settingsService(deps),
     clock: deps.clock ?? systemClock,
     escalations: async () => Object.values((await clerkStateStore(deps).read()).escalated),
+    stalls: async () => Object.values((await clerkStateStore(deps).read()).watchdog).filter((e) => e.health !== undefined && e.session !== undefined),
     mergeHolds: async () => {
       const state = await clerkStateStore(deps).read();
       return new Map(Object.keys(state.heldForMerge).map((key) => [key.toLowerCase(), state.tickets[key]?.pull?.pr]));

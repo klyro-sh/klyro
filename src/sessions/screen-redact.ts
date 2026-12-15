@@ -1,17 +1,24 @@
-import { SECRET_PATTERNS } from "../secrets.js";
-import { cut, safeText } from "../text.js";
-
 /**
- * Reading a session's screen for the owner: where Claude Code's input box is,
- * and the last lines with the input box, private keys and anything that looks
- * like a token or key hidden. Shared by the clerk's stall watchdog and the
- * doctor's `stalls` check.
+ * Reading a session's screen for the stall watchdog: where Claude Code's
+ * input box is, the screen without its escape codes, and its rows without the
+ * text drawn dim. Nothing here shows screen text to the owner.
  */
 
 /** A trimmed line of 10 or more U+2500 and nothing else: the prompt box's border. */
-const RULE = /^─{10,}$/;
+const RULE = /^\u2500{10,}$/;
+/** A top rule that carries a title, such as the session name: rule characters, a space, the title, a space, rule characters. */
+const TITLED_RULE = /^\u2500{3,} .*\S.* \u2500+$/;
 /** A prompt line, after its leading spaces: `>` or U+276F, then a space or the end of the line. */
-const PROMPT_MARK = /^[>❯](?:[  ]|$)/;
+const PROMPT_MARK = /^[>\u276f](?:[ \u00a0]|$)/;
+
+/** Whether a trimmed row is the input box's top rule: a plain rule, or a titled one with at least 10 rule characters. */
+function isTopRule(row: string): boolean {
+  if (RULE.test(row)) return true;
+  if (!TITLED_RULE.test(row)) return false;
+  let n = 0;
+  for (const c of row) if (c === "\u2500") n++;
+  return n >= 10;
+}
 
 /** The line without its leading prompt mark and the one space after it. */
 export function withoutPromptMark(line: string): string {
@@ -25,16 +32,146 @@ export function screenRows(screen: string): string[] {
   return rows;
 }
 
+/** One piece of a screen: text to draw, or an escape sequence (with its CSI parameters and final byte when it has them). */
+type Token = { readonly text: string } | { readonly escape: string; readonly params?: string; readonly final?: string };
+
+const ESC = "\x1b";
+const BEL = "\x07";
+
+/**
+ * Splits a screen into text and escape sequences. A CSI is `ESC [`, parameter
+ * bytes 0x30-0x3F, intermediate bytes 0x20-0x2F and one final byte
+ * 0x40-0x7E; an OSC is `ESC ]` up to BEL or `ESC \`; any other ESC takes its
+ * next byte. A sequence that is not finished before a newline or the end is
+ * dropped up to, not including, that newline, so rows never shift.
+ */
+function* tokens(screen: string): Generator<Token> {
+  let i = 0;
+  let text = "";
+  const flush = function* (): Generator<Token> {
+    if (text !== "") yield { text };
+    text = "";
+  };
+  while (i < screen.length) {
+    const c = screen[i] ?? "";
+    if (c !== ESC) {
+      text += c;
+      i++;
+      continue;
+    }
+    yield* flush();
+    const next = screen[i + 1];
+    if (next === undefined || next === "\n" || next === "\r") {
+      // A lone ESC at the end of a row or of the screen.
+      yield { escape: ESC };
+      i++;
+      continue;
+    }
+    if (next === "[") {
+      let j = i + 2;
+      let params = "";
+      while (j < screen.length && /[\x30-\x3f]/.test(screen[j] ?? "")) params += screen[j++];
+      while (j < screen.length && /[\x20-\x2f]/.test(screen[j] ?? "")) j++;
+      const final = screen[j];
+      if (final !== undefined && /[\x40-\x7e]/.test(final)) {
+        yield { escape: screen.slice(i, j + 1), params, final };
+        i = j + 1;
+      } else {
+        // No final byte: drop up to the next newline.
+        const end = lineEnd(screen, j);
+        yield { escape: screen.slice(i, end) };
+        i = end;
+      }
+      continue;
+    }
+    if (next === "]") {
+      let j = i + 2;
+      let end: number | undefined;
+      while (j < screen.length) {
+        const d = screen[j];
+        if (d === BEL) {
+          end = j + 1;
+          break;
+        }
+        if (d === ESC && screen[j + 1] === "\\") {
+          end = j + 2;
+          break;
+        }
+        if (d === "\n" || d === "\r") break;
+        j++;
+      }
+      if (end === undefined) end = lineEnd(screen, i + 2);
+      yield { escape: screen.slice(i, end) };
+      i = end;
+      continue;
+    }
+    yield { escape: screen.slice(i, i + 2) };
+    i += 2;
+  }
+  yield* flush();
+}
+
+/** The index of the next `\r\n` or `\n` at or after `from`, or the end of the screen. */
+function lineEnd(screen: string, from: number): number {
+  for (let j = from; j < screen.length; j++) {
+    const d = screen[j];
+    if (d === "\n" || (d === "\r" && screen[j + 1] === "\n")) return j;
+  }
+  return screen.length;
+}
+
+/** The screen with every escape sequence removed; newlines are kept, so its rows match the styled screen's. */
+export function plainScreen(screen: string): string {
+  let out = "";
+  for (const t of tokens(screen)) if ("text" in t) out += t.text;
+  return out;
+}
+
+/** The dim state after one SGR sequence's parameters, from the state before it. */
+function sgrDim(params: string, dim: boolean): boolean {
+  const list = params === "" ? ["0"] : params.split(";");
+  for (let k = 0; k < list.length; k++) {
+    const p = list[k] === "" ? "0" : (list[k] ?? "0");
+    if (p === "0" || p === "22") dim = false;
+    else if (p === "2") dim = true;
+    else if (p === "38" || p === "48" || p === "58") {
+      // A colour takes its arguments with it: 5;n or 2;r;g;b. A colon form is one param.
+      const mode = list[k + 1];
+      if (mode === "5") k += 2;
+      else if (mode === "2") k += 4;
+    }
+  }
+  return dim;
+}
+
+/**
+ * The screen's rows, split as `screenRows` splits them but with trailing
+ * rows kept, with every escape sequence and every character drawn dim
+ * (SGR 2) removed. The SGR state carries across rows.
+ */
+export function undimmedRows(screen: string): string[] {
+  let dim = false;
+  let out = "";
+  for (const t of tokens(screen)) {
+    if ("text" in t) {
+      // Newlines always stay, so rows never shift.
+      out += dim ? t.text.replace(/[^\r\n]/g, "") : t.text;
+    } else if (t.final === "m") dim = sgrDim(t.params ?? "", dim);
+  }
+  return out.split(/\r?\n/);
+}
+
 /**
  * Where Claude Code's input box is in the last 25 lines: the rule line above
  * the prompt line and the rule line below, as indexes into the screen's
- * lines. The lower rule must be at most 6 lines below the prompt line.
+ * lines. The top rule may carry a title; the lower rule must be at most 6
+ * lines below the prompt line. The screen may hold escape codes.
  */
 export function promptBox(screen: string): { readonly top: number; readonly bottom: number } | undefined {
-  const rows = screenRows(screen);
+  const rows = screenRows(plainScreen(screen));
   const from = Math.max(0, rows.length - 25);
   for (let top = rows.length - 2; top >= from; top--) {
-    if (!RULE.test((rows[top] ?? "").trim()) || !PROMPT_MARK.test((rows[top + 1] ?? "").trimStart())) continue;
+    if (!isTopRule((rows[top] ?? "").trim()) || !PROMPT_MARK.test((rows[top + 1] ?? "").trimStart())) continue;
     const prompt = top + 1;
     for (let end = prompt + 1; end <= prompt + 6 && end < rows.length; end++) {
       if (RULE.test((rows[end] ?? "").trim())) return { top, bottom: end };
@@ -42,69 +179,4 @@ export function promptBox(screen: string): { readonly top: number; readonly bott
     return undefined;
   }
   return undefined;
-}
-
-/** The line that replaces one that looks like a token or key. */
-const HIDDEN_LINE = "(line hidden: it looks like a token or key)";
-
-/** Screen lines that may show a secret; such a line is never stored or shown. SECRET_PATTERNS match as literal substrings. */
-export const SCREEN_SECRET_PATTERNS: readonly { test(line: string): boolean }[] = [
-  ...SECRET_PATTERNS.map((p) => ({ test: (line: string) => line.includes(p) })),
-  /sk-ant-/,
-  /\bsk-[A-Za-z0-9]/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-  /\bxox[abprs]-/,
-  /Bearer /,
-  /Authorization:/i,
-  /[A-Za-z0-9+/=_-]{32,}/,
-];
-
-/** The narrowest screen a wrapped row is looked for on: sessions start 200 columns wide. */
-const WRAP_MIN_WIDTH = 80;
-
-/**
- * The last 10 non-blank lines of a screen, for the owner: the input box, any
- * private key block and every line that looks like a token or key are
- * replaced first; each line is escaped and cut to 200 UTF-16 units.
- */
-export function screenLines(screen: string | undefined): string {
-  if (screen === undefined) return "(the screen could not be read)";
-  let rows = screenRows(screen);
-  const box = promptBox(screen);
-  if (box !== undefined) rows = [...rows.slice(0, box.top), "(prompt line hidden)", ...rows.slice(box.bottom + 1)];
-  const out: string[] = [];
-  // The row each `out` entry came from; undefined for a private key block's one line.
-  const source: (string | undefined)[] = [];
-  for (let i = 0; i < rows.length; i++) {
-    const line = rows[i] ?? "";
-    if (line.includes("BEGIN") && line.includes("PRIVATE KEY")) {
-      let end = i + 1;
-      while (end < rows.length && !((rows[end] ?? "").includes("END") && (rows[end] ?? "").includes("PRIVATE KEY"))) end++;
-      out.push("(lines hidden: a private key)");
-      source.push(undefined);
-      i = end;
-      continue;
-    }
-    out.push(SCREEN_SECRET_PATTERNS.some((p) => p.test(line)) ? HIDDEN_LINE : line);
-    source.push(line);
-  }
-  // A token the session's own output wrapped across rows. Hide both rows when only their join looks secret, and
-  // hide the row after a hidden row that reaches the screen's width: it may hold the rest of that token.
-  const width = Math.max(0, ...rows.map((r) => r.trimEnd().length));
-  for (let i = 0; i + 1 < out.length; i++) {
-    const [a, b] = [source[i], source[i + 1]];
-    if (a === undefined || b === undefined || b.trim() === "") continue;
-    const [hiddenA, hiddenB] = [out[i] === HIDDEN_LINE, out[i + 1] === HIDDEN_LINE];
-    const tail = hiddenA && !hiddenB && width >= WRAP_MIN_WIDTH && a.trimEnd().length >= width;
-    const split = !hiddenA && !hiddenB && SCREEN_SECRET_PATTERNS.some((p) => p.test(a + b.trimStart()));
-    if (tail || split) {
-      out[i] = HIDDEN_LINE;
-      out[i + 1] = HIDDEN_LINE;
-    }
-  }
-  return out
-    .filter((l) => l.trim() !== "")
-    .slice(-10)
-    .map((l) => cut(safeText(l.trimEnd()), 200))
-    .join(" | ");
 }

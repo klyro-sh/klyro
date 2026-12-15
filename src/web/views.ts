@@ -4,7 +4,8 @@ import { optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, failedQuestionPull, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
 import type { EventBus } from "../events/bus.js";
-import type { Escalation } from "../pipeline/state.js";
+import type { Escalation, StallEntry } from "../pipeline/state.js";
+import { stallLine } from "../pipeline/watchdog.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
@@ -54,6 +55,8 @@ export interface WebViewDeps {
   readonly clock: Clock;
   /** Stuck workers the clerk raised to the owner (clerk.json). */
   readonly escalations?: () => Promise<readonly Escalation[]>;
+  /** Sessions the stall watchdog marked as a health issue (clerk.json watchdog entries with `health`). */
+  readonly stalls?: () => Promise<readonly StallEntry[]>;
   /** Tickets the clerk holds for the owner's merge approval (clerk.json heldForMerge), lowercased ref to the PR it recorded, if any. */
   readonly mergeHolds?: () => Promise<ReadonlyMap<string, string | undefined>>;
 }
@@ -108,6 +111,13 @@ export class WebViews {
     const needsYou: NeedItem[] = [];
     for (const d of open) needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions" });
     for (const item of await this.stillStuck(sessions.rows)) needsYou.push(item);
+    // One short line per stalled session, with no screen text; it replaces the `stalls` check's item.
+    const stalls = await (this.deps.stalls?.() ?? Promise.resolve([])).catch((): readonly StallEntry[] => []);
+    for (const e of stalls) {
+      const row = sessions.rows.find((r) => r.name === e.session);
+      if (row === undefined) continue;
+      needsYou.push({ kind: "session", text: stallLine(e, now), actions: sessionActions(row, ["peek", "open-terminal"]) });
+    }
     for (const s of sessions.rows) {
       // The triage waiting, quiet or stalled; a manager's shows through its health check below.
       if (s.role !== "triage" || s.activity === undefined || !OWNER_NOW.has(s.activity.state)) continue;
@@ -145,6 +155,8 @@ export class WebViews {
     }
     // A setup check is fixed on the Health page; a manager's check names its own command.
     for (const h of health) {
+      // Each stalled session has its own item above.
+      if (h.name === "stalls") continue;
       if (h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health" });
     }
     for (const h of managers) {

@@ -7,7 +7,7 @@ import { MAX_FACT, type postSchema } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import type { SessionActivity } from "../sessions/activity.js";
-import { promptBox, screenRows, withoutPromptMark } from "../sessions/screen-redact.js";
+import { plainScreen, promptBox, screenRows, undimmedRows, withoutPromptMark } from "../sessions/screen-redact.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
 import { parseTicketRef } from "../refs.js";
@@ -44,11 +44,11 @@ export interface StallTicket {
 export interface StallInput {
   readonly role: "worker" | "manager";
   readonly activity: SessionActivity;
-  /** The session's screen, or undefined when it could not be read. */
+  /** The session's screen, which may hold SGR escape codes, or undefined when it could not be read. */
   readonly screen: string | undefined;
   /** A worker's ticket; undefined for a manager or a ticket the clerk never read. */
   readonly ticket?: StallTicket | undefined;
-  /** A manager's events after its cursor. */
+  /** A manager's events after its cursor that are at least `MANAGER_EVENT_GRACE_MS` old. */
   readonly waiting: number;
 }
 
@@ -59,23 +59,30 @@ const GH_LOGIN = /gh auth login|HTTP 401: Bad credentials|No GitHub token: set G
 /** Klyro's own refusal of an answer that must be signed (src/web/server.ts). */
 const PASSKEY = /needs your passkey/;
 
+/**
+ * How long an event past a manager's cursor stands before the manager counts
+ * as one that should be working. A manager whose watcher works wakes within
+ * seconds, and an event this clerk run wrote has had no chance to wake it.
+ */
+export const MANAGER_EVENT_GRACE_MS = 5 * 60_000;
+
 function bottom(screen: string | undefined, n: number): string {
-  return screen === undefined ? "" : screenRows(screen).slice(-n).join("\n");
+  return screen === undefined ? "" : screenRows(plainScreen(screen)).slice(-n).join("\n");
 }
 
 function lastNonBlank(screen: string | undefined, n: number): string {
-  return screen === undefined ? "" : screenRows(screen).filter((l) => l.trim() !== "").slice(-n).join("\n");
+  return screen === undefined ? "" : screenRows(plainScreen(screen)).filter((l) => l.trim() !== "").slice(-n).join("\n");
 }
 
 /**
  * The text typed and not sent in the input box, or undefined for an empty
- * box, Claude Code's placeholder or a menu option. Used only to decide: it is
- * never stored, shown or sent.
+ * box, Claude Code's placeholder, dim suggestion text or a menu option. Used
+ * only to decide: it is never stored, shown or sent.
  */
 export function typedPromptText(screen: string): string | undefined {
   const box = promptBox(screen);
   if (box === undefined) return undefined;
-  const rows = screenRows(screen).slice(box.top + 1, box.bottom);
+  const rows = undimmedRows(screen).slice(box.top + 1, box.bottom);
   const first = withoutPromptMark((rows[0] ?? "").trimStart());
   const text = [first, ...rows.slice(1)]
     .map((l) => l.trim())
@@ -139,6 +146,18 @@ function needsYouText(cause: StallCause, session: string, minutes: number): stri
     default:
       return undefined;
   }
+}
+
+/**
+ * One short line for a session the watchdog marked as a health issue, for the
+ * doctor's `stalls` check and the Now page: Klyro-made names, refs, a count
+ * and fixed words, never screen text.
+ */
+export function stallLine(entry: StallEntry, now: number): string {
+  const role = entry.role ?? (entry.ticket !== undefined ? "worker" : "manager");
+  const minutes = Math.floor((now - entry.since) / 60_000);
+  const cause = entry.cause === "unclassified" ? "no known cause" : entry.cause;
+  return `${safeText(entry.session ?? "")}: ${role} on ${safeText(entry.ticket ?? entry.track)}, stalled ${minutes} min, ${cause}`;
 }
 
 /** The owner's "Needs you" text once automatic messages did not clear a review-finding. */
@@ -276,7 +295,9 @@ class Watchdog {
     if (role === "manager") {
       try {
         const ref = parseTicketRef(track.name);
-        waiting = (await this.deps.events.read(ref, await this.deps.events.cursor(ref))).length;
+        // An event newer than the grace, such as one this clerk run wrote, does not count yet.
+        const events = await this.deps.events.read(ref, await this.deps.events.cursor(ref));
+        waiting = events.filter((e) => Date.parse(e.at) <= this.now - MANAGER_EVENT_GRACE_MS).length;
       } catch (error) {
         this.report.notes.push(`${record.name}: its events could not be read (${(error as Error).message}); its stall entry is left as it was`);
         if (this.state.watchdog[key] !== undefined) kept.add(key);
@@ -286,7 +307,7 @@ class Watchdog {
     const input = { role, activity, ticket, waiting };
     if (!shouldWork(input)) return;
     // Read only for a session that should be working and is not.
-    const screen = await this.deps.sessions.readScreen(record.name);
+    const screen = await this.deps.sessions.readScreen(record.name, { styles: true });
     const stall = classifyStall({ ...input, screen });
     if (stall === undefined) return;
     kept.add(key);
@@ -448,7 +469,7 @@ class Watchdog {
     const lastHour = fixes.filter((f) => f.action === "message" && f.at > this.now - 60 * 60_000);
     if (lastHour.length >= this.settings.capPerHour) return false;
     // Someone may have typed since the classification: the message would send their line with it.
-    const screen = await this.deps.sessions.readScreen(name);
+    const screen = await this.deps.sessions.readScreen(name, { styles: true });
     if (screen === undefined || typedPromptText(screen) !== undefined) {
       this.report.notes.push(`${name}: its screen could not be read or shows a typed line; no message sent`);
       return false;

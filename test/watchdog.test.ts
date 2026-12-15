@@ -15,21 +15,24 @@ import { Clerk, type ClerkDeps, type ClerkReport, TrackRun } from "../src/pipeli
 import { ClerkStateStore, emptyState, type StallFix } from "../src/pipeline/state.js";
 import {
   classifyStall,
+  MANAGER_EVENT_GRACE_MS,
   readyShortBase,
+  stallLine,
   STALL_CAUSES,
   type StallInput,
   typedPromptText,
   watchStalls,
 } from "../src/pipeline/watchdog.js";
 import type { SessionActivity } from "../src/sessions/activity.js";
-import { promptBox, screenLines } from "../src/sessions/screen-redact.js";
+import { promptBox } from "../src/sessions/screen-redact.js";
 import type { SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";
 import { DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { DIM_SCREEN, EMPTY_SCREEN, SUGGESTION, TYPED_SCREEN } from "./screen-fixtures.js";
 
 /** Runs the doctor offline: a fake runner and a fake GitHub. */
-function doctorAt(paths: Awaited<ReturnType<typeof tempPaths>>, now: number, screens: ReadonlyMap<string, string> = new Map()) {
+function doctorAt(paths: Awaited<ReturnType<typeof tempPaths>>, now: number) {
   const body = { data: { viewer: { login: "octo" }, rateLimit: { remaining: 4900, limit: 5000, resetAt: "2026-12-10T13:00:00Z" } } };
   return runDoctor({
     env: { GITHUB_TOKEN: "test-token" },
@@ -39,7 +42,6 @@ function doctorAt(paths: Awaited<ReturnType<typeof tempPaths>>, now: number, scr
     nodeVersion: "v26.0.0",
     now,
     github: { fetch: fakeGraphQlFetch({ body }).fetch, throttle: false },
-    readScreen: async (session) => screens.get(session),
   });
 }
 
@@ -387,7 +389,9 @@ describe("stall watchdog in the clerk run", () => {
   it("raises a manager's unsent line to Needs you, never storing the line", async () => {
     const w = await world();
     w.track.tickets = [];
+    w.at(-5 * MIN);
     await w.events.append(parseTicketRef(TRACK), [{ type: "ready-low", detail: "x" }]);
+    w.at(0);
     w.manager({ state: "idle", since: w.t0 - MIN }, boxed(["> brief o/r#3 next"]));
     await w.run();
     w.at(M - MIN);
@@ -474,7 +478,9 @@ describe("stall watchdog in the clerk run", () => {
   it.each(["waiting-permission", "waiting-input", "quiet", "stalled"] as const)("only records a manager that is %s with events waiting", async (state) => {
     const w = await world();
     w.track.tickets = [];
+    w.at(-5 * MIN);
     await w.events.append(parseTicketRef(TRACK), [{ type: "ready-low", detail: "x" }]);
+    w.at(0);
     w.manager({ state, since: w.t0 - MIN, ...(state === "stalled" ? { failure: { retries: 0, runAt: 1, ownerOnly: false } } : {}) }, "Claude usage limit reached");
     await w.run();
     w.at(2 * M + MIN);
@@ -515,7 +521,7 @@ describe("stall watchdog in the clerk run", () => {
     expect((await w.state()).watchdog[key]).toMatchObject({ head: "200", since: w.t0 + 7 * MIN, fixes: 0 });
   });
 
-  it("marks an unclassified worker once at the threshold, stores no screen text, and the doctor reads its lines live", async () => {
+  it("marks an unclassified worker once at the threshold, stores no screen text, and the doctor shows one line for it", async () => {
     const w = await world();
     const rows = Array.from({ length: 12 }, (_, i) => `step ${i}`);
     rows.push(`${String.fromCharCode(27)}[2J`, "yz ".repeat(100));
@@ -538,20 +544,9 @@ describe("stall watchdog in the clerk run", () => {
     const paths = await tempPaths();
     await mkdir(paths.stateDir, { recursive: true });
     await writeFile(join(paths.stateDir, "clerk.json"), stored);
-    const screen = w.screens.get(WORKER) ?? "";
-    const doctor = await doctorAt(paths, w.t0 + M + 3 * MIN, new Map([[WORKER, screen]]));
-    const stalls = doctor.find((c) => c.name === "stalls");
+    const stalls = (await doctorAt(paths, w.t0 + M + 3 * MIN)).find((c) => c.name === "stalls");
     expect(stalls?.status).toBe("warn");
-    expect(stalls?.detail).toBe(`1 stalled session(s): ${WORKER} (o/r#2): quiet with nothing Klyro can name for 18 min; last lines: ${screenLines(screen)}`);
-    const lines = screenLines(screen).split(" | ");
-    expect(lines).toHaveLength(10);
-    expect(lines).toContain("\\u001b[2J");
-    expect(lines).toContain("(prompt line hidden)");
-    expect(lines.find((l) => l.startsWith("yz "))).toHaveLength(200);
-    expect(stalls?.detail).not.toContain("secret plan");
-
-    const unread = (await doctorAt(paths, w.t0 + M + 3 * MIN)).find((c) => c.name === "stalls");
-    expect(unread?.detail).toBe(`1 stalled session(s): ${WORKER} (o/r#2): quiet with nothing Klyro can name for 18 min; its screen could not be read: klyro session peek ${WORKER}`);
+    expect(stalls?.detail).toBe(`1 stalled session(s): ${WORKER}: worker on o/r#2, stalled 18 min, no known cause`);
 
     w.screens.set(WORKER, "something else");
     w.at(M + 20 * MIN);
@@ -622,7 +617,9 @@ describe("stall watchdog in the clerk run", () => {
   it("leaves a manager's entry alone, with a note, when its event cursor cannot be read", async () => {
     const w = await world();
     w.track.tickets = [];
+    w.at(-5 * MIN);
     await w.events.append(parseTicketRef(TRACK), [{ type: "ready-low", detail: "x" }]);
+    w.at(0);
     w.manager({ state: "idle", since: w.t0 - MIN });
     await w.run();
     const before = (await w.state()).watchdog[`session:${MANAGER}`];
@@ -1415,13 +1412,116 @@ describe("watchdog settings, inbox guard and doctor check", () => {
     // An older file kept the lines in clerk.json: they still load, and are dropped.
     state.watchdog["session:s3"] = { ...state.watchdog["session:s3"]!, health: { at: now, lines: "old secret" } as never };
     await writeFile(join(paths.stateDir, "clerk.json"), JSON.stringify(state));
-    const screens = new Map(Array.from({ length: 7 }, (_, i) => [`s${i + 1}`, i === 1 ? "c" : "a\nb"] as const));
-    const check = (await doctorAt(paths, now, screens)).find((c) => c.name === "stalls");
+    const check = (await doctorAt(paths, now)).find((c) => c.name === "stalls");
     expect(check?.detail).not.toContain("old secret");
     expect(check?.status).toBe("warn");
-    expect(check?.detail.startsWith("7 stalled session(s): s1 (o/r#1): idle with nothing Klyro can name for 20 min; last lines: a | b; ")).toBe(true);
-    expect(check?.detail).toContain("; s2 (o/r#2): stalled with nothing Klyro can name for 20 min; last lines: c; ");
-    expect(check?.detail.match(/idle with nothing/g)).toHaveLength(4);
+    const parts = check?.detail.split("; ") ?? [];
+    expect(parts).toHaveLength(6);
+    expect(parts[0]).toBe("7 stalled session(s): s1: worker on o/r#1, stalled 20 min, no known cause");
+    expect(parts[5]).toBe("and 2 more");
+    for (const part of parts) for (const bad of ["last lines", " | ", "(prompt line hidden)", "(line hidden"]) expect(part).not.toContain(bad);
     expect(check?.detail.endsWith("; and 2 more")).toBe(true);
+  });
+});
+
+describe("stall watchdog on a real Claude Code screen (#246)", () => {
+  const eventAgo = async (w: World, ms: number) => {
+    w.at(-ms);
+    await w.events.append(parseTicketRef(TRACK), [{ type: "ready-low", detail: "x" }]);
+    w.at(0);
+  };
+  const idleManager = async (screen: string) => {
+    const w = await world();
+    w.track.tickets = [];
+    w.manager({ state: "idle", since: w.t0 - MIN }, screen);
+    return w;
+  };
+
+  it("reads a dim suggestion and an empty box as nothing typed, and the typed variant as typed", () => {
+    expect(typedPromptText(DIM_SCREEN)).toBeUndefined();
+    expect(typedPromptText(EMPTY_SCREEN)).toBeUndefined();
+    expect(typedPromptText(TYPED_SCREEN)).toBe(SUGGESTION);
+  });
+
+  it("classifies the dim screen as unclassified and the typed variant as an unsent prompt", () => {
+    const input = { role: "manager" as const, activity: act("idle"), waiting: 1 };
+    expect(classifyStall({ ...input, screen: DIM_SCREEN })).toEqual({ cause: "unclassified", ownerOnly: false });
+    expect(classifyStall({ ...input, screen: TYPED_SCREEN })).toEqual({ cause: "unsent-prompt", ownerOnly: true });
+  });
+
+  it("reads the screen with its styles", async () => {
+    const w = await idleManager(DIM_SCREEN);
+    await eventAgo(w, 6 * MIN);
+    const calls: unknown[] = [];
+    const deps = w.deps();
+    const read = deps.sessions.readScreen.bind(deps.sessions);
+    await new Clerk({ ...deps, sessions: { ...deps.sessions, readScreen: async (name, options) => (calls.push(options), read(name, options)) } }).run();
+    expect(calls).toEqual([{ styles: true }]);
+  });
+
+  it("raises a manager's typed line at the threshold, never storing it", async () => {
+    const w = await idleManager(TYPED_SCREEN);
+    await eventAgo(w, 6 * MIN);
+    await w.run();
+    w.at(M);
+    await w.run();
+    const state = await w.state();
+    expect(state.escalated[`stall:unsent-prompt:${MANAGER}`]?.text).toBe(
+      `${MANAGER} has had a line typed in its prompt and not sent for 15 min; open its terminal and send or clear it`,
+    );
+    expect(JSON.stringify(state)).not.toContain(SUGGESTION);
+  });
+
+  it("does not take a dim suggestion for an unsent line", async () => {
+    const w = await idleManager(DIM_SCREEN);
+    await eventAgo(w, 6 * MIN);
+    await w.run();
+    w.at(M);
+    await w.run();
+    const state = await w.state();
+    expect(state.watchdog[`session:${MANAGER}`]?.cause).toBe("unclassified");
+    expect(Object.keys(state.escalated).filter((k) => k.startsWith("stall:unsent-prompt:"))).toEqual([]);
+  });
+
+  it("never flags an idle manager that acks each clerk run's events between runs", async () => {
+    const w = await idleManager(DIM_SCREEN);
+    const ref = parseTicketRef(TRACK);
+    const paths = await tempPaths();
+    await mkdir(paths.stateDir, { recursive: true });
+    for (let minutes = 0; minutes <= 100; minutes += 10) {
+      w.at(minutes * MIN);
+      const newest = (await w.events.read(ref, 0)).at(-1)?.id ?? 0;
+      await w.events.setCursor(ref, newest);
+      await w.events.append(ref, [{ type: "ready-low", detail: "x" }]);
+      await w.run();
+      const state = await w.state();
+      expect(state.watchdog[`session:${MANAGER}`]).toBeUndefined();
+      await writeFile(join(paths.stateDir, "clerk.json"), JSON.stringify(state));
+      expect((await doctorAt(paths, w.clock.now())).find((c) => c.name === "stalls")).toEqual({ name: "stalls", status: "ok", detail: "no stalled sessions" });
+    }
+  });
+
+  it("counts a manager's event only once it is MANAGER_EVENT_GRACE_MS old", async () => {
+    expect(MANAGER_EVENT_GRACE_MS).toBe(5 * MIN);
+    const w = await idleManager(DIM_SCREEN);
+    await eventAgo(w, 4 * MIN);
+    await w.run();
+    expect((await w.state()).watchdog[`session:${MANAGER}`]).toBeUndefined();
+    w.at(MIN);
+    await w.run();
+    expect((await w.state()).watchdog[`session:${MANAGER}`]).toMatchObject({ cause: "unclassified", since: w.t0 + MIN });
+  });
+});
+
+describe("stallLine", () => {
+  const now = Date.UTC(2026, 11, 10, 12, 0, 0);
+  const entry = { cause: "unclassified" as const, ownerOnly: false, track: TRACK, since: now - 20 * MIN, fixes: 0 };
+
+  it("names the session, role, ticket or track, minutes and cause, with no screen text", () => {
+    expect(stallLine({ ...entry, session: "s1", role: "worker", ticket: "o/r#1" }, now)).toBe("s1: worker on o/r#1, stalled 20 min, no known cause");
+    expect(stallLine({ ...entry, session: "m", role: "manager", since: now - 3 * MIN }, now)).toBe("m: manager on o/r#1, stalled 3 min, no known cause");
+    expect(stallLine({ ...entry, session: "s2", ticket: "o/r#2" }, now)).toBe("s2: worker on o/r#2, stalled 20 min, no known cause");
+    expect(stallLine({ ...entry, session: "m" }, now)).toBe("m: manager on o/r#1, stalled 20 min, no known cause");
+    expect(stallLine({ ...entry, cause: "api-error", session: "s1", role: "worker", ticket: "o/r#1" }, now)).toBe("s1: worker on o/r#1, stalled 20 min, api-error");
   });
 });

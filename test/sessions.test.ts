@@ -87,6 +87,17 @@ describe("Tmux", () => {
     expect(calls.at(-1)?.args.slice(2)).toEqual(["kill-session", "-t", "=s"]);
   });
 
+  it("captures a pane with its SGR codes only when asked", async () => {
+    const { run, calls } = fakeRunner(() => ({ code: 0, stdout: "screen" }));
+    const tmux = new Tmux(run, new FakeClock(), {});
+    expect(await tmux.capture("s", undefined, { styles: true })).toBe("screen");
+    await tmux.capture("s");
+    expect(calls.map((c) => c.args.slice(2))).toEqual([
+      ["capture-pane", "-p", "-J", "-e", "-t", "=s:"],
+      ["capture-pane", "-p", "-J", "-t", "=s:"],
+    ]);
+  });
+
   it("treats a missing session as already stopped", async () => {
     const tmux = new Tmux(fakeRunner(() => ({ code: 1, stderr: "can't find session: =x" })).run, new FakeClock(), {});
     expect(await tmux.kill("x")).toBe(false);
@@ -170,6 +181,14 @@ describe("SessionService", () => {
     const svc = new SessionService({ tmux, workspaces: new FakeWorkspaces(), registry, config: parseConfig({}), stateDir, clock: new FakeClock() });
     tmux.screens.set("klyro-worker-o-r-2", "line one\n> \n");
     expect(await svc.readScreen("klyro-worker-o-r-2")).toBe("line one\n> \n");
+    const captured: unknown[] = [];
+    const capture = tmux.capture.bind(tmux);
+    tmux.capture = async (name: string, _lines?: number, options?: { readonly styles?: boolean }) => {
+      captured.push(options);
+      return capture(name);
+    };
+    expect(await svc.readScreen("klyro-worker-o-r-2", { styles: true })).toBe("line one\n> \n");
+    expect(captured).toEqual([{ styles: true }]);
     tmux.capture = async () => {
       throw new Error("no server running");
     };

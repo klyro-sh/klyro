@@ -5,7 +5,7 @@ import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
-import type { Escalation } from "../src/pipeline/state.js";
+import type { Escalation, StallEntry } from "../src/pipeline/state.js";
 import type { SessionView } from "../src/sessions/service.js";
 import { SettingsService } from "../src/settings.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
@@ -62,6 +62,8 @@ async function world() {
   let reads = 0;
   let doctorRuns = 0;
   let escalated: Escalation[] = [];
+  let stalled: () => readonly StallEntry[] = () => [];
+  let stallCheck = false;
   let holds: () => ReadonlyMap<string, string | undefined> = () => new Map();
   let settled = false;
   let next: () => TrackView = () =>
@@ -84,17 +86,21 @@ async function world() {
       return [
         { name: "config", status: "ok", detail: "valid" },
         { name: "jobs", status: "warn", detail: "clerk not scheduled; run `klyro install`" },
+        ...(stallCheck ? [{ name: "stalls", status: "warn" as const, detail: "1 stalled session(s): screen text" }] : []),
       ];
     },
     config: async () => parseConfig({ timeZone: "Europe/Sofia" }),
     settings,
     clock,
     escalations: async () => escalated,
+    stalls: async () => stalled(),
     mergeHolds: async () => holds(),
   });
   return {
     setSettled: (value: boolean) => (settled = value),
     setEscalations: (e: Escalation[]) => (escalated = e),
+    setStalls: (fn: () => readonly StallEntry[]) => (stalled = fn),
+    setStallCheck: (on: boolean) => (stallCheck = on),
     setMergeHolds: (entries: ReadonlyArray<readonly [string, string | undefined]>) => (holds = () => new Map(entries)),
     failMergeHolds: (reason: unknown = new Error("clerk.json could not be read")) =>
       (holds = () => {
@@ -126,6 +132,36 @@ describe("Now view", () => {
     // Gone once the manager moved on.
     w.setSessions([{ ...manager, activity: { state: "working", since: w.clock.now() } }]);
     expect((await w.views.now()).needsYou.filter((n) => n.kind === "session")).toEqual([]);
+  });
+
+  it("shows one short line per stalled session, with Peek and Open terminal and no link, in place of the stalls check", async () => {
+    const w = await world();
+    w.setStallCheck(true);
+    const since = w.clock.now() - 20 * 60_000;
+    const entry: StallEntry = { cause: "unclassified", ownerOnly: false, track: "o/r#1", session: "klyro-manager-o-r-1", role: "manager", since, fixes: 0, health: { at: since } };
+    w.setStalls(() => [entry, { ...entry, session: "klyro-manager-gone" }]);
+    const needsYou = (await w.views.now()).needsYou;
+    expect(needsYou.filter((n) => n.kind === "health" && n.text.startsWith("stalls"))).toEqual([]);
+    const items = needsYou.filter((n) => n.text.includes("stalled 20 min"));
+    expect(items).toEqual([
+      {
+        kind: "session",
+        text: "klyro-manager-o-r-1: manager on o/r#1, stalled 20 min, no known cause",
+        actions: [
+          { id: "peek", label: "Peek", session: "klyro-manager-o-r-1", role: "manager" },
+          { id: "open-terminal", label: "Open terminal", session: "klyro-manager-o-r-1", role: "manager" },
+        ],
+      },
+    ]);
+  });
+
+  it("still answers, with no stall item, when the stalled sessions cannot be read", async () => {
+    const w = await world();
+    w.setStalls(() => {
+      throw new Error("clerk.json could not be read");
+    });
+    const needsYou = (await w.views.now()).needsYou;
+    expect(needsYou.filter((n) => n.text.includes("stalled"))).toEqual([]);
   });
 
   it("drops a held ticket once its merge question is settled, not merely answered", async () => {

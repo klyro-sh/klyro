@@ -438,11 +438,12 @@ export class SessionService {
   /**
    * The screen of the session named `name`, or undefined on any error. For
    * the clerk's stall watchdog: it asks tmux only, without listing sessions
-   * again or touching the registry.
+   * again or touching the registry. With `styles`, the screen keeps its SGR
+   * escape codes.
    */
-  async readScreen(name: string): Promise<string | undefined> {
+  async readScreen(name: string, options?: { readonly styles?: boolean }): Promise<string | undefined> {
     try {
-      return await this.deps.tmux.capture(name);
+      return await this.deps.tmux.capture(name, undefined, options);
     } catch {
       return undefined;
     }

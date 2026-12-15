@@ -1,0 +1,31 @@
+/**
+ * An idle manager's screen as `tmux capture-pane -p -J -e` read it on Claude
+ * Code 2.1.346 (issue #246): the input box, its top rule titled with the
+ * session name, a dim suggested prompt, then the status line. Non-ASCII
+ * characters are built with String.fromCharCode.
+ */
+
+const ESC = String.fromCharCode(27);
+/** U+2500, the box's rule character. */
+export const R = String.fromCharCode(0x2500);
+const CHEVRON = String.fromCharCode(0x276f);
+const NBSP = String.fromCharCode(0x00a0);
+
+const TOP = `${ESC}[38;5;245m${R.repeat(60)} klyro-manager-klyro-sh-klyro-147-4437c3 ${R}`;
+const BOTTOM = `${ESC}[38;5;245m${R.repeat(60)}`;
+const STATUS = [
+  `${ESC}[39m  ${ESC}[1m${ESC}[38;5;241m[OMC#5.0.0]${ESC}[0;2m | ${ESC}[0mctx 12%${ESC}[0;2m | ${ESC}[0mopus`,
+  `${ESC}[39m  ${ESC}[1m${ESC}[38;5;241m[OMC#todos]${ESC}[0;2m 0/0 ${ESC}[0m`,
+];
+
+/** The suggestion the owner saw; it is dim, so nothing is typed. */
+export const SUGGESTION = "added the signing key now";
+
+const screen = (prompt: string) => [TOP, prompt, BOTTOM, ...STATUS, "", ""].join("\n");
+
+/** The real capture: a dim suggestion in an empty box. */
+export const DIM_SCREEN = screen(`${ESC}[39m${CHEVRON}${NBSP}${ESC}[2m${SUGGESTION}${ESC}[0m${" ".repeat(20)}`);
+/** The same box with the same text typed, not dim. */
+export const TYPED_SCREEN = screen(`${ESC}[39m${CHEVRON}${NBSP}${SUGGESTION}${ESC}[0m${" ".repeat(20)}`);
+/** An empty box with no suggestion. */
+export const EMPTY_SCREEN = screen(`${ESC}[39m${CHEVRON}${NBSP}${" ".repeat(40)}`);

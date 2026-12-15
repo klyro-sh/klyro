@@ -181,10 +181,14 @@ export class Tmux {
     if (result.code !== 0) throw new TmuxError(`send to ${name}`, result.stderr);
   }
 
-  /** The visible screen, or with `lines` that many lines of scrollback too. */
-  async capture(name: string, lines?: number): Promise<string> {
+  /**
+   * The visible screen, or with `lines` that many lines of scrollback too.
+   * With `styles`, the screen keeps its SGR escape codes (`-e`).
+   */
+  async capture(name: string, lines?: number, options?: { readonly styles?: boolean }): Promise<string> {
     const history = lines === undefined ? [] : ["-S", `-${lines}`];
-    const result = await this.tmux(["capture-pane", "-p", "-J", "-t", pane(name), ...history]);
+    const styles = options?.styles === true ? ["-e"] : [];
+    const result = await this.tmux(["capture-pane", "-p", "-J", ...styles, "-t", pane(name), ...history]);
     if (result.code !== 0) throw new TmuxError(`read ${name}`, result.stderr);
     return result.stdout;
   }
