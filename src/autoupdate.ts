@@ -205,6 +205,8 @@ export async function autoUpdateTick(deps: AutoUpdateDeps): Promise<TickResult> 
       message = `the update started at ${current.lastCheckAt} did not run; see ${log}`;
     } else {
       const launchArgv = [deps.node, join(deps.root, "dist", "bin.js"), "update", "--auto", target];
+      // Launched under auto.lock on purpose: the run's own record (recordRun) then always lands after this
+      // tick's `started`, so a run refused at once is never overwritten by it. detach returns once started.
       try {
         await writeFile(log, "", { mode: 0o600 });
         await deps.launch(launchArgv, { log });

@@ -120,7 +120,7 @@ function AutoLine({ auto }: { auto: UpdatesView["auto"] }) {
     <>
       {auto.enabled ? (
         <p>
-          Auto update: on, {minutes}; {auto.nextCheckAt !== undefined ? `next check at ${clock(auto.nextCheckAt)}.` : `next check within ${AUTO_TICK_MINUTES} minutes.`}
+          Auto update: on, {minutes}; {auto.nextCheckAt !== undefined ? `next check at ${localTime(auto.nextCheckAt)}.` : `next check within ${AUTO_TICK_MINUTES} minutes.`}
         </p>
       ) : (
         <p>
@@ -133,7 +133,7 @@ function AutoLine({ auto }: { auto: UpdatesView["auto"] }) {
 }
 
 /** An ISO time as HH:MM in the browser's local time. */
-function clock(iso: string): string {
+function localTime(iso: string): string {
   const at = new Date(iso);
   return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
 }
