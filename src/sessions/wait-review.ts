@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
-import type { GitHubClient } from "../github/client.js";
+import { fetchViewer, type GitHubClient } from "../github/client.js";
 import { fetchLinkedPulls } from "../github/pulls.js";
 import { githubParts } from "../github/refs.js";
 import { type ChangeRef, formatChangeRef } from "../refs.js";
@@ -206,8 +206,10 @@ export interface WorkerPullDeps {
 }
 
 /**
- * The open PR of this worker's ticket. The ticket comes from the session's
- * record, never from the model; `KLYRO_REF`, when set, must name the same one.
+ * The open PR of this worker's ticket: the owner's own PR from the session's
+ * branch, never one another account opened to close the same ticket. The
+ * ticket and branch come from the session's record, never from the model;
+ * `KLYRO_REF`, when set, must name the same ticket.
  */
 export async function workerOpenPull(deps: WorkerPullDeps, client: GitHubClient): Promise<ChangeRef> {
   const session = deps.env.KLYRO_SESSION;
@@ -221,8 +223,15 @@ export async function workerOpenPull(deps: WorkerPullDeps, client: GitHubClient)
   if (claimed !== undefined && claimed !== "" && formatIssueRef(parseIssueRef(claimed)).toLowerCase() !== formatIssueRef(ticket).toLowerCase()) {
     throw new Refusal(`KLYRO_REF (${claimed}) is not this session's ticket (${formatIssueRef(ticket)})`);
   }
-  const open = (await fetchLinkedPulls(client, toTicketRef(ticket))).filter((p) => p.state === "open");
-  const pull = open[0];
-  if (pull === undefined) throw new Refusal(`${formatIssueRef(ticket)} has no open PR that closes it; open the PR first`);
+  const branch = record.worktree?.branch;
+  if (branch === undefined || branch === "") throw new Refusal(`Klyro has no branch on record for ${session}`);
+  // Anyone can open a PR that closes the ticket; only the owner's PR from this session's branch is the worker's.
+  const owner = (await fetchViewer(client)).login.toLowerCase();
+  const mine = (await fetchLinkedPulls(client, toTicketRef(ticket))).filter(
+    (p) => p.state === "open" && p.author.toLowerCase() === owner && p.headRef === branch,
+  );
+  const pull = mine[0];
+  if (pull === undefined) throw new Refusal(`${formatIssueRef(ticket)} has no open PR of yours from ${branch} that closes it; open the PR first`);
+  if (mine.length > 1) throw new Refusal(`more than one open PR from ${branch} closes ${formatIssueRef(ticket)}; close the extra ones or ask your manager with \`klyro worker ask\``);
   return pull.ref;
 }

@@ -191,18 +191,15 @@ describe("workerOpenPull", () => {
     return { env: { KLYRO_ROLE: "worker", KLYRO_SESSION: "klyro-worker-a", ...env }, stateDir: paths.stateDir };
   }
 
-  const linked = client(() => ({
-    repository: {
-      issue: {
-        closedByPullRequestsReferences: {
-          nodes: [
-            pullNode(5, "CLOSED"),
-            pullNode(7, "OPEN"),
-          ],
-        },
-      },
-    },
-  }));
+  /** GitHub answers as the owner `owner`, with these PRs closing the ticket. */
+  function linkedTo(...nodes: ReturnType<typeof pullNode>[]): GitHubClient {
+    return client((query) =>
+      query.includes("viewer")
+        ? { viewer: { login: "Owner" }, rateLimit: { remaining: 1, limit: 1, resetAt: "" } }
+        : { repository: { issue: { closedByPullRequestsReferences: { nodes } } } },
+    );
+  }
+  const linked = linkedTo(pullNode(5, "CLOSED"), pullNode(7, "OPEN"));
 
   it("finds the open PR of the session's own ticket", async () => {
     const pr = await workerOpenPull(await world({}), linked);
@@ -215,25 +212,34 @@ describe("workerOpenPull", () => {
   });
 
   it("says so when the ticket has no open PR", async () => {
-    const none = client(() => ({ repository: { issue: { closedByPullRequestsReferences: { nodes: [pullNode(5, "CLOSED")] } } } }));
-    await expect(workerOpenPull(await world({}), none)).rejects.toThrow(/has no open PR/);
+    await expect(workerOpenPull(await world({}), linkedTo(pullNode(5, "CLOSED")))).rejects.toThrow(/has no open PR of yours from klyro\/2/);
+  });
+
+  it("never picks a PR another account opened, or one from another branch, to close the ticket", async () => {
+    const outsider = linkedTo(pullNode(9, "OPEN", { author: "stranger" }), pullNode(8, "OPEN", { head: "feature" }), pullNode(7, "OPEN"));
+    expect((await workerOpenPull(await world({}), outsider)).key).toBe("o/r#7");
+    await expect(workerOpenPull(await world({}), linkedTo(pullNode(9, "OPEN", { author: "stranger" })))).rejects.toThrow(/has no open PR of yours/);
+  });
+
+  it("refuses when more than one of the owner's open PRs from the branch closes the ticket", async () => {
+    await expect(workerOpenPull(await world({}), linkedTo(pullNode(7, "OPEN"), pullNode(6, "OPEN")))).rejects.toThrow(/more than one open PR/);
   });
 });
 
-function pullNode(number: number, state: "OPEN" | "CLOSED") {
+function pullNode(number: number, state: "OPEN" | "CLOSED", over: { author?: string; head?: string } = {}) {
   return {
     number,
     url: `https://github.com/o/r/pull/${number}`,
     state,
     isDraft: false,
     mergedAt: null,
-    headRefName: "klyro/2",
+    headRefName: over.head ?? "klyro/2",
     headRefOid: HEAD,
     baseRefName: "main",
     mergeable: "MERGEABLE",
     mergeStateStatus: "CLEAN",
     reviewDecision: null,
-    author: { login: "owner" },
+    author: { login: over.author ?? "owner" },
     repository: { nameWithOwner: "o/r", defaultBranchRef: { name: "main" } },
     commits: { nodes: [] },
     closingIssuesReferences: { totalCount: 1 },
