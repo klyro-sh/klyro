@@ -25,8 +25,11 @@ describe("buildSessionSettings", () => {
     const deny = (buildSessionSettings({ ...base, role: "worker", sandbox: true, failIfUnavailable: true }).permissions as { deny: string[] }).deny;
     expect(deny).toContain(`Read(/${base.configDir}/**)`);
     expect(deny).toContain(`Edit(/${base.configDir}/**)`);
-    const key = `${base.configDir}/github-app.pem`;
-    expect(key.startsWith(`${base.configDir}/`)).toBe(true);
+    // The key lies under a Read and an Edit rule's folder, as Claude Code matches `//<folder>/**`.
+    const key = "/Users/me/.config/klyro/github-app.pem";
+    const covers = (tool: string) => deny.some((rule) => rule.startsWith(`${tool}(//`) && rule.endsWith("/**)") && key.startsWith(`${rule.slice(tool.length + 2, -4)}/`));
+    expect(covers("Read")).toBe(true);
+    expect(covers("Edit")).toBe(true);
   });
 
   it("denies credentials and Klyro's secrets to the file tools, with absolute and home-relative patterns only", () => {

@@ -1510,6 +1510,7 @@ describe("klyro check report", () => {
         expect(bodyWrites(w)).toEqual([]);
         expect(appRequests(w)).toEqual([]);
         expect(w.gh.statuses).toEqual([]);
+        await expectNoSecrets(w, result);
       }
     });
 
