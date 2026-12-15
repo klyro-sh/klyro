@@ -43,6 +43,10 @@ export function ListField({ label, items, onChange, validate, choices, error, hi
     const root = rootRef.current;
     if (target === null || root === null || target.from === items) return;
     pending.current = null;
+    // A request left over from an onChange the parent applied late or not at all must not
+    // pull focus back: move it only while focus is still here, or fell to body.
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && !root.contains(active)) return;
     const removes = [...root.querySelectorAll<HTMLButtonElement>(".k-list-item button")];
     const at = target.kind === "index" ? removes[target.index] : undefined;
     const next = at ?? removes[removes.length - 1] ?? root.querySelector<HTMLElement>(".k-list-add input, .k-list-add select");
@@ -61,6 +65,8 @@ export function ListField({ label, items, onChange, validate, choices, error, hi
     const refused = validate?.(trimmed);
     if (refused !== undefined) return refuse(refused);
     const next = [...items, trimmed];
+    // An add moves no focus, so it drops any request an earlier, unapplied Remove left.
+    pending.current = null;
     if (choices !== undefined && choices.every((c) => next.includes(c.value))) pending.current = { kind: "last", from: items };
     onChange(next);
     setDraft("");

@@ -192,6 +192,44 @@ describe("focus", () => {
     rerender(<ListField label={LABEL} items={["b", "c"]} onChange={onChange} />);
     expect(document.activeElement).toBe(other);
   });
+
+  it("does not pull focus back when the parent applies a Remove only after focus left", () => {
+    const onChange = vi.fn();
+    const outside = () => (
+      <ListField label="Other" items={[]} onChange={() => {}} />
+    );
+    const { rerender } = render(
+      <>
+        <ListField label={LABEL} items={["a", "b"]} onChange={onChange} />
+        {outside()}
+      </>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove a" }));
+    expect(onChange).toHaveBeenCalledWith(["b"]);
+    const elsewhere = screen.getByLabelText("Add to Other");
+    elsewhere.focus();
+    rerender(
+      <>
+        <ListField label={LABEL} items={["b"]} onChange={onChange} />
+        {outside()}
+      </>,
+    );
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("keeps focus on the add input when an add follows a Remove the parent refused", () => {
+    function AddsOnly() {
+      const [items, setItems] = useState(["a", "b"]);
+      return <ListField label={LABEL} items={items} onChange={(next) => next.length > items.length && setItems(next)} />;
+    }
+    render(<AddsOnly />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove a" }));
+    input().focus();
+    type("c");
+    enter();
+    expect(screen.getByRole("button", { name: "Remove c" })).toBeDefined();
+    expect(document.activeElement).toBe(input());
+  });
 });
 
 describe("choices", () => {
