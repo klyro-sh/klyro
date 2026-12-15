@@ -9,6 +9,7 @@ import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue, fetchLinkedPulls, fetchPullFiles, readPull, squashMerge } from "../src/github/pulls.js";
 import { SearchCache } from "../src/github/search-cache.js";
+import { createTrackers } from "../src/tracker/registry.js";
 import { jobSpecs } from "../src/install.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { digestOf, MAX_EVIDENCE, MAX_FACT } from "../src/decisions/model.js";
@@ -77,7 +78,7 @@ async function world(
   await registry.add(parseTicketRef(TRACK), new Date(clock.now()));
   for (const [name, value] of Object.entries(switches)) await registry.setSwitch(parseTicketRef(TRACK), name, value);
   const tracks = new TrackService({
-    client,
+    trackers: createTrackers(client),
     registry,
     cache: new SearchCache({ dir: join(dir, "cache"), clock, spacingMs: 0 }),
     clock,

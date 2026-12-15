@@ -1,0 +1,96 @@
+import type { TicketRef } from "../refs.js";
+import type { Track } from "../tickets/model.js";
+import { readStatus, type TicketStatus } from "../tickets/status.js";
+import type { ListedTicket, ResultComment, SetStatusOptions, TicketBrief, TicketText, TicketWithParent, Tracker } from "../tracker/tracker.js";
+import { fetchViewer, type GitHubClient } from "./client.js";
+import {
+  commentOnIssue,
+  createNewIssue,
+  createTicket,
+  fetchIssueBrief,
+  fetchIssueText,
+  fetchResultComment,
+  fetchTicket,
+  fetchTrack,
+  linkSubIssue,
+  listOpenIssuesBy,
+  markTrack,
+  setTicketStatus,
+  unmarkTrack,
+  updateIssueBody,
+} from "./issues.js";
+import { ticketFromParts } from "./refs.js";
+
+/**
+ * The GitHub Issues tracker: each method calls the src/github/issues.ts
+ * function of the same job with the same arguments. It is the only module in
+ * src that imports issues.ts (test/tracker-boundary.test.ts checks it).
+ */
+export class GitHubTracker implements Tracker {
+  readonly provider = "github" as const;
+
+  constructor(private readonly client: GitHubClient) {}
+
+  async owner(): Promise<string> {
+    return (await fetchViewer(this.client)).login;
+  }
+
+  readTrack(ref: TicketRef, now: () => number): Promise<Track> {
+    return fetchTrack(this.client, ref, now);
+  }
+
+  readTicket(ref: TicketRef): Promise<TicketWithParent> {
+    return fetchTicket(this.client, ref);
+  }
+
+  markTrack(ref: TicketRef): Promise<void> {
+    return markTrack(this.client, ref);
+  }
+
+  unmarkTrack(ref: TicketRef): Promise<void> {
+    return unmarkTrack(this.client, ref);
+  }
+
+  async readText(ref: TicketRef): Promise<TicketText> {
+    const { labels, ...text } = await fetchIssueText(this.client, ref);
+    return { ...text, status: readStatus(labels, text.closed) };
+  }
+
+  async readBrief(ref: TicketRef): Promise<TicketBrief> {
+    const { labels, ...brief } = await fetchIssueBrief(this.client, ref);
+    return { ...brief, status: readStatus(labels, brief.closed) };
+  }
+
+  writeBody(ref: TicketRef, body: string): Promise<void> {
+    return updateIssueBody(this.client, ref, body);
+  }
+
+  setStatus(ref: TicketRef, status: TicketStatus, options?: SetStatusOptions): Promise<void> {
+    return setTicketStatus(this.client, ref, status, options);
+  }
+
+  comment(ref: TicketRef, body: string): Promise<{ id: number; url: string }> {
+    return commentOnIssue(this.client, ref, body);
+  }
+
+  readResult(ref: TicketRef): Promise<ResultComment | undefined> {
+    return fetchResultComment(this.client, ref);
+  }
+
+  createTicket(track: TicketRef, repo: { owner: string; repo: string }, title: string, body: string): Promise<TicketRef> {
+    return createTicket(this.client, track, repo, title, body);
+  }
+
+  createUnlinked(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+    return createNewIssue(this.client, repo, title, body);
+  }
+
+  async listOpenBy(repo: { owner: string; repo: string }, creator: string, since: string): Promise<ListedTicket[]> {
+    const items = await listOpenIssuesBy(this.client, repo, creator, since);
+    return items.map((item) => ({ ref: ticketFromParts({ ...repo, number: item.number }), body: item.body, createdAt: item.createdAt, url: item.url }));
+  }
+
+  linkTicket(track: TicketRef, ticket: TicketRef): Promise<void> {
+    return linkSubIssue(this.client, track, ticket);
+  }
+}

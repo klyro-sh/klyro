@@ -29,6 +29,7 @@ import { Tmux } from "./sessions/tmux.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import { TrackRegistry } from "./tracks/registry.js";
 import { TrackService } from "./tracks/service.js";
+import { createTrackers } from "./tracker/registry.js";
 import type { McpReadServices } from "./mcp/server.js";
 import { runDoctor } from "./doctor.js";
 import { AwayMode, awayFile } from "./away.js";
@@ -116,7 +117,7 @@ export function findingPromoteDeps(deps: ContextDeps, by: string): PromoteDeps {
     registry: trackRegistry(deps.paths),
     stateDir: deps.paths.stateDir,
     clock: deps.clock ?? systemClock,
-    github: () => signIn(deps),
+    trackers: async () => createTrackers(await signIn(deps)),
     role: deps.env.KLYRO_ROLE,
     by,
   };
@@ -299,7 +300,7 @@ export async function signIn(deps: ContextDeps): Promise<GitHubClient> {
 function trackServiceFor(deps: ContextDeps, client: GitHubClient): TrackService {
   const clock = deps.clock ?? systemClock;
   return new TrackService({
-    client,
+    trackers: createTrackers(client),
     registry: trackRegistry(deps.paths),
     // GraphQL reads have their own rate limit, separate from search's, so
     // they keep their own pause; they need no spacing.

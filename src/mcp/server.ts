@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { Inbox } from "../decisions/inbox.js";
 import { DECISION_ID, OPTION_ID, type PublicDecision } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
-import { IssueNotFoundError } from "../github/issues.js";
+import { TicketNotFoundError } from "../tracker/tracker.js";
 import { GitHubUnavailableError } from "../github/search-cache.js";
 import { NoTokenError, TokenTimeoutError } from "../github/token.js";
 // Types only: erased at compile time, so the server loads none of the commands' file, GitHub or environment code.
@@ -247,7 +247,7 @@ function toolError(error: unknown, field: string | null, internal: string): Tool
   if (error instanceof IssueRefError || error instanceof InvalidRequest || error instanceof InputError) {
     return { code: "invalid_input", field, retryable: false, message: firstLine(error) };
   }
-  if (error instanceof IssueNotFoundError || error instanceof DecisionNotFoundError) {
+  if (error instanceof TicketNotFoundError || error instanceof DecisionNotFoundError) {
     return { code: "not_found", field, retryable: false, message: firstLine(error) };
   }
   if (error instanceof GitHubUnavailableError) return { code: "rate_limited", field: null, retryable: true, message: firstLine(error) };

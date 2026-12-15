@@ -1,24 +1,8 @@
 import { createHash } from "node:crypto";
 import type { Clock } from "../clock.js";
-import type { GitHubClient } from "../github/client.js";
-import {
-  commentOnIssue,
-  fetchIssueBrief,
-  fetchIssueText,
-  fetchResultComment,
-  fetchTicket,
-  createTicket,
-  fetchTrack,
-  markTrack,
-  type SetStatusOptions,
-  setTicketStatus,
-  type TicketWithParent,
-  unmarkTrack,
-  updateIssueBody,
-} from "../github/issues.js";
 import { type Brief, BriefMarkerError, briefHash, extractBrief, parseBrief, RESULT_MARKER, renderBrief, withBrief } from "../tickets/brief.js";
 import type { ReviewRecord } from "../tickets/review.js";
-import { isTicketStatus, readStatus, STATUSES } from "../tickets/status.js";
+import { isTicketStatus, STATUSES } from "../tickets/status.js";
 import type { SearchCache, SearchResult } from "../github/search-cache.js";
 import type { Track } from "../tickets/model.js";
 import { formatTicketRef, ticketIdentity, type TicketRef } from "../refs.js";
@@ -27,9 +11,11 @@ import { githubParts } from "../github/refs.js";
 import type { TicketStatus } from "../tickets/status.js";
 import type { TrackEntry, TrackRegistry } from "./registry.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
+import { trackerFor, type Trackers } from "../tracker/registry.js";
+import type { SetStatusOptions, TicketWithParent, Tracker } from "../tracker/tracker.js";
 
 export interface TrackServiceDeps {
-  readonly client: GitHubClient;
+  readonly trackers: Trackers;
   readonly registry: TrackRegistry;
   /**
    * Reads go through this cache: it keeps the last good copy of each track
@@ -50,10 +36,14 @@ export interface TrackView {
 export class TrackService {
   constructor(private readonly deps: TrackServiceDeps) {}
 
+  private tracker(ref: TicketRef): Tracker {
+    return trackerFor(this.deps.trackers, ref);
+  }
+
   /** Reads a track from GitHub, or its last good copy while rate limited. */
   async read(ref: TicketRef): Promise<TrackView> {
     const result: SearchResult<TrackJson> = await this.deps.cache.search(trackKey(ref), async () =>
-      trackToJson(await fetchTrack(this.deps.client, ref, () => this.deps.clock.now())),
+      trackToJson(await this.tracker(ref).readTrack(ref, () => this.deps.clock.now())),
     );
     const entry = await this.deps.registry.get(ref);
     return { track: trackFromJson(result.value), fresh: result.fresh, ...(entry ? { entry } : {}) };
@@ -77,9 +67,9 @@ export class TrackService {
    * `klyro:track`, and registers it here.
    */
   async add(ref: TicketRef): Promise<{ view: TrackView; added: boolean }> {
-    const track = await fetchTrack(this.deps.client, ref, () => this.deps.clock.now());
+    const track = await this.tracker(ref).readTrack(ref, () => this.deps.clock.now());
     if (track.closed) throw new Refusal(`${formatTicketRef(ref)} is closed; reopen it to run it as a track`);
-    if (!track.labelled) await markTrack(this.deps.client, ref);
+    if (!track.labelled) await this.tracker(ref).markTrack(ref);
     const added = await this.deps.registry.add(ref, new Date(this.deps.clock.now()));
     return { view: await this.read(ref), added };
   }
@@ -90,7 +80,7 @@ export class TrackService {
    * registered, so running remove again retries it.
    */
   async remove(ref: TicketRef): Promise<boolean> {
-    await unmarkTrack(this.deps.client, ref);
+    await this.tracker(ref).unmarkTrack(ref);
     return this.deps.registry.remove(ref);
   }
 
@@ -102,15 +92,15 @@ export class TrackService {
   async addTicket(track: TicketRef, title: string, body: string, repo: { owner: string; repo: string } = githubParts(track)): Promise<TicketRef> {
     if ((await this.deps.registry.get(track)) === undefined) throw new Refusal(`${formatTicketRef(track)} is not a track here; add it with \`klyro track add ${formatTicketRef(track)}\``);
     if (title.trim() === "") throw new InvalidRequest("a ticket needs a title");
-    return createTicket(this.deps.client, track, repo, title.trim(), body);
+    return this.tracker(track).createTicket(track, repo, title.trim(), body);
   }
 
   readTicket(ref: TicketRef): Promise<TicketWithParent> {
-    return fetchTicket(this.deps.client, ref);
+    return this.tracker(ref).readTicket(ref);
   }
 
   setStatus(ref: TicketRef, status: TicketStatus, options: SetStatusOptions = {}): Promise<void> {
-    return setTicketStatus(this.deps.client, ref, status, options);
+    return this.tracker(ref).setStatus(ref, status, options);
   }
 
   /**
@@ -157,8 +147,8 @@ export class TrackService {
    * One GraphQL request reads the body, its last editor and the owner's login.
    */
   async readBrief(ref: TicketRef): Promise<{ text?: string; brief?: Brief; problem?: string; review?: BriefReview; status: TicketStatus; editedByOther?: true }> {
-    const issue = await fetchIssueBrief(this.deps.client, ref);
-    const status = readStatus(issue.labels, issue.closed).status;
+    const issue = await this.tracker(ref).readBrief(ref);
+    const status = issue.status.status;
     const found = extractBrief(issue.body);
     const byOwner = issue.editor !== undefined && issue.editor.toLowerCase() === issue.viewer.toLowerCase();
     if (found.kind === "none") {
@@ -187,7 +177,7 @@ export class TrackService {
    * the text before it calls this.
    */
   postResult(ref: TicketRef, text: string): Promise<{ id: number; url: string }> {
-    return commentOnIssue(this.deps.client, ref, `${RESULT_MARKER}\n\n${text}`);
+    return this.tracker(ref).comment(ref, `${RESULT_MARKER}\n\n${text}`);
   }
 
   /**
@@ -196,7 +186,7 @@ export class TrackService {
    * the text it was asked about. Undefined when there is none.
    */
   async readResult(ref: TicketRef): Promise<{ id: number; url: string; body: string; sha256: string } | undefined> {
-    const result = await fetchResultComment(this.deps.client, ref);
+    const result = await this.tracker(ref).readResult(ref);
     if (result === undefined) return undefined;
     return { ...result, sha256: createHash("sha256").update(result.body).digest("hex") };
   }
@@ -238,12 +228,12 @@ export class TrackService {
     if (options.ready === true && options.review === undefined) {
       throw new Error(`--ready needs --reviewed <file>: the premise check and review of this brief (the klyro:brief skill)`);
     }
-    const issue = await fetchIssueText(this.deps.client, ref);
+    const issue = await this.tracker(ref).readText(ref);
     if (issue.closed) throw new Error(`${name} is closed; reopen it before briefing it`);
     const revised = extractBrief(issue.body).kind !== "none";
     const note = options.note?.trim() ?? "";
     if (revised && note === "") throw new Error(`${name} already has a brief; say what changed with --note, so the worker can see it`);
-    const status = readStatus(issue.labels, issue.closed);
+    const status = issue.status;
     if (options.ready === true) {
       if ((status.status !== "new" && status.status !== "ready") || status.problem !== undefined) {
         throw new Error(`${name} is ${status.status}${status.problem ? ` (${status.problem})` : ""}; --ready moves only a new ticket`);
@@ -256,14 +246,14 @@ export class TrackService {
     const found = extractBrief(issue.body);
     const affirmed = found.kind === "found" && found.text === renderBrief(brief) && found.reviewed === reviewed;
     const body = withBrief(issue.body, brief, reviewed, affirmed ? new Date(this.deps.clock.now()).toISOString() : undefined);
-    const again = await fetchIssueText(this.deps.client, ref);
+    const again = await this.tracker(ref).readText(ref);
     if (again.body !== issue.body) throw new Error(`${name}'s body changed while the brief was being written; run the command again`);
-    await updateIssueBody(this.deps.client, ref, body);
+    await this.tracker(ref).writeBody(ref, body);
     const noteComment = affirmed ? "the comment with your note" : "the comment saying what changed";
     let readied = false;
     if (options.ready === true) {
       try {
-        await setTicketStatus(this.deps.client, ref, "ready", { from: ["new", "ready"] });
+        await this.tracker(ref).setStatus(ref, "ready", { from: ["new", "ready"] });
       } catch (error) {
         const comment = revised ? ` Also, ${noteComment} was not posted; add it by hand.` : "";
         throw new Error(
@@ -274,7 +264,7 @@ export class TrackService {
     }
     if (revised) {
       try {
-        await commentOnIssue(this.deps.client, ref, `Klyro: the brief was ${affirmed ? "checked again and stands unchanged" : "revised"}. ${note}`);
+        await this.tracker(ref).comment(ref, `Klyro: the brief was ${affirmed ? "checked again and stands unchanged" : "revised"}. ${note}`);
       } catch (error) {
         const state = readied ? " The ticket is ready." : "";
         throw new Error(`the brief of ${name} was ${affirmed ? "affirmed, unchanged" : "revised"}, but ${noteComment} failed (${(error as Error).message}); add it by hand.${state}`);

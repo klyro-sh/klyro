@@ -12,25 +12,12 @@ import {
 } from "../tickets/status.js";
 import type { GitHubClient } from "./client.js";
 import { githubParts, refFromNameWithOwner, ticketFromParts } from "./refs.js";
+import { type ResultComment, type SetStatusOptions, StatusConflictError, TicketNotFoundError, type TicketWithParent } from "../tracker/tracker.js";
 
 /** GitHub allows 100 sub-issues per parent, so one page reads them all, in one consistent order. */
 const SUB_ISSUES_PER_TRACK = 100;
 const BLOCKERS_PER_ISSUE = 25;
 const LABELS_PER_ISSUE = 100;
-
-export class IssueNotFoundError extends Error {
-  constructor(readonly ref: TicketRef) {
-    super(`${formatTicketRef(ref)} was not found, or this token cannot read it`);
-    this.name = "IssueNotFoundError";
-  }
-}
-
-export class StatusConflictError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "StatusConflictError";
-  }
-}
 
 interface GqlError {
   type?: string;
@@ -40,7 +27,7 @@ interface GqlError {
 /**
  * GitHub answers a missing repo or issue with NOT_FOUND errors on the
  * `repository` or `repository.issue` path, not with a null result. Those
- * become IssueNotFoundError. Any other error, including one about a nested
+ * become TicketNotFoundError. Any other error, including one about a nested
  * node such as a blocker in a repo the token cannot read, passes through with
  * GitHub's own message.
  */
@@ -54,7 +41,7 @@ async function query<T>(client: GitHubClient, ref: TicketRef, text: string, vari
       Array.isArray(e.path) &&
       e.path[0] === "repository" &&
       (e.path.length === 1 || (e.path.length === 2 && e.path[1] === "issue"));
-    if (Array.isArray(errors) && errors.length > 0 && errors.every(missing)) throw new IssueNotFoundError(ref);
+    if (Array.isArray(errors) && errors.length > 0 && errors.every(missing)) throw new TicketNotFoundError(ref);
     throw error;
   }
 }
@@ -122,7 +109,7 @@ export async function fetchTrack(client: GitHubClient, ref: TicketRef, now: () =
     ...githubParts(ref),
   });
   const parent = data.repository?.issue;
-  if (parent === null || parent === undefined) throw new IssueNotFoundError(ref);
+  if (parent === null || parent === undefined) throw new TicketNotFoundError(ref);
   const tickets = (parent.subIssues.nodes ?? []).filter((n): n is GqlTicket => n !== null).map(toTicket);
   return {
     ref,
@@ -136,18 +123,13 @@ export async function fetchTrack(client: GitHubClient, ref: TicketRef, now: () =
   };
 }
 
-export interface TicketWithParent {
-  readonly ticket: Ticket;
-  readonly parent?: TicketRef;
-}
-
 /** Reads one ticket and the track it belongs to, if any. */
 export async function fetchTicket(client: GitHubClient, ref: TicketRef): Promise<TicketWithParent> {
   const data = await query<{
     repository: { issue: (GqlTicket & { parent: { number: number; repository: { nameWithOwner: string } } | null }) | null } | null;
   }>(client, ref, TICKET_QUERY, { ...githubParts(ref) });
   const issue = data.repository?.issue;
-  if (issue === null || issue === undefined) throw new IssueNotFoundError(ref);
+  if (issue === null || issue === undefined) throw new TicketNotFoundError(ref);
   const ticket = toTicket(issue);
   return issue.parent === null
     ? { ticket }
@@ -232,14 +214,6 @@ function isAlreadyExists(error: unknown): boolean {
   return e.status === 422 && (e.response?.data?.errors ?? []).some((item) => item.code === "already_exists");
 }
 
-export interface SetStatusOptions {
-  /**
-   * Refuse unless the ticket's current status is one of these, read fresh from
-   * GitHub just before the write. The runner's claim passes `["ready"]`.
-   */
-  readonly from?: readonly TicketStatus[];
-}
-
 /**
  * Gives a ticket exactly one status label: adds the new one, then removes
  * every other `klyro:<status>` label. A failure between the two leaves both,
@@ -321,7 +295,7 @@ export async function fetchIssueText(client: GitHubClient, ref: TicketRef): Prom
       labels: data.labels.map((label) => (typeof label === "string" ? label : (label.name ?? ""))),
     };
   } catch (error) {
-    if ((error as { status?: number }).status === 404) throw new IssueNotFoundError(ref);
+    if ((error as { status?: number }).status === 404) throw new TicketNotFoundError(ref);
     throw error;
   }
 }
@@ -376,7 +350,7 @@ export async function fetchIssueBrief(client: GitHubClient, ref: TicketRef): Pro
     } | null;
   }>(client, ref, ISSUE_BRIEF_QUERY, { ...githubParts(ref) });
   const issue = data.repository?.issue;
-  if (issue === null || issue === undefined) throw new IssueNotFoundError(ref);
+  if (issue === null || issue === undefined) throw new TicketNotFoundError(ref);
   const editor = lastBodyEditor(issue);
   return {
     body: issue.body,
@@ -389,14 +363,6 @@ export async function fetchIssueBrief(client: GitHubClient, ref: TicketRef): Pro
 
 /** How many of an issue's newest comments are searched for a result. */
 const RESULT_COMMENTS = 100;
-
-/** A `ships: none` ticket's result comment, as GitHub returned it. */
-export interface ResultComment {
-  /** The comment's database id. */
-  readonly id: number;
-  readonly url: string;
-  readonly body: string;
-}
 
 /**
  * One request: the owner's login and the issue's newest comments, oldest
@@ -437,7 +403,7 @@ export async function fetchResultComment(client: GitHubClient, ref: TicketRef): 
     } | null;
   }>(client, ref, RESULT_COMMENT_QUERY, { ...githubParts(ref) });
   const issue = data.repository?.issue;
-  if (issue === null || issue === undefined) throw new IssueNotFoundError(ref);
+  if (issue === null || issue === undefined) throw new TicketNotFoundError(ref);
   const owner = data.viewer.login.toLowerCase();
   const nodes = issue.comments?.nodes ?? [];
   for (let i = nodes.length - 1; i >= 0; i--) {

@@ -5,7 +5,7 @@ import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, isRepoTrustDecision, isTrustDecision, REPO_TRUST_ASK_EACH_TIME, type TrustTarget } from "../decisions/model.js";
 import type { EventBus } from "../events/bus.js";
-import { StatusConflictError } from "../github/issues.js";
+import { StatusConflictError } from "../tracker/tracker.js";
 import { worktreePathIn } from "../sessions/git.js";
 import { CURSOR_MOVED, type SessionService, type SessionView, type TrustProblem, type TrustPromptTarget } from "../sessions/service.js";
 import { formatTicketRef, parseTicketRef, type TicketRef, ticketIdentity, ticketPathSegments, ticketRepoKey } from "../refs.js";

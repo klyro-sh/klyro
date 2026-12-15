@@ -1,16 +1,14 @@
 import { createHash } from "node:crypto";
 import type { Clock } from "./clock.js";
 import { FINDING_ID, FINDINGS_LOCK, type FindingStore, type LoggedFinding, promoteLockFile } from "./findings.js";
-import type { GitHubClient } from "./github/client.js";
-import { fetchViewer } from "./github/client.js";
-import { createNewIssue, fetchTicket, fetchTrack, linkSubIssue, listOpenIssuesBy } from "./github/issues.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import type { IssueRef } from "./tickets/ref.js";
 import { formatIssueRef, parseIssueRef, sameIssue, toTicketRef } from "./tickets/ref.js";
 import { dropUnsafe, hasUnsafeChar } from "./text.js";
 import type { TrackRegistry } from "./tracks/registry.js";
 import { formatTicketRef } from "./refs.js";
-import { githubParts, ticketFromParts } from "./github/refs.js";
+import { githubParts } from "./github/refs.js";
+import { trackerFor, type Trackers } from "./tracker/registry.js";
 
 /**
  * `klyro finding promote`: turns a finding into a `klyro:new` ticket on a
@@ -69,7 +67,7 @@ export interface PromoteDeps {
   readonly stateDir: string;
   readonly clock: Clock;
   /** Signs in to GitHub; called only once the local checks pass. */
-  readonly github: () => Promise<GitHubClient>;
+  readonly trackers: () => Promise<Trackers>;
   /** `KLYRO_ROLE`. */
   readonly role: string | undefined;
   /** Who promotes: the session name, or `owner`. */
@@ -114,11 +112,11 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
     throw new Error(`${trackName} is not a track of ${known.repo}; pick one of: ${others.length > 0 ? others.join(", ") : "none, add one with klyro track add"}`);
   }
   const again = `run klyro finding promote ${id} --track ${trackName} again`;
-  let client: GitHubClient;
+  let trackers: Trackers;
   let closed: boolean;
   try {
-    client = await deps.github();
-    closed = (await fetchTrack(client, toTicketRef(track), () => deps.clock.now())).closed;
+    trackers = await deps.trackers();
+    closed = (await trackerFor(trackers, toTicketRef(track)).readTrack(toTicketRef(track), () => deps.clock.now())).closed;
   } catch (error) {
     throw new Error(`${(error as Error).message}; ${again}`, { cause: error });
   }
@@ -132,7 +130,7 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
   try {
     return await withLock(promoteLockFile(deps.stateDir, id), { clock: deps.clock, ...FINDINGS_LOCK }, () => {
       locked = true;
-      return promoteLocked(deps, client, id, track, trackName, stuck);
+      return promoteLocked(deps, trackers, id, track, trackName, stuck);
     });
   } catch (error) {
     if (!locked && error instanceof LockTimeoutError) throw new Error(`a promote of ${id} is still running; ${again} once it ends`, { cause: error });
@@ -143,7 +141,7 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
 /** Steps 3 to 6, under the per-finding promote lock. */
 async function promoteLocked(
   deps: PromoteDeps,
-  client: GitHubClient,
+  trackers: Trackers,
   id: string,
   track: IssueRef,
   trackName: string,
@@ -173,7 +171,7 @@ async function promoteLocked(
   });
   const recordTrack = parseIssueRef(record.track);
   try {
-    return await finish(deps, client, id, record, recordTrack, stuck);
+    return await finish(deps, trackers, id, record, recordTrack, stuck);
   } catch (error) {
     if (error instanceof StuckError || error instanceof NoRetryError) throw error;
     throw new Error(`${(error as Error).message}; run klyro finding promote ${id} --track ${record.track} again`, { cause: error });
@@ -183,12 +181,13 @@ async function promoteLocked(
 /** Steps 4 to 6: find or create the issue, link it to the record's track, and mark the finding promoted. */
 async function finish(
   deps: PromoteDeps,
-  client: GitHubClient,
+  trackers: Trackers,
   id: string,
   record: Promotion,
   track: IssueRef,
   stuck: (issue: string, cause: string) => StuckError,
 ): Promise<Promoted> {
+  const tracker = trackerFor(trackers, toTicketRef(track));
   let issue = record.issue;
   /** Reads the finding under the lock, and stops if it was dismissed meanwhile. */
   const stillOpen = async () => {
@@ -203,11 +202,11 @@ async function finish(
   if (issue === undefined) {
     const finding = await stillOpen();
     const repo = { owner: track.owner, repo: track.repo };
-    const viewer = (await fetchViewer(client)).login;
+    const viewer = await tracker.owner();
     const earliest = Date.parse(record.startedAt) - SKEW_MS;
-    const listed = await listOpenIssuesBy(client, repo, viewer, new Date(earliest).toISOString());
+    const listed = await tracker.listOpenBy(repo, viewer, new Date(earliest).toISOString());
     const reused = listed.find((i) => sha256(i.body) === record.bodyHash && Date.parse(i.createdAt) >= earliest);
-    const made = reused !== undefined ? { ref: ticketFromParts({ ...repo, number: reused.number }), url: reused.url } : await createNewIssue(client, repo, promotedTitle(finding), record.body);
+    const made = reused !== undefined ? { ref: reused.ref, url: reused.url } : await tracker.createUnlinked(repo, promotedTitle(finding), record.body);
     issue = formatTicketRef(made.ref);
     url = made.url;
     const recorded = { issue, url };
@@ -224,12 +223,12 @@ async function finish(
   const issueRef = parseIssueRef(issue);
   const trackName = formatIssueRef(track);
   if ((await deps.registry.get(toTicketRef(track))) === undefined) throw stuck(issue, `its track ${trackName} is no longer in tracks.json`);
-  if ((await fetchTrack(client, toTicketRef(track), () => deps.clock.now())).closed) throw stuck(issue, `its track ${trackName} is closed`);
-  const { parent } = await fetchTicket(client, toTicketRef(issueRef));
+  if ((await tracker.readTrack(toTicketRef(track), () => deps.clock.now())).closed) throw stuck(issue, `its track ${trackName} is closed`);
+  const { parent } = await tracker.readTicket(toTicketRef(issueRef));
   if (parent !== undefined && !sameIssue(githubParts(parent), track)) throw stuck(issue, `its parent is ${formatTicketRef(parent)}, not ${trackName}`);
   if (parent === undefined) {
     try {
-      await linkSubIssue(client, toTicketRef(track), toTicketRef(issueRef));
+      await tracker.linkTicket(toTicketRef(track), toTicketRef(issueRef));
     } catch (error) {
       if (isSubIssueLimit(error)) throw stuck(issue, `${trackName} has reached GitHub's sub-issue limit`);
       throw error;

@@ -9,10 +9,11 @@ import {
   fetchTicket,
   fetchTrack,
   ISSUE_BRIEF_QUERY,
-  IssueNotFoundError,
   lastBodyEditor,
   setTicketStatus,
 } from "../src/github/issues.js";
+import { createTrackers } from "../src/tracker/registry.js";
+import { TicketNotFoundError } from "../src/tracker/tracker.js";
 import { briefHash, parseBrief, withBrief } from "../src/tickets/brief.js";
 import { nextStartable } from "../src/tickets/model.js";
 import { safeText } from "../src/text.js";
@@ -102,14 +103,14 @@ describe("fetchTrack", () => {
       )) as typeof fetch;
     const c = createGitHubClient({ token: "t", fetch: nested, throttle: false, onWarn: () => {} });
     const error = await fetchTrack(c, parseTicketRef("octo/app#1"), () => 0).catch((e: unknown) => e);
-    expect(error).not.toBeInstanceOf(IssueNotFoundError);
+    expect(error).not.toBeInstanceOf(TicketNotFoundError);
     expect(String(error)).toMatch(/Could not resolve to a node/);
     void gh;
   });
 
   it("says when the issue does not exist", async () => {
     await expect(fetchTrack(client(new FakeGitHub()), parseTicketRef("octo/app#404"), () => 0)).rejects.toBeInstanceOf(
-      IssueNotFoundError,
+      TicketNotFoundError,
     );
   });
 });
@@ -228,7 +229,7 @@ describe("TrackRegistry", () => {
 describe("TrackService", () => {
   async function service(gh: FakeGitHub, clock = new FakeClock()) {
     return new TrackService({
-      client: client(gh),
+      trackers: createTrackers(client(gh)),
       registry: new TrackRegistry(join(await tempDir(), "tracks.json")),
       cache: new SearchCache({ dir: await tempDir(), clock, spacingMs: 0 }),
       clock,

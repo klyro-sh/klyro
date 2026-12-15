@@ -7,7 +7,7 @@ import type { Decision } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionError, DecisionStore } from "../src/decisions/store.js";
 import type { NewEvent } from "../src/events/bus.js";
-import { StatusConflictError } from "../src/github/issues.js";
+import { StatusConflictError } from "../src/tracker/tracker.js";
 import { JOBS } from "../src/install.js";
 import { Clerk, type ClerkReport } from "../src/pipeline/clerk.js";
 import { repoTrustQuestion, standingApproval } from "../src/pipeline/repo-trust.js";

@@ -1,0 +1,95 @@
+import { formatTicketRef, type ProviderId, type TicketRef } from "../refs.js";
+import type { Ticket, Track } from "../tickets/model.js";
+import type { ReadStatus, TicketStatus } from "../tickets/status.js";
+
+/**
+ * The tracker: where tracks and tickets live, and the one way Klyro reads and
+ * writes them (SPEC.md "Providers"). GitHub Issues is the only one today
+ * (src/github/tracker.ts); callers reach it through the registry
+ * (src/tracker/registry.ts), keyed by the provider id every ref carries.
+ */
+
+export class TicketNotFoundError extends Error {
+  constructor(readonly ref: TicketRef) {
+    super(`${formatTicketRef(ref)} was not found, or this token cannot read it`);
+    this.name = "TicketNotFoundError";
+  }
+}
+
+export class StatusConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StatusConflictError";
+  }
+}
+
+export interface TicketWithParent {
+  readonly ticket: Ticket;
+  readonly parent?: TicketRef;
+}
+
+export interface SetStatusOptions {
+  /**
+   * Refuse unless the ticket's current status is one of these, read fresh from
+   * GitHub just before the write. The runner's claim passes `["ready"]`.
+   */
+  readonly from?: readonly TicketStatus[];
+}
+
+/** A `ships: none` ticket's result comment, as GitHub returned it. */
+export interface ResultComment {
+  /** The comment's database id. */
+  readonly id: number;
+  readonly url: string;
+  readonly body: string;
+}
+
+/** A ticket's title and body, and its status as its labels and state say. */
+export interface TicketText {
+  readonly title: string;
+  readonly body: string;
+  readonly closed: boolean;
+  readonly status: ReadStatus;
+}
+
+export interface TicketBrief {
+  readonly body: string;
+  readonly closed: boolean;
+  readonly status: ReadStatus;
+  /**
+   * Who last edited the body, or its author when nobody did; undefined for a
+   * deleted account, or when the tracker's records of the last edit disagree.
+   * A brief counts as reviewed only when this is the owner.
+   */
+  readonly editor?: string;
+  /** The login Klyro reads with: the owner. */
+  readonly viewer: string;
+}
+
+/** An open ticket as a list of a repo's tickets gives it. */
+export interface ListedTicket {
+  readonly ref: TicketRef;
+  readonly body: string;
+  readonly createdAt: string;
+  readonly url: string;
+}
+
+export interface Tracker {
+  readonly provider: ProviderId;
+  /** The login Klyro reads and writes with: the owner. */
+  owner(): Promise<string>;
+  readTrack(ref: TicketRef, now: () => number): Promise<Track>;
+  readTicket(ref: TicketRef): Promise<TicketWithParent>;
+  markTrack(ref: TicketRef): Promise<void>;
+  unmarkTrack(ref: TicketRef): Promise<void>;
+  readText(ref: TicketRef): Promise<TicketText>;
+  readBrief(ref: TicketRef): Promise<TicketBrief>;
+  writeBody(ref: TicketRef, body: string): Promise<void>;
+  setStatus(ref: TicketRef, status: TicketStatus, options?: SetStatusOptions): Promise<void>;
+  comment(ref: TicketRef, body: string): Promise<{ id: number; url: string }>;
+  readResult(ref: TicketRef): Promise<ResultComment | undefined>;
+  createTicket(track: TicketRef, repo: { owner: string; repo: string }, title: string, body: string): Promise<TicketRef>;
+  createUnlinked(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }>;
+  listOpenBy(repo: { owner: string; repo: string }, creator: string, since: string): Promise<ListedTicket[]>;
+  linkTicket(track: TicketRef, ticket: TicketRef): Promise<void>;
+}
