@@ -5,6 +5,7 @@ import { parseChangeRef } from "../src/refs.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import {
   CHECKS_GRACE_MS,
+  MAX_READ_FAILURES,
   readReviewSnapshot,
   type ReviewSnapshot,
   type SeenReview,
@@ -103,6 +104,25 @@ describe("waitForReview", () => {
   it("stops when the PR closes while it waits", async () => {
     const outcome = await waitForReview({ read: reads(snap(), snap({ state: "closed" })).read, clock: new FakeClock() });
     expect(outcome.kind).toBe("closed");
+  });
+
+  it("rides out a failed read and gives up only after several in a row", async () => {
+    const landed = snap({ reviews: [review("r1")] });
+    let n = 0;
+    const flaky = async () => {
+      n++;
+      if (n === 2 || n === 3) throw new Error("HTTP 502");
+      return n === 1 ? snap() : landed;
+    };
+    expect((await waitForReview({ read: flaky, clock: new FakeClock() })).kind).toBe("reviewed");
+
+    let calls = 0;
+    const down = async () => {
+      if (calls++ === 0) return snap();
+      throw new Error("HTTP 502");
+    };
+    await expect(waitForReview({ read: down, clock: new FakeClock() })).rejects.toThrow("HTTP 502");
+    expect(calls).toBe(1 + MAX_READ_FAILURES);
   });
 
   it("gives up at its timeout with one read per poll", async () => {

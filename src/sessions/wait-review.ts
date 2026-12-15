@@ -27,6 +27,8 @@ export const WAIT_TIMEOUT_MS = 30 * 60_000;
 export const WAIT_TIMEOUT_MAX_MS = 120 * 60_000;
 /** Once a review landed, how long to wait more for the head's checks before saying they still run. */
 export const CHECKS_GRACE_MS = 10 * 60_000;
+/** Failed reads in a row a wait rides out (a 502, a rate-limit answer) before it gives up. */
+export const MAX_READ_FAILURES = 5;
 
 export type HeadChecks = "success" | "failure" | "pending" | "none";
 
@@ -85,10 +87,18 @@ export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
   const before = new Set(snapshot.reviews.map((r) => r.id));
   let previous: string | undefined;
   let landedAt: number | undefined;
+  let failures = 0;
   for (;;) {
     if (deps.clock.now() - start >= timeoutMs) return { kind: "timeout", snapshot };
     await deps.clock.sleep(pollMs);
-    snapshot = await deps.read();
+    try {
+      snapshot = await deps.read();
+      failures = 0;
+    } catch (error) {
+      // One bad read is no reason to wake the worker; keep polling, up to a few in a row.
+      if (++failures >= MAX_READ_FAILURES) throw error;
+      continue;
+    }
     if (snapshot.state !== "open") return { kind: snapshot.state, snapshot };
     const fresh = snapshot.reviews.filter((r) => !before.has(r.id) && r.commit === snapshot.headSha);
     if (fresh.length === 0) {
