@@ -3,6 +3,7 @@ import { type ContextDeps, eventBus } from "../context.js";
 import type { KlyroEvent } from "../events/bus.js";
 import { installJobs, uninstallJobs, type InstallDeps } from "../install.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
+import { refsAsJson } from "../github/ref-json.js";
 import { approveMerge, claimTicket, clerkLines, clerkOnce, runnerOnce } from "../pipeline/actions.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
@@ -32,7 +33,7 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
         return;
       }
       const result = await runnerOnce(deps, { peek: options.peek === true });
-      if (options.json) print(JSON.stringify(result.json, null, 2));
+      if (options.json) print(JSON.stringify(result.json, refsAsJson, 2));
       else for (const line of result.lines) print(line);
       if (result.failed) io.fail();
     });

@@ -3,8 +3,7 @@ import type { Command } from "commander";
 import { type ContextDeps, createOverlapChecker, overlapStore, trackRegistry } from "../context.js";
 import { briefFiles, overlapLines, type OverlapReport } from "../pipeline/overlaps.js";
 import { parseBrief } from "../tickets/brief.js";
-import { formatIssueRef, parseIssueRef, toTicketRef } from "../tickets/ref.js";
-import { parseTicketRef } from "../refs.js";
+import { formatTicketRef, parseTicketRef } from "../refs.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 
@@ -34,21 +33,21 @@ export function registerOverlapCommands(program: Command, deps: ContextDeps, io:
       }
       let trackRef;
       if (track !== undefined) {
-        trackRef = parseIssueRef(track);
-        if ((await trackRegistry(deps.paths).get(toTicketRef(trackRef))) === undefined) {
-          throw new Error(`${formatIssueRef(trackRef)} is not a registered track; see \`klyro track list\``);
+        trackRef = parseTicketRef(track);
+        if ((await trackRegistry(deps.paths).get(trackRef)) === undefined) {
+          throw new Error(`${formatTicketRef(trackRef)} is not a registered track; see \`klyro track list\``);
         }
       }
       if (options.ticket !== undefined && options.file !== undefined) {
-        const ref = parseIssueRef(options.ticket);
+        const ref = parseTicketRef(options.ticket);
         const files = briefFiles(parseBrief(await readFile(options.file, "utf8"), "read"));
         const { checker, tracks } = await createOverlapChecker(deps);
-        const { ticket } = await tracks.readTicket(toTicketRef(ref));
-        if (ticket.closed) throw new Error(`${formatIssueRef(ref)} is closed`);
+        const { ticket } = await tracks.readTicket(ref);
+        if (ticket.closed) throw new Error(`${formatTicketRef(ref)} is closed`);
         return show(await checker.check({ draft: { ticket, files } }), options.json === true);
       }
       const { checker } = await createOverlapChecker(deps);
-      return show(await checker.check(trackRef !== undefined ? { track: toTicketRef(trackRef) } : {}), options.json === true);
+      return show(await checker.check(trackRef !== undefined ? { track: trackRef } : {}), options.json === true);
     });
 
   const show = (report: OverlapReport, json: boolean) => {

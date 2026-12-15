@@ -6,7 +6,6 @@ import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { formatChangeRef, formatTicketRef, sameTicket, type TicketRef } from "../refs.js";
-import { githubParts } from "../github/refs.js";
 
 // The runner and clerk runs, and the merge approval, that `klyro runner`,
 // `klyro clerk`, `klyro ticket approve-merge` and the web page's buttons share.
@@ -29,8 +28,7 @@ export async function runnerOnce(deps: ContextDeps, options: { peek: boolean }):
     for (const note of peek.notes) lines.push(`  ${safeText(note)}`);
     const candidates = peek.candidates.map((c) => ({ track: formatTicketRef(c.track), ticket: formatTicketRef(c.ticket.ref) }));
     const held = peek.held.map((h) => ({ track: formatTicketRef(h.track), ticket: formatTicketRef(h.ticket), other: formatTicketRef(h.other), files: h.files }));
-    const unreviewed = peek.unreviewed.map((u) => ({ ...u, track: githubParts(u.track), ticket: githubParts(u.ticket) }));
-    return { lines, json: { ...peek, unreviewed, candidates, held }, failed: false };
+    return { lines, json: { ...peek, candidates, held }, failed: false };
   }
   const restored = await restoreFirst(deps);
   const outcome = await runner.run();

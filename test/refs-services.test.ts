@@ -108,7 +108,7 @@ async function filesIn(dir: string, stateDir: string): Promise<Map<string, strin
   return files;
 }
 
-describe("the runner and the clerk on the state-194 world", () => {
+describe("the runner and the clerk on refs-model's world, against the state-204 goldens", () => {
   it("print, and leave events and clerk.json, as on main", async () => {
     const { paths, klyro } = await setup(["Zed/App#1", "Zed/Other#1"]);
     await expect(await klyro("runner", "--json")).toMatchFileSnapshot(golden("runner.txt"));
