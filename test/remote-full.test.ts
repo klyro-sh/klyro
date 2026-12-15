@@ -8,6 +8,7 @@ import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
+import { MemoryStore, memoryFile } from "../src/memory.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
@@ -16,7 +17,7 @@ import { SettingsService } from "../src/settings.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { PortalActions } from "../src/web/actions.js";
-import { type AdminDeps, AdminService, configFields } from "../src/web/admin.js";
+import { type AdminDeps, AdminService, configFields, type MemoryQuery } from "../src/web/admin.js";
 import { API_ROUTES } from "../src/web/api.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
@@ -104,6 +105,8 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     },
     jobs: async () => undefined,
     improve: async () => ({}),
+    // The real Memory view, read from the test state.
+    memory: (query: MemoryQuery) => new AdminService({ stateDir: dir, memory: new MemoryStore({ stateDir: dir, clock }) } as unknown as AdminDeps).memory(query),
     config: async (passkey: boolean) => {
       const { config, raw } = await loadConfig(configFile);
       return { configFile, stateDir: dir, fields: configFields(config, raw), passkey };
@@ -256,10 +259,10 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 28 local-only routes' handlers", async () => {
+  it("hands over exactly the 30 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     expect(new Set(Object.keys(r.local.fullRemote))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(r.local.fullRemote)).toHaveLength(28);
+    expect(Object.keys(r.local.fullRemote)).toHaveLength(30);
     expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
   });
 
@@ -277,6 +280,22 @@ describe("remote.full on", () => {
     expect(sent.status).toBe(200);
     expect(r.seen).toEqual([["sendSession", "klyro-worker-x", "hi"]]);
     expect((await r.call("/api/v1/tickets/status", { body: { issue: "o/r#2", status: "ready" } })).status).toBe(200);
+  });
+
+  it("replaces local paths in the Memory page's errors over Tailscale, and keeps them on localhost", async () => {
+    const r = await serve({ full: true });
+    const file = memoryFile(r.dir, "o/r");
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(file, "not json");
+    const far = await r.call("/api/v1/memory");
+    expect(far.status).toBe(200);
+    const view = far.json();
+    expect(view.repos).toEqual([{ repo: "o/r", error: expect.stringContaining("<path>") }]);
+    expect(view.error).toContain("<path> cannot be read as Klyro's memory");
+    expect(far.body).not.toContain(r.dir);
+    const near = (await r.call("/api/v1/memory", { port: r.local.port })).json();
+    expect(near.error).toContain(file);
+    expect(near.repos[0].error).toContain(file);
   });
 
   it("refuses the opened routes when any one gate fails", async () => {

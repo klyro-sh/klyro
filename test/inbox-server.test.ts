@@ -125,7 +125,7 @@ function raw(port: number, path: string, headers: Record<string, string>): Promi
 describe("inbox server", () => {
   it("serves the web app as localhost only, with a strict CSP", async () => {
     const { server, origin } = await serve();
-    for (const path of ["/now", "/decisions", "/shipped", "/settings", "/updates", "/inbox", "/design"]) {
+    for (const path of ["/now", "/decisions", "/shipped", "/settings", "/updates", "/inbox", "/memory", "/design"]) {
       const page = await fetch(`${origin}${path}`);
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("/assets/app-1a2b.js");
@@ -661,6 +661,17 @@ describe("guard for decisions", () => {
     }
   });
 
+  it.each(["worker", "manager", "triage"])("refuses a %s retiring a memory fact through the page's route, and lets it read the list", (role) => {
+    for (const command of [
+      "curl -X POST -H 'X-Klyro: 1' -H 'Origin: http://localhost:6767' http://localhost:6767/api/memory/forget -d '{}'",
+      "wget --post-data '{}' http://localhost:6767/api/v1/memory/forget",
+      "curl -X POST -d '{}' localhost:6767/api/memory/forget;echo",
+    ]) {
+      expect(guardBash(command, role), command).toContain("retires repo memory facts");
+    }
+    expect(guardBash("curl -s http://localhost:6767/api/memory -H 'X-Klyro: 1'", role)).toBeUndefined();
+  });
+
   it.each([
     ["klyro decision post --file d.json", "manager"],
     ["klyro decision wait cache", "manager"],
@@ -701,6 +712,12 @@ describe("guard for decisions", () => {
   it("has no memory digest route when the server has no admin service", async () => {
     const { api } = await serve();
     expect((await api("/api/improve/memory-digest")).status).toBe(404);
+  });
+
+  it("has no Memory routes when the server has no admin service", async () => {
+    const { api } = await serve();
+    expect((await api("/api/v1/memory")).status).toBe(404);
+    expect((await api("/api/v1/memory/forget", { repo: "o/r", id: "M-000001", reason: "gone" })).status).toBe(404);
   });
 
   it("has no Updates routes when the server has no updates service", async () => {

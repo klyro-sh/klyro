@@ -96,6 +96,18 @@ describe("app", () => {
     expect(viewFor("/nowhere")).toBe("/now");
   });
 
+  it("lists Memory after Improve on the localhost page, and only there", async () => {
+    expect(viewFor("/memory")).toBe("/memory");
+    expect(viewFor("/memory", true, false)).toBe("/decisions");
+    at("/memory");
+    routes["GET /api/memory"] = { repos: [], facts: [] };
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Memory" })).toBeTruthy();
+    const links = within(screen.getByRole("navigation", { name: "Views" })).getAllByRole("link").map((a) => a.textContent);
+    expect(links.slice(-2)).toEqual(["Improve", "Memory"]);
+    expect(document.title).toBe("Memory · Klyro");
+  });
+
   it("moves between views without reloading, and every API call sends the X-Klyro header", async () => {
     at("/inbox");
     routes["GET /api/decisions"] = { decisions: [], passkey: true };
@@ -158,7 +170,7 @@ describe("over Tailscale with a passkey for the Tailscale page", () => {
 });
 
 describe("over Tailscale with remote.full", () => {
-  const FULL_NAV = ["Now", "Decisions", "Sessions", "Shipped", "Settings", "Updates", "Health", "Improve"];
+  const FULL_NAV = ["Now", "Decisions", "Sessions", "Shipped", "Settings", "Updates", "Health", "Improve", "Memory"];
   const NOT_SERVED = "not served over Tailscale; use the localhost page on Klyro's machine";
   const navLinks = () => within(screen.getByRole("navigation", { name: "Views" })).getAllByRole("link").map((a) => a.textContent);
   const health: HealthView = { at: new Date().toISOString(), passkey: false, checks: [{ name: "config", status: "ok", detail: "valid" }], fixes: [] };

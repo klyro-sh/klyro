@@ -3,6 +3,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NowView, SessionRow } from "../../src/web/shared";
+import { actionCommand } from "../../src/web/shared-actions";
 import { App } from "./App";
 
 interface Call {
@@ -348,5 +349,11 @@ describe("live updates", () => {
     await vi.waitFor(() => expect(calls.filter((c) => c.path === "/api/now").length).toBeGreaterThanOrEqual(2));
     const events = calls.find((c) => c.path === "/api/events");
     expect(events?.headers["X-Klyro"]).toBe("1");
+  });
+});
+
+describe("the klyro forget command", () => {
+  it("quotes the reason as the shell reads it", () => {
+    expect(actionCommand({ kind: "memory-forget", repo: "o/r", id: "M-abc123", reason: "it's gone" })).toBe("klyro forget o/r M-abc123 --reason 'it'\\''s gone'");
   });
 });

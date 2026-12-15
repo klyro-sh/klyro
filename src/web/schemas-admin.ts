@@ -9,6 +9,8 @@ import {
   type ImproveView,
   type JobsRun,
   type MemoryDigestView,
+  type MemoryFactRow,
+  type MemoryView,
   type PasskeyStatus,
   type RemoteView,
   STALL_FIX_CAUSES,
@@ -132,6 +134,34 @@ export const memoryDigestSchema = z
   })
   .meta({ id: "MemoryDigestView" });
 
+const memoryFactRow = z
+  .strictObject({
+    id: z.string(),
+    text: z.string(),
+    savedAt: iso,
+    savedBy: z.string(),
+    lastSeenAt: iso,
+    lastSeenBy: z.string(),
+    seen: z.number().int(),
+    recalled: z.strictObject({ count: z.number().int(), at: iso }).optional(),
+    retired: z.strictObject({ at: iso, by: z.string(), reason: z.string() }).optional(),
+  })
+  .meta({ id: "MemoryFactRow" });
+const memoryRepoRow = z
+  .union([z.strictObject({ repo: z.string(), live: count, retired: count }), z.strictObject({ repo: z.string(), error: z.string() })])
+  .meta({ id: "MemoryRepoRow" });
+export const memoryViewSchema = z
+  .strictObject({
+    repos: z.array(memoryRepoRow),
+    repo: z.string().optional(),
+    facts: z.array(memoryFactRow),
+    error: z.string().optional(),
+  })
+  .meta({ id: "MemoryView" });
+export const memoryForgetBody = z
+  .strictObject({ repo: z.string().trim().min(1).max(200), id: z.string().regex(/^M-[0-9a-f]{6}$/), reason: z.string().trim().min(1).max(500) })
+  .meta({ id: "MemoryForgetRequest" });
+
 const configField = z
   .strictObject({
     key: z.string(),
@@ -221,6 +251,8 @@ export type AdminSchemaChecks = [
   Assert<Matches<NonNullable<z.infer<typeof jobsRunSchema>["run"]>, JobsRun>>,
   Assert<Matches<z.infer<typeof improveSchema>, ImproveView>>,
   Assert<Matches<z.infer<typeof memoryDigestSchema>, MemoryDigestView>>,
+  Assert<Matches<z.infer<typeof memoryViewSchema>, MemoryView>>,
+  Assert<Matches<z.infer<typeof memoryFactRow>, MemoryFactRow>>,
   Assert<Matches<z.infer<typeof configViewSchema>, ConfigView>>,
   Assert<Matches<z.infer<typeof remoteViewSchema>, RemoteView>>,
   Assert<Matches<z.infer<typeof passkeyStatus>, PasskeyStatus>>,

@@ -47,6 +47,7 @@ export type ActionRequest =
   | { readonly kind: "away"; readonly on: boolean }
   | { readonly kind: "finding-promote"; readonly id: string; readonly track: string }
   | { readonly kind: "finding-dismiss"; readonly id: string; readonly reason: string }
+  | { readonly kind: "memory-forget"; readonly repo: string; readonly id: string; readonly reason: string }
   /** Shown to copy, never run by the page: the terminal's way into a session. */
   | { readonly kind: "session-attach"; readonly session: string };
 
@@ -124,6 +125,8 @@ export function actionCommand(request: ActionRequest): string {
         return ["finding", "promote", request.id, "--track", request.track];
       case "finding-dismiss":
         return ["finding", "dismiss", request.id, "--reason", request.reason];
+      case "memory-forget":
+        return ["forget", request.repo, request.id, "--reason", request.reason];
       case "session-attach":
         return ["session", "attach", request.session];
     }

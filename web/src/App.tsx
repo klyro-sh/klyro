@@ -12,6 +12,7 @@ import { Decisions } from "./views/Decisions";
 import { Design } from "./views/Design";
 import { Health } from "./views/Health";
 import { Improve } from "./views/Improve";
+import { Memory } from "./views/Memory";
 import { Now } from "./views/Now";
 import { Settings } from "./views/Settings";
 import { Shipped } from "./views/Shipped";
@@ -27,6 +28,7 @@ export const VIEWS = [
   { path: "/updates", label: "Updates" },
   { path: "/health", label: "Health" },
   { path: "/improve", label: "Improve" },
+  { path: "/memory", label: "Memory" },
 ] as const;
 
 /** What the Tailscale page shows with `remote.full` off: only the inbox and the session list are served. */
@@ -126,6 +128,7 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
           {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
           {known && path === "/health" && <Health />}
           {known && path === "/improve" && <Improve />}
+          {known && path === "/memory" && <Memory />}
           {known && path === "/design" && <Design />}
         </main>
       </div>

@@ -21,7 +21,7 @@ import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { AdminService, configFields, type InProcessAction } from "../src/web/admin.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES } from "../src/web/api.js";
-import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, remoteViewSchema } from "../src/web/schemas-admin.js";
+import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema } from "../src/web/schemas-admin.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { configChangeSigned, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
@@ -128,6 +128,7 @@ async function serve(options: { stateName?: string } = {}) {
     remoteKeys,
     enrollment,
     passkeys,
+    memory: new MemoryStore({ stateDir, clock }),
   });
   const server = await startInboxServer({ inbox, passkeys, clock, port: 0, views, settings, admin, uiDir: join(dir, "ui") });
   servers.push(server);
@@ -158,7 +159,7 @@ async function serve(options: { stateName?: string } = {}) {
 
 describe("admin routes", () => {
   it("are all local-only or local-always: none is served over Tailscale without remote.full", () => {
-    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll"];
+    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll"];
     expect([...ADMIN_ROUTE_IDS].sort()).toEqual([...admin].sort());
     for (const id of admin) expect(["local-only", "local-always"], id).toContain(API_ROUTES.find((r) => r.id === id)?.remote);
   });
@@ -752,6 +753,152 @@ describe("GET /api/improve/memory-digest", () => {
     const bad = await fetchText(s, "/api/improve/memory-digest");
     noControl(bad);
     expect(memoryDigestSchema.parse(JSON.parse(bad)).error).toContain("state\\u001b");
+  });
+});
+
+describe("Memory", () => {
+  const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T10:00:00.000Z`;
+  const facts = [
+    { id: "M-000001", text: "Run the tests with ./zuke test", seen: [{ at: at(1), by: "w1" }, { at: at(5), by: "w2" }] },
+    { id: "M-000002", text: "Docs live in docs/", seen: [{ at: at(3), by: "w3" }] },
+    { id: "M-000003", text: "Old: run tests with npm test", seen: [{ at: at(2), by: "w1" }], retired: { at: at(6), by: "m1", reason: "moved to zuke" } },
+    { id: "M-000004", text: "Test with RUN=1 set", seen: [{ at: at(4), by: "w4" }] },
+  ];
+  /** Writes one repo's memory file as the store writes it. */
+  async function memoryOf(s: Awaited<ReturnType<typeof serve>>, repo: string, content: unknown) {
+    const file = memoryFile(s.stateDir, repo);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(file, typeof content === "string" ? content : `${JSON.stringify(content, null, 2)}\n`);
+    return file;
+  }
+  const ids = (body: Record<string, unknown>) => memoryViewSchema.parse(body).facts.map((f) => f.id);
+
+  it("lists every repo with its counts, and the first repo's live facts, newest first", async () => {
+    const s = await serve();
+    await memoryOf(s, "o/r", { version: 1, repo: "o/r", facts });
+    await memoryOf(s, "a/b", { version: 1, repo: "a/b", facts: [{ id: "M-00000a", text: "only fact", seen: [{ at: at(1), by: "w1" }] }] });
+    const res = await s.api("/api/v1/memory");
+    expect(res.status).toBe(200);
+    const view = memoryViewSchema.parse(res.body);
+    expect(view.repos).toEqual([
+      { repo: "a/b", live: 1, retired: 0 },
+      { repo: "o/r", live: 3, retired: 1 },
+    ]);
+    expect(view.repo).toBe("a/b");
+    expect(ids(res.body)).toEqual(["M-00000a"]);
+    expect(ids((await s.api("/api/v1/memory?repo=o/r")).body)).toEqual(["M-000001", "M-000004", "M-000002"]);
+  });
+
+  it("matches every word, case ignored, and leaves the file byte for byte", async () => {
+    const s = await serve();
+    const file = await memoryOf(s, "o/r", { version: 1, repo: "o/r", facts });
+    const before = await readFile(file);
+    const res = await s.api("/api/v1/memory?repo=o/r&words=test%20RUN");
+    expect(res.status).toBe(200);
+    expect(ids(res.body)).toEqual(["M-000001", "M-000004"]);
+    expect(await readFile(file)).toEqual(before);
+    expect(await readdir(s.stateDir)).not.toContain("memory.lock");
+  });
+
+  it("includes retired facts only with all=1, each with its retirement", async () => {
+    const s = await serve();
+    await memoryOf(s, "o/r", { version: 1, repo: "o/r", facts });
+    const all = memoryViewSchema.parse((await s.api("/api/v1/memory?repo=o/r&all=1")).body);
+    expect(all.facts.map((f) => f.id)).toEqual(["M-000001", "M-000004", "M-000002", "M-000003"]);
+    expect(all.facts[3]?.retired).toEqual({ at: at(6), by: "m1", reason: "moved to zuke" });
+    expect(ids((await s.api("/api/v1/memory?repo=o/r")).body)).not.toContain("M-000003");
+    expect(ids((await s.api("/api/v1/memory?repo=o/r&all=yes")).body)).toEqual(["M-000001", "M-000004", "M-000002"]);
+  });
+
+  it("shows when a fact was saved and last seen, and by whom", async () => {
+    const s = await serve();
+    await memoryOf(s, "o/r", { version: 1, repo: "o/r", facts });
+    const row = memoryViewSchema.parse((await s.api("/api/v1/memory?repo=o/r")).body).facts[0];
+    expect(row).toEqual({ id: "M-000001", text: "Run the tests with ./zuke test", savedAt: at(1), savedBy: "w1", lastSeenAt: at(5), lastSeenBy: "w2", seen: 2 });
+  });
+
+  it("refuses a repo that is not one, and words with a hidden character or over 200 characters", async () => {
+    const s = await serve();
+    expect((await s.api("/api/v1/memory?repo=../x")).status).toBe(400);
+    expect((await s.api(`/api/v1/memory?repo=o/r&words=${encodeURIComponent("a\u202eb")}`)).status).toBe(400);
+    expect((await s.api(`/api/v1/memory?repo=o/r&words=${"a".repeat(201)}`)).status).toBe(400);
+    expect((await s.api(`/api/v1/memory?repo=o/r&words=${"a".repeat(200)}`)).status).toBe(200);
+  });
+
+  it("answers an error, not a failure, when memory/ cannot be listed", async () => {
+    const s = await serve();
+    await writeFile(join(s.stateDir, "memory"), "a file");
+    const res = await s.api("/api/v1/memory");
+    expect(res.status).toBe(200);
+    const view = memoryViewSchema.parse(res.body);
+    expect(view).toMatchObject({ repos: [], facts: [] });
+    expect(view.error).toContain("could not be listed");
+  });
+
+  it("lists a repo whose file is broken with its error, and still lists the others", async () => {
+    const s = await serve();
+    await memoryOf(s, "o/r", { version: 1, repo: "o/r", facts });
+    await memoryOf(s, "a/b", "not json");
+    const view = memoryViewSchema.parse((await s.api("/api/v1/memory")).body);
+    expect(view.repos[0]).toMatchObject({ repo: "a/b", error: expect.stringContaining("cannot be read as Klyro's memory") });
+    expect(view.repos[1]).toEqual({ repo: "o/r", live: 3, retired: 1 });
+    expect(view).toMatchObject({ repo: "a/b", facts: [], error: expect.stringContaining("cannot be read as Klyro's memory") });
+    expect(ids((await s.api("/api/v1/memory?repo=o/r")).body)).toHaveLength(3);
+  });
+
+  it("retires a fact for the owner, with the klyro forget command it runs", async () => {
+    const s = await serve();
+    const file = await memoryOf(s, "o/r", { version: 1, repo: "o/r", facts });
+    const res = await s.api("/api/v1/memory/forget", { repo: "o/r", id: "M-000002", reason: "moved to vitest" });
+    expect(res).toEqual({ status: 200, body: { command: "klyro forget o/r M-000002 --reason 'moved to vitest'", text: "Retired M-000002 for o/r." } });
+    const stored = JSON.parse(await readFile(file, "utf8")) as { facts: Array<{ id: string; retired?: { by: string; reason: string } }> };
+    expect(stored.facts.find((f) => f.id === "M-000002")?.retired).toMatchObject({ by: "owner", reason: "moved to vitest" });
+    expect(ids((await s.api("/api/v1/memory?repo=o/r")).body)).not.toContain("M-000002");
+  });
+
+  it("says a fact is already retired and leaves the file as it was", async () => {
+    const s = await serve();
+    const file = await memoryOf(s, "o/r", { version: 1, repo: "o/r", facts });
+    const before = await readFile(file);
+    const res = await s.api("/api/v1/memory/forget", { repo: "o/r", id: "M-000003", reason: "again" });
+    expect(res).toMatchObject({ status: 200, body: { text: "M-000003 is already retired, since 2026-12-06." } });
+    expect(await readFile(file)).toEqual(before);
+  });
+
+  it("refuses a path-escaping repo with a 409 and creates nothing", async () => {
+    const s = await serve();
+    await memoryOf(s, "o/r", { version: 1, repo: "o/r", facts });
+    const before = await snapshot(s.dir);
+    for (const repo of ["../x", "o/r/../../x"]) {
+      const res = await s.api("/api/v1/memory/forget", { repo, id: "M-000001", reason: "gone" });
+      expect(res.status, repo).toBe(409);
+      expect(res.body.error).toContain("is not a repository: use owner/repo");
+    }
+    expect(await snapshot(s.dir)).toEqual(before);
+  });
+
+  it("refuses an unknown id, a long reason or a hidden character with a 409, and an extra key with a 400", async () => {
+    const s = await serve();
+    const file = await memoryOf(s, "o/r", { version: 1, repo: "o/r", facts });
+    const before = await readFile(file);
+    expect(await s.api("/api/v1/memory/forget", { repo: "o/r", id: "M-0000ff", reason: "gone" })).toEqual({ status: 409, body: { error: "no fact M-0000ff for o/r" } });
+    expect(await s.api("/api/v1/memory/forget", { repo: "o/r", id: "M-000001", reason: "x".repeat(241) })).toEqual({
+      status: 409,
+      body: { error: "the reason has 241 characters; keep it to 240" },
+    });
+    expect((await s.api("/api/v1/memory/forget", { repo: "o/r", id: "M-000001", reason: "bell\u0007" })).status).toBe(409);
+    expect((await s.api("/api/v1/memory/forget", { repo: "o/r", id: "M-000001", reason: "gone", by: "w1" })).status).toBe(400);
+    expect(await readFile(file)).toEqual(before);
+  });
+
+  it("refuses a retire from another page or without the X-Klyro header", async () => {
+    const s = await serve();
+    const file = await memoryOf(s, "o/r", { version: 1, repo: "o/r", facts });
+    const before = await readFile(file);
+    const body = { repo: "o/r", id: "M-000001", reason: "gone" };
+    expect((await s.api("/api/v1/memory/forget", body, { "X-Klyro": "0" })).status).toBe(403);
+    expect((await s.api("/api/v1/memory/forget", body, { Origin: "http://evil.example" })).status).toBe(403);
+    expect(await readFile(file)).toEqual(before);
   });
 });
 

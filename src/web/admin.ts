@@ -15,6 +15,9 @@ import type { TrackRegistry } from "../tracks/registry.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState } from "../remote/admin.js";
 import { latestDigest, parseDigest } from "../memory-digest.js";
+import { type Fact, lastSeen, type MemoryStore, memoryRepos, pickFacts, searchTerms } from "../memory.js";
+import { parseRepoName } from "../tickets/ref.js";
+import { type ActionResult as OwnerActionResult, actionCommand } from "./shared-actions.js";
 import { reportsDir } from "../scorecard.js";
 import type { TriageRun } from "../triage-cost.js";
 import {
@@ -32,13 +35,16 @@ import {
   type ImproveView,
   type JobsRun,
   type MemoryDigestView,
+  type MemoryFactRow,
+  type MemoryRepoRow,
+  type MemoryView,
   type PasskeyStatus,
   type RemoteView,
   STALL_FIX_ROWS,
   type StallFixRow,
 } from "./shared-admin.js";
 import type { StallFix } from "../pipeline/state.js";
-import { Refusal } from "../refusal.js";
+import { InvalidRequest, Refusal } from "../refusal.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 
 /** The actions that run in this process and report their lines; install and uninstall run apart from it. */
@@ -71,7 +77,19 @@ export interface AdminDeps {
   readonly passkeys: Pick<PasskeyStore, "read">;
   /** The clerk's state as clerk.json holds it, for the stall watchdog's fix log. */
   readonly clerkState: () => Promise<{ readonly stallFixes: readonly StallFix[] }>;
+  /** The repo memory `klyro recall` and `klyro forget` use. */
+  readonly memory: Pick<MemoryStore, "facts" | "retire">;
 }
+
+/** What the Memory page asks for: a repo, words to match and whether retired facts show. */
+export interface MemoryQuery {
+  readonly repo?: string;
+  readonly words?: string;
+  readonly all: boolean;
+}
+
+/** The longest `words` the Memory page sends. */
+const MEMORY_WORDS_MAX = 200;
 
 const JOBS_DIR = "admin";
 const JOBS_FILE = "jobs.json";
@@ -249,6 +267,64 @@ export class AdminService {
   }
 
   /**
+   * One repo's facts, filtered and ordered as `klyro recall` does, and every
+   * repo with a memory file. Reads through the store without its lock and
+   * writes nothing, so it never counts a recall. A file or folder that cannot
+   * be read is an `error`, not a failed request; a bad repo or words is a 400.
+   */
+  async memory(query: MemoryQuery): Promise<MemoryView> {
+    let wanted: string | undefined;
+    let terms: string[];
+    try {
+      if (query.repo !== undefined) wanted = parseRepoName(query.repo);
+      const words = query.words ?? "";
+      if (words.length > MEMORY_WORDS_MAX) throw new Error(`the words have ${words.length} characters; keep them to ${MEMORY_WORDS_MAX}`);
+      terms = searchTerms([words]);
+    } catch (error) {
+      throw new InvalidRequest(safeText(errorMessage(error)));
+    }
+    let names: string[];
+    try {
+      names = await memoryRepos(this.deps.stateDir);
+    } catch (error) {
+      return { repos: [], facts: [], error: safeText(`${join(this.deps.stateDir, "memory")} could not be listed: ${errorMessage(error)}`) };
+    }
+    const read = new Map<string, Fact[] | Error>();
+    const repos: MemoryRepoRow[] = [];
+    for (const name of names) {
+      const facts = await this.deps.memory.facts(name).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+      read.set(name, facts);
+      if (facts instanceof Error) repos.push({ repo: safeText(name), error: safeText(facts.message) });
+      else {
+        const retired = facts.filter((f) => f.retired !== undefined).length;
+        repos.push({ repo: safeText(name), live: facts.length - retired, retired });
+      }
+    }
+    const repo = wanted ?? names[0];
+    if (repo === undefined) return { repos, facts: [] };
+    let facts = read.get(repo);
+    if (facts === undefined) facts = await this.deps.memory.facts(repo).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+    if (facts instanceof Error) return { repos, repo: safeText(repo), facts: [], error: safeText(facts.message) };
+    return { repos, repo: safeText(repo), facts: pickFacts(facts, terms, query.all).map(memoryFactRow) };
+  }
+
+  /**
+   * Retires one fact for the owner, as `klyro forget` does. Every error is the
+   * store refusing it, so it is a 409 with the store's own text, made safe.
+   */
+  async forgetFact(repoText: string, id: string, reason: string): Promise<OwnerActionResult> {
+    try {
+      const repo = parseRepoName(repoText);
+      const { fact, already } = await this.deps.memory.retire(repo, id, reason, "owner");
+      const command = actionCommand({ kind: "memory-forget", repo, id, reason });
+      if (already) return { command, text: `${fact.id} is already retired, since ${fact.retired.at.slice(0, 10)}.` };
+      return { command, text: `Retired ${fact.id} for ${repo}.` };
+    } catch (error) {
+      throw new Refusal(safeText(errorMessage(error)));
+    }
+  }
+
+  /**
    * The open findings, each with the tracks Promote offers. An unreadable
    * findings.json or tracks.json is reported, not thrown, so the rest of the
    * page still shows; findings.json's error wins when both fail.
@@ -326,6 +402,23 @@ export class AdminService {
     if (removed === undefined) throw new Refusal(`no remote passkey matches ${id}`);
     return [`Removed ${removed.label} (${removed.id.slice(0, 12)}).`];
   }
+}
+
+/** One fact for the Memory page. Text a session wrote passes through `safeText`. */
+function memoryFactRow(f: Fact): MemoryFactRow {
+  const saved = f.seen[0] ?? lastSeen(f);
+  const newest = lastSeen(f);
+  return {
+    id: f.id,
+    text: safeText(f.text),
+    savedAt: saved.at,
+    savedBy: safeText(saved.by),
+    lastSeenAt: newest.at,
+    lastSeenBy: safeText(newest.by),
+    seen: f.seen.length,
+    ...(f.recalled !== undefined ? { recalled: { count: f.recalled.count, at: f.recalled.at } } : {}),
+    ...(f.retired !== undefined ? { retired: { at: f.retired.at, by: safeText(f.retired.by), reason: safeText(f.retired.reason) } } : {}),
+  };
 }
 
 /** One open finding for the page; `tracks` undefined when tracks.json could not be read. Text a session wrote passes through `safeText`. */

@@ -35,6 +35,8 @@ export async function runAction(request: ActionRequest, remote = false): Promise
       return api("/api/findings/promote", { id: request.id, track: request.track });
     case "finding-dismiss":
       return api("/api/findings/dismiss", { id: request.id, reason: request.reason });
+    case "memory-forget":
+      return api("/api/memory/forget", { repo: request.repo, id: request.id, reason: request.reason });
     case "track-pause": {
       const change = { kind: "switch", track: request.issue, name: "paused", value: String(request.paused) } as const;
       const assertion = remote ? await signWithPasskey(await api("/api/sign/challenge", { action: { kind: "settings", change } })) : undefined;

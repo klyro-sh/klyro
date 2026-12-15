@@ -203,6 +203,38 @@ export interface MemoryDigestView {
   readonly error?: string;
 }
 
+/** One fact on the Memory page. Text a session wrote passes through `safeText`. */
+export interface MemoryFactRow {
+  readonly id: string;
+  readonly text: string;
+  /** The first writer: `seen[0]`. */
+  readonly savedAt: string;
+  readonly savedBy: string;
+  /** The newest `seen`. */
+  readonly lastSeenAt: string;
+  readonly lastSeenBy: string;
+  /** How many sessions saved it. */
+  readonly seen: number;
+  /** How often a `klyro recall` with words printed it, and when last. */
+  readonly recalled?: { readonly count: number; readonly at: string };
+  /** Set once `klyro forget` or the page retired it. */
+  readonly retired?: { readonly at: string; readonly by: string; readonly reason: string };
+}
+
+/** A repo with a memory file: its live and retired counts, or why the store refused its file. */
+export type MemoryRepoRow = { readonly repo: string; readonly live: number; readonly retired: number } | { readonly repo: string; readonly error: string };
+
+/** The Memory page: the repos with facts, and one repo's facts, filtered as `klyro recall` filters them. */
+export interface MemoryView {
+  /** Every repo with a memory file, by name. */
+  readonly repos: readonly MemoryRepoRow[];
+  /** The repo listed; absent when there are none. */
+  readonly repo?: string;
+  readonly facts: readonly MemoryFactRow[];
+  /** Why the repos, or that repo's file, could not be read. */
+  readonly error?: string;
+}
+
 /** How many open findings the Improve page lists; `klyro finding list` prints them all. */
 export const FINDINGS_SHOWN = 200;
 

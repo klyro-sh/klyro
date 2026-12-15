@@ -46,14 +46,14 @@ import type {
 } from "./schemas-actions.js";
 import { actionCommand } from "./shared-actions.js";
 import type { AdminService } from "./admin.js";
-import type { adminActionBody, adminChallengeBody, configSetBody, healthActionBody, signedBody } from "./schemas-admin.js";
+import type { adminActionBody, adminChallengeBody, configSetBody, healthActionBody, memoryForgetBody, signedBody } from "./schemas-admin.js";
 import { adminCommand, configChangeSigned, switchChangeSigned } from "./shared-admin.js";
 
 /** Where Vite writes the web app: dist/ui beside the compiled dist/web/server.js. */
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
 
 /** Paths the web app handles itself; each serves its index.html. */
-export const APP_ROUTES: ReadonlySet<string> = new Set(["/now", "/decisions", "/shipped", "/settings", "/updates", "/inbox", "/sessions", "/health", "/improve", "/design"]);
+export const APP_ROUTES: ReadonlySet<string> = new Set(["/now", "/decisions", "/shipped", "/settings", "/updates", "/inbox", "/sessions", "/health", "/improve", "/memory", "/design"]);
 
 const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
@@ -569,6 +569,22 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     },
     getImprove: async () => admin.improve(),
     getMemoryDigest: async () => admin.memoryDigest(),
+    getMemory: async ({ query }) => {
+      const repo = query.get("repo");
+      const words = query.get("words");
+      const view = await admin.memory({ ...(repo !== null ? { repo } : {}), ...(words !== null ? { words } : {}), all: query.get("all") === "1" });
+      if (mode.by !== "remote") return view;
+      // Over Tailscale no local path leaves the machine; refusals get the same from dispatch.
+      return {
+        ...view,
+        repos: view.repos.map((r) => ("error" in r ? { ...r, error: withoutPaths(r.error) } : r)),
+        ...(view.error !== undefined ? { error: withoutPaths(view.error) } : {}),
+      };
+    },
+    postMemoryForget: async ({ body }) => {
+      const { repo, id, reason } = body as z.infer<typeof memoryForgetBody>;
+      return admin.forgetFact(repo, id, reason);
+    },
     getConfig: async () => admin.config(await deps.signer.registered()),
     postConfig: async ({ body }) => {
       const { key, value, assertion } = body as z.infer<typeof configSetBody>;

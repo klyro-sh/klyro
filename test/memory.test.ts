@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import type * as fsutil from "../src/fsutil.js";
 import type * as lock from "../src/lock.js";
-import { type Fact, MAX_FACTS, MAX_RECALLS, MemoryStore, memoryFile } from "../src/memory.js";
+import { type Fact, MAX_FACTS, MAX_RECALLS, MemoryStore, memoryFile, memoryRepos, pickFacts } from "../src/memory.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
 /**
@@ -856,5 +856,56 @@ describe("MemoryStore.facts", () => {
     await expect(access(join(k.paths.stateDir, "memory.lock"))).rejects.toThrow("ENOENT");
     await k.write("not json");
     await expect(store.facts("o/r")).rejects.toThrow("cannot be read as Klyro's memory");
+  });
+});
+
+describe("pickFacts", () => {
+  const seen = (at: string, by = "w1") => ({ at, by });
+  const stored: Fact[] = [
+    { id: "M-000003", text: "Run the tests with zuke", seen: [seen("2026-12-01T00:00:00.000Z"), seen("2026-12-05T00:00:00.000Z", "w2")] },
+    { id: "M-000001", text: "Docs live in docs/", seen: [seen("2026-12-03T00:00:00.000Z")] },
+    { id: "M-000002", text: "Old test RUN rule", seen: [seen("2026-12-04T00:00:00.000Z")], retired: { at: "2026-12-06T00:00:00.000Z", by: "w1", reason: "gone" } },
+    { id: "M-000004", text: "A tie with docs", seen: [seen("2026-12-03T00:00:00.000Z")] },
+  ];
+
+  it("returns what recall returns, in the same order: live only, all, and with terms", async () => {
+    const k = await cli();
+    await k.write(JSON.stringify({ version: 1, repo: "o/r", facts: stored }));
+    const store = new MemoryStore({ stateDir: k.paths.stateDir, clock: k.clock });
+    for (const [terms, all] of [
+      [[], false],
+      [[], true],
+      [["test", "run"], false],
+      [["test", "run"], true],
+      [["docs"], false],
+    ] as const) {
+      const recalled = (await store.recall("o/r", terms, { all })).facts.map((f) => f.id);
+      const picked = pickFacts(stored, terms, all).map((f) => f.id);
+      expect(picked, `${terms.join(" ")} ${all}`).toEqual(recalled);
+    }
+    expect(pickFacts(stored, [], false).map((f) => f.id)).toEqual(["M-000003", "M-000001", "M-000004"]);
+    expect(pickFacts(stored, ["test", "run"], true).map((f) => f.id)).toEqual(["M-000003", "M-000002"]);
+  });
+});
+
+describe("memoryRepos", () => {
+  it("lists each repo file by name, sorted, and skips what the store would not read back", async () => {
+    const paths = await tempPaths();
+    const root = join(paths.stateDir, "memory");
+    for (const file of ["b/y.json", "a/x.json", "A/X.json", "a/notes.txt", "a/.json"]) {
+      await mkdir(join(root, file, ".."), { recursive: true });
+      await writeFile(join(root, file), "{}");
+    }
+    await mkdir(join(root, "a", "dir.json"), { recursive: true });
+    await writeFile(join(root, "loose.json"), "{}");
+    expect(await memoryRepos(paths.stateDir)).toEqual(["a/x", "b/y"]);
+  });
+
+  it("returns none when memory/ is missing, and throws when it cannot be listed", async () => {
+    const paths = await tempPaths();
+    expect(await memoryRepos(paths.stateDir)).toEqual([]);
+    await mkdir(paths.stateDir, { recursive: true });
+    await writeFile(join(paths.stateDir, "memory"), "a file");
+    await expect(memoryRepos(paths.stateDir)).rejects.toThrow("ENOTDIR");
   });
 });

@@ -65,6 +65,8 @@ import {
   improveSchema,
   jobsRunSchema,
   memoryDigestSchema,
+  memoryForgetBody,
+  memoryViewSchema,
   passkeyReplaceResult,
   remoteViewSchema,
   signedBody,
@@ -154,12 +156,22 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
   { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read" },
   { id: "postAway", method: "POST", path: "/away", summary: "Turn away mode on or off (`klyro away on|off`); over Tailscale it must be signed", body: awayBody, response: awayResultSchema, remote: "signed" },
-  // ---- admin: Health, Improve, and the All settings, Passkey and Remote access sections of Settings; local-only or local-always ----
+  // ---- admin: Health, Improve, Memory, and the All settings, Passkey and Remote access sections of Settings; local-only or local-always ----
   { id: "getHealth", method: "GET", path: "/health", summary: "Every setup check with its status, detail and fixes", query: { refresh: "1 runs the checks again now" }, response: healthSchema, remote: "local-only" },
   { id: "postHealthAction", method: "POST", path: "/health/run", summary: "Run one maintenance action: the same code as its klyro command; uninstall is signed once a passkey is registered", body: healthActionBody, response: healthActionResultSchema, remote: "local-only" },
   { id: "getHealthJobs", method: "GET", path: "/health/jobs", summary: "The last `klyro install` or `uninstall` the page started, and its output", response: jobsRunSchema, remote: "local-only" },
   { id: "getImprove", method: "GET", path: "/improve", summary: "The friction log, the triage's runs and cost, and the newest scorecard", response: improveSchema, remote: "local-only" },
   { id: "getMemoryDigest", method: "GET", path: "/improve/memory-digest", summary: "The newest daily memory digest, by repo", response: memoryDigestSchema, remote: "local-only" },
+  {
+    id: "getMemory",
+    method: "GET",
+    path: "/memory",
+    summary: "One repo's facts from the repo memory, filtered as `klyro recall` filters them, and every repo with facts; counts no recall",
+    query: { repo: "owner/repo; the first repo by name when absent", words: "show only facts holding every word, case-insensitive", all: "1 includes retired facts" },
+    response: memoryViewSchema,
+    remote: "local-only",
+  },
+  { id: "postMemoryForget", method: "POST", path: "/memory/forget", summary: "Retire a fact that is wrong or stale (`klyro forget`)", body: memoryForgetBody, response: actionResultSchema, remote: "local-only" },
   { id: "getConfig", method: "GET", path: "/admin/config", summary: "Every config key with its type, value and default, and where the config and state live", response: configViewSchema, remote: "local-only" },
   { id: "postConfig", method: "POST", path: "/admin/config", summary: "Set one config key; signed once a passkey is registered, and a key that weakens a safety check needs one registered first", body: configSetBody, response: configSetResult, remote: "local-only" },
   { id: "getRemote", method: "GET", path: "/admin/remote", summary: "Remote access, its addresses, the remote passkeys and the local passkey", response: remoteViewSchema, remote: "local-only" },
@@ -224,7 +236,7 @@ export const STREAMED: unique symbol = Symbol("streamed");
 export type Handlers = Readonly<Partial<Record<string, RouteHandler>>>;
 
 /** The admin routes (Health, Improve, and Settings' admin sections): a server without the admin service answers each with 404. */
-export const ADMIN_ROUTE_IDS: readonly string[] = API_ROUTES.filter((r) => /^\/(health|improve|admin)(\/|$)/.test(r.path)).map((r) => r.id);
+export const ADMIN_ROUTE_IDS: readonly string[] = API_ROUTES.filter((r) => /^\/(health|improve|admin|memory)(\/|$)/.test(r.path)).map((r) => r.id);
 
 // ---- OpenAPI ----
 

@@ -19,7 +19,7 @@ import type {
   TicketCard,
   UpdatesView,
 } from "../../src/web/shared.ts";
-import type { ConfigView, HealthView, ImproveView, JobsRun, MemoryDigestView, RemoteView } from "../../src/web/shared-admin.ts";
+import type { ConfigView, HealthView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
@@ -343,6 +343,27 @@ export const memoryDigest = {
   },
 } satisfies MemoryDigestView;
 
+export const memory = {
+  repos: [
+    { repo: LONG_REPO, live: 1, retired: 1 },
+    { repo: "klyro-sh/klyro", error: `~/.local/state/klyro/memory/klyro-sh/klyro.json cannot be read as Klyro's memory: ${LONG_TITLE}` },
+  ],
+  repo: LONG_REPO,
+  facts: [
+    { id: "M-0a1b2c", text: LONG_TITLE, savedAt: EARLIER, savedBy: `klyro-worker-${TOKEN}`, lastSeenAt: AT, lastSeenBy: "klyro-worker-klyro-sh-klyro-147", seen: 2, recalled: { count: 3, at: AT } },
+    {
+      id: "M-3d4e5f",
+      text: `The branch ${LONG_BRANCH} holds the fixtures`,
+      savedAt: EARLIER,
+      savedBy: "klyro-manager-klyro-sh-klyro-147",
+      lastSeenAt: EARLIER,
+      lastSeenBy: "klyro-manager-klyro-sh-klyro-147",
+      seen: 1,
+      retired: { at: AT, by: "owner", reason: `The branch ${LONG_BRANCH} is gone` },
+    },
+  ],
+} satisfies MemoryView;
+
 export const config = {
   configFile: "~/.config/klyro/config.json",
   stateDir: "~/.local/state/klyro",
@@ -402,6 +423,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/health/jobs": healthJobs,
   "/api/improve": improve,
   "/api/improve/memory-digest": memoryDigest,
+  "/api/memory": memory,
   "/api/admin/config": config,
   "/api/admin/remote": remote,
 };
