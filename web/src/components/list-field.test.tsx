@@ -115,6 +115,19 @@ describe("adding", () => {
   });
 });
 
+describe("the status", () => {
+  it("announces the same message again: a repeat remounts its text", () => {
+    renderList();
+    fireEvent.click(addButton());
+    const first = screen.getByRole("status").firstElementChild;
+    fireEvent.click(addButton());
+    const second = screen.getByRole("status").firstElementChild;
+    expect(second?.textContent).toBe("Enter an item.");
+    expect(first?.textContent).toBe("Enter an item.");
+    expect(second).not.toBe(first);
+  });
+});
+
 describe("markup and names", () => {
   it("is a group and a list named by its label, with a named Remove per item", () => {
     renderList({ items: ["a", "b"] });
@@ -215,6 +228,16 @@ describe("focus", () => {
       </>,
     );
     expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("drops a Remove the parent refused, so a later change to items moves no focus", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<ListField label={LABEL} items={["a", "b"]} onChange={onChange} />);
+    input().focus();
+    fireEvent.click(screen.getByRole("button", { name: "Remove a" }));
+    expect(onChange).toHaveBeenCalledWith(["b"]);
+    rerender(<ListField label={LABEL} items={["a", "b", "c"]} onChange={onChange} />);
+    expect(document.activeElement).toBe(input());
   });
 
   it("keeps focus on the add input when an add follows a Remove the parent refused", () => {

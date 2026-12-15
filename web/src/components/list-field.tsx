@@ -19,8 +19,14 @@ export interface ListFieldProps {
   className?: string | undefined;
 }
 
-/** Where focus goes once items change after this component's own action. */
-type PendingFocus = { kind: "index"; index: number; from: readonly string[] } | { kind: "last"; from: readonly string[] };
+/**
+ * Where focus goes once the parent applies this component's own change: `from` is the list
+ * it changed, `expected` the list it asked for. Any other new list drops the request.
+ * With no index, focus goes to the last Remove button.
+ */
+type PendingFocus = { index: number | undefined; from: readonly string[]; expected: readonly string[] };
+
+const sameItems = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, i) => item === b[i]);
 
 /**
  * Edits a list of strings: a Remove button per item and an add field with an Add button.
@@ -32,7 +38,9 @@ export function ListField({ label, items, onChange, validate, choices, error, hi
   const pending = useRef<PendingFocus | null>(null);
   const [draft, setDraft] = useState("");
   const [ownError, setOwnError] = useState<string | undefined>(undefined);
-  const [status, setStatus] = useState("");
+  // `n` changes with every message, so the status text remounts and a repeat is announced again.
+  const [status, setStatusState] = useState({ text: "", n: 0 });
+  const setStatus = (text: string) => setStatusState((s) => ({ text, n: s.n + 1 }));
 
   const shown = (item: string): string => choices?.find((c) => c.value === item)?.label ?? item;
   const remaining = choices?.filter((c) => !items.includes(c.value));
@@ -43,12 +51,13 @@ export function ListField({ label, items, onChange, validate, choices, error, hi
     const root = rootRef.current;
     if (target === null || root === null || target.from === items) return;
     pending.current = null;
-    // A request left over from an onChange the parent applied late or not at all must not
-    // pull focus back: move it only while focus is still here, or fell to body.
+    // A parent that refused or changed the list another way moves no focus; nor does one
+    // that applies it once focus has gone elsewhere: only while it is here, or fell to body.
+    if (!sameItems(items, target.expected)) return;
     const active = document.activeElement;
     if (active !== null && active !== document.body && !root.contains(active)) return;
     const removes = [...root.querySelectorAll<HTMLButtonElement>(".k-list-item button")];
-    const at = target.kind === "index" ? removes[target.index] : undefined;
+    const at = target.index !== undefined ? removes[target.index] : undefined;
     const next = at ?? removes[removes.length - 1] ?? root.querySelector<HTMLElement>(".k-list-add input, .k-list-add select");
     next?.focus();
   }, [items]);
@@ -67,7 +76,7 @@ export function ListField({ label, items, onChange, validate, choices, error, hi
     const next = [...items, trimmed];
     // An add moves no focus, so it drops any request an earlier, unapplied Remove left.
     pending.current = null;
-    if (choices !== undefined && choices.every((c) => next.includes(c.value))) pending.current = { kind: "last", from: items };
+    if (choices !== undefined && choices.every((c) => next.includes(c.value))) pending.current = { index: undefined, from: items, expected: next };
     onChange(next);
     setDraft("");
     setOwnError(undefined);
@@ -77,8 +86,9 @@ export function ListField({ label, items, onChange, validate, choices, error, hi
   const remove = (index: number) => {
     const item = items[index];
     if (item === undefined) return;
-    pending.current = { kind: "index", index, from: items };
-    onChange(items.filter((_, i) => i !== index));
+    const next = items.filter((_, i) => i !== index);
+    pending.current = { index, from: items, expected: next };
+    onChange(next);
     setStatus(`Removed ${shown(item)}.`);
   };
 
@@ -142,7 +152,7 @@ export function ListField({ label, items, onChange, validate, choices, error, hi
         </Button>
       </div>
       <span className="k-sr-only" role="status">
-        {status}
+        <span key={status.n}>{status.text}</span>
       </span>
     </div>
   );
