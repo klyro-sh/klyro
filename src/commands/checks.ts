@@ -208,11 +208,11 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
           detailsUrl: targetUrl,
           output: checkRunOutput(kind, block, findings),
         });
-        print(`${CHECK_CONTEXT[kind]} check run is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
       } else {
         await setCommitStatus(client, pull.ref, head, { context: CHECK_CONTEXT[kind], state: outcome.state, description: outcome.description, targetUrl });
-        print(`${CHECK_CONTEXT[kind]} is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
       }
+      const recorded = app !== undefined && kind !== "scenario" ? `${CHECK_CONTEXT[kind]} check run` : CHECK_CONTEXT[kind];
+      print(`${recorded} is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
     } finally {
       // The token dies with the report, whatever happened after the sign-in.
       if (app !== undefined) await revokeInstallationToken(app);
