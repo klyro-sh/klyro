@@ -3205,14 +3205,14 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       gh.addIssue("o/r#3");
       gh.addPull("o/r#11", { closes: ["o/r#3"], lastCommitOid: "f".repeat(40), checkSuites: [appRuns()] });
       const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
-      const [pull] = await fetchLinkedPulls(client, parseIssueRef("o/r#2"), { checksApp: APP });
+      const [pull] = await fetchLinkedPulls(client, parseTicketRef("o/r#2"), { checksApp: APP });
       expect(pull?.checkRuns).toEqual([
         { name: "klyro/security", appId: APP, id: 1, status: "completed", conclusion: "success" },
         { name: "klyro/review", appId: APP, id: 2, status: "completed", conclusion: "success" },
         { name: "klyro/proof", appId: APP, id: 3, status: "completed", conclusion: "success" },
       ]);
       expect(gh.requests.at(-1)?.variables).toMatchObject({ withChecks: true, checksApp: APP });
-      const [old] = await fetchLinkedPulls(client, parseIssueRef("o/r#3"), { checksApp: APP });
+      const [old] = await fetchLinkedPulls(client, parseTicketRef("o/r#3"), { checksApp: APP });
       expect(old?.checkRuns).toEqual([]);
       expect(old?.statuses).toEqual([]);
     });
@@ -3230,7 +3230,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
         gh.addPull(`o/r#${10 + n}`, { closes: [`o/r#${n}`], ...fields });
       }
       const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
-      const read = async (n: number, options = { checksApp: APP }) => (await fetchLinkedPulls(client, parseIssueRef(`o/r#${n}`), options))[0]?.checkRunsTruncated;
+      const read = async (n: number, options = { checksApp: APP }) => (await fetchLinkedPulls(client, parseTicketRef(`o/r#${n}`), options))[0]?.checkRunsTruncated;
       expect(await read(2)).toBe(false);
       expect(await read(3)).toBe(true);
       expect(await read(4)).toBe(true);
@@ -3244,7 +3244,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       gh.addPull("o/r#10", { closes: ["o/r#2"], checkSuites: [appRuns()] });
       const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
       for (const options of [undefined, {}, { checksApp: null }]) {
-        const [pull] = await fetchLinkedPulls(client, parseIssueRef("o/r#2"), options);
+        const [pull] = await fetchLinkedPulls(client, parseTicketRef("o/r#2"), options);
         const request = gh.requests.at(-1);
         expect(request?.operation).toBe("KlyroLinkedPulls");
         expect(request?.variables).toMatchObject({ withChecks: false, checksApp: null });
@@ -3280,7 +3280,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
         gh.addIssue(TRACK, { labels: ["klyro:track"], subIssues: ["o/r#2"] });
         gh.addIssue("o/r#2", { labels: ["klyro:review"], body: briefed("o/r#2") });
         gh.addPull("o/r#10", { closes: ["o/r#2"] });
-        await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseIssueRef(TRACK), new Date(clock.now()));
+        await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(clock.now()));
         const clerk = await createClerk({ env: { GITHUB_TOKEN: "t" }, paths, run: fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run, github: { fetch: gh.fetch, throttle: false }, clock });
         await clerk.run();
         const linked = gh.requests.filter((r) => r.operation === "KlyroLinkedPulls");
