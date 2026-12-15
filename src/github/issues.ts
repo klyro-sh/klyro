@@ -1,15 +1,8 @@
 import { RESULT_MARKER } from "../tickets/brief.js";
 import type { Blocker, Ticket, Track } from "../tickets/model.js";
 import { formatTicketRef, type TicketRef } from "../refs.js";
-import {
-  ASK_BEFORE_MERGE_LABEL,
-  KLYRO_LABELS,
-  readStatus,
-  STATUSES,
-  statusLabel,
-  TRACK_LABEL,
-  type TicketStatus,
-} from "../tickets/status.js";
+import { STATUSES, type TicketStatus } from "../tickets/status.js";
+import { ASK_BEFORE_MERGE_LABEL, KLYRO_LABELS, readStatus, statusLabel, TRACK_LABEL } from "./labels.js";
 import type { GitHubClient } from "./client.js";
 import { githubParts, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 import { type ResultComment, type SetStatusOptions, StatusConflictError, TicketNotFoundError, type TicketWithParent } from "../tracker/tracker.js";

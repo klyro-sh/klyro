@@ -11,7 +11,7 @@ import { githubParts } from "./github/refs.js";
 import { trackerFor, type Trackers } from "./tracker/registry.js";
 
 /**
- * `klyro finding promote`: turns a finding into a `klyro:new` ticket on a
+ * `klyro finding promote`: turns a finding into a new ticket on a
  * track of its repo. Plain code, no model. The finding's text was written by a
  * session that may have read it in a repo or on GitHub, so the issue quotes it
  * inertly; and a retry after a partial failure reuses the issue it made.

@@ -8,6 +8,7 @@ import { type Brief, RESULT_MARKER } from "../tickets/brief.js";
 import { formatChangeRef, formatTicketRef, type TicketRef, ticketIdentity, ticketShortId } from "../refs.js";
 import type { BriefReview, TrackService } from "../tracks/service.js";
 import type { PullHost } from "./clerk.js";
+import { marksFor } from "../tracker/marks.js";
 
 /** What the acceptance flow needs from the clerk's services. */
 export interface AcceptanceDeps {
@@ -286,7 +287,7 @@ export class Acceptance {
           id: "hold",
           label: "Hold it",
           effect: `${t} stays held until you set it back to review.`,
-          example: "You read the result yourself first, then set the ticket back to klyro:review to be asked again.",
+          example: `You read the result yourself first, then set the ticket back to ${marksFor(ticket.ref.provider).status("review")} to be asked again.`,
         },
       ],
       recommended: "hold",

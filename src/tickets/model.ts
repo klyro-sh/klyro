@@ -32,7 +32,7 @@ export interface Track {
   readonly title: string;
   readonly url: string;
   readonly closed: boolean;
-  /** Whether the parent carries the `klyro:track` label. */
+  /** Whether the tracker marks the parent as a track. */
   readonly labelled: boolean;
   readonly tickets: readonly Ticket[];
   /** True when GitHub has more sub-issues than Klyro read. */

@@ -1,6 +1,7 @@
 import { countByStatus, nextStartable, type Ticket, whyNotStartable } from "../tickets/model.js";
 import { formatTicketRef } from "../refs.js";
 import { STATUSES } from "../tickets/status.js";
+import { marksFor } from "../tracker/marks.js";
 import { safeText } from "../text.js";
 import type { TrackSwitches } from "./registry.js";
 import type { TrackView } from "./service.js";
@@ -11,7 +12,7 @@ export function formatTrack(view: TrackView): string {
   const lines = [`${formatTicketRef(track.ref)}  ${safeText(track.title)}${track.closed ? "  (closed)" : ""}`];
   lines.push(`  ${safeText(track.url)}`);
   if (!view.fresh) lines.push(`  GitHub is rate limited; showing the copy read ${track.fetchedAt}`);
-  if (!track.labelled) lines.push(`  not labelled klyro:track`);
+  if (!track.labelled) lines.push(`  not labelled ${marksFor(track.ref.provider).track}`);
   if (track.ticketsTruncated) lines.push(`  has more sub-issues than Klyro reads; only the first ${track.tickets.length} are shown`);
   if (view.entry === undefined) lines.push(`  not a track on this machine; \`klyro track add ${formatTicketRef(track.ref)}\` adds it`);
   else lines.push(`  switches: ${formatSwitches(view.entry.switches)}`);

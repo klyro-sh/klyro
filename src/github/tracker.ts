@@ -1,6 +1,7 @@
 import type { TicketRef } from "../refs.js";
 import type { Track } from "../tickets/model.js";
-import { readStatus, type TicketStatus } from "../tickets/status.js";
+import type { TicketStatus } from "../tickets/status.js";
+import { readStatus } from "./labels.js";
 import type { ListedTicket, ResultComment, SetStatusOptions, TicketBrief, TicketText, TicketWithParent, Tracker } from "../tracker/tracker.js";
 import { fetchViewer, type GitHubClient } from "./client.js";
 import {

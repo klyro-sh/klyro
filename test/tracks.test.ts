@@ -21,7 +21,7 @@ import { formatTrack } from "../src/tracks/format.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
-import { KLYRO_LABELS } from "../src/tickets/status.js";
+import { KLYRO_LABELS } from "../src/github/labels.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
 import { FakeGitHub } from "./fake-github.js";

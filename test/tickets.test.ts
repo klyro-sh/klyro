@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isStartable, nextStartable, type Ticket, type Track, whyNotStartable } from "../src/tickets/model.js";
 import { formatIssueRef, parseIssueRef, sameIssue } from "../src/tickets/ref.js";
 import { parseTicketRef } from "../src/refs.js";
-import { KLYRO_LABELS, readStatus } from "../src/tickets/status.js";
+import { KLYRO_LABELS, readStatus } from "../src/github/labels.js";
 
 describe("parseIssueRef", () => {
   it("reads the short form and a github.com link", () => {

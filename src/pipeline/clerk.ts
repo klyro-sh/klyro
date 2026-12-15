@@ -22,6 +22,7 @@ import { watchTrust } from "./trust.js";
 import { type TrackFacts, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
+import { marksFor } from "../tracker/marks.js";
 
 export { acceptQuestionId, isClerkAcceptQuestion } from "./acceptance.js";
 
@@ -412,25 +413,25 @@ export class Clerk {
   }
 }
 
-const ACTIVE = ["working", "review", "held"].map((s) => `klyro:${s}`);
+const ACTIVE: readonly string[] = ["working", "review", "held"];
 
 /** A ticket a manager could brief next: open and new, with no status problem and no open or unread blocker. */
 function isBriefable(ticket: Ticket): boolean {
   return !ticket.closed && ticket.status === "new" && ticket.statusProblem === undefined && ticket.blockersUnread === 0 && !ticket.blockedBy.some((b) => !b.closed);
 }
 
-/** Closed and labelled `klyro:done`. The status alone does not tell: every closed ticket reads as done. */
-function isFinished(ticket: Ticket): boolean {
-  return ticket.closed && ticket.labels.some((label) => label.toLowerCase() === "klyro:done");
+/** Closed and still marked done by its tracker. The status alone does not tell: every closed ticket reads as done. Exported for tests. */
+export function isFinished(ticket: Ticket): boolean {
+  return ticket.closed && marksFor(ticket.ref.provider).marked(ticket).includes("done");
 }
 
 /**
  * Open tickets in working, review or held, and closed ones that still carry
- * one of those labels: GitHub closes a ticket when its PR merges, and the
- * clerk then moves it to done.
+ * one of those statuses: GitHub closes a ticket when its PR merges, and the
+ * clerk then moves it to done. Exported for tests.
  */
-function needsClerk(ticket: Ticket): boolean {
-  if (ticket.closed) return ticket.labels.some((label) => ACTIVE.includes(label.toLowerCase()));
+export function needsClerk(ticket: Ticket): boolean {
+  if (ticket.closed) return marksFor(ticket.ref.provider).marked(ticket).some((status) => ACTIVE.includes(status));
   return ticket.statusProblem === undefined && ["working", "review", "held"].includes(ticket.status);
 }
 
@@ -965,7 +966,7 @@ export class TrackRun {
 
   /** Why a merge waits for the owner, as a clause. */
   private holdReason(ticket: Ticket, dependencies: readonly string[]): string {
-    if (ticket.askBeforeMerge) return `${formatTicketRef(ticket.ref)} is labelled klyro:ask-before-merge`;
+    if (ticket.askBeforeMerge) return `${formatTicketRef(ticket.ref)} is labelled ${marksFor(ticket.ref.provider).askBeforeMerge}`;
     if (!this.switches.autoMerge) return `auto_merge is off on the track ${formatTicketRef(this.track)}`;
     const count = dependencyCount(dependencies);
     return `it adds or changes ${count === 1 ? "a dependency" : `${count} dependencies`} (hold_new_dependencies is on)`;
@@ -1014,7 +1015,7 @@ export class TrackRun {
           id: "hold",
           label: "Hold it",
           effect: `${pr} stays open and ${t} stays held until you set it back to review.`,
-          example: "You look at the change yourself first, then set the ticket back to klyro:review to be asked again.",
+          example: `You look at the change yourself first, then set the ticket back to ${marksFor(ticket.ref.provider).status("review")} to be asked again.`,
         },
       ],
       recommended: "merge",
