@@ -2,6 +2,8 @@
  * Klyro's components (web/src/components/, docs/design.md "Components").
  * Only tokens, and every state set here, so nothing relies on styles.css.
  * Every class starts with k-, so none collides with the legacy rules views still use.
+ * Each :hover and :focus-visible (or :focus) rule also names its .k-demo-hover or
+ * .k-demo-focus twin, which /design uses to show the state without a pointer or focus.
  */
 
 /* Utility. The same rules as .sr-only in styles.css. */
@@ -14,19 +16,19 @@
 .k-button { font: inherit; font-size: var(--text-md); line-height: 1.5; border: 1px solid transparent; border-radius: var(--radius-sm); padding: var(--space-3) var(--space-6); margin: 0; cursor: pointer; }
 .k-button-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
 .k-button-secondary { border-color: var(--accent); background: transparent; color: var(--accent); }
-.k-button-secondary:hover:enabled { background: var(--accent-soft); }
+.k-button-secondary:hover:enabled, .k-demo-hover .k-button-secondary:enabled { background: var(--accent-soft); }
 .k-button-danger { border-color: var(--bad); background: transparent; color: var(--bad); }
 .k-button-sm { font-size: var(--text-sm); padding: var(--space-1) var(--space-4); }
 .k-button:disabled, .k-button[aria-busy="true"] { opacity: 0.5; cursor: default; }
-.k-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-button:focus-visible, .k-demo-focus .k-button { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* IconButton. */
 .k-icon-button { font: inherit; line-height: 1; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: 1px solid transparent; color: var(--muted); border-radius: var(--radius-sm); padding: var(--space-2); margin: 0; cursor: pointer; }
-.k-icon-button:hover:enabled { color: var(--text); background: var(--bg); }
+.k-icon-button:hover:enabled, .k-demo-hover .k-icon-button:enabled { color: var(--text); background: var(--bg); }
 .k-icon-button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 .k-icon-button-sm { font-size: var(--text-sm); padding: var(--space-1); }
 .k-icon-button:disabled { opacity: 0.5; cursor: default; }
-.k-icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-icon-button:focus-visible, .k-demo-focus .k-icon-button { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Fields. */
 .k-field { display: grid; gap: var(--space-2); width: 100%; margin: 0; }
@@ -37,10 +39,10 @@
 textarea.k-input { margin: 0; min-height: 4rem; resize: vertical; }
 .k-input[aria-invalid="true"] { border-color: var(--bad); }
 .k-input:disabled { opacity: 0.5; cursor: default; }
-.k-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-input:focus-visible, .k-demo-focus .k-input { outline: 2px solid var(--accent); outline-offset: 2px; }
 .k-checkbox { accent-color: var(--accent); margin: 0; cursor: pointer; }
 .k-checkbox:disabled { cursor: default; }
-.k-checkbox:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-checkbox:focus-visible, .k-demo-focus .k-checkbox { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Toggle: a checkbox drawn as a switch, like .switch in styles.css. */
 .k-toggle { appearance: none; flex: none; width: 2.4rem; height: 1.35rem; margin: 0; padding: 0; border: 1px solid var(--control-edge); border-radius: var(--radius-full); background: var(--control-edge); position: relative; cursor: pointer; }
@@ -48,7 +50,7 @@ textarea.k-input { margin: 0; min-height: 4rem; resize: vertical; }
 .k-toggle:checked { background: var(--accent); border-color: var(--accent); }
 .k-toggle:checked::after { transform: translateX(1.05rem); }
 .k-toggle:disabled { opacity: 0.5; cursor: default; }
-.k-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-toggle:focus-visible, .k-demo-focus .k-toggle { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Badge. */
 .k-badge { display: inline-block; font-size: var(--text-xs); line-height: 1.5; padding: var(--space-1) var(--space-4); border-radius: var(--radius-full); border: 1px solid transparent; }
@@ -65,7 +67,7 @@ textarea.k-input { margin: 0; min-height: 4rem; resize: vertical; }
 
 /* Table: scrolls inside its region on a narrow screen. */
 .k-table-wrap { overflow-x: auto; max-width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
-.k-table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-table-wrap:focus-visible, .k-demo-focus .k-table-wrap { outline: 2px solid var(--accent); outline-offset: 2px; }
 .k-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
 .k-table caption { text-align: left; font-weight: 600; padding: var(--space-4) var(--space-5); }
 .k-table th, .k-table td { text-align: left; padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--line); }
@@ -91,18 +93,18 @@ textarea.k-input { margin: 0; min-height: 4rem; resize: vertical; }
 .k-menu-root { display: inline-block; }
 .k-menu { position: fixed; inset: auto; margin: 0; display: grid; min-width: 10rem; max-width: 20rem; padding: var(--space-2); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: var(--shadow-1); z-index: var(--z-sticky); }
 .k-menu-item { font: inherit; font-size: var(--text-sm); text-align: left; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); margin: 0; cursor: pointer; }
-.k-menu-item:hover, .k-menu-item:focus { background: var(--bg); }
+.k-menu-item:hover, .k-menu-item:focus, .k-demo-hover .k-menu-item, .k-demo-focus .k-menu-item { background: var(--bg); }
 .k-menu-item-danger { color: var(--bad); }
 .k-menu-item[aria-disabled="true"] { opacity: 0.5; cursor: default; }
-.k-menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-menu-item:focus-visible, .k-demo-focus .k-menu-item { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Tabs: the selected tab is marked by the accent. */
 .k-tablist { display: flex; flex-wrap: wrap; gap: var(--space-2); border-bottom: 1px solid var(--line); margin: 0 0 var(--space-5); }
 .k-tab { font: inherit; font-size: var(--text-sm); color: var(--muted); background: transparent; border: none; border-bottom: 2px solid transparent; padding: var(--space-3) var(--space-5); margin: 0; cursor: pointer; }
-.k-tab:hover { color: var(--text); }
+.k-tab:hover, .k-demo-hover .k-tab { color: var(--text); }
 .k-tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
-.k-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.k-tabpanel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-tab:focus-visible, .k-demo-focus .k-tab { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-tabpanel:focus-visible, .k-demo-focus .k-tabpanel { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Toast: a polite live region at the bottom right; outside the top layer, so under an open modal dialog. */
 .k-toast-region { position: fixed; left: var(--space-6); right: var(--space-6); bottom: var(--space-6); z-index: var(--z-toast); display: grid; gap: var(--space-4); max-width: 20rem; margin: 0 0 0 auto; pointer-events: none; }

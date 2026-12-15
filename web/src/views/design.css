@@ -4,10 +4,28 @@
  * its own rule, named .sample and the token, such as .sample--bg, that sets the
  * token. A new token needs its own rule here unless it is a layer (a z-index
  * shows nothing on its own); Design.test.tsx names any that lacks one.
- * Sample boxes take layout sizes in literals, as docs/design.md allows.
+ * Sample boxes and the gallery grid take layout sizes in literals, as docs/design.md allows.
  */
-.design-page section {
+.design-page > section,
+.design-group,
+.design-component {
   margin-top: var(--space-7);
+}
+
+/* The component gallery (design-components.tsx): one figure per state. */
+.design-demos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: var(--space-5);
+}
+
+.design-demo {
+  margin: 0;
+}
+
+.design-demo figcaption {
+  color: var(--muted);
+  font-size: var(--text-xs);
 }
 
 .sample {

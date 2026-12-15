@@ -84,15 +84,18 @@ describe("the Design page", () => {
   const names = [...new Set([...light.keys(), ...dark.keys()])];
   const tokens = parseTokens(tokensCss);
 
+  /** The Tokens section: the gallery's Table demos sit outside it. */
+  const tokensRegion = () => within(screen.getByRole("region", { name: "Tokens" }));
+
   function rowFor(name: string): HTMLElement {
-    const code = screen.getAllByText(name, { selector: "code" }).find((c) => c.closest("td")?.cellIndex === 0);
+    const code = tokensRegion().getAllByText(name, { selector: "code" }).find((c) => c.closest("td")?.cellIndex === 0);
     return code?.closest("tr") as HTMLElement;
   }
 
   it("lists every token tokens.css declares, once, with its light and dark values", () => {
     expect(names.length).toBeGreaterThan(40);
     render(<Design />);
-    const rows = screen.getAllByRole("row").filter((r) => r.querySelector("td") !== null);
+    const rows = tokensRegion().getAllByRole("row").filter((r) => r.querySelector("td") !== null);
     expect(rows).toHaveLength(names.length);
     for (const name of names) {
       const cells = within(rowFor(name)).getAllByRole("cell");
@@ -127,7 +130,7 @@ describe("the Design page", () => {
 
   it("marks the column of the theme the page shows", () => {
     render(<Design />);
-    const header = (name: RegExp) => screen.getAllByRole("columnheader", { name })[0]?.textContent;
+    const header = (name: RegExp) => tokensRegion().getAllByRole("columnheader", { name })[0]?.textContent;
     act(() => setTheme("dark"));
     expect(header(/^Dark/)).toBe("Dark (shown)");
     expect(header(/^Light/)).toBe("Light");
@@ -139,6 +142,13 @@ describe("the Design page", () => {
     expect(header(/^Dark/)).toBe("Dark (shown)");
     expect(header(/^Light/)).toBe("Light");
   });
+
+  it("shows the components after the tokens, and says how to see both themes", () => {
+    render(<Design />);
+    const components = within(screen.getByRole("region", { name: "Components" }));
+    expect(components.getByText(/Switch the theme in the header to see each component in light and dark\./)).toBeDefined();
+    expect(components.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toContain("Button");
+  });
 });
 
 describe("the /design address", () => {
@@ -149,7 +159,7 @@ describe("the /design address", () => {
   it("shows the page on localhost, titled, and not in the header", async () => {
     history.replaceState(null, "", "/design");
     render(<App />);
-    expect(await screen.findByRole("heading", { level: 1, name: "Design tokens" })).toBeDefined();
+    expect(await screen.findByRole("heading", { level: 1, name: "Design" })).toBeDefined();
     expect(document.title).toBe("Design · Klyro");
     const nav = screen.getByRole("navigation", { name: "Views" });
     expect(nav.querySelector('a[href="/design"]')).toBeNull();

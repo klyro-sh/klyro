@@ -1,8 +1,9 @@
-import { useSyncExternalStore } from "react";
+import { useId, useSyncExternalStore } from "react";
 import { Table, type TableColumn } from "../components/display";
 import { type DesignToken, parseTokens, sampleClass, sampleShape } from "../design-tokens";
 import { appliedTheme, onThemeChange } from "../theme";
 import tokensCss from "../tokens.css?raw";
+import { ComponentGallery } from "./design-components";
 import "./design.css";
 
 /** Every token, read once from tokens.css as the bundle carries it. */
@@ -15,9 +16,10 @@ function groups(tokens: readonly DesignToken[]): Array<[string, DesignToken[]]> 
   return [...byGroup];
 }
 
-/** The /design page: every design token in light and dark, with a sample in the theme the page shows. */
+/** The /design page: every design token in light and dark, with a sample in the theme the page shows, then every component in each of its states. */
 export function Design() {
   const theme = useSyncExternalStore(onThemeChange, appliedTheme);
+  const id = useId();
   const columns: TableColumn<DesignToken>[] = [
     { key: "name", header: "Token", render: (t) => <code>{t.name}</code> },
     {
@@ -38,16 +40,26 @@ export function Design() {
   ];
   return (
     <div className="design-page">
-      <h1>Design tokens</h1>
-      <p className="muted">
-        Every token in <code>web/src/tokens.css</code>, in both themes. The samples show the theme the page shows now.
-      </p>
-      {groups(TOKENS).map(([group, tokens]) => (
-        <section key={group}>
-          <h2>{group}</h2>
-          <Table caption={`${group} tokens`} captionHidden columns={columns} rows={tokens} rowKey={(t) => t.name} />
-        </section>
-      ))}
+      <h1>Design</h1>
+      <section aria-labelledby={`${id}-tokens`}>
+        <h2 id={`${id}-tokens`}>Tokens</h2>
+        <p className="muted">
+          Every token in <code>web/src/tokens.css</code>, in both themes. The samples show the theme the page shows now.
+        </p>
+        {groups(TOKENS).map(([group, tokens]) => (
+          <section key={group} className="design-group">
+            <h3>{group}</h3>
+            <Table caption={`${group} tokens`} captionHidden columns={columns} rows={tokens} rowKey={(t) => t.name} />
+          </section>
+        ))}
+      </section>
+      <section aria-labelledby={`${id}-components`}>
+        <h2 id={`${id}-components`}>Components</h2>
+        <p className="muted">
+          Every component in <code>web/src/components/index.ts</code>, in each of its states. Switch the theme in the header to see each component in light and dark.
+        </p>
+        <ComponentGallery />
+      </section>
     </div>
   );
 }

@@ -302,6 +302,27 @@ function componentSafetyViolations(source: string, file: string): string[] {
   return found;
 }
 
+/**
+ * Docs/design.md "Components", rule 7: each selector with :hover, :focus-visible or :focus,
+ * whose rule does not also name its .k-demo-hover or .k-demo-focus twin (the selector
+ * without the pseudo-class), as "<selector>: no <twin>".
+ */
+function missingDemoTwins(css: string): string[] {
+  const found: string[] = [];
+  for (const rule of rules(css)) {
+    for (const selector of rule.selectors) {
+      if (selector.startsWith(".k-demo-")) continue;
+      const twins: string[] = [];
+      if (selector.includes(":hover")) twins.push(`.k-demo-hover ${selector.replaceAll(":hover", "")}`);
+      // :focus-visible first, so stripping :focus does not leave "-visible" behind.
+      const unfocused = selector.replaceAll(":focus-visible", "").replace(/:focus(?![\w-])/g, "");
+      if (unfocused !== selector) twins.push(`.k-demo-focus ${unfocused}`);
+      for (const twin of twins) if (!rule.selectors.includes(twin)) found.push(`${selector}: no ${twin}`);
+    }
+  }
+  return found;
+}
+
 describe("the components", async () => {
   const COMPONENTS = join(WEB_SRC, "components");
   const css = await readFile(join(COMPONENTS, "components.css"), "utf8");
@@ -312,6 +333,25 @@ describe("the components", async () => {
       expect(decls.outline, cls).toBe("2px solid var(--accent)");
       expect(decls["outline-offset"], cls).toBe("2px");
     }
+  });
+
+  it("name each hover and focus rule's .k-demo-* twin in the same rule", () => {
+    expect(missingDemoTwins(css)).toEqual([]);
+    const sample = [
+      ".a:hover { color: var(--text); }",
+      ".b:focus-visible, .k-demo-focus .b { outline: none; }",
+      ".c:hover:enabled, .k-demo-hover .c { color: var(--text); }",
+      ".d:focus { color: var(--text); }",
+      ".k-demo-focus .e { color: var(--text); }",
+      ".f:focus-within { color: var(--text); }",
+      ".g:hover, .g:focus, .k-demo-hover .g { color: var(--text); }",
+    ].join("\n");
+    expect(missingDemoTwins(sample)).toEqual([
+      ".a:hover: no .k-demo-hover .a",
+      ".c:hover:enabled: no .k-demo-hover .c:enabled",
+      ".d:focus: no .k-demo-focus .d",
+      ".g:focus: no .k-demo-focus .g",
+    ]);
   });
 
   it("set every state themselves, not through styles.css", async () => {
@@ -345,6 +385,9 @@ describe("the components", async () => {
     expect(files.length).toBeGreaterThan(4);
     const found = (await Promise.all(files.map(async (f) => componentSafetyViolations(await readFile(join(COMPONENTS, f), "utf8"), f)))).flat();
     expect(found).toEqual([]);
+    // The /design gallery renders components, not markup, so it keeps the same rules.
+    const gallery = join(WEB_SRC, "views", "design-components.tsx");
+    expect(componentSafetyViolations(await readFile(gallery, "utf8"), "design-components.tsx")).toEqual([]);
     const sample = [
       "<div onClick={go} />",
       '<span className="x" onClick={go} />',
