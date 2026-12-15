@@ -394,7 +394,7 @@ describe("All settings", () => {
     for (const key of ["maxWorkingSessions", "janitor.enabled", "sessions.manager.model", "sessions.pluginX", "sessions.sandboxX", "remoteX", "github.searchSpacingMs"]) expect(configChangeSigned(key), key).toBe(false);
     // Every signed key is a key the page lists.
     const keys = new Set(configFields(parseConfig({}), {}).map((f) => f.key));
-    for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "selfImprovement.track", "github.acceptedBypass", "sessions.permissionMode", "sessions.plugin", "sessions.claude"]) expect(keys.has(key), key).toBe(true);
+    for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "selfImprovement.track", "github.acceptedBypass", "github.checksApp.id", "sessions.permissionMode", "sessions.plugin", "sessions.claude"]) expect(keys.has(key), key).toBe(true);
   });
 
   it("changes any key through the settings service, and shows where config and state live", async () => {

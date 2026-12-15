@@ -1359,7 +1359,9 @@ export function qualityGateGaps(
     if (run !== undefined) {
       // The App's run decides alone: an owner status for the same context is not read.
       if (run.status !== "completed" || run.conclusion !== "success") {
-        gaps.push(`${context} check run is ${run.status === "completed" ? (run.conclusion ?? "without a conclusion") : run.status}`);
+        if (run.status !== "completed") gaps.push(`${context} check run is ${run.status}`);
+        else if (run.conclusion === null) gaps.push(`${context} check run completed without a conclusion`);
+        else gaps.push(`${context} check run is ${run.conclusion}`);
       }
       continue;
     }

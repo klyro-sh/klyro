@@ -3160,6 +3160,12 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       expect(qualityGateGaps(pull, "owner", null)).toEqual([]);
     });
 
+    it("names a completed run without a conclusion as such", () => {
+      expect(qualityGateGaps({ statuses: [], checkRuns: [run("klyro/security", 9, null), ...notSecurity], checkRunsTruncated: false }, "owner", APP)).toEqual([
+        "klyro/security check run completed without a conclusion",
+      ]);
+    });
+
     it("passes only a success conclusion: neutral is a gap", () => {
       expect(qualityGateGaps({ statuses: [], checkRuns: [run("klyro/security", 9, "neutral"), ...notSecurity], checkRunsTruncated: false }, "owner", APP)).toEqual([
         "klyro/security check run is neutral",
