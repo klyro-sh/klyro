@@ -1,0 +1,2 @@
+would restore klyro-manager-zed-app-1-327694 (Zed/App#1)
+would not restore klyro-worker-zed-app-10-3e9409 (zed/app#10): its ticket moved to another track; start it again

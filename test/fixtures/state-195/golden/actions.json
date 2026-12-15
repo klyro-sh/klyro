@@ -1,0 +1,24 @@
+{
+  "addTrack": {
+    "value": {
+      "command": "klyro track add Zed/App#1",
+      "text": "Added Zed/App#1 as a track."
+    }
+  },
+  "setTicketStatus": {
+    "value": {
+      "command": "klyro ticket status zed/app#10 held",
+      "text": "zed/app#10 is now held."
+    }
+  },
+  "removeTrack": {
+    "value": {
+      "command": "klyro track remove ZED/APP#1",
+      "text": "Removed ZED/APP#1."
+    }
+  },
+  "startSession": {
+    "threw": "Error",
+    "message": "git could not clone ZED/APP into <state>/repos/zed/app (delete that folder if a clone stopped partway, then start again): gh: not found"
+  }
+}

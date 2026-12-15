@@ -1,0 +1,21 @@
+## Goal
+
+Change `src/a.ts`.
+
+## Acceptance
+
+- a test passes
+
+## Security
+
+None: the change only rewords a help line.
+
+## Out of scope
+
+None.
+
+## Accepted edge cases
+
+None.
+
+! brief not reviewed

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "tracks": [
+    {
+      "ref": "Zed/App#1",
+      "addedAt": "2026-12-10T12:00:00.000Z",
+      "switches": {
+        "paused": true
+      }
+    }
+  ]
+}

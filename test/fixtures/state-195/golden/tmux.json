@@ -1,0 +1,26 @@
+[
+  {
+    "name": "klyro-worker-zed-app-10-3e9409",
+    "cwd": "<state>/worktrees/zed/app/10",
+    "env": {
+      "KLYRO_SESSION": "klyro-worker-zed-app-10-3e9409",
+      "KLYRO_ROLE": "worker",
+      "KLYRO_REF": "zed/app#10",
+      "KLYRO_ROOT": "<state>/worktrees/zed/app/10",
+      "KLYRO_TRACK": "Zed/App#1",
+      "COMPOSE_PROJECT_NAME": "klyro-worker-zed-app-10-3e9409"
+    },
+    "prompt": "You are the Klyro worker for zed/app#10. Load the klyro:worker skill and follow it to deliver this ticket as one pull request from branch klyro/10."
+  },
+  {
+    "name": "klyro-manager-zed-app-1-327694",
+    "cwd": "<state>/managers/zed/app/1",
+    "env": {
+      "KLYRO_SESSION": "klyro-manager-zed-app-1-327694",
+      "KLYRO_ROLE": "manager",
+      "KLYRO_REF": "Zed/App#1",
+      "KLYRO_ROOT": "<state>/managers/zed/app/1"
+    },
+    "prompt": "You are the Klyro manager for the track Zed/App#1. Load the klyro:manager skill and follow it."
+  }
+]

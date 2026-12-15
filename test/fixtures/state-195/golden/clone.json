@@ -1,0 +1,17 @@
+{
+  "calls": [
+    {
+      "program": "gh",
+      "args": [
+        "repo",
+        "clone",
+        "Zed/App",
+        "<state>/repos/zed/app"
+      ]
+    }
+  ],
+  "result": {
+    "threw": "GitError",
+    "message": "git could not list worktrees: Klyro's clone cannot be trusted: <state>/repos/zed/app/.git is not a plain folder"
+  }
+}

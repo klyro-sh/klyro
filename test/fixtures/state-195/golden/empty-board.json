@@ -1,0 +1,19 @@
+[
+  {
+    "ref": "Zed/App#1",
+    "title": "",
+    "url": "https://github.com/Zed/App/issues/1",
+    "paused": false,
+    "requireSignature": true,
+    "fresh": false,
+    "error": "GitHub is down",
+    "columns": {
+      "new": [],
+      "ready": [],
+      "working": [],
+      "review": [],
+      "held": [],
+      "done": []
+    }
+  }
+]
