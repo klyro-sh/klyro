@@ -8,7 +8,7 @@ import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { type PasskeyStore, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
-import { type IdentityStore, IdentityStoreError } from "../identity/store.js";
+import type { IdentityStore } from "../identity/store.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
 import { isNotFound } from "../fsutil.js";
@@ -464,8 +464,8 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
         try {
           await deps.identity.moveCredential(result.replaced, result.id);
         } catch (error) {
-          if (!(error instanceof IdentityStoreError)) throw error;
-          (deps.log ?? ((line: string) => process.stderr.write(`${line}\n`)))(`The passkey was replaced, but its sign-in devices were not moved to it: ${error.message}`);
+          // A store that does not parse, a held lock or a failed write alike: the passkey is replaced already.
+          (deps.log ?? ((line: string) => process.stderr.write(`${line}\n`)))(`The passkey was replaced, but its sign-in devices were not moved to it: ${(error as Error).message}`);
         }
       }
       return { registered: true };

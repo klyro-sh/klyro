@@ -81,7 +81,13 @@ describe("IdentityStore", () => {
   it("answers undefined, without throwing, for a token of the wrong shape", async () => {
     const w = await world();
     await w.store.startSession(w.device.id, ORIGIN);
-    for (const token of ["", "x", "a".repeat(44)]) expect(await w.store.check(token, ORIGIN), JSON.stringify(token)).toBeUndefined();
+    const tokens = ["", "x", "a".repeat(44)];
+    // A row for each of them, so only the shape check can refuse them.
+    const sessions = JSON.parse(await readFile(w.sessionsFile, "utf8")) as { version: 1; sessions: Array<Record<string, string>> };
+    const row = sessions.sessions[0] ?? {};
+    for (const token of tokens) sessions.sessions.push({ ...row, hash: createHash("sha256").update(token).digest("hex") });
+    await writeFile(w.sessionsFile, JSON.stringify(sessions));
+    for (const token of tokens) expect(await w.store.check(token, ORIGIN), JSON.stringify(token)).toBeUndefined();
   });
 
   it("sees another instance's reset and removal at once, with no in-memory copy", async () => {

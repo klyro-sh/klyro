@@ -15,7 +15,6 @@ import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
 import { createAdminService } from "./admin.js";
-import { IdentityStoreError } from "../identity/store.js";
 import { identityStore } from "./identity.js";
 
 export interface DecisionIo extends BriefIo {
@@ -228,8 +227,8 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       try {
         await identityStore(deps).removeForCredential(removed.id);
       } catch (error) {
-        if (!(error instanceof IdentityStoreError)) throw error;
-        print(`Could not forget the devices it signed in: ${error.message}`);
+        // A store that does not parse, a held lock or a failed write alike: the passkey is removed already.
+        print(`Could not forget the devices it signed in: ${(error as Error).message}`);
       }
     });
 }
