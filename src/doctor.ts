@@ -16,7 +16,7 @@ import type { Env, KlyroPaths } from "./paths.js";
 import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
-import { readBuildStamp, short } from "./update.js";
+import { entryExecutable, readBuildStamp, short } from "./update.js";
 import { FrictionLog } from "./friction.js";
 import { systemClock } from "./clock.js";
 import { INSTALL_COMMANDS, SCANNERS, VERSION_ARGS } from "./quality/scan.js";
@@ -147,7 +147,9 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     }),
     guard("scanners", () => checkScanners(deps)),
     guard("snapshots", () => checkSnapshots(deps)),
-    ...(deps.root !== undefined ? [guard("klyro", () => checkFreshness(deps, deps.root as string))] : []),
+    ...(deps.root !== undefined
+      ? [guard("klyro", () => checkFreshness(deps, deps.root as string)), guard("klyro command", () => checkEntry(deps.root as string))]
+      : []),
     guard("triage", () => checkTriage(deps)),
     guard("sandbox", () => checkSandbox(deps)),
     guard("disk", () => checkDisk(deps)),
@@ -275,6 +277,28 @@ async function checkFreshness(deps: DoctorDeps, root: string): Promise<Omit<Chec
   else if (stamp.commit !== commit) warnings.push(`dist/ was built from ${short(stamp.commit)} but the checkout is at ${short(commit)}`);
   if (warnings.length > 0) return { status: "warn", detail: warnings.join("; "), fixes: [{ kind: "page", page: "/updates", label: "Update on the Updates page", command: "klyro update" }] };
   return { status: "ok", detail: `${short(commit)} in ${root}${tracking}${stamp?.dirty === true ? ", built with local changes" : ""}` };
+}
+
+/**
+ * Warns when dist/bin.js lost its execute bit: `npm link` points the owner's
+ * `klyro` command at it, which then fails with "permission denied".
+ */
+async function checkEntry(root: string): Promise<Omit<CheckResult, "name">> {
+  const entry = join(root, "dist", "bin.js");
+  const executable = await entryExecutable(entry);
+  if (executable === undefined) return { status: "ok", detail: `no ${entry}; not checked` };
+  if (executable) return { status: "ok", detail: `${entry} is executable` };
+  return {
+    status: "warn",
+    detail: `${entry} is not executable, so the linked \`klyro\` command fails with "permission denied"`,
+    fixes: [
+      {
+        kind: "command",
+        command: `chmod +x '${entry.replaceAll("'", `'\\''`)}'`,
+        why: "makes the linked klyro command run again; builds and updates set it themselves from now on",
+      },
+    ],
+  };
 }
 
 /** Warns when the triage's stop rule has paused it. */

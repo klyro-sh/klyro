@@ -1,12 +1,29 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import type * as fsp from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runProcess, type RunResult } from "../src/exec.js";
 import { PREVIOUS_DIR, readBuildStamp, runUpdate, STAGING_DIR, UpdateError, type UpdateDeps } from "../src/update.js";
 import { buildProgram } from "../src/cli.js";
 import { readUpdateStatus } from "../src/updates.js";
 import { tempDir, tempPaths } from "./helpers.js";
+
+/** A fault armed by one test: when set, chmod rejects with it instead of running. */
+const fault = vi.hoisted(() => ({ chmod: undefined as Error | undefined }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof fsp>();
+  const chmod = (async (...args: Parameters<typeof real.chmod>) => {
+    if (fault.chmod !== undefined) throw fault.chmod;
+    return real.chmod(...args);
+  }) as typeof real.chmod;
+  return { ...real, default: { ...real, chmod }, chmod };
+});
+
+afterEach(() => {
+  fault.chmod = undefined;
+});
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const result = await runProcess("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args]);
@@ -20,6 +37,8 @@ async function fakeBuild(dir: string): Promise<void> {
   await mkdir(join(dir, "dist"), { recursive: true });
   await mkdir(join(dir, "node_modules"), { recursive: true });
   await writeFile(join(dir, "dist", "build.json"), JSON.stringify({ commit, dirty: false }));
+  // Like tsc, which writes the entry without the execute bit (0644 under the usual umask).
+  await writeFile(join(dir, "dist", "bin.js"), "");
   await writeFile(join(dir, "node_modules", "marker"), commit);
 }
 
@@ -59,6 +78,13 @@ describe("klyro update", () => {
     await git(other, "commit", "--quiet", "-am", text);
     await git(other, "push", "--quiet");
     return git(other, "rev-parse", "HEAD");
+  }
+
+  /** What a refusal before the swap leaves: no staging or previous folder, and no new version run. */
+  function expectUnchanged(): void {
+    expect(existsSync(join(root, STAGING_DIR))).toBe(false);
+    expect(existsSync(join(root, PREVIOUS_DIR))).toBe(false);
+    expect(klyroCalls).toEqual([]);
   }
 
   function deps(overrides: Partial<UpdateDeps> = {}): UpdateDeps {
@@ -101,6 +127,14 @@ describe("klyro update", () => {
     expect(existsSync(join(root, PREVIOUS_DIR))).toBe(false);
     expect(await git(root, "worktree", "list", "--porcelain")).not.toContain(STAGING_DIR);
     expect(lines).toContain(`updated ${before.slice(0, 7)} to ${target.slice(0, 7)}`);
+    expect(lines).toEqual([
+      "fetching origin/main",
+      `building ${target.slice(0, 7)}; this takes a few minutes`,
+      "waiting for any runner or clerk run to finish",
+      "switching to the new version and restarting the jobs",
+      `updated ${before.slice(0, 7)} to ${target.slice(0, 7)}`,
+      "ok  klyro  current",
+    ]);
   });
 
   it("says it waits until the runner and clerk are done, then that it switches versions", async () => {
@@ -157,6 +191,64 @@ describe("klyro update", () => {
     expect((await readBuildStamp(root))?.commit).toBe(before);
     expect(existsSync(join(root, STAGING_DIR))).toBe(false);
     expect(klyroCalls).toEqual([]);
+  });
+
+  it("makes a staged 0644 dist/bin.js executable before the swap, with no extra output", async () => {
+    const before = await git(root, "rev-parse", "HEAD");
+    const target = await pushNewCommit();
+    let stagedMode: number | undefined;
+    const build = async (dir: string) => {
+      await fakeBuild(dir);
+      stagedMode = (await stat(join(dir, "dist", "bin.js"))).mode & 0o777;
+      return ok();
+    };
+
+    await runUpdate(deps({ build }));
+
+    expect(stagedMode).toBe(0o644);
+    expect((await stat(join(root, "dist", "bin.js"))).mode & 0o777).toBe(0o755);
+    // The lines of the successful update above, and no more.
+    expect(lines).toEqual([
+      "fetching origin/main",
+      `building ${target.slice(0, 7)}; this takes a few minutes`,
+      "waiting for any runner or clerk run to finish",
+      "switching to the new version and restarting the jobs",
+      `updated ${before.slice(0, 7)} to ${target.slice(0, 7)}`,
+      "ok  klyro  current",
+    ]);
+  });
+
+  it("changes nothing when the build writes no dist/bin.js", async () => {
+    const before = await git(root, "rev-parse", "HEAD");
+    await pushNewCommit();
+    const noEntry = deps({
+      build: async (dir) => {
+        await fakeBuild(dir);
+        await rm(join(dir, "dist", "bin.js"));
+        return ok();
+      },
+    });
+
+    const error = await runUpdate(noEntry).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(UpdateError);
+    expect((error as Error).message).toContain("wrote no dist/bin.js, so nothing changed");
+    expectUnchanged();
+    expect(await git(root, "rev-parse", "HEAD")).toBe(before);
+    expect((await readBuildStamp(root))?.commit).toBe(before);
+  });
+
+  it("changes nothing when the new dist/bin.js cannot be made executable", async () => {
+    const before = await git(root, "rev-parse", "HEAD");
+    await pushNewCommit();
+    fault.chmod = Object.assign(new Error("EPERM: operation not permitted, chmod"), { code: "EPERM" });
+
+    const error = await runUpdate(deps()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(UpdateError);
+    expect((error as Error).message).toContain("could not make the new dist/bin.js executable (");
+    expect((error as Error).message).toContain("so nothing changed");
+    expectUnchanged();
+    expect(await git(root, "rev-parse", "HEAD")).toBe(before);
+    expect((await readBuildStamp(root))?.commit).toBe(before);
   });
 
   it("puts the previous version back when the new one does not start", async () => {

@@ -257,6 +257,7 @@ klyro update
 - It refuses to run if the clone has local changes or commits the remote does not have.
 - It checks the new version out into a separate folder (`.klyro-update/`) and builds it there. If the build fails, nothing changes.
 - If the build passes, it swaps the new `dist/` and `node_modules/` in. If the new version does not start, it puts the old one back.
+- Before the swap it makes the new `dist/bin.js` executable, so the `klyro` command keeps working; if it cannot, nothing changes.
 - It waits until no runner or clerk run is in progress, and keeps new ones from starting while it swaps and re-installs.
 - It runs `klyro install` again, which restarts the inbox and records the Node that ran the update. It then runs `klyro doctor`.
 
