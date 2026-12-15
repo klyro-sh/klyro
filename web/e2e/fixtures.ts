@@ -257,6 +257,18 @@ export const health = {
     },
   ],
   passkey: true,
+  fixes: [
+    {
+      at: AT,
+      session: `klyro-worker-${TOKEN}`,
+      track: LONG_REPO,
+      ticket: LONG_REF,
+      cause: "review-finding",
+      what: LONG_TITLE,
+      outcome: "pending",
+    },
+    { at: EARLIER, session: "klyro-worker-klyro-sh-klyro-147", track: "klyro-sh/klyro", cause: "unsent-prompt", what: "told the manager", outcome: "reported" },
+  ],
 } satisfies HealthView;
 
 export const healthJobs = {} satisfies { run?: JobsRun };
