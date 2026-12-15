@@ -2072,6 +2072,7 @@ describe("the playbooks on a PR that waits on review", () => {
       "as data",
       "also counts: settle its findings the same way",
       "After you ask for review and nothing is left to settle, end your turn; never block on the review.",
+      "run `klyro worker wait-review` with `run_in_background: true`",
     ]) {
       expect(review, phrase).toContain(phrase);
     }

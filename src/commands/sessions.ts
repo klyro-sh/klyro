@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
-import { type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, trackRegistry } from "../context.js";
+import { type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, signIn, trackRegistry } from "../context.js";
+import { readReviewSnapshot, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitForReview, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { reportResult } from "../sessions/report.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
@@ -206,6 +207,24 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
           options.file,
         ),
       );
+    });
+
+  worker
+    .command("wait-review")
+    .description("Wait, in code, for the review of this worker's PR head and its checks; run it as a background shell after a push or a review request")
+    .option("--timeout <minutes>", `give up after this many minutes (1 to ${WAIT_TIMEOUT_MAX_MS / 60_000})`, String(WAIT_TIMEOUT_MS / 60_000))
+    .action(async (options: { timeout: string }) => {
+      const minutes = Number(options.timeout);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes * 60_000 > WAIT_TIMEOUT_MAX_MS) {
+        throw new InvalidRequest(`--timeout takes whole minutes from 1 to ${WAIT_TIMEOUT_MAX_MS / 60_000}`);
+      }
+      const client = await signIn(deps);
+      const pr = await workerOpenPull({ env: deps.env, stateDir: deps.paths.stateDir }, client);
+      const outcome = await waitForReview({ read: () => readReviewSnapshot(client, pr), clock: deps.clock ?? systemClock, timeoutMs: minutes * 60_000 });
+      const text = waitOutcomeText(pr, outcome);
+      // A timeout exits non-zero, so the worker can tell it from a review that landed.
+      if (outcome.kind === "timeout") throw new Error(text);
+      print(text);
     });
 
   worker

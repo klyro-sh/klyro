@@ -93,7 +93,7 @@ Run `gh` and `klyro` as their own commands, not after `cd` or `&&` and with no `
   - A review that passes with findings but does not approve needs action now: settle its findings at once, and do not wait.
   - If the next review, on the new head, still holds a finding you contested, do not argue again. End your turn with a line naming the finding's id; the manager settles it.
   - Never accept a finding on the reviewer's behalf, for example with `@klyro-worker-bee accept`. Only the owner accepts findings.
-- After you ask for review and nothing is left to settle, end your turn; never block on the review.
+- After each push, and after each review request with nothing to push, run `klyro worker wait-review` with `run_in_background: true`, then end your turn. It waits in code, spending no tokens, until a new review lands on your PR's head and the head's checks are done, and Claude Code wakes you the moment it exits. Then act on what it prints at once: settle the findings, fix failed checks, or go on to step 7 once approved. A timeout exits non-zero: read the PR yourself. After you ask for review and nothing is left to settle, end your turn; never block on the review.
 - Never reopen a resolved thread. If findings keep coming after 5 rounds, tell the manager with `klyro worker ask`.
 
 ## 5. Scenario (before marking the PR ready)
