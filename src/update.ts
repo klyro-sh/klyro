@@ -46,9 +46,9 @@ export async function entryExecutable(file: string): Promise<boolean | undefined
 export class UpdateError extends Error {
   /**
    * "commit": the commit itself failed, so auto update records it as failed and does not try it again
-   * until a newer commit lands. It covers four cases: `./zuke` did not build it, the build wrote no
-   * dist/build.json, the built `klyro --version` did not start, or `klyro install` failed after the swap
-   * (the brief of klyro-sh/klyro#140 counts each of them as a failed commit).
+   * until a newer commit lands. It covers five cases: `./zuke` did not build it, the build wrote no
+   * dist/build.json or no dist/bin.js, the built `klyro --version` did not start, or `klyro install`
+   * failed after the swap (the briefs of klyro-sh/klyro#140 and #237 count each of them as a failed commit).
    */
   readonly kind: "commit" | undefined;
   constructor(message: string, kind?: "commit") {
@@ -180,7 +180,7 @@ async function makeEntryExecutable(entry: string, target: string): Promise<void>
     await chmod(entry, 0o755);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      throw new UpdateError(`the build of ${short(target)} wrote no dist/bin.js, so nothing changed`);
+      throw new UpdateError(`the build of ${short(target)} wrote no dist/bin.js, so nothing changed`, "commit");
     }
     throw new UpdateError(`could not make the new dist/bin.js executable (${(error as Error).message}), so nothing changed`);
   }

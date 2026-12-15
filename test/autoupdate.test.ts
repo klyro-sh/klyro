@@ -45,6 +45,8 @@ async function fakeBuild(dir: string): Promise<void> {
   await mkdir(join(dir, "dist"), { recursive: true });
   await mkdir(join(dir, "node_modules"), { recursive: true });
   await writeFile(join(dir, "dist", "build.json"), JSON.stringify({ commit, dirty: false }));
+  // The entry the swap makes executable; a build without it is a failed commit.
+  await writeFile(join(dir, "dist", "bin.js"), "");
 }
 
 interface Call {

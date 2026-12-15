@@ -234,6 +234,8 @@ describe("klyro update", () => {
     const error = await runUpdate(noEntry).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(UpdateError);
     expect((error as Error).message).toContain("wrote no dist/bin.js, so nothing changed");
+    // The commit itself is at fault, so auto update records it as failed and does not try it again.
+    expect((error as UpdateError).kind).toBe("commit");
     expectUnchanged();
     expect(await git(root, "rev-parse", "HEAD")).toBe(before);
     expect((await readBuildStamp(root))?.commit).toBe(before);
