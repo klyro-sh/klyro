@@ -6,11 +6,13 @@
  * reads its switch confirmations from here, and `GET /api/v1/settings/help`
  * answers the whole catalogue.
  *
- * Data and types only, and no imports, so the browser bundle can use it.
+ * Data and types only, importing only a type from shared.ts, so the browser bundle can use it.
  * src/config.ts stays the one place that validates: test/settings-help.test.ts
  * checks this file against the schema, the switches and the signed lists in
  * shared-admin.ts, both ways.
  */
+
+import type { SwitchKey } from "./shared.js";
 
 /** "high": a change weakens a safety check or opens a way in, so the owner is asked once more. */
 export type SettingRisk = "low" | "high";
@@ -139,7 +141,8 @@ function roleEntries(role: "manager" | "worker" | "triage", who: string, compact
   };
 }
 
-export const SETTINGS_HELP: SettingsHelp = {
+/** Config entries, keyed as `configFields()` keys them. */
+const CONFIG_HELP: SettingsHelp = {
   // ---- General ----
   timeZone: {
     title: "Time zone",
@@ -727,8 +730,15 @@ export const SETTINGS_HELP: SettingsHelp = {
     related: ["updates.auto"],
   },
 
-  // ---- Per-track switches ----
-  "track.autoMerge": {
+};
+
+/**
+ * The per-track switches, typed by switch name, so a switch without help, or
+ * a lookup by a name that is not a switch, fails to compile. The Settings page
+ * reads its confirmations here; the catalogue lists them as `track.<name>`.
+ */
+export const SWITCH_HELP: Readonly<Record<SwitchKey, SettingHelp>> = {
+  autoMerge: {
     title: "Auto merge",
     what: "The clerk merges this track's green, approved and settled PRs without asking you.",
     when: "Turn it on for a track whose reviews you trust to stand without you.",
@@ -740,7 +750,7 @@ export const SETTINGS_HELP: SettingsHelp = {
     source: "src/pipeline/clerk.ts",
     related: ["track.requireSignature", "track.holdNewDependencies", "track.qualityGate"],
   },
-  "track.requireSignature": {
+  requireSignature: {
     title: "Passkey for ask-first answers",
     what: "An answer to an ask-first decision on this track, a merge included, needs your passkey signature.",
     when: "Leave it on. Turn it off only on a track with nothing at stake.",
@@ -752,7 +762,7 @@ export const SETTINGS_HELP: SettingsHelp = {
     source: "src/decisions/inbox.ts",
     related: ["track.autoMerge"],
   },
-  "track.scenarioBeforeMerge": {
+  scenarioBeforeMerge: {
     title: "Scenario before merge",
     what: "A PR whose brief has a scenario merges only once the scenario passed on the PR's latest commit.",
     when: "Turn it on for a track where a run-through catches what tests miss.",
@@ -764,7 +774,7 @@ export const SETTINGS_HELP: SettingsHelp = {
     source: "src/pipeline/clerk.ts",
     related: ["track.qualityGate"],
   },
-  "track.requireBriefReview": {
+  requireBriefReview: {
     title: "Reviewed briefs only",
     what: "The runner starts a worker only on a ready ticket whose brief was checked and reviewed, and not changed since.",
     when: "Turn it off only for a track whose tickets were made ready before brief review existed.",
@@ -776,7 +786,7 @@ export const SETTINGS_HELP: SettingsHelp = {
     source: "src/pipeline/runner.ts",
     related: ["track.paused"],
   },
-  "track.paused": {
+  paused: {
     title: "Paused",
     what: "The runner starts no new worker on this track. Running sessions go on.",
     when: "Pause a track to hold its work, such as during a release.",
@@ -787,7 +797,7 @@ export const SETTINGS_HELP: SettingsHelp = {
     source: "src/pipeline/runner.ts",
     related: ["maxWorkingSessions"],
   },
-  "track.readyFloor": {
+  readyFloor: {
     title: "Ready floor",
     what: "The clerk wakes the track's manager when fewer startable tickets remain than this.",
     when: "Raise it to keep more briefs ready ahead of the workers.",
@@ -799,7 +809,7 @@ export const SETTINGS_HELP: SettingsHelp = {
     source: "src/pipeline/clerk.ts",
     related: ["maxWorkingSessions"],
   },
-  "track.qualityGate": {
+  qualityGate: {
     title: "Quality gate",
     what: "A PR merges only once klyro/security, klyro/review and klyro/proof passed on its head.",
     when: "Leave it on. Turn it off only for a track with no code at stake.",
@@ -811,7 +821,7 @@ export const SETTINGS_HELP: SettingsHelp = {
     source: "src/pipeline/clerk.ts",
     related: ["qualityGate.requiredScanners", "github.checksApp.id"],
   },
-  "track.holdNewDependencies": {
+  holdNewDependencies: {
     title: "Ask before new dependencies",
     what: "A PR that adds or changes a dependency waits for your word, even with auto merge on.",
     when: "Leave it on, so no new code from a registry merges unseen.",
@@ -823,4 +833,10 @@ export const SETTINGS_HELP: SettingsHelp = {
     source: "src/pipeline/clerk.ts",
     related: ["track.autoMerge"],
   },
+};
+
+/** Every entry: the config keys, then the switches as `track.<name>`. */
+export const SETTINGS_HELP: SettingsHelp = {
+  ...CONFIG_HELP,
+  ...Object.fromEntries(Object.entries(SWITCH_HELP).map(([name, help]) => [`track.${name}`, help])),
 };

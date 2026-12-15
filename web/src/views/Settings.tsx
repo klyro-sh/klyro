@@ -2,7 +2,7 @@ import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import type { RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
 import { EFFORTS, changeCommand } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
-import { SETTINGS_HELP } from "../../../src/web/shared-settings-help";
+import { SWITCH_HELP } from "../../../src/web/shared-settings-help";
 import { useActions } from "../action-dialog";
 import { ago, api } from "../api";
 import { signWithPasskey } from "../passkey";
@@ -354,7 +354,7 @@ function TrackCard({ track, switches, open, apply }: { track: string; switches: 
   const toggle = (name: Toggle, checked: boolean) => {
     const value = String(checked);
     // Changes that loosen a safety check ask once more before they run; the question is the catalogue's.
-    const ask = SETTINGS_HELP[`track.${name}`]?.confirm;
+    const ask = SWITCH_HELP[name].confirm;
     if (ask?.value !== undefined && String(ask.value) === value && !confirm(`${track}: ${ask.text}`)) return;
     void apply({ kind: "switch", track, name, value });
   };
