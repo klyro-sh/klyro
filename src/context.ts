@@ -404,7 +404,6 @@ export function remoteKeyStore(deps: Pick<ContextDeps, "paths" | "clock">): Remo
   return new RemoteKeyStore(klyroFiles.remoteKeys(deps.paths.stateDir), deps.clock ?? systemClock);
 }
 
-/** One-time codes from `klyro remote enroll`. */
 /** What taking a sign-in code says when none is waiting. */
 export const NO_SIGN_IN_CODE = "no sign-in code is waiting; run `klyro identity code` in a terminal on Klyro's machine";
 
@@ -418,6 +417,7 @@ export function identityCodes(deps: Pick<ContextDeps, "paths" | "clock">): Enrol
   return new EnrollmentStore(join(deps.paths.stateDir, "identity", "enroll.json"), deps.clock ?? systemClock, NO_SIGN_IN_CODE);
 }
 
+/** One-time codes from `klyro remote enroll`. */
 export function enrollmentStore(deps: Pick<ContextDeps, "paths" | "clock">): EnrollmentStore {
   return new EnrollmentStore(join(deps.paths.stateDir, "remote-enroll.json"), deps.clock ?? systemClock);
 }
