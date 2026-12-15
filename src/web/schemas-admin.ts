@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_FACT } from "../memory.js";
 import type { Mutable } from "./schema-checks.js";
 import { webauthnOptionsSchema } from "./schemas.js";
 import {
@@ -159,7 +160,7 @@ export const memoryViewSchema = z
   })
   .meta({ id: "MemoryView" });
 export const memoryForgetBody = z
-  .strictObject({ repo: z.string().trim().min(1).max(200), id: z.string().regex(/^M-[0-9a-f]{6}$/), reason: z.string().trim().min(1).max(500) })
+  .strictObject({ repo: z.string().trim().min(1).max(200), id: z.string().regex(/^M-[0-9a-f]{6}$/), reason: z.string().trim().min(1).max(MAX_FACT) })
   .meta({ id: "MemoryForgetRequest" });
 
 const configField = z

@@ -877,15 +877,12 @@ describe("Memory", () => {
     expect(await snapshot(s.dir)).toEqual(before);
   });
 
-  it("refuses an unknown id, a long reason or a hidden character with a 409, and an extra key with a 400", async () => {
+  it("refuses an unknown id or a hidden character with a 409, and a reason over 240 characters or an extra key with a 400", async () => {
     const s = await serve();
     const file = await memoryOf(s, "o/r", { version: 1, repo: "o/r", facts });
     const before = await readFile(file);
     expect(await s.api("/api/v1/memory/forget", { repo: "o/r", id: "M-0000ff", reason: "gone" })).toEqual({ status: 409, body: { error: "no fact M-0000ff for o/r" } });
-    expect(await s.api("/api/v1/memory/forget", { repo: "o/r", id: "M-000001", reason: "x".repeat(241) })).toEqual({
-      status: 409,
-      body: { error: "the reason has 241 characters; keep it to 240" },
-    });
+    expect((await s.api("/api/v1/memory/forget", { repo: "o/r", id: "M-000001", reason: "x".repeat(241) })).status).toBe(400);
     expect((await s.api("/api/v1/memory/forget", { repo: "o/r", id: "M-000001", reason: "bell\u0007" })).status).toBe(409);
     expect((await s.api("/api/v1/memory/forget", { repo: "o/r", id: "M-000001", reason: "gone", by: "w1" })).status).toBe(400);
     expect(await readFile(file)).toEqual(before);

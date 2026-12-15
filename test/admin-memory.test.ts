@@ -5,7 +5,7 @@ import { MemoryStore, memoryFile } from "../src/memory.js";
 import { InvalidRequest, Refusal } from "../src/refusal.js";
 import { type AdminDeps, AdminService } from "../src/web/admin.js";
 import { actionCommand } from "../src/web/shared-actions.js";
-import { memoryViewSchema } from "../src/web/schemas-admin.js";
+import { memoryForgetBody, memoryViewSchema } from "../src/web/schemas-admin.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 /**
@@ -75,6 +75,12 @@ describe("AdminService.memory", () => {
 });
 
 describe("the Memory view schema", () => {
+  it("bounds a forget reason as the store does", () => {
+    const body = { repo: "o/r", id: "M-000001" };
+    expect(memoryForgetBody.safeParse({ ...body, reason: "x".repeat(240) }).success).toBe(true);
+    expect(memoryForgetBody.safeParse({ ...body, reason: "x".repeat(241) }).success).toBe(false);
+  });
+
   it("refuses a negative count", () => {
     const row = { id: "M-000001", text: "t", savedAt: at(1), savedBy: "w1", lastSeenAt: at(1), lastSeenBy: "w1", seen: 1 };
     expect(memoryViewSchema.safeParse({ repos: [], facts: [row] }).success).toBe(true);
