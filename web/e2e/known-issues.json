@@ -102,30 +102,6 @@
     "reason": "The sessions table is wider than a phone screen and has no scrolling wrapper, so it runs past the page's right edge."
   },
   {
-    "path": "/improve",
-    "check": "page-scroll",
-    "selector": "table.table \"FindingWhere and whatSeenF1low · klyro-s\"",
-    "reason": "At 360px the findings table is wider than the screen, so the page scrolls sideways."
-  },
-  {
-    "path": "/improve",
-    "check": "escapes",
-    "selector": "table.table \"FindingWhere and whatSeenF1low · klyro-s\"",
-    "reason": "The findings table is wider than a phone screen and has no scrolling wrapper."
-  },
-  {
-    "path": "/improve",
-    "check": "escapes",
-    "selector": "table.table \"EntryWhat failedWorkaround and causeOutc\"",
-    "reason": "The friction table is wider than a phone screen and has no scrolling wrapper."
-  },
-  {
-    "path": "/improve",
-    "check": "escapes",
-    "selector": "table.table \"StartedWaitedHandledSpent12/14/2026, 9:3\"",
-    "reason": "The triage runs table is 2px wider than a 360px screen and has no scrolling wrapper."
-  },
-  {
     "path": "/decisions",
     "check": "axe",
     "selector": "p.meta \"klyro-worker-an-unbroken-repository-name\"",

@@ -147,9 +147,6 @@ label.switch-row { cursor: pointer; }
   .shipped li { grid-template-columns: 3.5rem 1fr; }
 }
 
-.changes li { grid-template-columns: 5rem 1fr auto; align-items: baseline; }
-.change-feature { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
-.change-fix { background: var(--good-soft); border-color: transparent; color: var(--good); }
 .log { max-height: 22rem; overflow: auto; background: var(--bg); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-5); font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 details.card summary { cursor: pointer; }
 
@@ -181,3 +178,6 @@ dialog.dialog::backdrop { background: var(--backdrop); }
 .attach { margin: var(--space-2) 0 0; }
 .memory-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--space-5); align-items: end; margin: var(--space-5) 0 var(--space-6); }
 .memory-note, .memory-fact { overflow-wrap: anywhere; }
+
+.view .k-card, .view .k-table-wrap, .view .k-error-state { margin-bottom: var(--space-6); }
+.view .k-card > details > summary { cursor: pointer; }

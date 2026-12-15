@@ -91,13 +91,13 @@ describe("the Improve page's memory digest", () => {
     const section = await show(ok({ enabled: false, at: "09:00", error: `${FILE} could not be shown: line 3: unexpected line` }));
     const notice = within(section).getByText(/The memory digest is off/);
     const error = within(section).getByText(`${FILE} could not be shown: line 3: unexpected line`);
-    expect(error.className).toBe("status error");
+    expect(error.closest(".k-error-state")).not.toBeNull();
     expect(notice.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("shows the digest's error", async () => {
     const section = await show(ok({ enabled: true, at: "09:00", error: "the reports could not be listed: EACCES" }));
-    expect(within(section).getByText("the reports could not be listed: EACCES").className).toBe("status error");
+    expect(within(section).getByText("the reports could not be listed: EACCES").closest(".k-error-state")).not.toBeNull();
     expect(within(section).queryByText(/No memory digest yet/)).toBeNull();
   });
 

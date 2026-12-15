@@ -1205,7 +1205,7 @@ describe("Updates", () => {
     };
     render(<App />);
     expect((await screen.findByText(paragraph("Auto update:"))).textContent).toBe("Auto update: on, every 30 minutes; next check within 10 minutes.");
-    expect(screen.getByText(/^Last check: the update to abc1234 failed/).className).toContain("status error");
+    expect(screen.getByText(/^Last check: the update to abc1234 failed/).closest(".k-error-state")).not.toBeNull();
   });
 });
 

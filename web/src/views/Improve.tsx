@@ -4,6 +4,7 @@ import { FINDINGS_SHOWN, HEALTH_COMMANDS } from "../../../src/web/shared-admin";
 import { actionCommand } from "../../../src/web/shared-actions";
 import { useActions } from "../action-dialog";
 import { api } from "../api";
+import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, LoadingState, Table, type TableColumn } from "../components";
 import { usePoll } from "../usePoll";
 
 /**
@@ -41,21 +42,23 @@ export function Improve() {
         <h1>Improve</h1>
       </div>
       {result !== undefined && (
-        <div className="card" role="status" aria-live="polite">
-          <p className={result.ok ? undefined : "status error"}>
-            {result.ok ? "Ran" : "Failed"}: <code>{result.command}</code>
-          </p>
-          {result.lines.length > 0 && <pre className="log">{result.lines.join("\n")}</pre>}
+        <div role="status" aria-live="polite">
+          <Card>
+            <p className={result.ok ? undefined : "status error"}>
+              {result.ok ? "Ran" : "Failed"}: <code>{result.command}</code>
+            </p>
+            {result.lines.length > 0 && <pre className="log">{result.lines.join("\n")}</pre>}
+          </Card>
         </div>
       )}
-      {polled.error !== undefined && data === undefined && <p className="status error">Could not load: {polled.error}</p>}
-      {data === undefined && polled.error === undefined && <p className="muted">Loading…</p>}
+      {polled.error !== undefined && data === undefined && <ErrorState message={`Could not load: ${polled.error}`} />}
+      {data === undefined && polled.error === undefined && <LoadingState />}
       {data !== undefined && (
         <>
           {!data.enabled && <p className="notice">The triage and the scorecard are off (selfImprovement.enabled). Turn them on in Settings, All settings.</p>}
           <section aria-labelledby="triage">
             <h2 id="triage">Triage</h2>
-            <div className="card">
+            <Card>
               <p>
                 {data.pending} friction entr{data.pending === 1 ? "y waits" : "ies wait"}.{" "}
                 {data.triage.paused
@@ -71,33 +74,17 @@ export function Improve() {
                   <Action label="Start the triage now" action="triage" busy={busy} run={run} />
                 )}
               </p>
-            </div>
+            </Card>
             <Runs runs={data.runs} />
           </section>
 
           <section aria-labelledby="friction">
             <h2 id="friction">Friction log</h2>
-            <label className="toggle">
-              <input type="checkbox" checked={showHandled} onChange={(e) => setShowHandled(e.target.checked)} /> Show handled entries
-            </label>
+            <Checkbox label="Show handled entries" checked={showHandled} onChange={setShowHandled} />
             {rows.length === 0 ? (
-              <p className="empty">{showHandled ? "The friction log is empty." : "Nothing waits for triage."}</p>
+              <EmptyState title={showHandled ? "The friction log is empty." : "Nothing waits for triage."} />
             ) : (
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Entry</th>
-                    <th>What failed</th>
-                    <th>Workaround and cause</th>
-                    <th>Outcome</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((f) => (
-                    <Friction key={f.id} row={f} />
-                  ))}
-                </tbody>
-              </table>
+              <Table caption="Friction log entries" captionHidden rows={rows} rowKey={(f) => f.id} columns={FRICTION_COLUMNS} />
             )}
           </section>
 
@@ -109,11 +96,13 @@ export function Improve() {
               <Action label="Write the scorecard now" action="scorecard" busy={busy} run={run} />
             </p>
             {data.scorecard === undefined ? (
-              <p className="empty">No scorecard yet; the daily job writes one each week.</p>
+              <EmptyState title="No scorecard yet; the daily job writes one each week." />
             ) : (
-              <article className="card" aria-label="Latest scorecard">
-                <p className="muted small">{data.scorecard.file}</p>
-                <Markdown text={data.scorecard.text} />
+              <article aria-label="Latest scorecard">
+                <Card>
+                  <p className="muted small">{data.scorecard.file}</p>
+                  <Markdown text={data.scorecard.text} />
+                </Card>
               </article>
             )}
           </section>
@@ -133,39 +122,41 @@ function MemoryDigest({ data, error }: { data: MemoryDigestView | undefined; err
   let body: ReactNode;
   // As the page does: a failed poll shows only while there is nothing loaded to show.
   if (error !== undefined && data === undefined) {
-    body = <p className="status error">Could not load the memory digest: {error}</p>;
+    body = <ErrorState message={`Could not load the memory digest: ${error}`} />;
   } else if (data === undefined) {
-    body = <p className="muted">Loading…</p>;
+    body = <LoadingState />;
   } else {
     body = (
       <>
         {!data.enabled && <p className="notice">The memory digest is off (memoryDigest.enabled). Turn it on in Settings, All settings.</p>}
-        {data.error !== undefined && <p className="status error">{data.error}</p>}
+        {data.error !== undefined && <ErrorState message={data.error} />}
         {data.digest === undefined && data.error === undefined && data.enabled && (
-          <p className="empty">No memory digest yet; the daily job writes one after {data.at} on a day a repo&apos;s memory changed enough.</p>
+          <EmptyState title={`No memory digest yet; the daily job writes one after ${data.at} on a day a repo's memory changed enough.`} />
         )}
         {data.digest !== undefined && (
-          <article className="card" aria-label="Latest memory digest">
-            <p className="muted small">{data.digest.file}</p>
-            {data.digest.repos.map((r) => (
-              <div key={r.repo}>
-                <h3>{r.repo}</h3>
-                <p>
-                  Since {r.since}: {r.added} added, {r.retired} retired, {r.recalls} {r.recalls === 1 ? "recall" : "recalls"}.
-                </p>
-                {r.lines.length > 0 ? <pre className="log">{r.lines.join("\n")}</pre> : <p className="muted">No facts to list.</p>}
-                {r.moreAdded > 0 && (
-                  <p className="muted small">
-                    And {r.moreAdded} more added; <code>klyro recall {r.repo} --all</code> lists them.
+          <article aria-label="Latest memory digest">
+            <Card>
+              <p className="muted small">{data.digest.file}</p>
+              {data.digest.repos.map((r) => (
+                <div key={r.repo}>
+                  <h3>{r.repo}</h3>
+                  <p>
+                    Since {r.since}: {r.added} added, {r.retired} retired, {r.recalls} {r.recalls === 1 ? "recall" : "recalls"}.
                   </p>
-                )}
-                {r.moreRetired > 0 && (
-                  <p className="muted small">
-                    And {r.moreRetired} more retired; <code>klyro recall {r.repo} --all</code> lists them.
-                  </p>
-                )}
-              </div>
-            ))}
+                  {r.lines.length > 0 ? <pre className="log">{r.lines.join("\n")}</pre> : <p className="muted">No facts to list.</p>}
+                  {r.moreAdded > 0 && (
+                    <p className="muted small">
+                      And {r.moreAdded} more added; <code>klyro recall {r.repo} --all</code> lists them.
+                    </p>
+                  )}
+                  {r.moreRetired > 0 && (
+                    <p className="muted small">
+                      And {r.moreRetired} more retired; <code>klyro recall {r.repo} --all</code> lists them.
+                    </p>
+                  )}
+                </div>
+              ))}
+            </Card>
           </article>
         )}
       </>
@@ -182,76 +173,79 @@ function MemoryDigest({ data, error }: { data: MemoryDigestView | undefined; err
 function Action({ label, action, busy, run }: { label: string; action: "scorecard" | "triage" | "triage-resume"; busy: boolean; run: (a: "scorecard" | "triage" | "triage-resume") => Promise<void> }) {
   return (
     <>
-      <button type="button" disabled={busy} onClick={() => void run(action)}>
+      <Button variant="primary" disabled={busy} onClick={() => void run(action)}>
         {label}
-      </button>
+      </Button>
       <code className="command">{HEALTH_COMMANDS[action]}</code>
     </>
   );
 }
 
 function Runs({ runs }: { runs: readonly TriageRunRow[] }) {
-  if (runs.length === 0) return <p className="empty">No triage runs yet.</p>;
-  return (
-    <table className="table" aria-label="Triage runs">
-      <thead>
-        <tr>
-          <th>Started</th>
-          <th>Waited</th>
-          <th>Handled</th>
-          <th>Spent</th>
-        </tr>
-      </thead>
-      <tbody>
-        {runs.map((r) => {
-          const handled = Object.entries(r.handled)
-            .filter(([, n]) => n > 0)
-            .map(([outcome, n]) => `${n} ${outcome}`);
-          return (
-            <tr key={r.startedAt}>
-              <td>{new Date(r.startedAt).toLocaleString()}</td>
-              <td>{r.pending}</td>
-              <td>{handled.length === 0 ? "none" : handled.join(", ")}</td>
-              <td>
-                {r.usage === undefined
-                  ? "unknown"
-                  : `${r.usage.requests} requests, ${r.usage.inputTokens.toLocaleString()} in, ${r.usage.outputTokens.toLocaleString()} out`}
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  );
+  if (runs.length === 0) return <EmptyState title="No triage runs yet." />;
+  return <Table caption="Triage runs" captionHidden rows={runs} rowKey={(r) => r.startedAt} columns={RUN_COLUMNS} />;
 }
 
-function Friction({ row }: { row: FrictionRow }) {
-  const shown = (text: string) => (text === "-" ? "" : text);
-  return (
-    <tr>
-      <td>
+const RUN_COLUMNS: readonly TableColumn<TriageRunRow>[] = [
+  { key: "started", header: "Started", render: (r) => new Date(r.startedAt).toLocaleString() },
+  { key: "waited", header: "Waited", render: (r) => r.pending },
+  {
+    key: "handled",
+    header: "Handled",
+    render: (r) => {
+      const handled = Object.entries(r.handled)
+        .filter(([, n]) => n > 0)
+        .map(([outcome, n]) => `${n} ${outcome}`);
+      return handled.length === 0 ? "none" : handled.join(", ");
+    },
+  },
+  {
+    key: "spent",
+    header: "Spent",
+    render: (r) =>
+      r.usage === undefined ? "unknown" : `${r.usage.requests} requests, ${r.usage.inputTokens.toLocaleString()} in, ${r.usage.outputTokens.toLocaleString()} out`,
+  },
+];
+
+const shownText = (text: string) => (text === "-" ? "" : text);
+
+const FRICTION_COLUMNS: readonly TableColumn<FrictionRow>[] = [
+  {
+    key: "entry",
+    header: "Entry",
+    render: (row) => (
+      <>
         <code>{row.id}</code>
         <div className="muted small">
           {row.at} · {row.session}
         </div>
-      </td>
-      <td>{row.what}</td>
-      <td>
-        {shown(row.workaround)}
-        {shown(row.cause) !== "" && <div className="muted small">cause: {row.cause}</div>}
-      </td>
-      <td>
-        {row.handled !== undefined ? (
-          <>
-            <span className="badge agree">{row.handled.outcome}</span> {row.handled.detail}
-          </>
-        ) : (
-          <span className="badge">{row.status}</span>
-        )}
-      </td>
-    </tr>
-  );
-}
+      </>
+    ),
+  },
+  { key: "what", header: "What failed", render: (row) => row.what },
+  {
+    key: "workaround",
+    header: "Workaround and cause",
+    render: (row) => (
+      <>
+        {shownText(row.workaround)}
+        {shownText(row.cause) !== "" && <div className="muted small">cause: {row.cause}</div>}
+      </>
+    ),
+  },
+  {
+    key: "outcome",
+    header: "Outcome",
+    render: (row) =>
+      row.handled !== undefined ? (
+        <>
+          <Badge tone="good">{row.handled.outcome}</Badge> {row.handled.detail}
+        </>
+      ) : (
+        <Badge tone="neutral">{row.status}</Badge>
+      ),
+  },
+];
 
 /**
  * The open findings, with Promote and Dismiss, each through the action dialog
@@ -261,28 +255,55 @@ function Friction({ row }: { row: FrictionRow }) {
 function Findings({ rows, error }: { rows: readonly FindingRow[]; error: string | undefined }) {
   const shown = rows.slice(0, FINDINGS_SHOWN);
   const more = rows.length - shown.length;
+  const columns: readonly TableColumn<FindingRow>[] = [
+    {
+      key: "finding",
+      header: "Finding",
+      render: (row) => (
+        <>
+          <code>{row.id}</code>
+          <div className="muted small">
+            {row.priority} · {row.repo}
+          </div>
+        </>
+      ),
+    },
+    {
+      key: "where",
+      header: "Where and what",
+      render: (row) => (
+        <>
+          <code>{row.where}</code>
+          <div>{row.what}</div>
+          {row.promotion !== undefined && (
+            <div className="small">
+              <Badge tone="neutral">Promotion unfinished</Badge> {row.promotion.issue ?? "no issue yet"} on {row.promotion.track}; to finish it:{" "}
+              <code>{actionCommand({ kind: "finding-promote", id: row.id, track: row.promotion.track })}</code>
+            </div>
+          )}
+        </>
+      ),
+    },
+    {
+      key: "seen",
+      header: "Seen",
+      render: (row) => (
+        <>
+          {row.seen === 1 ? "once" : `${row.seen} times`}
+          <div className="muted small">{row.firstSeen === row.lastSeen ? row.firstSeen : `${row.firstSeen} to ${row.lastSeen}`}</div>
+        </>
+      ),
+    },
+    { key: "actions", header: "Actions", render: (row) => <FindingActions row={row} tracksFailed={error !== undefined} /> },
+  ];
   return (
     <section aria-labelledby="findings">
       <h2 id="findings">Findings</h2>
-      {error !== undefined && <p className="status error">{error}</p>}
+      {error !== undefined && <ErrorState message={error} />}
       {rows.length === 0 ? (
-        error === undefined && <p className="empty">No open findings.</p>
+        error === undefined && <EmptyState title="No open findings." />
       ) : (
-        <table className="table" aria-label="Open findings">
-          <thead>
-            <tr>
-              <th>Finding</th>
-              <th>Where and what</th>
-              <th>Seen</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((f) => (
-              <Finding key={f.id} row={f} tracksFailed={error !== undefined} />
-            ))}
-          </tbody>
-        </table>
+        <Table caption="Open findings" captionHidden rows={shown} rowKey={(f) => f.id} columns={columns} />
       )}
       {more > 0 && (
         <p className="muted">
@@ -293,7 +314,8 @@ function Findings({ rows, error }: { rows: readonly FindingRow[]; error: string 
   );
 }
 
-function Finding({ row, tracksFailed }: { row: FindingRow; tracksFailed: boolean }) {
+/** A finding's Promote and Dismiss buttons, each opening the action dialog. */
+function FindingActions({ row, tracksFailed }: { row: FindingRow; tracksFailed: boolean }) {
   const { ask } = useActions();
   const promotion = row.promotion;
   const promote = () =>
@@ -316,47 +338,23 @@ function Finding({ row, tracksFailed }: { row: FindingRow; tracksFailed: boolean
       runLabel: "Dismiss",
     });
   return (
-    <tr>
-      <td>
-        <code>{row.id}</code>
-        <div className="muted small">
-          {row.priority} · {row.repo}
-        </div>
-      </td>
-      <td>
-        <code>{row.where}</code>
-        <div>{row.what}</div>
-        {promotion !== undefined && (
-          <div className="small">
-            <span className="badge">Promotion unfinished</span> {promotion.issue ?? "no issue yet"} on {promotion.track}; to finish it:{" "}
-            <code>{actionCommand({ kind: "finding-promote", id: row.id, track: promotion.track })}</code>
-          </div>
+    <>
+      <p className="inline">
+        {row.tracks.length > 0 && (
+          <Button variant="secondary" size="sm" onClick={promote}>
+            Promote
+          </Button>
         )}
-      </td>
-      <td>
-        {row.seen === 1 ? "once" : `${row.seen} times`}
-        <div className="muted small">
-          {row.firstSeen === row.lastSeen ? row.firstSeen : `${row.firstSeen} to ${row.lastSeen}`}
-        </div>
-      </td>
-      <td>
-        <p className="inline">
-          {row.tracks.length > 0 && (
-            <button type="button" className="secondary small-button" onClick={promote}>
-              Promote
-            </button>
-          )}
-          <button type="button" className="secondary small-button" onClick={dismiss}>
-            Dismiss
-          </button>
+        <Button variant="secondary" size="sm" onClick={dismiss}>
+          Dismiss
+        </Button>
+      </p>
+      {row.tracks.length === 0 && !tracksFailed && (
+        <p className="muted small">
+          No track of {row.repo}; add one with <code>klyro track add</code>
         </p>
-        {row.tracks.length === 0 && !tracksFailed && (
-          <p className="muted small">
-            No track of {row.repo}; add one with <code>klyro track add</code>
-          </p>
-        )}
-      </td>
-    </tr>
+      )}
+    </>
   );
 }
 

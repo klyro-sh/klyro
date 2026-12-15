@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, HealthView, JobsRun, StallFixRow } from "../../../src/web/shared-admin";
 import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS, STALL_FIX_OUTCOME_LABELS } from "../../../src/web/shared-admin";
 import { ago, api } from "../api";
+import { Badge, type BadgeTone, Button, Card, ErrorState, LoadingState, Table } from "../components";
 import { usePoll } from "../usePoll";
 import { saveConfig, signChange } from "./Admin";
 
@@ -93,49 +94,53 @@ export function Health() {
         <h1>Health</h1>
         <div className="head-tools">
           {view !== undefined && <span className="muted">Checked {ago(view.at)}</span>}
-          <button type="button" className="secondary" disabled={busy !== undefined} onClick={() => void recheck()}>
+          <Button variant="secondary" disabled={busy !== undefined} onClick={() => void recheck()}>
             {busy === "refresh" ? "Checking…" : "Re-run checks"}
-          </button>
+          </Button>
         </div>
       </div>
       <p className="muted small">
         The same checks as <code>klyro doctor</code>. Each button runs the command beside it, through the same code.
       </p>
       {result !== undefined && <Output result={result} />}
-      {polled.error !== undefined && view === undefined && <p className="status error">Could not load: {polled.error}</p>}
-      {view === undefined && polled.error === undefined && <p className="muted">Running the checks…</p>}
+      {polled.error !== undefined && view === undefined && <ErrorState message={`Could not load: ${polled.error}`} />}
+      {view === undefined && polled.error === undefined && <LoadingState label="Running the checks…" />}
       {view !== undefined && (
         <section aria-labelledby="checks">
-          <h2 id="checks">Checks {problems > 0 && <span className="badge disagree">{problems} need a look</span>}</h2>
-          <ul className="health">
-            {view.checks.map((c) => (
-              <Check key={c.name} check={c} busy={busy !== undefined} run={run} set={set} />
-            ))}
-          </ul>
+          <h2 id="checks">Checks {problems > 0 && <Badge tone="bad">{`${problems} need a look`}</Badge>}</h2>
+          <Checks checks={view.checks} busy={busy !== undefined} run={run} set={set} />
         </section>
       )}
       {view !== undefined && <Fixes fixes={view.fixes} />}
       <section aria-labelledby="maintenance">
         <h2 id="maintenance">Maintenance</h2>
-        <div className="card">
-          {MAINTENANCE.map((action) => (
-            <div className="row" key={action}>
-              <span>
-                <button type="button" className={action === "uninstall" ? "secondary" : undefined} disabled={busy !== undefined} onClick={() => void run(action)}>
+        <Table
+          caption="Maintenance commands"
+          captionHidden
+          rows={MAINTENANCE}
+          rowKey={(action) => action}
+          columns={[
+            {
+              key: "action",
+              header: "Action",
+              render: (action) => (
+                <Button variant={action === "uninstall" ? "secondary" : "primary"} disabled={busy !== undefined} onClick={() => void run(action)}>
                   {busy === action ? "Running…" : HEALTH_LABELS[action]}
-                </button>
-              </span>
-              <code className="command">{HEALTH_COMMANDS[action]}</code>
-            </div>
-          ))}
-        </div>
+                </Button>
+              ),
+            },
+            { key: "command", header: "Command", render: (action) => <code className="command">{HEALTH_COMMANDS[action]}</code> },
+          ]}
+        />
         {jobs !== undefined && (
-          <details className="card" open={following}>
-            <summary>
-              Last <code>{jobs.command}</code> from this page, {ago(jobs.startedAt)}
-            </summary>
-            {jobs.lines.length > 0 ? <pre className="log">{jobs.lines.join("\n")}</pre> : <p className="muted small">No output yet.</p>}
-          </details>
+          <Card>
+            <details open={following}>
+              <summary>
+                Last <code>{jobs.command}</code> from this page, {ago(jobs.startedAt)}
+              </summary>
+              {jobs.lines.length > 0 ? <pre className="log">{jobs.lines.join("\n")}</pre> : <p className="muted small">No output yet.</p>}
+            </details>
+          </Card>
         )}
         <p className="muted small">
           Updates are on the <a href="/updates">Updates</a> page.
@@ -169,31 +174,47 @@ function Fixes({ fixes }: { fixes: readonly StallFixRow[] }) {
       {fixes.length === 0 ? (
         <p className="muted">No automatic fixes yet.</p>
       ) : (
-        <ul className="card">
-          {fixes.map((f, i) => (
-            <li key={`${f.at}-${f.session}-${i}`}>
-              {`${ago(f.at)} ${f.session} (${f.ticket ?? f.track}) ${f.cause}: ${f.what}; ${STALL_FIX_OUTCOME_LABELS[f.outcome]}`}
-            </li>
-          ))}
-        </ul>
+        <Card>
+          <ul>
+            {fixes.map((f, i) => (
+              <li key={`${f.at}-${f.session}-${i}`}>
+                {`${ago(f.at)} ${f.session} (${f.ticket ?? f.track}) ${f.cause}: ${f.what}; ${STALL_FIX_OUTCOME_LABELS[f.outcome]}`}
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
     </section>
   );
 }
 
-function Check({ check, ...does }: Does & { check: HealthCheck }) {
+const STATUS_TONE: Record<HealthCheck["status"], BadgeTone> = { ok: "good", warn: "warn", fail: "bad" };
+
+/** Every check, with its status as a text badge and its fixes beside the detail. */
+function Checks({ checks, ...does }: Does & { checks: readonly HealthCheck[] }) {
   return (
-    <li className={`check check-${check.status}`}>
-      <span className="dot" aria-hidden="true" />
-      <span className="check-name">{check.name}</span>
-      <span className="check-detail">
-        {check.detail}
-        <span className="sr-only"> ({check.status})</span>
-        {(check.fixes ?? []).map((fix, i) => (
-          <Fix key={i} fix={fix} {...does} />
-        ))}
-      </span>
-    </li>
+    <Table
+      caption="Every check"
+      captionHidden
+      rows={checks}
+      rowKey={(check) => check.name}
+      columns={[
+        { key: "status", header: "Status", render: (check) => <Badge tone={STATUS_TONE[check.status]}>{check.status}</Badge> },
+        { key: "check", header: "Check", render: (check) => check.name },
+        {
+          key: "detail",
+          header: "Detail",
+          render: (check) => (
+            <>
+              <span>{check.detail}</span>
+              {(check.fixes ?? []).map((fix, i) => (
+                <Fix key={i} fix={fix} {...does} />
+              ))}
+            </>
+          ),
+        },
+      ]}
+    />
   );
 }
 
@@ -201,9 +222,9 @@ function Fix({ fix, busy, run, set }: Does & { fix: CheckFix }) {
   if (fix.kind === "setting") {
     return (
       <span className="pending">
-        <button type="button" disabled={busy} onClick={() => void set(fix)}>
+        <Button variant="primary" disabled={busy} onClick={() => void set(fix)}>
           {fix.label}
-        </button>
+        </Button>
         <code>{fix.command}</code>
         <span className="muted small">{fix.why}</span>
       </span>
@@ -212,9 +233,9 @@ function Fix({ fix, busy, run, set }: Does & { fix: CheckFix }) {
   if (fix.kind === "action") {
     return (
       <span className="pending">
-        <button type="button" disabled={busy} onClick={() => void run(fix.action)}>
+        <Button variant="primary" disabled={busy} onClick={() => void run(fix.action)}>
           {fix.label}
-        </button>
+        </Button>
         <code>{fix.command}</code>
       </span>
     );
@@ -231,9 +252,9 @@ function Fix({ fix, busy, run, set }: Does & { fix: CheckFix }) {
     <span className="pending">
       <span>Run in a terminal:</span>
       <code>{fix.command}</code>
-      <button type="button" className="secondary" onClick={() => void navigator.clipboard?.writeText(fix.command)}>
+      <Button variant="secondary" onClick={() => void navigator.clipboard?.writeText(fix.command)}>
         Copy
-      </button>
+      </Button>
       <span className="muted small">{fix.why}</span>
     </span>
   );
@@ -241,11 +262,13 @@ function Fix({ fix, busy, run, set }: Does & { fix: CheckFix }) {
 
 function Output({ result }: { result: ActionResult }) {
   return (
-    <div className="card" role="status" aria-live="polite">
-      <p className={result.ok ? undefined : "status error"}>
-        {result.ok ? "Ran" : "Failed"}: <code>{result.command}</code>
-      </p>
-      {result.lines.length > 0 && <pre className="log">{result.lines.join("\n")}</pre>}
+    <div role="status" aria-live="polite">
+      <Card>
+        <p className={result.ok ? undefined : "status error"}>
+          {result.ok ? "Ran" : "Failed"}: <code>{result.command}</code>
+        </p>
+        {result.lines.length > 0 && <pre className="log">{result.lines.join("\n")}</pre>}
+      </Card>
     </div>
   );
 }

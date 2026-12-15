@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { AUTO_SKIP_THRESHOLD, AUTO_TICK_MINUTES, type ChangeEntry, type UpdatesView } from "../../../src/web/shared";
 import { ago, api } from "../api";
+import { Badge, type BadgeTone, Button, Card, EmptyState, ErrorState, LoadingState, Table } from "../components";
 import { usePoll } from "../usePoll";
 
 const TYPE_LABEL: Record<ChangeEntry["type"], string> = { feature: "New", fix: "Fix", change: "Change" };
+const TYPE_TONE: Record<ChangeEntry["type"], BadgeTone> = { feature: "accent", fix: "good", change: "neutral" };
 
 export function Updates() {
   const [busy, setBusy] = useState<"check" | "run">();
@@ -44,28 +46,28 @@ export function Updates() {
         {data !== undefined && (
           <span className="head-tools">
             <span className="muted small">{data.fetchedAt !== undefined ? `checked ${ago(data.fetchedAt)}` : "not checked yet"}</span>
-            <button type="button" disabled={busy !== undefined || running} onClick={() => void act("check")}>
+            <Button variant="primary" disabled={busy !== undefined || running} onClick={() => void act("check")}>
               {busy === "check" ? "Checking…" : "Check now"}
-            </button>
+            </Button>
           </span>
         )}
       </div>
-      <p className={error !== undefined ? "status error" : "status"} role="status" aria-live="polite">
+      <p className={`status${error !== undefined ? " error" : ""}`} role="status" aria-live="polite">
         {error ?? ""}
       </p>
-      {polled.error !== undefined && data === undefined && <p className="status error">Could not load: {polled.error}</p>}
-      {data === undefined && polled.error === undefined && <p className="muted">Loading…</p>}
+      {polled.error !== undefined && data === undefined && <ErrorState message={`Could not load: ${polled.error}`} />}
+      {data === undefined && polled.error === undefined && <LoadingState />}
       {data !== undefined && (
         <>
-          {offline && <p className="status error">Could not reach {data.upstream ?? "the remote"}; this list is from the last check that worked.</p>}
+          {offline && <ErrorState message={`Could not reach ${data.upstream ?? "the remote"}; this list is from the last check that worked.`} />}
           <Summary data={data} busy={busy} onUpdate={() => void act("run")} />
           {data.update !== undefined && <LastRun data={data} />}
           <section aria-labelledby="available">
             <h2 id="available">What an update brings</h2>
             {data.available.length === 0 && data.unlisted === 0 ? (
-              <p className="empty">Nothing new{data.upstream !== undefined ? ` on ${data.upstream}` : ""}.</p>
+              <EmptyState title={`Nothing new${data.upstream !== undefined ? ` on ${data.upstream}` : ""}.`} />
             ) : (
-              <Changes items={data.available} repoUrl={data.repoUrl} />
+              <Changes caption="What an update brings" items={data.available} repoUrl={data.repoUrl} />
             )}
             {data.unlisted > 0 && (
               <p className="muted small">
@@ -75,7 +77,7 @@ export function Updates() {
           </section>
           <section aria-labelledby="installed">
             <h2 id="installed">Already installed</h2>
-            {data.installed.length === 0 ? <p className="empty">No changelog entries yet.</p> : <Changes items={data.installed} repoUrl={data.repoUrl} />}
+            {data.installed.length === 0 ? <EmptyState title="No changelog entries yet." /> : <Changes caption="Already installed" items={data.installed} repoUrl={data.repoUrl} />}
           </section>
         </>
       )}
@@ -88,27 +90,27 @@ function Summary({ data, busy, onUpdate }: { data: UpdatesView; busy: "check" | 
   const stale = data.built !== undefined && data.commit !== undefined && data.built !== data.commit;
   const due = data.behind > 0 || stale;
   return (
-    <div className="card">
+    <Card>
       <p>
         Running <code>{short(data.built ?? data.commit)}</code>
         {data.upstream !== undefined && <span className="muted"> from {data.upstream}</span>}
         {stale && <span className="muted"> (the checkout is at {short(data.commit)}; it was not rebuilt)</span>}
       </p>
       {data.blocked !== undefined ? (
-        <p className="status error">Cannot update from here: {data.blocked}.</p>
+        <ErrorState message={`Cannot update from here: ${data.blocked}.`} />
       ) : running ? (
         <p>Updating… this takes a few minutes.</p>
       ) : due ? (
         <p>
-          <button type="button" disabled={busy !== undefined} onClick={onUpdate}>
+          <Button variant="primary" disabled={busy !== undefined} onClick={onUpdate}>
             {busy === "run" ? "Starting…" : data.behind > 0 ? `Update (${data.behind} change${data.behind === 1 ? "" : "s"})` : "Rebuild"}
-          </button>
+          </Button>
         </p>
       ) : (
         <p className="muted">Up to date.</p>
       )}
       <AutoLine auto={data.auto} />
-    </div>
+    </Card>
   );
 }
 
@@ -127,7 +129,8 @@ function AutoLine({ auto }: { auto: UpdatesView["auto"] }) {
           Auto update: off. Turn it on in <a href="/settings">Settings</a>.
         </p>
       )}
-      {auto.last !== undefined && <p className={troubled ? "status error" : "muted small"}>Last check: {auto.last.message}.</p>}
+      {auto.last !== undefined &&
+        (troubled ? <ErrorState message={`Last check: ${auto.last.message}.`} /> : <p className="muted small">Last check: {auto.last.message}.</p>)}
     </>
   );
 }
@@ -143,39 +146,51 @@ function LastRun({ data }: { data: UpdatesView }) {
   if (run === undefined) return null;
   const label = { running: "Running", succeeded: "Finished", failed: "Failed", interrupted: "Stopped" }[run.state];
   return (
-    <details className="card" open={run.state !== "succeeded"}>
-      <summary>
-        Last update: {label} {ago(run.finishedAt ?? run.startedAt)}
-        {run.by === "page" ? " (from this page)" : run.by === "auto" ? " (automatic)" : " (from the terminal)"}
-        {run.message !== undefined && <span className={run.state === "failed" || run.state === "interrupted" ? "status error" : "muted"}> · {run.message}</span>}
-      </summary>
-      {data.log.length > 0 && <pre className="log">{data.log.join("\n")}</pre>}
-    </details>
+    <Card>
+      <details open={run.state !== "succeeded"}>
+        <summary>
+          Last update: {label} {ago(run.finishedAt ?? run.startedAt)}
+          {run.by === "page" ? " (from this page)" : run.by === "auto" ? " (automatic)" : " (from the terminal)"}
+          {run.message !== undefined && <span className={run.state === "failed" || run.state === "interrupted" ? "status error" : "muted"}> · {run.message}</span>}
+        </summary>
+        {data.log.length > 0 && <pre className="log">{data.log.join("\n")}</pre>}
+      </details>
+    </Card>
   );
 }
 
-function Changes({ items, repoUrl }: { items: readonly ChangeEntry[]; repoUrl: string | undefined }) {
+/** The changelog entries as a table; nothing at all when there are none. */
+function Changes({ caption, items, repoUrl }: { caption: string; items: readonly ChangeEntry[]; repoUrl: string | undefined }) {
+  if (items.length === 0) return null;
   return (
-    <ul className="shipped changes">
-      {items.map((item) => (
-        <li key={`${item.commit}${item.file}`}>
-          <span className={`badge change-${item.type}`}>{TYPE_LABEL[item.type]}</span>
-          <span>{item.text}</span>
-          <span className="muted small">
-            {item.pr !== undefined && repoUrl !== undefined ? (
-              <a href={`${repoUrl}/pull/${item.pr}`} target="_blank" rel="noreferrer">
-                PR {item.pr}
-              </a>
-            ) : item.pr !== undefined ? (
-              `PR ${item.pr}`
-            ) : (
-              short(item.commit)
-            )}{" "}
-            · {new Date(item.date).toLocaleDateString()}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <Table
+      caption={caption}
+      captionHidden
+      rows={items}
+      rowKey={(item) => `${item.commit}${item.file}`}
+      columns={[
+        { key: "type", header: "Type", render: (item) => <Badge tone={TYPE_TONE[item.type]}>{TYPE_LABEL[item.type]}</Badge> },
+        { key: "change", header: "Change", render: (item) => <span>{item.text}</span> },
+        {
+          key: "source",
+          header: "Source",
+          render: (item) => (
+            <span className="muted small">
+              {item.pr !== undefined && repoUrl !== undefined ? (
+                <a href={`${repoUrl}/pull/${item.pr}`} target="_blank" rel="noreferrer">
+                  PR {item.pr}
+                </a>
+              ) : item.pr !== undefined ? (
+                `PR ${item.pr}`
+              ) : (
+                short(item.commit)
+              )}{" "}
+              · {new Date(item.date).toLocaleDateString()}
+            </span>
+          ),
+        },
+      ]}
+    />
   );
 }
 
