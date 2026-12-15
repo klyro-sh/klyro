@@ -176,7 +176,7 @@ export type ResumeOutcome =
   | { readonly kind: "record-failed"; readonly message: string }
   /** `restart` only: the session is no longer stalled on that run of failures; nothing changed. */
   | { readonly kind: "not-stalled" }
-  /** `restart` only: tmux could not end it; nothing started. */
+  /** `restart` only: tmux could not end it, or a check before the kill failed; nothing started. */
   | { readonly kind: "kill-failed"; readonly message: string };
 
 /** How long `restart` waits for tmux to stop listing a killed session, and how often it looks. */
@@ -668,14 +668,16 @@ export class SessionService {
    */
   restart(name: string, startedAt: string, expectRunAt: number, start: ResumeStart): Promise<ResumeOutcome> {
     return this.locked(async () => {
-      const record = await this.deps.registry.get(name);
-      if (record === undefined || record.startedAt !== startedAt) return { kind: "not-gone" };
-      // Someone may have sent it a message since the scan, or it failed again in a new run.
-      const activity = await readActivity(this.deps.stateDir, name).catch(() => undefined);
-      if (activity === undefined || activity.event !== "stop-failure") return { kind: "not-stalled" };
-      if (Date.parse(activity.runAt ?? activity.at) !== expectRunAt) return { kind: "not-stalled" };
-      if (!(await this.deps.tmux.list()).some((s) => s.name === name)) return { kind: "not-gone" };
+      let record: SessionRecord | undefined;
+      // Nothing is killed before these checks pass, so an error in them is a kill that did not happen.
       try {
+        record = await this.deps.registry.get(name);
+        if (record === undefined || record.startedAt !== startedAt) return { kind: "not-gone" };
+        // Someone may have sent it a message since the scan, or it failed again in a new run.
+        const activity = await readActivity(this.deps.stateDir, name).catch(() => undefined);
+        if (activity === undefined || activity.event !== "stop-failure") return { kind: "not-stalled" };
+        if (Date.parse(activity.runAt ?? activity.at) !== expectRunAt) return { kind: "not-stalled" };
+        if (!(await this.deps.tmux.list()).some((s) => s.name === name)) return { kind: "not-gone" };
         await this.deps.tmux.kill(name);
       } catch (error) {
         return { kind: "kill-failed", message: (error as Error).message };

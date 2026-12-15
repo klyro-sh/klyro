@@ -689,6 +689,16 @@ describe("SessionService.restart: a running session stalled on an API error", ()
     expect(w.tmux.started).toEqual([]);
   });
 
+  it("returns kill-failed and kills nothing when a check before the kill throws", async () => {
+    const w = await stalled();
+    vi.spyOn(w.registry, "get").mockRejectedValueOnce(new Error("sessions.json is broken"));
+    expect(await w.svc.restart(w.name, w.record.startedAt, RUN, START)).toEqual({ kind: "kill-failed", message: "sessions.json is broken" });
+    w.tmux.listError = new Error("no server running");
+    expect(await w.svc.restart(w.name, w.record.startedAt, RUN, START)).toEqual({ kind: "kill-failed", message: "no server running" });
+    expect(w.calls).toEqual([]);
+    expect(w.tmux.started).toEqual([]);
+  });
+
   it("returns kill-failed and starts nothing while tmux still lists it 5 s after the kill", async () => {
     const w = await stalled();
     vi.spyOn(w.tmux, "kill").mockResolvedValue(true);
