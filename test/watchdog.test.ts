@@ -1361,6 +1361,10 @@ describe("watchdog settings, inbox guard and doctor check", () => {
     expect(section.length).toBeGreaterThan(100);
     for (const cause of STALL_CAUSES) expect(section).toContain(`\`${cause}\``);
     for (const key of ["stallFixes", "autoFix", "capPerHour", "stopAfter"]) expect(section).toContain(key);
+    for (const text of ["MANAGER_EVENT_GRACE_MS", "capture-pane -e", "dim suggestion text", "`<session>: <role> on <ticket or track>, stalled <m> min, no known cause`"]) {
+      expect(section).toContain(text);
+    }
+    expect(section).not.toContain("prompt line hidden");
   });
 
   it("has a stall event, and the manager skill says what to do with it", async () => {
