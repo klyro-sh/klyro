@@ -496,7 +496,6 @@ export class TrackRun {
     return read;
   }
 
-  /** Queues an event unless one with this key was already sent or queued. */
   /** Queues the event once per key; true when it was queued now, false when the key was already sent or queued. */
   private emit(key: string, event: NewEvent): boolean {
     if (this.state.sent[key] !== undefined || this.pending.some((p) => p.key === key)) return false;
