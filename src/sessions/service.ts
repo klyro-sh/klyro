@@ -664,7 +664,9 @@ export class SessionService {
    * starting at `expectRunAt`, kills the tmux session, waits until tmux no
    * longer lists it, and starts it again as `resume` does. It never removes
    * the worktree, the record, the activity folder or `failures.json`. Throws
-   * `LockTimeoutError` when the lock wait ends.
+   * only when the lock cannot be taken (`LockTimeoutError` when its wait
+   * ends), before anything is killed; an error after the kill returns
+   * `tmux-failed`.
    */
   restart(name: string, startedAt: string, expectRunAt: number, start: ResumeStart): Promise<ResumeOutcome> {
     return this.locked(async () => {
@@ -682,12 +684,17 @@ export class SessionService {
       } catch (error) {
         return { kind: "kill-failed", message: (error as Error).message };
       }
-      const deadline = this.deps.clock.now() + KILL_WAIT_MS;
-      while ((await this.deps.tmux.list()).some((s) => s.name === name)) {
-        if (this.deps.clock.now() >= deadline) return { kind: "kill-failed", message: "tmux still lists it 5 s after the kill" };
-        await this.deps.clock.sleep(KILL_POLL_MS);
+      // Killed: an error from here on is a start that did not happen, never a throw the caller would take for no kill.
+      try {
+        const deadline = this.deps.clock.now() + KILL_WAIT_MS;
+        while ((await this.deps.tmux.list()).some((s) => s.name === name)) {
+          if (this.deps.clock.now() >= deadline) return { kind: "kill-failed", message: "tmux still lists it 5 s after the kill" };
+          await this.deps.clock.sleep(KILL_POLL_MS);
+        }
+        return await this.startAgain(name, record, start);
+      } catch (error) {
+        return { kind: "tmux-failed", message: (error as Error).message };
       }
-      return this.startAgain(name, record, start);
     });
   }
 

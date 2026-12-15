@@ -709,6 +709,20 @@ describe("SessionService.restart: a running session stalled on an API error", ()
     expect(w.tmux.started).toEqual([]);
   });
 
+  it("returns tmux-failed, never a throw, when a step after the kill throws", async () => {
+    const w = await stalled();
+    const list = w.tmux.list.bind(w.tmux);
+    let calls = 0;
+    vi.spyOn(w.tmux, "list").mockImplementation(async () => {
+      calls += 1;
+      if (calls === 2) throw new Error("no server running");
+      return list();
+    });
+    expect(await w.svc.restart(w.name, w.record.startedAt, RUN, START)).toEqual({ kind: "tmux-failed", message: "no server running" });
+    expect(w.calls).toEqual([`kill ${w.name}`]);
+    expect(w.tmux.started).toEqual([]);
+  });
+
   it("returns record-failed when the record cannot be written after the start", async () => {
     const w = await stalled();
     vi.spyOn(w.registry, "put").mockRejectedValue(new Error("disk full"));
