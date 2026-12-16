@@ -59,12 +59,12 @@ async function sourceFiles(dir: string): Promise<string[]> {
 describe("the github.com boundary", () => {
   it("flags github.com in code, escaped or in any case, and skips comments and other GitHub hosts", () => {
     expect(check("src/web/views.ts", 'const u = "https://github.com/o/r";').offences).toEqual(["src/web/views.ts:1 names github.com"]);
-    expect(check("src/web/views.ts", String.raw`const re = /^git@github\.com:/;`).offences).toEqual(["src/web/views.ts:1 names github.com"]);
+    expect(check("src/web/views.ts", String.raw`/^git@github\.com:/`).offences).toEqual(["src/web/views.ts:1 names github.com"]);
     expect(check("src/web/views.ts", String.raw`const re = new RegExp("github\\.com");`).offences).toEqual(["src/web/views.ts:1 names github.com"]);
-    expect(check("src/web/views.ts", 'const host = "API.GitHub.com";').offences).toEqual(["src/web/views.ts:1 names github.com"]);
+    expect(check("src/web/views.ts", '"API.GitHub.com"').offences).toEqual(["src/web/views.ts:1 names github.com"]);
     expect(check("src/web/views.ts", "// from github.com").offences).toEqual([]);
     expect(check("src/web/views.ts", " * github.com").offences).toEqual([]);
-    expect(check("src/web/views.ts", 'const host = "*.githubusercontent.com";').offences).toEqual([]);
+    expect(check("src/web/views.ts", '"*.githubusercontent.com"').offences).toEqual([]);
   });
 
   it("lets an allowed text excuse only its own file and only its own part of a line", () => {
