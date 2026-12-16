@@ -137,7 +137,7 @@ type Hidden = { readonly dim: boolean; readonly grey: boolean };
 const SUGGESTION_GREY = "240";
 
 /** The hidden state after one SGR sequence's parameters, from the state before it. */
-function sgrDim(params: string, state: Hidden): Hidden {
+function sgrHidden(params: string, state: Hidden): Hidden {
   let { dim, grey } = state;
   const list = params === "" ? ["0"] : params.split(";");
   for (let k = 0; k < list.length; k++) {
@@ -180,7 +180,7 @@ export function undimmedRows(screen: string): string[] {
     if ("text" in t) {
       // Newlines always stay, so rows never shift.
       out += hidden.dim || hidden.grey ? t.text.replace(/[^\r\n]/g, "") : t.text;
-    } else if (t.final === "m") hidden = sgrDim(t.params ?? "", hidden);
+    } else if (t.final === "m") hidden = sgrHidden(t.params ?? "", hidden);
   }
   return out.split(/\r?\n/);
 }
