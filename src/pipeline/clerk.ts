@@ -754,8 +754,9 @@ export class TrackRun {
         );
       known.pull = { pr: formatChangeRef(open.ref), head: open.headSha, approved: open.approvedAtHead, changesRequested: open.reviewDecision === "changes_requested" || reviewFailed };
     }
-    // A worker's ci wait on this head is due once its checks are done, passed or failed.
-    if (open.checks === "success" || open.checks === "failure") this.state.sent[`checks-done:${formatChangeRef(open.ref).toLowerCase()}:${open.headSha}`] ??= this.now;
+    // A worker's ci wait on this head is due once its checks are done: passed, or, on a ready PR, failed with
+    // ci-failed sent (assess), so a macOS loss the clerk holds and re-runs does not count as done.
+    if (open.checks === "success" || (open.checks === "failure" && open.draft)) this.state.sent[`checks-done:${formatChangeRef(open.ref).toLowerCase()}:${open.headSha}`] ??= this.now;
     if (open.draft) return;
 
     const pr = formatChangeRef(open.ref);
@@ -864,6 +865,7 @@ export class TrackRun {
     if (pull.checks === "failure") {
       const macos = await this.macosRerun(pr, atHead, pull);
       if (macos.kind === "send") {
+        this.state.sent[`checks-done:${atHead}`] ??= this.now;
         this.emit(`ci-failed:${atHead}`, { type: "ci-failed", ticket: t, pr, detail: macos.detail ?? `${pr}: checks failed on ${pull.headSha.slice(0, 7)}` });
       }
     }

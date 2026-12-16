@@ -2161,6 +2161,18 @@ describe("clerk", () => {
       return { w, ci, once, sent, failed };
     }
 
+    it("marks the head's checks done only once ci-failed goes out, not while it holds a macOS loss", async () => {
+      const done = `checks-done:o/r#10:${HEAD}`;
+      const held = await ciWorld(LOST);
+      await held.once();
+      expect(await held.failed()).toEqual([]);
+      expect(await held.sent()).not.toHaveProperty([done]);
+      const sentNow = await ciWorld(run([job("Full check (ubuntu-latest)", { conclusion: "failure" }), job(MACOS_JOB)]));
+      await sentNow.once();
+      expect(await sentNow.failed()).toHaveLength(1);
+      expect(await sentNow.sent()).toHaveProperty([done]);
+    });
+
     it("re-runs a runner-less macOS loss once, and holds ci-failed that run", async () => {
       const { ci, once, sent, failed } = await ciWorld(LOST);
       const report = await once();
