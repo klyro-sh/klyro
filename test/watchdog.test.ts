@@ -15,6 +15,7 @@ import { Clerk, type ClerkDeps, type ClerkReport, TrackRun } from "../src/pipeli
 import { ClerkStateStore, emptyState, healthStalls, type StallFix } from "../src/pipeline/state.js";
 import {
   classifyStall,
+  isCompaction,
   MANAGER_EVENT_GRACE_MS,
   readyShortBase,
   stallLine,
@@ -2027,6 +2028,12 @@ describe("stall watchdog compaction of an idle worker (#349)", () => {
     state.stallFixes.push(fix);
     await new ClerkStateStore(join(w.dir, "clerk.json")).write(state, w.t0);
   };
+
+  it("tells a compaction entry from a review message and an api-error restart", () => {
+    expect(isCompaction({ cause: "unclassified", action: "message" })).toBe(true);
+    expect(isCompaction({ cause: "review-finding", action: "message" })).toBe(false);
+    expect(isCompaction({ cause: "api-error", action: "restart" })).toBe(false);
+  });
 
   it("compacts an idle worker whose screen asks, once per idle spell, and logs one fix entry", async () => {
     const w = await world();

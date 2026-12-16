@@ -74,6 +74,15 @@ export const COMPACT_ASK = /run \/compact|context low|until auto-compact/i;
  */
 export const MANAGER_EVENT_GRACE_MS = 5 * 60_000;
 
+/**
+ * Whether a fix log entry is a compaction. A compaction reuses the existing
+ * `unclassified` cause and `message` action, so `clerk.json`'s strict schema
+ * does not change; only the watchdog's compaction writes that pair.
+ */
+export function isCompaction(fix: Pick<StallFix, "cause" | "action">): boolean {
+  return fix.cause === "unclassified" && fix.action === "message";
+}
+
 function bottom(screen: string | undefined, n: number): string {
   return screen === undefined ? "" : screenRows(plainScreen(screen)).slice(-n).join("\n");
 }
@@ -310,8 +319,6 @@ class Watchdog {
     // Read only for a session that should be working and is not.
     const screen = await this.deps.sessions.readScreen(record.name, { styles: true });
     const stall = classifyStall({ ...input, screen });
-    // Kept for the compaction check below: the tail `classifyStall` read.
-    const tail = lastNonBlank(screen, 15);
     if (stall === undefined) return;
     kept.add(key);
     const head = stall.cause === "api-error" ? (activity.failure !== undefined ? String(activity.failure.runAt) : undefined) : ticket?.pull?.head;
@@ -355,7 +362,8 @@ class Watchdog {
       await this.reportStall(entry, record.name, undefined, false);
       return;
     }
-    if (role === "worker" && stall.cause === "unclassified" && activity.state === "idle" && COMPACT_ASK.test(tail)) {
+    // The same tail `classifyStall` reads, computed only for an idle worker's unclassified stall.
+    if (role === "worker" && stall.cause === "unclassified" && activity.state === "idle" && COMPACT_ASK.test(lastNonBlank(screen, 15))) {
       if (await this.compactWorker(entry, record.name, activity)) return;
     }
     if (stall.cause === "unclassified" && entry.health === undefined) {
@@ -412,7 +420,7 @@ class Watchdog {
           const unread = ticket !== undefined && !ticket.closed && ticket.status === "review" && ticket.pull === undefined;
           if (ticket !== undefined && !unread && (ticket.closed || ticket.status !== "review" || ticket.pull?.changesRequested !== true)) outcome = "cleared";
         }
-      } else if (fix.cause === "unclassified" && fix.action === "message" && fix.outcome === "pending") {
+      } else if (isCompaction(fix) && fix.outcome === "pending") {
         // A compaction: settled once its idle spell is over.
         if (session === undefined) outcome = "ended";
         else if (session.activity !== undefined && String(session.activity.since) !== fix.head) outcome = "cleared";
@@ -440,7 +448,7 @@ class Watchdog {
     if (!this.settings.autoFix) return false;
     const spell = String(activity.since);
     const own = this.state.stallFixes.filter((f) => f.session.toLowerCase() === name.toLowerCase());
-    if (own.some((f) => f.cause === "unclassified" && f.action === "message" && f.head === spell)) return false;
+    if (own.some((f) => isCompaction(f) && f.head === spell)) return false;
     const lastHour = own.filter((f) => (f.action === "message" || f.action === "restart") && f.at > this.now - 60 * 60_000);
     if (lastHour.length >= this.settings.capPerHour) return false;
     if (this.dry) {
