@@ -418,8 +418,7 @@ export class Clerk {
         lined.add(worker.record.name);
         continue;
       }
-      // Waiting in the background for its PR's checks is how a worker should wait: not idle.
-      const building = info?.status === "working" && !info.ciPending;
+      const building = info !== undefined && isBuilding(info);
       const cause = causeOf(activity.state, building);
       if (cause === undefined || now - activity.since < REPORT_AFTER_MS) continue;
       const name = worker.record.name;
@@ -517,7 +516,7 @@ export class Clerk {
     const name = worker.record.name;
     const now = this.deps.clock.now();
     if (now - activity.since < REPORT_AFTER_MS) return false;
-    const building = info.status === "working" && !info.ciPending;
+    const building = isBuilding(info);
     const fixing = info.status === "review" && info.pull?.changesRequested === true;
     if (!building && !fixing) return false;
     const key = `nudge:${name.toLowerCase()}:${activity.since}`;
@@ -1818,6 +1817,15 @@ export function mergeQuestionId(pull: Pick<LinkedPull, "ref" | "headSha">): stri
 }
 
 /** `a` is a later ISO time than `b`; any valid time beats "". */
+/**
+ * Whether a worker's ticket is being built: working, with no checks pending.
+ * Waiting in the background for its PR's checks is how a worker should wait,
+ * so that is not idle. The worker-idle cause and the nudge both decide by it.
+ */
+function isBuilding(info: ClerkState["tickets"][string]): boolean {
+  return info.status === "working" && !info.ciPending;
+}
+
 function laterThan(a: string, b: string): boolean {
   const ta = Date.parse(a);
   if (Number.isNaN(ta)) return false;
