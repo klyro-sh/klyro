@@ -197,7 +197,8 @@ describe("owner actions on the Now page", () => {
   it("points a held ticket to the signed answer on a track that requires signatures", async () => {
     at("/now");
     const view = nowView();
-    routes["GET /api/now"] = { ...view, tracks: [{ ...view.tracks[0], requireSignature: true }] };
+    const held = { ...card(4), related: [{ kind: "change" as const, label: "o/r#14", href: "https://github.com/o/r/pull/14" }] };
+    routes["GET /api/now"] = { ...view, tracks: [{ ...view.tracks[0]!, requireSignature: true, columns: { ...view.tracks[0]!.columns, held: [held] } }] };
     render(<App />);
     const opened = vi.spyOn(window, "open").mockImplementation(() => null);
     const trigger = await screen.findByRole("button", { name: "Actions for o/r#4" });
@@ -205,10 +206,7 @@ describe("owner actions on the Now page", () => {
     const menu = screen.getByRole("menu", { name: "Actions for o/r#4" });
     expect(within(menu).queryByRole("menuitem", { name: "Approve merge" })).toBeNull();
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Open PR" }));
-    expect(opened).toHaveBeenCalledOnce();
-    const [url, target, features] = opened.mock.calls[0] ?? [];
-    expect(String(url)).toContain("head%3Aklyro%2F4");
-    expect([target, features]).toEqual(["_blank", "noopener,noreferrer"]);
+    expect(opened).toHaveBeenCalledExactlyOnceWith("https://github.com/o/r/pull/14", "_blank", "noopener,noreferrer");
     opened.mockRestore();
 
     fireEvent.click(trigger);
@@ -232,6 +230,25 @@ describe("owner actions on the Now page", () => {
     const item = within(screen.getByRole("menu", { name: "Actions for o/r#5" })).getByRole("menuitem", { name: "Open issue" });
     expect(item.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(item);
+    expect(opened).not.toHaveBeenCalled();
+    opened.mockRestore();
+  });
+
+  it("leaves Open PR off for a ticket with no PR link or an unsafe one", async () => {
+    at("/now");
+    const view = nowView();
+    const none = card(5);
+    const unsafe = { ...card(6), related: [{ kind: "change" as const, label: "o/r#16", href: "javascript:alert(1)" }] };
+    routes["GET /api/now"] = { ...view, tracks: [{ ...view.tracks[0]!, columns: { ...view.tracks[0]!.columns, review: [none, unsafe] } }] };
+    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+    render(<App />);
+    for (const ref of ["o/r#5", "o/r#6"]) {
+      fireEvent.click(await screen.findByRole("button", { name: `Actions for ${ref}` }));
+      const item = within(screen.getByRole("menu", { name: `Actions for ${ref}` })).getByRole("menuitem", { name: "Open PR" });
+      expect(item.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(item);
+      fireEvent.keyDown(screen.getByRole("menu", { name: `Actions for ${ref}` }), { key: "Escape" });
+    }
     expect(opened).not.toHaveBeenCalled();
     opened.mockRestore();
   });

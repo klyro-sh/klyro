@@ -10,7 +10,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
-import { changeUrl, formatTicketRef, parseChangeRef, ticketUrl } from "../refs.js";
+import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, ticketUrl } from "../refs.js";
 import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
 import {
@@ -19,6 +19,7 @@ import {
   type HealthItem,
   type NeedItem,
   type NowView,
+  type RelatedLink,
   type SessionRow,
   type SettingsView,
   type ShippedItem,
@@ -57,6 +58,8 @@ export interface WebViewDeps {
   readonly stalls?: () => Promise<readonly StallEntry[]>;
   /** Tickets the clerk holds for the owner's merge approval (clerk.json heldForMerge), lowercased ref to the PR it recorded, if any. */
   readonly mergeHolds?: () => Promise<ReadonlyMap<string, string | undefined>>;
+  /** Each ticket's open PR as clerk.json last recorded it: lowercased ticket ref to PR ref. */
+  readonly openPulls?: () => Promise<ReadonlyMap<string, string>>;
 }
 
 interface Kept<T> {
@@ -73,12 +76,13 @@ export class WebViews {
 
   async now(options: { refresh?: boolean } = {}): Promise<NowView> {
     const entries = await this.deps.registry.list();
-    const [boards, sessions, health, decisions, holdsRead] = await Promise.all([
+    const [boards, sessions, health, decisions, holdsRead, pulls] = await Promise.all([
       Promise.all(entries.map((entry) => this.board(entry, options.refresh === true))),
       this.sessionRows(),
       this.checks(options.refresh === true).then((checks) => checks.map(({ name, status, detail }): HealthItem => ({ name, status, detail }))),
       this.deps.store.list(),
       this.mergeHolds(),
+      this.relatedPulls(entries),
     ]);
     const holds = holdsRead.map;
     const open = decisions.filter((d) => d.status === "open");
@@ -168,7 +172,7 @@ export class WebViews {
     return {
       at: new Date(now).toISOString(),
       needsYou,
-      tracks: boards.map((board) => withHeldReasons(withActivity(board, sessions.rows), waits, decisions)),
+      tracks: boards.map((board) => withRelated(withHeldReasons(withActivity(board, sessions.rows), waits, decisions), sessions.rows, pulls)),
       sessions: sessions.rows,
       ...(sessions.error !== undefined ? { sessionsError: sessions.error } : {}),
       health: allHealth,
@@ -323,6 +327,24 @@ export class WebViews {
     }
   }
 
+  /**
+   * Each ticket's PR, keyed by lowercased ticket ref: the last `merged` event
+   * in its track's log, then the open PR clerk.json recorded, which wins. A
+   * failed read adds nothing; this never throws.
+   */
+  private async relatedPulls(entries: readonly TrackEntry[]): Promise<Map<string, string>> {
+    const pulls = new Map<string, string>();
+    for (const entry of entries) {
+      const events = await this.deps.events.read(entry.ref).catch(() => []);
+      for (const event of events) {
+        if (event.type === "merged" && event.ticket !== undefined && event.pr !== undefined) pulls.set(event.ticket.toLowerCase(), event.pr);
+      }
+    }
+    const open = await (this.deps.openPulls?.() ?? Promise.resolve(new Map<string, string>())).catch(() => new Map<string, string>());
+    for (const [ticket, pr] of open) pulls.set(ticket.toLowerCase(), pr);
+    return pulls;
+  }
+
   /** The setup checks, kept for HEALTH_TTL_MS unless `refresh`; the Now and Health views share them. */
   async checks(refresh: boolean): Promise<readonly HealthCheck[]> {
     const now = this.deps.clock.now();
@@ -401,6 +423,60 @@ function withActivity(board: TrackBoard, rows: readonly SessionRow[]): TrackBoar
       return status === "working" ? { ...card, activity: { state: "no-worker" } } : card;
     });
   return { ...board, columns: { ...board.columns, working: decorate("working"), review: decorate("review") } };
+}
+
+/**
+ * The href itself when the browser may open it: a Klyro route (one leading
+ * `/`, not `//` or `/\`, which leave the site) or an https URL. Undefined otherwise.
+ */
+export function safeHref(href: string): string | undefined {
+  if (href.startsWith("/")) return href[1] !== "/" && href[1] !== "\\" ? href : undefined;
+  try {
+    return new URL(href).protocol === "https:" ? href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A link entry whose href passed `safeHref`, or the reason it was dropped. */
+function link(kind: RelatedLink["kind"], label: string, href: string): RelatedLink {
+  const safe = safeHref(href);
+  return safe !== undefined ? { kind, label, href: safe } : { kind, label, missing: "link is not https" };
+}
+
+/** A ticket's PR entry: the recorded PR when its ref parses, or why there is none. */
+function changeLink(card: TicketCard, status: TicketStatusName, pulls: ReadonlyMap<string, string>): RelatedLink {
+  const pr = pulls.get(card.ref.toLowerCase());
+  if (pr !== undefined) {
+    try {
+      const ref = parseChangeRef(pr);
+      return link("change", formatChangeRef(ref), changeUrl(ref));
+    } catch {
+      // A ref that does not parse never becomes a link.
+    }
+  }
+  const early = status === "new" || status === "ready" || status === "working";
+  return { kind: "change", label: "PR", missing: early ? "no PR yet" : "no PR known to Klyro" };
+}
+
+/** Puts each card's related links on it, in new board objects: its track, its issue, its worker session and its PR. */
+function withRelated(board: TrackBoard, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>): TrackBoard {
+  const columns: Record<TicketStatusName, readonly TicketCard[]> = { ...board.columns };
+  for (const status of TICKET_STATUSES) {
+    columns[status] = board.columns[status].map((card): TicketCard => {
+      const row = rows.find((r) => r.role === "worker" && r.ref.toLowerCase() === card.ref.toLowerCase() && r.state !== "exited" && r.state !== "gone");
+      const related: RelatedLink[] = [
+        link("track", board.ref, board.url),
+        link("ticket", card.ref, card.url),
+        row !== undefined
+          ? link("worker-session", row.name, `/sessions?session=${encodeURIComponent(row.name)}`)
+          : { kind: "worker-session", label: "Worker session", missing: "no worker running" },
+        changeLink(card, status, pulls),
+      ];
+      return { ...card, related };
+    });
+  }
+  return { ...board, columns };
 }
 
 /** The most of an owner's note a held reason shows. */

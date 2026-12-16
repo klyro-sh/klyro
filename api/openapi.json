@@ -4654,6 +4654,34 @@
         ],
         "additionalProperties": false
       },
+      "RelatedLink": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "track",
+              "ticket",
+              "worker-session",
+              "change"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "href": {
+            "type": "string"
+          },
+          "missing": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "additionalProperties": false
+      },
       "RemoteView": {
         "type": "object",
         "properties": {
@@ -5854,6 +5882,12 @@
           },
           "heldReason": {
             "type": "string"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedLink"
+            }
           }
         },
         "required": [

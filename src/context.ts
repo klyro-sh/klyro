@@ -257,6 +257,14 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       const state = await clerkStateStore(deps).read();
       return new Map(Object.keys(state.heldForMerge).map((key) => [key.toLowerCase(), state.tickets[key]?.pull?.pr]));
     },
+    openPulls: async () => {
+      const state = await clerkStateStore(deps).read();
+      const pulls = new Map<string, string>();
+      for (const [key, ticket] of Object.entries(state.tickets)) {
+        if (ticket.pull !== undefined) pulls.set(key.toLowerCase(), ticket.pull.pr);
+      }
+      return pulls;
+    },
   });
 }
 

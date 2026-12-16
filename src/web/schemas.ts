@@ -60,6 +60,14 @@ const need = z
     actions: z.array(ownerActionSchema).optional(),
   })
   .meta({ id: "NeedItem" });
+const related = z
+  .strictObject({
+    kind: z.enum(["track", "ticket", "worker-session", "change"]),
+    label: z.string(),
+    href: z.string().optional(),
+    missing: z.string().optional(),
+  })
+  .meta({ id: "RelatedLink" });
 const card = z
   .strictObject({
     ref: z.string(),
@@ -70,6 +78,7 @@ const card = z
     blocked: z.boolean(),
     activity: activity.optional(),
     heldReason: z.string().optional(),
+    related: z.array(related).optional(),
   })
   .meta({ id: "TicketCard" });
 const board = z

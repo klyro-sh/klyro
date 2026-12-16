@@ -35,6 +35,16 @@ export interface NeedItem {
   readonly actions?: readonly OwnerAction[];
 }
 
+/** One thing a ticket links to, or why that link is missing. */
+export interface RelatedLink {
+  readonly kind: "track" | "ticket" | "worker-session" | "change";
+  readonly label: string;
+  /** A Klyro route (starts with one `/`) or an https URL from the tracker or code host. Exactly one of `href` and `missing` is set. */
+  readonly href?: string;
+  /** Why there is no `href`. Exactly one of `href` and `missing` is set. */
+  readonly missing?: string;
+}
+
 export interface TicketCard {
   readonly ref: string;
   readonly title: string;
@@ -46,6 +56,8 @@ export interface TicketCard {
   readonly activity?: ActivityJson;
   /** For a held ticket: why it is held, when Klyro knows. */
   readonly heldReason?: string;
+  /** What this ticket links to; the Now view always sets it. */
+  readonly related?: readonly RelatedLink[];
 }
 
 export interface TrackBoard {

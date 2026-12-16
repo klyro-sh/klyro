@@ -1,17 +1,11 @@
-import { parseTicketRef, ticketChangesUrl, ticketShortId } from "../../../../src/refs";
 import type { TicketCard, TicketStatusName, TrackBoard } from "../../../../src/web/shared";
 import { useActions } from "../../action-dialog";
 import { specs } from "../../action-specs";
 import { Menu, type MenuItem } from "../../components";
 
-/** A ticket's PR, found by the branch its worker pushes (`klyro/<n>`). */
+/** A ticket's PR, from the server's related links; none gives "", which the menu shows disabled. */
 function pullsLink(card: TicketCard): string {
-  try {
-    const ticket = parseTicketRef(card.ref);
-    return ticketChangesUrl(ticket, `klyro/${ticketShortId(ticket)}`);
-  } catch {
-    return card.url;
-  }
+  return card.related?.find((r) => r.kind === "change")?.href ?? "";
 }
 
 /** Only an https URL opens in a new tab; one that does not parse counts as not https. */

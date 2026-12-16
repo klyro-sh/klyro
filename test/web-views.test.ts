@@ -13,8 +13,9 @@ import { parseTicketRef } from "../src/refs.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackView } from "../src/tracks/service.js";
-import { HEALTH_TTL_MS, TRACK_TTL_MS, WebViews } from "../src/web/views.js";
-import { activityText, changeCommand, shellQuote } from "../src/web/shared.js";
+import { nowSchema } from "../src/web/schemas.js";
+import { HEALTH_TTL_MS, TRACK_TTL_MS, WebViews, safeHref } from "../src/web/views.js";
+import { activityText, changeCommand, shellQuote, type TicketCard } from "../src/web/shared.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -65,6 +66,8 @@ async function world() {
   let stalled: () => readonly StallEntry[] = () => [];
   let stallCheck = false;
   let holds: () => ReadonlyMap<string, string | undefined> = () => new Map();
+  let pulls: () => ReadonlyMap<string, string> = () => new Map();
+  let eventsFail = false;
   let settled = false;
   let next: () => TrackView = () =>
     trackView([ticket(2, "ready", { blockedBy: [{ ref: parseTicketRef("o/r#3"), closed: false }] }), ticket(4, "held"), ticket(5, "review", { statusProblem: "two status labels" }), ticket(6, "done")]);
@@ -80,7 +83,13 @@ async function world() {
     sessions: async () => ({ list: async () => sessions }),
     store,
     settled: async () => settled,
-    events,
+    events: {
+      read: async (track, after) => {
+        if (eventsFail) throw new Error("events could not be read");
+        return events.read(track, after);
+      },
+      cursor: (track) => events.cursor(track),
+    },
     doctor: async () => {
       doctorRuns += 1;
       return [
@@ -95,6 +104,7 @@ async function world() {
     escalations: async () => escalated,
     stalls: async () => stalled(),
     mergeHolds: async () => holds(),
+    openPulls: async () => pulls(),
   });
   return {
     setSettled: (value: boolean) => (settled = value),
@@ -106,6 +116,12 @@ async function world() {
       (holds = () => {
         throw reason;
       }),
+    setOpenPulls: (entries: ReadonlyArray<readonly [string, string]>) => (pulls = () => new Map(entries)),
+    failOpenPulls: () =>
+      (pulls = () => {
+        throw new Error("clerk.json could not be read");
+      }),
+    failEvents: () => (eventsFail = true),
     views,
     clock,
     events,
@@ -617,5 +633,94 @@ describe("Now view: held tickets", () => {
     expect(reason.startsWith("held after your answer to park-4: Cache on disk - ")).toBe(true);
     expect(note).toHaveLength(200);
     expect(note.endsWith("...")).toBe(true);
+  });
+});
+
+describe("Now view: related links", () => {
+  const track = parseTicketRef("o/r#1");
+  type Related = NonNullable<TicketCard["related"]>;
+
+  async function relatedOf(w: Awaited<ReturnType<typeof world>>, ref: string): Promise<Related> {
+    const now = await w.views.now();
+    for (const board of now.tracks) {
+      for (const cards of Object.values(board.columns)) {
+        const card = cards.find((c) => c.ref === ref);
+        if (card !== undefined) return card.related ?? [];
+      }
+    }
+    throw new Error(`no card ${ref}`);
+  }
+
+  const change = (related: Related) => related.find((r) => r.kind === "change");
+
+  it("lists a review ticket's track, issue, worker session and open PR, in order", async () => {
+    const w = await world();
+    w.setSessions([session("klyro-worker-o-r-5", "worker", "o/r#5", "running")]);
+    w.setOpenPulls([["o/r#5", "o/r#15"]]);
+    expect(await relatedOf(w, "o/r#5")).toEqual([
+      { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+      { kind: "ticket", label: "o/r#5", href: "https://github.com/o/r/issues/5" },
+      { kind: "worker-session", label: "klyro-worker-o-r-5", href: "/sessions?session=klyro-worker-o-r-5" },
+      { kind: "change", label: "o/r#15", href: "https://github.com/o/r/pull/15" },
+    ]);
+  });
+
+  it("says why a link is missing: no worker, no PR yet, or no PR known to Klyro", async () => {
+    const w = await world();
+    w.setNext(() => trackView([ticket(2, "ready"), ticket(3, "working"), ticket(4, "held")]));
+    w.setSessions([]);
+    const ready = await relatedOf(w, "o/r#2");
+    expect(ready.find((r) => r.kind === "worker-session")).toStrictEqual({ kind: "worker-session", label: "Worker session", missing: "no worker running" });
+    expect(change(ready)).toStrictEqual({ kind: "change", label: "PR", missing: "no PR yet" });
+    expect(change(await relatedOf(w, "o/r#3"))).toStrictEqual({ kind: "change", label: "PR", missing: "no PR yet" });
+    expect(change(await relatedOf(w, "o/r#4"))).toStrictEqual({ kind: "change", label: "PR", missing: "no PR known to Klyro" });
+  });
+
+  it("links a done ticket to its last merged PR, and an open PR wins over it", async () => {
+    const w = await world();
+    await w.events.append(track, [{ type: "merged", ticket: "o/r#6", pr: "o/r#16", detail: "first" }]);
+    await w.events.append(track, [{ type: "merged", ticket: "o/r#6", pr: "o/r#26", detail: "second" }]);
+    expect(change(await relatedOf(w, "o/r#6"))?.href).toBe("https://github.com/o/r/pull/26");
+    w.setOpenPulls([["o/r#6", "o/r#36"]]);
+    expect(change(await relatedOf(w, "o/r#6"))?.href).toBe("https://github.com/o/r/pull/36");
+  });
+
+  it("still answers when the clerk's record cannot be read", async () => {
+    const w = await world();
+    w.failOpenPulls();
+    expect(change(await relatedOf(w, "o/r#5"))).toStrictEqual({ kind: "change", label: "PR", missing: "no PR known to Klyro" });
+    nowSchema.parse(await w.views.now());
+  });
+
+  it("still answers when the track's event log cannot be read", async () => {
+    const w = await world();
+    w.failEvents();
+    expect(change(await relatedOf(w, "o/r#6"))).toStrictEqual({ kind: "change", label: "PR", missing: "no PR known to Klyro" });
+  });
+
+  it("allows only a Klyro route or an https URL as an href", () => {
+    for (const bad of ["//evil.example", "/\\evil.example", "http://x", "javascript:alert(1)", "not a url"]) expect(safeHref(bad)).toBeUndefined();
+    for (const good of ["/sessions?session=a", "https://github.com/o/r/pull/1"]) expect(safeHref(good)).toBe(good);
+  });
+
+  it("never turns a hostile PR ref or URL into a link", async () => {
+    const w = await world();
+    w.setNext(() => {
+      const view = trackView([ticket(2, "ready", { url: "http://github.com/o/r/issues/2" }), ticket(5, "review"), ticket(6, "done")]);
+      return { ...view, track: { ...view.track, url: "javascript:alert(1)" } };
+    });
+    w.setSessions([session("klyro-worker-o-r-5", "worker", "o/r#5", "running")]);
+    w.setOpenPulls([["o/r#5", "javascript:alert(1)"]]);
+    await w.events.append(track, [{ type: "merged", ticket: "o/r#6", pr: "https://evil.example/o/r/pull/1", detail: "hostile" }]);
+    const hostile = { kind: "change", label: "PR", missing: "no PR known to Klyro" };
+    expect(change(await relatedOf(w, "o/r#5"))).toStrictEqual(hostile);
+    expect(change(await relatedOf(w, "o/r#6"))).toStrictEqual(hostile);
+    const two = await relatedOf(w, "o/r#2");
+    expect(two.find((r) => r.kind === "track")).toStrictEqual({ kind: "track", label: "o/r#1", missing: "link is not https" });
+    expect(two.find((r) => r.kind === "ticket")).toStrictEqual({ kind: "ticket", label: "o/r#2", missing: "link is not https" });
+    const now = await w.views.now();
+    const hrefs = now.tracks.flatMap((b) => Object.values(b.columns).flatMap((cards) => cards.flatMap((c) => (c.related ?? []).flatMap((r) => (r.href !== undefined ? [r.href] : [])))));
+    expect(hrefs.length).toBeGreaterThan(0);
+    for (const href of hrefs) expect(href).toMatch(/^(https:\/\/github\.com\/|\/sessions\?session=)/);
   });
 });
