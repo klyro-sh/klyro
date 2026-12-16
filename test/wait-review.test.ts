@@ -148,6 +148,15 @@ describe("waitForReview", () => {
     expect(calls.count).toBe(1 + 10 + 10);
     expect(WAIT_TIMEOUT_MS).toBe(30 * 60_000);
   });
+
+  it("ends at its timeout when the timeout is not a whole number of slow polls", async () => {
+    const { read, calls } = reads(snap());
+    const clock = new FakeClock();
+    expect((await waitForReview({ read, clock, timeoutMs: 15 * 60_000 })).kind).toBe("timeout");
+    expect(clock.sleeps).toEqual([...Array<number>(10).fill(WAIT_POLL_MS), WAIT_SLOW_POLL_MS, WAIT_SLOW_POLL_MS, 60_000]);
+    expect(clock.sleeps.reduce((a, b) => a + b, 0)).toBe(15 * 60_000);
+    expect(calls.count).toBe(1 + 13);
+  });
 });
 
 describe("waitOutcomeText", () => {

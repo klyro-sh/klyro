@@ -67,8 +67,10 @@ export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
   let landedAt: number | undefined;
   let failures = 0;
   for (;;) {
-    if (deps.clock.now() - start >= timeoutMs) return { kind: "timeout", snapshot };
-    await deps.clock.sleep(deps.clock.now() - start < WAIT_SLOW_AFTER_MS ? WAIT_POLL_MS : WAIT_SLOW_POLL_MS);
+    const elapsed = deps.clock.now() - start;
+    if (elapsed >= timeoutMs) return { kind: "timeout", snapshot };
+    // The last sleep is cut short so the wait ends at its timeout, not up to a poll past it.
+    await deps.clock.sleep(Math.min(elapsed < WAIT_SLOW_AFTER_MS ? WAIT_POLL_MS : WAIT_SLOW_POLL_MS, timeoutMs - elapsed));
     try {
       snapshot = await deps.read();
       failures = 0;
