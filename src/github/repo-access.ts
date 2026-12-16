@@ -2,7 +2,12 @@ import type { RepoAccess } from "../codehost/access.js";
 
 /** origin as Klyro may print it: userinfo that can hold a password becomes `***`, control and invisible characters become `?`, and it is cut to 200 characters. */
 export function printableOrigin(origin: string): string {
-  const hidden = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(origin) ? origin.replace(/(:\/\/)[\s\S]*@/, "$1***@") : origin.replace(/^[^\s/@]*:[\s\S]*@/, "***@");
+  // A URL with a scheme (`https://`, `ssh://`): everything from `://` up to the last `@` is userinfo.
+  const schemeUserinfo = /(:\/\/)[\s\S]*@/;
+  // An scp-like `user:pass@host:path`, only when a `:` comes before the `@`, so `git@host:path` stays.
+  const scpUserinfo = /^[^\s/@]*:[\s\S]*@/;
+  // Exclusive on purpose: on a scheme URL, the scp pattern would also eat `https:`.
+  const hidden = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(origin) ? origin.replace(schemeUserinfo, "$1***@") : origin.replace(scpUserinfo, "***@");
   const shown = hidden.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, "?");
   return shown.length > 200 ? `${shown.slice(0, 200)}\u2026` : shown;
 }
