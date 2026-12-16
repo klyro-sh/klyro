@@ -135,6 +135,18 @@ describe("leftTrustAt", () => {
     expect(await stored(W)).toBeDefined();
   });
 
+  it("reads a styled whole-screen capture without its escape codes, so a styled prompt is still the prompt", async () => {
+    const { svc, tmux, stored, stateDir } = await setup();
+    await svc.startWorker(ticket);
+    await turn(stateDir, W);
+    const styled = (await readFile(TRUST_FIXTURE, "utf8")).replace("Yes, I trust this folder", "Yes, I\x1b[1m trust\x1b[0m this folder").replace("Do you trust", "Do you\x1b[2m trust\x1b[0m");
+    const prompt = await readFile(TRUST_FIXTURE, "utf8");
+    // Listing reads the plain screen; only the peek-style read asks for styles.
+    tmux.capture = async (_name: string, _lines?: number, options?: { readonly styles?: boolean }) => (options?.styles === true ? styled : prompt);
+    expect(await svc.capture(W, undefined, { styles: true })).toBe(styled);
+    expect(await stored(W)).toBeUndefined();
+  });
+
   it("does not wait long for a held registry lock, and is set on a later list", async () => {
     const { svc, file, stored, clock, stateDir } = await setup();
     await svc.startWorker(ticket);
