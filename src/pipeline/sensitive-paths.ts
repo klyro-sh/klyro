@@ -97,8 +97,13 @@ function undottedGlob(glob: string, inside: boolean): string {
  * matches as Node reads it.
  */
 function readings(path: string, glob: string): boolean {
+  if (posix.matchesGlob(path, glob)) return true;
+  // A reading the same as one already tried is skipped: Node compiles the glob on every call.
   const swapped = undotted(path);
-  return posix.matchesGlob(path, glob) || posix.matchesGlob(swapped, undottedGlob(glob, false)) || posix.matchesGlob(swapped, undottedGlob(glob, true));
+  const outer = undottedGlob(glob, false);
+  if ((swapped !== path || outer !== glob) && posix.matchesGlob(swapped, outer)) return true;
+  const inner = undottedGlob(glob, true);
+  return inner !== outer && posix.matchesGlob(swapped, inner);
 }
 
 /**
@@ -108,7 +113,9 @@ function readings(path: string, glob: string): boolean {
  * too, so a lowercased escape such as `\W` cannot lose a match.
  */
 function matches(path: string, glob: string): boolean {
-  return readings(path, glob) || readings(path.toLowerCase(), glob.toLowerCase());
+  const lowerPath = path.toLowerCase();
+  const lowerGlob = glob.toLowerCase();
+  return readings(path, glob) || ((lowerPath !== path || lowerGlob !== glob) && readings(lowerPath, lowerGlob));
 }
 
 /** The globs that apply to `repo` (owner/repo): the defaults, Klyro's own extras on its repo, then the owner's. */
