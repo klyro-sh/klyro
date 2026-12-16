@@ -305,10 +305,10 @@ export async function setCommitStatus(
   });
 }
 
-/** A pull request's body and head, read fresh. */
-export async function readPull(client: GitHubClient, pull: ChangeRef): Promise<{ body: string; headSha: string }> {
+/** A pull request's body, head and base branch, read fresh. */
+export async function readPull(client: GitHubClient, pull: ChangeRef): Promise<{ body: string; headSha: string; baseRef: string }> {
   const { data } = await client.rest.pulls.get(pullParams(pull));
-  return { body: data.body ?? "", headSha: data.head.sha };
+  return { body: data.body ?? "", headSha: data.head.sha, baseRef: data.base.ref };
 }
 
 export async function setPullBody(client: GitHubClient, pull: ChangeRef, body: string): Promise<void> {

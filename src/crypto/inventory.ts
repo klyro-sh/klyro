@@ -55,6 +55,7 @@ export const CRYPTO_INVENTORY = [
       "src/decisions/passkey.ts",
       "src/decisions/remote-keys.ts",
       "src/findings-promote.ts",
+      "src/github/linked-cache.ts",
       "src/github/search-cache.ts",
       "src/identity/store.ts",
       "src/pipeline/acceptance.ts",

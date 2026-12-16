@@ -56,7 +56,7 @@ export class GitHubCodeHost implements CodeHost {
     return fetchLinkedPulls(this.client, ticket, options);
   }
 
-  readChange(change: ChangeRef): Promise<{ body: string; headSha: string }> {
+  readChange(change: ChangeRef): Promise<{ body: string; headSha: string; baseRef: string }> {
     return readPull(this.client, change);
   }
 

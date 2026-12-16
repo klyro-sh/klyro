@@ -161,7 +161,7 @@ export interface CodeHost {
   owner(): Promise<string>;
   /** Changes that close the ticket on merge, open ones first; with checksApp, that App's check runs on each head. */
   changesClosing(ticket: TicketRef, options?: { checksApp?: number | null }): Promise<LinkedPull[]>;
-  readChange(change: ChangeRef): Promise<{ body: string; headSha: string }>;
+  readChange(change: ChangeRef): Promise<{ body: string; headSha: string; baseRef: string }>;
   changeFiles(change: ChangeRef): Promise<PullFile[]>;
   readReview(change: ChangeRef): Promise<ReviewSnapshot>;
   writeChangeBody(change: ChangeRef, body: string): Promise<void>;

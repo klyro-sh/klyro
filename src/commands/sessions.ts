@@ -222,7 +222,7 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       }
       // GitHub-only until a repo can name its code host (klyro-sh/klyro#161): the ticket is read from the session record inside workerOpenPull.
       const host = (await signInCodeHosts(deps)).github;
-      const pr = await workerOpenPull({ env: deps.env, stateDir: deps.paths.stateDir }, host);
+      const pr = await workerOpenPull({ env: deps.env, stateDir: deps.paths.stateDir, cacheDir: deps.paths.cacheDir, ...(deps.clock !== undefined ? { clock: deps.clock } : {}) }, host);
       const outcome = await waitForReview({ read: () => host.readReview(pr), clock: deps.clock ?? systemClock, timeoutMs: minutes * 60_000 });
       const text = waitOutcomeText(pr, outcome);
       // A timeout exits non-zero, so the worker can tell it from a review that landed.

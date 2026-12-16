@@ -39,6 +39,8 @@ import { type ProofPlan, type ProofResult, renderProofBlock } from "../src/quali
 import { hiddenFromStatus, noRepoEnv, openWorktree, type OpenWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
 import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
 import { qualityGateGaps } from "../src/pipeline/clerk.js";
+import { type CachedPull, LINKED_CACHE_MS, putLinked } from "../src/github/linked-cache.js";
+import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, rejectionWithin, tempDir, tempPaths } from "./helpers.js";
 
@@ -861,6 +863,7 @@ describe("klyro check report", () => {
     };
     let output = "";
     let failed = false;
+    const clock = new FakeClock();
     const klyro = async (...argv: string[]) => {
       output = "";
       failed = false;
@@ -876,7 +879,7 @@ describe("klyro check report", () => {
         },
         interactive: async () => 0,
         github: { fetch: gh.fetch, throttle: false },
-        clock: new FakeClock(),
+        clock,
         home,
       });
       program.exitOverride();
@@ -902,8 +905,103 @@ describe("klyro check report", () => {
       return path;
     };
     const proof = (path: string) => report("proof", path);
-    return { gh, paths, calls, gitDirs, report, file, scenario, scenarioFile, proofFile, proof, home, dir, worktree, printed: () => output };
+    /** Keeps what the clerk would have read for o/r#2 now: o/r#10 as the fake has it, changed by `over`. */
+    const clerkRead = (over: Partial<CachedPull> = {}) => {
+      const pull = gh.pulls[0];
+      if (pull === undefined) throw new Error("no pull");
+      const ref = parseChangeRef(`${pull.owner}/${pull.repo}#${pull.number}`);
+      const cached: CachedPull = { ref, url: `https://github.com/${pull.owner}/${pull.repo}/pull/${pull.number}`, state: "open", headSha: pull.headRefOid, headRef: pull.headRefName, author: pull.author, baseRef: pull.baseRefName, ...over };
+      return putLinked(paths.cacheDir, parseTicketRef("o/r#2"), [cached], clock.now());
+    };
+    return { gh, paths, calls, gitDirs, report, file, scenario, scenarioFile, proofFile, proof, home, dir, worktree, clock, clerkRead, printed: () => output };
   }
+
+  describe("with the clerk's read of the last 2 minutes", () => {
+    const linkedReads = (gh: FakeGitHub) => gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").length;
+    const pullReads = (gh: FakeGitHub) => gh.requests.filter((r) => r.path?.startsWith("/repos/") === true && r.path.includes("/pulls")).map((r) => `${r.method} ${r.path}`);
+    const security = async (w: Awaited<ReturnType<typeof world>>) => {
+      await saveScan(w.paths.stateDir, scan(ALL_RAN));
+      return w.report("security", await w.file([REVIEW_FINDING]));
+    };
+
+    it("reads no linked PRs, and reads the PR only before the body write", async () => {
+      const w = await world();
+      await w.clerkRead();
+      w.clock.advance(LINKED_CACHE_MS - 1);
+      const result = await security(w);
+      expect(result).toEqual({ output: expect.stringContaining("klyro/security is success on o/r#10 at aaaaaaa"), failed: false });
+      expect(linkedReads(w.gh)).toBe(0);
+      expect(pullReads(w.gh)).toEqual(["GET /repos/o/r/pulls/10", "PATCH /repos/o/r/pulls/10"]);
+    });
+
+    it("reads the linked PRs once it is 2 minutes and 1 ms old", async () => {
+      const w = await world();
+      await w.clerkRead();
+      w.clock.advance(LINKED_CACHE_MS + 1);
+      expect((await security(w)).failed).toBe(false);
+      expect(linkedReads(w.gh)).toBe(1);
+    });
+
+    it("reads the linked PRs when the worktree is at another head, and refuses as today", async () => {
+      const w = await world({ localHead: "c".repeat(40) });
+      await w.clerkRead();
+      await expect(security(w)).rejects.toThrow(/this worktree is at ccccccc but o\/r#10 is at aaaaaaa/);
+      expect(linkedReads(w.gh)).toBe(1);
+    });
+
+    it("reads the linked PRs when the cached head is not the worktree's", async () => {
+      const w = await world();
+      await w.clerkRead({ headSha: "c".repeat(40) });
+      expect((await security(w)).failed).toBe(false);
+      expect(linkedReads(w.gh)).toBe(1);
+    });
+
+    it("does not use a cached PR by another author", async () => {
+      const w = await world();
+      await w.clerkRead({ author: "mallory" });
+      expect((await security(w)).failed).toBe(false);
+      expect(linkedReads(w.gh)).toBe(1);
+    });
+
+    it("does not use a cached PR in another repo than the ticket's", async () => {
+      const w = await world();
+      await w.clerkRead({ ref: parseChangeRef("x/y#10"), url: "https://github.com/x/y/pull/10" });
+      expect((await security(w)).failed).toBe(false);
+      expect(linkedReads(w.gh)).toBe(1);
+      expect(pullReads(w.gh)).not.toContain("GET /repos/x/y/pulls/10");
+    });
+
+    it("refuses a PR retargeted since the clerk's read, before the body write", async () => {
+      const w = await world();
+      await w.clerkRead();
+      const pull = w.gh.pulls[0];
+      if (pull === undefined) throw new Error("no pull");
+      pull.baseRefName = "release";
+      const before = pull.body;
+      await expect(security(w)).rejects.toThrow("o/r#10 was retargeted to release meanwhile; report again");
+      expect(pull.body).toBe(before);
+      expect(w.gh.statuses).toEqual([]);
+    });
+
+    it("still refuses a head that moved after the clerk's read, with today's message", async () => {
+      const w = await world();
+      await w.clerkRead();
+      const pull = w.gh.pulls[0];
+      if (pull === undefined) throw new Error("no pull");
+      pull.headRefOid = "e".repeat(40);
+      const before = pull.body;
+      await expect(security(w)).rejects.toThrow("o/r#10 got a new push meanwhile (eeeeeee); check and report that head");
+      expect(pull.body).toBe(before);
+      expect(w.gh.statuses).toEqual([]);
+    });
+
+    it("is not used by a scenario report", async () => {
+      const w = await world({ issue: briefWith(SCENARIO) });
+      await w.clerkRead();
+      expect((await w.scenario(await w.scenarioFile([PASSED]))).failed).toBe(false);
+      expect(linkedReads(w.gh)).toBe(1);
+    });
+  });
 
   it("records settled findings in the PR body and sets the status on the head", async () => {
     const w = await world();

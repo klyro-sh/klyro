@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { statSync } from "node:fs";
+import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -9,6 +10,7 @@ import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue } from "../src/github/issues.js";
 import { fetchLinkedPulls, fetchPullFiles, readPull, squashMerge } from "../src/github/pulls.js";
+import { getLinked } from "../src/github/linked-cache.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { createTrackers } from "../src/tracker/registry.js";
 import { jobSpecs } from "../src/install.js";
@@ -3627,6 +3629,68 @@ describe("check runs from the owner's Klyro GitHub App", () => {
         expect(linked.length).toBeGreaterThan(0);
         for (const request of linked) expect(request.variables).toMatchObject(expected);
       }
+    });
+
+    describe("the linked pull request cache it writes", () => {
+      /** A clerk createClerk builds, on a track of tickets in review, each with one PR. */
+      async function built(tickets: number[], options: { dryRun?: boolean; failOn?: number } = {}) {
+        const gh = new FakeGitHub();
+        const paths = await tempPaths();
+        const clock = new FakeClock();
+        await mkdir(paths.configDir, { recursive: true });
+        await writeFile(paths.configFile, JSON.stringify({}));
+        gh.addIssue(TRACK, { labels: ["klyro:track"], subIssues: tickets.map((n) => `o/r#${n}`) });
+        for (const n of tickets) {
+          gh.addIssue(`o/r#${n}`, { labels: ["klyro:review"], body: briefed(`o/r#${n}`) });
+          gh.addPull(`o/r#${10 + n}`, { closes: [`o/r#${n}`] });
+        }
+        await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(clock.now()));
+        const fetch: typeof gh.fetch = async (input, init) => {
+          // One ticket's linked PR read fails, as a GitHub error would.
+          if (options.failOn !== undefined && typeof init?.body === "string" && init.body.includes("KlyroLinkedPulls") && init.body.includes(`"number":${options.failOn}`)) {
+            return new Response(JSON.stringify({ data: null, errors: [{ message: "Something went wrong" }] }), { status: 200, headers: { "content-type": "application/json" } });
+          }
+          return gh.fetch(input, init);
+        };
+        const clerk = await createClerk(
+          { env: { GITHUB_TOKEN: "t" }, paths, run: fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run, github: { fetch, throttle: false }, clock },
+          options.dryRun === true ? { dryRun: true } : {},
+        );
+        return { gh, paths, clock, clerk };
+      }
+      const cached = (cacheDir: string, n: number, now: number) => getLinked(cacheDir, parseTicketRef(`o/r#${n}`), now);
+      const files = async (cacheDir: string) => readdir(join(cacheDir, "pulls")).catch(() => [] as string[]);
+
+      it("keeps one file per open ticket it read", async () => {
+        const { gh, paths, clock, clerk } = await built([2, 3]);
+        await clerk.run();
+        expect(gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").length).toBeGreaterThanOrEqual(2);
+        expect(await files(paths.cacheDir)).toHaveLength(2);
+        expect(await cached(paths.cacheDir, 2, clock.now())).toEqual([expect.objectContaining({ ref: parseChangeRef("o/r#12"), state: "open", author: "owner", headRef: "klyro/12", baseRef: "main" })]);
+        expect(await cached(paths.cacheDir, 3, clock.now())).toEqual([expect.objectContaining({ ref: parseChangeRef("o/r#13") })]);
+      });
+
+      it("writes nothing for a ticket whose read failed", async () => {
+        const { paths, clock, clerk } = await built([2, 3], { failOn: 3 });
+        await clerk.run().catch(() => undefined);
+        expect(await cached(paths.cacheDir, 3, clock.now())).toBeUndefined();
+        expect(await files(paths.cacheDir)).toHaveLength(1);
+      });
+
+      it("writes nothing on a dry run, though it reads each ticket's PRs", async () => {
+        const { gh, paths, clerk } = await built([2, 3], { dryRun: true });
+        await clerk.run();
+        expect(gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").length).toBeGreaterThanOrEqual(2);
+        expect(await files(paths.cacheDir)).toEqual([]);
+      });
+
+      it("makes the folder owner-only and each file owner-only", async () => {
+        const { paths, clerk } = await built([2]);
+        await clerk.run();
+        expect(statSync(join(paths.cacheDir, "pulls")).mode & 0o777).toBe(0o700);
+        const [name] = await files(paths.cacheDir);
+        expect(statSync(join(paths.cacheDir, "pulls", name ?? "")).mode & 0o777).toBe(0o600);
+      });
     });
 
     it("reads no App run as changes requested while GitHub holds more of the App's runs than were read", async () => {

@@ -1,8 +1,9 @@
 import { join } from "node:path";
-import type { Clock } from "../clock.js";
+import { type Clock, systemClock } from "../clock.js";
 import type { CodeHost, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
+import { getLinked } from "../github/linked-cache.js";
 import { githubParts } from "../github/refs.js";
-import { type ChangeRef, formatChangeRef, formatTicketRef, parseTicketRef, sameTicket } from "../refs.js";
+import { type ChangeRef, changeRepoKey, formatChangeRef, formatTicketRef, parseTicketRef, sameTicket, ticketRepoKey } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { SessionRegistry } from "./registry.js";
 
@@ -134,6 +135,9 @@ function safeIdentifier(text: string): string {
 export interface WorkerPullDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly stateDir: string;
+  /** Klyro's cache folder, where the clerk keeps its last read of each ticket's PRs; without it the PRs are read fresh. */
+  readonly cacheDir?: string;
+  readonly clock?: Clock;
 }
 
 /**
@@ -158,6 +162,18 @@ export async function workerOpenPull(deps: WorkerPullDeps, host: Pick<CodeHost, 
   if (branch === undefined || branch === "") throw new Refusal(`Klyro has no branch on record for ${session}`);
   // Anyone can open a PR that closes the ticket; only the owner's PR from this session's branch is the worker's.
   const owner = (await host.owner()).toLowerCase();
+  if (deps.cacheDir !== undefined) {
+    // The clerk's read of the last 2 minutes names the PR when exactly one cached PR is the worker's; anything else reads fresh.
+    const cached = (await getLinked(deps.cacheDir, ticket, (deps.clock ?? systemClock).now()))?.filter(
+      (p) =>
+        p.state === "open" &&
+        p.author.toLowerCase() === owner &&
+        p.headRef === branch &&
+        p.ref.provider === ticket.provider &&
+        changeRepoKey(p.ref) === ticketRepoKey(ticket),
+    );
+    if (cached?.length === 1 && cached[0] !== undefined) return cached[0].ref;
+  }
   const mine = (await host.changesClosing(ticket)).filter(
     (p) => p.state === "open" && p.author.toLowerCase() === owner && p.headRef === branch,
   );

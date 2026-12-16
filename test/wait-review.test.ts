@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { GitHubClient } from "../src/github/client.js";
-import { parseChangeRef } from "../src/refs.js";
+import { type CachedPull, LINKED_CACHE_MS, putLinked } from "../src/github/linked-cache.js";
+import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import {
   CHECKS_GRACE_MS,
@@ -273,6 +274,64 @@ describe("workerOpenPull", () => {
 
   it("refuses when more than one of the owner's open PRs from the branch closes the ticket", async () => {
     await expect(workerOpenPull(await world({}), linkedTo(pullNode(7, "OPEN"), pullNode(6, "OPEN")))).rejects.toThrow(/more than one open PR/);
+  });
+
+  describe("with the clerk's read of the last 2 minutes", () => {
+    const clock = new FakeClock();
+    /** GitHub as `linkedTo` answers it, counting the linked PR queries. */
+    function counted(...nodes: ReturnType<typeof pullNode>[]): { host: CodeHost; linkedQueries: () => number } {
+      let queries = 0;
+      const host = new GitHubCodeHost(client((query) => {
+        if (query.includes("KlyroLinkedPulls")) queries += 1;
+        return query.includes("viewer")
+          ? { viewer: { login: "Owner" }, rateLimit: { remaining: 1, limit: 1, resetAt: "" } }
+          : { repository: { issue: { closedByPullRequestsReferences: { nodes } } } };
+      }));
+      return { host, linkedQueries: () => queries };
+    }
+    const mine = (n: number, over: Partial<CachedPull> = {}): CachedPull => ({
+      ref: parseChangeRef(`o/r#${n}`),
+      url: `https://github.com/o/r/pull/${n}`,
+      state: "open",
+      headSha: HEAD,
+      headRef: "klyro/2",
+      author: "owner",
+      baseRef: "main",
+      ...over,
+    });
+    /** A worker session whose cache holds these pulls for o/r#2, read by the clerk now. */
+    async function cachedWorld(pulls: CachedPull[] | undefined) {
+      const deps = await world({});
+      const cacheDir = await tempDir();
+      if (pulls !== undefined) await putLinked(cacheDir, parseTicketRef("o/r#2"), pulls, clock.now());
+      return { ...deps, cacheDir, clock };
+    }
+
+    it("takes the one cached PR of the worker's without reading GitHub's list", async () => {
+      const { host, linkedQueries } = counted(pullNode(7, "OPEN"));
+      const pr = await workerOpenPull(await cachedWorld([mine(5, { state: "closed" }), mine(11), mine(9, { author: "stranger" }), mine(8, { headRef: "feature" })]), host);
+      expect(pr.key).toBe("o/r#11");
+      expect(linkedQueries()).toBe(0);
+    });
+
+    it("reads GitHub's list as today with no cache, no match or two matches", async () => {
+      for (const pulls of [undefined, [mine(9, { author: "stranger" }), mine(8, { headRef: "feature" }), mine(6, { state: "merged" }), mine(4, { ref: parseChangeRef("x/y#4") })], [mine(11), mine(12)]]) {
+        const { host, linkedQueries } = counted(pullNode(5, "CLOSED"), pullNode(7, "OPEN"));
+        expect((await workerOpenPull(await cachedWorld(pulls), host)).key).toBe("o/r#7");
+        expect(linkedQueries()).toBe(1);
+      }
+      const { host, linkedQueries } = counted(pullNode(7, "OPEN"), pullNode(6, "OPEN"));
+      await expect(workerOpenPull(await cachedWorld([mine(11), mine(12)]), host)).rejects.toThrow(/more than one open PR/);
+      expect(linkedQueries()).toBe(1);
+    });
+
+    it("reads GitHub's list once the clerk's read is older than 2 minutes", async () => {
+      const deps = await cachedWorld([mine(11)]);
+      const { host, linkedQueries } = counted(pullNode(7, "OPEN"));
+      const later = new FakeClock(clock.now() + LINKED_CACHE_MS + 1);
+      expect((await workerOpenPull({ ...deps, clock: later }, host)).key).toBe("o/r#7");
+      expect(linkedQueries()).toBe(1);
+    });
   });
 });
 

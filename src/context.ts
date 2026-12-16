@@ -14,6 +14,7 @@ import { DecisionStore } from "./decisions/store.js";
 import type { Runner } from "./exec.js";
 import { EventBus } from "./events/bus.js";
 import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
+import { putLinked } from "./github/linked-cache.js";
 import { Clerk } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
@@ -476,7 +477,12 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     events: eventBus(deps),
     pulls: {
       // Only the clerk reads check runs, and only from the owner's own App.
-      linked: (ticket) => codeHostFor(hosts, ticket).changesClosing(ticket, { checksApp: config.github.checksApp.id }),
+      // Each successful read is kept a short while for the worker's own reads (src/github/linked-cache.ts); a dry run writes nothing.
+      linked: async (ticket) => {
+        const pulls = await codeHostFor(hosts, ticket).changesClosing(ticket, { checksApp: config.github.checksApp.id });
+        if (options.dryRun !== true) await putLinked(deps.paths.cacheDir, ticket, pulls, clock.now());
+        return pulls;
+      },
       merge: (pull, sha) => codeHostFor(hosts, pull).merge(pull, sha),
       closeIssue: (ref) => trackerFor(trackers, ref).closeTicket(ref),
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),

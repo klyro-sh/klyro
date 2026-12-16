@@ -105,6 +105,11 @@ export function ticketRepoKey(ref: TicketRef): string {
   return codec(ref).repoKey(ref.key);
 }
 
+/** The string two changes' repositories are equal by, the same as `ticketRepoKey` gives for a ticket there. */
+export function changeRepoKey(ref: ChangeRef): string {
+  return codec(ref).repoKey(ref.key);
+}
+
 export function ticketShortId(ref: TicketRef): string {
   return codec(ref).shortId(ref.key);
 }

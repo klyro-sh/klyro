@@ -21,7 +21,25 @@ import { numberedSteps } from "../tickets/brief.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 import { githubParts } from "../github/refs.js";
-import { formatChangeRef, formatTicketRef, parseTicketRef, type TicketRef } from "../refs.js";
+import { changeRepoKey, formatChangeRef, formatTicketRef, parseTicketRef, type TicketRef, ticketRepoKey } from "../refs.js";
+import { type CachedPull, getLinked } from "../github/linked-cache.js";
+
+/** What a report needs of its PR: the clerk's cached read holds these. */
+type ReportedPull = Pick<LinkedPull, "ref" | "url" | "headSha" | "baseRef">;
+
+/** The PR a report is for, with the worktree at its head; `cached` when the clerk's read named it. */
+interface AtHead<P extends ReportedPull> {
+  readonly host: CodeHost;
+  readonly pull: P;
+  readonly head: string;
+  readonly git: WorktreeGit;
+  readonly cached: boolean;
+}
+
+interface SignedIn {
+  readonly host: CodeHost;
+  readonly viewer: string;
+}
 
 /** `klyro check scan` and `klyro check report`: the quality gate and the scenario result a worker records before its PR is ready. */
 export function registerCheckCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
@@ -133,20 +151,50 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       await reportFindings(kind, parsed.file, ticket(), dir);
     });
 
-  /** The ticket's open PR by the owner, whose head this worktree must be at. */
-  const pullAtHead = async (ticket: TicketRef, dir: string): Promise<{ host: CodeHost; pull: LinkedPull; head: string; git: WorktreeGit }> => {
-    const host = codeHostFor(await signInCodeHosts(deps), ticket);
-    const viewer = await host.owner();
-    const pull = (await host.changesClosing(ticket)).find((p) => p.state === "open" && p.author.toLowerCase() === viewer.toLowerCase());
+  /** The ticket's open PR by the owner, read fresh from GitHub, whose head this worktree must be at. */
+  const freshPullAtHead = async (ticket: TicketRef, dir: string, signed?: SignedIn): Promise<AtHead<LinkedPull>> => {
+    const { host, viewer } = signed ?? (await signInFor(ticket));
+    const pull = (await host.changesClosing(ticket)).find((p) => p.state === "open" && p.author.toLowerCase() === viewer);
     if (pull === undefined) throw new Error(`${formatTicketRef(ticket)} has no open pull request of yours that closes it`);
+    const at = await worktreeAt(pull, dir);
+    if (at.head !== pull.headSha) {
+      throw new Error(`this worktree is at ${at.head.slice(0, 7) || "an unknown commit"} but ${formatChangeRef(pull.ref)} is at ${pull.headSha.slice(0, 7)}; push or pull first, so the report covers the PR's head`);
+    }
+    return { host, pull, ...at, cached: false };
+  };
+
+  /**
+   * The same PR for a security, review or proof report, taken from the
+   * clerk's read of the last 2 minutes (src/github/linked-cache.ts) when that
+   * read holds the viewer's own open PR in the ticket's repo at the
+   * worktree's exact head; otherwise read fresh. `publish` reads the PR from
+   * GitHub again before it writes. A scenario report always reads fresh: it
+   * needs the head's statuses, which the cache does not keep.
+   */
+  const pullAtHead = async (ticket: TicketRef, dir: string): Promise<AtHead<ReportedPull>> => {
+    const signed = await signInFor(ticket);
+    const mine = (p: CachedPull) =>
+      p.state === "open" && p.author.toLowerCase() === signed.viewer && p.ref.provider === ticket.provider && changeRepoKey(p.ref) === ticketRepoKey(ticket);
+    const cached = (await getLinked(deps.paths.cacheDir, ticket, (deps.clock ?? systemClock).now()))?.find(mine);
+    if (cached !== undefined) {
+      const at = await worktreeAt(cached, dir);
+      if (at.head === cached.headSha) return { host: signed.host, pull: cached, ...at, cached: true };
+    }
+    return freshPullAtHead(ticket, dir, signed);
+  };
+
+  /** The code host of the ticket, signed in, and the viewer's login in lower case. */
+  const signInFor = async (ticket: TicketRef): Promise<SignedIn> => {
+    const host = codeHostFor(await signInCodeHosts(deps), ticket);
+    return { host, viewer: (await host.owner()).toLowerCase() };
+  };
+
+  /** The worktree of the PR's repo at `dir`, and its HEAD; an empty head when git cannot read it. */
+  const worktreeAt = async (pull: ReportedPull, dir: string): Promise<{ head: string; git: WorktreeGit }> => {
     const pullRef = githubParts(pull.ref);
     const { git } = await openAt(workspaces.repoDir(pullRef.owner, pullRef.repo), dir);
     const local = await git(["rev-parse", "HEAD"]);
-    const head = local.stdout.trim();
-    if (local.code !== 0 || head !== pull.headSha) {
-      throw new Error(`this worktree is at ${head.slice(0, 7) || "an unknown commit"} but ${formatChangeRef(pull.ref)} is at ${pull.headSha.slice(0, 7)}; push or pull first, so the report covers the PR's head`);
-    }
-    return { host, pull, head, git };
+    return { head: local.code === 0 ? local.stdout.trim() : "", git };
   };
 
   /** Klyro's copy of the repo with the PR's head and the branches fetched from GitHub. */
@@ -166,7 +214,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
    * owner's status as without it. The clerk reads that status for a head with
    * no run from the App.
    */
-  const appClientFor = async (kind: CheckKind, pull: LinkedPull): Promise<{ readonly client?: GitHubClient; readonly notInstalledOn?: string }> => {
+  const appClientFor = async (kind: CheckKind, pull: ReportedPull): Promise<{ readonly client?: GitHubClient; readonly notInstalledOn?: string }> => {
     if (kind === "scenario") return {};
     const { config } = await loadConfig(deps.paths.configFile);
     const appId = config.github.checksApp.id;
@@ -187,7 +235,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
    * record written down.
    */
   const publish = async (
-    at: { host: CodeHost; pull: LinkedPull; head: string },
+    at: { host: CodeHost; pull: ReportedPull; head: string; cached: boolean },
     kind: CheckKind,
     block: string,
     outcome: { state: "success" | "failure"; description: string; problems: readonly string[] },
@@ -199,6 +247,8 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     try {
       const fresh = await host.readChange(pull.ref);
       if (fresh.headSha !== head) throw new Error(`${formatChangeRef(pull.ref)} got a new push meanwhile (${fresh.headSha.slice(0, 7)}); check and report that head`);
+      // The report measured its history against the cached base: a retarget since the clerk's read voids it.
+      if (at.cached && fresh.baseRef !== pull.baseRef) throw new Error(`${formatChangeRef(pull.ref)} was retargeted to ${safeText(fresh.baseRef)} meanwhile; report again`);
       await host.writeChangeBody(pull.ref, upsertQualitySection(fresh.body, kind, block));
       if (app !== undefined && kind !== "scenario") {
         await postCheckRun(app, githubParts(pull.ref), {
@@ -234,7 +284,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
    * no `## Rollback` section with text, or undefined. The problem is fixed
    * text and the level, never text from the brief or the body.
    */
-  const briefRiskProblem = async (ticket: TicketRef, at: { host: CodeHost; pull: LinkedPull }): Promise<string | undefined> => {
+  const briefRiskProblem = async (ticket: TicketRef, at: { host: CodeHost; pull: ReportedPull }): Promise<string | undefined> => {
     const { brief, problem, review, editedByOther } = await (await createTrackService(deps)).readBrief(ticket);
     if (problem !== undefined) throw new Error(`${formatTicketRef(ticket)} has a brief that cannot be read: ${problem}`);
     if (review === "untrusted" || (brief === undefined && editedByOther === true)) {
@@ -313,7 +363,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       return io.fail();
     }
     const ticket = ticketRef();
-    const at = await pullAtHead(ticket, dir);
+    const at = await freshPullAtHead(ticket, dir);
     if (file.head !== at.head) {
       throw new Error(`the scenario ran on ${file.head.slice(0, 7)} but ${formatChangeRef(at.pull.ref)} is at ${at.head.slice(0, 7)}; run it again on that head with a new helper`);
     }
