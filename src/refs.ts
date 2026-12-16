@@ -49,8 +49,6 @@ export interface RefCodec {
   fromPathSegments(segments: readonly string[]): string | undefined;
   ticketUrl(key: string): string;
   changeUrl(key: string): string;
-  /** Where the changes from one branch are listed. */
-  changesUrl(key: string, branch: string): string;
 }
 
 const CODECS: Readonly<Record<ProviderId, RefCodec>> = { github: githubRefs };
@@ -134,9 +132,4 @@ export function ticketUrl(ref: TicketRef): string {
 
 export function changeUrl(ref: ChangeRef): string {
   return codec(ref).changeUrl(ref.key);
-}
-
-/** Where the changes pushed from `branch` for this ticket are listed. */
-export function ticketChangesUrl(ref: TicketRef, branch: string): string {
-  return codec(ref).changesUrl(ref.key, branch);
 }

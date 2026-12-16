@@ -36,6 +36,14 @@ const iso = z.string().describe("ISO 8601 time");
 export const errorSchema = z.strictObject({ error: z.string() }).meta({ id: "Error" });
 
 const activity = z.strictObject({ state: z.string(), since: iso.optional(), detail: z.string().optional() }).meta({ id: "Activity" });
+const related = z
+  .strictObject({
+    kind: z.enum(["track", "ticket", "worker-session", "manager-session", "change"]),
+    label: z.string(),
+    href: z.string().optional(),
+    missing: z.string().optional(),
+  })
+  .meta({ id: "RelatedLink" });
 const sessionRow = z
   .strictObject({
     name: z.string(),
@@ -46,6 +54,7 @@ const sessionRow = z
     attach: z.string(),
     activity: activity.optional(),
     track: z.string().optional(),
+    related: z.array(related).optional(),
   })
   .meta({ id: "SessionRow" });
 const health = z
@@ -60,14 +69,6 @@ const need = z
     actions: z.array(ownerActionSchema).optional(),
   })
   .meta({ id: "NeedItem" });
-const related = z
-  .strictObject({
-    kind: z.enum(["track", "ticket", "worker-session", "change"]),
-    label: z.string(),
-    href: z.string().optional(),
-    missing: z.string().optional(),
-  })
-  .meta({ id: "RelatedLink" });
 const card = z
   .strictObject({
     ref: z.string(),

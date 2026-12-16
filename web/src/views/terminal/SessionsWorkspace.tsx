@@ -7,7 +7,7 @@ import { usePoll } from "../../usePoll";
 import { SessionTable } from "../Sessions";
 import { LiveTerminal } from "./LiveTerminal";
 import { ScreenView } from "./ScreenView";
-import { chooseSession, groupByTrack, refLinks, STORED_SESSION } from "./protocol";
+import { chooseSession, groupByTrack, paneLinks, STORED_SESSION } from "./protocol";
 import "./terminal.css";
 
 function stored(): string | null {
@@ -82,7 +82,7 @@ export function SessionsWorkspace({ remote }: { remote: boolean }) {
 
 function PaneBar({ name, row }: { name: string; row: SessionRow | undefined }) {
   const [copied, setCopied] = useState(false);
-  const links = row === undefined ? {} : refLinks(row.ref, row.role);
+  const links = row === undefined ? {} : paneLinks(row);
   const attach = row?.attach ?? `klyro session attach ${name}`;
   const copy = async () => {
     try {

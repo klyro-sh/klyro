@@ -4663,6 +4663,7 @@
               "track",
               "ticket",
               "worker-session",
+              "manager-session",
               "change"
             ]
           },
@@ -5027,6 +5028,12 @@
           },
           "track": {
             "type": "string"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedLink"
+            }
           }
         },
         "required": [

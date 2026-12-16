@@ -10,7 +10,6 @@ import {
   parseTicketRef,
   sameChange,
   sameTicket,
-  ticketChangesUrl,
   ticketFromPathSegments,
   ticketIdentity,
   ticketPathSegments,
@@ -102,7 +101,6 @@ describe("ticket and change refs", () => {
     const ticket = parseTicketRef("Octo/App#12");
     expect(ticketUrl(ticket)).toBe("https://github.com/Octo/App/issues/12");
     expect(changeUrl(parseChangeRef("Octo/App#30"))).toBe("https://github.com/Octo/App/pull/30");
-    expect(ticketChangesUrl(ticket, "klyro/12")).toBe("https://github.com/Octo/App/pulls?q=is%3Apr%20head%3Aklyro%2F12");
   });
 });
 

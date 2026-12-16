@@ -141,5 +141,4 @@ export const githubRefs: RefCodec = {
   },
   ticketUrl: (key) => `${repoBase(key)}/issues/${parts(key).number}`,
   changeUrl: (key) => `${repoBase(key)}/pull/${parts(key).number}`,
-  changesUrl: (key, branch) => `${repoBase(key)}/pulls?q=${encodeURIComponent(`is:pr head:${branch}`)}`,
 };

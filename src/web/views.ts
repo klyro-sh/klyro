@@ -10,7 +10,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
-import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, ticketUrl } from "../refs.js";
+import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketUrl } from "../refs.js";
 import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
 import {
@@ -78,7 +78,7 @@ export class WebViews {
     const entries = await this.deps.registry.list();
     const [boards, sessions, health, decisions, holdsRead, pulls] = await Promise.all([
       Promise.all(entries.map((entry) => this.board(entry, options.refresh === true))),
-      this.sessionRows(),
+      this.listSessions(),
       this.checks(options.refresh === true).then((checks) => checks.map(({ name, status, detail }): HealthItem => ({ name, status, detail }))),
       this.deps.store.list(),
       this.mergeHolds(),
@@ -173,7 +173,7 @@ export class WebViews {
       at: new Date(now).toISOString(),
       needsYou,
       tracks: boards.map((board) => withRelated(withHeldReasons(withActivity(board, sessions.rows), waits, decisions), sessions.rows, pulls)),
-      sessions: sessions.rows,
+      sessions: withSessionRelated(sessions.rows, pulls),
       ...(sessions.error !== undefined ? { sessionsError: sessions.error } : {}),
       health: allHealth,
     };
@@ -253,6 +253,17 @@ export class WebViews {
   }
 
   async sessionRows(): Promise<{ rows: SessionRow[]; error?: string }> {
+    const [listed, pulls] = await Promise.all([
+      this.listSessions(),
+      this.deps.registry.list().then(
+        (entries) => this.relatedPulls(entries),
+        () => new Map<string, string>(),
+      ),
+    ]);
+    return { ...listed, rows: withSessionRelated(listed.rows, pulls) };
+  }
+
+  private async listSessions(): Promise<{ rows: SessionRow[]; error?: string }> {
     try {
       const views = await (await this.deps.sessions()).list();
       return {
@@ -446,8 +457,8 @@ function link(kind: RelatedLink["kind"], label: string, href: string): RelatedLi
 }
 
 /** A ticket's PR entry: the recorded PR when its ref parses, or why there is none. */
-function changeLink(card: TicketCard, status: TicketStatusName, pulls: ReadonlyMap<string, string>): RelatedLink {
-  const pr = pulls.get(card.ref.toLowerCase());
+function pullLink(ticket: string, pulls: ReadonlyMap<string, string>, missing: string): RelatedLink {
+  const pr = pulls.get(ticket.toLowerCase());
   if (pr !== undefined) {
     try {
       const ref = parseChangeRef(pr);
@@ -456,8 +467,56 @@ function changeLink(card: TicketCard, status: TicketStatusName, pulls: ReadonlyM
       // A ref that does not parse never becomes a link.
     }
   }
+  return { kind: "change", label: "PR", missing };
+}
+
+/** A card's PR entry; before review a missing PR is expected. */
+function changeLink(card: TicketCard, status: TicketStatusName, pulls: ReadonlyMap<string, string>): RelatedLink {
   const early = status === "new" || status === "ready" || status === "working";
-  return { kind: "change", label: "PR", missing: early ? "no PR yet" : "no PR known to Klyro" };
+  return pullLink(card.ref, pulls, early ? "no PR yet" : "no PR known to Klyro");
+}
+
+/** A track or ticket entry for a ref read from a session record, or why it is not a link. */
+function refLink(kind: "track" | "ticket", text: string, fallback: string): RelatedLink {
+  try {
+    const ref = parseTicketRef(text);
+    return link(kind, formatTicketRef(ref), ticketUrl(ref));
+  } catch {
+    return { kind, label: fallback, missing: "not a ticket ref" };
+  }
+}
+
+/** The track ref in canonical lowercase form, or undefined when it does not parse. */
+function trackKey(track: string): string | undefined {
+  try {
+    return formatTicketRef(parseTicketRef(track)).toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
+/** A session's related links: a worker's track, ticket, manager session and PR; a manager's track; none for other roles. */
+function sessionRelated(row: SessionRow, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>): RelatedLink[] {
+  if (row.role === "manager") return [refLink("track", row.ref, "Track")];
+  if (row.role !== "worker") return [];
+  const key = row.track === undefined ? undefined : trackKey(row.track);
+  const manager =
+    key === undefined
+      ? undefined
+      : rows.find((m) => m.role === "manager" && m.state !== "exited" && m.state !== "gone" && m.ref.toLowerCase() === key);
+  return [
+    row.track === undefined ? { kind: "track", label: "Track", missing: "no track recorded" } : refLink("track", row.track, "Track"),
+    refLink("ticket", row.ref, "Ticket"),
+    manager !== undefined
+      ? link("manager-session", manager.name, `/sessions?session=${encodeURIComponent(manager.name)}`)
+      : { kind: "manager-session", label: "Manager session", missing: "no manager running" },
+    pullLink(row.ref, pulls, "no PR known to Klyro"),
+  ];
+}
+
+/** Puts each session row's related links on it, in new row objects. */
+function withSessionRelated(rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>): SessionRow[] {
+  return rows.map((row) => ({ ...row, related: sessionRelated(row, rows, pulls) }));
 }
 
 /** Puts each card's related links on it, in new board objects: its track, its issue, its worker session and its PR. */

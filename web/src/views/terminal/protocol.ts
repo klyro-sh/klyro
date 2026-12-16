@@ -1,5 +1,4 @@
-import { parseTicketRef, type TicketRef, ticketChangesUrl, ticketShortId, ticketUrl } from "../../../../src/refs";
-import type { SessionRow } from "../../../../src/web/shared";
+import type { RelatedLink, SessionRow } from "../../../../src/web/shared";
 
 /** Waits between reconnects to a session's terminal; the last one repeats. */
 export const BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const;
@@ -28,18 +27,21 @@ export function screenPath(name: string, ansi: boolean): string {
   return `/api/v1/sessions/${encodeURIComponent(name)}/screen${ansi ? "?ansi=1" : ""}`;
 }
 
-/** The ticket's issue and, for a worker, its pull request (branch `klyro/<n>`), from a ref `owner/repo#n`. */
-export function refLinks(ref: string, role: string): { issue?: string; pr?: string } {
-  let ticket: TicketRef;
+/** The pane bar's links, from the server's related list: a manager's track or a worker's ticket, and the PR; only https URLs. */
+export function paneLinks(row: SessionRow): { issue?: string; pr?: string } {
+  const related: readonly RelatedLink[] = row.related ?? [];
+  const issue = httpsOnly(related.find((r) => r.kind === (row.role === "manager" ? "track" : "ticket"))?.href);
+  const pr = httpsOnly(related.find((r) => r.kind === "change")?.href);
+  return { ...(issue !== undefined ? { issue } : {}), ...(pr !== undefined ? { pr } : {}) };
+}
+
+function httpsOnly(href: string | undefined): string | undefined {
+  if (href === undefined) return undefined;
   try {
-    ticket = parseTicketRef(ref);
+    return new URL(href).protocol === "https:" ? href : undefined;
   } catch {
-    return {};
+    return undefined;
   }
-  return {
-    issue: ticketUrl(ticket),
-    ...(role === "worker" ? { pr: ticketChangesUrl(ticket, `klyro/${ticketShortId(ticket)}`) } : {}),
-  };
 }
 
 export interface TrackGroup {

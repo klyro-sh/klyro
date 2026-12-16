@@ -2,9 +2,9 @@
 // @vitest-environment-options {"url": "http://localhost:6767/sessions"}
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FINAL_TERMINAL_CLOSE, type SessionRow, TERMINAL_CLOSE } from "../../../../src/web/shared";
+import { FINAL_TERMINAL_CLOSE, type RelatedLink, type SessionRow, TERMINAL_CLOSE } from "../../../../src/web/shared";
 import { statusText } from "./LiveTerminal";
-import { backoff, chooseSession, chunks, forwardable, groupByTrack, openLink, refLinks, serverError, STORED_SESSION, terminalUrl } from "./protocol";
+import { backoff, chooseSession, chunks, forwardable, groupByTrack, openLink, paneLinks, serverError, STORED_SESSION, terminalUrl } from "./protocol";
 import { SessionsWorkspace } from "./SessionsWorkspace";
 
 // xterm.js needs a real browser's layout; the page around it is what is tested here.
@@ -25,8 +25,14 @@ const row = (name: string, role: string, ref: string, track?: string): SessionRo
   ...(track !== undefined ? { track } : {}),
 });
 
-const SESSIONS = [
-  row("klyro-worker-o-r-5-aaa", "worker", "o/r#5", "o/r#1"),
+const SESSIONS: SessionRow[] = [
+  {
+    ...row("klyro-worker-o-r-5-aaa", "worker", "o/r#5", "o/r#1"),
+    related: [
+      { kind: "ticket", label: "o/r#5", href: "https://github.com/o/r/issues/5" },
+      { kind: "change", label: "o/r#15", href: "https://github.com/o/r/pull/15" },
+    ],
+  },
   row("klyro-triage", "triage", "friction"),
   row("klyro-manager-o-r-1-bbb", "manager", "o/r#1", "o/r#1"),
   row("klyro-worker-a-b-9-ccc", "worker", "a/b#9", "a/b#2"),
@@ -46,10 +52,39 @@ describe("terminal helpers", () => {
     expect(terminalUrl({ protocol: "http:", host: "localhost:6767" }, "klyro-triage")).toBe("ws://localhost:6767/api/v1/sessions/klyro-triage/terminal");
   });
 
-  it("links a worker's ticket and pull request, and a manager's track", () => {
-    expect(refLinks("o/r#5", "worker")).toEqual({ issue: "https://github.com/o/r/issues/5", pr: "https://github.com/o/r/pulls?q=is%3Apr%20head%3Aklyro%2F5" });
-    expect(refLinks("o/r#1", "manager")).toEqual({ issue: "https://github.com/o/r/issues/1" });
-    expect(refLinks("friction", "triage")).toEqual({});
+  it("takes the pane bar's links from the server's related list, https only", () => {
+    const withRelated = (role: string, related: RelatedLink[]): SessionRow => ({ ...row("s", role, "o/r#5", "o/r#1"), related });
+    expect(
+      paneLinks(
+        withRelated("worker", [
+          { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+          { kind: "ticket", label: "o/r#5", href: "https://github.com/o/r/issues/5" },
+          { kind: "manager-session", label: "m", href: "/sessions?session=m" },
+          { kind: "change", label: "o/r#15", href: "https://github.com/o/r/pull/15" },
+        ]),
+      ),
+    ).toEqual({ issue: "https://github.com/o/r/issues/5", pr: "https://github.com/o/r/pull/15" });
+    expect(
+      paneLinks(
+        withRelated("worker", [
+          { kind: "ticket", label: "o/r#5", href: "https://github.com/o/r/issues/5" },
+          { kind: "change", label: "PR", missing: "no PR known to Klyro" },
+        ]),
+      ),
+    ).toEqual({ issue: "https://github.com/o/r/issues/5" });
+    expect(paneLinks(withRelated("worker", [{ kind: "ticket", label: "o/r#5", href: "not a url" }]))).not.toHaveProperty("issue");
+    expect(paneLinks(withRelated("manager", [{ kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" }]))).toEqual({
+      issue: "https://github.com/o/r/issues/1",
+    });
+    expect(paneLinks(row("s", "worker", "o/r#5", "o/r#1"))).toEqual({});
+    expect(
+      paneLinks(
+        withRelated("worker", [
+          { kind: "ticket", label: "o/r#5", href: "http://github.com/o/r/issues/5" },
+          { kind: "change", label: "o/r#15", href: "javascript:alert(1)" },
+        ]),
+      ),
+    ).toEqual({});
   });
 
   it("groups sessions by track, the manager first, sessions of no track last", () => {
@@ -144,7 +179,7 @@ describe("Sessions page", () => {
     expect(localStorage.getItem(STORED_SESSION)).toBe("klyro-worker-o-r-5-aaa");
     const bar = screen.getByLabelText("Session");
     expect(within(bar).getByRole("link", { name: "o/r#5" }).getAttribute("href")).toBe("https://github.com/o/r/issues/5");
-    expect(within(bar).getByRole("link", { name: "Pull request" })).toBeTruthy();
+    expect(within(bar).getByRole("link", { name: "Pull request" }).getAttribute("href")).toBe("https://github.com/o/r/pull/15");
     expect(within(bar).getByRole("button", { name: "Copy attach command" }).getAttribute("title")).toBe("klyro session attach klyro-worker-o-r-5-aaa");
     cleanup();
 

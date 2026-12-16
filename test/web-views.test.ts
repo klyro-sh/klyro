@@ -13,7 +13,7 @@ import { parseTicketRef } from "../src/refs.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackView } from "../src/tracks/service.js";
-import { nowSchema } from "../src/web/schemas.js";
+import { nowSchema, sessionsSchema } from "../src/web/schemas.js";
 import { HEALTH_TTL_MS, TRACK_TTL_MS, WebViews, safeHref } from "../src/web/views.js";
 import { activityText, changeCommand, shellQuote, type TicketCard } from "../src/web/shared.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
@@ -48,8 +48,11 @@ function trackView(tickets: Ticket[], fresh = true): TrackView {
   return { track, fresh };
 }
 
-function session(name: string, role: "manager" | "worker", ref: string, state: SessionView["state"]): SessionView {
-  return { record: { name, role, ref, cwd: "/tmp", startedAt: new Date(0).toISOString() } as SessionView["record"], state };
+function session(name: string, role: "manager" | "worker" | "triage", ref: string, state: SessionView["state"], track?: string): SessionView {
+  return {
+    record: { name, role, ref, cwd: "/tmp", startedAt: new Date(0).toISOString(), ...(track !== undefined ? { track } : {}) } as SessionView["record"],
+    state,
+  };
 }
 
 async function world() {
@@ -722,6 +725,120 @@ describe("Now view: related links", () => {
     expect(two.find((r) => r.kind === "ticket")).toStrictEqual({ kind: "ticket", label: "o/r#2", missing: "link is not https" });
     const now = await w.views.now();
     const hrefs = now.tracks.flatMap((b) => Object.values(b.columns).flatMap((cards) => cards.flatMap((c) => (c.related ?? []).flatMap((r) => (r.href !== undefined ? [r.href] : [])))));
+    expect(hrefs.length).toBeGreaterThan(0);
+    for (const href of hrefs) expect(href).toMatch(/^(https:\/\/github\.com\/|\/sessions\?session=)/);
+  });
+});
+
+describe("Sessions: related links", () => {
+  const track = parseTicketRef("o/r#1");
+  const managerTrack = { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" };
+  const workerRelated = [
+    managerTrack,
+    { kind: "ticket", label: "o/r#5", href: "https://github.com/o/r/issues/5" },
+    { kind: "manager-session", label: "klyro-manager-o-r-1", href: "/sessions?session=klyro-manager-o-r-1" },
+    { kind: "change", label: "o/r#15", href: "https://github.com/o/r/pull/15" },
+  ];
+  const noPull = { kind: "change", label: "PR", missing: "no PR known to Klyro" };
+
+  function pair(w: Awaited<ReturnType<typeof world>>) {
+    w.setSessions([session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), session("klyro-worker-o-r-5", "worker", "o/r#5", "running", "o/r#1")]);
+    w.setOpenPulls([["o/r#5", "o/r#15"]]);
+  }
+
+  const relatedOf = (rows: readonly { name: string; related?: readonly unknown[] }[], name: string) => rows.find((r) => r.name === name)?.related;
+
+  it("lists a worker's track, ticket, manager session and PR, and a manager's track", async () => {
+    const w = await world();
+    pair(w);
+    const { rows } = await w.views.sessionRows();
+    expect(relatedOf(rows, "klyro-worker-o-r-5")).toStrictEqual(workerRelated);
+    expect(relatedOf(rows, "klyro-manager-o-r-1")).toStrictEqual([managerTrack]);
+    sessionsSchema.parse({ sessions: rows });
+  });
+
+  it("puts the same links on the Now view's sessions", async () => {
+    const w = await world();
+    pair(w);
+    const now = await w.views.now();
+    expect(relatedOf(now.sessions, "klyro-worker-o-r-5")).toStrictEqual(workerRelated);
+    expect(relatedOf(now.sessions, "klyro-manager-o-r-1")).toStrictEqual([managerTrack]);
+    nowSchema.parse(now);
+  });
+
+  it("says why a link is missing, and gives a triage session none", async () => {
+    const w = await world();
+    w.setSessions([
+      session("klyro-manager-o-r-1", "manager", "o/r#1", "exited"),
+      session("klyro-worker-o-r-3", "worker", "o/r#3", "running"),
+      session("klyro-triage", "triage", "friction", "running"),
+    ]);
+    const { rows } = await w.views.sessionRows();
+    expect(relatedOf(rows, "klyro-worker-o-r-3")).toStrictEqual([
+      { kind: "track", label: "Track", missing: "no track recorded" },
+      { kind: "ticket", label: "o/r#3", href: "https://github.com/o/r/issues/3" },
+      { kind: "manager-session", label: "Manager session", missing: "no manager running" },
+      noPull,
+    ]);
+    expect(relatedOf(rows, "klyro-triage")).toStrictEqual([]);
+  });
+
+  it("finds the manager whatever the case of the worker's track", async () => {
+    const w = await world();
+    w.setSessions([session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), session("klyro-worker-o-r-5", "worker", "o/r#5", "running", "O/R#1")]);
+    const { rows } = await w.views.sessionRows();
+    const related = (relatedOf(rows, "klyro-worker-o-r-5") ?? []) as { kind: string }[];
+    expect(related.find((r) => r.kind === "manager-session")).toStrictEqual({
+      kind: "manager-session",
+      label: "klyro-manager-o-r-1",
+      href: "/sessions?session=klyro-manager-o-r-1",
+    });
+  });
+
+  it("links a worker to its ticket's merged PR", async () => {
+    const w = await world();
+    await w.events.append(track, [{ type: "merged", ticket: "o/r#6", pr: "o/r#16", detail: "merged" }]);
+    w.setSessions([session("klyro-worker-o-r-6", "worker", "o/r#6", "running", "o/r#1")]);
+    const { rows } = await w.views.sessionRows();
+    const related = (relatedOf(rows, "klyro-worker-o-r-6") ?? []) as { kind: string; href?: string }[];
+    expect(related.find((r) => r.kind === "change")?.href).toBe("https://github.com/o/r/pull/16");
+  });
+
+  it("still lists sessions when the clerk's record and the event logs cannot be read", async () => {
+    const w = await world();
+    pair(w);
+    w.failOpenPulls();
+    w.failEvents();
+    const answer = await w.views.sessionRows();
+    expect(answer.rows.map((r) => r.name)).toEqual(["klyro-manager-o-r-1", "klyro-worker-o-r-5"]);
+    expect(answer).not.toHaveProperty("error");
+    const related = (relatedOf(answer.rows, "klyro-worker-o-r-5") ?? []) as { kind: string }[];
+    expect(related.find((r) => r.kind === "change")).toStrictEqual(noPull);
+  });
+
+  it("never turns a hostile ref, track, PR or session name into a link", async () => {
+    const w = await world();
+    const name = "klyro-manager-o-r-1&x=//evil#a";
+    w.setSessions([
+      session("klyro-worker-evil", "worker", "javascript:alert(1)", "running", "https://evil.example/o/r/issues/1"),
+      session("klyro-manager-evil", "manager", "javascript:alert(1)", "running"),
+      session(name, "manager", "o/r#1", "running"),
+      session("klyro-worker-o-r-5", "worker", "o/r#5", "running", "o/r#1"),
+    ]);
+    w.setOpenPulls([["o/r#5", "javascript:alert(1)"]]);
+    const { rows } = await w.views.sessionRows();
+    const evil = (relatedOf(rows, "klyro-worker-evil") ?? []) as { kind: string }[];
+    expect(evil.find((r) => r.kind === "track")).toStrictEqual({ kind: "track", label: "Track", missing: "not a ticket ref" });
+    expect(evil.find((r) => r.kind === "ticket")).toStrictEqual({ kind: "ticket", label: "Ticket", missing: "not a ticket ref" });
+    expect(relatedOf(rows, "klyro-manager-evil")).toStrictEqual([{ kind: "track", label: "Track", missing: "not a ticket ref" }]);
+    const five = (relatedOf(rows, "klyro-worker-o-r-5") ?? []) as { kind: string }[];
+    expect(five.find((r) => r.kind === "change")).toStrictEqual(noPull);
+    expect(five.find((r) => r.kind === "manager-session")).toStrictEqual({
+      kind: "manager-session",
+      label: name,
+      href: "/sessions?session=klyro-manager-o-r-1%26x%3D%2F%2Fevil%23a",
+    });
+    const hrefs = rows.flatMap((r) => (r.related ?? []).flatMap((l) => (l.href !== undefined ? [l.href] : [])));
     expect(hrefs.length).toBeGreaterThan(0);
     for (const href of hrefs) expect(href).toMatch(/^(https:\/\/github\.com\/|\/sessions\?session=)/);
   });

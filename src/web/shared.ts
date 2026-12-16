@@ -35,9 +35,9 @@ export interface NeedItem {
   readonly actions?: readonly OwnerAction[];
 }
 
-/** One thing a ticket links to, or why that link is missing. */
+/** One thing a ticket or session links to, or why that link is missing. */
 export interface RelatedLink {
-  readonly kind: "track" | "ticket" | "worker-session" | "change";
+  readonly kind: "track" | "ticket" | "worker-session" | "manager-session" | "change";
   readonly label: string;
   /** A Klyro route (starts with one `/`) or an https URL from the tracker or code host. Exactly one of `href` and `missing` is set. */
   readonly href?: string;
@@ -136,6 +136,8 @@ export interface SessionRow {
   readonly activity?: ActivityJson;
   /** The track it works for, as `owner/repo#n`: a manager's own ref, a worker's track when the runner started it. */
   readonly track?: string;
+  /** What this session links to; the Now and Sessions views always set it. */
+  readonly related?: readonly RelatedLink[];
 }
 
 export interface NowView {
