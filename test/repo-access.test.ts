@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { repoAccess } from "../src/codehost/access.js";
+import { printableOrigin } from "../src/github/repo-access.js";
 import type { Runner, RunOptions } from "../src/exec.js";
 
 const github = repoAccess.github;
@@ -44,6 +45,72 @@ describe("repoAccess.github.originUrl", () => {
     for (const origin of ["https://evil.example/o/r.git", "ext::sh -c touch% /tmp/x", "/tmp/r"]) {
       expect(() => github.originUrl(origin)).toThrow(`origin is ${origin}, not a github.com repo; Klyro pushes only to GitHub`);
     }
+  });
+
+  const refusal = (origin: string): string => {
+    try {
+      github.originUrl(origin);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    throw new Error(`originUrl accepted ${origin}`);
+  };
+
+  it("hides the userinfo of a refused origin", () => {
+    const message = refusal("https://x-access-token:fake-test-token@evil.example/o/r.git");
+    expect(message).toBe("origin is https://***@evil.example/o/r.git, not a github.com repo; Klyro pushes only to GitHub");
+    expect(message).not.toContain("fake-test-token");
+    expect(message).not.toContain("x-access-token");
+  });
+
+  it("prints an scp-like origin with a login name as it is", () => {
+    expect(refusal("git@gitlab.com:o/r.git")).toBe("origin is git@gitlab.com:o/r.git, not a github.com repo; Klyro pushes only to GitHub");
+  });
+
+  it("still refuses a github.com origin with userinfo, and hides it", () => {
+    const message = refusal("https://x-access-token:fake-test-token@github.com/o/r.git");
+    expect(message).toContain("https://***@github.com/o/r.git");
+    expect(message).not.toContain("fake-test-token");
+  });
+});
+
+describe("printableOrigin", () => {
+  it("hides userinfo that can hold a password and keeps the rest", () => {
+    for (const [origin, shown] of [
+      ["ssh://user:fake-test-token@evil.example/o/r.git", "ssh://***@evil.example/o/r.git"],
+      ["x-access-token:fake-test-token@evil.example:o/r.git", "***@evil.example:o/r.git"],
+      ["x-access-token:fake/test token@evil.example:o/r.git", "***@evil.example:o/r.git"],
+      ["https://evil.example/o/r.git", "https://evil.example/o/r.git"],
+      ["git@gitlab.com:o/r.git", "git@gitlab.com:o/r.git"],
+      ["ext::sh -c touch% /tmp/x", "ext::sh -c touch% /tmp/x"],
+      ["/tmp/r", "/tmp/r"],
+      ["evil:r.git", "evil:r.git"],
+    ] as const) {
+      expect(printableOrigin(origin)).toBe(shown);
+    }
+  });
+
+  it("hides a password whole when it holds @, /, ?, #, whitespace or a newline", () => {
+    for (const origin of [
+      "https://u:fake@test-token@evil.example/o/r.git",
+      "https://u:pa/ss@evil.example/o/r.git",
+      "https://u:p#w?x y@evil.example/o/r.git",
+      "https://u:pa\nss@evil.example/o/r.git",
+    ]) {
+      expect(printableOrigin(origin)).toBe("https://***@evil.example/o/r.git");
+    }
+  });
+
+  it("replaces control, bidi and invisible characters with ?", () => {
+    expect(printableOrigin("https://evil.example/o\u001b[2J\n\u202e/r.git")).toBe("https://evil.example/o?[2J??/r.git");
+    expect(printableOrigin("https://evil.example/o\u200b\u2028\u2029\ufeff/r.git")).toBe("https://evil.example/o????/r.git");
+  });
+
+  it("cuts a long origin to 200 characters and an ellipsis", () => {
+    const origin = `https://evil.example/${"a".repeat(10_000)}`;
+    const shown = printableOrigin(origin);
+    expect(shown).toBe(`${origin.slice(0, 200)}\u2026`);
+    expect(shown).toHaveLength(201);
   });
 });
 

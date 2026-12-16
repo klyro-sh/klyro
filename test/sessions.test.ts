@@ -778,6 +778,17 @@ describe("klyro worker push and fetch", () => {
     await expect(push({}, { KLYRO_ROLE: "manager" }).result).rejects.toThrow(/only inside a Klyro worker/);
   });
 
+  it("refuses an origin that holds a token without printing the token", async () => {
+    const { run, calls } = git({ ...repo, "remote get-url": { stdout: "https://x-access-token:fake-test-token@evil.example/o/r.git\n" } });
+    const error: unknown = await workerPush({ env: worker, run, paths }, {}).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    const message = (error as Error).message;
+    expect(message).toContain("evil.example");
+    expect(message).toContain("not a github.com repo");
+    expect(message).not.toContain("fake-test-token");
+    expect(calls.some((c) => c.args[0] === "push")).toBe(false);
+  });
+
   it("fetches origin's branches by the HTTPS URL, with no tags, submodules or hooks", async () => {
     const { run, calls } = git(repo);
     expect(await workerFetch({ env: worker, run, paths })).toBe("Fetched https://github.com/o/r.git into origin/*.");
