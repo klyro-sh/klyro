@@ -464,6 +464,11 @@ function unknownRuntime(config: KlyroConfig): string | undefined {
   return undefined;
 }
 
+/** The first value that is not undefined; null counts as set. */
+function firstSet<T>(...values: [...(T | undefined)[], T]): T {
+  return values.find((value) => value !== undefined) as T;
+}
+
 /** A configured runtime's kind and its settings, resolved. */
 export type RuntimeEntry = { readonly kind: RuntimeKind } & ClaudeCodeSettings;
 
@@ -483,7 +488,8 @@ export function runtimeEntries(config: KlyroConfig): Readonly<Record<string, Run
     entries[id] = {
       kind: entry.kind,
       command: entry.command ?? legacy.claude ?? CLAUDE_CODE_DEFAULTS.command,
-      permissionMode: entry.permissionMode !== undefined ? entry.permissionMode : legacy.permissionMode !== undefined ? legacy.permissionMode : CLAUDE_CODE_DEFAULTS.permissionMode,
+      // Not ??: a null permission mode is a value the owner set, and must not fall through.
+      permissionMode: firstSet(entry.permissionMode, legacy.permissionMode, CLAUDE_CODE_DEFAULTS.permissionMode),
       plugin: entry.plugin ?? legacy.plugin ?? CLAUDE_CODE_DEFAULTS.plugin,
     };
   }

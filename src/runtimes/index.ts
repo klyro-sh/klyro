@@ -26,10 +26,13 @@ export function resolveRuntime(config: KlyroConfig, id: string): KnownRuntime {
 /**
  * The runtime id a session role uses: its own `runtime`, else
  * `defaultRuntime`. The triage's null runtime uses the manager's, as its
- * model and effort do, and a small worker runs on the worker's.
+ * model and effort do.
+ *
+ * @param _size A worker's size, taken so callers pass what they pass to
+ *   `sessionParams`. It never changes the answer: a small worker has no
+ *   runtime of its own and runs on the worker's.
  */
-export function roleRuntime(config: KlyroConfig, role: "manager" | "worker" | "triage", size?: "small"): string {
-  void size;
+export function roleRuntime(config: KlyroConfig, role: "manager" | "worker" | "triage", _size?: "small"): string {
   const { sessions } = config;
   if (role === "triage") return sessions.triage.runtime ?? sessions.manager.runtime ?? config.defaultRuntime;
   return sessions[role].runtime ?? config.defaultRuntime;
