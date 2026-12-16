@@ -823,7 +823,8 @@ export class TrackRun {
     }
     // The extras of Klyro's own repo apply when either the PR's or the ticket's repo is it.
     const extra = this.deps.sensitivePaths ?? [];
-    const sensitive = new Set([...sensitiveFiles(changeRepo(pull.ref), kept.names, extra), ...sensitiveFiles(ticketRepo(ticket.ref), kept.names, extra)]);
+    const repos = new Set([changeRepo(pull.ref).toLowerCase(), ticketRepo(ticket.ref).toLowerCase()]);
+    const sensitive = new Set([...repos].flatMap((repo) => sensitiveFiles(repo, kept.names, extra)));
     return {
       dependencies: holdDependencies && changes !== undefined ? changes.changes : [],
       sensitive: kept.names.filter((name) => sensitive.has(name)),
