@@ -448,7 +448,7 @@ function sessionActions(row: Pick<SessionRow, "name" | "role">, ids: readonly Se
 function withActivity(board: TrackBoard, rows: readonly SessionRow[]): TrackBoard {
   const decorate = (status: TicketStatusName) =>
     board.columns[status].map((card): TicketCard => {
-      const row = rows.find((r) => r.role === "worker" && r.ref.toLowerCase() === card.ref.toLowerCase() && r.state !== "exited" && r.state !== "gone");
+      const row = rows.find((r) => r.role === "worker" && r.ref.toLowerCase() === card.ref.toLowerCase() && isLive(r));
       if (row?.activity !== undefined) return { ...card, activity: row.activity };
       return status === "working" ? { ...card, activity: { state: "no-worker" } } : card;
     });
@@ -466,6 +466,16 @@ export function safeHref(href: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Whether a session row is still running: not exited and not gone. */
+function isLive(row: SessionRow): boolean {
+  return row.state !== "exited" && row.state !== "gone";
+}
+
+/** The link to a session's row on the Sessions page, its name encoded so it cannot change the route. */
+function sessionLink(kind: "worker-session" | "manager-session", row: SessionRow): RelatedLink {
+  return link(kind, row.name, `/sessions?session=${encodeURIComponent(row.name)}`);
 }
 
 /** A link entry whose href passed `safeHref`, or the reason it was dropped. */
@@ -526,12 +536,12 @@ function sessionRelated(row: SessionRow, rows: readonly SessionRow[], pulls: Rea
   const manager =
     key === undefined
       ? undefined
-      : rows.find((m) => m.role === "manager" && m.state !== "exited" && m.state !== "gone" && trackKey(m.ref) === key);
+      : rows.find((m) => m.role === "manager" && isLive(m) && trackKey(m.ref) === key);
   return [
     row.track === undefined ? { kind: "track", label: "Track", missing: "no track recorded" } : refLink("track", row.track, "Track"),
     refLink("ticket", row.ref, "Ticket"),
     manager !== undefined
-      ? link("manager-session", manager.name, `/sessions?session=${encodeURIComponent(manager.name)}`)
+      ? sessionLink("manager-session", manager)
       : { kind: "manager-session", label: "Manager session", missing: "no manager running" },
     pullLink(row.ref, pulls, "no PR known to Klyro"),
   ];
@@ -539,9 +549,9 @@ function sessionRelated(row: SessionRow, rows: readonly SessionRow[], pulls: Rea
 
 /** The worker-session entry of a ticket: its live worker's session, or why there is none. */
 function workerLink(ref: string, rows: readonly SessionRow[]): RelatedLink {
-  const row = rows.find((r) => r.role === "worker" && r.ref.toLowerCase() === ref.toLowerCase() && r.state !== "exited" && r.state !== "gone");
+  const row = rows.find((r) => r.role === "worker" && r.ref.toLowerCase() === ref.toLowerCase() && isLive(r));
   return row !== undefined
-    ? link("worker-session", row.name, `/sessions?session=${encodeURIComponent(row.name)}`)
+    ? sessionLink("worker-session", row)
     : { kind: "worker-session", label: "Worker session", missing: "no worker running" };
 }
 
@@ -560,17 +570,17 @@ function ticketNeedRelated(track: string, ticket: string | undefined, rows: read
 function sessionNeedRelated(row: SessionRow, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>): RelatedLink[] {
   if (row.role !== "worker" && row.role !== "manager") return [];
   const kind = row.role === "worker" ? "worker-session" : "manager-session";
-  return [link(kind, row.name, `/sessions?session=${encodeURIComponent(row.name)}`), ...sessionRelated(row, rows, pulls)];
+  return [sessionLink(kind, row), ...sessionRelated(row, rows, pulls)];
 }
 
 /** A manager check's links: the track and its live manager session. */
 function managerNeedRelated(entry: TrackEntry, rows: readonly SessionRow[]): RelatedLink[] {
   const key = formatTicketRef(entry.ref).toLowerCase();
-  const row = rows.find((r) => r.role === "manager" && r.state !== "exited" && r.state !== "gone" && trackKey(r.ref) === key);
+  const row = rows.find((r) => r.role === "manager" && isLive(r) && trackKey(r.ref) === key);
   return [
     link("track", formatTicketRef(entry.ref), ticketUrl(entry.ref)),
     row !== undefined
-      ? link("manager-session", row.name, `/sessions?session=${encodeURIComponent(row.name)}`)
+      ? sessionLink("manager-session", row)
       : { kind: "manager-session", label: "Manager session", missing: "no manager running" },
   ];
 }
