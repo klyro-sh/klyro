@@ -334,8 +334,9 @@ export class WebViews {
    */
   private async relatedPulls(entries: readonly TrackEntry[]): Promise<Map<string, string>> {
     const pulls = new Map<string, string>();
-    for (const entry of entries) {
-      const events = await this.deps.events.read(entry.ref).catch(() => []);
+    // Read in parallel; the logs are applied in registry order, so a later track's event still wins.
+    const logs = await Promise.all(entries.map((entry) => this.deps.events.read(entry.ref).catch(() => [])));
+    for (const events of logs) {
       for (const event of events) {
         if (event.type === "merged" && event.ticket !== undefined && event.pr !== undefined) pulls.set(event.ticket.toLowerCase(), event.pr);
       }
