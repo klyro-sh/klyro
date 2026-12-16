@@ -2173,6 +2173,15 @@ describe("clerk", () => {
       expect(await sentNow.sent()).toHaveProperty([done]);
     });
 
+    it("marks a failing head done on a PR the clerk blocks before its checks (several tickets, another base)", async () => {
+      for (const fields of [{ closes: ["o/r#2", "o/r#3"] }, { baseRef: "develop" }]) {
+        const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:review"] });
+        w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "FAILURE", ...fields });
+        await w.clerk().run();
+        expect((await w.state.read()).sent, JSON.stringify(fields)).toHaveProperty([`checks-done:o/r#10:${HEAD}`]);
+      }
+    });
+
     it("re-runs a runner-less macOS loss once, and holds ci-failed that run", async () => {
       const { ci, once, sent, failed } = await ciWorld(LOST);
       const report = await once();

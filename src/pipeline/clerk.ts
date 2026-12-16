@@ -834,6 +834,11 @@ export class TrackRun {
     const key = pr.toLowerCase();
     const atHead = `${key}:${pull.headSha}`;
 
+    // A blocked PR sends no ci-failed and has no macOS re-run, so a worker's ci wait on it is due once its checks failed.
+    const blocked = () => {
+      if (pull.checks === "failure") this.state.sent[`checks-done:${atHead}`] ??= this.now;
+      return this.notReady(key);
+    };
     if (pull.closesCount > 1) {
       this.emit(`merge-blocked:several:${key}`, {
         type: "merge-blocked",
@@ -841,7 +846,7 @@ export class TrackRun {
         pr,
         detail: `${pr} closes ${pull.closesCount} issues; Klyro merges only a PR that closes one ticket, so each ticket's merge rules apply`,
       });
-      return this.notReady(key);
+      return blocked();
     }
     if (pull.defaultBranch === "" || pull.baseRef !== pull.defaultBranch) {
       this.emit(`merge-blocked:base:${key}:${pull.baseRef}`, {
@@ -850,7 +855,7 @@ export class TrackRun {
         pr,
         detail: `${pr} targets ${pull.baseRef}, not the default branch ${pull.defaultBranch || "(unknown)"}; Klyro merges only into the default branch`,
       });
-      return this.notReady(key);
+      return blocked();
     }
     // After the early returns: activity seen on a run that leaves before the emit would be stored as seen and never sent.
     const activity = this.reviewActivity(key, pull);
