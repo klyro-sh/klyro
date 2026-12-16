@@ -99,8 +99,6 @@ export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
   if (snapshot.state !== "open") return { kind: snapshot.state, snapshot };
   if (approvedOnHead(snapshot)) return { kind: "approved", snapshot };
   if (ended) return { kind: "timeout", snapshot };
-  if (snapshot.state !== "open") return { kind: snapshot.state, snapshot };
-  if (approvedOnHead(snapshot)) return { kind: "approved", snapshot };
   // Reviews there before the wait began never count; a reviewer's later ones on the same head do.
   const before = new Set(snapshot.reviews.map((r) => r.id));
   let previous: string | undefined;
