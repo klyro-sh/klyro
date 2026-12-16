@@ -96,8 +96,8 @@ export function parsePanel(body: string): ReviewFinding[] | undefined {
   const seen = new Set<string>();
   const out: ReviewFinding[] = [];
   let passed = false;
-  for (const line of states) {
-    const data = STATE_LINE.exec(line)?.[2];
+  for (const stateLine of states) {
+    const data = STATE_LINE.exec(stateLine)?.[2];
     if (data === undefined) continue;
     let parsed: unknown;
     try {
@@ -115,13 +115,13 @@ export function parsePanel(body: string): ReviewFinding[] | undefined {
       if (!FINDING_ID.test(id) || seen.has(id)) continue;
       seen.add(id);
       if (status !== "open" && status !== "upheld") continue;
-      const line = locations.get(`${id}\n${file}`);
+      const lineNumber = locations.get(`${id}\n${file}`);
       out.push({
         id,
         severity: severityOf(severity),
         title: shown(title),
         file: shown(file),
-        ...(line !== undefined ? { line } : {}),
+        ...(lineNumber !== undefined ? { line: lineNumber } : {}),
         contested: status === "upheld",
       });
     }
