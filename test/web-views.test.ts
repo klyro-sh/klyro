@@ -694,6 +694,8 @@ describe("Now view: related links", () => {
 
   it("still answers when the track's event log cannot be read", async () => {
     const w = await world();
+    await w.events.append(track, [{ type: "merged", ticket: "o/r#6", pr: "o/r#16", detail: "merged" }]);
+    expect(change(await relatedOf(w, "o/r#6"))?.href).toBe("https://github.com/o/r/pull/16");
     w.failEvents();
     expect(change(await relatedOf(w, "o/r#6"))).toStrictEqual({ kind: "change", label: "PR", missing: "no PR known to Klyro" });
   });
