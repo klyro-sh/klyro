@@ -19,7 +19,7 @@ import { digestOf, MAX_EVIDENCE, MAX_FACT } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
-import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
+import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, MACOS_WAIT_MS, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { QUIET_MS } from "../src/sessions/activity.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
@@ -2199,6 +2199,34 @@ describe("clerk", () => {
       await once();
       expect(ci.reruns).toEqual([7]);
       expect(await failed()).toEqual([]);
+    });
+
+    it("holds ci-failed for an incomplete run only up to MACOS_WAIT_MS, then sends it once", async () => {
+      const { w, ci, once, failed } = await ciWorld(run([job("Full check (ubuntu-latest)", { status: "in_progress", conclusion: null })], { status: "in_progress" }));
+      await once();
+      expect(await failed()).toEqual([]);
+      w.clock.advance(MACOS_WAIT_MS - 120_000);
+      await once();
+      expect(await failed()).toEqual([]);
+      const report = await once();
+      expect(report.notes).toContain("o/r#10: its ci.yml run has not completed in 60 minutes; ci-failed sent without waiting longer");
+      expect(await failed()).toHaveLength(1);
+      const later = await once();
+      expect(later.notes.filter((n) => n.includes("has not completed"))).toEqual([]);
+      expect(await failed()).toHaveLength(1);
+      expect(ci.reruns).toEqual([]);
+    });
+
+    it("bounds the wait for attempt 2 after a re-run too", async () => {
+      const { w, ci, once, failed } = await ciWorld(LOST);
+      await once();
+      ci.answer = LOST;
+      await once();
+      expect(await failed()).toEqual([]);
+      w.clock.advance(MACOS_WAIT_MS);
+      await once();
+      expect(await failed()).toHaveLength(1);
+      expect(ci.reruns).toEqual([7]);
     });
 
     it("lets ci-failed go out as before for any other failure, reading once per head", async () => {

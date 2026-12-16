@@ -177,7 +177,7 @@ export interface CiJob {
   readonly url: string;
 }
 
-/** The newest run of the repo's `ci.yml` workflow on a head, with its jobs. */
+/** The newest run of the repo's CI workflow on a head, with its jobs. */
 export interface CiRun {
   readonly id: number;
   /** `queued`, `in_progress`, `completed` and the like. */
@@ -207,7 +207,7 @@ export interface CodeHost {
    * needs a provider-neutral repo id (#161).
    */
   branchProtection(owner: string, repo: string): Promise<BranchProtection>;
-  /** The newest `ci.yml` run on headSha with its jobs; undefined when the repo has no such run. */
+  /** The newest run of the repo's CI workflow on headSha with its jobs; undefined when the repo has no such run. */
   ciJobs?(change: ChangeRef, headSha: string): Promise<CiRun | undefined>;
   /** Re-runs the failed and cancelled jobs of a CI run. */
   rerunFailedJobs?(change: ChangeRef, runId: number): Promise<void>;

@@ -123,6 +123,9 @@ export function errorReason(error: unknown): string {
  */
 const MANAGER_LISTENING: ReadonlySet<string> = new Set(["working", "idle", "quiet", "retrying"]);
 
+/** How long the macOS re-run holds `ci-failed` while the head's ci.yml run has not completed. */
+export const MACOS_WAIT_MS = 60 * 60_000;
+
 /** The GitHub calls the clerk makes for PRs; tests pass a fake. */
 export interface PullHost {
   linked(ticket: TicketRef): Promise<LinkedPull[]>;
@@ -677,7 +680,17 @@ export class TrackRun {
       return undefined;
     }
     // A head with no ci.yml run has no macOS job to lose: counted, so it is not read again.
-    if (run !== undefined && (run.status !== "completed" || run.attempt < attempt)) return "wait";
+    if (run !== undefined && (run.status !== "completed" || run.attempt < attempt)) {
+      // The wait is bounded: a run that never completes, or a re-run GitHub never lists, must not hold ci-failed for good.
+      const waitKey = `macos-wait:${atHead}:${attempt}`;
+      const since = this.state.sent[waitKey] ?? this.now;
+      this.state.sent[waitKey] = since;
+      if (this.now - since < MACOS_WAIT_MS) return "wait";
+      if (this.state.sent[`ci-failed:${atHead}`] === undefined) {
+        this.report.notes.push(`${pr}: its ci.yml run has not completed in ${MACOS_WAIT_MS / 60_000} minutes; ci-failed sent without waiting longer`);
+      }
+      return undefined;
+    }
     this.state.sent[readKey] = this.now;
     if (run === undefined || !runnerLess(run.jobs)) return undefined;
     const sha = pull.headSha.slice(0, 7);
