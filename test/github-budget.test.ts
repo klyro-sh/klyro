@@ -12,6 +12,7 @@ import {
   budgetFileName,
   CLIENT_FILE_CAP,
   HOOK_FILE_CAP,
+  READ_FILE_CAP,
   pruneBudget,
   readBudget,
   setBudgetCommand,
@@ -182,6 +183,27 @@ describe("appendBudget", () => {
     appendBudget(stateDir, clientEntry, NOW);
     appendBudget(stateDir, { src: "hook", cmd: "gh api", calls: 3 }, NOW);
     expect(statSync(hourFile(stateDir, NOW)).size).toBe(CLIENT_FILE_CAP);
+  });
+
+  it("never takes a file past its cap with a line, and a reader still reads a file at the cap", async () => {
+    const stateDir = await tempDir();
+    appendBudget(stateDir, clientEntry, NOW);
+    const file = hourFile(stateDir, NOW);
+    truncateSync(file, CLIENT_FILE_CAP - 10);
+    appendBudget(stateDir, clientEntry, NOW);
+    expect(statSync(file).size).toBe(CLIENT_FILE_CAP - 10);
+    truncateSync(file, CLIENT_FILE_CAP - 400);
+    appendBudget(stateDir, clientEntry, NOW);
+    expect(statSync(file).size).toBeGreaterThan(CLIENT_FILE_CAP - 400);
+    expect(statSync(file).size).toBeLessThanOrEqual(CLIENT_FILE_CAP);
+    truncateSync(file, HOOK_FILE_CAP - 10);
+    appendBudget(stateDir, { src: "hook", cmd: "gh pr", calls: 1 }, NOW);
+    expect(statSync(file).size).toBe(HOOK_FILE_CAP - 10);
+    // Writers that checked the size at once may pass the cap by a few lines; readers still read it.
+    writeFileSync(file, `${" ".repeat(CLIENT_FILE_CAP + 2000)}\n${JSON.stringify({ v: 1, at: NOW - 1000, src: "hook", cmd: "gh pr", calls: 1 })}\n`);
+    expect(await readBudget(stateDir, NOW)).toMatchObject({ calls: 1 });
+    truncateSync(file, READ_FILE_CAP + 1);
+    expect((await readBudget(stateDir, NOW)).problem).toMatch(/larger than its 4 MiB cap/);
   });
 
   it("creates the folder 700 and the hour file 600, and tightens a 755 folder", async () => {

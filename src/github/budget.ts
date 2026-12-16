@@ -18,6 +18,11 @@ export const MAX_LINE_BYTES = 512;
 export const HOOK_FILE_CAP = 2 * 1024 * 1024;
 /** Nothing more is written to an hour file this size, and readers refuse a larger one. */
 export const CLIENT_FILE_CAP = 4 * 1024 * 1024;
+/**
+ * Readers accept an hour file up to this size: a single writer never passes
+ * CLIENT_FILE_CAP, but writers that check the size at once may each add a line.
+ */
+export const READ_FILE_CAP = CLIENT_FILE_CAP + 64 * 1024;
 /** The highest count one hook line holds. */
 export const MAX_HOOK_CALLS = 1000;
 /** The window readers look at. */
@@ -122,7 +127,7 @@ function ensureBudgetDir(dir: string): boolean {
  * Appends one line to the hour file. Synchronous, so the hook can call it.
  * The file is opened append-only without following a symlink; a hook line is
  * not written once the file holds HOOK_FILE_CAP bytes, a client line once it
- * holds CLIENT_FILE_CAP. Each line is one small write in append mode, so
+ * holds CLIENT_FILE_CAP, and neither when the line would take it past its cap. Each line is one small write in append mode, so
  * concurrent writers need no lock. Never throws.
  */
 export function appendBudget(stateDir: string, entry: BudgetEntry, now: number): void {
@@ -135,7 +140,8 @@ export function appendBudget(stateDir: string, entry: BudgetEntry, now: number):
     try {
       const stat = fstatSync(fd);
       const cap = entry.src === "hook" ? HOOK_FILE_CAP : CLIENT_FILE_CAP;
-      if (!stat.isFile() || stat.size >= cap) return;
+      // The line counts against the cap, so one writer never takes the file past it.
+      if (!stat.isFile() || stat.size + Buffer.byteLength(line) > cap) return;
       writeSync(fd, line);
     } finally {
       closeSync(fd);
@@ -259,7 +265,7 @@ function readHourFile(path: string, name: string): string | undefined {
   try {
     const opened = fstatSync(fd);
     if (!opened.isFile()) throw new BudgetReadProblem(`${name} is not a plain file`);
-    if (opened.size > CLIENT_FILE_CAP) throw new BudgetReadProblem(`${name} is larger than 4 MiB`);
+    if (opened.size > READ_FILE_CAP) throw new BudgetReadProblem(`${name} is larger than its 4 MiB cap`);
     const buffer = Buffer.alloc(opened.size);
     let read = 0;
     while (read < buffer.length) {
