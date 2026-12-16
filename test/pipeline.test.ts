@@ -4732,6 +4732,15 @@ describe("clerk: carry-on lines and the nudge", () => {
     expect(await readWait(w.dir, W)).not.toHaveProperty("sentAt");
   });
 
+  it("says in a dry run only what a real run would send: nothing over a typed line", async () => {
+    const w = await ciWorld();
+    await w.clerk().run();
+    w.typing.screen = TYPED_SCREEN;
+    await stoppedWait(w, W, { on: "ci" });
+    const report = await w.clerk(true).run();
+    expect(report.actions.filter((a) => a.includes("carry on"))).toEqual([]);
+  });
+
   it("notes a carry-on send that failed, leaves no sentAt, and sends on the next run", async () => {
     const w = await ciWorld();
     await stoppedWait(w, W, { on: "ci" });

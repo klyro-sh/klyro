@@ -6,7 +6,7 @@ import type { CheckRunSummary, CiRun, LinkedPull, ReviewDecision } from "../code
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity } from "../sessions/activity.js";
 import { typedPromptText } from "../sessions/screen-redact.js";
-import { checksDoneLine, nudgeLine, readWait, reviewLine, updateWait, type Wait } from "../sessions/wait.js";
+import { checksDoneLine, nudgeLine, readWait, reviewLine, sendOnce, type Wait } from "../sessions/wait.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import type { SessionRestore } from "../sessions/restore.js";
 import { activityText, duration } from "../web/shared.js";
@@ -460,60 +460,62 @@ export class Clerk {
   }
 
   /**
-   * An idle worker: sends the one line its recorded wait is due (the checks
-   * on its head finished, or a review newer than the wait asks for changes),
-   * or else, idle REPORT_AFTER_MS with no wait while its ticket is being built
-   * or has changes requested, one nudge per idle spell. Each reads the screen
-   * right before it writes anything and sends nothing over a typed line.
-   * Fixed text and Klyro-made refs only. True when a line went out (or would,
-   * in a dry run): the worker then gets no event this run.
+   * An idle worker gets the one line its recorded wait is due, or else one
+   * nudge per idle spell. True when a line went out (or would, in a dry run):
+   * the worker then gets no event this run.
    */
   private async carryOnOrNudge(state: ClerkState, report: ClerkReport, worker: SessionView, activity: SessionActivity, info: ClerkState["tickets"][string]): Promise<boolean> {
-    const name = worker.record.name;
-    const now = this.deps.clock.now();
-    const dry = this.deps.dryRun === true;
     let wait: Wait | undefined;
     try {
-      wait = await readWait(this.deps.stateDir, name);
+      wait = await readWait(this.deps.stateDir, worker.record.name);
     } catch {
       wait = undefined;
     }
-    const screenClear = async () => {
-      const screen = await this.deps.sessions.readScreen(name, { styles: true });
-      return screen !== undefined && typedPromptText(screen) === undefined;
-    };
     if (wait !== undefined && wait.stoppedAt !== undefined && wait.sentAt === undefined && wait.on !== "compact") {
-      const line = this.carryOnLine(state, wait, info);
-      if (line === undefined) return false;
-      if (dry) {
-        report.actions.push(`would tell ${name} to carry on (${wait.on})`);
-        return true;
-      }
-      if (!(await screenClear())) return false;
-      const at = wait.at;
-      let claimed = false;
-      await updateWait(this.deps.stateDir, name, (current) => {
-        if (current.at !== at || current.sentAt !== undefined) return undefined;
-        claimed = true;
-        return { ...current, sentAt: now };
-      }).catch(() => undefined);
-      if (!claimed) return false;
-      try {
-        await this.deps.sessions.send(name, line);
-      } catch (error) {
-        await updateWait(this.deps.stateDir, name, (current) => {
-          if (current.at !== at || current.sentAt !== now) return undefined;
-          const { sentAt: _, ...rest } = current;
-          return rest;
-        }).catch(() => undefined);
-        report.notes.push(`${name}: carry-on not sent (${errorReason(error)})`);
-        return false;
-      }
-      report.actions.push(`tell ${name} to carry on (${wait.on})`);
-      return true;
+      return this.sendDueWaitLine(state, report, worker.record.name, wait, info);
     }
     // A wait that covers this turn end holds the nudge back, unless it is a compaction that is done.
     if (wait?.stoppedAt !== undefined && !(wait.on === "compact" && wait.compactedAt !== undefined)) return false;
+    return this.nudgeIdle(state, report, worker, activity, info);
+  }
+
+  /** Whether the session's screen can be read and shows no typed line; read right before anything is written. */
+  private async screenClear(name: string): Promise<boolean> {
+    const screen = await this.deps.sessions.readScreen(name, { styles: true });
+    return screen !== undefined && typedPromptText(screen) === undefined;
+  }
+
+  /**
+   * A stopped ci or review wait whose thing happened (the checks on its head
+   * finished, or a review newer than the wait asks for changes) gets its one
+   * fixed line; `sentAt` is claimed before the send and cleared if it fails.
+   */
+  private async sendDueWaitLine(state: ClerkState, report: ClerkReport, name: string, wait: Wait, info: ClerkState["tickets"][string]): Promise<boolean> {
+    const line = this.carryOnLine(state, wait, info);
+    if (line === undefined || !(await this.screenClear(name))) return false;
+    if (this.deps.dryRun === true) {
+      report.actions.push(`would tell ${name} to carry on (${wait.on})`);
+      return true;
+    }
+    try {
+      const sent = await sendOnce(this.deps.stateDir, name, wait.at, this.deps.clock.now(), (current) => current.stoppedAt !== undefined, () => this.deps.sessions.send(name, line));
+      if (!sent) return false;
+    } catch (error) {
+      report.notes.push(`${name}: carry-on not sent (${errorReason(error)})`);
+      return false;
+    }
+    report.actions.push(`tell ${name} to carry on (${wait.on})`);
+    return true;
+  }
+
+  /**
+   * A worker idle REPORT_AFTER_MS with no wait, while its ticket is being
+   * built or has changes requested, gets one nudge per idle spell, unless the
+   * watchdog already messaged it in this spell or its screen shows a typed line.
+   */
+  private async nudgeIdle(state: ClerkState, report: ClerkReport, worker: SessionView, activity: SessionActivity, info: ClerkState["tickets"][string]): Promise<boolean> {
+    const name = worker.record.name;
+    const now = this.deps.clock.now();
     if (now - activity.since < REPORT_AFTER_MS) return false;
     const building = info.status === "working" && !info.ciPending;
     const fixing = info.status === "review" && info.pull?.changesRequested === true;
@@ -524,8 +526,8 @@ export class Clerk {
     if (fixing && state.stallFixes.some((f) => f.cause === "review-finding" && f.action === "message" && f.session.toLowerCase() === name.toLowerCase() && f.at >= activity.since)) {
       return false;
     }
-    if (!(await screenClear())) return false;
-    if (dry) {
+    if (!(await this.screenClear(name))) return false;
+    if (this.deps.dryRun === true) {
       report.actions.push(`would nudge ${name}`);
       return true;
     }

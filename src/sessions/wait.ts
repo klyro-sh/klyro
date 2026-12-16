@@ -144,3 +144,30 @@ export function nudgeLine(minutes: number, ticket: string, status: string): stri
     "If you wait on something, record it with `klyro worker waiting ci|review|compact` before you end your turn; if you are stuck, ask with `klyro worker ask`."
   );
 }
+
+/**
+ * Sends a wait's one line: claims `sentAt` under the lock while `isDue` still
+ * holds for the wait recorded at `at`, then runs `send`. A failed send clears
+ * that `sentAt` again and rethrows, so a later run or call tries again.
+ * Returns false, sending nothing, when the wait is no longer due.
+ */
+export async function sendOnce(stateDir: string, session: string, at: number, now: number, isDue: (wait: Wait) => boolean, send: () => Promise<unknown>): Promise<boolean> {
+  let claimed = false;
+  await updateWait(stateDir, session, (current) => {
+    if (current.at !== at || current.sentAt !== undefined || !isDue(current)) return undefined;
+    claimed = true;
+    return { ...current, sentAt: now };
+  });
+  if (!claimed) return false;
+  try {
+    await send();
+  } catch (error) {
+    await updateWait(stateDir, session, (current) => {
+      if (current.at !== at || current.sentAt !== now) return undefined;
+      const { sentAt: _, ...rest } = current;
+      return rest;
+    }).catch(() => undefined);
+    throw error;
+  }
+  return true;
+}

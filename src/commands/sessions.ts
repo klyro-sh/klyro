@@ -11,11 +11,10 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
 import { type Role, SessionRegistry } from "../sessions/registry.js";
 import { SessionError, type SessionView } from "../sessions/service.js";
-import { peekText } from "../sessions/screen-redact.js";
+import { peekText, typedPromptText } from "../sessions/screen-redact.js";
 import { activityText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
-import { typedPromptText } from "../sessions/screen-redact.js";
-import { COMPACT_DONE_LINE, readWait, recordWait, updateWait, WAIT_KINDS, type Wait, type WaitKind } from "../sessions/wait.js";
+import { COMPACT_DONE_LINE, readWait, recordWait, sendOnce, WAIT_KINDS, type Wait, type WaitKind } from "../sessions/wait.js";
 import type { CommandIo } from "./tracks.js";
 import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, type TicketRef } from "../refs.js";
 
@@ -206,23 +205,10 @@ async function resumeWait(deps: ContextDeps, name: string, at: number): Promise<
   const service = await createSessionService(deps);
   const screen = await service.readScreen(name, { styles: true });
   if (screen === undefined || typedPromptText(screen) !== undefined) return;
-  const sentAt = clock.now();
-  let claimed = false;
-  await updateWait(deps.paths.stateDir, name, (current) => {
-    if (!due(current)) return undefined;
-    claimed = true;
-    return { ...current, sentAt };
-  });
-  if (!claimed) return;
   try {
-    await service.send(name, COMPACT_DONE_LINE);
+    await sendOnce(deps.paths.stateDir, name, at, clock.now(), due, () => service.send(name, COMPACT_DONE_LINE));
   } catch (error) {
-    // Not sent: a later compaction or the nudge tries again.
-    await updateWait(deps.paths.stateDir, name, (current) => {
-      if (current.at !== at || current.sentAt !== sentAt) return undefined;
-      const { sentAt: _, ...rest } = current;
-      return rest;
-    }).catch(() => undefined);
+    // Refused: a later compaction or the nudge tries again.
     if (!(error instanceof SessionError)) throw error;
   }
 }
