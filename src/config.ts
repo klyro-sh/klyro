@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
+import { PROVIDER_IDS, type ProviderId } from "./refs.js";
 import { REMOTE_CONTROL, type RemoteControl } from "./web/shared.js";
 
 const clockTime = z
@@ -46,6 +47,9 @@ const workerSettings = z
 
 /** The numeric id of the GitHub Actions App, whose check runs any workflow in a PR can create. */
 export const GITHUB_ACTIONS_APP_ID = 15368;
+
+/** A provider id: only one Klyro has passes, so an unknown id never reaches a provider lookup. */
+const providerId = () => z.enum(PROVIDER_IDS, { error: () => `must be a provider Klyro has: ${PROVIDER_IDS.join(", ")}` });
 
 export const configSchema = z.strictObject({
   version: z.literal(1).default(1),
@@ -218,6 +222,20 @@ export const configSchema = z.strictObject({
         .prefault({}),
     })
     .prefault({}),
+  providers: z
+    .strictObject({
+      /** The tracker every track lives in. */
+      tracker: providerId().default("github"),
+      /** The code host of every repo not in `repoCodeHosts`. */
+      codeHost: providerId().default("github"),
+      /** A repo's own code host, keyed by lowercase owner/repo, so one track may hold repos on different code hosts. */
+      repoCodeHosts: z
+        .record(z.string().regex(/^[a-z0-9-]+\/[a-z0-9._-]+$/), providerId(), {
+          error: (issue) => (issue.code === "invalid_key" ? "must be owner/repo in lowercase, such as klyro-sh/klyro" : undefined),
+        })
+        .default({}),
+    })
+    .prefault({}),
   watchdog: z
     .strictObject({
       /** Let the clerk fix a stall by itself: one message to a worker idle on a review that asks for changes, and one restart with its conversation of a worker stalled on an API error after its retries. Off: it only reports. */
@@ -323,9 +341,39 @@ export async function loadConfig(file: string): Promise<LoadedConfig> {
 }
 
 export function parseConfig(raw: unknown, file = "config"): KlyroConfig {
+  // zod drops an own `__proto__` record key without an error, so refuse one anywhere first.
+  const protoAt = findProtoKey(raw, "config");
+  if (protoAt !== undefined) throw new ConfigError(file, `${protoAt} holds a "__proto__" key, which no setting may use`);
   const result = configSchema.safeParse(raw);
   if (!result.success) throw new ConfigError(file, `\n${z.prettifyError(result.error)}`);
   return result.data;
+}
+
+/**
+ * The dotted path of the first object in `value` that holds an own
+ * `__proto__` key (an array item as its index), or undefined when none does.
+ */
+function findProtoKey(value: unknown, path: string): string | undefined {
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) {
+      const found = findProtoKey(item, `${path}.${index}`);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  if (!isPlainObject(value)) return undefined;
+  if (Object.hasOwn(value, "__proto__")) return path;
+  for (const key of Object.keys(value)) {
+    const found = findProtoKey(value[key], path === "config" ? key : `${path}.${key}`);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/** The distinct providers the config names, as tracker or code host, sorted. */
+export function providersInUse(config: KlyroConfig): ProviderId[] {
+  const { tracker, codeHost, repoCodeHosts } = config.providers;
+  return [...new Set([tracker, codeHost, ...Object.values(repoCodeHosts)])].sort();
 }
 
 /** Validates `raw` and writes it, without filling in defaults. */

@@ -6,6 +6,7 @@ import {
   getConfigValue,
   loadConfig,
   parseConfig,
+  providersInUse,
   saveConfig,
   setConfigValue,
 } from "../src/config.js";
@@ -62,6 +63,65 @@ describe("config", () => {
     expect(parseConfig({ github: { checksApp: { id: null } } }).github.checksApp.id).toBeNull();
     expect(() => parseConfig({ github: { checksApp: { id: 15368 } } })).toThrow(/not GitHub Actions' \(15368\)/);
     for (const id of [0, -1, 1.5, "abc"]) expect(() => parseConfig({ github: { checksApp: { id } } }), String(id)).toThrow(ConfigError);
+  });
+
+  it("defaults every provider to github, with no repo on its own code host", () => {
+    const defaults = { tracker: "github", codeHost: "github", repoCodeHosts: {} };
+    expect(parseConfig({}).providers).toEqual(defaults);
+    expect(parseConfig({ maxWorkingSessions: 2 }).providers).toEqual(defaults);
+    expect(providersInUse(parseConfig({}))).toEqual(["github"]);
+    expect(providersInUse(parseConfig({ providers: { repoCodeHosts: { "o/a": "github" } } }))).toEqual(["github"]);
+  });
+
+  it("refuses a provider Klyro does not have, naming the key", () => {
+    const cases: Array<[unknown, string]> = [
+      [{ providers: { tracker: "jira" } }, "providers.tracker"],
+      [{ providers: { codeHost: "__proto__" } }, "providers.codeHost"],
+      [{ providers: { repoCodeHosts: { "o/r": "constructor" } } }, "providers.repoCodeHosts"],
+    ];
+    for (const [raw, path] of cases) {
+      const error = configError(() => parseConfig(raw));
+      expect(error.message, path).toContain("must be a provider Klyro has: github");
+      expect(error.message, path).toContain(path);
+    }
+  });
+
+  it("takes only a lowercase owner/repo as a repo's code host key", () => {
+    for (const key of ["../x", "O/R", "o", "constructor"]) {
+      expect(configError(() => parseConfig({ providers: { repoCodeHosts: { [key]: "github" } } })).message, key).toContain(
+        "must be owner/repo in lowercase, such as klyro-sh/klyro",
+      );
+    }
+    for (const key of ["o/r", "klyro-sh/klyro.sh"]) {
+      expect(parseConfig({ providers: { repoCodeHosts: { [key]: "github" } } }).providers.repoCodeHosts).toEqual({ [key]: "github" });
+    }
+  });
+
+  it("refuses an own __proto__ key anywhere in the config, naming the object that holds it", async () => {
+    const cases: Array<[string, string]> = [
+      ['{"providers":{"repoCodeHosts":{"__proto__":"github"}}}', 'providers.repoCodeHosts holds a "__proto__" key, which no setting may use'],
+      ['{"sessions":{"agents":{"__proto__":"opus"}}}', 'sessions.agents holds a "__proto__" key'],
+      ['{"__proto__":{}}', 'config holds a "__proto__" key'],
+      ['{"qualityGate":{"requiredScanners":[{"__proto__":1}]}}', 'qualityGate.requiredScanners.0 holds a "__proto__" key'],
+    ];
+    for (const [text, message] of cases) expect(configError(() => parseConfig(JSON.parse(text))).message, text).toContain(message);
+    const paths = await tempPaths();
+    await mkdir(dirname(paths.configFile), { recursive: true });
+    await writeFile(paths.configFile, cases[0]?.[0] ?? "");
+    const error = await loadConfig(paths.configFile).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(ConfigError);
+    expect((error as Error).message.startsWith(paths.configFile)).toBe(true);
+  });
+
+  it("sets the providers with klyro config set, and refuses an unknown provider or a __proto__ repo", () => {
+    expect(setConfigValue({}, "providers.repoCodeHosts", '{"o/r":"github"}')).toEqual({ providers: { repoCodeHosts: { "o/r": "github" } } });
+    expect(configError(() => setConfigValue({}, "providers.codeHost", "gitlab")).message).toContain("must be a provider Klyro has: github");
+    expect(configError(() => setConfigValue({}, "providers.repoCodeHosts", '{"__proto__":"github"}')).message).toContain(
+      'providers.repoCodeHosts holds a "__proto__" key',
+    );
   });
 
   it("rejects unknown keys, so a typo is not silently ignored", () => {
@@ -256,3 +316,14 @@ describe("config", () => {
     expect(await readFile(paths.configFile, "utf8")).toBe(before);
   });
 });
+
+/** The ConfigError `fn` throws; fails the test when it throws nothing or something else. */
+function configError(fn: () => unknown): ConfigError {
+  try {
+    fn();
+  } catch (error) {
+    expect(error).toBeInstanceOf(ConfigError);
+    return error as ConfigError;
+  }
+  throw new Error("expected a ConfigError, but nothing was thrown");
+}

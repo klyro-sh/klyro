@@ -11,7 +11,10 @@
 import { githubRefs } from "./github/refs.js";
 export { TicketRefError } from "./github/refs.js";
 
-export type ProviderId = "github";
+/** The id of each provider Klyro has: a tracker, a code host, or both. */
+export const PROVIDER_IDS = ["github"] as const;
+/** A provider Klyro has, as config and refs name it. */
+export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 /** A ticket: an issue, for GitHub. */
 export interface TicketRef {

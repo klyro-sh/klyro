@@ -43,11 +43,12 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "claude", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "key exchange", "github", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "claude", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "key exchange", "providers", "github", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
     expect(results.find((r) => r.name === "tmux")?.detail).toBe("tmux 3.5a");
+    expect(results.find((r) => r.name === "providers")).toMatchObject({ status: "ok", detail: "tracker github, code host github; in use: github" });
   });
 
   it("warns on a tmux older than 3.2, which the web terminal needs", async () => {
@@ -330,6 +331,45 @@ describe("runDoctor", () => {
       status: "ok",
       detail: "o/lib, o/r: default branch requires a PR, an approval and status checks; bypass accepted for o/lib",
     });
+  });
+
+  it("names the providers in use and how many repos have their own code host", async () => {
+    const providers = async (config: object) => {
+      const d = await deps();
+      await mkdir(dirname(d.paths.configFile), { recursive: true });
+      await writeFile(d.paths.configFile, JSON.stringify(config));
+      return (await runDoctor(d)).find((r) => r.name === "providers");
+    };
+    expect(await providers({ providers: { repoCodeHosts: { "o/a": "github", "o/b": "github" } } })).toMatchObject({
+      status: "ok",
+      detail: "tracker github, code host github, own code host for 2 repos; in use: github",
+    });
+    expect(await providers({ providers: { repoCodeHosts: { "o/a": "github" } } })).toMatchObject({
+      status: "ok",
+      detail: "tracker github, code host github, own code host for 1 repo; in use: github",
+    });
+  });
+
+  it("checks the default providers when the config cannot be read, and still checks GitHub", async () => {
+    const d = await deps();
+    await mkdir(dirname(d.paths.configFile), { recursive: true });
+    await writeFile(d.paths.configFile, "{ nope");
+    const results = await runDoctor(d);
+    expect(results.find((r) => r.name === "providers")).toMatchObject({
+      status: "warn",
+      detail: "not read: see the config check; checking the defaults (in use: github)",
+    });
+    expect(results.find((r) => r.name === "github")).toMatchObject({ status: "ok" });
+  });
+
+  it("never prints the GitHub token in the providers checks, signed in or not", async () => {
+    const env = { GITHUB_TOKEN: "doctorSecret-test-token" };
+    for (const fetch of [fakeGraphQlFetch({ body: viewerBody }).fetch, fakeGraphQlFetch({ status: 401, body: { message: "Bad credentials" } }).fetch]) {
+      const results = await runDoctor(await deps({ env, github: { fetch, throttle: false } }));
+      expect(results.map((r) => r.name)).toContain("github");
+      expect(formatReport(results)).not.toContain("doctorSecret");
+      expect(JSON.stringify(results)).not.toContain("doctorSecret");
+    }
   });
 
   it("fails GitHub on bad credentials", async () => {

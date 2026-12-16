@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ConfigError, loadConfig } from "./config.js";
+import { ConfigError, type KlyroConfig, loadConfig, parseConfig, providersInUse } from "./config.js";
+import type { ProviderId } from "./refs.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { repoAccess } from "./codehost/access.js";
@@ -94,6 +95,12 @@ const TOOLS: ReadonlyArray<readonly [string, string, string]> = [
 /** Runs every setup check. Never throws: a check that errors reports `fail`. */
 export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
   const remote = remoteReads(deps);
+  // Read once for the providers checks; the config and sandbox checks keep their own reads.
+  const config = await loadConfig(deps.paths.configFile).then(
+    (loaded) => loaded.config,
+    () => undefined,
+  );
+  const inUse = providersInUse(config ?? parseConfig({}));
   const checks: Array<Promise<CheckResult>> = [
     guard("node", async () => checkNode(deps.nodeVersion)),
     guard("platform", async () => {
@@ -167,7 +174,8 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("stalls", () => checkStalls(deps)),
     guard("remote", () => checkRemote(deps, remote)),
     guard("key exchange", () => checkKeyExchange(deps, remote)),
-    checkGitHub(deps),
+    guard("providers", async () => checkProviders(config, inUse)),
+    ...inUse.map((id) => PROVIDER_CHECKS[id](deps)),
     guard("branch protection", () => checkBranchProtection(deps)),
     guard("checks app", () => checkChecksApp(deps)),
   ];
@@ -439,6 +447,19 @@ async function checkGitHub(deps: DoctorDeps): Promise<CheckResult> {
       detail: `signed in as ${viewer.login} (token from ${credentials.source}); ${remaining}/${limit} API points left${low ? `, resets ${resetAt}` : ""}`,
     };
   });
+}
+
+/** Each provider's own reachable and signed-in check, one per `ProviderId`, so a new provider cannot compile without one. */
+const PROVIDER_CHECKS: Readonly<Record<ProviderId, (deps: DoctorDeps) => Promise<CheckResult>>> = { github: checkGitHub };
+
+/** Names the tracker, the default code host and the providers in use; the defaults when the config cannot be read. */
+function checkProviders(config: KlyroConfig | undefined, inUse: readonly ProviderId[]): Omit<CheckResult, "name"> {
+  const ids = inUse.join(", ");
+  if (config === undefined) return { status: "warn", detail: `not read: see the config check; checking the defaults (in use: ${ids})` };
+  const { tracker, codeHost, repoCodeHosts } = config.providers;
+  const own = Object.keys(repoCodeHosts).length;
+  const repos = own > 0 ? `, own code host for ${own} ${own === 1 ? "repo" : "repos"}` : "";
+  return { status: "ok", detail: `tracker ${tracker}, code host ${codeHost}${repos}; in use: ${ids}` };
 }
 
 /** Whether workers get Claude Code's Bash sandbox here, and a Claude Code new enough for Klyro's settings. */

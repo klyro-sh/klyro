@@ -584,6 +584,40 @@ const CONFIG_HELP: SettingsHelp = {
     related: ["track.qualityGate"],
   },
 
+  // ---- Providers ----
+  "providers.tracker": {
+    title: "Tracker",
+    what: "The tracker every track lives in; GitHub Issues is the only tracker today.",
+    when: "Leave it: GitHub is the only tracker today.",
+    default: "github: GitHub Issues.",
+    options: [{ value: "github", text: "GitHub Issues." }],
+    risk: "low",
+    takesEffect: "now",
+    source: "src/doctor.ts",
+    related: ["providers.codeHost", "providers.repoCodeHosts"],
+  },
+  "providers.codeHost": {
+    title: "Code host",
+    what: "The code host of every repo not listed in providers.repoCodeHosts; GitHub is the only code host today.",
+    when: "Leave it: GitHub is the only code host today.",
+    default: "github: GitHub.",
+    options: [{ value: "github", text: "GitHub." }],
+    risk: "low",
+    takesEffect: "now",
+    source: "src/doctor.ts",
+    related: ["providers.repoCodeHosts", "providers.tracker"],
+  },
+  "providers.repoCodeHosts": {
+    title: "Code host per repo",
+    what: "A repo's own code host, keyed by lowercase owner/repo, so one track may hold repos on different code hosts; GitHub is the only code host today.",
+    when: "Add a repo only when it lives on a code host other than providers.codeHost.",
+    default: "{}: every repo uses providers.codeHost.",
+    risk: "low",
+    takesEffect: "now",
+    source: "src/doctor.ts",
+    related: ["providers.codeHost", "providers.tracker"],
+  },
+
   // ---- Watchdog ----
   "watchdog.autoFix": {
     title: "Watchdog fixes",

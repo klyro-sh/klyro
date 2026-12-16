@@ -369,7 +369,7 @@ describe("All settings", () => {
     const fields = configFields(parseConfig({ timeZone: "UTC" }), { timeZone: "UTC" });
     const keys = fields.map((f) => f.key);
     const leaves = (value: unknown, path: string[]): string[] =>
-      typeof value === "object" && value !== null && !Array.isArray(value) && path.join(".") !== "sessions.agents" && path.join(".") !== "awayHours"
+      typeof value === "object" && value !== null && !Array.isArray(value) && path.join(".") !== "sessions.agents" && path.join(".") !== "providers.repoCodeHosts" && path.join(".") !== "awayHours"
         ? Object.entries(value).flatMap(([k, v]) => leaves(v, [...path, k]))
         : [path.join(".")];
     expect(keys.sort()).toEqual(leaves(parseConfig({}), []).filter((k) => k !== "version").sort());
@@ -386,6 +386,10 @@ describe("All settings", () => {
     expect(byKey.get("watchdog.stopAfter")).toMatchObject({ type: "integer", min: 1, max: 10, set: false, value: "2" });
     expect(byKey.get("updates.auto")).toMatchObject({ type: "boolean", group: "updates", signed: true });
     expect(byKey.get("updates.intervalMinutes")).toMatchObject({ type: "integer", group: "updates", signed: false });
+    const defaults = new Map(configFields(parseConfig({}), {}).map((f) => [f.key, f]));
+    expect(defaults.get("providers.tracker")).toMatchObject({ type: "enum", choices: ["github"], signed: false });
+    expect(defaults.get("providers.codeHost")).toMatchObject({ type: "enum", choices: ["github"], signed: false });
+    expect(defaults.get("providers.repoCodeHosts")).toMatchObject({ type: "object", default: "{}", signed: false });
   });
 
   it("marks the keys that weaken a safety check", () => {

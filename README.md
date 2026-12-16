@@ -247,6 +247,8 @@ klyro role set worker model opus
 
 The Settings page changes the same files through the same service, under a lock, and logs every change to `settings.log`.
 
+`providers.tracker` and `providers.codeHost` choose the tracker and the default code host. Both are `github`, the only provider today. `providers.repoCodeHosts` gives a repo its own code host, keyed by lowercase owner/repo. `klyro doctor` lists the providers in use.
+
 ## Update
 
 ```bash
