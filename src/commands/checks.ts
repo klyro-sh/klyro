@@ -5,7 +5,7 @@ import { loadConfig } from "../config.js";
 import type { CodeHost, LinkedPull } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
 import { type ContextDeps, createTrackService, signInCodeHosts } from "../context.js";
-import { installationClient, postCheckRun, readAppKey, revokeInstallationToken } from "../github/app.js";
+import { appKeyProblem, installationClient, postCheckRun, readAppKey, revokeInstallationToken } from "../github/app.js";
 import type { GitHubClient } from "../github/codehost.js";
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
@@ -169,12 +169,8 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     const appId = config.github.checksApp.id;
     if (appId === null) return undefined;
     // The key is kept from sessions by their sandbox and deny rules: without them it is not.
-    if (!config.sessions.sandbox.enabled) {
-      throw new Error("sessions.sandbox.enabled is off, so sessions are not denied the App key; turn it on or set github.checksApp.id to null");
-    }
-    if (config.sessions.sandbox.whenUnavailable === "guard-only") {
-      throw new Error('sessions.sandbox.whenUnavailable is "guard-only", so workers may run without the Bash sandbox; set it to "refuse" or set github.checksApp.id to null');
-    }
+    const problem = appKeyProblem(config);
+    if (problem !== undefined) throw new Error(problem);
     const key = await readAppKey(deps.paths.configDir);
     const now = Math.floor((deps.clock ?? systemClock).now() / 1000);
     return installationClient({ appId, key, repo: githubParts(pull.ref), now, github: deps.github });

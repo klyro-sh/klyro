@@ -156,6 +156,13 @@ export class FakeGitHub {
   readonly installationToken = "ghs_FakeInstallationToken0123456789";
   /** Answers `GET /repos/{o}/{r}/installation` with this status, when set. */
   failInstallation: number | undefined;
+  /** The installation's permissions and `suspended_at`, as `GET /repos/{o}/{r}/installation` answers them. */
+  installationPermissions: Record<string, string> = { checks: "write", metadata: "read" };
+  installationSuspendedAt: string | null = null;
+  /** The App as `GET /app` answers it, or that call's status when `failApp` is set. */
+  appSlug = "klyro-checks";
+  appPermissions: Record<string, string> = { checks: "write", metadata: "read" };
+  failApp: number | undefined;
   /** Answers `POST /app/installations/{id}/access_tokens` with this status, when set. */
   failAccessToken: number | undefined;
   /** Answers the nth check-run call (0 the create, then each PATCH) with this status. */
@@ -512,7 +519,16 @@ export class FakeGitHub {
     m = /^\/repos\/([^/]+)\/([^/]+)\/installation$/.exec(path);
     if (m && method === "GET") {
       if (this.failInstallation !== undefined) return json(this.failInstallation, { message: "Not Found" });
-      return json(200, { id: this.appInstallationId, account: { login: m[1] } });
+      return json(200, {
+        id: this.appInstallationId,
+        account: { login: m[1] },
+        permissions: this.installationPermissions,
+        suspended_at: this.installationSuspendedAt,
+      });
+    }
+    if (path === "/app" && method === "GET") {
+      if (this.failApp !== undefined) return json(this.failApp, { message: "A JSON web token could not be decoded" });
+      return json(200, { id: 1, slug: this.appSlug, permissions: this.appPermissions });
     }
     m = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path);
     if (m && method === "POST") {

@@ -1,10 +1,12 @@
-import { chmod, mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { generateKeyPairSync } from "node:crypto";
+import { chmod, mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bypassGaps, ruleGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
-import { fixText, formatReport, PROTECTION_CACHE_MS, runDoctor, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
+import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
+import { FakeGitHub } from "./fake-github.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { parseTicketRef } from "../src/refs.js";
 import { parseIssueRef } from "../src/tickets/ref.js";
@@ -39,7 +41,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "claude", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "github", "branch protection"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "claude", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "github", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -524,5 +526,192 @@ describe("doctor: disk and workers waiting to be restored", () => {
       detail: "the last sweep skipped worktrees and Docker: tracks could not be read",
     });
     expect((await diskCheck({}))?.status).toBe("ok");
+  });
+});
+
+describe("doctor: checks app", () => {
+  const APP_ID = 31337;
+  const RSA_PEM = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const EC_PEM = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const NOW = Date.UTC(2026, 11, 10, 12);
+  const appCalls = (gh: FakeGitHub) => gh.requests.filter((r) => r.path === "/app" || r.path.endsWith("/installation"));
+
+  /** A doctor on a fake GitHub with one track in o/r, the App id set unless `id` is null, and the key as `key` says. */
+  async function setup(options: { id?: number | null; key?: "rsa" | "ec" | "open" | "missing"; config?: Record<string, unknown> } = {}) {
+    const gh = new FakeGitHub();
+    const d = await deps({ github: { fetch: gh.fetch, throttle: false }, now: NOW });
+    await mkdir(d.paths.configDir, { recursive: true });
+    const id = options.id === undefined ? APP_ID : options.id;
+    await writeFile(d.paths.configFile, JSON.stringify({ version: 1, github: { checksApp: { id } }, ...options.config }));
+    await writeFile(join(d.paths.configDir, "tracks.json"), JSON.stringify({ version: 1, tracks: [{ ref: "o/r#1", addedAt: "2026-12-01T00:00:00.000Z", switches: {} }] }));
+    const keyPath = join(d.paths.configDir, "github-app.pem");
+    const pem = options.key === "ec" ? EC_PEM : RSA_PEM;
+    if (options.key !== "missing") {
+      const mode = options.key === "open" ? 0o644 : 0o600;
+      await writeFile(keyPath, pem, { mode });
+      await chmod(keyPath, mode);
+    }
+    const cacheFile = join(d.paths.cacheDir, "checks-app.json");
+    const results: CheckResult[][] = [];
+    const run = async (at = NOW) => {
+      const all = await runDoctor({ ...d, now: at });
+      results.push(all);
+      return all.find((r) => r.name === "checks app");
+    };
+    /** No JWT, token or key line in any detail, in the report or in the cache file. */
+    const noLeak = async () => {
+      const secrets = [
+        ...gh.requests.flatMap((r) => (r.authorization !== undefined ? [r.authorization.replace(/^(bearer|token) /i, "")] : [])),
+        ...pem.split("\n").filter((line) => line.length > 0 && !line.startsWith("-----")),
+      ];
+      const cache = await readFile(cacheFile, "utf8").catch(() => "");
+      const texts = [...results.flatMap((all) => [formatReport(all), all.find((r) => r.name === "checks app")?.detail ?? ""]), cache];
+      for (const text of texts) for (const secret of secrets) expect(text).not.toContain(secret);
+      expect(cache).not.toContain("eyJ");
+    };
+    return { gh, d, keyPath, cacheFile, run, noLeak };
+  }
+
+  it("is ok and listed last when nothing is set up, and calls no App route", async () => {
+    const s = await setup({ id: null, key: "missing" });
+    await writeFile(s.d.paths.configFile, "{}");
+    const all = await runDoctor(s.d);
+    expect(all.map((r) => r.name).slice(-2)).toEqual(["branch protection", "checks app"]);
+    expect(all.at(-1)).toEqual({ name: "checks app", status: "ok", detail: "not set up: no github.checksApp.id and no key; only your own statuses count" });
+    expect(s.gh.requests.filter((r) => r.path === "/app")).toEqual([]);
+  });
+
+  it("warns on a key with no id", async () => {
+    const s = await setup({ id: null });
+    expect(await s.run()).toMatchObject({
+      status: "warn",
+      detail: `${s.keyPath} is there but github.checksApp.id is not set; set it to your App's id with klyro config set github.checksApp.id <id> or on the Settings page, or move the key out of the config folder`,
+    });
+    expect(appCalls(s.gh)).toEqual([]);
+  });
+
+  it("fails a missing key, a loose one and an EC key, as readAppKey words them", async () => {
+    const missing = await setup({ key: "missing" });
+    expect(await missing.run()).toMatchObject({ status: "fail", detail: `the GitHub App key ${missing.keyPath} is missing or changed while it was read` });
+    const open = await setup({ key: "open" });
+    const loose = await open.run();
+    expect(loose?.status).toBe("fail");
+    expect(loose?.detail).toContain(`(mode 0644); run chmod 600 ${open.keyPath}`);
+    const ec = await setup({ key: "ec" });
+    expect(await ec.run()).toMatchObject({ status: "fail", detail: `the GitHub App key ${ec.keyPath} is not an RSA private key` });
+    for (const s of [missing, open, ec]) {
+      expect(appCalls(s.gh)).toEqual([]);
+      await s.noLeak();
+    }
+  });
+
+  it("fails while the sandbox setting leaves sessions able to read the key, and calls nothing", async () => {
+    const off = await setup({ config: { sessions: { sandbox: { enabled: false } } } });
+    expect(await off.run()).toMatchObject({
+      status: "fail",
+      detail: "sessions.sandbox.enabled is off, so sessions are not denied the App key; turn it on or set github.checksApp.id to null",
+    });
+    const guardOnly = await setup({ config: { sessions: { sandbox: { whenUnavailable: "guard-only" } } } });
+    expect(await guardOnly.run()).toMatchObject({
+      status: "fail",
+      detail: 'sessions.sandbox.whenUnavailable is "guard-only", so workers may run without the Bash sandbox; set it to "refuse" or set github.checksApp.id to null',
+    });
+    for (const s of [off, guardOnly]) expect(appCalls(s.gh)).toEqual([]);
+  });
+
+  it("is ok when the App signs in and is installed with checks write on every track repo", async () => {
+    const s = await setup();
+    expect(await s.run()).toEqual({ name: "checks app", status: "ok", detail: `App klyro-checks (id ${APP_ID}) signs in, installed with checks: write on o/r` });
+    expect(appCalls(s.gh).map((r) => r.path)).toEqual(["/app", "/repos/o/r/installation"]);
+    expect(appCalls(s.gh).every((r) => /^bearer eyJ/i.test(r.authorization ?? ""))).toBe(true);
+    // It takes no installation token.
+    expect(s.gh.requests.filter((r) => r.path.includes("access_tokens"))).toEqual([]);
+    await s.noLeak();
+  });
+
+  it("fails a refused key without reading an installation, and warns on another refusal", async () => {
+    const refused = await setup();
+    refused.gh.failApp = 401;
+    const result = await refused.run();
+    expect(result?.status).toBe("fail");
+    expect(result?.detail.startsWith("GitHub refused the App key (401): ")).toBe(true);
+    expect(result?.detail).toContain("the App key was refused");
+    expect(refused.gh.requests.filter((r) => r.path.endsWith("/installation"))).toEqual([]);
+    await refused.noLeak();
+
+    const forbidden = await setup();
+    forbidden.gh.failApp = 403;
+    const warned = await forbidden.run();
+    expect(warned?.status).toBe("warn");
+    expect(warned?.detail.startsWith("not checked: GitHub refused the App key (403)")).toBe(true);
+    await forbidden.noLeak();
+  });
+
+  it("fails an App without checks write, and each installation problem", async () => {
+    const noChecks = await setup();
+    noChecks.gh.appPermissions = { metadata: "read" };
+    expect(await noChecks.run()).toMatchObject({
+      status: "fail",
+      detail: "App klyro-checks does not have Checks: Read and write; give it that permission on GitHub, then accept it on each installation",
+    });
+    const notInstalled = await setup();
+    notInstalled.gh.failInstallation = 404;
+    expect(await notInstalled.run()).toMatchObject({ status: "fail", detail: "o/r: the App is not installed" });
+    const lacking = await setup();
+    lacking.gh.installationPermissions = { metadata: "read" };
+    expect(await lacking.run()).toMatchObject({ status: "fail", detail: "o/r: its installation lacks Checks: Read and write" });
+    const suspended = await setup();
+    suspended.gh.installationSuspendedAt = "2026-12-01T00:00:00Z";
+    expect(await suspended.run()).toMatchObject({ status: "fail", detail: "o/r: the App's installation is suspended" });
+    for (const s of [noChecks, notInstalled, lacking, suspended]) await s.noLeak();
+  });
+
+  it("keeps its answers for hours, retries a refusal sooner, and reads again when the id or the key changes", async () => {
+    const s = await setup();
+    await s.run();
+    expect(appCalls(s.gh)).toHaveLength(2);
+    await s.run(NOW + PROTECTION_CACHE_MS);
+    expect(appCalls(s.gh)).toHaveLength(2);
+    await s.run(NOW + PROTECTION_CACHE_MS + 1);
+    expect(appCalls(s.gh)).toHaveLength(4);
+    await s.noLeak();
+
+    const refused = await setup();
+    refused.gh.failApp = 401;
+    await refused.run();
+    await refused.run(NOW + PROTECTION_RETRY_MS);
+    expect(appCalls(refused.gh)).toHaveLength(1);
+    await refused.run(NOW + PROTECTION_RETRY_MS + 1);
+    expect(appCalls(refused.gh)).toHaveLength(2);
+    await refused.noLeak();
+
+    const replaced = await setup();
+    await replaced.run();
+    const appReads = () => replaced.gh.requests.filter((r) => r.path === "/app").length;
+    expect(appReads()).toBe(1);
+    await rm(replaced.keyPath);
+    await writeFile(replaced.keyPath, `${RSA_PEM}\n`, { mode: 0o600 });
+    await replaced.run();
+    expect(appReads()).toBe(2);
+    await writeFile(replaced.d.paths.configFile, JSON.stringify({ version: 1, github: { checksApp: { id: APP_ID + 1 } } }));
+    expect((await replaced.run())?.detail).toContain(`(id ${APP_ID + 1})`);
+    expect(appReads()).toBe(3);
+    await replaced.noLeak();
+  });
+
+  it("counts a cache file of the wrong shape as empty, and drops repos no track works in", async () => {
+    const s = await setup();
+    await mkdir(s.d.paths.cacheDir, { recursive: true });
+    await writeFile(s.cacheFile, '{"appId":"x"}');
+    await s.run();
+    expect(s.gh.requests.filter((r) => r.path === "/app")).toHaveLength(1);
+    const cache = JSON.parse(await readFile(s.cacheFile, "utf8")) as { repos: Record<string, unknown> };
+    cache.repos["gone/repo"] = { at: NOW, state: "not-installed" };
+    await writeFile(s.cacheFile, JSON.stringify(cache));
+    const result = await s.run();
+    expect(result).toMatchObject({ status: "ok" });
+    expect(result?.detail).not.toContain("gone/repo");
+    expect(Object.keys((JSON.parse(await readFile(s.cacheFile, "utf8")) as { repos: object }).repos)).toEqual(["o/r"]);
+    await s.noLeak();
   });
 });

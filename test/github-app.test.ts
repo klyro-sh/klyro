@@ -2,7 +2,9 @@ import { generateKeyPairSync, verify } from "node:crypto";
 import { chmod, link, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appJwt, readAppKey } from "../src/github/app.js";
+import { appJwt, appKeyProblem, readApp, readAppKey, readInstallation } from "../src/github/app.js";
+import { parseConfig } from "../src/config.js";
+import { FakeGitHub } from "./fake-github.js";
 import { checkRunOutput, SUMMARY_CUT_NOTE, SUMMARY_MAX_BYTES } from "../src/quality/check-run.js";
 import type { Finding } from "../src/quality/report.js";
 import { runProcess } from "../src/exec.js";
@@ -111,6 +113,59 @@ describe("appJwt", () => {
     expect(claims.iat).toBe(now - 60);
     expect(claims.exp - claims.iat).toBe(600);
     expect(verify("RSA-SHA256", Buffer.from(`${header}.${payload}`), RSA.publicKey, Buffer.from(signature, "base64url"))).toBe(true);
+  });
+});
+
+describe("appKeyProblem", () => {
+  it("is undefined by default, and names the sandbox setting that leaves the key readable", () => {
+    expect(appKeyProblem(parseConfig({}))).toBeUndefined();
+    expect(appKeyProblem(parseConfig({ sessions: { sandbox: { enabled: false } } }))).toBe(
+      "sessions.sandbox.enabled is off, so sessions are not denied the App key; turn it on or set github.checksApp.id to null",
+    );
+    expect(appKeyProblem(parseConfig({ sessions: { sandbox: { whenUnavailable: "guard-only" } } }))).toBe(
+      'sessions.sandbox.whenUnavailable is "guard-only", so workers may run without the Bash sandbox; set it to "refuse" or set github.checksApp.id to null',
+    );
+  });
+});
+
+describe("readApp and readInstallation", () => {
+  const input = (gh: FakeGitHub) => ({ appId: 31337, key: RSA.privateKey, now: 1_800_000_000, github: { fetch: gh.fetch, throttle: false, maxRetryAfterSeconds: 0 } });
+  const repo = { owner: "o", repo: "r" };
+
+  it("read the App and its installation as the App, with a JWT", async () => {
+    const gh = new FakeGitHub();
+    expect(await readApp(input(gh))).toEqual({ slug: "klyro-checks", checksWrite: true });
+    expect(await readInstallation({ ...input(gh), repo })).toBe("installed");
+    expect(gh.requests.map((r) => r.path)).toEqual(["/app", "/repos/o/r/installation"]);
+    expect(gh.requests.every((r) => /^bearer eyJ/i.test(r.authorization ?? ""))).toBe(true);
+  });
+
+  it("tell a missing, suspended or checks-less installation apart", async () => {
+    const gh = new FakeGitHub();
+    gh.installationSuspendedAt = "2026-12-01T00:00:00Z";
+    expect(await readInstallation({ ...input(gh), repo })).toBe("suspended");
+    gh.installationSuspendedAt = null;
+    gh.installationPermissions = { metadata: "read" };
+    expect(await readInstallation({ ...input(gh), repo })).toBe("no-checks-write");
+    gh.failInstallation = 404;
+    expect(await readInstallation({ ...input(gh), repo })).toBe("not-installed");
+  });
+
+  it("throw a refusal with its status and without the JWT", async () => {
+    const gh = new FakeGitHub();
+    gh.failApp = 401;
+    const error = (await readApp(input(gh)).catch((e: unknown) => e)) as Error & { status?: number };
+    expect(error).toBeInstanceOf(Error);
+    expect(error.status).toBe(401);
+    expect(error.message.startsWith("GitHub refused the App key (401): ")).toBe(true);
+    const jwt = (gh.requests[0]?.authorization ?? "").replace(/^bearer /i, "");
+    expect(jwt).toMatch(/^eyJ/);
+    expect(error.message).not.toContain(jwt);
+
+    gh.failInstallation = 422;
+    const failed = (await readInstallation({ ...input(gh), repo, github: { ...input(gh).github, onWarn: () => {} } }).catch((e: unknown) => e)) as Error & { status?: number };
+    expect(failed.message.startsWith("GitHub refused the installation read (422): ")).toBe(true);
+    expect(failed.status).toBe(422);
   });
 });
 

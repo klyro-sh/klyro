@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ConfigError, loadConfig } from "./config.js";
 import type { Runner } from "./exec.js";
@@ -12,6 +12,7 @@ import type { TrackJson } from "./github/ref-json.js";
 import { githubParts } from "./github/refs.js";
 import { TrackRegistry } from "./tracks/registry.js";
 import { trackKey } from "./tracks/service.js";
+import { APP_KEY_FILE, appKeyProblem, type InstallationState, readApp, readAppKey, readInstallation } from "./github/app.js";
 import { GitHubCodeHost, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import { JOBS } from "./install.js";
@@ -159,6 +160,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("remote", () => checkRemote(deps)),
     checkGitHub(deps),
     guard("branch protection", () => checkBranchProtection(deps)),
+    guard("checks app", () => checkChecksApp(deps)),
   ];
   return Promise.all(checks);
 }
@@ -501,7 +503,8 @@ async function cachedReadiness(deps: DoctorDeps, claude: string): Promise<Sandbo
 
 /** Branch protection results are read again after this long; rules change rarely and doctor runs often. */
 export const PROTECTION_CACHE_MS = 6 * 60 * 60_000;
-const PROTECTION_RETRY_MS = 30 * 60_000;
+/** A failed read is tried again after this long. */
+export const PROTECTION_RETRY_MS = 30 * 60_000;
 
 interface ProtectionCache {
   readonly repos: Record<string, { readonly at: number; readonly result?: BranchProtection; readonly error?: string }>;
@@ -594,6 +597,162 @@ async function checkBranchProtection(deps: DoctorDeps): Promise<Omit<CheckResult
   }
   const bypassNote = keptBypasses.length > 0 ? `; bypass accepted for ${keptBypasses.join(", ")}` : "";
   return { status: "ok", detail: `${good.join(", ")}: default branch requires a PR, an approval and status checks${bypassNote}` };
+}
+
+interface ChecksAppEntry {
+  readonly at: number;
+  readonly slug?: string;
+  readonly checksWrite?: boolean;
+  /** GitHub refused the key itself (401). */
+  readonly refused?: string;
+  readonly error?: string;
+}
+
+interface ChecksAppRepoEntry {
+  readonly at: number;
+  readonly state?: InstallationState;
+  readonly error?: string;
+}
+
+/** `<cacheDir>/checks-app.json`: only ids, a slug, booleans, states, times and cleaned error lines; never the key, a JWT or a token. */
+interface ChecksAppCache {
+  readonly appId: number;
+  /** The key file's inode, size, mtime and ctime: a replaced key is read again at once. */
+  readonly keyStamp: string;
+  app?: ChecksAppEntry;
+  repos: Record<string, ChecksAppRepoEntry>;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The cache file as read, or undefined when it is missing, unparsable or has a field of the wrong type. */
+async function readChecksAppCache(file: string): Promise<ChecksAppCache | undefined> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readFile(file, "utf8"));
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(raw) || typeof raw.appId !== "number" || typeof raw.keyStamp !== "string" || !isRecord(raw.repos)) return undefined;
+  const entries = [...(raw.app !== undefined ? [raw.app] : []), ...Object.values(raw.repos)];
+  if (!entries.every((entry) => isRecord(entry) && typeof entry.at === "number")) return undefined;
+  return raw as unknown as ChecksAppCache;
+}
+
+/** Stale when missing, past PROTECTION_CACHE_MS, or past PROTECTION_RETRY_MS after a failed read. */
+const checksAppStale = (entry: { at: number; refused?: string; error?: string } | undefined, now: number): boolean =>
+  entry === undefined || now - entry.at > (entry.refused !== undefined || entry.error !== undefined ? PROTECTION_RETRY_MS : PROTECTION_CACHE_MS);
+
+const INSTALLATION_PROBLEMS: Record<Exclude<InstallationState, "installed">, string> = {
+  "not-installed": "the App is not installed",
+  suspended: "the App's installation is suspended",
+  "no-checks-write": "its installation lacks Checks: Read and write",
+};
+
+/**
+ * Checks the owner's Klyro GitHub App (`github.checksApp.id`) the quality
+ * gate posts check runs with: that its key is there and readable, that GitHub
+ * takes it, that the App has Checks: Read and write, and that it is installed
+ * with that permission on every track repo. It signs in only as the App, with
+ * a JWT, and takes no installation token. Results are kept in
+ * `<cacheDir>/checks-app.json` like branch protection's, and dropped when the
+ * id or the key file changes. The key, the JWT and any token are never
+ * stored, printed or put in a detail.
+ */
+async function checkChecksApp(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
+  let config;
+  try {
+    config = (await loadConfig(deps.paths.configFile)).config;
+  } catch (error) {
+    if (error instanceof ConfigError) return { status: "warn", detail: "not checked: the config cannot be read" };
+    throw error;
+  }
+  const id = config.github.checksApp.id;
+  const keyPath = join(deps.paths.configDir, APP_KEY_FILE);
+  const keyThere = await lstat(keyPath).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => error.code !== "ENOENT",
+  );
+  if (id === null) {
+    if (!keyThere) return { status: "ok", detail: "not set up: no github.checksApp.id and no key; only your own statuses count" };
+    return {
+      status: "warn",
+      detail: `${keyPath} is there but github.checksApp.id is not set; set it to your App's id with klyro config set github.checksApp.id <id> or on the Settings page, or move the key out of the config folder`,
+    };
+  }
+  const problem = appKeyProblem(config);
+  if (problem !== undefined) return { status: "fail", detail: problem };
+  let key;
+  try {
+    key = await readAppKey(deps.paths.configDir);
+  } catch (error) {
+    return { status: "fail", detail: (error as Error).message };
+  }
+  const info = await lstat(keyPath);
+  const keyStamp = `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+  const file = join(deps.paths.cacheDir, "checks-app.json");
+  const read = await readChecksAppCache(file);
+  const cache: ChecksAppCache = read !== undefined && read.appId === id && read.keyStamp === keyStamp ? read : { appId: id, keyStamp, repos: {} };
+  const now = deps.now ?? Date.now();
+  const github = { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {} };
+  const input = { appId: id, key, now: Math.floor(now / 1000), github };
+  let changed = false;
+  if (checksAppStale(cache.app, now)) {
+    changed = true;
+    try {
+      const app = await readApp(input);
+      cache.app = { at: now, slug: app.slug, checksWrite: app.checksWrite };
+    } catch (error) {
+      const message = (error as Error).message;
+      cache.app = (error as { status?: unknown }).status === 401 ? { at: now, refused: message } : { at: now, error: message };
+    }
+  }
+  const repos = await trackRepos(deps);
+  for (const repo of Object.keys(cache.repos)) {
+    if (!repos.includes(repo)) {
+      delete cache.repos[repo];
+      changed = true;
+    }
+  }
+  if (cache.app?.refused === undefined) {
+    for (const repo of repos) {
+      if (!checksAppStale(cache.repos[repo], now)) continue;
+      changed = true;
+      const [owner = "", name = ""] = repo.split("/");
+      try {
+        cache.repos[repo] = { at: now, state: await readInstallation({ ...input, repo: { owner, repo: name } }) };
+      } catch (error) {
+        cache.repos[repo] = { at: now, error: (error as Error).message };
+      }
+    }
+  }
+  if (changed) {
+    await ensurePrivateDir(deps.paths.cacheDir);
+    await writeFileAtomic(file, JSON.stringify(cache));
+  }
+  const app = cache.app;
+  if (app?.refused !== undefined) {
+    return {
+      status: "fail",
+      detail: `${app.refused}; the App key was refused: check github.checksApp.id is your App's id, and that the key in ${keyPath} is one of its current private keys`,
+    };
+  }
+  if (app?.error !== undefined) return { status: "warn", detail: `not checked: ${app.error}` };
+  const slug = app?.slug ?? "";
+  if (app?.checksWrite !== true) {
+    return { status: "fail", detail: `App ${slug} does not have Checks: Read and write; give it that permission on GitHub, then accept it on each installation` };
+  }
+  const failed: string[] = [];
+  const unread: string[] = [];
+  for (const repo of repos) {
+    const entry = cache.repos[repo];
+    if (entry?.state !== undefined && entry.state !== "installed") failed.push(`${repo}: ${INSTALLATION_PROBLEMS[entry.state]}`);
+    else if (entry?.error !== undefined) unread.push(`${repo}: not checked (${entry.error})`);
+  }
+  if (failed.length > 0) return { status: "fail", detail: failed.join("; ") };
+  if (unread.length > 0) return { status: "warn", detail: unread.join("; ") };
+  const where = repos.length > 0 ? repos.join(", ") : "no track repo yet";
+  return { status: "ok", detail: `App ${slug} (id ${id}) signs in, installed with checks: write on ${where}` };
 }
 
 /** Adds the repos to `github.acceptedBypass` as it is when the owner presses the button. */

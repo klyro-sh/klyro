@@ -1,5 +1,6 @@
 import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
 import { join } from "node:path";
+import type { KlyroConfig } from "../config.js";
 import { nodeSafeFileSystem, readVerified, type SafeFileSystem } from "../sessions/safe-read.js";
 import { cut, safeText } from "../text.js";
 import { createGitHubClient, type GitHubClient, type GitHubClientOptions } from "./client.js";
@@ -9,7 +10,10 @@ import { createGitHubClient, type GitHubClient, type GitHubClientOptions } from 
  * the JWT it signs in with, the one-repo installation token, and the check
  * runs `klyro check report` posts with it. The key, the JWT and the token stay
  * in this process's memory for one report: none is written, printed or put
- * in an error.
+ * in an error. `klyro doctor`'s `checks app` check also reads the key and
+ * signs a JWT, for `GET /app` and each installation read. It takes no
+ * installation token, and it writes, prints or puts in an error none of the
+ * key, the JWT or a token.
  */
 
 /** The key's one fixed home, inside the config folder every session is denied. */
@@ -20,6 +24,20 @@ const MAX_KEY_BYTES = 16 * 1024;
 
 /** A check run takes at most 50 annotations per request. */
 export const ANNOTATIONS_PER_REQUEST = 50;
+
+/**
+ * Why the App key must not be read under this config, or undefined. The key
+ * is kept from sessions by their sandbox and deny rules: without them it is not.
+ */
+export function appKeyProblem(config: KlyroConfig): string | undefined {
+  if (!config.sessions.sandbox.enabled) {
+    return "sessions.sandbox.enabled is off, so sessions are not denied the App key; turn it on or set github.checksApp.id to null";
+  }
+  if (config.sessions.sandbox.whenUnavailable === "guard-only") {
+    return 'sessions.sandbox.whenUnavailable is "guard-only", so workers may run without the Bash sandbox; set it to "refuse" or set github.checksApp.id to null';
+  }
+  return undefined;
+}
 
 const keyError = (path: string, problem: string) => new Error(`the GitHub App key ${path} ${problem}`);
 
@@ -89,11 +107,19 @@ export function appJwt(appId: number, key: KeyObject, nowSeconds: number): strin
   return `${header}.${payload}.${signer.sign(key).toString("base64url")}`;
 }
 
+/** An App call GitHub refused, with its HTTP status when GitHub answered. */
+export interface AppCallError extends Error {
+  readonly status: number | undefined;
+}
+
 /** An App call GitHub refused, as one line with its status and GitHub's message, cleaned and cut. */
-function refused(what: string, error: unknown): Error {
-  const status = (error as { status?: unknown } | null)?.status;
+function refused(what: string, error: unknown): AppCallError {
+  const raw = (error as { status?: unknown } | null)?.status;
+  const status = typeof raw === "number" ? raw : undefined;
   const message = error instanceof Error ? error.message : String(error);
-  return new Error(`GitHub refused ${what} (${typeof status === "number" ? status : "no answer"}): ${cut(safeText(message), 300)}`);
+  const result = new Error(`GitHub refused ${what} (${status ?? "no answer"}): ${cut(safeText(message), 300)}`) as Error & { status: number | undefined };
+  result.status = status;
+  return result;
 }
 
 export interface RepoName {
@@ -128,6 +154,53 @@ export async function installationClient(input: {
     throw refused("the App sign-in", error);
   }
   return createGitHubClient({ token, ...input.github });
+}
+
+/** What `readApp` and `readInstallation` take: the App's id, its key, now in seconds, and client options. */
+export interface AppReadInput {
+  readonly appId: number;
+  readonly key: KeyObject;
+  /** Now, in seconds since the epoch. */
+  readonly now: number;
+  readonly github?: Pick<GitHubClientOptions, "fetch" | "throttle" | "maxRetryAfterSeconds" | "onWarn"> | undefined;
+}
+
+const appClient = (input: AppReadInput): GitHubClient =>
+  createGitHubClient({ token: appJwt(input.appId, input.key, input.now), ...input.github });
+
+/**
+ * Reads the App itself (`GET /app`) as the App: its slug, cleaned and cut,
+ * and whether it has Checks: Read and write. Takes no installation token.
+ */
+export async function readApp(input: AppReadInput): Promise<{ readonly slug: string; readonly checksWrite: boolean }> {
+  try {
+    const { data } = await appClient(input).request("GET /app");
+    const app = (data ?? {}) as { slug?: unknown; permissions?: { checks?: unknown } | null };
+    return { slug: cut(safeText(String(app.slug)), 100), checksWrite: app.permissions?.checks === "write" };
+  } catch (error) {
+    throw refused("the App key", error);
+  }
+}
+
+/** Where the App stands on one repo, as `readInstallation` reads it. */
+export type InstallationState = "installed" | "suspended" | "no-checks-write" | "not-installed";
+
+/**
+ * Reads the App's installation on one repo as the App, without taking a
+ * token: not installed (404), suspended, installed without Checks: Read and
+ * write, or installed with it.
+ */
+export async function readInstallation(input: AppReadInput & { readonly repo: RepoName }): Promise<InstallationState> {
+  const { owner, repo } = input.repo;
+  let data: { suspended_at?: unknown; permissions?: { checks?: unknown } | null };
+  try {
+    data = (await appClient(input).request("GET /repos/{owner}/{repo}/installation", { owner, repo })).data as typeof data;
+  } catch (error) {
+    if ((error as { status?: unknown } | null)?.status === 404) return "not-installed";
+    throw refused("the installation read", error);
+  }
+  if (data.suspended_at !== null && data.suspended_at !== undefined) return "suspended";
+  return data.permissions?.checks === "write" ? "installed" : "no-checks-write";
 }
 
 /**
