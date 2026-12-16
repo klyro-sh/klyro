@@ -20,7 +20,7 @@ import { dependencyChanges, dependencyCount, markedFirst, markerTail, moreLine, 
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
-import { MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
+import { fileNames, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
 import { type TrackFacts, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
@@ -814,8 +814,7 @@ export class TrackRun {
         this.report.notes.push(`${pr}: could not read its files to check dependencies and sensitive paths (${(error as Error).message}); not merged this run`);
         return undefined;
       }
-      const names = [...new Set(files.flatMap((f) => [f.filename, ...(f.previousFilename === undefined ? [] : [f.previousFilename])]))];
-      kept = { head: pull.headSha, at: this.now, names, capped: files.length >= MAX_PULL_FILES };
+      kept = { head: pull.headSha, at: this.now, names: fileNames(files), capped: files.length >= MAX_PULL_FILES };
       this.state.pullFiles[key] = kept;
       if (holdDependencies) {
         changes = { head: pull.headSha, at: this.now, changes: dependencyChanges(files) };
@@ -824,9 +823,7 @@ export class TrackRun {
     }
     // The extras of Klyro's own repo apply when either the PR's or the ticket's repo is it.
     const extra = this.deps.sensitivePaths ?? [];
-    // The kept names already hold each renamed file's old name as a name of its own.
-    const named = kept.names.map((filename) => ({ filename }));
-    const sensitive = new Set([...sensitiveFiles(changeRepo(pull.ref), named, extra), ...sensitiveFiles(ticketRepo(ticket.ref), named, extra)]);
+    const sensitive = new Set([...sensitiveFiles(changeRepo(pull.ref), kept.names, extra), ...sensitiveFiles(ticketRepo(ticket.ref), kept.names, extra)]);
     return {
       dependencies: holdDependencies && changes !== undefined ? changes.changes : [],
       sensitive: kept.names.filter((name) => sensitive.has(name)),

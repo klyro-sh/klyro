@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { configSchema, parseConfig } from "../src/config.js";
 import { dependencyChanges, isDependencyFile } from "../src/pipeline/dependencies.js";
 import { sensitiveFacts } from "../src/pipeline/clerk.js";
-import { KLYRO_EXTRAS, MAX_PULL_FILES, SENSITIVE_DEFAULTS, sensitiveFiles } from "../src/pipeline/sensitive-paths.js";
+import { fileNames, KLYRO_EXTRAS, MAX_PULL_FILES, SENSITIVE_DEFAULTS, sensitiveFiles } from "../src/pipeline/sensitive-paths.js";
 import { MAX_FACT } from "../src/decisions/model.js";
 
 const OTHER = "o/r";
-const sensitive = (path: string, repo = OTHER, extra: readonly string[] = []) => sensitiveFiles(repo, [{ filename: path }], extra).length === 1;
+const sensitive = (path: string, repo = OTHER, extra: readonly string[] = []) => sensitiveFiles(repo, [path], extra).length === 1;
 
 /** For each default glob: a file at the top and, where the glob allows one, a nested file. */
 const DEFAULT_SAMPLES: Readonly<Record<string, readonly string[]>> = {
@@ -22,6 +22,7 @@ const DEFAULT_SAMPLES: Readonly<Record<string, readonly string[]>> = {
   "**/Dockerfile": ["Dockerfile", "docker/api/Dockerfile", ".devcontainer/Dockerfile"],
   CODEOWNERS: ["CODEOWNERS"],
   ".github/CODEOWNERS": [".github/CODEOWNERS"],
+  "docs/CODEOWNERS": ["docs/CODEOWNERS"],
   ".claude/**": [".claude/settings.json", ".claude/agents/x.md", ".claude/.hidden"],
   ".mcp.json": [".mcp.json"],
   "**/CLAUDE.md": ["CLAUDE.md", "web/CLAUDE.md"],
@@ -84,10 +85,18 @@ describe("sensitiveFiles", () => {
     expect(sensitive("plugin/hooks/nested/deep.sh", "klyro-sh/klyro")).toBe(true);
   });
 
-  it("leaves out files not on the list, and files that differ only in case", () => {
-    for (const path of ["src/web/server.ts", "README.md", "docs/build.ts", "zuke.md", "Package.json", "BUILD.ts", ".GitHub/workflows/ci.yml", "dockerfile", "claude.md"]) {
+  it("leaves out files not on the list", () => {
+    for (const path of ["src/web/server.ts", "README.md", "docs/build.ts", "zuke.md", "src/CLAUDE.md.bak"]) {
       expect(sensitive(path), path).toBe(false);
     }
+  });
+
+  it("flags a file that differs only in case, as a case-insensitive checkout opens it", () => {
+    const variants = ["claude.md", "src/Claude.MD", "ZUKE", "Zuke.json", "BUILD.ts", ".GitHub/workflows/x.yml", ".CLAUDE/settings.json", "dockerfile", "web/MAKEFILE", "Package.json", "CARGO.toml", "gemfile", "docs/codeowners", "Action.yml"];
+    for (const path of variants) expect(sensitive(path), path).toBe(true);
+    expect(sensitive("src/PLUGIN/hooks.ts", "klyro-sh/klyro")).toBe(true);
+    expect(sensitive("Deploy/Run.sh", OTHER, ["deploy/**"])).toBe(true);
+    expect(sensitive("deploy/run.sh", OTHER, ["Deploy/**"])).toBe(true);
   });
 
   it("counts a renamed file under its old name, and lists each name once in file order", () => {
@@ -97,7 +106,8 @@ describe("sensitiveFiles", () => {
       { filename: "Makefile" },
       { filename: "Makefile" },
     ];
-    expect(sensitiveFiles(OTHER, files, [])).toEqual([".github/workflows/ci.yml", "Makefile"]);
+    expect(fileNames(files)).toEqual(["src/a.ts", "docs/ci.yml", ".github/workflows/ci.yml", "Makefile"]);
+    expect(sensitiveFiles(OTHER, fileNames(files), [])).toEqual([".github/workflows/ci.yml", "Makefile"]);
   });
 
   it("adds the owner's globs, which never take a built-in one away", () => {

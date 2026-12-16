@@ -44,9 +44,13 @@ const DETECTORS: readonly Detector[] = [
   { match: /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$|(?:^|\/)action\.ya?ml$/, read: workflowUses },
 ];
 
-/** Whether a dependency detector reads this file: a manifest, lockfile, registry config, workflow or action. */
-export function isDependencyFile(filename: string): boolean {
-  return DETECTORS.some((d) => d.match.test(filename));
+/**
+ * Whether a dependency detector reads this file: a manifest, lockfile,
+ * registry config, workflow or action. With `ignoreCase`, a name that differs
+ * only in case counts too, as the sensitive-path gate needs.
+ */
+export function isDependencyFile(filename: string, ignoreCase = false): boolean {
+  return DETECTORS.some((d) => (ignoreCase ? new RegExp(d.match.source, `${d.match.flags}i`) : d.match).test(filename));
 }
 
 /** Each dependency the PR adds or changes, as "file: name version", in file order. */

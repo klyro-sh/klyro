@@ -34,8 +34,10 @@ export const SENSITIVE_DEFAULTS: readonly string[] = [
   "**/makefile",
   "**/Makefile",
   "**/Dockerfile",
+  // GitHub reads CODEOWNERS from .github/, the top folder or docs/.
   "CODEOWNERS",
   ".github/CODEOWNERS",
+  "docs/CODEOWNERS",
   ".claude/**",
   ".mcp.json",
   "**/CLAUDE.md",
@@ -94,9 +96,19 @@ function undottedGlob(glob: string, inside: boolean): string {
  * a glob such as `foo{.bak,}`, which the inner swap would break, still
  * matches as Node reads it.
  */
-function matches(path: string, glob: string): boolean {
+function readings(path: string, glob: string): boolean {
   const swapped = undotted(path);
   return posix.matchesGlob(path, glob) || posix.matchesGlob(swapped, undottedGlob(glob, false)) || posix.matchesGlob(swapped, undottedGlob(glob, true));
+}
+
+/**
+ * Whether the path matches the glob, ignoring case: on a case-insensitive
+ * checkout, such as macOS's default, `claude.md` or `ZUKE` is opened as
+ * `CLAUDE.md` or `zuke`. Both are lowercased; the glob as written is tried
+ * too, so a lowercased escape such as `\W` cannot lose a match.
+ */
+function matches(path: string, glob: string): boolean {
+  return readings(path, glob) || readings(path.toLowerCase(), glob.toLowerCase());
 }
 
 /** The globs that apply to `repo` (owner/repo): the defaults, Klyro's own extras on its repo, then the owner's. */
@@ -104,21 +116,21 @@ export function sensitiveGlobs(repo: string, extra: readonly string[]): string[]
   return [...SENSITIVE_DEFAULTS, ...(repo.toLowerCase() === KLYRO_REPO ? KLYRO_EXTRAS : []), ...extra];
 }
 
-/** Whether one path is sensitive in `repo`, given the owner's extra globs. Compared case-sensitively, as GitHub reports paths. */
+/** Whether one path is sensitive in `repo`, given the owner's extra globs. Case is ignored, so a name that differs only in case counts. */
 export function isSensitive(repo: string, path: string, extra: readonly string[]): boolean {
-  return isDependencyFile(path) || sensitiveGlobs(repo, extra).some((glob) => matches(path, glob));
+  return isDependencyFile(path, true) || sensitiveGlobs(repo, extra).some((glob) => matches(path, glob));
 }
 
 /**
- * The names of the PR's files that are sensitive in `repo`, in file order,
- * each once. A renamed file counts under its new and its old name, so moving
- * a sensitive file out of a listed path still counts.
+ * The names a PR's files go by, in file order, each once: a renamed file
+ * counts under its new and its old name, so moving a sensitive file out of a
+ * listed path still counts. The clerk keeps these names per head.
  */
-export function sensitiveFiles(repo: string, files: readonly NamedFile[], extra: readonly string[]): string[] {
-  const out = new Set<string>();
-  for (const file of files) {
-    const names = [file.filename, ...(file.previousFilename === undefined ? [] : [file.previousFilename])];
-    for (const name of names) if (isSensitive(repo, name, extra)) out.add(name);
-  }
-  return [...out];
+export function fileNames(files: readonly NamedFile[]): string[] {
+  return [...new Set(files.flatMap((file) => [file.filename, ...(file.previousFilename === undefined ? [] : [file.previousFilename])]))];
+}
+
+/** The names, of those given, that are sensitive in `repo`, in the order given, each once. */
+export function sensitiveFiles(repo: string, names: readonly string[], extra: readonly string[]): string[] {
+  return [...new Set(names.filter((name) => isSensitive(repo, name, extra)))];
 }
