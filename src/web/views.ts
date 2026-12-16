@@ -255,10 +255,10 @@ export class WebViews {
   async sessionRows(): Promise<{ rows: SessionRow[]; error?: string }> {
     const [listed, pulls] = await Promise.all([
       this.listSessions(),
-      this.deps.registry.list().then(
-        (entries) => this.relatedPulls(entries),
-        () => new Map<string, string>(),
-      ),
+      this.deps.registry
+        .list()
+        .then((entries) => this.relatedPulls(entries))
+        .catch(() => new Map<string, string>()),
     ]);
     return { ...listed, rows: withSessionRelated(listed.rows, pulls) };
   }
@@ -503,7 +503,7 @@ function sessionRelated(row: SessionRow, rows: readonly SessionRow[], pulls: Rea
   const manager =
     key === undefined
       ? undefined
-      : rows.find((m) => m.role === "manager" && m.state !== "exited" && m.state !== "gone" && m.ref.toLowerCase() === key);
+      : rows.find((m) => m.role === "manager" && m.state !== "exited" && m.state !== "gone" && trackKey(m.ref) === key);
   return [
     row.track === undefined ? { kind: "track", label: "Track", missing: "no track recorded" } : refLink("track", row.track, "Track"),
     refLink("ticket", row.ref, "Ticket"),

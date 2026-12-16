@@ -795,6 +795,17 @@ describe("Sessions: related links", () => {
     });
   });
 
+  it("finds the manager when its ref is written as an issue link", async () => {
+    const w = await world();
+    w.setSessions([
+      session("klyro-manager-o-r-1", "manager", "https://github.com/o/r/issues/1", "running"),
+      session("klyro-worker-o-r-5", "worker", "o/r#5", "running", "o/r#1"),
+    ]);
+    const { rows } = await w.views.sessionRows();
+    const related = (relatedOf(rows, "klyro-worker-o-r-5") ?? []) as { kind: string; href?: string }[];
+    expect(related.find((r) => r.kind === "manager-session")?.href).toBe("/sessions?session=klyro-manager-o-r-1");
+  });
+
   it("links a worker to its ticket's merged PR", async () => {
     const w = await world();
     await w.events.append(track, [{ type: "merged", ticket: "o/r#6", pr: "o/r#16", detail: "merged" }]);
