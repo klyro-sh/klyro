@@ -29,6 +29,9 @@ export const SENSITIVE_DEFAULTS: readonly string[] = [
   "zuke",
   "zuke.ps1",
   "zuke.json",
+  // GNU make reads GNUmakefile, then makefile, then Makefile: whichever it finds first is the build.
+  "**/GNUmakefile",
+  "**/makefile",
   "**/Makefile",
   "**/Dockerfile",
   "CODEOWNERS",
@@ -68,14 +71,32 @@ export interface NamedFile {
  * `src/plugin/.x`; with every such dot swapped, in the path and the glob
  * alike, dot names match like any other and a literal `.github` still matches.
  */
-const DOT = "";
+const DOT = "\uE000";
 
-function undotted(text: string): string {
-  return text.replace(/(^|\/)\./g, `$1${DOT}`);
+/** The path's segment-leading dots swapped. */
+function undotted(path: string): string {
+  return path.replace(/(^|\/)\./g, `$1${DOT}`);
 }
 
+/**
+ * The glob's dots swapped where they may start a segment's name: at the start
+ * or after `/`, and also inside a brace, class or extglob (after `{`, `,`,
+ * `(`, `|`, `[` or `!`), as in `**\/{.env,x}`.
+ */
+function undottedGlob(glob: string, inside: boolean): string {
+  return glob.replace(inside ? /(^|[/{,(|[!])\./g : /(^|\/)\./g, `$1${DOT}`);
+}
+
+/**
+ * Whether the path matches the glob in any of three readings: as Node reads
+ * them, and with dot names swapped at segment starts or inside braces too.
+ * A path counts when any reading matches, so a swap can only add matches and
+ * a glob such as `foo{.bak,}`, which the inner swap would break, still
+ * matches as Node reads it.
+ */
 function matches(path: string, glob: string): boolean {
-  return posix.matchesGlob(undotted(path), undotted(glob));
+  const swapped = undotted(path);
+  return posix.matchesGlob(path, glob) || posix.matchesGlob(swapped, undottedGlob(glob, false)) || posix.matchesGlob(swapped, undottedGlob(glob, true));
 }
 
 /** The globs that apply to `repo` (owner/repo): the defaults, Klyro's own extras on its repo, then the owner's. */

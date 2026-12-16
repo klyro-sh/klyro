@@ -16,6 +16,8 @@ const DEFAULT_SAMPLES: Readonly<Record<string, readonly string[]>> = {
   zuke: ["zuke"],
   "zuke.ps1": ["zuke.ps1"],
   "zuke.json": ["zuke.json"],
+  "**/GNUmakefile": ["GNUmakefile", "native/GNUmakefile"],
+  "**/makefile": ["makefile", "native/makefile"],
   "**/Makefile": ["Makefile", "native/Makefile", ".devcontainer/Makefile"],
   "**/Dockerfile": ["Dockerfile", "docker/api/Dockerfile", ".devcontainer/Dockerfile"],
   CODEOWNERS: ["CODEOWNERS"],
@@ -102,6 +104,21 @@ describe("sensitiveFiles", () => {
     expect(sensitive("deploy/run.sh", OTHER, ["deploy/**"])).toBe(true);
     expect(sensitive("keys/.secret.pem", OTHER, ["**/*.pem"])).toBe(true);
     expect(sensitive("deploy/run.sh", OTHER, [])).toBe(false);
+    // A dot name inside braces, a class or an extglob matches too, also under a dot folder.
+    for (const [glob, path] of [
+      ["{.env,.env.*}", ".env"],
+      ["{.env,.env.*}", ".env.local"],
+      ["config/{.npmrc,x}", "config/.npmrc"],
+      ["[.]env", ".env"],
+      ["@(.env)", ".env"],
+      ["**/{.env,x}", "a/.b/.env"],
+      ["**/!(x).pem", "a/.b/.key.pem"],
+      ["foo{.bak,}", "foo.bak"],
+      ["*.{js,.ts}", "x.js"],
+    ] as const) {
+      expect(sensitive(path, OTHER, [glob]), `${glob}: ${path}`).toBe(true);
+    }
+    expect(sensitive("a/.b/.env.example", OTHER, ["**/{.env,x}"])).toBe(false);
     expect(sensitive(".github/workflows/ci.yml", OTHER, ["deploy/**"])).toBe(true);
   });
 });
