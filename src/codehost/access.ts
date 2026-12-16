@@ -1,0 +1,31 @@
+import type { Runner, RunResult } from "../exec.js";
+import type { ProviderId } from "../refs.js";
+import { githubRepoAccess } from "../github/repo-access.js";
+
+/**
+ * How Klyro reaches a code host's repos outside its API: the host's CLI, the
+ * git credentials and URLs for clones and fetches, the push-access check and
+ * the CLI's sign-in. Unlike `CodeHost`, it needs no sign-in to build.
+ */
+export interface RepoAccess {
+  readonly provider: ProviderId;
+  /** The host's CLI: its program, the argument that prints its version, its Homebrew formula and where to get it. */
+  readonly cli: { readonly program: string; readonly versionArg: string; readonly brew: string; readonly installHint: string };
+  /** git `-c` options that make a call use only the host's credentials, whatever helper a repo config names. */
+  readonly gitCredentials: readonly string[];
+  /** The HTTPS URL git fetches and pushes `owner/repo` with. */
+  remoteUrl(owner: string, repo: string): string;
+  /** The HTTPS URL of the host's repo that `origin` names; throws when origin is not this host's repo. */
+  originUrl(origin: string): string;
+  /** Clones `owner/repo` into `dir` with the host's CLI. */
+  clone(run: Runner, owner: string, repo: string, dir: string): Promise<RunResult>;
+  /** Whether the owner's sign-in may push to `repo` (`owner/repo`); false when the CLI cannot say. */
+  canPush(run: Runner, repo: string): Promise<boolean>;
+  /** Whether the host's CLI is signed in. */
+  signedIn(run: Runner): Promise<boolean>;
+  /** Runs the CLI's sign-in attached to the terminal, and resolves with its exit code. */
+  signIn(interactive: (program: string, args: readonly string[]) => Promise<number>): Promise<number>;
+}
+
+/** One repo access per provider id. */
+export const repoAccess: Readonly<Record<ProviderId, RepoAccess>> = { github: githubRepoAccess };

@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
+import { repoAccess } from "../codehost/access.js";
 import { type KlyroConfig, loadConfig } from "../config.js";
 import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, findingStore, memoryStore, settingsService, trackRegistry, updatesService } from "../context.js";
 import { FRICTION_STATUSES, type FrictionEntry, type FrictionStatus, FrictionLog, OUTCOMES, type Outcome } from "../friction.js";
@@ -130,8 +131,7 @@ async function whereFixesGo(deps: ContextDeps, self: KlyroConfig["selfImprovemen
 
 /** Whether the owner's GitHub sign-in may push to `repo`; no when gh cannot say. */
 async function canPush(deps: ContextDeps, repo: string): Promise<boolean> {
-  const result = await deps.run("gh", ["api", `repos/${repo}`, "--jq", ".permissions.push"], { timeoutMs: 30_000 });
-  return result.code === 0 && result.stdout.trim() === "true";
+  return repoAccess.github.canPush(deps.run, repo);
 }
 
 /** After an owner-reported entry: how to resume the triage when only its stop rule holds it back. */

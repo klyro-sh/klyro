@@ -43,9 +43,6 @@ export const SAFE_GIT_NETWORK: readonly string[] = [
   "-c", "http.curloptResolve=",
 ];
 
-/** gh's credentials only, whatever helper a repo config names. */
-export const GH_CREDENTIALS: readonly string[] = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
-
 /**
  * The environment for such a call: the caller's without any `GIT_*`
  * variable (GIT_SSH_COMMAND, GIT_DIR, GIT_CONFIG_* and friends run programs
@@ -255,8 +252,8 @@ export interface OpenWorktree {
  * Every call names the git folder and the worktree, so the worktree's `.git`
  * file is compared and never followed, and runs from the worktree's top with
  * no `GIT_*` variables and no fetch of missing objects. For the network, add
- * `SAFE_GIT_NETWORK` and `GH_CREDENTIALS` and pin the URL, as `klyro worker
- * fetch` does. A submodule's own config is the worker's: keep git out of it
+ * `SAFE_GIT_NETWORK` and the code host's `gitCredentials`
+ * (src/codehost/access.ts) and pin the URL, as `klyro worker fetch` does. A submodule's own config is the worker's: keep git out of it
  * (`--ignore-submodules=dirty` for status).
  */
 export async function openWorktree(run: Runner, repoDir: string, dir: string): Promise<{ problem: string } | OpenWorktree> {

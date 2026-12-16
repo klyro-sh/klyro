@@ -1,3 +1,4 @@
+import { repoAccess } from "../codehost/access.js";
 import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
 
 /**
@@ -80,9 +81,11 @@ interface Tool {
   readonly hint: string;
 }
 
+const github = repoAccess.github;
+
 export const TOOLS: readonly Tool[] = [
   { name: "git", probe: ["--version"], brew: "git", hint: "install git with your package manager" },
-  { name: "gh", probe: ["--version"], brew: "gh", hint: "install the GitHub CLI: https://cli.github.com" },
+  { name: github.cli.program, probe: [github.cli.versionArg], brew: github.cli.brew, hint: github.cli.installHint },
   { name: "tmux", probe: ["-V"], brew: "tmux", hint: "install tmux with your package manager" },
   { name: "claude", probe: ["--version"], hint: "install Claude Code: https://docs.claude.com/en/docs/claude-code/setup" },
   { name: "gitleaks", probe: ["version"], brew: "gitleaks", hint: "install gitleaks, which the quality gate runs: https://github.com/gitleaks/gitleaks" },
@@ -157,9 +160,9 @@ async function toolsStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
   for (const tool of missing) io.say(`missing: ${tool.name} (${tool.hint})`);
   const problems = missing.map((tool) => tool.name);
 
-  if (!missing.some((tool) => tool.name === "gh") && (await deps.run("gh", ["auth", "status"])).code !== 0) {
-    if (await io.confirm("The GitHub CLI is not signed in. Run `gh auth login` now?", true)) await deps.interactive("gh", ["auth", "login"]);
-    if ((await deps.run("gh", ["auth", "status"])).code !== 0) problems.push("gh is not signed in");
+  if (!missing.some((tool) => tool.name === github.cli.program) && !(await github.signedIn(deps.run))) {
+    if (await io.confirm("The GitHub CLI is not signed in. Run `gh auth login` now?", true)) await github.signIn(deps.interactive);
+    if (!(await github.signedIn(deps.run))) problems.push("gh is not signed in");
   }
 
   const node = await deps.run("node", ["--version"]);

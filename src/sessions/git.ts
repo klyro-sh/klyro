@@ -1,10 +1,11 @@
 import { realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { repoAccess } from "../codehost/access.js";
 import type { Runner } from "../exec.js";
 import { ensurePrivateDir } from "../fsutil.js";
 import { parseRepo } from "../github/refs.js";
 import { ticketPathSegments, type TicketRef, ticketRepo, ticketShortId } from "../refs.js";
-import { checkoutTop, cloneProblem, GH_CREDENTIALS, guardRepo, readPlain, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type WorktreeGit } from "./safe-git.js";
+import { checkoutTop, cloneProblem, guardRepo, readPlain, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type WorktreeGit } from "./safe-git.js";
 
 /** A ticket's worktree: `<state>/worktrees/<owner lowercased>/<repo lowercased>/<n>`. */
 export function worktreePathIn(stateDir: string, ref: TicketRef): string {
@@ -70,14 +71,14 @@ export class Workspaces {
       // The URL is pinned: the clone's own remote.origin.url could name a helper program (`foo::...`).
       const fetched = await this.git(
         dir,
-        [...GH_CREDENTIALS, "fetch", "--prune", "--no-tags", "--no-recurse-submodules", githubUrl(owner, repo), "+refs/heads/*:refs/remotes/origin/*"],
+        [...repoAccess.github.gitCredentials, "fetch", "--prune", "--no-tags", "--no-recurse-submodules", repoAccess.github.remoteUrl(owner, repo), "+refs/heads/*:refs/remotes/origin/*"],
         120_000,
       );
       if (fetched.code !== 0) throw new GitError(`fetch ${owner}/${repo}`, fetched.stderr);
       return dir;
     }
     await ensurePrivateDir(join(this.stateDir, "repos", owner.toLowerCase()));
-    const cloned = await this.run("gh", ["repo", "clone", `${owner}/${repo}`, dir], { timeoutMs: 600_000 });
+    const cloned = await repoAccess.github.clone(this.run, owner, repo, dir);
     if (cloned.code !== 0) {
       throw new GitError(`clone ${owner}/${repo} into ${dir} (delete that folder if a clone stopped partway, then start again)`, cloned.stderr);
     }
@@ -162,17 +163,13 @@ export class Workspaces {
 }
 
 /** Options for a network call of `openWorktree`'s git: HTTPS only, with gh's credentials. */
-const GITHUB = [...SAFE_GIT_NETWORK, ...GH_CREDENTIALS];
+const GITHUB = [...SAFE_GIT_NETWORK, ...repoAccess.github.gitCredentials];
 
 /** The repo's default branch, asked from GitHub, or the `problem` that kept it from saying. */
 export async function remoteDefaultBranch(git: WorktreeGit, owner: string, repo: string): Promise<{ branch: string } | { problem: string }> {
-  const listed = await git([...GITHUB, "ls-remote", "--symref", githubUrl(owner, repo), "HEAD"], 60_000);
+  const listed = await git([...GITHUB, "ls-remote", "--symref", repoAccess.github.remoteUrl(owner, repo), "HEAD"], 60_000);
   const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(listed.stdout)?.[1];
   return branch !== undefined ? { branch } : { problem: listed.stderr.trim() || "GitHub names none" };
-}
-
-export function githubUrl(owner: string, repo: string): string {
-  return `https://github.com/${owner}/${repo}.git`;
 }
 
 async function exists(path: string): Promise<boolean> {

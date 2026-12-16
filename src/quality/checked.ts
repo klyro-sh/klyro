@@ -1,11 +1,11 @@
 import { lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
+import { repoAccess } from "../codehost/access.js";
 import type { Runner } from "../exec.js";
 import { ensurePrivateDir } from "../fsutil.js";
 import { withLock } from "../lock.js";
-import { githubUrl } from "../sessions/git.js";
-import { configEnv, GH_CREDENTIALS, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, type WorktreeGit } from "../sessions/safe-git.js";
+import { configEnv, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, type WorktreeGit } from "../sessions/safe-git.js";
 
 /**
  * Klyro's own copy of a repo's commits, which `klyro check` reads instead of
@@ -57,7 +57,7 @@ export function openChecked(run: Runner, stateDir: string, clock: Clock, owner: 
   };
   const has = async (commit: string) => (await git(["cat-file", "-e", `${commit}^{commit}`])).code === 0;
   const fromGitHub = (refspecs: readonly string[]) =>
-    git([...SAFE_GIT_NETWORK, ...GH_CREDENTIALS, "fetch", "--quiet", "--prune", "--no-tags", "--no-recurse-submodules", githubUrl(owner, repo), ...refspecs], 600_000);
+    git([...SAFE_GIT_NETWORK, ...repoAccess.github.gitCredentials, "fetch", "--quiet", "--prune", "--no-tags", "--no-recurse-submodules", repoAccess.github.remoteUrl(owner, repo), ...refspecs], 600_000);
 
   const fetch = async (commits: readonly string[], optional: readonly string[] = []): Promise<string | undefined> => {
     const odd = commits.find((c) => !SHA.test(c));

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
+import { repoAccess } from "../codehost/access.js";
 import { type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, signInCodeHosts, trackRegistry } from "../context.js";
 import { WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitForReview, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { reportResult } from "../sessions/report.js";
@@ -11,7 +12,7 @@ import { carryOnPrompt } from "../sessions/failures.js";
 import { type Role, SessionRegistry } from "../sessions/registry.js";
 import { SessionError, type SessionView } from "../sessions/service.js";
 import { activityText } from "../web/shared.js";
-import { GH_CREDENTIALS, guardRepo, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
+import { guardRepo, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import type { CommandIo } from "./tracks.js";
 import { formatTicketRef, parseTicketRef, ticketIdentity, type TicketRef } from "../refs.js";
 
@@ -242,7 +243,7 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
 const SAFE_GIT = [
   ...SAFE_GIT_CONFIG,
   ...SAFE_GIT_NETWORK,
-  ...GH_CREDENTIALS,
+  ...repoAccess.github.gitCredentials,
 ];
 
 type WorkerGitDeps = Pick<ContextDeps, "env" | "run" | "paths">;
@@ -285,9 +286,7 @@ async function workerGit(deps: WorkerGitDeps) {
     return result.stdout.trim();
   };
   const origin = await git(["remote", "get-url", "origin"]);
-  const repo = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(origin);
-  if (repo === null) throw new Error(`origin is ${origin}, not a github.com repo; Klyro pushes only to GitHub`);
-  const url = `https://github.com/${repo[1]}/${repo[2]}.git`;
+  const url = repoAccess.github.originUrl(origin);
   return { raw, git, url };
 }
 

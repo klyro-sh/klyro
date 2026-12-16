@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { ConfigError, loadConfig } from "./config.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
+import { repoAccess } from "./codehost/access.js";
 import { type BranchProtection, SignInTimeoutError } from "./codehost/codehost.js";
 import { createCodeHosts } from "./codehost/registry.js";
 import { createReadCache } from "./tracker/registry.js";
@@ -85,7 +86,7 @@ export function tmuxTooOld(versionLine: string): boolean {
 /** Tools Klyro runs, with the argument that makes each print its version. */
 const TOOLS: ReadonlyArray<readonly [string, string, string]> = [
   ["git", "--version", "needed for worktrees"],
-  ["gh", "--version", "needed for GitHub sign-in"],
+  [repoAccess.github.cli.program, repoAccess.github.cli.versionArg, "needed for GitHub sign-in"],
   ["tmux", "-V", "runs manager and worker sessions"],
   ["claude", "--version", "the Claude Code CLI"],
 ];

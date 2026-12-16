@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { sentFile } from "../away.js";
 import type { Clock } from "../clock.js";
+import { repoAccess } from "../codehost/access.js";
 import type { KlyroConfig } from "../config.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import type { Runner } from "../exec.js";
@@ -12,7 +13,7 @@ import type { ReadCache } from "../tracker/tracker.js";
 import type { ClerkState } from "../pipeline/state.js";
 import { readActivity } from "../sessions/activity.js";
 import type { SessionRecord, SessionRegistry } from "../sessions/registry.js";
-import { cloneProblem, driverOff, GH_CREDENTIALS, guardRepo, NOT_A_WORKTREE, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type TrustedWorktree, trustWorktree } from "../sessions/safe-git.js";
+import { cloneProblem, driverOff, guardRepo, NOT_A_WORKTREE, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type TrustedWorktree, trustWorktree } from "../sessions/safe-git.js";
 import { awaitsRestore } from "../sessions/restore.js";
 import { SessionService, type SessionState, type SessionView } from "../sessions/service.js";
 import { formatTicketRef, parseChangeRef, parseTicketRef, ticketFromPathSegments, ticketIdentity } from "../refs.js";
@@ -497,9 +498,9 @@ export class Janitor {
         this.cloneTarget(c.owner, c.repo),
         [
           ...SAFE_GIT_NETWORK,
-          ...GH_CREDENTIALS,
+          ...repoAccess.github.gitCredentials,
           "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
-          `https://github.com/${c.owner}/${c.repo}.git`,
+          repoAccess.github.remoteUrl(c.owner, c.repo),
           `+refs/pull/${n}/head:${PULL_REFS}/${n}`,
         ],
         5 * 60_000,
