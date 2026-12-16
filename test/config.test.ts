@@ -12,6 +12,8 @@ import {
 } from "../src/config.js";
 import { buildProgram } from "../src/cli.js";
 import { configChangeSigned } from "../src/web/shared-admin.js";
+import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
+import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "../src/github/budget-guard.js";
 import { explainSetting, levenshtein, suggestSettings } from "../src/settings-explain.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
@@ -20,6 +22,14 @@ describe("config", () => {
     expect(parseConfig({}).github.budgetGuardPercent).toBe(20);
     for (const value of [0, 50]) expect(parseConfig({ github: { budgetGuardPercent: value } }).github.budgetGuardPercent).toBe(value);
     for (const value of [-1, 51, 20.5]) expect(() => parseConfig({ github: { budgetGuardPercent: value } }), String(value)).toThrow(ConfigError);
+  });
+
+  it("shows the budget guard's default and range in its help as the schema and the hook's fallback hold them", () => {
+    const help = SETTINGS_HELP["github.budgetGuardPercent"];
+    expect(help?.range).toEqual({ min: 0, max: MAX_GUARD_PERCENT });
+    expect(help?.default).toBe(`${DEFAULT_GUARD_PERCENT} percent.`);
+    expect(parseConfig({}).github.budgetGuardPercent).toBe(DEFAULT_GUARD_PERCENT);
+    expect(() => parseConfig({ github: { budgetGuardPercent: MAX_GUARD_PERCENT + 1 } })).toThrow(ConfigError);
   });
 
   it("uses defaults when no file exists", async () => {
