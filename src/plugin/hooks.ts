@@ -754,7 +754,7 @@ const API_FIELD_LONG = new Set(["--field", "--raw-field", "--input"]);
  * Whether a `gh api` call writes: a method other than GET, in any of gh's
  * spellings (`-X M`, `-XM`, `-X=M`, `--method M`, `--method=M`, inside a
  * cluster of short flags), or fields (`-f`, `-F`, `--field`, `--raw-field`,
- * `--input`) with no method given. `gh api graphql` never writes here.
+ * `--input`) with no method given. `gh api graphql`, as a name, a path or a URL, never writes here.
  */
 function ghApiWrites(words: readonly string[]): boolean {
   let method: string | undefined;
@@ -793,7 +793,8 @@ function ghApiWrites(words: readonly string[]): boolean {
     }
     endpoint ??= word;
   }
-  if (endpoint === "graphql") return false;
+  // `graphql`, `/graphql` and a full URL ending in `/graphql` all reach GitHub's GraphQL endpoint.
+  if (endpoint !== undefined && /^(?:\/|https?:\/\/[^/]+\/)?graphql$/i.test(endpoint)) return false;
   if (method !== undefined) return method.toUpperCase() !== "GET";
   return fields;
 }

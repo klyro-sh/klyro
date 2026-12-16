@@ -2377,6 +2377,8 @@ describe("guardBash's GitHub budget count", () => {
       "gh api graphql -f query=x",
       "gh api graphql -X POST -f query='mutation { x }'",
       "gh api -X GET search/issues -f q=x",
+      "gh api /graphql -f query=x",
+      "gh api https://api.github.com/graphql -f query=x",
       "gh api --method=get repos/o/r -F a=b",
       "gh api -XGET repos/o/r -f a=b",
       "gh pr",
