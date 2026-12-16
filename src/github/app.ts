@@ -112,14 +112,26 @@ export interface AppCallError extends Error {
   readonly status: number | undefined;
 }
 
+class AppCallRefusal extends Error implements AppCallError {
+  constructor(
+    message: string,
+    readonly status: number | undefined,
+  ) {
+    super(message);
+  }
+}
+
+/** True for an error `readApp` or `readInstallation` threw for an App call GitHub refused. */
+export function isAppCallError(error: unknown): error is AppCallError {
+  return error instanceof AppCallRefusal;
+}
+
 /** An App call GitHub refused, as one line with its status and GitHub's message, cleaned and cut. */
 function refused(what: string, error: unknown): AppCallError {
   const raw = (error as { status?: unknown } | null)?.status;
   const status = typeof raw === "number" ? raw : undefined;
   const message = error instanceof Error ? error.message : String(error);
-  const result = new Error(`GitHub refused ${what} (${status ?? "no answer"}): ${cut(safeText(message), 300)}`) as Error & { status: number | undefined };
-  result.status = status;
-  return result;
+  return new AppCallRefusal(`GitHub refused ${what} (${status ?? "no answer"}): ${cut(safeText(message), 300)}`, status);
 }
 
 export interface RepoName {

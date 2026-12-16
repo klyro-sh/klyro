@@ -2,7 +2,7 @@ import { generateKeyPairSync, verify } from "node:crypto";
 import { chmod, link, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appJwt, appKeyProblem, readApp, readAppKey, readInstallation } from "../src/github/app.js";
+import { appJwt, appKeyProblem, isAppCallError, readApp, readAppKey, readInstallation } from "../src/github/app.js";
 import { parseConfig } from "../src/config.js";
 import { FakeGitHub } from "./fake-github.js";
 import { checkRunOutput, SUMMARY_CUT_NOTE, SUMMARY_MAX_BYTES } from "../src/quality/check-run.js";
@@ -156,6 +156,8 @@ describe("readApp and readInstallation", () => {
     gh.failApp = 401;
     const error = (await readApp(input(gh)).catch((e: unknown) => e)) as Error & { status?: number };
     expect(error).toBeInstanceOf(Error);
+    expect(isAppCallError(error)).toBe(true);
+    expect(isAppCallError(new Error("other"))).toBe(false);
     expect(error.status).toBe(401);
     expect(error.message.startsWith("GitHub refused the App key (401): ")).toBe(true);
     const jwt = (gh.requests[0]?.authorization ?? "").replace(/^bearer /i, "");

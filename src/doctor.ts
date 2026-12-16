@@ -12,7 +12,8 @@ import type { TrackJson } from "./github/ref-json.js";
 import { githubParts } from "./github/refs.js";
 import { TrackRegistry } from "./tracks/registry.js";
 import { trackKey } from "./tracks/service.js";
-import { APP_KEY_FILE, appKeyProblem, type InstallationState, readApp, readAppKey, readInstallation } from "./github/app.js";
+import { z } from "zod";
+import { APP_KEY_FILE, appKeyProblem, type InstallationState, isAppCallError, readApp, readAppKey, readInstallation } from "./github/app.js";
 import { GitHubCodeHost, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import { JOBS } from "./install.js";
@@ -599,48 +600,48 @@ async function checkBranchProtection(deps: DoctorDeps): Promise<Omit<CheckResult
   return { status: "ok", detail: `${good.join(", ")}: default branch requires a PR, an approval and status checks${bypassNote}` };
 }
 
-interface ChecksAppEntry {
-  readonly at: number;
-  readonly slug?: string;
-  readonly checksWrite?: boolean;
-  /** GitHub refused the key itself (401). */
-  readonly refused?: string;
-  readonly error?: string;
-}
+/**
+ * `<cacheDir>/checks-app.json`: only ids, a slug, booleans, states, times and
+ * cleaned error lines; never the key, a JWT or a token. `keyStamp` is the key
+ * file's inode, size, mtime and ctime, so a replaced key is read again at once.
+ * The App entry's `refused` is GitHub refusing the key itself (401).
+ */
+const checksAppCacheSchema = z.object({
+  appId: z.number(),
+  keyStamp: z.string(),
+  app: z
+    .object({
+      at: z.number(),
+      slug: z.string().optional(),
+      checksWrite: z.boolean().optional(),
+      refused: z.string().optional(),
+      error: z.string().optional(),
+    })
+    .optional(),
+  repos: z.record(
+    z.string(),
+    z.object({
+      at: z.number(),
+      state: z.enum(["installed", "suspended", "no-checks-write", "not-installed"] satisfies readonly InstallationState[]).optional(),
+      error: z.string().optional(),
+    }),
+  ),
+});
 
-interface ChecksAppRepoEntry {
-  readonly at: number;
-  readonly state?: InstallationState;
-  readonly error?: string;
-}
+type ChecksAppCache = z.infer<typeof checksAppCacheSchema>;
 
-/** `<cacheDir>/checks-app.json`: only ids, a slug, booleans, states, times and cleaned error lines; never the key, a JWT or a token. */
-interface ChecksAppCache {
-  readonly appId: number;
-  /** The key file's inode, size, mtime and ctime: a replaced key is read again at once. */
-  readonly keyStamp: string;
-  app?: ChecksAppEntry;
-  repos: Record<string, ChecksAppRepoEntry>;
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** The cache file as read, or undefined when it is missing, unparsable or has a field of the wrong type. */
+/** The cache file as read, or undefined when it is missing, unparsable or does not match its schema. */
 async function readChecksAppCache(file: string): Promise<ChecksAppCache | undefined> {
-  let raw: unknown;
   try {
-    raw = JSON.parse(await readFile(file, "utf8"));
+    const parsed = checksAppCacheSchema.safeParse(JSON.parse(await readFile(file, "utf8")));
+    return parsed.success ? parsed.data : undefined;
   } catch {
     return undefined;
   }
-  if (!isRecord(raw) || typeof raw.appId !== "number" || typeof raw.keyStamp !== "string" || !isRecord(raw.repos)) return undefined;
-  const entries = [...(raw.app !== undefined ? [raw.app] : []), ...Object.values(raw.repos)];
-  if (!entries.every((entry) => isRecord(entry) && typeof entry.at === "number")) return undefined;
-  return raw as unknown as ChecksAppCache;
 }
 
 /** Stale when missing, past PROTECTION_CACHE_MS, or past PROTECTION_RETRY_MS after a failed read. */
-const checksAppStale = (entry: { at: number; refused?: string; error?: string } | undefined, now: number): boolean =>
+const checksAppStale = (entry: { at: number; refused?: string | undefined; error?: string | undefined } | undefined, now: number): boolean =>
   entry === undefined || now - entry.at > (entry.refused !== undefined || entry.error !== undefined ? PROTECTION_RETRY_MS : PROTECTION_CACHE_MS);
 
 const INSTALLATION_PROBLEMS: Record<Exclude<InstallationState, "installed">, string> = {
@@ -704,7 +705,7 @@ async function checkChecksApp(deps: DoctorDeps): Promise<Omit<CheckResult, "name
       cache.app = { at: now, slug: app.slug, checksWrite: app.checksWrite };
     } catch (error) {
       const message = (error as Error).message;
-      cache.app = (error as { status?: unknown }).status === 401 ? { at: now, refused: message } : { at: now, error: message };
+      cache.app = isAppCallError(error) && error.status === 401 ? { at: now, refused: message } : { at: now, error: message };
     }
   }
   const repos = await trackRepos(deps);

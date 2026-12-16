@@ -715,6 +715,18 @@ describe("doctor: checks app", () => {
     await s.noLeak();
   });
 
+  it("counts a cache file with an unknown installation state as empty, and reads again", async () => {
+    const s = await setup();
+    await s.run();
+    const cache = JSON.parse(await readFile(s.cacheFile, "utf8")) as { repos: Record<string, { at: number; state?: string }> };
+    cache.repos["o/r"] = { at: NOW, state: "foo" };
+    await writeFile(s.cacheFile, JSON.stringify(cache));
+    const result = await s.run();
+    expect(result).toMatchObject({ status: "ok", detail: `App klyro-checks (id ${APP_ID}) signs in, installed with checks: write on o/r` });
+    expect(s.gh.requests.filter((r) => r.path === "/app")).toHaveLength(2);
+    await s.noLeak();
+  });
+
   it("is described in SPEC.md with the App's six setup steps and its cache", async () => {
     const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
     const gate = spec.slice(spec.indexOf("### Quality gate"));
