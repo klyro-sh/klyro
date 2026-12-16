@@ -14,8 +14,9 @@ import { jsonProblem, schemaProblems } from "./problems.js";
  * test command at the PR's head, where it must pass, then with the PR's
  * non-test files other than changelog entries put back to the merge base and
  * its test files kept, where it must fail. Plain code, no model. It runs in
- * the worker's own worktree, inside its sandbox, and puts every file back however it ends: a journal in
- * the worktree's git folder lets the next run undo a run that was killed.
+ * the worker's own worktree, inside its sandbox, and puts every file back
+ * however it ends: a journal in the worktree's git folder lets the next run
+ * undo a run that was killed.
  */
 
 export const PROOF_SETTINGS = ".klyro/proof.json";
