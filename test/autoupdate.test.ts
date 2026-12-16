@@ -467,7 +467,7 @@ describe("auto update's state", () => {
     });
     expect(await checkAutoUpdate({ paths: await pathsFor(stateDir, "{ not json") })).toEqual({ status: "warn", detail: "not checked: the config cannot be read" });
 
-    // The Now page lists it under Needs you, as every check that is not ok.
+    // A warning stays on the Health page: the Now page lists only failed checks under Needs you.
     const dir = await tempDir();
     const clock = new FakeClock();
     const registry = new TrackRegistry(join(dir, "tracks.json"));
@@ -485,8 +485,9 @@ describe("auto update's state", () => {
       clock,
       escalations: async () => [],
     });
-    const health = (await views.now()).needsYou.filter((n) => n.kind === "health");
-    expect(health.some((n) => n.text.startsWith("auto update: the update to"))).toBe(true);
+    const now = await views.now();
+    expect(now.needsYou.some((n) => n.text.startsWith("auto update"))).toBe(false);
+    expect(now.health.some((h) => h.name === "auto update" && h.status === "warn")).toBe(true);
   });
 });
 

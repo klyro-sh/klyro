@@ -91,13 +91,14 @@ export function Now() {
   );
 }
 
-/** A compact summary: what is not ok, one line each; the Health page has every check and its fixes. */
+/** A compact summary: the failed checks, one line each; warnings and fixes are on the Health page. */
 function HealthSummary({ items }: { items: readonly HealthItem[] }) {
-  const problems = items.filter((h) => h.status !== "ok");
+  const problems = items.filter((h) => h.status === "fail");
+  const warnings = items.filter((h) => h.status === "warn").length;
   return (
     <>
       {problems.length === 0 ? (
-        <EmptyState title={`All ${items.length} checks are ok.`} />
+        <EmptyState title={warnings === 0 ? `All ${items.length} checks are ok.` : `No check failed; ${warnings} ${warnings === 1 ? "warning is" : "warnings are"} on the Health page.`} />
       ) : (
         <ul className="now-health">
           {problems.map((h) => (

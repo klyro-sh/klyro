@@ -160,10 +160,14 @@ export class WebViews {
       }
     }
     // A setup check is fixed on the Health page; a manager's check names its own command.
+    // Only a failed setup check needs the owner here: warnings stay on the Health page.
     for (const h of health) {
-      // Each stalled session has its own item above, unless they could not be read.
-      if (h.name === "stalls" && stalls !== undefined) continue;
-      if (h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health" });
+      if (h.name === "stalls") {
+        // Each stalled session has its own item above; the check stands in only when they could not be read.
+        if (stalls === undefined && h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health" });
+        continue;
+      }
+      if (h.status === "fail") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health" });
     }
     for (const h of managers) {
       if (h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, ...(h.actions !== undefined ? { actions: h.actions } : {}) });

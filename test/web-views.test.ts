@@ -16,6 +16,7 @@ import type { TrackView } from "../src/tracks/service.js";
 import { nowSchema } from "../src/web/schemas.js";
 import { HEALTH_TTL_MS, TRACK_TTL_MS, WebViews, safeHref } from "../src/web/views.js";
 import { activityText, changeCommand, shellQuote, type TicketCard } from "../src/web/shared.js";
+import type { HealthCheck } from "../src/web/shared-admin.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -65,6 +66,7 @@ async function world() {
   let escalated: Escalation[] = [];
   let stalled: () => readonly StallEntry[] = () => [];
   let stallCheck = false;
+  let extraChecks: HealthCheck[] = [];
   let holds: () => ReadonlyMap<string, string | undefined> = () => new Map();
   let pulls: () => ReadonlyMap<string, string> = () => new Map();
   let eventsFail = false;
@@ -96,6 +98,7 @@ async function world() {
         { name: "config", status: "ok", detail: "valid" },
         { name: "jobs", status: "warn", detail: "clerk not scheduled; run `klyro install`" },
         ...(stallCheck ? [{ name: "stalls", status: "warn" as const, detail: "1 stalled session(s): screen text" }] : []),
+        ...extraChecks,
       ];
     },
     config: async () => parseConfig({ timeZone: "Europe/Sofia" }),
@@ -111,6 +114,7 @@ async function world() {
     setEscalations: (e: Escalation[]) => (escalated = e),
     setStalls: (fn: () => readonly StallEntry[]) => (stalled = fn),
     setStallCheck: (on: boolean) => (stallCheck = on),
+    setExtraChecks: (checks: HealthCheck[]) => (extraChecks = checks),
     setMergeHolds: (entries: ReadonlyArray<readonly [string, string | undefined]>) => (holds = () => new Map(entries)),
     failMergeHolds: (reason: unknown = new Error("clerk.json could not be read")) =>
       (holds = () => {
@@ -216,8 +220,9 @@ describe("Now view", () => {
       ["held", "o/r#4 waits for your merge approval: Ticket 4"],
       ["ticket", "o/r#5: two status labels"],
       ["session", "klyro-worker-o-r-7 waits for you to trust its folder"],
-      ["health", "jobs: clerk not scheduled; run `klyro install`"],
     ]);
+    // A warning stays on the Health page; only a failed setup check needs the owner here.
+    expect(now.health).toContainEqual({ name: "jobs", status: "warn", detail: "clerk not scheduled; run `klyro install`" });
     // Buttons, not commands to type: the trust prompt is answered in the page's terminal.
     expect(now.needsYou[4]?.command).toBe("klyro session attach klyro-worker-o-r-7");
     expect(now.needsYou[4]?.actions).toEqual([{ id: "open-terminal", label: "Open terminal", session: "klyro-worker-o-r-7", role: "worker" }]);
@@ -230,6 +235,17 @@ describe("Now view", () => {
     expect(board?.columns.ready).toEqual([expect.objectContaining({ ref: "o/r#2", blocked: true })]);
     expect(board?.columns.done.map((t) => t.ref)).toEqual(["o/r#6"]);
     expect(now.health.at(-1)).toEqual({ name: "manager o/r#1", status: "ok", detail: "listening; no events waiting" });
+  });
+
+  it("lists a failed setup check in Needs you, and leaves a warning to the Health page", async () => {
+    const w = await world();
+    w.setExtraChecks([
+      { name: "gh", status: "fail", detail: "gh is not signed in" },
+      { name: "scanners", status: "warn", detail: "not installed: semgrep (optional)" },
+    ]);
+    const now = await w.views.now();
+    expect(now.needsYou.filter((n) => n.kind === "health").map((n) => [n.text, n.link])).toEqual([["gh: gh is not signed in", "/health"]]);
+    expect(now.health.filter((h) => h.status === "warn").map((h) => h.name)).toEqual(["jobs", "scanners"]);
   });
 
   it("shows each working ticket's real activity, and a ticket whose worker is gone", async () => {
