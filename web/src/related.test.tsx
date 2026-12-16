@@ -22,6 +22,9 @@ const HOSTILE = [
   "/api/now",
 ];
 
+// Not in the brief's list: the API under any spelling a browser would still send there.
+const API = ["/api", "/API/now", "/Api/now", "/api?x=1", "/api#x"];
+
 describe("relatedTarget", () => {
   it("opens a Klyro route in the app, an https URL in a new tab, and a missing link nowhere", () => {
     expect(relatedTarget({ kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" })).toEqual({ open: "tab", href: "https://github.com/o/r/issues/1" });
@@ -33,6 +36,14 @@ describe("relatedTarget", () => {
 
   it.each(HOSTILE)("refuses the hostile href %j", (href) => {
     expect(relatedTarget({ kind: "ticket", label: "x", href })).toEqual({ open: "none", reason: "link is not safe" });
+  });
+
+  it.each(API)("refuses the API path %j", (href) => {
+    expect(relatedTarget({ kind: "ticket", label: "x", href })).toEqual({ open: "none", reason: "link is not safe" });
+  });
+
+  it("still opens an app route whose name only starts with api", () => {
+    expect(relatedTarget({ kind: "ticket", label: "x", href: "/apiary" })).toEqual({ open: "app", href: "/apiary" });
   });
 
   it("refuses a session entry that is not a session link", () => {

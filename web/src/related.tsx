@@ -15,7 +15,8 @@ export function relatedTarget(link: RelatedLink): RelatedTarget {
   if ((link.kind === "worker-session" || link.kind === "manager-session") && !href.startsWith("/sessions?session=")) return { open: "none", reason: UNSAFE };
   if (href.startsWith("/")) {
     const second = href.charAt(1);
-    if (second !== "/" && second !== "\\" && !href.startsWith("/api/")) return { open: "app", href };
+    // The API is never a page: refuse /api, /api/…, /api?… and /api#… in any case.
+    if (second !== "/" && second !== "\\" && !/^\/api(?:[/?#]|$)/i.test(href)) return { open: "app", href };
     return { open: "none", reason: UNSAFE };
   }
   try {
