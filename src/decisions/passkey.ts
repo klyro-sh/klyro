@@ -18,6 +18,7 @@ import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import type { AdminAction } from "../web/shared-admin.js";
 import { type AnswerSignature, BATCH_MAX, canonicalJson, type Decision, digestOf, isTrustDecision } from "./model.js";
 import { MAX_REMOTE_KEYS, type RemoteKeyStore } from "./remote-keys.js";
+import { ownerKeyFile, passkeyFile } from "../paths.js";
 
 /**
  * Passkey signing for "ask first" answers (SPEC "Decision inbox"). The
@@ -56,15 +57,8 @@ export class SignatureError extends Error {
   }
 }
 
-/** The public copy of the owner's passkey that repo memory checks owner rulings against: `<state>/memory/owner-key.json`. */
-/** The owner's local passkey record, `<state>/passkey.json`: the one place its path is spelt. */
-export function passkeyFile(stateDir: string): string {
-  return join(stateDir, "passkey.json");
-}
-
-export function ownerKeyFile(stateDir: string): string {
-  return join(stateDir, "memory", "owner-key.json");
-}
+// Both paths are spelt once, in paths.ts; re-exported for the key code's callers.
+export { ownerKeyFile, passkeyFile };
 
 const ownerKeySchema = z.strictObject({ version: z.literal(1), id: z.string().min(1), publicKey: z.string().min(1) });
 

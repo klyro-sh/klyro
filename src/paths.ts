@@ -45,3 +45,16 @@ function absolute(value: string | undefined): string | undefined {
 function joinIf(base: string | undefined, child: string): string | undefined {
   return base === undefined ? undefined : join(base, child);
 }
+
+/** The owner's local passkey record, `<state>/passkey.json`: the one place its path is spelt. */
+export function passkeyFile(stateDir: string): string {
+  return join(stateDir, "passkey.json");
+}
+
+/**
+ * The public copy of the owner's passkey that repo memory checks owner rulings
+ * against, `<state>/memory/owner-key.json`: the one place its path is spelt.
+ */
+export function ownerKeyFile(stateDir: string): string {
+  return join(stateDir, "memory", "owner-key.json");
+}
