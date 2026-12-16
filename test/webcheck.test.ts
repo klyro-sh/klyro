@@ -23,6 +23,8 @@ interface KnownIssue {
 interface CheckModule {
   matchKnownIssues(failures: readonly Failure[], known: readonly KnownIssue[]): { fresh: Failure[]; allowed: number; matched: Set<KnownIssue> };
   staleKnownIssues(known: readonly KnownIssue[], matched: ReadonlySet<KnownIssue>): string[];
+  checkedPaths(nav: readonly string[]): string[];
+  readonly UNLISTED_VIEWS: readonly string[];
 }
 
 // check.ts imports its siblings with .ts suffixes for Node's type stripping, which
@@ -74,5 +76,16 @@ describe("webcheck's known issues", () => {
     const unused = entry({ path: "/improve", check: "escapes", selector: 'table.table "Findings"' });
     const { matched } = check.matchKnownIssues([failure()], [used, unused]);
     expect(check.staleKnownIssues([used, unused], matched)).toEqual(['stale known issue: /improve escapes table.table "Findings"']);
+  });
+});
+
+describe("webcheck's paths", () => {
+  it("checks /design, which the header does not link to", () => {
+    expect(check.UNLISTED_VIEWS).toEqual(["/design"]);
+  });
+
+  it("adds each unlisted view after the header's views, once", () => {
+    expect(check.checkedPaths(["/now", "/decisions"])).toEqual(["/now", "/decisions", "/design"]);
+    expect(check.checkedPaths(["/now", "/design"])).toEqual(["/now", "/design"]);
   });
 });

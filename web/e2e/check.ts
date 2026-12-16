@@ -1,6 +1,6 @@
 /**
- * `./zuke webcheck`: opens every view of the built web app in the installed
- * Google Chrome, in both themes at 360, 768 and 1280px, and fails on a page
+ * `./zuke webcheck`: opens every view the header links to, and `/design`, of
+ * the built web app in the installed Google Chrome, in both themes at 360, 768 and 1280px, and fails on a page
  * that scrolls sideways, an element that escapes the page or is clipped,
  * interactive elements that overlap, an axe WCAG A/AA violation (colour
  * contrast included), or an error the page logs. It also fails when the
@@ -288,6 +288,14 @@ async function selfTest(browser: Browser): Promise<string[]> {
   return missed;
 }
 
+/** Views the address reaches that the header does not link to. */
+export const UNLISTED_VIEWS = ["/design"] as const;
+
+/** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
+export function checkedPaths(nav: readonly string[]): string[] {
+  return [...nav, ...UNLISTED_VIEWS.filter((v) => !nav.includes(v))];
+}
+
 /** The views, as the app's own navigation lists them. */
 async function views(browser: Browser): Promise<string[]> {
   const { context, page } = await open(browser, "light", 1280);
@@ -316,8 +324,9 @@ async function main(): Promise<number> {
     }
     console.log("webcheck self-test: every check fired");
 
-    const paths = await views(browser);
-    if (paths.length === 0) problems.push('webcheck: found no views under nav[aria-label="Views"]');
+    const nav = await views(browser);
+    if (nav.length === 0) problems.push('webcheck: found no views under nav[aria-label="Views"]');
+    const paths = checkedPaths(nav);
     for (const path of paths) {
       for (const theme of THEMES) {
         for (const width of WIDTHS) {

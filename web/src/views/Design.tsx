@@ -56,7 +56,7 @@ export function Design() {
       <section aria-labelledby={`${id}-components`}>
         <h2 id={`${id}-components`}>Components</h2>
         <p className="muted">
-          Every component in <code>web/src/components/index.ts</code>, in each of its states. Switch the theme in the header to see each component in light and dark.
+          Every component in <code>web/src/components/index.ts</code>, in each of its states. Switch the theme in Settings, under Appearance, to see each component in light and dark.
         </p>
         <ComponentGallery />
       </section>
