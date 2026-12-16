@@ -18,6 +18,7 @@ import { Clerk } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
 import { ClerkStateStore, healthStalls } from "./pipeline/state.js";
+import { liveWaits, RunnerWaitsStore } from "./pipeline/waits.js";
 import { Workspaces } from "./sessions/git.js";
 import { SessionRegistry } from "./sessions/registry.js";
 import { SessionRestore } from "./sessions/restore.js";
@@ -253,6 +254,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     clock: deps.clock ?? systemClock,
     escalations: async () => Object.values((await clerkStateStore(deps).read()).escalated),
     stalls: async () => healthStalls((await clerkStateStore(deps).read()).watchdog),
+    waits: async () => liveWaits(await new RunnerWaitsStore({ stateDir: deps.paths.stateDir }).read(), Object.values((await clerkStateStore(deps).read()).watchdog)),
     mergeHolds: async () => {
       const state = await clerkStateStore(deps).read();
       return new Map(Object.keys(state.heldForMerge).map((key) => [key.toLowerCase(), state.tickets[key]?.pull?.pr]));
@@ -455,6 +457,7 @@ export async function createRunner(deps: ContextDeps): Promise<PipelineRunner> {
     overlaps: overlapCheckerFor(deps, client, tracks),
     sessions: await createSessionService(deps),
     events: eventBus(deps),
+    stalls: async () => Object.values((await clerkStateStore(deps).read()).watchdog),
     config,
     stateDir: deps.paths.stateDir,
     clock,

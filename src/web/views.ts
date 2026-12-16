@@ -6,6 +6,7 @@ import { CLERK_SESSION, failedQuestionPull, isClerkMergeQuestion, reviewStuckPul
 import type { EventBus } from "../events/bus.js";
 import type { Escalation, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
+import type { RunnerWait } from "../pipeline/waits.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
@@ -56,6 +57,8 @@ export interface WebViewDeps {
   readonly escalations?: () => Promise<readonly Escalation[]>;
   /** Sessions the stall watchdog marked as a health issue (clerk.json watchdog entries with `health`). */
   readonly stalls?: () => Promise<readonly StallEntry[]>;
+  /** Ready tickets the runner holds behind a stalled worker's ticket (runner-waits.json), only those whose stall still stands in clerk.json. */
+  readonly waits?: () => Promise<readonly RunnerWait[]>;
   /** Tickets the clerk holds for the owner's merge approval (clerk.json heldForMerge), lowercased ref to the PR it recorded, if any. */
   readonly mergeHolds?: () => Promise<ReadonlyMap<string, string | undefined>>;
   /** Each ticket's open PR as clerk.json last recorded it: lowercased ticket ref to PR ref. */
@@ -129,6 +132,19 @@ export class WebViews {
       const row = sessions.rows.find((r) => r.name === e.session);
       if (row === undefined) continue;
       needsYou.push({ kind: "session", text: stallLine(e, now), actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, sessions.rows, pulls) });
+    }
+    // A ready ticket the runner holds behind a ticket whose worker has stalled; none when the waits cannot be read.
+    const runnerWaits = await (this.deps.waits?.() ?? Promise.resolve([])).catch((): readonly RunnerWait[] => []);
+    for (const w of runnerWaits) {
+      const row = sessions.rows.find((r) => r.name.toLowerCase() === w.session.toLowerCase());
+      const minutes = Math.max(0, Math.floor((now - w.since) / 60_000));
+      const pull = w.pull !== undefined ? ` (PR ${w.pull})` : "";
+      needsYou.push({
+        kind: "ticket",
+        text: `${w.ticket} waits on ${w.other}${pull}, whose worker has stalled ${minutes} min`,
+        ...(row !== undefined ? { actions: sessionActions(row, ["peek", "open-terminal"]) } : {}),
+        related: ticketNeedRelated(w.track, w.ticket, sessions.rows, pulls),
+      });
     }
     for (const s of sessions.rows) {
       // The triage waiting, quiet or stalled; a manager's shows through its health check below.

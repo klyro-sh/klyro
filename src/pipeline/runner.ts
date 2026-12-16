@@ -6,11 +6,15 @@ import type { SessionService, SessionState } from "../sessions/service.js";
 import { createHash } from "node:crypto";
 import { BriefError, parseBrief } from "../tickets/brief.js";
 import { isStartable, type Ticket, whyNotStartable } from "../tickets/model.js";
+import type { TicketStatus } from "../tickets/status.js";
 import { Refusal } from "../refusal.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import { briefFiles, type Hold, heldBy, type InFlight, type InFlightTicket, errorMessage, listFiles, type OverlapChecker, overlapMark, statusLabel } from "./overlaps.js";
-import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
+import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity } from "../refs.js";
+import type { StallEntry } from "./state.js";
+import { type RunnerWait, RunnerWaitsStore, sameStall } from "./waits.js";
+import { safeText } from "../text.js";
 
 /** States in which a worker holds a working slot (as SessionService counts them). */
 const LIVE: ReadonlySet<SessionState> = new Set(["running", "needs-trust", "needs-attention"]);
@@ -21,9 +25,27 @@ export interface RunnerDeps {
   readonly sessions: Pick<SessionService, "list" | "startWorker">;
   readonly events: Pick<EventBus, "append" | "read">;
   readonly overlaps: Pick<OverlapChecker, "inFlight">;
-  readonly config: { readonly maxWorkingSessions: number };
+  /** clerk.json's watchdog entries, to name a held ticket's other ticket whose worker has stalled. */
+  readonly stalls: () => Promise<readonly StallEntry[]>;
+  /** Without `watchdog`, the schema's default threshold, as the watchdog uses. */
+  readonly config: { readonly maxWorkingSessions: number; readonly watchdog?: { readonly thresholdMinutes: number } };
   readonly stateDir: string;
   readonly clock: Clock;
+  /** runner-waits.json; tests pass one that fails. */
+  readonly waits?: Pick<RunnerWaitsStore, "read" | "write">;
+}
+
+/** The watchdog's default threshold (config.ts `watchdog.thresholdMinutes`). */
+const DEFAULT_STALL_MINUTES = 15;
+
+/** Statuses in which a ticket still holds another: the overlap check's tickets in flight. */
+const STILL_IN_FLIGHT: ReadonlySet<TicketStatus> = new Set(["working", "review", "held"]);
+
+/** A ticket a run read on a fresh track read: whether it still holds a waiting ticket. */
+interface ReadTicket {
+  readonly ref: TicketRef;
+  readonly status: TicketStatus;
+  readonly closed: boolean;
 }
 
 export interface Peek {
@@ -32,6 +54,11 @@ export interface Peek {
   readonly working: number;
   readonly unreviewed: Unreviewed[];
   readonly held: Held[];
+}
+
+/** A peek with the tickets it read, so a run can drop waits whose other ticket left flight. */
+interface PeekRun extends Peek {
+  readonly tickets: readonly ReadTicket[];
 }
 
 export interface Candidate {
@@ -60,6 +87,8 @@ export interface Held {
   readonly picked: boolean;
   /** Every shared file, sorted. */
   readonly files: readonly string[];
+  /** The other ticket's counted PR, when there is one. */
+  readonly pull?: string;
 }
 
 type BriefRead = Awaited<ReturnType<TrackService["readBrief"]>>;
@@ -108,7 +137,35 @@ function acceptCommand(ticket: TicketRef, other: TicketRef): string {
 
 function asHeld(track: TicketRef, ticket: TicketRef, hold: Hold, picked: boolean): Held {
   const otherLabel = picked ? "(picked in this run)" : statusLabel(hold.other);
-  return { track, ticket, other: parseTicketRef(hold.other.ref), otherLabel, picked, files: hold.files };
+  return { track, ticket, other: parseTicketRef(hold.other.ref), otherLabel, picked, files: hold.files, ...(hold.other.pull !== undefined ? { pull: hold.other.pull } : {}) };
+}
+
+/** The mark that ends a wait event: a new stall or new shared files make a new one. */
+export function waitMark(ticket: TicketRef, other: TicketRef, files: readonly string[], stall: { session: string; cause: string; since: number }): string {
+  const fields = [ticketIdentity(ticket), ticketIdentity(other), [...files].sort().join(","), stall.session.toLowerCase(), stall.cause, String(stall.since)];
+  return `[waits ${createHash("sha256").update(fields.join("\n")).digest("hex").slice(0, 16)}]`;
+}
+
+/** A hold whose other ticket's worker has stalled, with that worker's watchdog entry. */
+interface StalledHold {
+  readonly held: Held;
+  readonly stall: StallEntry & { readonly session: string };
+  readonly mark: string;
+}
+
+/** The worker entries that name a ticket, with a session, stalled at least `thresholdMs`; any other entry is skipped. */
+function stalledWorker(other: TicketRef, stalls: readonly StallEntry[], now: number, thresholdMs: number): (StallEntry & { readonly session: string }) | undefined {
+  for (const e of stalls) {
+    if (e.role !== "worker" || e.session === undefined || e.ticket === undefined) continue;
+    let ticket: TicketRef;
+    try {
+      ticket = parseTicketRef(e.ticket);
+    } catch {
+      continue;
+    }
+    if (sameTicket(ticket, other) && now - e.since >= thresholdMs) return { ...e, session: e.session };
+  }
+  return undefined;
 }
 
 export type RunnerOutcome =
@@ -131,7 +188,8 @@ export class PipelineRunner {
    * claimed from a cached copy.
    */
   async peek(options: { overlaps: boolean }): Promise<Peek> {
-    return this.peekWith(await this.liveWorkers(), options);
+    const { candidates, notes, working, unreviewed, held } = await this.peekWith(await this.liveWorkers(), options);
+    return { candidates, notes, working, unreviewed, held };
   }
 
   private async liveWorkers() {
@@ -143,8 +201,9 @@ export class PipelineRunner {
    * changes the same files as a ticket in flight, or one picked earlier in
    * this call; the tickets in flight are read at most once per call.
    */
-  private async peekWith(live: Awaited<ReturnType<PipelineRunner["liveWorkers"]>>, options: { overlaps: boolean }): Promise<Peek> {
+  private async peekWith(live: Awaited<ReturnType<PipelineRunner["liveWorkers"]>>, options: { overlaps: boolean }): Promise<PeekRun> {
     const notes: string[] = [];
+    const read: ReadTicket[] = [];
     const unreviewed: Unreviewed[] = [];
     const held: Held[] = [];
     const picked: InFlightTicket[] = [];
@@ -169,6 +228,7 @@ export class PipelineRunner {
         notes.push(`${name}: GitHub is rate limited; claims nothing from a cached copy`);
         continue;
       }
+      for (const t of view.track.tickets) read.push({ ref: t.ref, status: t.status, closed: t.closed });
       if (view.track.closed) {
         notes.push(`${name}: the track issue is closed`);
         continue;
@@ -207,7 +267,7 @@ export class PipelineRunner {
       if (ticket === undefined) notes.push(`${name}: nothing startable`);
       else candidates.push({ track: entry.ref, ticket, ...(size !== undefined ? { size } : {}) });
     }
-    return { candidates, notes, working: live.length, unreviewed, held };
+    return { candidates, notes, working: live.length, unreviewed, held, tickets: read };
   }
 
   /**
@@ -309,9 +369,12 @@ export class PipelineRunner {
   private async runLocked(): Promise<RunnerOutcome> {
     const limit = this.deps.config.maxWorkingSessions;
     const live = await this.liveWorkers();
-    const { candidates, notes, working, unreviewed, held } = await this.peekWith(live, { overlaps: live.length < limit });
+    const overlaps = live.length < limit;
+    const { candidates, notes, working, unreviewed, held, tickets } = await this.peekWith(live, { overlaps });
     await this.tellUnreviewed(unreviewed);
-    await this.tellOverlaps(held.filter((h) => !h.picked));
+    const holds = held.filter((h) => !h.picked);
+    await this.tellOverlaps(holds);
+    await this.checkWaits(holds, overlaps, tickets, notes);
     if (working >= limit) return { kind: "full", working, limit };
     if (candidates.length === 0) return { kind: "nothing", notes };
     const claimed: TicketRef[] = [];
@@ -416,6 +479,90 @@ export class PipelineRunner {
           detail: `${ref} is ready but not claimed: ${clause(h)}. It is claimed once ${other} merges. To make the order explicit add a "blocked by" dependency; if they can run together, ${acceptCommand(h.ticket, h.other)}. ${mark}`,
         });
       }
+    }
+  }
+
+  /**
+   * Names each hold whose other ticket's worker has stalled: one `overlap`
+   * event per wait mark to the waiting ticket's track, and runner-waits.json
+   * for the Now page. With the overlap check off (all slots full) there are
+   * no holds, so the file keeps the waits whose stall and other ticket still
+   * stand. Nothing here keeps a ticket from being claimed.
+   */
+  private async checkWaits(holds: readonly Held[], overlaps: boolean, tickets: readonly ReadTicket[], notes: string[]): Promise<void> {
+    let stalls: readonly StallEntry[];
+    try {
+      stalls = await this.deps.stalls();
+    } catch (error) {
+      notes.push(`waits check: the stalled workers could not be read (${errorMessage(error)})`);
+      return;
+    }
+    const store = this.deps.waits ?? new RunnerWaitsStore({ stateDir: this.deps.stateDir });
+    const now = this.deps.clock.now();
+    let waits: RunnerWait[];
+    if (overlaps) {
+      const thresholdMs = (this.deps.config.watchdog?.thresholdMinutes ?? DEFAULT_STALL_MINUTES) * 60_000;
+      const stalled: StalledHold[] = [];
+      for (const h of holds) {
+        const stall = stalledWorker(h.other, stalls, now, thresholdMs);
+        if (stall === undefined) continue;
+        const mark = waitMark(h.ticket, h.other, h.files, stall);
+        if (stalled.some((s) => s.mark === mark)) continue;
+        stalled.push({ held: h, stall, mark });
+      }
+      await this.tellWaits(stalled, now);
+      waits = stalled.map(({ held: h, stall }) => ({
+        track: formatTicketRef(h.track),
+        ticket: formatTicketRef(h.ticket),
+        other: formatTicketRef(h.other),
+        ...(h.pull !== undefined ? { pull: h.pull } : {}),
+        session: stall.session,
+        cause: stall.cause,
+        since: stall.since,
+      }));
+    } else {
+      const over = (w: RunnerWait): boolean => {
+        if (!stalls.some((e) => sameStall(w, e))) return true;
+        const other = parseTicketRef(w.other);
+        const seen = tickets.find((t) => sameTicket(t.ref, other));
+        // A ticket on a track this run did not read keeps its wait.
+        return seen !== undefined && (seen.closed || !STILL_IN_FLIGHT.has(seen.status));
+      };
+      waits = (await store.read()).filter((w) => !over(w));
+    }
+    try {
+      await store.write(now, waits);
+    } catch (error) {
+      notes.push(`waits check: runner-waits.json could not be written (${errorMessage(error)})`);
+    }
+  }
+
+  /** One `overlap` event per wait mark, unless the track's event log already has it. */
+  private async tellWaits(stalled: readonly StalledHold[], now: number): Promise<void> {
+    const past = new Map<string, Awaited<ReturnType<RunnerDeps["events"]["read"]>>>();
+    for (const { held: h, stall, mark } of stalled) {
+      const key = formatTicketRef(h.track);
+      let log = past.get(key);
+      if (log === undefined) {
+        try {
+          log = await this.deps.events.read(h.track);
+        } catch {
+          // An unreadable log: tell() reports the write failure, if any.
+          log = [];
+        }
+        past.set(key, log);
+      }
+      if (log.some((e) => e.type === "overlap" && e.detail.endsWith(mark))) continue;
+      const ref = formatTicketRef(h.ticket);
+      const other = formatTicketRef(h.other);
+      const session = safeText(stall.session);
+      const minutes = Math.floor((now - stall.since) / 60_000);
+      const pull = h.pull !== undefined ? ` (PR ${h.pull})` : "";
+      await this.tell(h.track, {
+        type: "overlap",
+        ticket: ref,
+        detail: `${ref} waits on ${other}${pull}, whose worker ${session} has stalled ${minutes} min (${stall.cause}). It changes the same files: ${listFiles(h.files)}. Peek at ${session} and get it going; if the two can run together, ${acceptCommand(h.ticket, h.other)}. ${mark}`,
+      });
     }
   }
 

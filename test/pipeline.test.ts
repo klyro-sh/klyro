@@ -19,10 +19,11 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { QUIET_MS } from "../src/sessions/activity.js";
-import { PipelineRunner } from "../src/pipeline/runner.js";
+import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
+import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
-import { type ClerkState, ClerkStateStore } from "../src/pipeline/state.js";
+import { type ClerkState, ClerkStateStore, type StallEntry } from "../src/pipeline/state.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
 import { SessionRestore } from "../src/sessions/restore.js";
@@ -258,8 +259,24 @@ async function world(
       return result;
     },
   };
-  const runner = (max = 3) =>
-    new PipelineRunner({ tracks: runnerTracks, registry, sessions: sessionHost, events: runnerEvents, overlaps, config: { maxWorkingSessions: max }, stateDir: dir, clock });
+  /** clerk.json's watchdog entries as the runner reads them; `error` makes the read throw. */
+  const stalls = { list: [] as StallEntry[], error: undefined as Error | undefined };
+  const runner = (max = 3, extra: { watchdog?: { thresholdMinutes: number }; waits?: RunnerDeps["waits"] } = {}) =>
+    new PipelineRunner({
+      tracks: runnerTracks,
+      registry,
+      sessions: sessionHost,
+      events: runnerEvents,
+      overlaps,
+      stalls: async () => {
+        if (stalls.error !== undefined) throw stalls.error;
+        return stalls.list;
+      },
+      config: { maxWorkingSessions: max, ...(extra.watchdog !== undefined ? { watchdog: extra.watchdog } : {}) },
+      stateDir: dir,
+      clock,
+      ...(extra.waits !== undefined ? { waits: extra.waits } : {}),
+    });
   /** The track's events; pr-opened, which every PR gets once, is left out unless asked for. */
   const log = async (withOpened = false): Promise<KlyroEvent[]> =>
     (await events.read(parseTicketRef(TRACK))).filter((e) => withOpened || e.type !== "pr-opened");
@@ -273,6 +290,7 @@ async function world(
     inbox,
     passkeys,
     runner,
+    stalls,
     flight,
     events,
     log,
@@ -869,6 +887,237 @@ describe("runner overlap hold", () => {
     const told = await overlapEvents(w);
     expect(told).toHaveLength(1);
     expect(told[0]?.detail).not.toContain("\u001b");
+  });
+});
+
+describe("runner wait on a stalled worker", () => {
+  const A = "o/r#2";
+  const B = "o/r#3";
+  const C = "o/r#4";
+  const T2 = "o/r#50";
+  const MIN = 60_000;
+  const WAIT_MARK = /\[waits [0-9a-f]{16}\]$/;
+
+  /** A `working` A naming src/a.ts with a draft PR o/r#10, and a ready B naming src/a.ts, on o/r#1. */
+  async function waiting(options: { pull?: boolean } = {}) {
+    const w = await world({ [A]: ["klyro:working"], [B]: ["klyro:ready"] });
+    w.gh.issue(A).body = naming(A, "src/a.ts");
+    w.gh.issue(B).body = naming(B, "src/a.ts");
+    if (options.pull !== false) w.gh.addPull("o/r#10", { closes: [A], isDraft: true, files: [{ filename: "src/a.ts", status: "modified" }] });
+    return w;
+  }
+
+  /** A watchdog entry for A's worker w-2, stalled `minutes` ago. */
+  function stall(w: Awaited<ReturnType<typeof world>>, minutes: number, more: Partial<StallEntry> = {}): StallEntry {
+    return { cause: "permission-prompt", ownerOnly: false, track: "o/r#1", session: "w-2", role: "worker", ticket: A, since: w.clock.now() - minutes * MIN, fixes: 0, ...more };
+  }
+
+  const waitEvents = async (w: Awaited<ReturnType<typeof world>>, track = "o/r#1") =>
+    (await w.events.read(parseTicketRef(track))).filter((e) => e.type === "overlap" && WAIT_MARK.test(e.detail));
+  const pairEvents = async (w: Awaited<ReturnType<typeof world>>) => (await w.log()).filter((e) => e.type === "overlap" && !WAIT_MARK.test(e.detail));
+  const fileWaits = async (w: Awaited<ReturnType<typeof world>>) => JSON.parse(await readFile(waitsFile(w.dir), "utf8")) as { version: number; waits: unknown[] };
+  const notesOf = (outcome: Awaited<ReturnType<PipelineRunner["run"]>>) => ("notes" in outcome ? outcome.notes : []);
+  /** Fills the only slot of `runner(1)`, so the overlap check does not run. */
+  const fillSlot = (w: Awaited<ReturnType<typeof world>>) =>
+    w.sessions.push({ record: { name: "x", role: "worker", ref: "o/r#7", cwd: "/", startedAt: new Date().toISOString() }, state: "running" });
+
+  it("tells the waiting track once, naming both tickets, the PR, the session, the minutes and the cause, beside the pair's own event", async () => {
+    const w = await waiting();
+    w.stalls.list = [stall(w, 20)];
+    await w.runner().run();
+    const told = await waitEvents(w);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.ticket).toBe(B);
+    const detail = told[0]?.detail ?? "";
+    expect(detail).toContain(`${B} waits on ${A} (PR o/r#10), whose worker w-2 has stalled 20 min (permission-prompt)`);
+    expect(detail).toContain("It changes the same files: src/a.ts.");
+    expect(detail).toContain(`klyro overlaps accept ${B} ${A}`);
+    expect(detail).toMatch(WAIT_MARK);
+    expect(await pairEvents(w)).toHaveLength(1);
+    expect((await fileWaits(w)).waits).toEqual([{ track: "o/r#1", ticket: B, other: A, pull: "o/r#10", session: "w-2", cause: "permission-prompt", since: w.clock.now() - 20 * MIN }]);
+
+    // The same state: no second event of either kind.
+    await w.runner().run();
+    expect(await waitEvents(w)).toHaveLength(1);
+    expect(await pairEvents(w)).toHaveLength(1);
+  });
+
+  it("tells again once the stall starts over, or the shared files change", async () => {
+    const w = await waiting();
+    w.stalls.list = [stall(w, 20)];
+    await w.runner().run();
+    w.stalls.list = [stall(w, 16)];
+    await w.runner().run();
+    expect(await waitEvents(w)).toHaveLength(2);
+
+    w.gh.issue(A).body = naming(A, "src/a.ts", "src/b.ts");
+    w.gh.issue(B).body = naming(B, "src/a.ts", "src/b.ts");
+    await w.runner().run();
+    const told = await waitEvents(w);
+    expect(told).toHaveLength(3);
+    expect(told[2]?.detail).toContain("It changes the same files: src/a.ts, src/b.ts.");
+    expect(await pairEvents(w)).toHaveLength(1);
+  });
+
+  it("leaves out the PR when the other ticket has none", async () => {
+    const w = await waiting({ pull: false });
+    w.stalls.list = [stall(w, 20)];
+    await w.runner().run();
+    const detail = (await waitEvents(w))[0]?.detail ?? "";
+    expect(detail).toContain(`${B} waits on ${A}, whose worker w-2 has stalled 20 min`);
+    expect(detail).not.toContain("(PR ");
+    expect((await fileWaits(w)).waits).toEqual([{ track: "o/r#1", ticket: B, other: A, session: "w-2", cause: "permission-prompt", since: w.clock.now() - 20 * MIN }]);
+  });
+
+  it("tells nothing under the threshold, for a manager, for another ticket's worker, or for an entry without a session or ticket ref", async () => {
+    for (const entry of [
+      (w: Awaited<ReturnType<typeof world>>) => stall(w, 10),
+      (w: Awaited<ReturnType<typeof world>>) => stall(w, 20, { role: "manager", session: "m-1" }),
+      (w: Awaited<ReturnType<typeof world>>) => stall(w, 20, { ticket: "o/r#9", session: "w-9" }),
+      (w: Awaited<ReturnType<typeof world>>) => {
+        const { session: _session, ...rest } = stall(w, 20);
+        return rest;
+      },
+      (w: Awaited<ReturnType<typeof world>>) => stall(w, 20, { ticket: "not a ref" }),
+    ]) {
+      const w = await waiting();
+      w.stalls.list = [entry(w)];
+      await expect(w.runner().run()).resolves.toMatchObject({ kind: "nothing" });
+      expect(await waitEvents(w)).toEqual([]);
+      expect(await pairEvents(w)).toHaveLength(1);
+      expect(await fileWaits(w)).toMatchObject({ version: 1, waits: [] });
+    }
+  });
+
+  it("counts from the runner config's threshold, and from the default 15 minutes without one", async () => {
+    const thirty = await waiting();
+    thirty.stalls.list = [stall(thirty, 20)];
+    await thirty.runner(3, { watchdog: { thresholdMinutes: 30 } }).run();
+    expect(await waitEvents(thirty)).toEqual([]);
+
+    const fifteen = await waiting();
+    fifteen.stalls.list = [stall(fifteen, 15)];
+    await fifteen.runner().run();
+    expect(await waitEvents(fifteen)).toHaveLength(1);
+  });
+
+  it("sends one event for two holds with the same mark in one run", async () => {
+    const w = await waiting();
+    // B is on a second track too, so it is held twice by the same pair.
+    w.gh.addIssue(T2, { labels: ["klyro:track"], subIssues: [B] });
+    await w.registry.add(parseTicketRef(T2), new Date(w.clock.now()));
+    w.stalls.list = [stall(w, 20)];
+    const outcome = await w.runner().run();
+    expect(notesOf(outcome).filter((n) => n.startsWith(`${B}: not claimed`))).toHaveLength(2);
+    expect([...(await waitEvents(w)), ...(await waitEvents(w, T2))]).toHaveLength(1);
+    expect((await fileWaits(w)).waits).toHaveLength(1);
+  });
+
+  it("notes a failed read of the stalled workers, tells nothing and leaves the waits file as it is", async () => {
+    const w = await waiting();
+    w.stalls.list = [stall(w, 20)];
+    await w.runner().run();
+    const before = await readFile(waitsFile(w.dir), "utf8");
+    w.stalls.list = [stall(w, 17)];
+    w.stalls.error = new Error("clerk.json is locked");
+    const outcome = await w.runner().run();
+    expect(notesOf(outcome)).toContain("waits check: the stalled workers could not be read (clerk.json is locked)");
+    expect(await waitEvents(w)).toHaveLength(1);
+    expect(await readFile(waitsFile(w.dir), "utf8")).toBe(before);
+  });
+
+  it("notes a failed write of the waits file and still claims", async () => {
+    const w = await world({ [A]: ["klyro:working"], [B]: ["klyro:ready"], [C]: ["klyro:ready"] });
+    w.gh.issue(A).body = naming(A, "src/a.ts");
+    w.gh.issue(B).body = naming(B, "src/a.ts");
+    w.gh.issue(C).body = naming(C, "src/c.ts");
+    w.stalls.list = [stall(w, 20)];
+    const waits = { read: async () => [], write: async () => Promise.reject(new Error("disk full")) };
+    const outcome = await w.runner(3, { waits }).run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(C)] });
+    expect(notesOf(outcome)).toContain("waits check: runner-waits.json could not be written (disk full)");
+    expect(await waitEvents(w)).toHaveLength(1);
+  });
+
+  it("with every slot full, keeps a wait whose stall and other ticket stand, and drops one whose stall ended", async () => {
+    const w = await waiting();
+    w.stalls.list = [stall(w, 20)];
+    await w.runner().run();
+    fillSlot(w);
+    w.clock.advance(5 * MIN);
+    expect(await w.runner(1).run()).toEqual({ kind: "full", working: 1, limit: 1 });
+    expect((await fileWaits(w)).waits).toHaveLength(1);
+    expect(w.flight.calls).toBe(1);
+
+    w.stalls.list = [stall(w, 2)];
+    await w.runner(1).run();
+    expect((await fileWaits(w)).waits).toEqual([]);
+    expect(await waitEvents(w)).toHaveLength(1);
+  });
+
+  it("with every slot full, drops a wait whose other ticket is done or closed", async () => {
+    for (const end of [
+      (w: Awaited<ReturnType<typeof world>>) => {
+        w.gh.issue(A).labels = ["klyro:done"];
+      },
+      (w: Awaited<ReturnType<typeof world>>) => {
+        w.gh.issue(A).state = "CLOSED";
+      },
+    ]) {
+      const w = await waiting();
+      w.stalls.list = [stall(w, 20)];
+      await w.runner().run();
+      fillSlot(w);
+      end(w);
+      await w.runner(1).run();
+      expect((await fileWaits(w)).waits).toEqual([]);
+    }
+  });
+
+  it("with every slot full, keeps a wait whose other ticket's track is paused", async () => {
+    const w = await world({ [B]: ["klyro:ready"] });
+    w.gh.issue(B).body = naming(B, "src/a.ts");
+    w.gh.addIssue(T2, { labels: ["klyro:track"], subIssues: ["o/r#51"] });
+    w.gh.addIssue("o/r#51", { labels: ["klyro:working"], body: naming("o/r#51", "src/a.ts") });
+    await w.registry.add(parseTicketRef(T2), new Date(w.clock.now()));
+    w.stalls.list = [stall(w, 20, { ticket: "o/r#51", session: "w-51", track: T2 })];
+    await w.runner().run();
+    expect((await fileWaits(w)).waits).toMatchObject([{ ticket: B, other: "o/r#51" }]);
+    await w.registry.setSwitch(parseTicketRef(T2), "paused", "true");
+    w.gh.issue("o/r#51").labels = ["klyro:done"];
+    fillSlot(w);
+    await w.runner(1).run();
+    expect((await fileWaits(w)).waits).toMatchObject([{ ticket: B, other: "o/r#51" }]);
+  });
+
+  it("writes nothing on a peek", async () => {
+    const w = await waiting();
+    w.stalls.list = [stall(w, 20)];
+    const peek = await w.runner().peek({ overlaps: true });
+    expect(peek.held).toHaveLength(1);
+    expect(await waitEvents(w)).toEqual([]);
+    await expect(readFile(waitsFile(w.dir), "utf8")).rejects.toThrow();
+  });
+
+  it("writes an empty list when no hold waits on a stalled worker", async () => {
+    const w = await world({ [C]: ["klyro:ready"] });
+    await w.runner().run();
+    expect(await fileWaits(w)).toMatchObject({ version: 1, waits: [] });
+  });
+
+  it("reads a broken waits file, or one whose wait names no ticket, as no waits", async () => {
+    const dir = await tempDir();
+    const store = new RunnerWaitsStore({ stateDir: dir });
+    expect(await store.read()).toEqual([]);
+    await writeFile(waitsFile(dir), "{ not json");
+    expect(await store.read()).toEqual([]);
+    const good = { track: "o/r#1", ticket: B, other: A, session: "w-2", cause: "menu", since: 1 };
+    await writeFile(waitsFile(dir), JSON.stringify({ version: 1, at: 1, waits: [{ ...good, other: "not a ref" }] }));
+    expect(await store.read()).toEqual([]);
+    await writeFile(waitsFile(dir), JSON.stringify({ version: 1, at: 1, waits: [{ ...good, pull: "nope" }, good] }));
+    expect(await store.read()).toEqual([good]);
+    await writeFile(waitsFile(dir), JSON.stringify({ version: 2, at: 1, waits: [good] }));
+    expect(await store.read()).toEqual([]);
   });
 });
 

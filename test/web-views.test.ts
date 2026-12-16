@@ -6,6 +6,7 @@ import { parseConfig } from "../src/config.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import type { Escalation, StallEntry } from "../src/pipeline/state.js";
+import { liveWaits, type RunnerWait } from "../src/pipeline/waits.js";
 import type { SessionView } from "../src/sessions/service.js";
 import { SettingsService } from "../src/settings.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
@@ -69,6 +70,9 @@ async function world() {
   let escalated: Escalation[] = [];
   let stalled: () => readonly StallEntry[] = () => [];
   let stallCheck = false;
+  /** runner-waits.json and clerk.json's watchdog entries, joined as context.ts joins them. */
+  let waits: () => readonly RunnerWait[] = () => [];
+  let watchdog: readonly StallEntry[] = [];
   let extraChecks: HealthCheck[] = [];
   let holds: () => ReadonlyMap<string, string | undefined> = () => new Map();
   let pulls: () => ReadonlyMap<string, string> = () => new Map();
@@ -109,6 +113,7 @@ async function world() {
     clock,
     escalations: async () => escalated,
     stalls: async () => stalled(),
+    waits: async () => liveWaits(waits(), watchdog),
     mergeHolds: async () => holds(),
     openPulls: async () => pulls(),
   });
@@ -117,6 +122,8 @@ async function world() {
     setEscalations: (e: Escalation[]) => (escalated = e),
     setStalls: (fn: () => readonly StallEntry[]) => (stalled = fn),
     setStallCheck: (on: boolean) => (stallCheck = on),
+    setWaits: (fn: () => readonly RunnerWait[]) => (waits = fn),
+    setWatchdog: (entries: readonly StallEntry[]) => (watchdog = entries),
     setExtraChecks: (checks: HealthCheck[]) => (extraChecks = checks),
     setMergeHolds: (entries: ReadonlyArray<readonly [string, string | undefined]>) => (holds = () => new Map(entries)),
     failMergeHolds: (reason: unknown = new Error("clerk.json could not be read")) =>
@@ -191,6 +198,65 @@ describe("Now view", () => {
     const needsYou = (await w.views.now()).needsYou;
     expect(needsYou.filter((n) => n.kind === "session" && n.text.includes("stalled"))).toEqual([]);
     expect(needsYou.filter((n) => n.kind === "health" && n.text.startsWith("stalls: "))).toHaveLength(1);
+  });
+
+  describe("a ready ticket waiting on a stalled worker", () => {
+    const worker = "klyro-worker-o-r-2";
+    async function waiting(options: { pull?: boolean } = {}) {
+      const w = await world();
+      const since = w.clock.now() - 40 * 60_000;
+      const wait: RunnerWait = { track: "o/r#1", ticket: "o/r#5", other: "o/r#2", ...(options.pull !== false ? { pull: "o/r#9" } : {}), session: worker, cause: "menu", since };
+      const entry: StallEntry = { cause: "menu", ownerOnly: false, track: "o/r#1", session: worker, role: "worker", ticket: "o/r#2", since, fixes: 0 };
+      w.setWaits(() => [wait]);
+      w.setWatchdog([entry]);
+      w.setSessions([session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), session(worker, "worker", "o/r#2", "running")]);
+      return { w, wait, entry };
+    }
+    const waitItems = async (w: Awaited<ReturnType<typeof world>>) => (await w.views.now()).needsYou.filter((n) => n.text.includes(" waits on "));
+
+    it("shows a ticket line with the PR, the minutes, and the stalled worker's Peek and Open terminal", async () => {
+      const { w } = await waiting();
+      const items = await waitItems(w);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ kind: "ticket", text: "o/r#5 waits on o/r#2 (PR o/r#9), whose worker has stalled 40 min" });
+      expect(items[0]?.actions).toEqual([
+        { id: "peek", label: "Peek", session: worker, role: "worker" },
+        { id: "open-terminal", label: "Open terminal", session: worker, role: "worker" },
+      ]);
+      nowSchema.parse(await w.views.now());
+    });
+
+    it("leaves out the PR when there is none", async () => {
+      const { w } = await waiting({ pull: false });
+      expect((await waitItems(w)).map((n) => n.text)).toEqual(["o/r#5 waits on o/r#2, whose worker has stalled 40 min"]);
+    });
+
+    it("shows no line once the stall is gone or has started over", async () => {
+      const { w, entry } = await waiting();
+      for (const watchdog of [[], [{ ...entry, since: entry.since + 1 }], [{ ...entry, cause: "api-error" as const }], [{ ...entry, role: "manager" as const }]]) {
+        w.setWatchdog(watchdog);
+        expect(await waitItems(w)).toEqual([]);
+      }
+    });
+
+    it("shows the line with no actions when the stalled session has no row", async () => {
+      const { w } = await waiting();
+      w.setSessions([session("klyro-manager-o-r-1", "manager", "o/r#1", "running")]);
+      const items = await waitItems(w);
+      expect(items).toHaveLength(1);
+      expect(items[0]?.actions).toBeUndefined();
+    });
+
+    it("shows no wait line and changes nothing else when the waits cannot be read", async () => {
+      const { w } = await waiting();
+      const others = (await w.views.now()).needsYou.filter((n) => !n.text.includes(" waits on "));
+      w.setWaits(() => {
+        throw new Error("runner-waits.json could not be read");
+      });
+      const needsYou = (await w.views.now()).needsYou;
+      expect(needsYou.filter((n) => n.text.includes(" waits on "))).toEqual([]);
+      expect(needsYou).toEqual(others);
+    });
   });
 
   it("drops a held ticket once its merge question is settled, not merely answered", async () => {

@@ -333,6 +333,8 @@ export function buildSessionSettings(input: SessionSettingsInput): Record<string
     ...PROTECTED_WRITES.map((p) => `Edit(${p})`),
     // Accepted overlaps change only through `klyro overlaps accept`, which a worker may not run.
     ...states.map((d) => `Edit(//${d}/overlaps.json)`),
+    // The runner's waits change only through a runner run.
+    ...states.map((d) => `Edit(//${d}/runner-waits.json)`),
     // Repo memory changes only through `klyro remember` and `klyro forget`, under their lock.
     ...states.map((d) => `Edit(//${d}/memory/**)`),
     // The generated plugin copies (src/roles.ts) hold the hooks every later session runs.

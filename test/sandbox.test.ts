@@ -45,6 +45,7 @@ describe("buildSessionSettings", () => {
     expect(deny).toContain("Edit(~/.npmrc)");
     // Accepted overlaps change only through `klyro overlaps accept`.
     expect(deny).toContain("Edit(//Users/me/.local/state/klyro/overlaps.json)");
+    expect(deny).toContain("Edit(//Users/me/.local/state/klyro/runner-waits.json)");
     // A single leading slash would anchor at the settings file's folder.
     expect(deny.filter((rule) => !rule.startsWith("Bash(")).every((rule) => /^(?:Read|Edit)\((?:~\/|\/\/)/.test(rule))).toBe(true);
   });
@@ -346,7 +347,7 @@ describe("protectedReadPaths", () => {
   it("holds the given and the real form of the state and config folders, and leaves out what is only kept from edits", async () => {
     const list = await protectedReadPaths({ stateDir: base.stateDir, configDir: base.configDir, home: "/Users/me", realPaths, realpath });
     expect(list).toEqual(expect.arrayContaining(["/Users/me/.local/state/klyro/passkey.json", "/Volumes/data/klyro-state/passkey.json", "/Users/me/.config/klyro", "/Volumes/data/klyro-config"]));
-    for (const path of ["/Users/me/.local/state/klyro/overlaps.json", "/Users/me/.local/state/klyro/memory/o.json", "/Users/me/.npmrc", "/Users/me/.local/state/klyro/worktrees/o/r/1/f.json"]) {
+    for (const path of ["/Users/me/.local/state/klyro/overlaps.json", "/Users/me/.local/state/klyro/runner-waits.json", "/Users/me/.local/state/klyro/memory/o.json", "/Users/me/.npmrc", "/Users/me/.local/state/klyro/worktrees/o/r/1/f.json"]) {
       expect(isProtectedPath(path, list, "linux"), path).toBe(false);
     }
   });
