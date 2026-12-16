@@ -996,7 +996,11 @@ describe("runner wait on a stalled worker", () => {
     expect(await waitEvents(thirty)).toEqual([]);
 
     const fifteen = await waiting();
-    fifteen.stalls.list = [stall(fifteen, 15)];
+    // Just under 15 minutes: nothing yet.
+    fifteen.stalls.list = [stall(fifteen, 15, { since: fifteen.clock.now() - 15 * MIN + 1 })];
+    await fifteen.runner().run();
+    expect(await waitEvents(fifteen)).toEqual([]);
+    fifteen.clock.advance(1);
     await fifteen.runner().run();
     expect(await waitEvents(fifteen)).toHaveLength(1);
   });
@@ -1053,6 +1057,15 @@ describe("runner wait on a stalled worker", () => {
     await w.runner(1).run();
     expect((await fileWaits(w)).waits).toEqual([]);
     expect(await waitEvents(w)).toHaveLength(1);
+  });
+
+  it("with every slot full, still reports a failed waits check", async () => {
+    const w = await waiting();
+    fillSlot(w);
+    const waits = { read: async () => [], write: async () => Promise.reject(new Error("disk full")) };
+    expect(await w.runner(1, { waits }).run()).toEqual({ kind: "full", working: 1, limit: 1, notes: ["waits check: runner-waits.json could not be written (disk full)"] });
+    w.stalls.error = new Error("clerk.json is locked");
+    expect(await w.runner(1).run()).toEqual({ kind: "full", working: 1, limit: 1, notes: ["waits check: the stalled workers could not be read (clerk.json is locked)"] });
   });
 
   it("with every slot full, drops a wait whose other ticket is done or closed", async () => {

@@ -59,7 +59,7 @@ function outcomeLines(outcome: RunnerOutcome): string[] {
     case "busy":
       return ["Another runner is running; nothing to do."];
     case "full":
-      return [`${outcome.working} workers running, the limit (${outcome.limit}); nothing claimed.`];
+      return [`${outcome.working} workers running, the limit (${outcome.limit}); nothing claimed.`, ...(outcome.notes ?? []).map((note) => `  ${safeText(note)}`)];
     case "nothing":
       return ["NOTHING READY", ...outcome.notes.map((note) => `  ${safeText(note)}`)];
     case "ran":

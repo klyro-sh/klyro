@@ -170,7 +170,8 @@ function stalledWorker(other: TicketRef, stalls: readonly StallEntry[], now: num
 
 export type RunnerOutcome =
   | { readonly kind: "busy" }
-  | { readonly kind: "full"; readonly working: number; readonly limit: number }
+  /** `notes` only when the waits check, which runs with every slot full too, failed. */
+  | { readonly kind: "full"; readonly working: number; readonly limit: number; readonly notes?: readonly string[] }
   | { readonly kind: "nothing"; readonly notes: readonly string[] }
   | { readonly kind: "ran"; readonly claimed: readonly TicketRef[]; readonly failed: readonly string[]; readonly notes: readonly string[] };
 
@@ -375,7 +376,10 @@ export class PipelineRunner {
     const holds = held.filter((h) => !h.picked);
     await this.tellOverlaps(holds);
     await this.checkWaits(holds, overlaps, tickets, notes);
-    if (working >= limit) return { kind: "full", working, limit };
+    if (working >= limit) {
+      const failed = notes.filter((n) => n.startsWith("waits check: "));
+      return { kind: "full", working, limit, ...(failed.length > 0 ? { notes: failed } : {}) };
+    }
     if (candidates.length === 0) return { kind: "nothing", notes };
     const claimed: TicketRef[] = [];
     const failed: string[] = [];
