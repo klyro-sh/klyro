@@ -2329,9 +2329,16 @@ describe("guardBash's GitHub budget count", () => {
 
   it("reads a 100 KB command within a second", () => {
     const command = "gh pr view 1 && ".repeat(6400) + "echo 'x".repeat(10);
-    const started = performance.now();
-    ghCallCounts(command);
-    expect(performance.now() - started).toBeLessThan(1000);
+    expect(command.length).toBeGreaterThanOrEqual(100_000);
+    // The result is checked, and the bound holds for the best of three runs, so one
+    // slow moment on a loaded runner does not fail it while a slow reading still does.
+    let best = Number.POSITIVE_INFINITY;
+    for (let run = 0; run < 3; run += 1) {
+      const started = performance.now();
+      expect(ghCallCounts(command)).toEqual({ "gh pr": 6400 });
+      best = Math.min(best, performance.now() - started);
+    }
+    expect(best).toBeLessThan(1000);
   });
 
   it("appends one hook line for an allowed gh call, with its session", async () => {
