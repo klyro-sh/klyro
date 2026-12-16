@@ -2217,6 +2217,22 @@ describe("clerk", () => {
       expect(ci.reruns).toEqual([]);
     });
 
+    it("waits afresh for a later run on the same head", async () => {
+      const inProgress = (id: number) => run([job("Full check (ubuntu-latest)", { status: "in_progress", conclusion: null })], { id, status: "in_progress" });
+      const { w, ci, once, sent, failed } = await ciWorld(inProgress(7));
+      await once();
+      // The checks leave failure before ci.yml completes; a later run on the head fails them again.
+      w.clock.advance(MACOS_WAIT_MS + 10 * 60_000);
+      ci.answer = inProgress(8);
+      await once();
+      expect(await failed()).toEqual([]);
+      ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { id: 8 });
+      await once();
+      expect(ci.reruns).toEqual([8]);
+      expect(await failed()).toEqual([]);
+      expect(await sent()).toHaveProperty([`macos-wait:o/r#10:${HEAD}:8:1`]);
+    });
+
     it("bounds the wait for attempt 2 after a re-run too", async () => {
       const { w, ci, once, failed } = await ciWorld(LOST);
       await once();

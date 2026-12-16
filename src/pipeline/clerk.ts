@@ -682,7 +682,8 @@ export class TrackRun {
     // A head with no ci.yml run has no macOS job to lose: counted, so it is not read again.
     if (run !== undefined && (run.status !== "completed" || run.attempt < attempt)) {
       // The wait is bounded: a run that never completes, or a re-run GitHub never lists, must not hold ci-failed for good.
-      const waitKey = `macos-wait:${atHead}:${attempt}`;
+      // Keyed by the run and its attempt, so a later run or attempt on the same head waits afresh.
+      const waitKey = `macos-wait:${atHead}:${run.id}:${run.attempt}`;
       const since = this.state.sent[waitKey] ?? this.now;
       this.state.sent[waitKey] = since;
       if (this.now - since < MACOS_WAIT_MS) return "wait";
