@@ -83,6 +83,9 @@ export interface Remembered {
   readonly retired?: RetiredFact;
 }
 
+/** Why `rule` refuses a ruling past the cap of live rulings a repo keeps. */
+export const RULING_CAP = `a repo keeps at most ${MAX_RULINGS} owner rulings; retire one first`;
+
 /** Why `rule` refuses a ruling whose fact moved on between the challenge and the signature. */
 export const RULING_CHANGED = "the fact changed while you were signing; try again";
 
@@ -263,7 +266,7 @@ export class MemoryStore {
         await this.write(file, repo, facts);
         return { fact: known, repeat: true };
       }
-      const fact: Fact = { id: newId(facts), text: clean, seen: [{ at, by }] };
+      const fact: Fact = { id: newFactId(facts), text: clean, seen: [{ at, by }] };
       let dropped: Fact | undefined;
       if (facts.length >= MAX_FACTS) dropped = evictOne(facts);
       facts.push(fact);
@@ -296,15 +299,14 @@ export class MemoryStore {
       const known = facts.find((f) => f.id === content.id);
       if (known !== undefined) {
         if (known.retired !== undefined || known.text !== content.text) throw new Error(RULING_CHANGED);
-        if (live >= MAX_RULINGS) throw new Error(`a repo keeps at most ${MAX_RULINGS} owner rulings; retire one first`);
+        if (live >= MAX_RULINGS) throw new Error(RULING_CAP);
         known.ruling = ruling;
         await this.write(file, repo, facts);
         return known;
       }
-      const key = repeatKey(content.text);
-      if (facts.some((f) => f.retired === undefined && repeatKey(f.text) === key)) throw new Error(RULING_CHANGED);
+      if (liveRepeat(facts, content.text) !== undefined) throw new Error(RULING_CHANGED);
       if (content.text !== cleanFact(content.text)) throw new Error(RULING_CHANGED);
-      if (live >= MAX_RULINGS) throw new Error(`a repo keeps at most ${MAX_RULINGS} owner rulings; retire one first`);
+      if (live >= MAX_RULINGS) throw new Error(RULING_CAP);
       const fact: Fact = { id: content.id, text: content.text, seen: [{ at: content.at, by: "owner" }], ruling };
       if (facts.length >= MAX_FACTS) evictOne(facts);
       facts.push(fact);
@@ -443,10 +445,6 @@ export function liveRepeat(facts: readonly Fact[], text: string): Fact | undefin
 
 /** A fact id no fact in `facts` has. */
 export function newFactId(facts: readonly Fact[]): string {
-  return newId(facts);
-}
-
-function newId(facts: readonly Fact[]): string {
   for (;;) {
     const id = `M-${randomBytes(3).toString("hex")}`;
     if (!facts.some((f) => f.id === id)) return id;
