@@ -980,6 +980,9 @@ describe("Needs you and Shipped: related links", () => {
   it("still answers when clerk.json's open PRs and the event logs cannot be read", async () => {
     const w = await world();
     await postCardQuestions(w);
+    w.setOpenPulls([["o/r#4", "o/r#9"]]);
+    const read = (await w.views.now()).needsYou.find((n) => n.kind === "held")?.related?.find((l) => l.kind === "change");
+    expect(read).toEqual({ kind: "change", label: "o/r#9", href: "https://github.com/o/r/pull/9" });
     w.failOpenPulls();
     w.failEvents();
     const now = await w.views.now();
