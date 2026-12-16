@@ -257,7 +257,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       .description(description)
       .action(async () => {
         const clock = deps.clock ?? systemClock;
-        await runActivityHook(name, deps.env, await io.stdin(), deps.paths.stateDir, clock.now(), clock);
+        await runActivityHook(name, deps.env, await io.stdin(), deps.paths.stateDir, clock);
       });
   }
 

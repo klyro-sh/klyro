@@ -1,3 +1,4 @@
+import type { Clock } from "../clock.js";
 import type { Env, KlyroPaths } from "../paths.js";
 import type { LauncherDeps } from "./stop-failure-hook.js";
 
@@ -13,7 +14,8 @@ export interface FastHookDeps {
   readonly stdin: () => Promise<string>;
   /** Defaults to the paths `env` names. */
   readonly paths?: KlyroPaths;
-  readonly now: () => number;
+  /** The hook's one time source. */
+  readonly clock: Clock;
   /** Starts the carry-on process; tests pass a fake. Defaults to the platform's. */
   readonly detach?: NonNullable<LauncherDeps["detach"]>;
 }
@@ -26,10 +28,10 @@ export async function runFastHook(hook: string, deps: FastHookDeps): Promise<boo
   if (hook === "stop-failure") {
     const [{ carryOnLauncher, runStopFailureHook }, { runProcess }] = await Promise.all([import("./stop-failure-hook.js"), import("../exec.js")]);
     const launch = carryOnLauncher({ run: runProcess, paths, env: deps.env, ...(deps.detach !== undefined ? { detach: deps.detach } : {}) });
-    await runStopFailureHook(deps.env, input, paths.stateDir, deps.now(), launch);
+    await runStopFailureHook(deps.env, input, paths.stateDir, deps.clock.now(), launch);
   } else {
     const { runActivityHook } = await import("./activity-hook.js");
-    await runActivityHook(hook, deps.env, input, paths.stateDir, deps.now());
+    await runActivityHook(hook, deps.env, input, paths.stateDir, deps.clock);
   }
   return true;
 }

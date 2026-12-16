@@ -1,7 +1,7 @@
 import type { Env } from "../paths.js";
 import { type ActivityInput, recordActivity } from "../sessions/activity.js";
 import { clearFailures } from "../sessions/failures.js";
-import { type Clock, systemClock } from "../clock.js";
+import type { Clock } from "../clock.js";
 import { onStop, updateWait, waitLock } from "../sessions/wait.js";
 
 /**
@@ -36,7 +36,8 @@ export function hookActivity(hook: string, input: Readonly<Record<string, unknow
  * Records one activity hook for the Klyro session in `env`. Never fails and
  * prints nothing: a hook must not break the session.
  */
-export async function runActivityHook(hook: string, env: Env, stdin: string, stateDir: string, now: number, clock: Clock = systemClock): Promise<void> {
+export async function runActivityHook(hook: string, env: Env, stdin: string, stateDir: string, clock: Clock): Promise<void> {
+  const now = clock.now();
   const session = env.KLYRO_SESSION;
   if (session === undefined || session === "") return;
   let input: Record<string, unknown> = {};

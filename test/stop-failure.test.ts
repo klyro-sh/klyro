@@ -416,7 +416,7 @@ describe("how the hook is started", () => {
     const paths = await tempPaths();
     const stdin = async () => JSON.stringify({ error: "server_error" });
     expect(FAST_HOOKS.has("stop-failure")).toBe(true);
-    expect(await runFastHook("stop-failure", { env: ENV, stdin, paths, now: () => T0, detach: async (a) => void fast.push([...a]) })).toBe(true);
+    expect(await runFastHook("stop-failure", { env: ENV, stdin, paths, clock: new FakeClock(T0), detach: async (a) => void fast.push([...a]) })).toBe(true);
     expect(fast).toEqual([argv]);
     expect(await readActivity(paths.stateDir, S)).toMatchObject({ event: "stop-failure", retryAt: iso(T0 + MIN) });
     expect(await readFailures(paths.stateDir, S)).toEqual([{ at: T0, error: "server_error", retryAt: T0 + MIN }]);
@@ -424,7 +424,7 @@ describe("how the hook is started", () => {
 
   it("leaves the other hooks on their own paths", async () => {
     const paths = await tempPaths();
-    const deps = { env: ENV, stdin: async () => "{}", paths, now: () => T0 };
+    const deps = { env: ENV, stdin: async () => "{}", paths, clock: new FakeClock(T0) };
     expect(await runFastHook("stop", deps)).toBe(true);
     expect((await readActivity(paths.stateDir, S))?.event).toBe("stop");
     const unread = async () => {

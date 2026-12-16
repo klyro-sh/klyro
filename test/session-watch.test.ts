@@ -534,8 +534,8 @@ describe("activity hooks", () => {
 
   it("records nothing outside a Klyro session, and only for the activity hooks", async () => {
     const dir = await tempDir();
-    await runActivityHook("stop", {}, "{}", dir, T0);
-    await runActivityHook("guard-bash", { KLYRO_SESSION: "s" }, "{}", dir, T0);
+    await runActivityHook("stop", {}, "{}", dir, new FakeClock(T0));
+    await runActivityHook("guard-bash", { KLYRO_SESSION: "s" }, "{}", dir, new FakeClock(T0));
     expect(await readActivity(dir, "s")).toBeUndefined();
     expect([...ACTIVITY_HOOKS].sort()).toEqual(["notification", "session-end", "stop"]);
   });
