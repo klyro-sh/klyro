@@ -65,12 +65,18 @@ export type BudgetEntry = ClientBudgetEntry | HookBudgetEntry;
 export interface BudgetTarget {
   readonly stateDir: string;
   readonly session?: string;
+  /** Now, in epoch ms; tests pass a fixed time. Defaults to the system clock. */
+  readonly now?: () => number;
 }
 
 /** The owner's token client's target: the state folder, and `KLYRO_SESSION` when set. */
-export function budgetTarget(stateDir: string, env: { readonly KLYRO_SESSION?: string | undefined }): BudgetTarget {
+export function budgetTarget(stateDir: string, env: { readonly KLYRO_SESSION?: string | undefined }, clock?: { now(): number }): BudgetTarget {
   const session = env.KLYRO_SESSION;
-  return session !== undefined && session !== "" ? { stateDir, session } : { stateDir };
+  return {
+    stateDir,
+    ...(session !== undefined && session !== "" ? { session } : {}),
+    ...(clock !== undefined ? { now: () => clock.now() } : {}),
+  };
 }
 
 let currentCommand = "klyro";
@@ -192,7 +198,8 @@ function headerNumber(headers: Headers, name: string): number {
  * five `x-ratelimit-*` values, the current command and the session, and
  * nothing else: no URL, body or other header. Never throws from recording.
  */
-export function recordingFetch(inner: typeof fetch, target: BudgetTarget, now: () => number = Date.now): typeof fetch {
+export function recordingFetch(inner: typeof fetch, target: BudgetTarget): typeof fetch {
+  const now = target.now ?? Date.now;
   return async (input, init) => {
     const response = await inner(input, init);
     try {

@@ -47,11 +47,11 @@ function fakeFetch(headers: Record<string, string>, status = 200): { fetch: type
   return { fetch: fetchImpl, urls };
 }
 
-function hourFile(stateDir: string, now = Date.now()): string {
+function hourFile(stateDir: string, now = NOW): string {
   return join(stateDir, BUDGET_DIR, budgetFileName(now));
 }
 
-function lines(stateDir: string, now = Date.now()): Record<string, unknown>[] {
+function lines(stateDir: string, now = NOW): Record<string, unknown>[] {
   try {
     return readFileSync(hourFile(stateDir, now), "utf8")
       .split("\n")
@@ -80,13 +80,13 @@ describe("the client's budget recording", () => {
     const stateDir = await tempDir();
     const fake = fakeFetch(limitHeaders());
     setBudgetCommand("clerk");
-    const client = createGitHubClient({ token: TOKEN, fetch: fake.fetch, throttle: false, budget: { stateDir, session: "klyro-worker-a-1" } });
+    const client = createGitHubClient({ token: TOKEN, fetch: fake.fetch, throttle: false, budget: { stateDir, session: "klyro-worker-a-1", now: () => NOW } });
     await client.graphql("query { viewer { login } }");
     const written = lines(stateDir);
     expect(written).toHaveLength(1);
     const [line] = written;
     expect(Object.keys(line ?? {}).sort()).toEqual(["at", "cmd", "limit", "remaining", "reset", "resource", "session", "src", "used", "v"]);
-    expect(line).toMatchObject({ v: 1, src: "client", cmd: "clerk", session: "klyro-worker-a-1", used: 10, remaining: 4990, limit: 5000, reset: RESET, resource: "graphql" });
+    expect(line).toMatchObject({ v: 1, at: NOW, src: "client", cmd: "clerk", session: "klyro-worker-a-1", used: 10, remaining: 4990, limit: 5000, reset: RESET, resource: "graphql" });
     expect(typeof line?.at).toBe("number");
     const text = allRecordText(stateDir);
     expect(text).not.toContain(TOKEN);
@@ -118,7 +118,7 @@ describe("the client's budget recording", () => {
     const stateDir = await tempDir();
     const headers = limitHeaders();
     delete headers["x-ratelimit-remaining"];
-    const client = createGitHubClient({ token: TOKEN, fetch: fakeFetch(headers).fetch, throttle: false, budget: { stateDir } });
+    const client = createGitHubClient({ token: TOKEN, fetch: fakeFetch(headers).fetch, throttle: false, budget: { stateDir, now: () => NOW } });
     await client.graphql("query { viewer { login } }");
     expect(lines(stateDir)).toEqual([]);
   });
@@ -129,7 +129,7 @@ describe("the client's budget recording", () => {
       token: TOKEN,
       fetch: fakeFetch(limitHeaders({ "x-ratelimit-remaining": "0", "x-ratelimit-used": "5000", "x-ratelimit-resource": "core" }), 403).fetch,
       throttle: false,
-      budget: { stateDir },
+      budget: { stateDir, now: () => NOW },
     });
     await expect(client.request("GET /user")).rejects.toMatchObject({ status: 403 });
     const written = lines(stateDir);
@@ -141,7 +141,7 @@ describe("the client's budget recording", () => {
     const stateDir = await tempDir();
     chmodSync(stateDir, 0o500);
     try {
-      const client = createGitHubClient({ token: TOKEN, fetch: fakeFetch(limitHeaders()).fetch, throttle: false, budget: { stateDir } });
+      const client = createGitHubClient({ token: TOKEN, fetch: fakeFetch(limitHeaders()).fetch, throttle: false, budget: { stateDir, now: () => NOW } });
       const data = await client.graphql<{ viewer: { login: string } }>("query { viewer { login } }");
       expect(data.viewer.login).toBe(BODY_MARK);
     } finally {
@@ -153,7 +153,7 @@ describe("the client's budget recording", () => {
   it("writes a command path that fails the pattern as klyro", async () => {
     const stateDir = await tempDir();
     setBudgetCommand("Bad/Command; rm -rf");
-    const client = createGitHubClient({ token: TOKEN, fetch: fakeFetch(limitHeaders()).fetch, throttle: false, budget: { stateDir } });
+    const client = createGitHubClient({ token: TOKEN, fetch: fakeFetch(limitHeaders()).fetch, throttle: false, budget: { stateDir, now: () => NOW } });
     await client.graphql("query { viewer { login } }");
     expect(lines(stateDir)[0]).toMatchObject({ cmd: "klyro" });
   });

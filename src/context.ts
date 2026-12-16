@@ -305,7 +305,7 @@ export async function createTrackService(deps: ContextDeps): Promise<TrackServic
 
 /** A GitHub client signed in with the owner's token. */
 async function signIn(deps: ContextDeps): Promise<GitHubClient> {
-  return (await obtainCredentials(deps.env, deps.run, { ...deps.github, budget: budgetTarget(deps.paths.stateDir, deps.env) })).client;
+  return (await obtainCredentials(deps.env, deps.run, { ...deps.github, budget: budgetTarget(deps.paths.stateDir, deps.env, deps.clock) })).client;
 }
 
 /** The code hosts, signed in with the owner's token. */

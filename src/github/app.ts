@@ -140,13 +140,6 @@ export interface RepoName {
 }
 
 /**
- * Signs in as the App's installation on one repo, with a token that can only
- * write that repo's checks. The token lives in the returned client only.
- * Undefined when GitHub says the App is not installed on the repo (404): the
- * App is optional per repo, and such a repo keeps the owner's statuses. Any
- * other refusal throws.
- */
-/**
  * The client options an App client takes, and no others: an App's
  * installation has its own rate limit, so its clients never write the
  * owner's GitHub budget record, even if a caller's options carry a `budget`.
@@ -164,6 +157,13 @@ function appConnection(
   };
 }
 
+/**
+ * Signs in as the App's installation on one repo, with a token that can only
+ * write that repo's checks. The token lives in the returned client only.
+ * Undefined when GitHub says the App is not installed on the repo (404): the
+ * App is optional per repo, and such a repo keeps the owner's statuses. Any
+ * other refusal throws.
+ */
 export async function installationClient(input: {
   readonly appId: number;
   readonly key: KeyObject;
