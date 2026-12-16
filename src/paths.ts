@@ -31,7 +31,7 @@ export function resolvePaths(env: Env = process.env, home: string = homedir()): 
     join(home, ".local", "state", "klyro");
   return {
     configDir,
-    configFile: join(configDir, "config.json"),
+    configFile: configFileIn(configDir),
     stateDir,
     logsDir: join(stateDir, "logs"),
     cacheDir: join(stateDir, "cache"),
@@ -57,4 +57,9 @@ export function passkeyFile(stateDir: string): string {
  */
 export function ownerKeyFile(stateDir: string): string {
   return join(stateDir, "memory", "owner-key.json");
+}
+
+/** The config file in a config folder; the guard hook, which gets only the folder, finds it the same way. */
+export function configFileIn(configDir: string): string {
+  return join(configDir, "config.json");
 }

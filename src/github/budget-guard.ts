@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { type BudgetView, budgetDir, ensureBudgetDir, GUARD_LOG, GUARD_LOG_CAP, RESOURCE_PATTERN } from "./budget.js";
+import { type BudgetView, budgetDir, ensureBudgetDir, GUARD_LOG, GUARD_LOG_CAP, type GuardWho, RESOURCE_PATTERN } from "./budget.js";
 
 /**
  * The budget guard (SPEC.md "GitHub budget"): when the owner's GraphQL or
@@ -18,8 +18,7 @@ export const MAX_GUARD_PERCENT = 50;
 /** The resources the guard watches: GitHub's GraphQL and REST core budgets. */
 const GUARDED: readonly string[] = ["graphql", "core"];
 
-/** Who logs a guard note: one mark per path, resource and reset. */
-export type GuardWho = "clerk" | "runner" | "wait-review" | "hook";
+export type { GuardWho } from "./budget.js";
 
 /** A budget below the guard's share: the resource and its reset, in epoch seconds. */
 export interface BudgetLow {

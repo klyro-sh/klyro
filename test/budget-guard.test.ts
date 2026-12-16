@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BUDGET_DIR, type BudgetView, GUARD_LOG, GUARD_LOG_CAP, pruneBudget } from "../src/github/budget.js";
+import { BUDGET_DIR, type BudgetView, GUARD_LOG, GUARD_LOG_CAP, GUARD_MARK, GUARD_WHO, pruneBudget } from "../src/github/budget.js";
 import { budgetLow, guardPercent, noteOnce } from "../src/github/budget-guard.js";
 import { tempDir } from "./helpers.js";
 
@@ -130,6 +130,11 @@ describe("noteOnce", () => {
 });
 
 describe("pruneBudget and the guard's files", () => {
+  it("matches a mark of every guarded path, and nothing else", () => {
+    for (const who of GUARD_WHO) expect(GUARD_MARK.test(`guard-${who}-graphql-${FUTURE}`), who).toBe(true);
+    for (const name of [`guard-other-graphql-${FUTURE}`, `guard-hook-graphql-x`, `guard-hook--${FUTURE}`, `guard.log`]) expect(GUARD_MARK.test(name), name).toBe(false);
+  });
+
   it("deletes marks whose reset is more than 2 hours before now, keeps newer ones, and empties a full guard.log", async () => {
     const stateDir = await tempDir();
     const dir = join(stateDir, BUDGET_DIR);

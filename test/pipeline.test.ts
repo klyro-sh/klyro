@@ -4977,6 +4977,12 @@ describe("the budget guard", () => {
       expect(w.labels("o/r#3")).toEqual(["klyro:working"]);
     });
 
+    it("runs as before when the budget record cannot be read", async () => {
+      const w = await world({ "o/r#3": ["klyro:ready"] });
+      await writeFile(join(w.dir, BUDGET_DIR), "not a folder");
+      expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#3")] });
+    });
+
     it("runs as before above the threshold", async () => {
       const w = await world({ "o/r#3": ["klyro:ready"] });
       appendBudget(w.dir, { src: "client", cmd: "klyro", resource: "graphql", used: 4000, remaining: 1000, limit: 5000, reset: Math.floor(w.clock.now() / 1000) + 1800 }, w.clock.now());
@@ -5009,6 +5015,15 @@ describe("the budget guard", () => {
       await w.clerk().run();
       expect(await marks(w.dir)).toEqual([`guard-clerk-graphql-${reset}`]);
       expect(await guardLog(w.dir)).toHaveLength(1);
+    });
+
+    it("reads every ticket when the budget record cannot be read", async () => {
+      const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
+      await writeFile(join(w.dir, BUDGET_DIR), "not a folder");
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "PENDING" });
+      const report = await w.clerk().run();
+      expect(report.notes.some((n) => n.includes("budget"))).toBe(false);
+      expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
     });
 
     it("writes no mark in a dry run", async () => {

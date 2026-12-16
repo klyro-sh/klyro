@@ -45,8 +45,11 @@ const HOUR_FILE = /^(\d{4}-\d{2}-\d{2}T\d{2})\.jsonl$/;
 export const GUARD_LOG = "guard.log";
 /** Nothing more is appended to the guard's log at this size, and pruning empties it. */
 export const GUARD_LOG_CAP = 256 * 1024;
+/** Who logs a guard note, one mark each per resource and reset: the one list the type and the mark pattern come from. */
+export const GUARD_WHO = ["clerk", "runner", "wait-review", "hook"] as const;
+export type GuardWho = (typeof GUARD_WHO)[number];
 /** The guard's once-per-window marks: `guard-<who>-<resource>-<reset>`. */
-export const GUARD_MARK = /^guard-(?:clerk|runner|wait-review|hook)-[a-z_]{1,30}-(\d{1,15})$/;
+export const GUARD_MARK = new RegExp(`^guard-(?:${GUARD_WHO.join("|")})-[a-z_]{1,30}-(\\d{1,15})$`);
 
 export interface ClientBudgetEntry {
   readonly src: "client";

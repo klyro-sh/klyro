@@ -691,20 +691,19 @@ export function ghCallCounts(command: string): Partial<Record<GhSubcommand, numb
   return counts;
 }
 
-/** `gh pr` and `gh issue` subcommands that write; every other one reads. */
+/** `gh pr`, `gh issue` and `gh run` subcommands that write; every other one reads. */
 const GH_WRITES: Readonly<Record<string, ReadonlySet<string>>> = {
-  pr: new Set(["create", "comment", "edit", "merge", "ready", "close", "reopen", "review"]),
-  issue: new Set(["create", "comment", "edit", "close", "reopen"]),
-  run: new Set(["rerun", "cancel"]),
+  pr: new Set(["create", "comment", "edit", "merge", "ready", "close", "reopen", "review", "update-branch", "lock", "unlock"]),
+  issue: new Set(["create", "comment", "edit", "close", "reopen", "delete", "develop", "lock", "unlock", "pin", "unpin", "transfer"]),
+  run: new Set(["rerun", "cancel", "delete"]),
 };
 /** gh flags that take a value, so the next word is not a subcommand. */
 const GH_VALUE_FLAGS: ReadonlySet<string> = new Set(["-R", "--repo"]);
 
 /**
  * How many parts of the command are `gh` reads, split as ghCallCounts splits
- * them. Every part ghCallCounts counts is a read except a write: `gh pr
- * create|comment|edit|merge|ready|close|reopen|review`, `gh issue
- * create|comment|edit|close|reopen`, `gh run rerun|cancel`, and a `gh api`
+ * them. Every part ghCallCounts counts is a read except a write: the
+ * `gh pr`, `gh issue` and `gh run` subcommands in GH_WRITES, and a `gh api`
  * call that names a method other than GET, or carries fields with no method.
  * `gh api graphql` is a read in every form, and a part whose subcommand
  * cannot be read counts as a read. Linear in the command's length; never throws.

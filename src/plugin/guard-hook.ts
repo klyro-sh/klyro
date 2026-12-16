@@ -1,6 +1,5 @@
 import { appendBudget } from "../github/budget.js";
-import type { Env } from "../paths.js";
-import { join } from "node:path";
+import { configFileIn, type Env } from "../paths.js";
 import { type GuardContext, type GuardInput, ghCallCounts, ghReadCount, guardBash, guardFile } from "./hooks.js";
 
 /** What the budget step needs, loaded only for a command with a gh read. */
@@ -76,7 +75,7 @@ async function budgetReason(command: string, env: Env, stateDir: string, configD
     if (env.KLYRO_ROLE === undefined || env.KLYRO_ROLE === "") return undefined;
     if (ghReadCount(command) === 0) return undefined;
     const guard = await loadBudget();
-    const percent = guard.guardPercent(join(configDir, "config.json"));
+    const percent = guard.guardPercent(configFileIn(configDir));
     if (percent === 0) return undefined;
     const at = now();
     const low = guard.budgetLow(await guard.readBudget(stateDir, at), at, percent);
