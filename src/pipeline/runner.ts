@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
+import { configSchema } from "../config.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import type { SessionService, SessionState } from "../sessions/service.js";
@@ -35,8 +36,8 @@ export interface RunnerDeps {
   readonly waits?: Pick<RunnerWaitsStore, "read" | "write">;
 }
 
-/** The watchdog's default threshold (config.ts `watchdog.thresholdMinutes`). */
-const DEFAULT_STALL_MINUTES = 15;
+/** The watchdog's default threshold, from the config schema, as the watchdog takes it. */
+const defaultStallMinutes = (): number => configSchema.shape.watchdog.parse(undefined).thresholdMinutes;
 
 /** Statuses in which a ticket still holds another: the overlap check's tickets in flight. */
 const STILL_IN_FLIGHT: ReadonlySet<TicketStatus> = new Set(["working", "review", "held"]);
@@ -375,11 +376,9 @@ export class PipelineRunner {
     await this.tellUnreviewed(unreviewed);
     const holds = held.filter((h) => !h.picked);
     await this.tellOverlaps(holds);
-    await this.checkWaits(holds, overlaps, tickets, notes);
-    if (working >= limit) {
-      const failed = notes.filter((n) => n.startsWith("waits check: "));
-      return { kind: "full", working, limit, ...(failed.length > 0 ? { notes: failed } : {}) };
-    }
+    const waitNotes = await this.checkWaits(holds, overlaps, tickets);
+    notes.push(...waitNotes);
+    if (working >= limit) return { kind: "full", working, limit, ...(waitNotes.length > 0 ? { notes: waitNotes } : {}) };
     if (candidates.length === 0) return { kind: "nothing", notes };
     const claimed: TicketRef[] = [];
     const failed: string[] = [];
@@ -493,19 +492,18 @@ export class PipelineRunner {
    * no holds, so the file keeps the waits whose stall and other ticket still
    * stand. Nothing here keeps a ticket from being claimed.
    */
-  private async checkWaits(holds: readonly Held[], overlaps: boolean, tickets: readonly ReadTicket[], notes: string[]): Promise<void> {
+  private async checkWaits(holds: readonly Held[], overlaps: boolean, tickets: readonly ReadTicket[]): Promise<string[]> {
     let stalls: readonly StallEntry[];
     try {
       stalls = await this.deps.stalls();
     } catch (error) {
-      notes.push(`waits check: the stalled workers could not be read (${errorMessage(error)})`);
-      return;
+      return [`waits check: the stalled workers could not be read (${errorMessage(error)})`];
     }
     const store = this.deps.waits ?? new RunnerWaitsStore({ stateDir: this.deps.stateDir });
     const now = this.deps.clock.now();
     let waits: RunnerWait[];
     if (overlaps) {
-      const thresholdMs = (this.deps.config.watchdog?.thresholdMinutes ?? DEFAULT_STALL_MINUTES) * 60_000;
+      const thresholdMs = (this.deps.config.watchdog?.thresholdMinutes ?? defaultStallMinutes()) * 60_000;
       const stalled: StalledHold[] = [];
       for (const h of holds) {
         const stall = stalledWorker(h.other, stalls, now, thresholdMs);
@@ -525,20 +523,27 @@ export class PipelineRunner {
         since: stall.since,
       }));
     } else {
+      // A ticket on a track this run did not read keeps its wait.
+      const seen = (text: string) => {
+        const ref = parseTicketRef(text);
+        return tickets.find((t) => sameTicket(t.ref, ref));
+      };
       const over = (w: RunnerWait): boolean => {
         if (!stalls.some((e) => sameStall(w, e))) return true;
-        const other = parseTicketRef(w.other);
-        const seen = tickets.find((t) => sameTicket(t.ref, other));
-        // A ticket on a track this run did not read keeps its wait.
-        return seen !== undefined && (seen.closed || !STILL_IN_FLIGHT.has(seen.status));
+        const other = seen(w.other);
+        if (other !== undefined && (other.closed || !STILL_IN_FLIGHT.has(other.status))) return true;
+        // The waiting ticket itself no longer waits once it is closed or leaves ready.
+        const waiting = seen(w.ticket);
+        return waiting !== undefined && (waiting.closed || waiting.status !== "ready");
       };
       waits = (await store.read()).filter((w) => !over(w));
     }
     try {
       await store.write(now, waits);
     } catch (error) {
-      notes.push(`waits check: runner-waits.json could not be written (${errorMessage(error)})`);
+      return [`waits check: runner-waits.json could not be written (${errorMessage(error)})`];
     }
+    return [];
   }
 
   /** One `overlap` event per wait mark, unless the track's event log already has it. */

@@ -1087,6 +1087,26 @@ describe("runner wait on a stalled worker", () => {
     }
   });
 
+  it("with every slot full, drops a wait whose waiting ticket is no longer ready, or closed", async () => {
+    for (const end of [
+      (w: Awaited<ReturnType<typeof world>>) => {
+        w.gh.issue(B).labels = ["klyro:held"];
+      },
+      (w: Awaited<ReturnType<typeof world>>) => {
+        w.gh.issue(B).state = "CLOSED";
+      },
+    ]) {
+      const w = await waiting();
+      w.stalls.list = [stall(w, 20)];
+      await w.runner().run();
+      expect((await fileWaits(w)).waits).toHaveLength(1);
+      fillSlot(w);
+      end(w);
+      await w.runner(1).run();
+      expect((await fileWaits(w)).waits).toEqual([]);
+    }
+  });
+
   it("with every slot full, keeps a wait whose other ticket's track is paused", async () => {
     const w = await world({ [B]: ["klyro:ready"] });
     w.gh.issue(B).body = naming(B, "src/a.ts");
