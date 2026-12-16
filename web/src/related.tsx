@@ -15,8 +15,8 @@ export function relatedTarget(link: RelatedLink): RelatedTarget {
   if ((link.kind === "worker-session" || link.kind === "manager-session") && !href.startsWith("/sessions?session=")) return { open: "none", reason: UNSAFE };
   if (href.startsWith("/")) {
     const second = href.charAt(1);
-    // The API is never a page: refuse /api, /api/…, /api?… and /api#… in any case.
-    if (second !== "/" && second !== "\\" && !/^\/api(?:[/?#]|$)/i.test(href)) return { open: "app", href };
+    // The API is never a page: refuse /api, /api/…, /api?… and /api#… in any case, also after the browser folds . and .. segments.
+    if (second !== "/" && second !== "\\" && !isApi(href)) return { open: "app", href };
     return { open: "none", reason: UNSAFE };
   }
   try {
@@ -25,6 +25,17 @@ export function relatedTarget(link: RelatedLink): RelatedTarget {
     // Not a URL at all.
   }
   return { open: "none", reason: UNSAFE };
+}
+
+/** Whether a "/" href reaches the API: as written, or once the browser resolves its dot segments (/./api, /%2e/api, /x/../api). */
+function isApi(href: string): boolean {
+  const api = /^\/api(?:[/?#]|$)/i;
+  if (api.test(href)) return true;
+  try {
+    return api.test(new URL(href, "http://klyro.invalid").pathname);
+  } catch {
+    return true;
+  }
 }
 
 /** A row of what an item links to. Klyro routes load in this tab (a session's opens its terminal), https links open in a new tab, and a missing or unsafe link shows as text with its reason. */

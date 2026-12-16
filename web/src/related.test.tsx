@@ -23,7 +23,7 @@ const HOSTILE = [
 ];
 
 // Not in the brief's list: the API under any spelling a browser would still send there.
-const API = ["/api", "/API/now", "/Api/now", "/api?x=1", "/api#x"];
+const API = ["/api", "/API/now", "/Api/now", "/api?x=1", "/api#x", "/./api/now", "/%2e/api/now", "/%2E/API/now", "/x/../api/now", "/x/%2e%2e/api/now"];
 
 describe("relatedTarget", () => {
   it("opens a Klyro route in the app, an https URL in a new tab, and a missing link nowhere", () => {
