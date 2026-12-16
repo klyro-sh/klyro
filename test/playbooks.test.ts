@@ -2385,6 +2385,7 @@ describe("guardBash's GitHub budget count", () => {
       "gh pr --repo o/r",
       "gh pr -R o/r view 1",
       "gh pr $(echo create)",
+      "gh issue develop 3 --list",
     ]) {
       expect(ghReadCount(command), command).toBe(1);
     }
@@ -2402,7 +2403,6 @@ describe("guardBash's GitHub budget count", () => {
       "gh run delete 9",
       "gh pr update-branch 1",
       "gh pr lock 1",
-      "gh issue develop 3 --name x",
       "gh issue transfer 3 o/other",
       "gh issue pin 3",
       "gh api -X POST repos/o/r/issues -f title=x",

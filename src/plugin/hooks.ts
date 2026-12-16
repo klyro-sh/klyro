@@ -694,7 +694,8 @@ export function ghCallCounts(command: string): Partial<Record<GhSubcommand, numb
 /** `gh pr`, `gh issue` and `gh run` subcommands that write; every other one reads. */
 const GH_WRITES: Readonly<Record<string, ReadonlySet<string>>> = {
   pr: new Set(["create", "comment", "edit", "merge", "ready", "close", "reopen", "review", "update-branch", "lock", "unlock"]),
-  issue: new Set(["create", "comment", "edit", "close", "reopen", "delete", "develop", "lock", "unlock", "pin", "unpin", "transfer"]),
+  // `gh issue develop` is left out: with `--list` it only reads.
+  issue: new Set(["create", "comment", "edit", "close", "reopen", "delete", "lock", "unlock", "pin", "unpin", "transfer"]),
   run: new Set(["rerun", "cancel", "delete"]),
 };
 /** gh flags that take a value, so the next word is not a subcommand. */
