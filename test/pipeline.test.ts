@@ -2257,6 +2257,10 @@ describe("clerk", () => {
       await once();
       expect(await failed()).toHaveLength(1);
       expect(ci.reruns).toEqual([7]);
+      // Given up on attempt 2: the head is not read again.
+      const reads = ci.reads;
+      await once();
+      expect(ci.reads).toBe(reads);
     });
 
     it("lets ci-failed go out as before for any other failure, reading once per head", async () => {
