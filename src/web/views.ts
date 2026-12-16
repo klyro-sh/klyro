@@ -680,9 +680,14 @@ function refLink(kind: "track" | "ticket", text: string, fallback: string): Rela
   }
 }
 
+/** A decision's place on the Decisions page, the id encoded so it cannot change the route. */
+function decisionHref(id: string): string {
+  return `/decisions?id=${encodeURIComponent(id)}`;
+}
+
 /** A decision entry: its place on the Decisions page, the id encoded so it cannot change the route. */
 export function decisionLink(id: string): RelatedLink {
-  return link("decision", id, `/decisions?id=${encodeURIComponent(id)}`);
+  return link("decision", id, decisionHref(id));
 }
 
 /** A decision's links: its track, ticket and PR, or why each is missing; built from the decision alone. */
@@ -816,7 +821,7 @@ function mergeWait(t: TicketCard, holds: ReadonlyMap<string, string | undefined>
     if (newest === undefined || d.postedAt > newest.postedAt || (d.postedAt === newest.postedAt && d.posted.id > newest.posted.id)) newest = d;
   }
   if (newest !== undefined) {
-    if (newest.status === "open" || (newest.status === "answered" && newest.acted === undefined)) return { link: `/decisions?id=${encodeURIComponent(newest.posted.id)}`, decision: newest.posted.id };
+    if (newest.status === "open" || (newest.status === "answered" && newest.acted === undefined)) return { link: decisionHref(newest.posted.id), decision: newest.posted.id };
     if (newest.status === "answered" && newest.acted !== undefined && newest.acted.chosen !== "merge") return undefined;
   }
   if (pr === undefined) return { link: t.url };
