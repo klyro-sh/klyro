@@ -194,27 +194,43 @@ class KlyroBuild extends Build {
   /**
    * CI is generated from this build: running any target rewrites
    * .github/workflows/ci.yml, and on CI the build fails if the committed file
-   * is stale. Each job runs `./zuke`, the full check. macOS is where Klyro
-   * runs today; Ubuntu keeps it honest for the Linux adapter to come.
+   * is stale. Each full-check job runs `./zuke`. macOS is where Klyro
+   * runs today; Ubuntu keeps it honest for the Linux adapter to come. macOS
+   * runs only after Ubuntu passes, to spare scarce macOS runners. On main each
+   * commit gets its own concurrency group, so merges never cancel each other's
+   * run; a PR branch keeps one group, and a new push cancels its older run.
    */
   ci = cicd({
     provider: "github",
     pipeline: {
       // Pull requests into any branch, so stacked PRs get checks too.
       triggers: { push: ["main"], pullRequest: ["**"] },
-      concurrency: { group: "ci-${{ github.ref }}", cancelInProgress: true },
+      concurrency: {
+        group: "ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}",
+        cancelInProgress: true,
+      },
       // A pull request is checked out as its merge commit; one parent back is the
       // base branch, which the changelog target compares against.
       checkout: { fetchDepth: 2 },
       jobs: [
         {
           id: "check",
-          name: "Full check (${{ matrix.os }})",
-          matrix: { os: ["macos-latest", "ubuntu-latest"] },
-          failFast: false,
+          name: "Full check (ubuntu-latest)",
+          runsOn: "ubuntu-latest",
           timeoutMinutes: 20,
           // The job's own token reads and nothing more; test/workflows.test.ts
           // fails a job without a permissions block of its own.
+          permissions: { contents: "read" },
+        },
+        {
+          // The same full check on macOS, once Ubuntu passes: macOS runners are
+          // scarce, so a PR that fails on Ubuntu does not hold one. Both names
+          // are required checks on main; keep them exact.
+          id: "checkMacos",
+          name: "Full check (macos-latest)",
+          runsOn: "macos-latest",
+          needs: ["check"],
+          timeoutMinutes: 20,
           permissions: { contents: "read" },
         },
         {

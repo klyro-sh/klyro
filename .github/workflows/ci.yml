@@ -9,21 +9,32 @@ name: CI
 permissions:
   contents: read
 concurrency:
-  group: "ci-${{ github.ref }}"
+  group: "ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}"
   cancel-in-progress: true
 jobs:
   check:
-    name: "Full check (${{ matrix.os }})"
-    runs-on: "${{ matrix.os }}"
+    name: "Full check (ubuntu-latest)"
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - macos-latest
-          - ubuntu-latest
+    steps:
+      - name: Harden and check out with Zuke
+        uses: zuke-build/zuke@7a62523bb4569e4d90e972dee74bf9cf09cd436f # v1.0.1
+        with:
+          egress-policy: audit
+          persist-credentials: "false"
+          fetch-depth: "2"
+      - name: Build
+        run: ./zuke
+  checkMacos:
+    name: "Full check (macos-latest)"
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    needs:
+      - check
+    timeout-minutes: 20
     steps:
       - name: Harden and check out with Zuke
         uses: zuke-build/zuke@7a62523bb4569e4d90e972dee74bf9cf09cd436f # v1.0.1

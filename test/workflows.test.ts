@@ -299,6 +299,40 @@ describe("the repository's workflows", () => {
     expect([...(permissions?.entries ?? [])]).toEqual([["contents", scalar("read")]]);
   });
 
+  it("runs ci.yml's macOS full check after the Ubuntu one, under main's required check names", () => {
+    const root = readYamlSubset(readFileSync(new URL("ci.yml", WORKFLOWS), "utf8"));
+    const jobs = asMap(root.entries.get("jobs"));
+    const check = asMap(jobs?.entries.get("check"));
+    const macos = asMap(jobs?.entries.get("checkMacos"));
+    // main's ruleset requires both checks by these exact names.
+    expect(scalarValue(check?.entries.get("name"))).toBe("Full check (ubuntu-latest)");
+    expect(scalarValue(check?.entries.get("runs-on"))).toBe("ubuntu-latest");
+    expect(check?.entries.has("strategy")).toBe(false);
+    expect(scalarValue(check?.entries.get("timeout-minutes"))).toBe("20");
+    expect(scalarValue(macos?.entries.get("name"))).toBe("Full check (macos-latest)");
+    expect(scalarValue(macos?.entries.get("runs-on"))).toBe("macos-latest");
+    expect(scalarValue(macos?.entries.get("timeout-minutes"))).toBe("20");
+    const needs = macos?.entries.get("needs");
+    const needed =
+      needs?.kind === "seq" ? needs.items.map(scalarValue) : needs === undefined ? [] : [scalarValue(needs)];
+    expect(needed).toEqual(["check"]);
+    // An `if` could skip the macOS check, which the ruleset counts as passed.
+    expect(macos?.entries.has("if")).toBe(false);
+    for (const job of [check, macos]) {
+      const permissions = asMap(job?.entries.get("permissions"));
+      expect([...(permissions?.entries ?? [])]).toEqual([["contents", scalar("read")]]);
+    }
+  });
+
+  it("gives each main commit its own ci.yml concurrency group, so merges never cancel each other", () => {
+    const root = readYamlSubset(readFileSync(new URL("ci.yml", WORKFLOWS), "utf8"));
+    const concurrency = asMap(root.entries.get("concurrency"));
+    expect(scalarValue(concurrency?.entries.get("group"))).toBe(
+      "ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}",
+    );
+    expect(scalarValue(concurrency?.entries.get("cancel-in-progress"))).toBe("true");
+  });
+
   it("reads ci.yml's workflowLint job, which runs ./zuke lintWorkflows", () => {
     const root = readYamlSubset(readFileSync(new URL("ci.yml", WORKFLOWS), "utf8"));
     const lint = asMap(asMap(root.entries.get("jobs"))?.entries.get("workflowLint"));
