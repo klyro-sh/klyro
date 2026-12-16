@@ -4426,6 +4426,12 @@
             "items": {
               "$ref": "#/components/schemas/OwnerAction"
             }
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedLink"
+            }
           }
         },
         "required": [
@@ -5591,6 +5597,12 @@
           },
           "detail": {
             "type": "string"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedLink"
+            }
           }
         },
         "required": [

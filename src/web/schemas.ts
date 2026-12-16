@@ -67,6 +67,7 @@ const need = z
     link: z.string().optional(),
     command: z.string().optional(),
     actions: z.array(ownerActionSchema).optional(),
+    related: z.array(related).optional(),
   })
   .meta({ id: "NeedItem" });
 const card = z
@@ -108,7 +109,7 @@ export const nowSchema = z
   .meta({ id: "NowView" });
 
 const shippedItem = z
-  .strictObject({ track: z.string(), ticket: z.string().optional(), title: z.string().optional(), pr: z.string().optional(), at: iso, detail: z.string() })
+  .strictObject({ track: z.string(), ticket: z.string().optional(), title: z.string().optional(), pr: z.string().optional(), at: iso, detail: z.string(), related: z.array(related).optional() })
   .meta({ id: "ShippedItem" });
 export const shippedSchema = z
   .strictObject({

@@ -13,7 +13,7 @@ import { parseTicketRef } from "../src/refs.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackView } from "../src/tracks/service.js";
-import { nowSchema, sessionsSchema } from "../src/web/schemas.js";
+import { nowSchema, sessionsSchema, shippedSchema } from "../src/web/schemas.js";
 import { HEALTH_TTL_MS, TRACK_TTL_MS, WebViews, safeHref } from "../src/web/views.js";
 import { activityText, changeCommand, shellQuote, type TicketCard } from "../src/web/shared.js";
 import type { HealthCheck } from "../src/web/shared-admin.js";
@@ -174,6 +174,10 @@ describe("Now view", () => {
           { id: "peek", label: "Peek", session: "klyro-manager-o-r-1", role: "manager" },
           { id: "open-terminal", label: "Open terminal", session: "klyro-manager-o-r-1", role: "manager" },
         ],
+        related: [
+          { kind: "manager-session", label: "klyro-manager-o-r-1", href: "/sessions?session=klyro-manager-o-r-1" },
+          { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+        ],
       },
     ]);
   });
@@ -295,6 +299,13 @@ describe("Now view", () => {
           { id: "open-terminal", label: "Open terminal", session: "klyro-worker-o-r-7", role: "worker" },
           { id: "stop", label: "Stop", session: "klyro-worker-o-r-7", role: "worker" },
         ],
+        related: [
+          { kind: "worker-session", label: "klyro-worker-o-r-7", href: "/sessions?session=klyro-worker-o-r-7" },
+          { kind: "track", label: "Track", missing: "no track recorded" },
+          { kind: "ticket", label: "o/r#7", href: "https://github.com/o/r/issues/7" },
+          { kind: "manager-session", label: "Manager session", missing: "no manager running" },
+          { kind: "change", label: "PR", missing: "no PR known to Klyro" },
+        ],
       },
     ]);
     // It moved on: the item drops off before the clerk's next run.
@@ -315,7 +326,19 @@ describe("Now view", () => {
     ]);
     const needs = (await w.views.now()).needsYou;
     const raised = needs.filter((n) => n.text.startsWith(text));
-    expect(raised).toEqual([{ kind: "ticket", text: `${text} (raised 25 min ago). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`, link: "https://github.com/o/r/pull/10" }]);
+    expect(raised).toEqual([
+      {
+        kind: "ticket",
+        text: `${text} (raised 25 min ago). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
+        link: "https://github.com/o/r/pull/10",
+        related: [
+          { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+          { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" },
+          { kind: "worker-session", label: "Worker session", missing: "no worker running" },
+          { kind: "change", label: "o/r#10", href: "https://github.com/o/r/pull/10" },
+        ],
+      },
+    ]);
     expect(needs.some((n) => n.text.startsWith("o/r#7: worker quiet"))).toBe(false);
   });
 
@@ -329,6 +352,12 @@ describe("Now view", () => {
         kind: "ticket",
         text: `${text} (raised 25 min ago). Read the PR's review, then tell the track's manager what the worker should do.`,
         link: "https://github.com/o/r/pull/10",
+        related: [
+          { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+          { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" },
+          { kind: "worker-session", label: "Worker session", missing: "no worker running" },
+          { kind: "change", label: "o/r#10", href: "https://github.com/o/r/pull/10" },
+        ],
       },
     ]);
   });
@@ -498,7 +527,19 @@ describe("Now view: held tickets", () => {
     w.setMergeHolds([["o/r#4", "o/r#9"]]);
     await w.store.post(mergeQuestion("merge-4"));
     const { items, card } = await heldItems(w);
-    expect(items).toEqual([{ kind: "held", text: "o/r#4 waits for your merge approval: Ticket 4", link: "/decisions?id=merge-4" }]);
+    expect(items).toEqual([
+      {
+        kind: "held",
+        text: "o/r#4 waits for your merge approval: Ticket 4",
+        link: "/decisions?id=merge-4",
+        related: [
+          { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+          { kind: "ticket", label: "o/r#4", href: "https://github.com/o/r/issues/4" },
+          { kind: "worker-session", label: "Worker session", missing: "no worker running" },
+          { kind: "change", label: "PR", missing: "no PR known to Klyro" },
+        ],
+      },
+    ]);
     expect(card?.heldReason).toBe("waits for your merge approval");
   });
 
@@ -868,5 +909,139 @@ describe("Sessions: related links", () => {
     const hrefs = rows.flatMap((r) => (r.related ?? []).flatMap((l) => (l.href !== undefined ? [l.href] : [])));
     expect(hrefs.length).toBeGreaterThan(0);
     for (const href of hrefs) expect(href).toMatch(/^(https:\/\/github\.com\/|\/sessions\?session=)/);
+  });
+});
+
+describe("Needs you and Shipped: related links", () => {
+  const TRACK = { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" } as const;
+  const NO_WORKER = { kind: "worker-session", label: "Worker session", missing: "no worker running" } as const;
+  const NO_PR = { kind: "change", label: "PR", missing: "no PR known to Klyro" } as const;
+  const ticketLink = (n: number) => ({ kind: "ticket", label: `o/r#${n}`, href: `https://github.com/o/r/issues/${n}` });
+  const WORKER_7 = [
+    { kind: "worker-session", label: "klyro-worker-o-r-7", href: "/sessions?session=klyro-worker-o-r-7" },
+    { kind: "track", label: "Track", missing: "no track recorded" },
+    ticketLink(7),
+    { kind: "manager-session", label: "Manager session", missing: "no manager running" },
+    NO_PR,
+  ];
+  const postCardQuestions = async (w: Awaited<ReturnType<typeof world>>) => {
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
+    await w.store.post(sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", pr: "o/r#9", askFirst: "merge", question: "Merge o/r#9 for o/r#4?" }));
+  };
+
+  it("links each decision to its track, ticket, worker session and PR, and one with no ticket to its track only", async () => {
+    const w = await world();
+    await w.store.post(sampleDecision({ id: "cache" }));
+    await postCardQuestions(w);
+    await w.store.post(sampleDecision({ id: "t", ticket: undefined, question: "Which track order?" }));
+    const needs = (await w.views.now()).needsYou;
+    const item = (text: string) => needs.find((n) => n.text === text);
+    expect(item("Decision: Which cache should the CLI use?")?.related).toEqual([TRACK, ticketLink(2), NO_WORKER, NO_PR]);
+    expect(item("Decision: Merge o/r#9 for o/r#4?")?.related).toEqual([TRACK, ticketLink(4), NO_WORKER, { kind: "change", label: "o/r#9", href: "https://github.com/o/r/pull/9" }]);
+    expect(item("Decision: Which track order?")?.related).toEqual([TRACK]);
+  });
+
+  it("gives a held or broken ticket the same links as its card", async () => {
+    const w = await world();
+    await postCardQuestions(w);
+    const now = await w.views.now();
+    const card = (status: "held" | "review", ref: string) => now.tracks[0]?.columns[status].find((c) => c.ref === ref);
+    expect(now.needsYou.find((n) => n.kind === "held")?.related).toEqual(card("held", "o/r#4")?.related);
+    const broken = now.needsYou.find((n) => n.text === "o/r#5: two status labels");
+    expect(broken?.related).toEqual(card("review", "o/r#5")?.related);
+    expect(broken?.related).toEqual([TRACK, ticketLink(5), NO_WORKER, NO_PR]);
+  });
+
+  it("links a session item to the session and its own links, and the triage to nothing", async () => {
+    const w = await world();
+    const trust = (await w.views.now()).needsYou.find((n) => n.text === "klyro-worker-o-r-7 waits for you to trust its folder");
+    expect(trust?.related).toEqual(WORKER_7);
+    const activity = { state: "stalled" as const, since: w.clock.now() - 60_000, detail: "a login problem", failure: { retries: 0, runAt: w.clock.now() - 60_000, ownerOnly: true } };
+    w.setSessions([{ record: { name: "klyro-triage", role: "triage", ref: "friction", cwd: "/tmp", startedAt: new Date(0).toISOString() }, state: "running", activity }]);
+    expect((await w.views.now()).needsYou.find((n) => n.text.startsWith("klyro-triage"))?.related).toEqual([]);
+  });
+
+  it("links a manager check to its track and manager, a board read error to its track, and setup checks to nothing", async () => {
+    const w = await world();
+    w.setSessions([]);
+    w.setExtraChecks([{ name: "gh", status: "fail", detail: "gh is not signed in" }]);
+    w.failMergeHolds();
+    let needs = (await w.views.now()).needsYou;
+    expect(needs.find((n) => n.text === "manager o/r#1: no manager is running")?.related).toEqual([TRACK, { kind: "manager-session", label: "Manager session", missing: "no manager running" }]);
+    expect(needs.find((n) => n.text === "gh: gh is not signed in")?.related).toEqual([]);
+    expect(needs.find((n) => n.text.startsWith("The clerk's record (clerk.json) could not be read"))?.related).toEqual([]);
+    w.setNext(() => {
+      throw new Error("GitHub is down");
+    });
+    needs = (await w.views.now({ refresh: true })).needsYou;
+    expect(needs.find((n) => n.text.startsWith("o/r#1 could not be read: "))?.related).toEqual([TRACK]);
+  });
+
+  it("still answers when clerk.json's open PRs and the event logs cannot be read", async () => {
+    const w = await world();
+    await postCardQuestions(w);
+    w.failOpenPulls();
+    w.failEvents();
+    const now = await w.views.now();
+    expect(now.needsYou.find((n) => n.kind === "held")?.related?.find((l) => l.kind === "change")).toEqual(NO_PR);
+    expect(() => nowSchema.parse(now)).not.toThrow();
+  });
+
+  it("never turns a hostile ref, session name or PR into a link that leaves Klyro or GitHub", async () => {
+    const w = await world();
+    const name = "klyro-manager-o-r-1&x=//evil#a";
+    const since = w.clock.now() - 20 * 60_000;
+    w.setSessions([session(name, "manager", "o/r#1", "running"), session("klyro-worker-o-r-7", "worker", "o/r#7", "needs-trust")]);
+    const stall: StallEntry = { cause: "unclassified", ownerOnly: false, track: "o/r#1", session: name, role: "manager", since, fixes: 0, health: { at: since } };
+    w.setStalls(() => [stall]);
+    const text = "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)";
+    w.setEscalations([{ track: "javascript:alert(1)", ticket: "https://evil.example/o/r/issues/2", session: "clerk", state: "review-stuck", since: 0, at: w.clock.now(), text }]);
+    w.setOpenPulls([["o/r#5", "javascript:alert(1)"]]);
+    const needs = (await w.views.now()).needsYou;
+    expect(needs.find((n) => n.text.startsWith(text))?.related).toEqual([
+      { kind: "track", label: "Track", missing: "not a ticket ref" },
+      { kind: "ticket", label: "Ticket", missing: "not a ticket ref" },
+      NO_WORKER,
+      { kind: "change", label: "o/r#10", href: "https://github.com/o/r/pull/10" },
+    ]);
+    expect(needs.find((n) => n.text.includes("stalled 20 min"))?.related?.[0]).toEqual({
+      kind: "manager-session",
+      label: name,
+      href: "/sessions?session=klyro-manager-o-r-1%26x%3D%2F%2Fevil%23a",
+    });
+    expect(needs.find((n) => n.text === "o/r#5: two status labels")?.related?.find((l) => l.kind === "change")).toEqual(NO_PR);
+    const hrefs = needs.flatMap((n) => (n.related ?? []).flatMap((l) => (l.href !== undefined ? [l.href] : [])));
+    expect(hrefs.length).toBeGreaterThan(0);
+    for (const href of hrefs) expect(href).toMatch(/^(https:\/\/github\.com\/|\/sessions\?session=)/);
+  });
+
+  it("links each merge to its track, issue and PR, or says which is missing", async () => {
+    const w = await world();
+    await w.events.append(parseTicketRef("o/r#1"), [
+      { type: "merged", ticket: "o/r#6", pr: "o/r#16", detail: "o/r#16 merged; o/r#6 is done" },
+      { type: "merged", detail: "a merge with no refs" },
+    ]);
+    const shipped = await w.views.shipped();
+    const items = shipped.days.flatMap((d) => d.items);
+    expect(items.find((i) => i.ticket === "o/r#6")?.related).toEqual([TRACK, ticketLink(6), { kind: "change", label: "o/r#16", href: "https://github.com/o/r/pull/16" }]);
+    expect(items.find((i) => i.detail === "a merge with no refs")?.related).toEqual([
+      TRACK,
+      { kind: "ticket", label: "Ticket", missing: "no ticket recorded" },
+      { kind: "change", label: "PR", missing: "no PR recorded" },
+    ]);
+    expect(() => shippedSchema.parse(shipped)).not.toThrow();
+  });
+
+  it("never turns a hostile ticket or PR in a merged event into a link", async () => {
+    const w = await world();
+    await w.events.append(parseTicketRef("o/r#1"), [{ type: "merged", ticket: "javascript:alert(1)", pr: "https://evil.example/o/r/pull/1", detail: "x" }]);
+    const shipped = await w.views.shipped();
+    const item = shipped.days[0]?.items[0];
+    expect(item?.related).toEqual([TRACK, { kind: "ticket", label: "Ticket", missing: "not a ticket ref" }, { kind: "change", label: "PR", missing: "no PR recorded" }]);
+    expect(item?.ticket).toBe("javascript:alert(1)");
+    expect(item?.pr).toBe("https://evil.example/o/r/pull/1");
+    const hrefs = shipped.days.flatMap((d) => d.items.flatMap((i) => (i.related ?? []).flatMap((l) => (l.href !== undefined ? [l.href] : []))));
+    expect(hrefs.length).toBeGreaterThan(0);
+    for (const href of hrefs) expect(href).toMatch(/^https:\/\/github\.com\//);
   });
 });

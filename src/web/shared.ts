@@ -33,9 +33,11 @@ export interface NeedItem {
   readonly command?: string;
   /** Buttons that deal with it on the page. */
   readonly actions?: readonly OwnerAction[];
+  /** What this item links to; the Now view always sets it. */
+  readonly related?: readonly RelatedLink[];
 }
 
-/** One thing a ticket or session links to, or why that link is missing. */
+/** One thing a ticket, session, Needs-you item or shipped item links to, or why that link is missing. */
 export interface RelatedLink {
   readonly kind: "track" | "ticket" | "worker-session" | "manager-session" | "change";
   readonly label: string;
@@ -156,6 +158,8 @@ export interface ShippedItem {
   readonly pr?: string;
   readonly at: string;
   readonly detail: string;
+  /** What this merge links to; the Shipped view always sets it. */
+  readonly related?: readonly RelatedLink[];
 }
 
 export interface ShippedView {

@@ -109,10 +109,13 @@ export class WebViews {
       }
     }
     const now = this.deps.clock.now();
+    const tracks = boards.map((board) => withRelated(withHeldReasons(withActivity(board, sessions.rows), waits, decisions), sessions.rows, pulls));
 
     const needsYou: NeedItem[] = [];
-    for (const d of open) needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions" });
-    for (const item of await this.stillStuck(sessions.rows)) needsYou.push(item);
+    for (const d of open) {
+      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions", related: ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, d.posted.pr) });
+    }
+    for (const item of await this.stillStuck(sessions.rows, pulls)) needsYou.push(item);
     // One short line per stalled session, with no screen text; it replaces the `stalls` check's item.
     // When the stalled sessions cannot be read, the check's own item stays, so the warning is not lost.
     const stalls = await (this.deps.stalls?.() ?? Promise.resolve([])).then(
@@ -122,18 +125,18 @@ export class WebViews {
     for (const e of stalls ?? []) {
       const row = sessions.rows.find((r) => r.name === e.session);
       if (row === undefined) continue;
-      needsYou.push({ kind: "session", text: stallLine(e, now), actions: sessionActions(row, ["peek", "open-terminal"]) });
+      needsYou.push({ kind: "session", text: stallLine(e, now), actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, sessions.rows, pulls) });
     }
     for (const s of sessions.rows) {
       // The triage waiting, quiet or stalled; a manager's shows through its health check below.
       if (s.role !== "triage" || s.activity === undefined || !OWNER_NOW.has(s.activity.state)) continue;
-      needsYou.push({ kind: "session", text: `${s.name} is ${activityText(s.activity, now)}. ${s.activity.state === "stalled" ? STALLED_TEXT : "Answer it."}`, actions: sessionActions(s, ["open-terminal", "peek", "send"]) });
+      needsYou.push({ kind: "session", text: `${s.name} is ${activityText(s.activity, now)}. ${s.activity.state === "stalled" ? STALLED_TEXT : "Answer it."}`, actions: sessionActions(s, ["open-terminal", "peek", "send"]), related: sessionNeedRelated(s, sessions.rows, pulls) });
     }
     if (holdsRead.error !== undefined) {
-      needsYou.push({ kind: "health", text: `The clerk's record (clerk.json) could not be read: ${holdsRead.error}. Held tickets that wait for your merge approval do not show here until it can.` });
+      needsYou.push({ kind: "health", text: `The clerk's record (clerk.json) could not be read: ${holdsRead.error}. Held tickets that wait for your merge approval do not show here until it can.`, related: [] });
     }
-    for (const board of boards) {
-      if (board.error !== undefined) needsYou.push({ kind: "health", text: `${board.ref} could not be read: ${board.error}`, link: board.url });
+    for (const board of tracks) {
+      if (board.error !== undefined) needsYou.push({ kind: "health", text: `${board.ref} could not be read: ${board.error}`, link: board.url, related: [link("track", board.ref, board.url)] });
       for (const t of board.columns.held) {
         const link = waits.get(t.ref.toLowerCase());
         if (link === undefined) continue;
@@ -143,11 +146,12 @@ export class WebViews {
           link,
           // Without the passkey switch an unsigned go-ahead counts; with it, only the signed answer on Decisions does.
           ...(board.requireSignature ? {} : { actions: [{ id: "approve-merge", label: "Approve merge", issue: t.ref }] }),
+          related: t.related ?? [],
         });
       }
       for (const status of TICKET_STATUSES) {
         for (const t of board.columns[status]) {
-          if (t.problem !== undefined) needsYou.push({ kind: "ticket", text: `${t.ref}: ${t.problem}`, link: t.url, actions: [{ id: "set-status", label: "Set status", issue: t.ref, status }] });
+          if (t.problem !== undefined) needsYou.push({ kind: "ticket", text: `${t.ref}: ${t.problem}`, link: t.url, actions: [{ id: "set-status", label: "Set status", issue: t.ref, status }], related: t.related ?? [] });
         }
       }
     }
@@ -156,7 +160,7 @@ export class WebViews {
         // Also the terminal's way in, should the page's terminal not be at hand.
         // Only when the clerk's question for this session waits in Decisions.
         const asked = open.some((d) => d.posted.trust?.session === s.name) ? "; Klyro's clerk asks in Decisions whether to trust it" : "";
-        needsYou.push({ kind: "session", text: `${s.name} waits for you to trust its folder${asked}`, command: s.attach, actions: sessionActions(s, ["open-terminal"]) });
+        needsYou.push({ kind: "session", text: `${s.name} waits for you to trust its folder${asked}`, command: s.attach, actions: sessionActions(s, ["open-terminal"]), related: sessionNeedRelated(s, sessions.rows, pulls) });
       }
     }
     // A setup check is fixed on the Health page; a manager's check names its own command.
@@ -164,19 +168,22 @@ export class WebViews {
     for (const h of health) {
       if (h.name === "stalls") {
         // Each stalled session has its own item above; the check stands in only when they could not be read.
-        if (stalls === undefined && h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health" });
+        if (stalls === undefined && h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health", related: [] });
         continue;
       }
-      if (h.status === "fail") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health" });
+      if (h.status === "fail") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health", related: [] });
     }
-    for (const h of managers) {
-      if (h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, ...(h.actions !== undefined ? { actions: h.actions } : {}) });
+    // `managers` is built from `entries` in order, so each check pairs with its track.
+    for (const [i, entry] of entries.entries()) {
+      const h = managers[i];
+      if (h === undefined || h.status === "ok") continue;
+      needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, ...(h.actions !== undefined ? { actions: h.actions } : {}), related: managerNeedRelated(entry, sessions.rows) });
     }
 
     return {
       at: new Date(now).toISOString(),
       needsYou,
-      tracks: boards.map((board) => withRelated(withHeldReasons(withActivity(board, sessions.rows), waits, decisions), sessions.rows, pulls)),
+      tracks,
       sessions: withSessionRelated(sessions.rows, pulls),
       ...(sessions.error !== undefined ? { sessionsError: sessions.error } : {}),
       health: allHealth,
@@ -209,6 +216,11 @@ export class WebViews {
           ...(event.ticket !== undefined ? { ticket: event.ticket } : {}),
           ...(event.pr !== undefined ? { pr: event.pr } : {}),
           ...(title !== undefined ? { title } : {}),
+          related: [
+            link("track", formatTicketRef(entry.ref), ticketUrl(entry.ref)),
+            event.ticket !== undefined ? refLink("ticket", event.ticket, "Ticket") : { kind: "ticket", label: "Ticket", missing: "no ticket recorded" },
+            prLink(event.pr, "no PR recorded"),
+          ],
         });
       }
     }
@@ -298,7 +310,7 @@ export class WebViews {
    * the PR the same way, through `reviewStuckPull`. Each
    * failing run writes them again, so their age shows a clerk that stopped.
    */
-  private async stillStuck(rows: readonly SessionRow[]): Promise<NeedItem[]> {
+  private async stillStuck(rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>): Promise<NeedItem[]> {
     const now = this.deps.clock.now();
     const raised = await (this.deps.escalations?.() ?? Promise.resolve([])).catch((): readonly Escalation[] => []);
     const items: NeedItem[] = [];
@@ -313,6 +325,7 @@ export class WebViews {
             ? `${e.text} (raised ${duration(now - e.at)} ago). Read the PR's review, then tell the track's manager what the worker should do.`
             : `${e.text} (raised ${duration(now - e.at)} ago). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
           ...(link !== undefined ? { link } : {}),
+          related: ticketNeedRelated(e.track, e.ticket, rows, pulls, pull === undefined ? undefined : formatChangeRef(pull)),
         });
         continue;
       }
@@ -320,11 +333,11 @@ export class WebViews {
       if (row?.activity === undefined || row.activity.state !== e.state || row.activity.since !== new Date(e.since).toISOString()) continue;
       // The stall watchdog's fixed text already says what to do.
       if (e.kind === "stall") {
-        items.push({ kind: "session", text: e.text, actions: sessionActions(row, ["peek", "open-terminal"]) });
+        items.push({ kind: "session", text: e.text, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, rows, pulls) });
         continue;
       }
       const next = ESCALATION_ACTION[e.state] ?? ESCALATION_ACTION.quiet;
-      items.push({ kind: "session", text: `${e.text}. ${next?.text ?? ""}`, actions: sessionActions(row, next?.actions ?? ["open-terminal"]) });
+      items.push({ kind: "session", text: `${e.text}. ${next?.text ?? ""}`, actions: sessionActions(row, next?.actions ?? ["open-terminal"]), related: sessionNeedRelated(row, rows, pulls) });
     }
     return items;
   }
@@ -460,9 +473,8 @@ function link(kind: RelatedLink["kind"], label: string, href: string): RelatedLi
   return safe !== undefined ? { kind, label, href: safe } : { kind, label, missing: "link is not https" };
 }
 
-/** A ticket's PR entry: the recorded PR when its ref parses, or why there is none. */
-function pullLink(ticket: string, pulls: ReadonlyMap<string, string>, missing: string): RelatedLink {
-  const pr = pulls.get(ticket.toLowerCase());
+/** A PR entry for a recorded PR ref when it parses, or why there is none. */
+function prLink(pr: string | undefined, missing: string): RelatedLink {
   if (pr !== undefined) {
     try {
       const ref = parseChangeRef(pr);
@@ -472,6 +484,11 @@ function pullLink(ticket: string, pulls: ReadonlyMap<string, string>, missing: s
     }
   }
   return { kind: "change", label: "PR", missing };
+}
+
+/** A ticket's PR entry: the recorded PR when its ref parses, or why there is none. */
+function pullLink(ticket: string, pulls: ReadonlyMap<string, string>, missing: string): RelatedLink {
+  return prLink(pulls.get(ticket.toLowerCase()), missing);
 }
 
 /** A card's PR entry; before review a missing PR is expected. */
@@ -518,6 +535,44 @@ function sessionRelated(row: SessionRow, rows: readonly SessionRow[], pulls: Rea
   ];
 }
 
+/** The worker-session entry of a ticket: its live worker's session, or why there is none. */
+function workerLink(ref: string, rows: readonly SessionRow[]): RelatedLink {
+  const row = rows.find((r) => r.role === "worker" && r.ref.toLowerCase() === ref.toLowerCase() && r.state !== "exited" && r.state !== "gone");
+  return row !== undefined
+    ? link("worker-session", row.name, `/sessions?session=${encodeURIComponent(row.name)}`)
+    : { kind: "worker-session", label: "Worker session", missing: "no worker running" };
+}
+
+/** A Needs-you item's links for a ticket: its track, issue, worker session and PR; only the track when it names no ticket. */
+function ticketNeedRelated(track: string, ticket: string | undefined, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>, pr?: string): RelatedLink[] {
+  if (ticket === undefined) return [refLink("track", track, "Track")];
+  return [
+    refLink("track", track, "Track"),
+    refLink("ticket", ticket, "Ticket"),
+    workerLink(ticket, rows),
+    pr !== undefined ? prLink(pr, "no PR known to Klyro") : pullLink(ticket, pulls, "no PR known to Klyro"),
+  ];
+}
+
+/** A Needs-you item's links for a session: the session itself, then its own related links; none for the triage. */
+function sessionNeedRelated(row: SessionRow, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>): RelatedLink[] {
+  if (row.role !== "worker" && row.role !== "manager") return [];
+  const kind = row.role === "worker" ? "worker-session" : "manager-session";
+  return [link(kind, row.name, `/sessions?session=${encodeURIComponent(row.name)}`), ...sessionRelated(row, rows, pulls)];
+}
+
+/** A manager check's links: the track and its live manager session. */
+function managerNeedRelated(entry: TrackEntry, rows: readonly SessionRow[]): RelatedLink[] {
+  const key = formatTicketRef(entry.ref).toLowerCase();
+  const row = rows.find((r) => r.role === "manager" && r.state !== "exited" && r.state !== "gone" && trackKey(r.ref) === key);
+  return [
+    link("track", formatTicketRef(entry.ref), ticketUrl(entry.ref)),
+    row !== undefined
+      ? link("manager-session", row.name, `/sessions?session=${encodeURIComponent(row.name)}`)
+      : { kind: "manager-session", label: "Manager session", missing: "no manager running" },
+  ];
+}
+
 /** Puts each session row's related links on it, in new row objects. */
 function withSessionRelated(rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>): SessionRow[] {
   return rows.map((row) => ({ ...row, related: sessionRelated(row, rows, pulls) }));
@@ -528,13 +583,10 @@ function withRelated(board: TrackBoard, rows: readonly SessionRow[], pulls: Read
   const columns: Record<TicketStatusName, readonly TicketCard[]> = { ...board.columns };
   for (const status of TICKET_STATUSES) {
     columns[status] = board.columns[status].map((card): TicketCard => {
-      const row = rows.find((r) => r.role === "worker" && r.ref.toLowerCase() === card.ref.toLowerCase() && r.state !== "exited" && r.state !== "gone");
       const related: RelatedLink[] = [
         link("track", board.ref, board.url),
         link("ticket", card.ref, card.url),
-        row !== undefined
-          ? link("worker-session", row.name, `/sessions?session=${encodeURIComponent(row.name)}`)
-          : { kind: "worker-session", label: "Worker session", missing: "no worker running" },
+        workerLink(card.ref, rows),
         changeLink(card, status, pulls),
       ];
       return { ...card, related };
