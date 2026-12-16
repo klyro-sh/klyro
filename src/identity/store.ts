@@ -202,7 +202,6 @@ export class IdentityStore {
     });
   }
 
-  /** Forgets every device and session, without reading the files: a torn or hand-edited store is replaced too. */
   /**
    * Forgets every device and session, after a passkey whose record could not be
    * read was removed: with no credential id to match, every device goes. Like
@@ -219,6 +218,7 @@ export class IdentityStore {
     await this.reset();
   }
 
+  /** Forgets every device and session, without reading the files: a torn or hand-edited store is replaced too. */
   async reset(): Promise<void> {
     await this.lockBoth(async () => {
       await this.writeDevices([]);

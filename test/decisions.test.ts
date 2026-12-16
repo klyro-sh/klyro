@@ -781,6 +781,19 @@ describe("klyro passkey remove", () => {
     expect(w.failed()).toBe(false);
   });
 
+  it("still removes an unreadable passkey and exits 1 when its devices cannot be forgotten", async () => {
+    const w = await removeWorld();
+    const file = join(w.paths.stateDir, "passkey.json");
+    await writeFile(file, "{");
+    // A folder where the devices file should be: the rewrite fails.
+    const devices = join(w.paths.stateDir, "identity", "devices.json");
+    await rm(devices);
+    await mkdir(devices);
+    expect(await w.remove()).toMatch(/^Removed the passkey\. Register a new one on the inbox page\.\nCould not forget the devices it signed in: /);
+    await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(w.failed()).toBe(true);
+  });
+
   it("creates no identity folder when the unreadable passkey signed nothing in", async () => {
     const w = await removeWorld({ identity: false });
     await writeFile(join(w.paths.stateDir, "passkey.json"), "{");
