@@ -2230,7 +2230,19 @@ describe("clerk", () => {
       await once();
       expect(ci.reruns).toEqual([8]);
       expect(await failed()).toEqual([]);
-      expect(await sent()).toHaveProperty([`macos-wait:o/r#10:${HEAD}:8:1`]);
+      expect(await sent()).toHaveProperty([`macos-wait:o/r#10:${HEAD}:1:8:1`]);
+    });
+
+    it("waits afresh for attempt 2 after a long wait on attempt 1", async () => {
+      const { w, ci, once, failed } = await ciWorld(run([job("Full check (ubuntu-latest)", { status: "in_progress", conclusion: null }), lostMacos()], { status: "in_progress" }));
+      await once();
+      w.clock.advance(MACOS_WAIT_MS);
+      ci.answer = LOST;
+      await once();
+      expect(ci.reruns).toEqual([7]);
+      // GitHub still lists attempt 1: the wait for attempt 2 starts now, not when attempt 1's did.
+      await once();
+      expect(await failed()).toEqual([]);
     });
 
     it("bounds the wait for attempt 2 after a re-run too", async () => {
