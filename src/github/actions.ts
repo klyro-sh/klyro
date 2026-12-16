@@ -1,0 +1,62 @@
+import type { CiJob } from "../codehost/codehost.js";
+import type { ChangeRef } from "../refs.js";
+import type { GitHubClient } from "./client.js";
+import { githubParts } from "./refs.js";
+
+/** The workflow whose runs the clerk reads: Klyro's own CI. */
+const CI_WORKFLOW = "ci.yml";
+
+/** A `ci.yml` run as the runs list gives it. */
+export interface CiRunSummary {
+  readonly id: number;
+  readonly runNumber: number;
+  readonly status: string;
+  /** `run_attempt`: 1 for the first attempt, 2 after one re-run. */
+  readonly attempt: number;
+  readonly url: string;
+}
+
+function repoParams(change: ChangeRef): { owner: string; repo: string } {
+  const { owner, repo } = githubParts(change);
+  return { owner, repo };
+}
+
+/**
+ * The newest `ci.yml` run on headSha: the one with the highest run number
+ * among the five GitHub lists first. Undefined when there is none, or when
+ * the repo has no `ci.yml` workflow (404).
+ */
+export async function latestCiRun(client: GitHubClient, change: ChangeRef, headSha: string): Promise<CiRunSummary | undefined> {
+  let runs: ReadonlyArray<{ id: number; run_number: number; status: string | null; run_attempt?: number; html_url: string }>;
+  try {
+    const { data } = await client.rest.actions.listWorkflowRuns({ ...repoParams(change), workflow_id: CI_WORKFLOW, head_sha: headSha, per_page: 5 });
+    runs = data.workflow_runs;
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return undefined;
+    throw error;
+  }
+  let newest: CiRunSummary | undefined;
+  for (const run of runs) {
+    if (newest !== undefined && run.run_number <= newest.runNumber) continue;
+    newest = { id: run.id, runNumber: run.run_number, status: run.status ?? "", attempt: run.run_attempt ?? 1, url: run.html_url };
+  }
+  return newest;
+}
+
+/** The latest attempt of each job of a run. */
+export async function runJobs(client: GitHubClient, change: ChangeRef, runId: number): Promise<CiJob[]> {
+  const { data } = await client.rest.actions.listJobsForWorkflowRun({ ...repoParams(change), run_id: runId, filter: "latest", per_page: 50 });
+  return data.jobs.map((job) => ({
+    name: job.name,
+    status: job.status,
+    conclusion: job.conclusion ?? null,
+    runnerName: job.runner_name ?? null,
+    steps: job.steps?.length ?? 0,
+    url: job.html_url ?? "",
+  }));
+}
+
+/** Re-runs the failed and cancelled jobs of a run. */
+export async function rerunFailedJobs(client: GitHubClient, change: ChangeRef, runId: number): Promise<void> {
+  await client.rest.actions.reRunWorkflowFailedJobs({ ...repoParams(change), run_id: runId });
+}

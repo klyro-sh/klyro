@@ -19,10 +19,12 @@ import { digestOf, MAX_EVIDENCE, MAX_FACT } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
-import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
+import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { QUIET_MS } from "../src/sessions/activity.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
+import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
+import type { CiJob, CiRun } from "../src/codehost/codehost.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
 import { type ClerkState, ClerkStateStore, type StallEntry } from "../src/pipeline/state.js";
@@ -66,7 +68,13 @@ const naming = (ref: string, ...files: string[]) => {
 async function world(
   tickets: Record<string, string[]> = {},
   switches: Record<string, string> = {},
-  options: { inbox?: boolean; files?: ((pull: ChangeRef) => Promise<PullFile[]>) | null; checksApp?: number | null } = {},
+  options: {
+    inbox?: boolean;
+    files?: ((pull: ChangeRef) => Promise<PullFile[]>) | null;
+    checksApp?: number | null;
+    /** The CI jobs reads and re-runs the clerk makes for the macOS re-run; without it, the clerk has neither. */
+    ci?: Pick<PullHost, "ciJobs" | "rerunFailedJobs">;
+  } = {},
 ) {
   const gh = new FakeGitHub();
   for (const name of ["new", "ready", "working", "review", "held", "done", "track", "ask-before-merge"]) {
@@ -184,6 +192,7 @@ async function world(
         },
         // The fake GitHub's file list unless a test passes its own, or null for a clerk with no way to read files.
         ...(options.files === null ? {} : { files: options.files ?? ((p: ChangeRef) => fetchPullFiles(client, p)) }),
+        ...options.ci,
       },
       state,
       sensitivePaths: clerkConfig.sensitivePaths,
@@ -2088,6 +2097,172 @@ describe("clerk", () => {
     pull.headRefOid = NEW_HEAD;
     await w.clerk().run();
     expect((await w.log()).map((e) => e.type)).toEqual(["conflicts", "ci-failed", "conflicts", "ci-failed"]);
+  });
+
+  describe("macOS re-run", () => {
+    const RERUN_KEY = `macos-rerun:o/r#10:${HEAD}`;
+    const readKey = (attempt: number) => `macos-read:o/r#10:${HEAD}:${attempt}`;
+    const RUN_URL = "https://github.com/o/r/actions/runs/7";
+    const MACOS_URL = `${RUN_URL}/job/2`;
+    const job = (name: string, fields: Partial<CiJob> = {}): CiJob => ({
+      name,
+      status: "completed",
+      conclusion: "success",
+      runnerName: "GitHub Actions 1",
+      steps: 9,
+      url: `${RUN_URL}/job/1`,
+      ...fields,
+    });
+    const lostMacos = (fields: Partial<CiJob> = {}) => job(MACOS_JOB, { conclusion: "cancelled", runnerName: "", steps: 0, url: MACOS_URL, ...fields });
+    const run = (jobs: CiJob[], fields: Partial<CiRun> = {}): CiRun => ({ id: 7, status: "completed", attempt: 1, url: RUN_URL, jobs, ...fields });
+    const LOST = run([job("Full check (ubuntu-latest)"), lostMacos()]);
+
+    /** A fake CI: `answer` is what the next read returns (or throws); reads and re-runs are counted. */
+    async function ciWorld(answer: CiRun | Error | undefined, checks: string | null = "FAILURE", dryRun = false) {
+      const ci = {
+        answer,
+        reads: 0,
+        reruns: [] as number[],
+        rerunError: undefined as Error | undefined,
+      };
+      const w = await world({ "o/r#2": ["klyro:review"] }, {}, {
+        ci: {
+          ciJobs: async () => {
+            ci.reads += 1;
+            if (ci.answer instanceof Error) throw ci.answer;
+            return ci.answer;
+          },
+          rerunFailedJobs: async (_pull, runId) => {
+            if (ci.rerunError !== undefined) throw ci.rerunError;
+            ci.reruns.push(runId);
+          },
+        },
+      });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks });
+      const once = async () => {
+        const report = await w.clerk(dryRun).run();
+        w.clock.advance(60_000);
+        return report;
+      };
+      const sent = async () => (await w.state.read()).sent;
+      const failed = async () => (await w.log()).filter((e) => e.type === "ci-failed");
+      return { w, ci, once, sent, failed };
+    }
+
+    it("re-runs a runner-less macOS loss once, and holds ci-failed that run", async () => {
+      const { ci, once, sent, failed } = await ciWorld(LOST);
+      const report = await once();
+      expect(ci.reruns).toEqual([7]);
+      expect(report.actions).toContain(`re-run ${MACOS_JOB} on o/r#10 at ${HEAD.slice(0, 7)} (no runner)`);
+      expect(await sent()).toHaveProperty([RERUN_KEY]);
+      expect(await sent()).toHaveProperty([readKey(1)]);
+      expect(await failed()).toEqual([]);
+    });
+
+    it("waits for the re-run to complete, then sends ci-failed once on a second loss and never reads again", async () => {
+      const { ci, once, sent, failed } = await ciWorld(LOST);
+      await once();
+      // The re-run is queued: attempt 2 is not completed yet.
+      ci.answer = run([job("Full check (ubuntu-latest)"), job(MACOS_JOB, { status: "queued", conclusion: null, runnerName: null, steps: 0 })], { status: "in_progress", attempt: 2 });
+      await once();
+      expect(await sent()).not.toHaveProperty([readKey(2)]);
+      expect(await failed()).toEqual([]);
+      // GitHub still lists attempt 1 as completed: not counted.
+      ci.answer = LOST;
+      await once();
+      expect(await sent()).not.toHaveProperty([readKey(2)]);
+      expect(await failed()).toEqual([]);
+      // Lost again on attempt 2.
+      ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 2 });
+      await once();
+      const events = await failed();
+      expect(events).toHaveLength(1);
+      expect(events[0]?.detail).toContain("got no runner twice");
+      expect(events[0]?.detail).toContain(`Run: ${RUN_URL}`);
+      expect(events[0]?.detail).toContain(`job: ${MACOS_URL}`);
+      expect(ci.reruns).toEqual([7]);
+      const reads = ci.reads;
+      await once();
+      expect(ci.reads).toBe(reads);
+      expect(await failed()).toHaveLength(1);
+      expect(ci.reruns).toEqual([7]);
+    });
+
+    it("waits while ci.yml is still running behind another workflow's failure, then re-runs its loss once", async () => {
+      const { ci, once, sent, failed } = await ciWorld(run([job("Full check (ubuntu-latest)", { status: "in_progress", conclusion: null })], { status: "in_progress" }));
+      await once();
+      expect(await sent()).not.toHaveProperty([readKey(1)]);
+      expect(await failed()).toEqual([]);
+      expect(ci.reruns).toEqual([]);
+      ci.answer = LOST;
+      await once();
+      await once();
+      expect(ci.reruns).toEqual([7]);
+      expect(await failed()).toEqual([]);
+    });
+
+    it("lets ci-failed go out as before for any other failure, reading once per head", async () => {
+      for (const jobs of [
+        [job("Full check (ubuntu-latest)"), lostMacos({ steps: 3 })],
+        [job("Full check (ubuntu-latest)", { conclusion: "failure" }), job(MACOS_JOB, { conclusion: "skipped", runnerName: "", steps: 0 })],
+        [job("Full check (ubuntu-latest)", { conclusion: "failure" }), lostMacos()],
+      ]) {
+        const { ci, once, sent, failed } = await ciWorld(run(jobs));
+        await once();
+        await once();
+        expect(ci.reruns).toEqual([]);
+        expect(ci.reads).toBe(1);
+        expect(await sent()).toHaveProperty([readKey(1)]);
+        const events = await failed();
+        expect(events).toHaveLength(1);
+        expect(events[0]?.detail).toBe(`o/r#10: checks failed on ${HEAD.slice(0, 7)}`);
+      }
+    });
+
+    it("reads nothing while checks pass or are pending", async () => {
+      for (const checks of ["SUCCESS", "PENDING"]) {
+        const { ci, once } = await ciWorld(LOST, checks);
+        await once();
+        await once();
+        expect(ci.reads).toBe(0);
+        expect(ci.reruns).toEqual([]);
+      }
+    });
+
+    it("notes a jobs read that throws, keys nothing, and sends ci-failed", async () => {
+      const { ci, once, sent, failed } = await ciWorld(new Error("Server Error"));
+      const report = await once();
+      expect(report.notes).toContain("o/r#10: could not read its CI jobs (Server Error); read again next run");
+      expect(await sent()).not.toHaveProperty([readKey(1)]);
+      expect(await failed()).toHaveLength(1);
+      expect(ci.reruns).toEqual([]);
+    });
+
+    it("notes a re-run POST that throws, keys no re-run, and sends ci-failed", async () => {
+      const { ci, once, sent, failed } = await ciWorld(LOST);
+      ci.rerunError = new Error("Resource not accessible by integration");
+      const report = await once();
+      expect(report.notes).toContain("o/r#10: the macOS re-run failed (Resource not accessible by integration)");
+      expect(await sent()).not.toHaveProperty([RERUN_KEY]);
+      expect(await failed()).toHaveLength(1);
+    });
+
+    it("lists the re-run in a dry run and makes no POST", async () => {
+      const { ci, once, failed } = await ciWorld(LOST, "FAILURE", true);
+      const report = await once();
+      expect(report.actions).toContain(`would re-run ${MACOS_JOB} on o/r#10 at ${HEAD.slice(0, 7)} (no runner)`);
+      expect(ci.reruns).toEqual([]);
+      expect(await failed()).toEqual([]);
+    });
+
+    it("counts a head with no ci.yml run as read, and sends ci-failed", async () => {
+      const { ci, once, sent, failed } = await ciWorld(undefined);
+      await once();
+      await once();
+      expect(ci.reads).toBe(1);
+      expect(await sent()).toHaveProperty([readKey(1)]);
+      expect(await failed()).toHaveLength(1);
+    });
   });
 
   it("ignores a PR someone else opened, even a newer one, and merges the owner's", async () => {

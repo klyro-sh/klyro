@@ -1,8 +1,9 @@
-import type { BranchProtection, ChangeRead, CodeHost, LinkedPull, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeRead, CiRun, CodeHost, LinkedPull, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import type { ChangeRef, TicketRef } from "../refs.js";
+import { latestCiRun, rerunFailedJobs, runJobs } from "./actions.js";
 import { createGitHubClient, fetchViewer, type GitHubClient, type GitHubClientOptions, type ViewerInfo } from "./client.js";
 import { readBranchProtection } from "./protection.js";
 import {
@@ -82,6 +83,18 @@ export class GitHubCodeHost implements CodeHost {
 
   branchProtection(owner: string, repo: string): Promise<BranchProtection> {
     return readBranchProtection(this.client, owner, repo);
+  }
+
+  /** The newest `ci.yml` run on headSha and its jobs: one runs read, then one jobs read when there is a run. */
+  async ciJobs(change: ChangeRef, headSha: string): Promise<CiRun | undefined> {
+    const run = await latestCiRun(this.client, change, headSha);
+    if (run === undefined) return undefined;
+    const jobs = await runJobs(this.client, change, run.id);
+    return { id: run.id, status: run.status, attempt: run.attempt, url: run.url, jobs };
+  }
+
+  rerunFailedJobs(change: ChangeRef, runId: number): Promise<void> {
+    return rerunFailedJobs(this.client, change, runId);
   }
 
   /** The signed-in login and GitHub's rate limit; GitHub's alone, so not on CodeHost. */

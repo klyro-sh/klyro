@@ -490,6 +490,15 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
       closeIssue: (ref) => trackerFor(trackers, ref).closeTicket(ref),
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
       body: (pull) => codeHostFor(hosts, pull).readChange(pull).then((p) => p.body),
+      ciJobs: async (pull, sha) => {
+        const host = codeHostFor(hosts, pull);
+        return host.ciJobs === undefined ? undefined : host.ciJobs(pull, sha);
+      },
+      rerunFailedJobs: async (pull, runId) => {
+        const host = codeHostFor(hosts, pull);
+        if (host.rerunFailedJobs === undefined) throw new Error(`${host.provider} cannot re-run CI jobs`);
+        await host.rerunFailedJobs(pull, runId);
+      },
       // The owner's login on GitHub, the only code host until a repo can name its own (klyro-sh/klyro#161).
       viewer: async () => (login ??= await hosts.github.owner()),
     },

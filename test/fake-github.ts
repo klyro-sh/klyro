@@ -109,6 +109,19 @@ export interface FakeRequest {
   readonly authorization?: string;
   /** The JSON body a REST request sent. */
   readonly body?: Record<string, unknown>;
+  /** The query string an Actions request sent. */
+  readonly query?: string;
+}
+
+/** A workflow run of a repo's ci.yml, with its jobs as the jobs list gives them. */
+export interface FakeCiRun {
+  repo: string;
+  id: number;
+  runNumber: number;
+  headSha: string;
+  status: string;
+  attempt: number;
+  jobs: Array<{ name: string; status: string; conclusion: string | null; runner_name: string | null; steps: number }>;
 }
 
 /** A check run as the App posted it, with the requests that made it. */
@@ -173,6 +186,10 @@ export class FakeGitHub {
   readonly checkRuns: FakeCheckRun[] = [];
   readonly checkRunCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
   private nextCheckRunId = 900;
+  /** ci.yml runs the Actions routes answer with. */
+  readonly ciRuns: FakeCiRun[] = [];
+  /** The run ids `POST .../rerun-failed-jobs` was called with. */
+  readonly reruns: number[] = [];
 
   /** The time the fake stamps on issues it creates. */
   now = "2026-12-10T12:00:00Z";
@@ -278,6 +295,7 @@ export class FakeGitHub {
       path: decodeURIComponent(url.pathname),
       ...(authorization !== undefined ? { authorization } : {}),
       ...(body !== undefined ? { body } : {}),
+      ...(url.pathname.includes("/actions/") ? { query: url.search } : {}),
     });
     return this.rest(method, decodeURIComponent(url.pathname), body, url.search);
   }) as typeof fetch;
@@ -569,6 +587,46 @@ export class FakeGitHub {
       if (typeof body?.completed_at === "string") run.completedAt = body.completed_at;
       run.output.annotations.push(...(output.annotations ?? []));
       return json(200, { id: run.id, name: run.name, status: run.status });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/workflows\/ci\.yml\/runs$/.exec(path);
+    if (m && method === "GET") {
+      const repo = `${m[1]}/${m[2]}`.toLowerCase();
+      const sha = new URLSearchParams(search).get("head_sha");
+      const runs = this.ciRuns.filter((r) => r.repo.toLowerCase() === repo && r.headSha === sha);
+      return json(200, {
+        total_count: runs.length,
+        workflow_runs: runs.map((r) => ({
+          id: r.id,
+          run_number: r.runNumber,
+          status: r.status,
+          run_attempt: r.attempt,
+          html_url: `https://github.com/${r.repo}/actions/runs/${r.id}`,
+        })),
+      });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)\/jobs$/.exec(path);
+    if (m && method === "GET") {
+      const run = this.ciRuns.find((r) => r.id === Number(m?.[3]));
+      if (run === undefined) return json(404, { message: "Not Found" });
+      return json(200, {
+        total_count: run.jobs.length,
+        jobs: run.jobs.map((j, i) => ({
+          id: run.id * 100 + i,
+          run_id: run.id,
+          run_attempt: run.attempt,
+          name: j.name,
+          status: j.status,
+          conclusion: j.conclusion,
+          runner_name: j.runner_name,
+          steps: Array.from({ length: j.steps }, (_, n) => ({ name: `step ${n}`, status: "completed", conclusion: "success", number: n + 1 })),
+          html_url: `https://github.com/${run.repo}/actions/runs/${run.id}/job/${run.id * 100 + i}`,
+        })),
+      });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)\/rerun-failed-jobs$/.exec(path);
+    if (m && method === "POST") {
+      this.reruns.push(Number(m[3]));
+      return json(201, {});
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/statuses\/([0-9a-f]{40})$/.exec(path);
     if (m && method === "POST") {

@@ -37,6 +37,12 @@ function namesPulls(specifier: string): boolean {
   return specifier.endsWith("github/pulls.js") || specifier === "./pulls.js";
 }
 
+/** Whether a specifier in `file` (relative to src) names src/github/actions.ts, the Actions runs and jobs calls; src/web/actions.ts is another module. */
+function namesActions(file: string, specifier: string): boolean {
+  if (!specifier.startsWith(".")) return false;
+  return join(file, "..", specifier).split("\\").join("/") === "github/actions.js";
+}
+
 async function sourceFiles(dir: string): Promise<string[]> {
   const out: string[] = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -60,6 +66,19 @@ describe("the pulls.ts import boundary", () => {
       if (specifiers(await readFile(file, "utf8")).some(namesPulls)) offenders.push(name);
     }
     expect(offenders).toEqual([]);
+  });
+
+  it("lets only src/github/codehost.ts import src/github/actions.ts", async () => {
+    const offenders: string[] = [];
+    for (const file of await sourceFiles(SRC)) {
+      const name = relative(SRC, file).split("\\").join("/");
+      if (name === "github/codehost.ts") continue;
+      if (specifiers(await readFile(file, "utf8")).some((s) => namesActions(name, s))) offenders.push(name);
+    }
+    expect(offenders).toEqual([]);
+    expect(namesActions("pipeline/clerk.ts", "../github/actions.js")).toBe(true);
+    expect(namesActions("github/tracker.ts", "./actions.js")).toBe(true);
+    expect(namesActions("web/server.ts", "./actions.js")).toBe(false);
   });
 
   it("flags a static, a re-exported and a dynamic import of pulls.ts", () => {

@@ -60,6 +60,12 @@
     }
   },
   {
+    "method": "GET",
+    "path": "/repos/Zed/App/actions/workflows/ci.yml/runs",
+    "authorization": "token t",
+    "query": "?head_sha=cccccccccccccccccccccccccccccccccccccccc&per_page=5"
+  },
+  {
     "method": "POST",
     "path": "/graphql",
     "operation": "KlyroLinkedPulls",
