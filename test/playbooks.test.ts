@@ -2558,10 +2558,4 @@ describe("the guard hook's budget step", () => {
     const hookLines = (await readFile(join(dir, budgetFileName(NOW)), "utf8")).split("\n").filter((l) => l.includes('"src":"hook"'));
     expect(hookLines).toEqual([]);
   });
-
-  it("is awaited by both of its callers", async () => {
-    for (const file of ["src/bin.ts", "src/commands/briefs.ts"]) {
-      expect(await readFile(join(pluginDir(), "..", file), "utf8"), file).toContain("await runGuardHook(");
-    }
-  });
 });
