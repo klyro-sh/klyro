@@ -1066,6 +1066,29 @@ describe("Now", () => {
     expect(screen.getByText("No sessions are running.")).toBeTruthy();
   });
 
+  it("lists only failed checks in the health summary, and counts the warnings when none failed", async () => {
+    at("/now");
+    const view = (health: NowView["health"]): NowView => ({ at: new Date().toISOString(), needsYou: [], tracks: [], sessions: [], health });
+    routes["GET /api/now"] = view([
+      { name: "config", status: "ok", detail: "valid" },
+      { name: "gh", status: "fail", detail: "gh is not signed in" },
+      { name: "scanners", status: "warn", detail: "not installed: semgrep (optional)" },
+    ]);
+    const { unmount } = render(<App />);
+    const summary = await screen.findByRole("region", { name: "Health" });
+    expect(await within(summary).findByText("gh is not signed in")).toBeTruthy();
+    expect(within(summary).queryByText("not installed: semgrep (optional)")).toBeNull();
+    unmount();
+    routes["GET /api/now"] = view([
+      { name: "config", status: "ok", detail: "valid" },
+      { name: "scanners", status: "warn", detail: "not installed: semgrep (optional)" },
+    ]);
+    render(<App />);
+    const again = await screen.findByRole("region", { name: "Health" });
+    expect(await within(again).findByText("No check failed; 1 warning is on the Health page.")).toBeTruthy();
+    expect(within(again).queryByText("not installed: semgrep (optional)")).toBeNull();
+  });
+
   it("shows a held card's reason as plain text", async () => {
     at("/now");
     const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
