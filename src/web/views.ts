@@ -474,7 +474,7 @@ function link(kind: RelatedLink["kind"], label: string, href: string): RelatedLi
   return safe !== undefined ? { kind, label, href: safe } : { kind, label, missing: "link is not https" };
 }
 
-/** A PR entry for a recorded PR ref when it parses, or why there is none. */
+/** A PR entry for a recorded PR ref when it parses; "not a PR ref" when it does not, or `missing` when none is recorded. */
 function prLink(pr: string | undefined, missing: string): RelatedLink {
   if (pr !== undefined) {
     try {
@@ -482,6 +482,7 @@ function prLink(pr: string | undefined, missing: string): RelatedLink {
       return link("change", formatChangeRef(ref), changeUrl(ref));
     } catch {
       // A ref that does not parse never becomes a link.
+      return { kind: "change", label: "PR", missing: "not a PR ref" };
     }
   }
   return { kind: "change", label: "PR", missing };

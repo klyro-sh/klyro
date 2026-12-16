@@ -774,7 +774,7 @@ describe("Now view: related links", () => {
     w.setSessions([session("klyro-worker-o-r-5", "worker", "o/r#5", "running")]);
     w.setOpenPulls([["o/r#5", "javascript:alert(1)"]]);
     await w.events.append(track, [{ type: "merged", ticket: "o/r#6", pr: "https://evil.example/o/r/pull/1", detail: "hostile" }]);
-    const hostile = { kind: "change", label: "PR", missing: "no PR known to Klyro" };
+    const hostile = { kind: "change", label: "PR", missing: "not a PR ref" };
     expect(change(await relatedOf(w, "o/r#5"))).toStrictEqual(hostile);
     expect(change(await relatedOf(w, "o/r#6"))).toStrictEqual(hostile);
     const two = await relatedOf(w, "o/r#2");
@@ -900,7 +900,7 @@ describe("Sessions: related links", () => {
     expect(evil.find((r) => r.kind === "ticket")).toStrictEqual({ kind: "ticket", label: "Ticket", missing: "not a ticket ref" });
     expect(relatedOf(rows, "klyro-manager-evil")).toStrictEqual([{ kind: "track", label: "Track", missing: "not a ticket ref" }]);
     const five = (relatedOf(rows, "klyro-worker-o-r-5") ?? []) as { kind: string }[];
-    expect(five.find((r) => r.kind === "change")).toStrictEqual(noPull);
+    expect(five.find((r) => r.kind === "change")).toStrictEqual({ kind: "change", label: "PR", missing: "not a PR ref" });
     expect(five.find((r) => r.kind === "manager-session")).toStrictEqual({
       kind: "manager-session",
       label: name,
@@ -1012,7 +1012,7 @@ describe("Needs you and Shipped: related links", () => {
       label: name,
       href: "/sessions?session=klyro-manager-o-r-1%26x%3D%2F%2Fevil%23a",
     });
-    expect(needs.find((n) => n.text === "o/r#5: two status labels")?.related?.find((l) => l.kind === "change")).toEqual(NO_PR);
+    expect(needs.find((n) => n.text === "o/r#5: two status labels")?.related?.find((l) => l.kind === "change")).toEqual({ kind: "change", label: "PR", missing: "not a PR ref" });
     const hrefs = needs.flatMap((n) => (n.related ?? []).flatMap((l) => (l.href !== undefined ? [l.href] : [])));
     expect(hrefs.length).toBeGreaterThan(0);
     for (const href of hrefs) expect(href).toMatch(/^(https:\/\/github\.com\/|\/sessions\?session=)/);
@@ -1040,7 +1040,7 @@ describe("Needs you and Shipped: related links", () => {
     await w.events.append(parseTicketRef("o/r#1"), [{ type: "merged", ticket: "javascript:alert(1)", pr: "https://evil.example/o/r/pull/1", detail: "x" }]);
     const shipped = await w.views.shipped();
     const item = shipped.days[0]?.items[0];
-    expect(item?.related).toEqual([TRACK, { kind: "ticket", label: "Ticket", missing: "not a ticket ref" }, { kind: "change", label: "PR", missing: "no PR recorded" }]);
+    expect(item?.related).toEqual([TRACK, { kind: "ticket", label: "Ticket", missing: "not a ticket ref" }, { kind: "change", label: "PR", missing: "not a PR ref" }]);
     expect(item?.ticket).toBe("javascript:alert(1)");
     expect(item?.pr).toBe("https://evil.example/o/r/pull/1");
     const hrefs = shipped.days.flatMap((d) => d.items.flatMap((i) => (i.related ?? []).flatMap((l) => (l.href !== undefined ? [l.href] : []))));
