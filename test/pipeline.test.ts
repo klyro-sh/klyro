@@ -2211,7 +2211,9 @@ describe("clerk", () => {
       const report = await once();
       expect(report.notes).toContain("o/r#10: its ci.yml run has not completed in 60 minutes; ci-failed sent without waiting longer");
       expect(await failed()).toHaveLength(1);
+      const reads = ci.reads;
       const later = await once();
+      expect(ci.reads).toBe(reads);
       expect(later.notes.filter((n) => n.includes("has not completed"))).toEqual([]);
       expect(await failed()).toHaveLength(1);
       expect(ci.reruns).toEqual([]);

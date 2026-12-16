@@ -687,6 +687,8 @@ export class TrackRun {
       const since = this.state.sent[waitKey] ?? this.now;
       this.state.sent[waitKey] = since;
       if (this.now - since < MACOS_WAIT_MS) return "wait";
+      // Given up on this phase: counted as read, so the head is not read again and nothing is re-run late.
+      this.state.sent[readKey] = this.now;
       if (this.state.sent[`ci-failed:${atHead}`] === undefined) {
         this.report.notes.push(`${pr}: its ci.yml run has not completed in ${MACOS_WAIT_MS / 60_000} minutes; ci-failed sent without waiting longer`);
       }
