@@ -6,7 +6,7 @@ import type { CheckRunSummary, CiRun, LinkedPull, ReviewDecision } from "../code
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity } from "../sessions/activity.js";
 import { typedPromptText } from "../sessions/screen-redact.js";
-import { checksDoneLine, nudgeLine, readWait, reviewLine, sendOnce, type Wait } from "../sessions/wait.js";
+import { checksDoneLine, nudgeLine, readWait, reviewLine, sendOnce, type Wait, waitLock } from "../sessions/wait.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import type { SessionRestore } from "../sessions/restore.js";
 import { activityText, duration } from "../web/shared.js";
@@ -498,7 +498,7 @@ export class Clerk {
       return true;
     }
     try {
-      const sent = await sendOnce(this.deps.stateDir, name, wait.at, this.deps.clock.now(), (current) => current.stoppedAt !== undefined, () => this.deps.sessions.send(name, line));
+      const sent = await sendOnce(this.deps.stateDir, name, wait.at, this.deps.clock.now(), (current) => current.stoppedAt !== undefined, () => this.deps.sessions.send(name, line), waitLock(this.deps.clock));
       if (!sent) return false;
     } catch (error) {
       report.notes.push(`${name}: carry-on not sent (${errorReason(error)})`);

@@ -1,9 +1,9 @@
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { systemClock } from "../clock.js";
+import { type Clock, systemClock } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
-import { withLock } from "../lock.js";
+import { type LockOptions, withLock } from "../lock.js";
 import { sessionDir } from "./activity.js";
 
 /**
@@ -35,8 +35,13 @@ const waitSchema = z.strictObject({
 });
 export type Wait = z.infer<typeof waitSchema>;
 
-/** How long a hook or the clerk waits for another holder of the lock. */
-const waitLock = { clock: systemClock, waitMs: 10_000, retryMs: 20 } as const;
+/** How long a hook or the clerk waits for another holder of the lock: short, since the prompt hook runs on every prompt. */
+export const WAIT_LOCK_MS = 2_000;
+
+/** The lock options for `wait.json.lock`, on the caller's clock. */
+export function waitLock(clock: Clock = systemClock): LockOptions {
+  return { clock, waitMs: WAIT_LOCK_MS, retryMs: 20 };
+}
 
 export function waitFile(stateDir: string, session: string): string {
   return join(sessionDir(stateDir, session), "wait.json");
@@ -72,9 +77,9 @@ export async function readWait(stateDir: string, session: string): Promise<Wait 
  * An invalid file is never passed on and is left as it is. Returns the wait
  * as it stands after the change.
  */
-export async function updateWait(stateDir: string, session: string, change: (wait: Wait) => Wait | null | undefined): Promise<Wait | undefined> {
+export async function updateWait(stateDir: string, session: string, change: (wait: Wait) => Wait | null | undefined, lock: LockOptions = waitLock()): Promise<Wait | undefined> {
   const file = waitFile(stateDir, session);
-  return withLock(`${file}.lock`, waitLock, async () => {
+  return withLock(`${file}.lock`, lock, async () => {
     const read = await readRaw(file);
     if (read.kind !== "ok") return undefined;
     const next = change(read.wait);
@@ -89,17 +94,17 @@ export async function updateWait(stateDir: string, session: string, change: (wai
 }
 
 /** Records a new wait, replacing any earlier one. */
-export async function recordWait(stateDir: string, session: string, wait: { on: WaitKind; at: number; head?: string }): Promise<Wait> {
+export async function recordWait(stateDir: string, session: string, wait: { on: WaitKind; at: number; head?: string }, lock: LockOptions = waitLock()): Promise<Wait> {
   const file = waitFile(stateDir, session);
   const record = waitSchema.parse({ version: 1, ...wait });
-  await withLock(`${file}.lock`, waitLock, () => writeFileAtomic(file, `${JSON.stringify(record)}\n`));
+  await withLock(`${file}.lock`, lock, () => writeFileAtomic(file, `${JSON.stringify(record)}\n`));
   return record;
 }
 
 /** Deletes the session's wait, valid or not. */
-export async function deleteWait(stateDir: string, session: string): Promise<void> {
+export async function deleteWait(stateDir: string, session: string, lock: LockOptions = waitLock()): Promise<void> {
   const file = waitFile(stateDir, session);
-  await withLock(`${file}.lock`, waitLock, () => rm(file, { force: true }));
+  await withLock(`${file}.lock`, lock, () => rm(file, { force: true }));
 }
 
 /**
@@ -151,13 +156,13 @@ export function nudgeLine(minutes: number, ticket: string, status: string): stri
  * that `sentAt` again and rethrows, so a later run or call tries again.
  * Returns false, sending nothing, when the wait is no longer due.
  */
-export async function sendOnce(stateDir: string, session: string, at: number, now: number, isDue: (wait: Wait) => boolean, send: () => Promise<unknown>): Promise<boolean> {
+export async function sendOnce(stateDir: string, session: string, at: number, now: number, isDue: (wait: Wait) => boolean, send: () => Promise<unknown>, lock: LockOptions = waitLock()): Promise<boolean> {
   let claimed = false;
   await updateWait(stateDir, session, (current) => {
     if (current.at !== at || current.sentAt !== undefined || !isDue(current)) return undefined;
     claimed = true;
     return { ...current, sentAt: now };
-  });
+  }, lock);
   if (!claimed) return false;
   try {
     await send();
@@ -166,7 +171,7 @@ export async function sendOnce(stateDir: string, session: string, at: number, no
       if (current.at !== at || current.sentAt !== now) return undefined;
       const { sentAt: _, ...rest } = current;
       return rest;
-    }).catch(() => undefined);
+    }, lock).catch(() => undefined);
     throw error;
   }
   return true;

@@ -14,7 +14,7 @@ import { SessionError, type SessionView } from "../sessions/service.js";
 import { peekText, typedPromptText } from "../sessions/screen-redact.js";
 import { activityText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
-import { COMPACT_DONE_LINE, readWait, recordWait, sendOnce, WAIT_KINDS, type Wait, type WaitKind } from "../sessions/wait.js";
+import { COMPACT_DONE_LINE, readWait, recordWait, sendOnce, WAIT_KINDS, waitLock, type Wait, type WaitKind } from "../sessions/wait.js";
 import type { CommandIo } from "./tracks.js";
 import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, type TicketRef } from "../refs.js";
 
@@ -206,7 +206,7 @@ async function resumeWait(deps: ContextDeps, name: string, at: number): Promise<
   const screen = await service.readScreen(name, { styles: true });
   if (screen === undefined || typedPromptText(screen) !== undefined) return;
   try {
-    await sendOnce(deps.paths.stateDir, name, at, clock.now(), due, () => service.send(name, COMPACT_DONE_LINE));
+    await sendOnce(deps.paths.stateDir, name, at, clock.now(), due, () => service.send(name, COMPACT_DONE_LINE), waitLock(clock));
   } catch (error) {
     // Refused: a later compaction or the nudge tries again.
     if (!(error instanceof SessionError)) throw error;
@@ -338,11 +338,12 @@ async function recordWorkerWait(deps: ContextDeps, on: string): Promise<Wait> {
   if (record?.role !== "worker") throw new Refusal(refused);
   if (!(WAIT_KINDS as readonly string[]).includes(on)) throw new InvalidRequest(`<on> is ci, review or compact, not "${on.slice(0, 40)}"`);
   const kind = on as WaitKind;
-  const now = (deps.clock ?? systemClock).now();
-  if (kind === "compact") return recordWait(deps.paths.stateDir, session, { on: kind, at: now });
+  const clock = deps.clock ?? systemClock;
+  const now = clock.now();
+  if (kind === "compact") return recordWait(deps.paths.stateDir, session, { on: kind, at: now }, waitLock(clock));
   const head = record.worktree !== undefined ? await worktreeHead(deps, record.worktree) : undefined;
   if (head === undefined) throw new Refusal("could not read your worktree's HEAD; nothing was recorded");
-  return recordWait(deps.paths.stateDir, session, { on: kind, at: now, head });
+  return recordWait(deps.paths.stateDir, session, { on: kind, at: now, head }, waitLock(clock));
 }
 
 /** The commit a worker's worktree is on, read with Klyro's checked git; undefined when it cannot be read. */

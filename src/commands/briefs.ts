@@ -4,7 +4,7 @@ import { AWAY_ASK_REASON, wasSentByKlyro } from "../away.js";
 import { systemClock } from "../clock.js";
 import { runActivityHook } from "../plugin/activity-hook.js";
 import { carryOnLauncher, resumeWaitLauncher, runStopFailureHook } from "../plugin/stop-failure-hook.js";
-import { deleteWait, isCompactPrompt, readWait, updateWait } from "../sessions/wait.js";
+import { deleteWait, isCompactPrompt, readWait, updateWait, waitLock } from "../sessions/wait.js";
 import { type ActivityEvent, recordActivity } from "../sessions/activity.js";
 import { clearFailures } from "../sessions/failures.js";
 import { awayMode, type ContextDeps, createTrackService } from "../context.js";
@@ -160,8 +160,9 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
   const promptStartsTurn = async (session: string, prompt: string) => {
     if (session === "") return;
     try {
-      if (isCompactPrompt(prompt)) await updateWait(deps.paths.stateDir, session, (wait) => ({ ...wait, compactPrompt: true }));
-      else await deleteWait(deps.paths.stateDir, session);
+      const lock = waitLock(deps.clock ?? systemClock);
+      if (isCompactPrompt(prompt)) await updateWait(deps.paths.stateDir, session, (wait) => ({ ...wait, compactPrompt: true }), lock);
+      else await deleteWait(deps.paths.stateDir, session, lock);
     } catch {
       // A wait left behind is answered by the nudge or the stop hook's rule.
     }
@@ -181,6 +182,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       if (current?.on !== "compact" || current.stoppedAt === undefined || current.sentAt !== undefined) return;
       const wait = await updateWait(deps.paths.stateDir, session, (w) =>
         w.on === "compact" && w.at === current.at && w.stoppedAt !== undefined && w.sentAt === undefined ? { ...w, compactedAt: now } : undefined,
+        waitLock(deps.clock ?? systemClock),
       );
       if (wait?.compactedAt !== now) return;
       await resumeWaitLauncher(deps)(session, wait.at);

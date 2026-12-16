@@ -7,7 +7,7 @@ import { type Runner, runProcess } from "../src/exec.js";
 import { readActivity, recordActivity } from "../src/sessions/activity.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { safeGitEnv } from "../src/sessions/safe-git.js";
-import { COMPACT_DONE_LINE, readWait, recordWait, waitFile } from "../src/sessions/wait.js";
+import { COMPACT_DONE_LINE, deleteWait, readWait, recordWait, WAIT_LOCK_MS, waitFile, waitLock } from "../src/sessions/wait.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 import { EMPTY_SCREEN, TYPED_SCREEN } from "./screen-fixtures.js";
 
@@ -387,5 +387,21 @@ describe("klyro session send", () => {
     await recordWait(k.dir, S, { on: "compact", at: T0 - MIN });
     await k.exec(["session", "send", S, "Use", "disk."], "", { KLYRO_SESSION: "klyro-manager-o-r-1", KLYRO_ROLE: "manager" });
     expect(k.sent).toEqual(["Use disk."]);
+  });
+});
+
+describe("wait.json.lock", () => {
+  it("gives up after WAIT_LOCK_MS on the caller's clock, and the prompt hook still records the prompt", async () => {
+    const k = await cli();
+    await recordWait(k.dir, S, { on: "compact", at: T0 });
+    // A live holder: this process.
+    await writeFile(`${waitFile(k.dir, S)}.lock`, `${process.pid}\n`);
+    const clock = new FakeClock(T0);
+    await expect(deleteWait(k.dir, S, waitLock(clock))).rejects.toThrow(/still holds/);
+    expect(clock.now() - T0).toBeGreaterThanOrEqual(WAIT_LOCK_MS);
+    expect(clock.now() - T0).toBeLessThan(WAIT_LOCK_MS + SEC);
+    await k.hook("prompt", { prompt: "go on" });
+    expect((await readActivity(k.dir, S))?.event).toBe("prompt");
+    expect(k.clock.now() - T0).toBeLessThan(WAIT_LOCK_MS + SEC);
   });
 });
