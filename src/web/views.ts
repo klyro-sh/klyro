@@ -257,14 +257,18 @@ export class WebViews {
 
   async settings(): Promise<SettingsView> {
     const [config, entries, log] = await Promise.all([this.deps.config(), this.deps.registry.list(), this.deps.settings.recent()]);
+    // A role's runtime is not part of this view yet: the Roles page's runtime picker (klyro-sh/klyro#262) adds it.
+    const { runtime: _manager, ...manager } = config.sessions.manager;
+    const { runtime: _worker, ...worker } = config.sessions.worker;
+    const { runtime: _triage, ...triage } = config.sessions.triage;
     return {
       settings: {
         maxWorkingSessions: config.maxWorkingSessions,
         timeZone: config.timeZone,
         awayHours: config.awayHours,
-        manager: config.sessions.manager,
-        worker: config.sessions.worker,
-        triage: config.sessions.triage,
+        manager,
+        worker,
+        triage,
       },
       tracks: entries.map((entry) => ({ ref: formatTicketRef(entry.ref), switches: entry.switches })),
       log,
