@@ -16,7 +16,7 @@ import {
   Signer,
 } from "../src/decisions/passkey.js";
 import { memoryDigest, parseDigest, digestFile } from "../src/memory-digest.js";
-import { type Fact, MAX_FACTS, MAX_RULINGS, MemoryStore, memoryFile } from "../src/memory.js";
+import { type Fact, MAX_FACTS, MAX_RULINGS, MemoryStore, memoryFile, RULING_OVER_CAP, rulingChecks } from "../src/memory.js";
 import { parseConfig } from "../src/config.js";
 import { Refusal } from "../src/refusal.js";
 import { type AdminDeps, AdminService } from "../src/web/admin.js";
@@ -454,6 +454,25 @@ describe("AdminService rulings", () => {
     expect((await a.admin.forgetFact("o/r", fact.id, "stale")).text).toBe(`Retired ${fact.id} for o/r.`);
   });
 
+  it("tells the owner on the page to register the passkey again when the key cannot be read, writing nothing", async () => {
+    const a = await admin();
+    await a.rule(a.content("M-00000a", TEXT));
+    const { rm } = await import("node:fs/promises");
+    await rm(ownerKeyFile(a.stateDir));
+    denied.set(a.passkeyFile, "EACCES");
+    const before = await readFile(a.file, "utf8");
+    try {
+      const refused = a.admin.forgetFact("o/r", "M-00000a", "stale", {}, a.signer);
+      await expect(refused).rejects.toBeInstanceOf(Refusal);
+      await expect(refused).rejects.toThrow(
+        "M-00000a has an owner ruling and Klyro cannot read your passkey to check it; register your passkey again under Passkey in Settings, then retire it",
+      );
+    } finally {
+      denied.clear();
+    }
+    expect(await readFile(a.file, "utf8")).toBe(before);
+  });
+
   it("lists rulings first, with ruling only when verified and rulingProblem when not", async () => {
     const a = await admin();
     await a.store.remember("o/r", "plain", "w1");
@@ -468,6 +487,27 @@ describe("AdminService rulings", () => {
     expect(rows.filter((r) => r.ruling !== undefined)).toHaveLength(1);
     expect(rows.find((r) => r.id === "M-00000b")).toMatchObject({ rulingProblem: "the signature does not verify over this fact" });
     expect(rows.find((r) => r.id === "M-00000b")?.ruling).toBeUndefined();
+  });
+});
+
+describe("rulingChecks", () => {
+  it(`checks only the newest ${MAX_RULINGS} live facts with a ruling, and names the cap on the rest`, async () => {
+    const w = await world();
+    await w.rule(w.content("M-00000a", TEXT));
+    const [signed] = (await w.stored()).facts;
+    if (signed?.ruling === undefined) throw new Error("no stored ruling");
+    const minute = (i: number) => new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString();
+    const facts: Fact[] = Array.from({ length: MAX_RULINGS + 1 }, (_, i) => ({
+      ...signed,
+      id: `M-${(0x100 + i).toString(16).padStart(6, "0")}`,
+      ruling: { ...signed.ruling!, at: minute(i) },
+    }));
+    const checks = await rulingChecks(w.stateDir, "o/r", facts);
+    expect(checks.verified.size).toBe(0);
+    expect(checks.problems.size).toBe(MAX_RULINGS + 1);
+    expect(checks.problems.get("M-000100")).toBe(RULING_OVER_CAP);
+    expect([...checks.problems.values()].filter((why) => why === RULING_OVER_CAP)).toHaveLength(1);
+    expect(checks.problems.get(`M-${(0x100 + MAX_RULINGS).toString(16).padStart(6, "0")}`)).toBe("the signature does not verify over this fact");
   });
 });
 
@@ -497,7 +537,17 @@ describe("rollback", () => {
   });
   const oldFile = z.strictObject({ version: z.literal(1), repo: z.string().min(1), facts: z.array(oldFact) });
 
-  it("strips ruling and retired.signature with the jq filter, leaving a file the old schema reads", async () => {
+  const hasJq = (() => {
+    try {
+      execFileSync("jq", ["--version"], { stdio: "ignore" });
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+
+  // The rollback steps in the PR body run jq; without it on this machine there is nothing to check them with.
+  it.skipIf(!hasJq)("strips ruling and retired.signature with the jq filter (skipped: jq is not installed), leaving a file the old schema reads", async () => {
     const w = await world();
     await w.rule(w.content("M-00000a", TEXT));
     await w.rule(w.content("M-00000b", "Second ruling"));

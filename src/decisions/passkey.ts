@@ -57,6 +57,11 @@ export class SignatureError extends Error {
 }
 
 /** The public copy of the owner's passkey that repo memory checks owner rulings against: `<state>/memory/owner-key.json`. */
+/** The owner's local passkey record, `<state>/passkey.json`: the one place its path is spelt. */
+export function passkeyFile(stateDir: string): string {
+  return join(stateDir, "passkey.json");
+}
+
 export function ownerKeyFile(stateDir: string): string {
   return join(stateDir, "memory", "owner-key.json");
 }
@@ -91,7 +96,7 @@ async function readOwnerKeyCopy(file: string): Promise<OwnerKey | undefined> {
 export async function rulingKey(stateDir: string): Promise<RulingKey> {
   let text: string;
   try {
-    text = await readFile(join(stateDir, "passkey.json"), "utf8");
+    text = await readFile(passkeyFile(stateDir), "utf8");
   } catch (error) {
     if (isNotFound(error)) return { none: "missing" };
     const code = (error as NodeJS.ErrnoException | undefined)?.code;

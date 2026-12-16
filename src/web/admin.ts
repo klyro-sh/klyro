@@ -15,7 +15,7 @@ import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState } from "../remote/admin.js";
 import { latestDigest, parseDigest } from "../memory-digest.js";
 import { cleanFact, cleanShort, type Fact, lastSeen, liveRepeat, type MemoryStore, memoryRepos, newFactId, pickFacts, type RulingChecks, rulingChecks, rulingsFirst, searchTerms } from "../memory.js";
-import type { Signer } from "../decisions/passkey.js";
+import { RULING_LOCAL_ONLY, rulingKey, type Signer } from "../decisions/passkey.js";
 import { parseRepoName } from "../github/refs.js";
 import { type ActionResult as OwnerActionResult, actionCommand } from "./shared-actions.js";
 import { reportsDir } from "../scorecard.js";
@@ -88,8 +88,10 @@ export interface AdminDeps {
 /** The signer's owner-ruling methods, on the localhost page; absent over Tailscale, where no ruling is signed. */
 export type RulingSigner = Pick<Signer, "rulingOptions" | "verifyRuling" | "rulingRetireOptions" | "verifyRulingRetire">;
 
-/** Why a ruling route answers nothing over Tailscale. */
-const RULING_ON_LOCALHOST = "an owner ruling is signed only on the localhost page";
+
+/** Why the page cannot retire a fact with a ruling while the owner's key cannot be read: the CLI's text sends the owner to this page. */
+export const RULING_KEY_UNREADABLE_ON_PAGE = (id: string) =>
+  `${id} has an owner ruling and Klyro cannot read your passkey to check it; register your passkey again under Passkey in Settings, then retire it`;
 
 /** What the Memory page asks for: a repo, words to match and whether retired facts show. */
 export interface MemoryQuery {
@@ -338,6 +340,10 @@ export class AdminService {
       const facts = await this.deps.memory.facts(repo);
       const fact = facts.find((f) => f.id === id);
       let signature;
+      if (fact?.ruling !== undefined && fact.retired === undefined) {
+        const found = await rulingKey(this.deps.stateDir).catch(() => ({ none: "unreadable" }) as const);
+        if ("none" in found && found.none === "unreadable") throw new Error(RULING_KEY_UNREADABLE_ON_PAGE(id));
+      }
       if (fact !== undefined && fact.retired === undefined && (await rulingChecks(this.deps.stateDir, repo, [fact])).verified.has(id)) {
         if (signer === undefined) throw new Error("retiring an owner ruling needs your passkey, which signs only on the localhost page");
         if (signed.at === undefined || signed.assertion === undefined) throw new Error("retiring an owner ruling needs your passkey");
@@ -358,7 +364,7 @@ export class AdminService {
    */
   async forgetChallenge(repoText: string, id: string, reason: string, signer?: RulingSigner): Promise<MemoryRetireChallenge> {
     try {
-      if (signer === undefined) throw new Error(RULING_ON_LOCALHOST);
+      if (signer === undefined) throw new Error(RULING_LOCAL_ONLY);
       const repo = parseRepoName(repoText);
       const clean = cleanShort(reason, "the reason");
       const facts = await this.deps.memory.facts(repo);
@@ -387,7 +393,7 @@ export class AdminService {
       throw new InvalidRequest(safeText(errorMessage(error)));
     }
     try {
-      if (signer === undefined) throw new Error(RULING_ON_LOCALHOST);
+      if (signer === undefined) throw new Error(RULING_LOCAL_ONLY);
       const facts = await this.deps.memory.facts(repo);
       const known = liveRepeat(facts, clean);
       const ruling = { repo, id: known?.id ?? newFactId(facts), text: known?.text ?? clean, at: new Date(this.deps.clock.now()).toISOString() };
@@ -400,7 +406,7 @@ export class AdminService {
   /** Checks the owner's signature over exactly `content` and stores the ruling. */
   async rule(content: MemoryRulingContent, assertion: unknown, signer?: RulingSigner): Promise<MemoryRulingResult> {
     try {
-      if (signer === undefined) throw new Error(RULING_ON_LOCALHOST);
+      if (signer === undefined) throw new Error(RULING_LOCAL_ONLY);
       const { repo, id, text, at } = content;
       const signature = await signer.verifyRuling({ repo, id, text, at }, assertion as never);
       const fact = await this.deps.memory.rule({ repo, id, text, at }, signature);

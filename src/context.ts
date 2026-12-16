@@ -9,7 +9,7 @@ import { Inbox } from "./decisions/inbox.js";
 import { EnrollmentStore, RemoteKeyStore } from "./decisions/remote-keys.js";
 import { IdentityStore } from "./identity/store.js";
 import { ServeRecordStore } from "./remote/serve.js";
-import { ownerKeyFile, PasskeyStore } from "./decisions/passkey.js";
+import { ownerKeyFile, PasskeyStore, passkeyFile } from "./decisions/passkey.js";
 import { DecisionStore } from "./decisions/store.js";
 import type { Runner } from "./exec.js";
 import { EventBus } from "./events/bus.js";
@@ -53,7 +53,7 @@ import { cleanEndedSession, Janitor, trackClosures } from "./janitor/janitor.js"
 export const klyroFiles = {
   sessions: (stateDir: string) => join(stateDir, "sessions.json"),
   clerk: (stateDir: string) => join(stateDir, "clerk.json"),
-  passkey: (stateDir: string) => join(stateDir, "passkey.json"),
+  passkey: passkeyFile,
   remoteKeys: (stateDir: string) => join(stateDir, "remote-keys.json"),
   remoteServe: (stateDir: string) => join(stateDir, "remote-serve.json"),
   tracks: (configDir: string) => join(configDir, "tracks.json"),

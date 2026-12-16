@@ -92,14 +92,22 @@ export interface RulingChecks {
   readonly problems: ReadonlyMap<string, string>;
 }
 
+/** Why a stored ruling past the newest MAX_RULINGS is not checked. */
+export const RULING_OVER_CAP = `more than ${MAX_RULINGS} live facts carry a ruling; only the newest ${MAX_RULINGS} are checked`;
+
 /**
- * Checks every live fact's stored ruling against the owner's key, read once.
- * Never throws: with no key, no fact is a ruling. Retired facts are not checked.
+ * Checks the stored rulings of the newest MAX_RULINGS live facts that carry
+ * one (by `ruling.at`, ties by id) against the owner's key, read once; each
+ * older one gets RULING_OVER_CAP as its problem. Never throws: with no key,
+ * no fact is a ruling. Retired facts are not checked.
  */
 export async function rulingChecks(stateDir: string, repo: string, facts: readonly Fact[]): Promise<RulingChecks> {
   const verified = new Set<string>();
   const problems = new Map<string, string>();
-  const ruled = facts.filter((f) => f.retired === undefined && f.ruling !== undefined);
+  const at = (f: Fact) => Date.parse(f.ruling?.at ?? "") || 0;
+  const all = facts.filter((f) => f.retired === undefined && f.ruling !== undefined).sort((a, b) => at(b) - at(a) || byId(a, b));
+  const ruled = all.slice(0, MAX_RULINGS);
+  for (const fact of all.slice(MAX_RULINGS)) problems.set(fact.id, RULING_OVER_CAP);
   if (ruled.length === 0) return { verified, problems };
   const found = await rulingKey(stateDir).catch(() => ({ none: "unreadable" }) as const);
   const key = "key" in found ? found.key : undefined;
