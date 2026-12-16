@@ -1831,10 +1831,7 @@ describe("Related bar", () => {
     const { container } = render(<App />);
     await screen.findByRole("list", { name: "Related to o/r#2" });
     expect(screen.getByRole("list", { name: "Related to w-2" })).toBeTruthy();
-    for (const a of container.querySelectorAll("a")) {
-      const href = a.getAttribute("href") ?? "";
-      expect(href.startsWith("javascript:") || href.startsWith("//")).toBe(false);
-    }
+    for (const a of container.querySelectorAll("a")) expect(a.getAttribute("href") ?? "").not.toMatch(/^\s*(javascript|data|vbscript):|^\s*[/\\]{2}/i);
     for (const a of container.querySelectorAll(".related-bar a")) expect(a.getAttribute("href")).toMatch(/^(\/[^/\\]|https:\/\/)/);
     expect(container.querySelectorAll(".related-bar .related-missing").length).toBe(6);
   });
