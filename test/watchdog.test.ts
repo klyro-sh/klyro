@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
@@ -2033,6 +2033,24 @@ describe("stall watchdog compaction of an idle worker (#349)", () => {
     expect(isCompaction({ cause: "unclassified", action: "message" })).toBe(true);
     expect(isCompaction({ cause: "review-finding", action: "message" })).toBe(false);
     expect(isCompaction({ cause: "api-error", action: "restart" })).toBe(false);
+  });
+
+  it("has only the compaction write an unclassified message entry: one fix log writer, one unclassified entry in it", async () => {
+    const src = join(import.meta.dirname, "..", "src");
+    const files = (await readdir(src, { recursive: true })).filter((f) => f.endsWith(".ts"));
+    const pushes: string[] = [];
+    const unclassified: string[] = [];
+    for (const file of files) {
+      const text = await readFile(join(src, file), "utf8");
+      if (text.includes("stallFixes.push(")) pushes.push(file);
+      // Every fix entry literal names its cause; classifyStall's own return value carries ownerOnly instead of an action.
+      for (const m of text.matchAll(/cause: "unclassified",\s*\n\s*action: "(\w+)"/g)) unclassified.push(`${file}:${m[1]}`);
+    }
+    expect(pushes).toEqual([join("pipeline", "watchdog.ts")]);
+    expect(unclassified).toEqual([`${join("pipeline", "watchdog.ts")}:message`]);
+    const source = await readFile(join(src, "pipeline", "watchdog.ts"), "utf8");
+    const compact = source.slice(source.indexOf("private async compactWorker("), source.indexOf("/** The fix log entries of one session and cause. */"));
+    expect(compact).toMatch(/cause: "unclassified",\s*\n\s*action: "message"/);
   });
 
   it("compacts an idle worker whose screen asks, once per idle spell, and logs one fix entry", async () => {
