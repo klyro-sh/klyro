@@ -714,4 +714,16 @@ describe("doctor: checks app", () => {
     expect(Object.keys((JSON.parse(await readFile(s.cacheFile, "utf8")) as { repos: object }).repos)).toEqual(["o/r"]);
     await s.noLeak();
   });
+
+  it("is described in SPEC.md with the App's six setup steps and its cache", async () => {
+    const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
+    const gate = spec.slice(spec.indexOf("### Quality gate"));
+    const setup = gate.slice(gate.indexOf("- **Checks App setup.**"), gate.indexOf("- **`checks app` check.**"));
+    expect(setup.match(/^ {2}\d\. /gm)).toEqual(["  1. ", "  2. ", "  3. ", "  4. ", "  5. ", "  6. "]);
+    expect(setup).toContain("Run `install -m 600 <downloaded>.pem <config>/github-app.pem`, then delete the download.");
+    expect(setup).toContain("Run `klyro doctor`: `checks app` shows ok.");
+    expect(gate).toContain("`<cache>/checks-app.json` for 6 hours, and 30 minutes after a failed read");
+    expect(gate).toContain("the check never stores or prints the key, the JWT or a token");
+    expect(gate).not.toContain("Klyro reads it only as the report signs in");
+  });
 });
