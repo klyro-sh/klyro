@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { repoAccess } from "../codehost/access.js";
 import type { Runner } from "../exec.js";
 import type { RemoteControl } from "../web/shared.js";
 import { CREDENTIAL_PATHS, klyroSecretPaths } from "./protected-paths.js";
@@ -134,12 +135,9 @@ export const CLONE_PROTECTED: readonly string[] = [
   "worktrees/*/commondir",
 ];
 
-/** Hosts a worker's sandboxed commands can reach: GitHub and the package registries. */
+/** Hosts a worker's sandboxed commands can reach: the code host's (RepoAccess.sandboxHosts) and the package registries. */
 export const DEFAULT_ALLOWED_DOMAINS: readonly string[] = [
-  "github.com",
-  "api.github.com",
-  "codeload.github.com",
-  "*.githubusercontent.com",
+  ...repoAccess.github.sandboxHosts,
   "registry.npmjs.org",
   "registry.yarnpkg.com",
   "pypi.org",

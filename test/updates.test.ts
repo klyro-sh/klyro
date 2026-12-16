@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ChangeEntryError, isEntryFile, parseChange, prNumber, readChanges } from "../src/changelog.js";
 import { runProcess } from "../src/exec.js";
+import { changeUrl, parseChangeRef } from "../src/refs.js";
 import { systemdRunArgs } from "../src/platform/index.js";
-import { githubUrl, readUpdateLog, readUpdateStatus, STARTING_MS, UpdateRecorder, UpdateRefused, UpdatesService } from "../src/updates.js";
+import { readUpdateLog, readUpdateStatus, STARTING_MS, UpdateRecorder, UpdateRefused, UpdatesService } from "../src/updates.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
@@ -134,7 +135,33 @@ describe("the Updates page's service", () => {
     expect(view.installed.map((c) => [c.pr, c.text])).toEqual([[1, "Already here."]]);
     expect(view.fetchedAt).toBeDefined();
     expect(view.blocked).toBeUndefined();
-    expect(view.repoUrl).toBeUndefined();
+    expect([...view.available, ...view.installed].filter((c) => c.prUrl !== undefined)).toEqual([]);
+  });
+
+  /** The view with the clone's origin set to `origin`, put back to the local remote afterwards. */
+  async function viewWithOrigin(origin: string) {
+    await git(root, "remote", "set-url", "origin", origin);
+    try {
+      return await (await service()).view();
+    } finally {
+      await git(root, "remote", "set-url", "origin", remote);
+    }
+  }
+
+  it.each(["git@github.com:o/r.git", "https://x-access-token:fake-test-token@github.com/o/r.git"])("links each PR to its page on the code host for origin %s, with no userinfo", async (origin) => {
+    const view = await viewWithOrigin(origin);
+    const entries = [...view.available, ...view.installed];
+    for (const c of entries) if (c.pr !== undefined) expect(c.prUrl).toBe(changeUrl(parseChangeRef(`o/r#${c.pr}`)));
+    expect(view.available.find((c) => c.pr === 3)?.prUrl).toBe("https://github.com/o/r/pull/3");
+    expect(view.installed.find((c) => c.pr === 1)?.prUrl).toBe("https://github.com/o/r/pull/1");
+    expect(entries.every((c) => c.prUrl === undefined || c.prUrl.startsWith("https://"))).toBe(true);
+    expect(JSON.stringify(view)).not.toContain("fake-test-token");
+  });
+
+  it("gives no link when the code host refuses the origin's repo as a key", async () => {
+    const view = await viewWithOrigin("git@github.com:-o/r.git");
+    expect(view.available.length).toBeGreaterThan(0);
+    expect([...view.available, ...view.installed].filter((c) => c.prUrl !== undefined)).toEqual([]);
   });
 
   it("starts the update apart from the server, shows it starting at once, and refuses a second one", async () => {
@@ -266,13 +293,6 @@ describe("update status", () => {
 });
 
 describe("helpers", () => {
-  it("links GitHub remotes and nothing else", () => {
-    expect(githubUrl("git@github.com:o/r.git")).toBe("https://github.com/o/r");
-    expect(githubUrl("https://github.com/o/r")).toBe("https://github.com/o/r");
-    expect(githubUrl("ssh://git@github.com/o/r.git")).toBe("https://github.com/o/r");
-    expect(githubUrl("https://gitlab.com/o/r.git")).toBeUndefined();
-  });
-
   it("runs a detached command on Linux as its own unit, with only the environment it needs", () => {
     const args = systemdRunArgs(["/n", "bin.js", "update"], { PATH: "/usr/bin", HOME: "/h", KLYRO_STATE_DIR: "/s", KLYRO_API_TOKEN: "t", SECRET: "x" }, 5);
     expect(args).toEqual([

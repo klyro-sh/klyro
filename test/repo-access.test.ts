@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { repoAccess } from "../src/codehost/access.js";
 import { printableOrigin } from "../src/github/repo-access.js";
+import { changeUrl, parseChangeRef } from "../src/refs.js";
 import type { Runner, RunOptions } from "../src/exec.js";
 
 const github = repoAccess.github;
@@ -71,6 +72,32 @@ describe("repoAccess.github.originUrl", () => {
     const message = refusal("https://x-access-token:fake-test-token@github.com/o/r.git");
     expect(message).toContain("https://***@github.com/o/r.git");
     expect(message).not.toContain("fake-test-token");
+  });
+});
+
+describe("repoAccess.github sandbox hosts, origin repo and changes", () => {
+  it("lists GitHub's hosts for the sandbox, in order", () => {
+    expect(github.sandboxHosts).toEqual(["github.com", "api.github.com", "codeload.github.com", "*.githubusercontent.com"]);
+  });
+
+  it.each([
+    ["git@github.com:Octo/my.repo.git", { owner: "Octo", repo: "my.repo" }],
+    ["https://github.com/o/r", { owner: "o", repo: "r" }],
+    ["ssh://git@github.com/o/r.git/", { owner: "o", repo: "r" }],
+    ["https://x-access-token:fake-test-token@github.com/o/r.git", { owner: "o", repo: "r" }],
+    [" https://github.com/o/r.git\n", { owner: "o", repo: "r" }],
+    ["https://gitlab.com/o/r.git", undefined],
+    ["git@gitlab.com:o/r.git", undefined],
+    ["/tmp/r", undefined],
+    ["https://evil.example/github.com/o/r", undefined],
+  ])("reads the repo of origin %j", (origin, expected) => {
+    expect(github.originRepo(origin)).toEqual(expected);
+  });
+
+  it("builds a change of the repo, linked to its pull request page", () => {
+    const change = github.change("o", "r", 18);
+    expect(change).toEqual(parseChangeRef("o/r#18"));
+    expect(changeUrl(change)).toBe("https://github.com/o/r/pull/18");
   });
 });
 

@@ -189,6 +189,7 @@ const changeEntry = z
     commit: z.string(),
     date: iso,
     pr: z.number().int().optional(),
+    prUrl: z.string().startsWith("https://").optional(),
   })
   .meta({ id: "ChangeEntry" });
 const updateStatus = z
@@ -213,7 +214,6 @@ export const updatesSchema = z
     available: z.array(changeEntry),
     installed: z.array(changeEntry),
     unlisted: z.number().int(),
-    repoUrl: z.string().optional(),
     blocked: z.string().optional(),
     update: updateStatus.optional(),
     fetchFailed: z.boolean().optional(),

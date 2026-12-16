@@ -173,6 +173,21 @@ describe("buildSessionSettings", () => {
       filesystem: { allowWrite: expect.arrayContaining(["~/.npm", "~/.gradle"]) },
       network: { allowedDomains: [...DEFAULT_ALLOWED_DOMAINS, "*.example.com"], strictAllowlist: true },
     });
+    expect(DEFAULT_ALLOWED_DOMAINS).toEqual([
+      "github.com",
+      "api.github.com",
+      "codeload.github.com",
+      "*.githubusercontent.com",
+      "registry.npmjs.org",
+      "registry.yarnpkg.com",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "crates.io",
+      "index.crates.io",
+      "static.crates.io",
+      "proxy.golang.org",
+      "sum.golang.org",
+    ]);
     expect(DEFAULT_ALLOWED_DOMAINS).toEqual(expect.arrayContaining(["github.com", "api.github.com", "*.githubusercontent.com", "registry.npmjs.org", "pypi.org", "proxy.golang.org", "crates.io"]));
     // Never this machine: a worker must not reach Klyro's own local page and its unsigned routes.
     expect(DEFAULT_ALLOWED_DOMAINS.filter((d) => /localhost|^127\.|^\[?::1|^\*$/.test(d))).toEqual([]);

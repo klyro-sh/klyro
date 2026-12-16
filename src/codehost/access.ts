@@ -1,5 +1,5 @@
 import type { Runner, RunResult } from "../exec.js";
-import type { ProviderId } from "../refs.js";
+import type { ChangeRef, ProviderId } from "../refs.js";
 import { githubRepoAccess } from "../github/repo-access.js";
 
 /**
@@ -17,6 +17,12 @@ export interface RepoAccess {
   remoteUrl(owner: string, repo: string): string;
   /** The HTTPS URL of the host's repo that `origin` names; throws when origin is not this host's repo. */
   originUrl(origin: string): string;
+  /** The hosts a worker's sandboxed commands may reach for this code host. */
+  readonly sandboxHosts: readonly string[];
+  /** The host's repo that `origin` names, or undefined when origin is any other host's. */
+  originRepo(origin: string): { owner: string; repo: string } | undefined;
+  /** The change (pull request) `number` of the host's repo `owner/repo`. */
+  change(owner: string, repo: string, number: number): ChangeRef;
   /** Clones `owner/repo` into `dir` with the host's CLI. */
   clone(run: Runner, owner: string, repo: string, dir: string): Promise<RunResult>;
   /** Whether the owner's sign-in may push to `repo` (`owner/repo`); false when the CLI cannot say. */

@@ -1,4 +1,5 @@
 import type { RepoAccess } from "../codehost/access.js";
+import { changeFromParts } from "./refs.js";
 
 /** origin as Klyro may print it: userinfo that can hold a password becomes `***`, control and invisible characters become `?`, and it is cut to 200 characters. */
 export function printableOrigin(origin: string): string {
@@ -25,6 +26,14 @@ export const githubRepoAccess: RepoAccess = {
     const repo = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(origin);
     if (repo === null) throw new Error(`origin is ${printableOrigin(origin)}, not a github.com repo; Klyro pushes only to GitHub`);
     return `https://github.com/${repo[1]}/${repo[2]}.git`;
+  },
+  sandboxHosts: ["github.com", "api.github.com", "codeload.github.com", "*.githubusercontent.com"],
+  originRepo(origin) {
+    const m = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(origin.trim());
+    return m?.[1] !== undefined && m[2] !== undefined ? { owner: m[1], repo: m[2] } : undefined;
+  },
+  change(owner, repo, number) {
+    return changeFromParts({ owner, repo, number });
   },
   clone(run, owner, repo, dir) {
     return run("gh", ["repo", "clone", `${owner}/${repo}`, dir], { timeoutMs: 600_000 });

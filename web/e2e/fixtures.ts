@@ -227,7 +227,7 @@ export const roles = {
 export const sessionsList = { sessions } satisfies SessionsResponse;
 
 const change = (n: number, text: string) =>
-  ({ type: "change", text, file: `changes/${n === 1 ? TOKEN : "short"}.md`, commit: `${n}`.repeat(40), date: AT, pr: 200 + n }) as const;
+  ({ type: "change", text, file: `changes/${n === 1 ? TOKEN : "short"}.md`, commit: `${n}`.repeat(40), date: AT, pr: 200 + n, prUrl: `https://github.com/klyro-sh/klyro/pull/${200 + n}` }) as const;
 
 export const updates = {
   commit: "a".repeat(40),
@@ -238,7 +238,6 @@ export const updates = {
   available: [change(1, LONG_TITLE), change(2, "A short entry.")],
   installed: [change(3, LONG_TITLE), change(4, `Branch ${LONG_BRANCH} merged.`)],
   unlisted: 1,
-  repoUrl: "https://github.com/klyro-sh/klyro",
   log: [`fetched ${LONG_BRANCH}`, "done"],
   auto: { enabled: true, intervalMinutes: 30, lastCheckAt: AT, nextCheckAt: AT, last: { outcome: "current", message: `up to date with ${LONG_BRANCH}` }, skips: 0 },
 } satisfies UpdatesView;

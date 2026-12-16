@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { repoAccess } from "../codehost/access.js";
 import type { Runner, RunResult } from "../exec.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { remoteDefaultBranch } from "../sessions/git.js";
@@ -560,8 +561,8 @@ function touches(lines: Map<string, Array<readonly [number, number]>>, file: str
 
 /** owner/repo from a GitHub remote URL (https or ssh); undefined for any other host. */
 export function repoOfRemote(url: string): string | undefined {
-  const m = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(url.trim());
-  return m ? `${m[1]}/${m[2]}` : undefined;
+  const found = repoAccess.github.originRepo(url);
+  return found === undefined ? undefined : `${found.owner}/${found.repo}`;
 }
 
 /** Where a scan of one repo at one head is kept: `<state>/checks/<owner>__<repo>/<head>.json`. */

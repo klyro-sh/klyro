@@ -1328,12 +1328,11 @@ describe("Updates", () => {
     behind: 2,
     fetchedAt: "2026-12-10T11:00:00Z",
     available: [
-      { type: "fix", text: "Drafts survive a slow load.", file: "changes/flake.md", commit: "c2", date: "2026-12-10T10:00:00Z", pr: 18 },
+      { type: "fix", text: "Drafts survive a slow load.", file: "changes/flake.md", commit: "c2", date: "2026-12-10T10:00:00Z", pr: 18, prUrl: "https://github.com/o/r/pull/18" },
       { type: "feature", text: "A new Updates page.", file: "changes/updates.md", commit: "c1", date: "2026-12-09T10:00:00Z", pr: 17 },
     ],
     installed: [{ type: "change", text: "Older work.", file: "changes/old.md", commit: "c0", date: "2026-12-01T10:00:00Z" }],
     unlisted: 0,
-    repoUrl: "https://github.com/o/r",
     log: [],
     auto: { enabled: false, intervalMinutes: 30, skips: 0 },
   };

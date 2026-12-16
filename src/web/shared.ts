@@ -396,6 +396,8 @@ export interface ChangeEntry {
   readonly date: string;
   /** The PR's number, read from the merge commit's subject; absent for a direct push. */
   readonly pr?: number;
+  /** The PR's page on the code host; absent when origin is not the code host's repo or the entry has no PR. */
+  readonly prUrl?: string;
 }
 
 export type UpdateState = "running" | "succeeded" | "failed" | "interrupted";
@@ -429,8 +431,6 @@ export interface UpdatesView {
   readonly installed: readonly ChangeEntry[];
   /** Commits an update brings that left no changelog entry (older ones, or direct pushes). */
   readonly unlisted: number;
-  /** Where the PR links point, e.g. `https://github.com/owner/repo`. */
-  readonly repoUrl?: string;
   /** Why the page cannot update this clone, when it cannot. */
   readonly blocked?: string;
   readonly update?: UpdateStatus;

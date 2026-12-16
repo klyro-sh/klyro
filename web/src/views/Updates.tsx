@@ -67,7 +67,7 @@ export function Updates() {
             {data.available.length === 0 && data.unlisted === 0 ? (
               <EmptyState title={`Nothing new${data.upstream !== undefined ? ` on ${data.upstream}` : ""}.`} />
             ) : (
-              <Changes caption="What an update brings" items={data.available} repoUrl={data.repoUrl} />
+              <Changes caption="What an update brings" items={data.available} />
             )}
             {data.unlisted > 0 && (
               <p className="muted small">
@@ -77,7 +77,7 @@ export function Updates() {
           </section>
           <section aria-labelledby="installed">
             <h2 id="installed">Already installed</h2>
-            {data.installed.length === 0 ? <EmptyState title="No changelog entries yet." /> : <Changes caption="Already installed" items={data.installed} repoUrl={data.repoUrl} />}
+            {data.installed.length === 0 ? <EmptyState title="No changelog entries yet." /> : <Changes caption="Already installed" items={data.installed} />}
           </section>
         </>
       )}
@@ -160,7 +160,7 @@ function LastRun({ data }: { data: UpdatesView }) {
 }
 
 /** The changelog entries as a table; nothing at all when there are none. */
-function Changes({ caption, items, repoUrl }: { caption: string; items: readonly ChangeEntry[]; repoUrl: string | undefined }) {
+function Changes({ caption, items }: { caption: string; items: readonly ChangeEntry[] }) {
   if (items.length === 0) return null;
   return (
     <Table
@@ -176,8 +176,8 @@ function Changes({ caption, items, repoUrl }: { caption: string; items: readonly
           header: "Source",
           render: (item) => (
             <span className="muted small">
-              {item.pr !== undefined && repoUrl !== undefined ? (
-                <a href={`${repoUrl}/pull/${item.pr}`} target="_blank" rel="noreferrer">
+              {item.prUrl !== undefined ? (
+                <a href={item.prUrl} target="_blank" rel="noreferrer">
                   PR {item.pr}
                 </a>
               ) : item.pr !== undefined ? (
