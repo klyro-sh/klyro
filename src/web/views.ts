@@ -113,19 +113,14 @@ export class WebViews {
     );
     const managers = managerChecks.map(({ check }) => check);
     const allHealth = [...health, ...managers];
-    // Each held ticket that waits for the owner's merge approval, with its link; worked out once for the item and the card.
-    const waits = new Map<string, string>();
-    // The merge question each waiting held ticket links to, by lowercase ref.
-    const asked = new Map<string, string>();
+    // Each held ticket that waits for the owner's merge approval, with its link and the merge question it opens, by lowercase ref; worked out once for the item and the card.
+    const waits = new Map<string, MergeWait>();
     for (const board of boards) {
       for (const t of board.columns.held) {
         // The owner answered; the clerk has yet to act on it.
         if (answered.some((d) => d.posted.ticket?.toLowerCase() === t.ref.toLowerCase())) continue;
         const wait = mergeWait(t, holds, decisions);
-        if (wait !== undefined) {
-          waits.set(t.ref.toLowerCase(), wait.link);
-          if (wait.decision !== undefined) asked.set(t.ref.toLowerCase(), wait.decision);
-        }
+        if (wait !== undefined) waits.set(t.ref.toLowerCase(), wait);
       }
     }
     const now = this.deps.clock.now();
@@ -171,16 +166,15 @@ export class WebViews {
     for (const board of tracks) {
       if (board.error !== undefined) needsYou.push({ kind: "health", text: `${board.ref} could not be read: ${board.error}`, link: board.url, related: [link("track", board.ref, board.url)] });
       for (const t of board.columns.held) {
-        const link = waits.get(t.ref.toLowerCase());
-        if (link === undefined) continue;
-        const asking = asked.get(t.ref.toLowerCase());
+        const wait = waits.get(t.ref.toLowerCase());
+        if (wait === undefined) continue;
         needsYou.push({
           kind: "held",
           text: `${t.ref} waits for your merge approval: ${t.title}`,
-          link,
+          link: wait.link,
           // Without the passkey switch an unsigned go-ahead counts; with it, only the signed answer on Decisions does.
           ...(board.requireSignature ? {} : { actions: [{ id: "approve-merge", label: "Approve merge", issue: t.ref }] }),
-          related: [...(t.related ?? []), ...(asking !== undefined ? [decisionLink(asking)] : [])],
+          related: [...(t.related ?? []), ...(wait.decision !== undefined ? [decisionLink(wait.decision)] : [])],
         });
       }
       for (const status of TICKET_STATUSES) {
@@ -795,6 +789,12 @@ function withRelated(board: TrackBoard, rows: readonly SessionRow[], pulls: Read
 /** The most of an owner's note a held reason shows. */
 const NOTE_MAX = 200;
 
+/** Where a held ticket's wait links, and the merge question that link opens, when it opens one. */
+interface MergeWait {
+  readonly link: string;
+  readonly decision?: string;
+}
+
 /**
  * Where a held ticket waits for the owner's merge approval, or undefined when
  * it does not. Only the clerk's own record (clerk.json heldForMerge) makes a
@@ -804,7 +804,7 @@ const NOTE_MAX = 200;
  * "hold". With none open, the link is that PR. When the link opens a merge
  * question, `decision` names that question's id.
  */
-function mergeWait(t: TicketCard, holds: ReadonlyMap<string, string | undefined>, decisions: readonly Decision[]): { readonly link: string; readonly decision?: string } | undefined {
+function mergeWait(t: TicketCard, holds: ReadonlyMap<string, string | undefined>, decisions: readonly Decision[]): MergeWait | undefined {
   const key = t.ref.toLowerCase();
   if (!holds.has(key)) return undefined;
   const pr = holds.get(key);
@@ -828,7 +828,7 @@ function mergeWait(t: TicketCard, holds: ReadonlyMap<string, string | undefined>
 }
 
 /** Why a held ticket is held, when Klyro knows: the clerk waits on the owner's merge approval, or the owner's last answer about it. */
-function heldReason(t: TicketCard, waits: ReadonlyMap<string, string>, decisions: readonly Decision[]): string | undefined {
+function heldReason(t: TicketCard, waits: ReadonlyMap<string, MergeWait>, decisions: readonly Decision[]): string | undefined {
   const key = t.ref.toLowerCase();
   // A ticket whose merge answer the clerk acts on next run is not in `waits`: the answer below is the reason.
   if (waits.has(key)) return "waits for your merge approval";
@@ -845,7 +845,7 @@ function heldReason(t: TicketCard, waits: ReadonlyMap<string, string>, decisions
 }
 
 /** Puts the held reason on each held card, in new board objects: the kept boards stay as read. */
-function withHeldReasons(board: TrackBoard, waits: ReadonlyMap<string, string>, decisions: readonly Decision[]): TrackBoard {
+function withHeldReasons(board: TrackBoard, waits: ReadonlyMap<string, MergeWait>, decisions: readonly Decision[]): TrackBoard {
   const held = board.columns.held.map((card): TicketCard => {
     const reason = heldReason(card, waits, decisions);
     return reason !== undefined ? { ...card, heldReason: reason } : card;
