@@ -1478,15 +1478,26 @@ describe("klyro check report", () => {
       await expectNoSecrets(w, result);
     });
 
+    it("sets the owner's status on a repo the App is not installed on", async () => {
+      const w = await appWorld();
+      await saveScan(w.paths.stateDir, scan(ALL_RAN));
+      w.gh.failInstallation = 404;
+      const result = await attempt(w, async () => w.report("security", await w.file([REVIEW_FINDING])));
+      expect(result.failed).toBe(false);
+      expect(w.gh.requests.some((r) => r.path.includes("/check-runs") || r.path.includes("access_tokens"))).toBe(false);
+      expect(w.gh.statuses.map((s) => [s.context, s.state])).toEqual([["klyro/security", "success"]]);
+      await expectNoSecrets(w, result);
+    });
+
     it("fails closed when the App sign-in or the run is refused", async () => {
       for (const fail of ["installation", "token"] as const) {
         const w = await appWorld();
         await saveScan(w.paths.stateDir, scan(ALL_RAN));
-        if (fail === "installation") w.gh.failInstallation = 404;
+        if (fail === "installation") w.gh.failInstallation = 403;
         else w.gh.failAccessToken = 422;
         const result = await attempt(w, async () => w.report("security", await w.file([REVIEW_FINDING])));
         expect(result.failed).toBe(true);
-        expect(result.error).toMatch(fail === "installation" ? /^GitHub refused the App sign-in \(404\): / : /^GitHub refused the App sign-in \(422\): /);
+        expect(result.error).toMatch(fail === "installation" ? /^GitHub refused the App sign-in \(403\): / : /^GitHub refused the App sign-in \(422\): /);
         expect(bodyWrites(w)).toEqual([]);
         expect(w.gh.requests.some((r) => r.path.includes("/check-runs") || r.path.includes("/statuses/"))).toBe(false);
         await expectNoSecrets(w, result);

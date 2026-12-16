@@ -701,8 +701,7 @@ async function readChecksAppCache(file: string): Promise<ChecksAppCache | undefi
 const checksAppStale = (entry: { at: number; refused?: string | undefined; error?: string | undefined } | undefined, now: number): boolean =>
   entry === undefined || now - entry.at > (entry.refused !== undefined || entry.error !== undefined ? PROTECTION_RETRY_MS : PROTECTION_CACHE_MS);
 
-const INSTALLATION_PROBLEMS: Record<Exclude<InstallationState, "installed">, string> = {
-  "not-installed": "the App is not installed",
+const INSTALLATION_PROBLEMS: Record<Exclude<InstallationState, "installed" | "not-installed">, string> = {
   suspended: "the App's installation is suspended",
   "no-checks-write": "its installation lacks Checks: Read and write",
 };
@@ -802,15 +801,21 @@ async function checkChecksApp(deps: DoctorDeps): Promise<Omit<CheckResult, "name
   }
   const failed: string[] = [];
   const unread: string[] = [];
+  const installed: string[] = [];
+  // The App is optional per repo: a repo without it keeps the owner's statuses, so it is no problem.
+  const statusesOnly: string[] = [];
   for (const repo of repos) {
     const entry = cache.repos[repo];
-    if (entry?.state !== undefined && entry.state !== "installed") failed.push(`${repo}: ${INSTALLATION_PROBLEMS[entry.state]}`);
+    if (entry?.state === "installed") installed.push(repo);
+    else if (entry?.state === "not-installed") statusesOnly.push(repo);
+    else if (entry?.state !== undefined) failed.push(`${repo}: ${INSTALLATION_PROBLEMS[entry.state]}`);
     else if (entry?.error !== undefined) unread.push(`${repo}: not checked (${entry.error})`);
   }
   if (failed.length > 0) return { status: "fail", detail: failed.join("; ") };
   if (unread.length > 0) return { status: "warn", detail: unread.join("; ") };
-  const where = repos.length > 0 ? repos.join(", ") : "no track repo yet";
-  return { status: "ok", detail: `App ${slug} (id ${id}) signs in, installed with checks: write on ${where}` };
+  const where = installed.length > 0 ? `installed with checks: write on ${installed.join(", ")}` : statusesOnly.length > 0 ? "installed on no track repo" : "installed on no track repo yet";
+  const rest = statusesOnly.length > 0 ? `; not installed on ${statusesOnly.join(", ")}, which keep your own statuses` : "";
+  return { status: "ok", detail: `App ${slug} (id ${id}) signs in, ${where}${rest}` };
 }
 
 /** Adds the repos to `github.acceptedBypass` as it is when the owner presses the button. */

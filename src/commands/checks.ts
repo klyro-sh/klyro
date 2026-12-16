@@ -160,8 +160,11 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
   /**
    * With `github.checksApp.id` set, signs in as the owner's Klyro GitHub App
    * for a security, review or proof report, before anything is written. Any
-   * failure throws: no PR body write, no run and no status, never a fallback
-   * to statuses. Undefined for a scenario report or with the id null.
+   * failure throws: no PR body write, no run and no status. Undefined for a
+   * scenario report, with the id null, or when the App is not installed on
+   * the PR's repo: the App is optional per repo, and the report then sets the
+   * owner's status as without it. The clerk reads that status for a head with
+   * no run from the App.
    */
   const appClientFor = async (kind: CheckKind, pull: LinkedPull): Promise<GitHubClient | undefined> => {
     if (kind === "scenario") return undefined;
@@ -173,7 +176,12 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     if (problem !== undefined) throw new Error(problem);
     const key = await readAppKey(deps.paths.configDir);
     const now = Math.floor((deps.clock ?? systemClock).now() / 1000);
-    return installationClient({ appId, key, repo: githubParts(pull.ref), now, github: deps.github });
+    const client = await installationClient({ appId, key, repo: githubParts(pull.ref), now, github: deps.github });
+    if (client === undefined) {
+      const { owner, repo } = githubParts(pull.ref);
+      print(`the checks App is not installed on ${owner}/${repo}, so the report sets a status`);
+    }
+    return client;
   };
 
   /**

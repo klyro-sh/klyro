@@ -142,6 +142,9 @@ export interface RepoName {
 /**
  * Signs in as the App's installation on one repo, with a token that can only
  * write that repo's checks. The token lives in the returned client only.
+ * Undefined when GitHub says the App is not installed on the repo (404): the
+ * App is optional per repo, and such a repo keeps the owner's statuses. Any
+ * other refusal throws.
  */
 export async function installationClient(input: {
   readonly appId: number;
@@ -150,12 +153,18 @@ export async function installationClient(input: {
   /** Now, in seconds since the epoch. */
   readonly now: number;
   readonly github?: Pick<GitHubClientOptions, "fetch" | "throttle"> | undefined;
-}): Promise<GitHubClient> {
+}): Promise<GitHubClient | undefined> {
   const { owner, repo } = input.repo;
   const asApp = createGitHubClient({ token: appJwt(input.appId, input.key, input.now), ...input.github });
+  let installation;
+  try {
+    installation = await asApp.request("GET /repos/{owner}/{repo}/installation", { owner, repo });
+  } catch (error) {
+    if ((error as { status?: unknown } | null)?.status === 404) return undefined;
+    throw refused("the App sign-in", error);
+  }
   let token: string;
   try {
-    const installation = await asApp.request("GET /repos/{owner}/{repo}/installation", { owner, repo });
     const access = await asApp.request("POST /app/installations/{installation_id}/access_tokens", {
       installation_id: installation.data.id,
       repositories: [repo],
