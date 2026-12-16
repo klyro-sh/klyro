@@ -99,6 +99,7 @@ export class FakeTracker implements Tracker {
     if (comment === undefined) throw new Error(`fake tracker: no comment ${id} on ${formatTicketRef(ref)}`);
     comment.body = body;
     comment.editedBy = login;
+    this.touch(this.get(ref));
   }
 
   // The Tracker interface.
@@ -130,11 +131,13 @@ export class FakeTracker implements Tracker {
   async markTrack(ref: TicketRef): Promise<void> {
     const ticket = this.get(ref);
     if (!ticket.marks.includes(MARKS.track)) ticket.marks.push(MARKS.track);
+    this.touch(ticket);
   }
 
   async unmarkTrack(ref: TicketRef): Promise<void> {
     const ticket = this.get(ref);
     ticket.marks = ticket.marks.filter((mark) => mark !== MARKS.track);
+    this.touch(ticket);
   }
 
   async readText(ref: TicketRef): Promise<TicketText> {
@@ -158,6 +161,7 @@ export class FakeTracker implements Tracker {
     // The same body again is no edit, so its editor stays.
     if (ticket.body !== body) ticket.editedBy = this.ownerLogin;
     ticket.body = body;
+    this.touch(ticket);
   }
 
   async setStatus(ref: TicketRef, status: TicketStatus, options: SetStatusOptions = {}): Promise<void> {
@@ -172,6 +176,7 @@ export class FakeTracker implements Tracker {
     }
     const statusMarks = new Set(STATUSES.map((s) => MARKS.status(s)));
     ticket.marks = [...ticket.marks.filter((mark) => !statusMarks.has(mark)), MARKS.status(status)];
+    this.touch(ticket);
   }
 
   async comment(ref: TicketRef, body: string): Promise<{ id: number; url: string }> {
@@ -196,6 +201,7 @@ export class FakeTracker implements Tracker {
     const parent = this.get(track);
     const ref = this.create(repo, title, body);
     parent.subTickets.push(ref);
+    this.touch(parent);
     return ref;
   }
 
@@ -221,10 +227,13 @@ export class FakeTracker implements Tracker {
     const parent = this.get(track);
     this.get(ticket);
     if (!parent.subTickets.some((sub) => sameTicket(sub, ticket))) parent.subTickets.push(ticket);
+    this.touch(parent);
   }
 
   async closeTicket(ref: TicketRef): Promise<void> {
-    this.get(ref).closed = true;
+    const ticket = this.get(ref);
+    ticket.closed = true;
+    this.touch(ticket);
   }
 
   // Internals.
@@ -293,6 +302,12 @@ export class FakeTracker implements Tracker {
     const id = this.nextCommentId++;
     const comment: FakeComment = { id, author, url: `${ticketUrl(ticket.ref)}#issuecomment-${id}`, body };
     ticket.comments.push(comment);
+    this.touch(ticket);
     return comment;
+  }
+
+  /** A write moves the ticket's update time to `now`, as any change on GitHub does. */
+  private touch(ticket: FakeTicket): void {
+    ticket.updatedAt = this.now;
   }
 }
