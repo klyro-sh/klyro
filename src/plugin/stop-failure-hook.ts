@@ -20,9 +20,18 @@ export interface LauncherDeps {
 
 /** The real launcher: this build's own `bin.js`, since a bare `klyro` may be missing from PATH or be another version. */
 export function carryOnLauncher(deps: LauncherDeps): CarryOnLauncher {
+  return sessionLauncher(deps, "carry-on");
+}
+
+/** Starts `klyro session resume-wait <session> <at>` the same way, for a compact wait. */
+export function resumeWaitLauncher(deps: LauncherDeps): CarryOnLauncher {
+  return sessionLauncher(deps, "resume-wait");
+}
+
+function sessionLauncher(deps: LauncherDeps, command: "carry-on" | "resume-wait"): CarryOnLauncher {
   const bin = fileURLToPath(new URL("../bin.js", import.meta.url));
   return async (session, at) => {
-    const argv = [process.execPath, bin, "session", "carry-on", session, String(at)];
+    const argv = [process.execPath, bin, "session", command, session, String(at)];
     if (deps.detach !== undefined) return deps.detach(argv);
     await detectPlatform({ platform: process.platform, run: deps.run, paths: deps.paths, env: deps.env }).detach(argv);
   };

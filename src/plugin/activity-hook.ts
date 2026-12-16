@@ -1,6 +1,7 @@
 import type { Env } from "../paths.js";
 import { type ActivityInput, recordActivity } from "../sessions/activity.js";
 import { clearFailures } from "../sessions/failures.js";
+import { onStop, updateWait } from "../sessions/wait.js";
 
 /**
  * The hooks that only record a session's activity. They run on every turn end
@@ -52,5 +53,12 @@ export async function runActivityHook(hook: string, env: Env, stdin: string, sta
     if (hook === "stop") await clearFailures(stateDir, session);
   } catch {
     // The portal then shows the transcript's age alone.
+  }
+  if (hook !== "stop") return;
+  try {
+    // The first turn end after `klyro worker waiting` is the one the wait covers.
+    await updateWait(stateDir, session, (wait) => onStop(wait, now));
+  } catch {
+    // A wait that cannot be read or written is left as it is: the nudge or the worker-idle event follows.
   }
 }

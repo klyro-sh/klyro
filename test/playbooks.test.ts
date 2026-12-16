@@ -2318,6 +2318,20 @@ describe("the playbooks on a hook that asks for /compact", () => {
   });
 });
 
+describe("the playbooks on recording a wait (#350)", () => {
+  it("has the worker record what it waits on, listed in the klyro skill's command table and in SPEC.md", async () => {
+    const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+    expect(worker).toContain("run `klyro worker waiting ci`, `review` or `compact`");
+    expect(worker).toContain("klyro worker waiting");
+    const klyro = await readFile(join(pluginDir(), "skills", "klyro", "SKILL.md"), "utf8");
+    const rows = klyro.split("\n").filter((line) => line.startsWith("| "));
+    expect(rows.find((row) => row.includes("klyro worker waiting"))).toContain("`klyro worker waiting <ci|review|compact>`");
+    const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
+    expect(spec).toContain("wait.json");
+    expect(spec).toContain("  - **Waits.**");
+  });
+});
+
 describe("guardBash's GitHub budget count", () => {
   const NOW = Date.UTC(2026, 11, 16, 10, 30, 0);
   const hookLines = async (stateDir: string): Promise<Record<string, unknown>[]> => {

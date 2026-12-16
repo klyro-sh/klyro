@@ -1,0 +1,391 @@
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildProgram } from "../src/cli.js";
+import { type Runner, runProcess } from "../src/exec.js";
+import { readActivity, recordActivity } from "../src/sessions/activity.js";
+import { SessionRegistry } from "../src/sessions/registry.js";
+import { safeGitEnv } from "../src/sessions/safe-git.js";
+import { COMPACT_DONE_LINE, readWait, recordWait, waitFile } from "../src/sessions/wait.js";
+import { FakeClock, tempDir, tempPaths } from "./helpers.js";
+import { EMPTY_SCREEN, TYPED_SCREEN } from "./screen-fixtures.js";
+
+const T0 = Date.UTC(2026, 11, 10, 12, 0, 0);
+const SEC = 1000;
+const MIN = 60_000;
+const S = "klyro-worker-o-r-2";
+const WORKER_ENV = { KLYRO_SESSION: S, KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2" };
+
+/** One clone with a linked worktree, made by real git, shared by the suite. */
+let repo: { repoDir: string; wt: string; head: string };
+
+let repoRoot = "";
+
+beforeAll(async () => {
+  // Not tempDir: that one is removed after each test, and this clone serves the whole suite.
+  repoRoot = await realpath(await mkdtemp(join(tmpdir(), "klyro-wait-")));
+  const root = repoRoot;
+  const repoDir = join(root, "state", "repos", "o", "r");
+  const wt = join(root, "state", "worktrees", "o", "r", "2");
+  const env = { ...safeGitEnv(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const git = async (dir: string, ...args: string[]) => {
+    const result = await runProcess("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { env });
+    expect(result.code, result.stderr).toBe(0);
+    return result.stdout.trim();
+  };
+  await mkdir(repoDir, { recursive: true });
+  await git(repoDir, "init", "-q");
+  await writeFile(join(repoDir, "a.txt"), "one\n");
+  await git(repoDir, "add", ".");
+  await git(repoDir, "commit", "-qm", "one");
+  await git(repoDir, "worktree", "add", "-q", "-b", "klyro/2", wt);
+  repo = { repoDir, wt, head: await git(wt, "rev-parse", "HEAD") };
+});
+
+afterAll(async () => {
+  if (repoRoot !== "") await rm(repoRoot, { recursive: true, force: true });
+});
+
+/**
+ * The CLI with a tmux that shows `screen` and notes what is typed into it,
+ * real git with no owner config, and a fake detached start.
+ */
+async function cli(options: { env?: Record<string, string>; role?: "worker" | "manager" | "none"; screen?: string; worktree?: { repoDir: string; path: string } } = {}) {
+  const paths = await tempPaths();
+  await mkdir(paths.configDir, { recursive: true });
+  await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC" }));
+  const role = options.role ?? "worker";
+  if (role !== "none") {
+    const worktree = options.worktree ?? { repoDir: repo.repoDir, path: repo.wt };
+    await new SessionRegistry(join(paths.stateDir, "sessions.json")).put({
+      name: S,
+      role,
+      ref: role === "worker" ? "o/r#2" : "o/r#1",
+      cwd: worktree.path,
+      startedAt: new Date(T0 - 60 * MIN).toISOString(),
+      ...(role === "worker" ? { worktree: { ...worktree, branch: "klyro/2" }, track: "o/r#1" } : {}),
+    });
+  }
+  const screen = { value: options.screen ?? EMPTY_SCREEN };
+  const alive = { value: true };
+  const sent: string[] = [];
+  const gitCalls: string[][] = [];
+  const run: Runner = async (program, args, runOptions) => {
+    if (program === "tmux") {
+      if (args.includes("list-panes")) return { code: 0, stdout: alive.value ? `${S}|0||${(T0 - 60 * MIN) / SEC}\n` : "", stderr: "" };
+      if (args.includes("capture-pane")) return { code: 0, stdout: screen.value, stderr: "" };
+      if (args.includes("set-buffer")) sent.push(args.at(-1) ?? "");
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    if (program === "git") {
+      gitCalls.push([...args]);
+      return runProcess(program, args, { ...runOptions, env: { ...runOptions?.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const clock = new FakeClock(T0);
+  const detached: string[][] = [];
+  let out = "";
+  const exec = async (args: string[], stdin: object | string = "", env: Record<string, string> = options.env ?? WORKER_ENV) => {
+    out = "";
+    const program = buildProgram({
+      env,
+      paths,
+      clock,
+      run,
+      detach: async (argv) => {
+        detached.push([...argv]);
+      },
+      out: (text) => {
+        out += text;
+      },
+      fail: () => {},
+      interactive: async () => 0,
+      stdin: async () => (typeof stdin === "string" ? stdin : JSON.stringify(stdin)),
+    });
+    program.exitOverride();
+    await program.parseAsync(["node", "klyro", ...args]);
+    return out;
+  };
+  const wait = () => readWait(paths.stateDir, S);
+  const hook = (name: string, input: object = {}) => exec(["hook", name], { transcript_path: "/p/t.jsonl", ...input });
+  return { exec, hook, wait, paths, clock, sent, detached, screen, alive, gitCalls, dir: paths.stateDir };
+}
+
+type Cli = Awaited<ReturnType<typeof cli>>;
+
+const stoppedWait = async (k: Cli, on: "ci" | "review" | "compact", extra: object = {}) => {
+  await recordWait(k.dir, S, { on, at: k.clock.now(), ...(on !== "compact" ? { head: repo.head } : {}) });
+  await k.hook("stop");
+  const wait = await k.wait();
+  expect(wait?.stoppedAt).toBe(k.clock.now());
+  if (Object.keys(extra).length > 0) await writeFile(waitFile(k.dir, S), JSON.stringify({ ...wait, ...extra }));
+};
+
+describe("klyro worker waiting", () => {
+  it("records a ci wait with the worktree's head, and says to end the turn", async () => {
+    const k = await cli();
+    const out = await k.exec(["worker", "waiting", "ci"]);
+    expect(out).toBe("Recorded: you wait on ci. End your turn now; Klyro tells you when to carry on.\n");
+    expect(await k.wait()).toEqual({ version: 1, on: "ci", at: T0, head: repo.head });
+    expect(JSON.parse(await readFile(join(k.dir, "sessions", S, "wait.json"), "utf8"))).toMatchObject({ on: "ci", at: T0, head: repo.head });
+    // Klyro's checked git: it names the clone's folder and the worktree.
+    expect(k.gitCalls.some((a) => a.some((x) => x.startsWith("--git-dir=")) && a.includes("rev-parse"))).toBe(true);
+  });
+
+  it("records review with a head and compact without one", async () => {
+    const k = await cli();
+    expect(await k.exec(["worker", "waiting", "review"])).toContain("Recorded: you wait on review.");
+    expect(await k.wait()).toMatchObject({ on: "review", head: repo.head });
+    expect(await k.exec(["worker", "waiting", "compact"])).toContain("Recorded: you wait on compact.");
+    expect(await k.wait()).toEqual({ version: 1, on: "compact", at: T0 });
+  });
+
+  it("runs only inside a worker session with a worker record, and then writes or reads no wait", async () => {
+    const refused = /runs only inside a Klyro worker session/;
+    const cases: Array<[Parameters<typeof cli>[0], Record<string, string>]> = [
+      [{}, { ...WORKER_ENV, KLYRO_ROLE: "manager" }],
+      [{}, { KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2" }],
+      [{ role: "none" }, WORKER_ENV],
+      [{ role: "manager" }, WORKER_ENV],
+    ];
+    for (const [options, env] of cases) {
+      const k = await cli(options);
+      // A broken wait.json would read as no wait; it must stay untouched.
+      await mkdir(join(k.dir, "sessions", S), { recursive: true });
+      await writeFile(waitFile(k.dir, S), "untouched");
+      await expect(k.exec(["worker", "waiting", "ci"], "", env)).rejects.toThrow(refused);
+      expect(await readFile(waitFile(k.dir, S), "utf8")).toBe("untouched");
+      expect(k.gitCalls).toEqual([]);
+    }
+  });
+
+  it("refuses a wait that is not ci, review or compact", async () => {
+    const k = await cli();
+    await expect(k.exec(["worker", "waiting", "soon"])).rejects.toThrow(/ci, review or compact/);
+    expect(await k.wait()).toBeUndefined();
+  });
+
+  it("refuses when the worktree's HEAD cannot be read, and writes nothing", async () => {
+    const k = await cli({ worktree: { repoDir: repo.repoDir, path: join(await tempDir(), "elsewhere") } });
+    await expect(k.exec(["worker", "waiting", "ci"])).rejects.toThrow(/could not read your worktree's HEAD/);
+    await expect(readFile(waitFile(k.dir, S), "utf8")).rejects.toThrow(/ENOENT/);
+  });
+
+  it("reads a broken wait.json as no wait", async () => {
+    const k = await cli();
+    await mkdir(join(k.dir, "sessions", S), { recursive: true });
+    for (const text of ["{not json", JSON.stringify({ version: 1, on: "soon", at: 1 }), JSON.stringify({ version: 1, on: "ci", at: 1, head: "HEAD" })]) {
+      await writeFile(waitFile(k.dir, S), text);
+      expect(await k.wait()).toBeUndefined();
+    }
+  });
+});
+
+describe("the hooks keep a wait to its turn", () => {
+  it("stop sets stoppedAt on a wait that has none", async () => {
+    const k = await cli();
+    await recordWait(k.dir, S, { on: "ci", at: T0, head: repo.head });
+    k.clock.advance(MIN);
+    await k.hook("stop");
+    expect(await k.wait()).toEqual({ version: 1, on: "ci", at: T0, head: repo.head, stoppedAt: T0 + MIN });
+  });
+
+  it("stop deletes a ci wait from an earlier turn", async () => {
+    const k = await cli();
+    await stoppedWait(k, "ci");
+    await k.hook("stop");
+    expect(await k.wait()).toBeUndefined();
+  });
+
+  it("stop keeps a stopped compact wait until its line is sent", async () => {
+    const k = await cli();
+    await stoppedWait(k, "compact");
+    k.clock.advance(MIN);
+    await k.hook("stop");
+    expect(await k.wait()).toMatchObject({ on: "compact", stoppedAt: T0 });
+    await writeFile(waitFile(k.dir, S), JSON.stringify({ ...(await k.wait()), sentAt: T0 + MIN }));
+    await k.hook("stop");
+    expect(await k.wait()).toBeUndefined();
+  });
+
+  it("stop with a broken or unreadable wait.json leaves it, exits cleanly and still records the stop", async () => {
+    const k = await cli();
+    await mkdir(join(k.dir, "sessions", S), { recursive: true });
+    await writeFile(waitFile(k.dir, S), "{broken");
+    expect(await k.hook("stop")).toBe("");
+    expect(await readFile(waitFile(k.dir, S), "utf8")).toBe("{broken");
+    expect((await readActivity(k.dir, S))?.event).toBe("stop");
+
+    const j = await cli();
+    // A folder where the file should be: it can be neither read nor written.
+    await mkdir(waitFile(j.dir, S), { recursive: true });
+    await recordActivity(j.dir, S, { event: "prompt" }, T0 - MIN);
+    expect(await j.hook("stop")).toBe("");
+    expect((await readActivity(j.dir, S))?.event).toBe("stop");
+  });
+
+  it("a typed prompt deletes the wait", async () => {
+    const k = await cli();
+    await stoppedWait(k, "review");
+    await k.hook("prompt", { prompt: "go on" });
+    expect(await k.wait()).toBeUndefined();
+  });
+
+  it("the prompt /compact keeps a compact wait and marks it", async () => {
+    const k = await cli();
+    await stoppedWait(k, "compact");
+    await k.hook("prompt", { prompt: "  /compact \n" });
+    expect(await k.wait()).toMatchObject({ on: "compact", stoppedAt: T0, compactPrompt: true });
+  });
+
+  it("a stopped ci wait outlives a /compact turn, which then clears compactPrompt", async () => {
+    const k = await cli();
+    await stoppedWait(k, "ci");
+    await k.hook("prompt", { prompt: "/compact" });
+    expect(await k.wait()).toMatchObject({ compactPrompt: true });
+    k.clock.advance(MIN);
+    await k.hook("stop");
+    expect(await k.wait()).toEqual({ version: 1, on: "ci", at: T0, head: repo.head, stoppedAt: T0 });
+    // The next turn end is a new turn: the wait is gone.
+    await k.hook("stop");
+    expect(await k.wait()).toBeUndefined();
+  });
+
+  it("session-start from a compaction notes compactedAt and starts one detached resume-wait", async () => {
+    const k = await cli();
+    await stoppedWait(k, "compact");
+    k.clock.advance(MIN);
+    await k.hook("session-start", { source: "compact" });
+    expect(await k.wait()).toMatchObject({ on: "compact", stoppedAt: T0, compactedAt: T0 + MIN });
+    expect(k.detached).toHaveLength(1);
+    expect(k.detached[0]?.slice(2)).toEqual(["session", "resume-wait", S, String(T0)]);
+  });
+
+  it("session-start starts nothing with no wait, a ci wait, another source, or in a manager", async () => {
+    const none = await cli();
+    await none.hook("session-start", { source: "compact" });
+    const ci = await cli();
+    await stoppedWait(ci, "ci");
+    await ci.hook("session-start", { source: "compact" });
+    expect(await ci.wait()).not.toHaveProperty("compactedAt");
+    const startup = await cli();
+    await stoppedWait(startup, "compact");
+    await startup.hook("session-start", { source: "startup" });
+    expect(await startup.wait()).not.toHaveProperty("compactedAt");
+    const manager = await cli({ env: { KLYRO_SESSION: S, KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1" } });
+    await stoppedWait(manager, "compact");
+    await manager.hook("session-start", { source: "compact" });
+    for (const k of [none, ci, startup, manager]) expect(k.detached).toEqual([]);
+  });
+});
+
+describe("klyro session resume-wait", () => {
+  /** A compact wait through its turn end and its compaction, as the hooks leave it. */
+  const compacted = async (k: Cli) => {
+    await stoppedWait(k, "compact");
+    k.clock.advance(SEC);
+    await k.hook("session-start", { source: "compact" });
+    return T0;
+  };
+  const resume = (k: Cli, at: number | string = T0) => k.exec(["session", "resume-wait", S, String(at)], "", {});
+
+  it("after the full hook sequence, sends the one line once; its prompt then ends the wait", async () => {
+    const k = await cli();
+    await recordWait(k.dir, S, { on: "compact", at: T0 });
+    await k.hook("stop");
+    await k.hook("prompt", { prompt: "/compact" });
+    k.clock.advance(SEC);
+    await k.hook("stop");
+    await k.hook("session-start", { source: "compact" });
+    expect(k.detached).toHaveLength(1);
+    await resume(k);
+    expect(k.sent).toEqual([COMPACT_DONE_LINE]);
+    expect(k.clock.sleeps).toContain(5 * SEC);
+    expect(await k.wait()).toMatchObject({ sentAt: expect.any(Number) });
+    await k.hook("prompt", { prompt: COMPACT_DONE_LINE });
+    expect(await k.wait()).toBeUndefined();
+    await k.hook("session-start", { source: "compact" });
+    expect(k.detached).toHaveLength(1);
+  });
+
+  it("sends the line when the compaction ran only its own hooks and wrote the transcript", async () => {
+    const k = await cli();
+    await recordWait(k.dir, S, { on: "compact", at: T0 });
+    await k.hook("stop");
+    const transcript = join(await tempDir(), "t.jsonl");
+    await writeFile(transcript, `${JSON.stringify({ type: "system", timestamp: new Date(T0 + SEC).toISOString() })}\n`);
+    k.clock.advance(2 * SEC);
+    await k.hook("session-start", { source: "compact", transcript_path: transcript });
+    await resume(k);
+    expect(k.sent).toEqual([COMPACT_DONE_LINE]);
+  });
+
+  it("sends once with the wait unchanged and the session idle, and not a second time", async () => {
+    const k = await cli();
+    await compacted(k);
+    await resume(k);
+    await resume(k);
+    expect(k.sent).toEqual([COMPACT_DONE_LINE]);
+    expect((await k.wait())?.sentAt).toBe(T0 + SEC + 5 * SEC);
+  });
+
+  it("sends nothing once a prompt deleted the wait, or for another wait's time", async () => {
+    const gone = await cli();
+    await compacted(gone);
+    await gone.hook("prompt", { prompt: "go on" });
+    await resume(gone);
+    const stale = await cli();
+    await compacted(stale);
+    await resume(stale, T0 - MIN);
+    expect([...gone.sent, ...stale.sent]).toEqual([]);
+  });
+
+  it("sends nothing after a prompt later than the compaction", async () => {
+    const k = await cli();
+    await compacted(k);
+    await recordActivity(k.dir, S, { event: "prompt" }, T0 + 2 * SEC);
+    await resume(k);
+    expect(k.sent).toEqual([]);
+  });
+
+  it("sends nothing over a typed line, and leaves sentAt unset", async () => {
+    const k = await cli({ screen: TYPED_SCREEN });
+    await compacted(k);
+    await resume(k);
+    expect(k.sent).toEqual([]);
+    expect(await k.wait()).not.toHaveProperty("sentAt");
+  });
+
+  it("refuses a manager session and an <at> that is not whole milliseconds", async () => {
+    const k = await cli({ role: "manager" });
+    await recordWait(k.dir, S, { on: "compact", at: T0 });
+    await writeFile(waitFile(k.dir, S), JSON.stringify({ version: 1, on: "compact", at: T0, stoppedAt: T0, compactedAt: T0 }));
+    await expect(resume(k)).rejects.toThrow(/not a Klyro worker session/);
+    const w = await cli();
+    await expect(resume(w, "1.5")).rejects.toThrow(/whole milliseconds/);
+    expect([...k.sent, ...w.sent]).toEqual([]);
+  });
+
+  it("clears sentAt after a refused send", async () => {
+    const k = await cli();
+    await compacted(k);
+    // tmux no longer lists the session: the send is refused.
+    k.alive.value = false;
+    await resume(k);
+    expect(k.sent).toEqual([]);
+    expect(await k.wait()).toMatchObject({ compactedAt: T0 + SEC });
+    expect(await k.wait()).not.toHaveProperty("sentAt");
+  });
+});
+
+describe("klyro session send", () => {
+  it("types the manager's answer to a worker with an open question, and no carry-on line", async () => {
+    const k = await cli();
+    await recordActivity(k.dir, S, { event: "worker-ask", message: "Which cache?" }, T0 - MIN);
+    await recordWait(k.dir, S, { on: "compact", at: T0 - MIN });
+    await k.exec(["session", "send", S, "Use", "disk."], "", { KLYRO_SESSION: "klyro-manager-o-r-1", KLYRO_ROLE: "manager" });
+    expect(k.sent).toEqual(["Use disk."]);
+  });
+});

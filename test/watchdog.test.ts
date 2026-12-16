@@ -472,6 +472,7 @@ describe("stall watchdog in the clerk run", () => {
     w.linked.set(2, [pull(9)]);
     w.worker({ state: "idle", since: w.t0 - MIN }, "all done");
     await w.run();
+    await nudged(w, w.t0 - MIN);
     w.at(2 * M + MIN);
     await w.run();
     const s = await w.state();
@@ -734,7 +735,16 @@ async function reviewWorld(options: Parameters<typeof world>[0] = {}) {
   w.linked.set(2, [pull(9)]);
   w.worker({ state: "idle", since: w.t0 - MIN }, "all done");
   await w.run();
+  // These tests are about the watchdog's own message: the clerk's one nudge for this idle spell is taken as sent (test/worker-wait.test.ts covers it).
+  await nudged(w, w.t0 - MIN);
   return w;
+}
+
+/** Marks the clerk's nudge for the worker's idle spell from `since` as sent, so the watchdog's own fixes show alone. */
+async function nudged(w: World, since: number) {
+  const s = await w.state();
+  s.sent[`nudge:${WORKER}:${since}`] = w.clock.now();
+  await new ClerkStateStore(join(w.dir, "clerk.json")).write(s, w.clock.now());
 }
 
 const stallEvents = async (w: World) => (await w.events.read(parseTicketRef(TRACK))).filter((e) => e.type === "stall");
@@ -764,6 +774,22 @@ async function seedFixes(w: World, fixes: Array<Partial<StallFix>>) {
 }
 
 describe("stall watchdog automatic fixes", () => {
+  it("sends no review-finding message in a run where the clerk nudged the worker, and sends it on the next", async () => {
+    const w = await world();
+    w.track.tickets = [ticket(2, "review")];
+    w.linked.set(2, [pull(9)]);
+    w.worker({ state: "idle", since: w.t0 - MIN }, "all done");
+    await w.run();
+    w.at(M);
+    await w.run();
+    expect(w.sent.map((m) => m.text.slice(0, 40))).toEqual(["Klyro: you have been idle for 16 minutes"]);
+    expect(await stallEvents(w)).toEqual([]);
+    expect((await w.state()).stallFixes).toEqual([]);
+    w.at(M + MIN);
+    await w.run();
+    expect(w.sent.map((m) => m.text)).toEqual([expect.stringContaining("Klyro: you have been idle"), fixMessage(16)]);
+  });
+
   it("messages a worker idle on changes requested at the threshold, not a minute before, tells the manager and logs both", async () => {
     const w = await reviewWorld();
     w.at(M - MIN);
@@ -826,7 +852,8 @@ describe("stall watchdog automatic fixes", () => {
     await w.run();
     w.at(3 * M + 2 * MIN);
     await w.run();
-    expect(w.sent).toHaveLength(1);
+    // The new idle spell gets the clerk's one nudge; the watchdog sends no second message on this head.
+    expect(w.sent.map((m) => m.text.slice(0, 40))).toEqual([fixMessage(15).slice(0, 40), "Klyro: you have been idle for 15 minutes"]);
     expect(await stallEvents(w)).toHaveLength(1);
   });
 

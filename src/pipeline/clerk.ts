@@ -5,6 +5,8 @@ import type { EventBus, NewEvent } from "../events/bus.js";
 import type { CheckRunSummary, CiRun, LinkedPull, ReviewDecision } from "../codehost/codehost.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity } from "../sessions/activity.js";
+import { typedPromptText } from "../sessions/screen-redact.js";
+import { checksDoneLine, nudgeLine, readWait, reviewLine, updateWait, type Wait } from "../sessions/wait.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import type { SessionRestore } from "../sessions/restore.js";
 import { activityText, duration } from "../web/shared.js";
@@ -349,12 +351,12 @@ export class Clerk {
     }
     const left = sessions.filter((s) => !stopped.has(s.record.name));
     const trackNames = entries.map((e) => formatTicketRef(e.ref));
-    await this.watchSessions(state, report, left, trackNames);
+    const told = await this.watchSessions(state, report, left, trackNames);
     // Folder-trust questions: local inputs only, so they run when GitHub cannot be reached.
     await watchTrust(this.deps, state, report, left, trackNames);
     // Stalled sessions: local inputs and this run's reads only, so it runs when GitHub cannot be reached.
     const watched = entries.map((e) => ({ name: formatTicketRef(e.ref), paused: e.switches.paused }));
-    await watchStalls(this.deps, state, report, left, watched, facts);
+    await watchStalls(this.deps, state, report, left, watched, facts, told);
     if (this.deps.dryRun !== true) await this.deps.state.write(state, this.deps.clock.now());
     return report;
   }
@@ -398,8 +400,10 @@ export class Clerk {
    * manager and the worker. A worker question is already an event
    * (`klyro worker ask`); it is raised when left unanswered.
    */
-  private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[]): Promise<void> {
+  private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[]): Promise<Set<string>> {
     const now = this.deps.clock.now();
+    /** Workers that got a carry-on line or a nudge this run: no event, no escalation, and no watchdog message for them this run. */
+    const lined = new Set<string>();
     const pending = new Map<string, Array<{ key: string; event: NewEvent }>>();
     // The worker entries are rebuilt below; the clerk's own (a merge question that failed) stay.
     for (const [key, entry] of Object.entries(state.escalated)) if (entry.session !== CLERK_SESSION) delete state.escalated[key];
@@ -410,6 +414,10 @@ export class Clerk {
       const info = state.tickets[t.toLowerCase()];
       const track = tracks.find((name) => name.toLowerCase() === (info?.track ?? worker.record.track ?? "").toLowerCase());
       if (track === undefined || info?.closed === true) continue;
+      if (activity.state === "idle" && info !== undefined && (await this.carryOnOrNudge(state, report, worker, activity, info))) {
+        lined.add(worker.record.name);
+        continue;
+      }
       // Waiting in the background for its PR's checks is how a worker should wait: not idle.
       const building = info?.status === "working" && !info.ciPending;
       const cause = causeOf(activity.state, building);
@@ -448,6 +456,103 @@ export class Clerk {
         report.notes.push(`${track}: session events could not be written (${(error as Error).message}); retried next run`);
       }
     }
+    return lined;
+  }
+
+  /**
+   * An idle worker: sends the one line its recorded wait is due (the checks
+   * on its head finished, or a review newer than the wait asks for changes),
+   * or else, idle REPORT_AFTER_MS with no wait while its ticket is being built
+   * or has changes requested, one nudge per idle spell. Each reads the screen
+   * right before it writes anything and sends nothing over a typed line.
+   * Fixed text and Klyro-made refs only. True when a line went out (or would,
+   * in a dry run): the worker then gets no event this run.
+   */
+  private async carryOnOrNudge(state: ClerkState, report: ClerkReport, worker: SessionView, activity: SessionActivity, info: ClerkState["tickets"][string]): Promise<boolean> {
+    const name = worker.record.name;
+    const now = this.deps.clock.now();
+    const dry = this.deps.dryRun === true;
+    let wait: Wait | undefined;
+    try {
+      wait = await readWait(this.deps.stateDir, name);
+    } catch {
+      wait = undefined;
+    }
+    const screenClear = async () => {
+      const screen = await this.deps.sessions.readScreen(name, { styles: true });
+      return screen !== undefined && typedPromptText(screen) === undefined;
+    };
+    if (wait !== undefined && wait.stoppedAt !== undefined && wait.sentAt === undefined && wait.on !== "compact") {
+      const line = this.carryOnLine(state, wait, info);
+      if (line === undefined) return false;
+      if (dry) {
+        report.actions.push(`would tell ${name} to carry on (${wait.on})`);
+        return true;
+      }
+      if (!(await screenClear())) return false;
+      const at = wait.at;
+      let claimed = false;
+      await updateWait(this.deps.stateDir, name, (current) => {
+        if (current.at !== at || current.sentAt !== undefined) return undefined;
+        claimed = true;
+        return { ...current, sentAt: now };
+      }).catch(() => undefined);
+      if (!claimed) return false;
+      try {
+        await this.deps.sessions.send(name, line);
+      } catch (error) {
+        await updateWait(this.deps.stateDir, name, (current) => {
+          if (current.at !== at || current.sentAt !== now) return undefined;
+          const { sentAt: _, ...rest } = current;
+          return rest;
+        }).catch(() => undefined);
+        report.notes.push(`${name}: carry-on not sent (${errorReason(error)})`);
+        return false;
+      }
+      report.actions.push(`tell ${name} to carry on (${wait.on})`);
+      return true;
+    }
+    // A wait that covers this turn end holds the nudge back, unless it is a compaction that is done.
+    if (wait?.stoppedAt !== undefined && !(wait.on === "compact" && wait.compactedAt !== undefined)) return false;
+    if (now - activity.since < REPORT_AFTER_MS) return false;
+    const building = info.status === "working" && !info.ciPending;
+    const fixing = info.status === "review" && info.pull?.changesRequested === true;
+    if (!building && !fixing) return false;
+    const key = `nudge:${name.toLowerCase()}:${activity.since}`;
+    if (state.sent[key] !== undefined) return false;
+    // The watchdog already told it to settle the findings in this idle spell.
+    if (fixing && state.stallFixes.some((f) => f.cause === "review-finding" && f.action === "message" && f.session.toLowerCase() === name.toLowerCase() && f.at >= activity.since)) {
+      return false;
+    }
+    if (!(await screenClear())) return false;
+    if (dry) {
+      report.actions.push(`would nudge ${name}`);
+      return true;
+    }
+    try {
+      await this.deps.sessions.send(name, nudgeLine(Math.floor((now - activity.since) / 60_000), worker.record.ref, info.status));
+    } catch (error) {
+      report.notes.push(`${name}: nudge not sent (${errorReason(error)})`);
+      return false;
+    }
+    state.sent[key] = now;
+    report.actions.push(`nudge ${name}`);
+    return true;
+  }
+
+  /** The line a stopped ci or review wait is due, from the ticket as last read; undefined while it is not due. */
+  private carryOnLine(state: ClerkState, wait: Wait, info: ClerkState["tickets"][string]): string | undefined {
+    const pull = info.pull;
+    if (pull === undefined) return undefined;
+    const key = pull.pr.toLowerCase();
+    if (wait.on === "ci") {
+      return wait.head === pull.head && state.sent[`checks-done:${key}:${pull.head}`] !== undefined ? checksDoneLine(pull.pr) : undefined;
+    }
+    if (!pull.changesRequested) return undefined;
+    const seen = state.reviewSeen[key];
+    if (seen === undefined) return undefined;
+    const reviewAt = seen.reviewAt === "" ? Number.NaN : Date.parse(seen.reviewAt);
+    return seen.markAt > wait.at || reviewAt > wait.at ? reviewLine(pull.pr) : undefined;
   }
 }
 
@@ -648,6 +753,8 @@ export class TrackRun {
         );
       known.pull = { pr: formatChangeRef(open.ref), head: open.headSha, approved: open.approvedAtHead, changesRequested: open.reviewDecision === "changes_requested" || reviewFailed };
     }
+    // A worker's ci wait on this head is due once its checks are done, passed or failed.
+    if (open.checks === "success" || open.checks === "failure") this.state.sent[`checks-done:${formatChangeRef(open.ref).toLowerCase()}:${open.headSha}`] ??= this.now;
     if (open.draft) return;
 
     const pr = formatChangeRef(open.ref);

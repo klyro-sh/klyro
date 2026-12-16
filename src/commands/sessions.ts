@@ -13,7 +13,9 @@ import { type Role, SessionRegistry } from "../sessions/registry.js";
 import { SessionError, type SessionView } from "../sessions/service.js";
 import { peekText } from "../sessions/screen-redact.js";
 import { activityText } from "../web/shared.js";
-import { guardRepo, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
+import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
+import { typedPromptText } from "../sessions/screen-redact.js";
+import { COMPACT_DONE_LINE, readWait, recordWait, updateWait, WAIT_KINDS, type Wait, type WaitKind } from "../sessions/wait.js";
 import type { CommandIo } from "./tracks.js";
 import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, type TicketRef } from "../refs.js";
 
@@ -96,6 +98,14 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
     });
 
   session
+    .command("resume-wait <session> <at>")
+    .description("Tell a worker whose compaction is done to carry on, for its compact wait recorded at <at> (epoch ms); the session-start hook starts this")
+    .action(async (name: string, at: string) => {
+      if (!/^\d+$/.test(at)) throw new InvalidRequest("<at> must be the wait's time in whole milliseconds");
+      await resumeWait(deps, name, Number(at));
+    });
+
+  session
     .command("peek <session>")
     .description("Print the last lines of a session's screen")
     .option("--lines <n>", "how many lines", "40")
@@ -171,6 +181,52 @@ async function carryOn(deps: ContextDeps, name: string, at: number): Promise<voi
   }
 }
 
+/** How long `resume-wait` lets a compaction's own hooks and output settle before it reads the wait again. */
+export const RESUME_WAIT_MS = 5_000;
+
+/**
+ * Sends the one line that ends a compact wait: the worker's compaction is
+ * done. It sends nothing once the wait changed or was answered, a prompt
+ * began a turn after the compaction, or the screen cannot be read or shows a
+ * typed line. `sentAt` is written before the send, so two runs send once.
+ */
+async function resumeWait(deps: ContextDeps, name: string, at: number): Promise<void> {
+  const clock = deps.clock ?? systemClock;
+  const record = await new SessionRegistry(join(deps.paths.stateDir, "sessions.json")).get(name);
+  if (record?.role !== "worker") throw new Refusal(`${name} is not a Klyro worker session`);
+  const due = (wait: Wait | undefined): wait is Wait & { compactedAt: number } =>
+    wait !== undefined && wait.on === "compact" && wait.at === at && wait.stoppedAt !== undefined && wait.compactedAt !== undefined && wait.sentAt === undefined;
+  if (!due(await readWait(deps.paths.stateDir, name))) return;
+  await clock.sleep(RESUME_WAIT_MS);
+  const wait = await readWait(deps.paths.stateDir, name);
+  if (!due(wait)) return;
+  // A prompt after the compaction started a turn; the compaction's own transcript writes do not count.
+  const activity = await readActivity(deps.paths.stateDir, name).catch(() => undefined);
+  if (activity?.event === "prompt" && Date.parse(activity.at) > wait.compactedAt) return;
+  const service = await createSessionService(deps);
+  const screen = await service.readScreen(name, { styles: true });
+  if (screen === undefined || typedPromptText(screen) !== undefined) return;
+  const sentAt = clock.now();
+  let claimed = false;
+  await updateWait(deps.paths.stateDir, name, (current) => {
+    if (!due(current)) return undefined;
+    claimed = true;
+    return { ...current, sentAt };
+  });
+  if (!claimed) return;
+  try {
+    await service.send(name, COMPACT_DONE_LINE);
+  } catch (error) {
+    // Not sent: a later compaction or the nudge tries again.
+    await updateWait(deps.paths.stateDir, name, (current) => {
+      if (current.at !== at || current.sentAt !== sentAt) return undefined;
+      const { sentAt: _, ...rest } = current;
+      return rest;
+    }).catch(() => undefined);
+    if (!(error instanceof SessionError)) throw error;
+  }
+}
+
 function formatView(v: SessionView, now: number): string {
   const state = v.state === "exited" && v.exitCode !== undefined ? `exited ${v.exitCode}` : v.state;
   const doing = v.activity !== undefined && v.state !== "exited" && v.state !== "gone" ? `  (${activityText(activityJson(v.activity), now)})` : "";
@@ -241,6 +297,14 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
     });
 
   worker
+    .command("waiting <on>")
+    .description("Record what you wait on before ending your turn: ci, review or compact; Klyro tells you when to carry on (push first)")
+    .action(async (on: string) => {
+      const recorded = await recordWorkerWait(deps, on);
+      print(`Recorded: you wait on ${recorded.on}. End your turn now; Klyro tells you when to carry on.`);
+    });
+
+  worker
     .command("fetch")
     .description("Fetch origin's branches over HTTPS with gh's sign-in; then rebase as its own command")
     .action(async () => {
@@ -272,6 +336,39 @@ async function checkCompactCaller(deps: Pick<ContextDeps, "env" | "paths">, svc:
   const targetTrack = view.record.role === "manager" ? view.record.ref : view.record.role === "worker" ? view.record.track : undefined;
   if (targetTrack === undefined || !sameTicket(parseTicketRef(targetTrack), parseTicketRef(record.ref))) {
     throw new Refusal(`${view.record.name} is not a session of your track`);
+  }
+}
+
+/**
+ * `klyro worker waiting <on>`: records the wait for the worker session the
+ * environment names, which must have a worker record. For ci and review it
+ * keeps the worktree's HEAD, read through Klyro's checked git.
+ */
+async function recordWorkerWait(deps: ContextDeps, on: string): Promise<Wait> {
+  const refused = "`klyro worker waiting` runs only inside a Klyro worker session";
+  const session = deps.env.KLYRO_SESSION;
+  if (deps.env.KLYRO_ROLE !== "worker" || session === undefined || session === "") throw new Refusal(refused);
+  const record = await new SessionRegistry(join(deps.paths.stateDir, "sessions.json")).get(session);
+  if (record?.role !== "worker") throw new Refusal(refused);
+  if (!(WAIT_KINDS as readonly string[]).includes(on)) throw new InvalidRequest(`<on> is ci, review or compact, not "${on.slice(0, 40)}"`);
+  const kind = on as WaitKind;
+  const now = (deps.clock ?? systemClock).now();
+  if (kind === "compact") return recordWait(deps.paths.stateDir, session, { on: kind, at: now });
+  const head = record.worktree !== undefined ? await worktreeHead(deps, record.worktree) : undefined;
+  if (head === undefined) throw new Refusal("could not read your worktree's HEAD; nothing was recorded");
+  return recordWait(deps.paths.stateDir, session, { on: kind, at: now, head });
+}
+
+/** The commit a worker's worktree is on, read with Klyro's checked git; undefined when it cannot be read. */
+async function worktreeHead(deps: Pick<ContextDeps, "run">, worktree: { readonly repoDir: string; readonly path: string }): Promise<string | undefined> {
+  try {
+    const opened = await openWorktree(deps.run, worktree.repoDir, worktree.path);
+    if ("problem" in opened) return undefined;
+    const result = await opened.git(["rev-parse", "--verify", "HEAD^{commit}"]);
+    const head = result.stdout.trim();
+    return result.code === 0 && /^[0-9a-f]{40}$/.test(head) ? head : undefined;
+  } catch {
+    return undefined;
   }
 }
 

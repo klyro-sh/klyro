@@ -172,6 +172,8 @@ It reaches the manager as a `worker-question` event. Keep working on what does n
 
 Klyro watches your session: a permission prompt left waiting, a turn that ends while the ticket is still being built, or a long silence is reported to the manager, and then to the owner. So end a turn only when the PR is ready, after `klyro worker ask`, while the PR waits on review, or while your PR's checks run and a blocking command waits for them in the background (`klyro worker wait-review`), as the rules say. A turn that ends with no PR, or with a draft PR whose checks are done, is reported.
 
+When you end your turn waiting on your PR's checks, its review or a compaction, push first, then run `klyro worker waiting ci`, `review` or `compact`. Klyro then tells you when to carry on. A turn that ends with no recorded wait while the ticket is being built gets one nudge, then goes to your manager.
+
 ## Never
 
 - Merge, enable auto-merge, approve, or push to the default branch.

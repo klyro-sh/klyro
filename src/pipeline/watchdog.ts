@@ -243,8 +243,10 @@ export async function watchStalls(
   sessions: readonly SessionView[],
   tracks: readonly WatchedTrack[],
   facts: ReadonlyMap<string, TrackFacts>,
+  /** Workers the clerk's session watch sent a carry-on line or a nudge this run: no review-finding message for them this run. */
+  told: ReadonlySet<string> = new Set(),
 ): Promise<void> {
-  await new Watchdog(deps, state, report, sessions, tracks, facts).run();
+  await new Watchdog(deps, state, report, sessions, tracks, facts, told).run();
 }
 
 class Watchdog {
@@ -258,6 +260,7 @@ class Watchdog {
     private readonly sessions: readonly SessionView[],
     private readonly tracks: readonly WatchedTrack[],
     private readonly facts: ReadonlyMap<string, TrackFacts>,
+    private readonly told: ReadonlySet<string>,
   ) {
     this.settings = deps.watchdog ?? configSchema.shape.watchdog.parse(undefined);
     this.thresholdMs = this.settings.thresholdMinutes * 60_000;
@@ -348,6 +351,8 @@ class Watchdog {
     const text = stall.ownerOnly ? needsYouText(stall.cause, record.name, Math.floor((this.now - entry.since) / 60_000)) : undefined;
     if (text !== undefined) return this.raise(entry, session, activity, text);
     if (role === "worker" && stall.cause === "review-finding" && ticket?.pull !== undefined) {
+      // The clerk typed a carry-on line or a nudge into it this run: no message and no report until the next run.
+      if (this.told.has(record.name)) return;
       // The message goes first, so the event can say whether it went out.
       const sent = await this.fixReviewFinding(entry, session, activity, ticket.pull);
       entry.fixes = this.pendingMessages(record.name).length;

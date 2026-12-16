@@ -21,6 +21,8 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, MACOS_WAIT_MS, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { QUIET_MS } from "../src/sessions/activity.js";
+import { readWait, recordWait, type Wait, waitFile } from "../src/sessions/wait.js";
+import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./screen-fixtures.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
 import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
@@ -105,13 +107,19 @@ async function world(
   let startError: Error | undefined;
   let stopError: Error | undefined;
   let githubDown = false;
+  /** What readScreen answers (undefined: unreadable), the lines send typed, and an error send throws. */
+  const typing = { screen: undefined as string | undefined, sent: [] as Array<[string, string]>, sendError: undefined as Error | undefined };
   const sessionHost = {
     list: async () => [...sessions],
     // No session here shows the folder-trust prompt; test/clerk-trust.test.ts covers it.
     trustProblems: async () => [{ check: "c" as const, text: "(c) no prompt" }],
     answerTrust: async () => {},
-    readScreen: async () => undefined,
-    send: async () => ({}) as never,
+    readScreen: async () => typing.screen,
+    send: async (name: string, text: string) => {
+      if (typing.sendError !== undefined) throw typing.sendError;
+      typing.sent.push([name, text]);
+      return {} as never;
+    },
     restart: async () => ({ kind: "not-gone" }) as const,
     compact: async () => ({}) as never,
     stop: async (name: string, options: { keepWorktree?: boolean } = {}) => {
@@ -326,6 +334,7 @@ async function world(
     clerkFail,
     clerkConfig,
     eventReads: () => eventReads,
+    typing,
   };
 }
 
@@ -4649,5 +4658,257 @@ describe("events CLI", () => {
     };
     await buildProgram(deps).parseAsync(["node", "klyro", "events", "wait", TRACK]);
     expect(output.split("\n")[0]).toBe("TRIMMED 1001 older events were dropped from the log before they were read");
+  });
+});
+
+describe("clerk: carry-on lines and the nudge", () => {
+  const W = "w-2";
+  const NUDGE = (m: number, ticket = "o/r#2", status = "working") =>
+    `Klyro: you have been idle for ${m} minutes while ${ticket} is ${status}. Carry on with your ticket's next step. If you wait on something, record it with \`klyro worker waiting ci|review|compact\` before you end your turn; if you are stuck, ask with \`klyro worker ask\`.`;
+  const CHECKS = "Klyro: the checks on o/r#10 finished. Carry on with your ticket's next step.";
+  const REVIEW = "Klyro: o/r#10 has a review that asks for changes. Carry on with your ticket's next step.";
+  const worker = (name: string, ref: string, since: number): SessionView => ({
+    record: { name, role: "worker", ref, cwd: "/w", startedAt: new Date(0).toISOString(), track: TRACK },
+    state: "running",
+    activity: { state: "idle", since },
+  });
+  const manager: SessionView = { record: { name: "m-1", role: "manager", ref: TRACK, cwd: "/w", startedAt: new Date(0).toISOString() }, state: "running", activity: { state: "idle", since: 0 } };
+  const idleEvents = async (w: Awaited<ReturnType<typeof world>>) => (await w.log()).filter((e) => e.type === "worker-idle");
+  const saved = async (w: Awaited<ReturnType<typeof world>>) => new ClerkStateStore(join(w.dir, "clerk.json")).read();
+  /** A wait as the hooks leave it after the worker's turn ended. */
+  const stoppedWait = async (w: Awaited<ReturnType<typeof world>>, name: string, wait: Partial<Wait> & Pick<Wait, "on">) => {
+    const at = wait.at ?? w.clock.now();
+    await recordWait(w.dir, name, { on: wait.on, at, ...(wait.on !== "compact" ? { head: wait.head ?? HEAD } : {}) });
+    await writeFile(waitFile(w.dir, name), JSON.stringify({ version: 1, at, stoppedAt: at, ...(wait.on !== "compact" ? { head: HEAD } : {}), ...wait }));
+  };
+
+  /** A working ticket whose draft PR o/r#10 is on HEAD with `checks`, and its idle worker. */
+  const ciWorld = async (checks: string | null = "SUCCESS") => {
+    const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
+    const pull = w.gh.addPull("o/r#10", { closes: ["o/r#2"], isDraft: true, checks });
+    w.typing.screen = EMPTY_SCREEN;
+    w.sessions.push(manager, worker(W, "o/r#2", w.clock.now() - REPORT_AFTER_MS));
+    return { ...w, pull };
+  };
+
+  it("tells an idle worker whose ci wait's head is done once, with no worker-idle event that run", async () => {
+    const w = await ciWorld();
+    await stoppedWait(w, W, { on: "ci" });
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, CHECKS]]);
+    expect(await idleEvents(w)).toEqual([]);
+    expect((await readWait(w.dir, W))?.sentAt).toBe(w.clock.now());
+    // Still idle: the line is not sent again.
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, CHECKS]]);
+  });
+
+  it("marks a head's checks done only when they passed or failed", async () => {
+    for (const [checks, done] of [["SUCCESS", true], ["FAILURE", true], ["PENDING", false], [null, false]] as const) {
+      const w = await ciWorld(checks);
+      await w.clerk().run();
+      expect((await saved(w)).sent[`checks-done:o/r#10:${HEAD}`] !== undefined, String(checks)).toBe(done);
+    }
+  });
+
+  it("sends nothing for a ci wait on another head, or whose head's checks are not done", async () => {
+    const other = await ciWorld();
+    await stoppedWait(other, W, { on: "ci", head: "b".repeat(40) });
+    await other.clerk().run();
+    const none = await ciWorld(null);
+    await stoppedWait(none, W, { on: "ci" });
+    await none.clerk().run();
+    expect([...other.typing.sent, ...none.typing.sent]).toEqual([]);
+    // The stopped wait holds the nudge back too; the worker-idle event goes out as before.
+    expect(await idleEvents(other)).toHaveLength(1);
+  });
+
+  it("sends no carry-on line over a typed line, and leaves sentAt unset", async () => {
+    const w = await ciWorld();
+    w.typing.screen = TYPED_SCREEN;
+    await stoppedWait(w, W, { on: "ci" });
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([]);
+    expect(await readWait(w.dir, W)).not.toHaveProperty("sentAt");
+  });
+
+  it("notes a carry-on send that failed, leaves no sentAt, and sends on the next run", async () => {
+    const w = await ciWorld();
+    await stoppedWait(w, W, { on: "ci" });
+    w.typing.sendError = new Error("w-2 shows a Claude Code menu");
+    const report = await w.clerk().run();
+    expect(report.notes).toContain("w-2: carry-on not sent (w-2 shows a Claude Code menu)");
+    expect(await readWait(w.dir, W)).not.toHaveProperty("sentAt");
+    w.typing.sendError = undefined;
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, CHECKS]]);
+  });
+
+  /** A ticket in review whose PR o/r#10 has changes requested by alice at `reviewAt`, and its idle worker. */
+  const reviewWorld = async (reviewAt: string) => {
+    const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" });
+    const pull = w.gh.addPull("o/r#10", {
+      closes: ["o/r#2"],
+      reviewDecision: "CHANGES_REQUESTED",
+      reviews: [{ state: "CHANGES_REQUESTED", oid: HEAD, by: "alice", id: "R1", at: reviewAt }],
+    });
+    w.typing.screen = EMPTY_SCREEN;
+    return { ...w, pull };
+  };
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  it("tells a worker whose review wait got a newer review once", async () => {
+    const w = await reviewWorld("2026-12-10T10:00:00Z");
+    await w.clerk().run();
+    w.sessions.push(manager, worker(W, "o/r#2", w.clock.now()));
+    await stoppedWait(w, W, { on: "review" });
+    w.clock.advance(REPORT_AFTER_MS);
+    w.pull.reviews = [...w.pull.reviews, { state: "CHANGES_REQUESTED", oid: HEAD, by: "bob", id: "R2", at: iso(w.clock.now()) }];
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, REVIEW]]);
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, REVIEW]]);
+  });
+
+  it("sends nothing for a review wait recorded after the last review", async () => {
+    const w = await reviewWorld("2026-12-10T10:00:00Z");
+    await w.clerk().run();
+    w.sessions.push(manager, worker(W, "o/r#2", w.clock.now()));
+    await stoppedWait(w, W, { on: "review" });
+    w.clock.advance(REPORT_AFTER_MS);
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([]);
+  });
+
+  it("tells a worker whose review came after its wait but before the clerk first saw the PR", async () => {
+    const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" });
+    const waitAt = w.clock.now() - 10 * 60_000;
+    w.gh.addPull("o/r#10", {
+      closes: ["o/r#2"],
+      reviewDecision: "CHANGES_REQUESTED",
+      reviews: [{ state: "CHANGES_REQUESTED", oid: HEAD, by: "alice", id: "R1", at: iso(waitAt + 60_000) }],
+    });
+    w.typing.screen = EMPTY_SCREEN;
+    w.sessions.push(manager, worker(W, "o/r#2", waitAt));
+    await stoppedWait(w, W, { on: "review", at: waitAt });
+    await w.clerk().run();
+    expect((await saved(w)).reviewSeen["o/r#10"]?.markAt).toBe(0);
+    expect(w.typing.sent).toEqual([[W, REVIEW]]);
+  });
+
+  /** A working ticket with no PR, and its worker idle for `minutes`. */
+  const idleWorld = async (minutes = 3, status = "klyro:working") => {
+    const w = await world({ "o/r#2": [status] }, { readyFloor: "0" });
+    w.typing.screen = EMPTY_SCREEN;
+    const since = w.clock.now() - minutes * 60_000;
+    w.sessions.push(manager, worker(W, "o/r#2", since));
+    return { ...w, since };
+  };
+
+  it("nudges a worker idle with no wait once, then sends the worker-idle event on the next run", async () => {
+    const w = await idleWorld();
+    const report = await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, NUDGE(3)]]);
+    expect(report.actions).toContain("nudge w-2");
+    expect(await idleEvents(w)).toEqual([]);
+    expect((await saved(w)).sent[`nudge:w-2:${w.since}`]).toBe(w.clock.now());
+    w.clock.advance(10 * 60_000);
+    await w.clerk().run();
+    expect(w.typing.sent).toHaveLength(1);
+    expect(await idleEvents(w)).toHaveLength(1);
+  });
+
+  it("raises nothing on the nudge run, even with no manager listening", async () => {
+    const w = await idleWorld();
+    w.sessions.splice(0, 1);
+    await w.clerk().run();
+    expect(w.typing.sent).toHaveLength(1);
+    expect(Object.values((await saved(w)).escalated)).toEqual([]);
+  });
+
+  it("sends no worker-idle event for a worker that went back to work after its nudge", async () => {
+    const w = await idleWorld();
+    await w.clerk().run();
+    w.sessions[1] = { ...worker(W, "o/r#2", 0), activity: { state: "working", since: w.clock.now() } };
+    w.clock.advance(10 * 60_000);
+    await w.clerk().run();
+    expect(await idleEvents(w)).toEqual([]);
+  });
+
+  it("nudges a worker whose compaction is done, and one whose screen shows only the grey suggestion", async () => {
+    const compacted = await idleWorld();
+    await stoppedWait(compacted, W, { on: "compact", compactedAt: compacted.clock.now() - 60_000 });
+    await compacted.clerk().run();
+    const grey = await idleWorld();
+    grey.typing.screen = GREY_SCREEN;
+    await grey.clerk().run();
+    expect([...compacted.typing.sent, ...grey.typing.sent]).toEqual([[W, NUDGE(3)], [W, NUDGE(3)]]);
+  });
+
+  it("nudges a worker idle in review with changes requested, and sends it no worker-idle event", async () => {
+    const w = await reviewWorld("2026-12-10T10:00:00Z");
+    w.sessions.push(manager, worker(W, "o/r#2", w.clock.now() - 5 * 60_000));
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, NUDGE(5, "o/r#2", "review")]]);
+    w.clock.advance(10 * 60_000);
+    await w.clerk().run();
+    expect(await idleEvents(w)).toEqual([]);
+  });
+
+  it("does not nudge a worker in review the watchdog already messaged in this idle spell", async () => {
+    const w = await reviewWorld("2026-12-10T10:00:00Z");
+    const since = w.clock.now() - 5 * 60_000;
+    w.sessions.push(manager, worker(W, "o/r#2", since));
+    const s = await saved(w);
+    s.stallFixes.push({ at: since, session: W, track: TRACK, ticket: "o/r#2", pr: "o/r#10", head: HEAD, cause: "review-finding", action: "message", what: "seeded", outcome: "pending" });
+    await new ClerkStateStore(join(w.dir, "clerk.json")).write(s, w.clock.now());
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([]);
+  });
+
+  it("does not nudge over a typed line or an unreadable screen; the worker-idle event goes out instead", async () => {
+    const typed = await idleWorld();
+    typed.typing.screen = TYPED_SCREEN;
+    await typed.clerk().run();
+    const unread = await idleWorld();
+    unread.typing.screen = undefined;
+    await unread.clerk().run();
+    expect([...typed.typing.sent, ...unread.typing.sent]).toEqual([]);
+    expect(await idleEvents(unread)).toHaveLength(1);
+  });
+
+  it("does not nudge a worker whose stopped ci wait has not fired", async () => {
+    const w = await idleWorld();
+    await stoppedWait(w, W, { on: "ci" });
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([]);
+    expect(await idleEvents(w)).toHaveLength(1);
+  });
+
+  it("notes a nudge it could not send, and the worker-idle event goes out on that run", async () => {
+    const w = await idleWorld();
+    w.typing.sendError = new Error("w-2 is gone");
+    const report = await w.clerk().run();
+    expect(report.notes).toContain("w-2: nudge not sent (w-2 is gone)");
+    expect(await idleEvents(w)).toHaveLength(1);
+    expect((await saved(w)).sent[`nudge:w-2:${w.since}`]).toBeUndefined();
+  });
+
+  it("only says what it would send in a dry run", async () => {
+    const w = await world({ "o/r#2": ["klyro:working"], "o/r#3": ["klyro:working"] }, { readyFloor: "0" });
+    w.gh.addPull("o/r#10", { closes: ["o/r#3"], isDraft: true, checks: "SUCCESS" });
+    w.typing.screen = EMPTY_SCREEN;
+    w.sessions.push(manager, worker("w-2", "o/r#2", w.clock.now() - 3 * 60_000), worker("w-3", "o/r#3", w.clock.now() - 3 * 60_000));
+    // A real run first records the head's checks as done, without a wait to act on.
+    await w.clerk().run();
+    w.typing.sent.length = 0;
+    await writeFile(join(w.dir, "clerk.json"), JSON.stringify({ ...(await saved(w)), sent: Object.fromEntries(Object.entries((await saved(w)).sent).filter(([k]) => !k.startsWith("nudge:"))) }));
+    await stoppedWait(w, "w-3", { on: "ci" });
+    const before = await readFile(waitFile(w.dir, "w-3"), "utf8");
+    const report = await w.clerk(true).run();
+    expect(report.actions).toEqual(expect.arrayContaining(["would nudge w-2", "would tell w-3 to carry on (ci)"]));
+    expect(w.typing.sent).toEqual([]);
+    expect(await readFile(waitFile(w.dir, "w-3"), "utf8")).toBe(before);
+    expect(Object.keys((await saved(w)).sent).filter((k) => k.startsWith("nudge:"))).toEqual([]);
   });
 });
