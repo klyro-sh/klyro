@@ -213,7 +213,7 @@ function checkReading(command: string, stripped: string, role: string | undefine
   const pieces = stripped.split(PART_SEPARATORS);
   // Polling GitHub by hand, in every role: a `gh` call in a loop, read over
   // the parts in order, then a fast check watch in each part.
-  const loopReason = ghInLoopReason(pieces, role);
+  const loopReason = ghInLoopReason(stripped, role);
   if (loopReason !== undefined) return loopReason;
   for (let i = 0; i < pieces.length; i += 2) {
     const part = pieces[i] ?? "";
@@ -712,13 +712,14 @@ const GH_WORD = /(?<![A-Za-z0-9_./-])gh[\s·]/;
 
 /**
  * Why a `gh` call in a loop is refused, or undefined. Walks the parts of one
- * reading in order (separators at odd indexes) and keeps a loop depth: `for`
- * and `select` open a loop whose header, at depth 0, is not read; `while` and
- * `until` open one whose condition is read; `done` closes one. Any part read
+ * reading (`stripped`) in order, split as checkReading splits it, and keeps
+ * a loop depth: `for` and `select` open a loop whose header, at depth 0, is
+ * not read; `while` and `until` open one whose condition is read; `done`
+ * closes one. Any part read
  * while a loop is open that calls `gh` is refused. Linear in the command's length.
  */
-export function ghInLoopReason(pieces: readonly string[] | string, role: string | undefined): string | undefined {
-  const parts = typeof pieces === "string" ? pieces.split(PART_SEPARATORS) : pieces;
+export function ghInLoopReason(stripped: string, role: string | undefined): string | undefined {
+  const parts = stripped.split(PART_SEPARATORS);
   let depth = 0;
   for (let i = 0; i < parts.length; i += 2) {
     const command = commandStart(parts[i] ?? "");
