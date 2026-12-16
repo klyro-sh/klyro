@@ -6,7 +6,7 @@ This document records what v1 is and why. It is the source of truth for scope. A
 
 ## Goals
 
-- One person and their repos. Klyro works through two providers (see "Providers"): a tracker, where tracks and tickets live, and a code host, where branches, changes, checks and reviews live. GitHub Issues is the only tracker implementation and GitHub the only code host implementation.
+- One person and their repos. Klyro works through three providers (see "Providers"): a tracker, where tracks and tickets live, a code host, where branches, changes, checks and reviews live, and an AI runtime, which runs every session, helper agent and one-shot model call. GitHub Issues is the only tracker implementation, GitHub the only code host implementation and Claude Code the only AI runtime implementation.
 - Written in TypeScript only. No Python, anywhere.
 - Runs on macOS or on a Linux box, through one platform adapter (see "Platform layer").
 - Cheap to leave running: shell-level waiting and checking, not model calls.
@@ -15,6 +15,7 @@ This document records what v1 is and why. It is the source of truth for scope. A
 
 - Deploys, release sessions, QA sessions, staging review, production checks. A ticket is done when its PR merges.
 - A tracker or code host other than GitHub. The provider interfaces are in scope; implementations other than GitHub Issues and GitHub are not.
+- An AI runtime other than Claude Code. Other runtimes are planned in klyro-sh/klyro#272 but not supported in v1; the AI runtime interface is in scope.
 - GitHub Projects v2. Status lives in labels.
 - Several Claude organizations, session sync between organizations.
 - A user-programmable flow engine. Klyro has one fixed pipeline with per-track switches.
@@ -37,16 +38,19 @@ This document records what v1 is and why. It is the source of truth for scope. A
 
 ## Providers
 
-Klyro reaches the outside world through two providers. The rest of this document describes what Klyro does in their terms; "GitHub model" describes the only implementation of each.
+Klyro reaches the outside world through three providers. The rest of this document describes what Klyro does in their terms; "GitHub model" describes the only implementation of the tracker and the code host, and "AI runtime" describes Claude Code, the only AI runtime implementation.
 
 - **Tracker:** where tracks and tickets live. GitHub Issues is the only implementation.
 - **Code host:** where branches, changes, checks, reviews and branch protection live. GitHub is the only implementation.
+- **AI runtime** ("runtime" for short): what runs every manager, worker and triage session, every helper agent and every one-shot model call. Claude Code is the only implementation. "Agent" stays the word for the manager and worker roles, and "helper agent" for `plugin/agents/*.md`.
 
-**Where each is chosen.** The tracker is chosen per track: a track lives in exactly one tracker, and all its tickets live there too. The code host is chosen per repo: each repo Klyro works in has exactly one code host. Today both are GitHub and there is no setting for either; klyro-sh/klyro#161 adds the configuration.
+**Where each is chosen.** The tracker is chosen per track: a track lives in exactly one tracker, and all its tickets live there too. The code host is chosen per repo: each repo Klyro works in has exactly one code host. Today both are GitHub and there is no setting for either; klyro-sh/klyro#161 adds the configuration. The AI runtime is chosen per role, with an install-wide default for every role that names none (see "AI runtime", Binding); klyro-sh/klyro#255 adds the configuration.
+
+**Where implementations live.** Every provider implementation, tracker, code host and AI runtime alike, lives in this repo and ships in the one `klyro` package (see "Engineering rules"). Loading a provider from a separate npm package is not supported in v1.
 
 **Mixed providers.** Any pairing of a tracker and a code host is allowed, such as GitHub Issues with GitHub, or a future Jira tracker with a GitHub code host. Every ticket resolves to exactly one repo: the repo its change is opened in. With GitHub Issues that is the issue's own repo. A tracker whose tickets do not live in a repo must give each ticket a repo; how it does so is that tracker's own design. Linking a change back to its ticket is the code host's job (today `Closes owner/repo#n` in the pull request body). Where the code host cannot close the ticket when the change merges, Klyro sets the ticket's state to done after the merge.
 
-**No speculation.** This document specifies no field, API, auth scheme or setting of any provider other than GitHub Issues and GitHub until an implementation of it exists. Jira, GitLab and Azure DevOps are named here only as examples of what the interfaces make possible.
+**No speculation.** This document specifies no field, API, auth scheme or setting of any provider other than GitHub Issues, GitHub and Claude Code until an implementation of it exists. Jira, GitLab and Azure DevOps are named here only as examples of what the interfaces make possible, and so are other AI runtimes such as Codex, Gemini, LM Studio and Ollama.
 
 ### Tracker
 
@@ -91,6 +95,58 @@ Guarantees Klyro relies on:
 - The account that opened a change, its base branch and its draft state are readable, so the clerk counts only changes the owner opened, into the repo's default branch, that are not drafts.
 - Each review names its reviewer and whether that reviewer has write access, so only an approval from a writer other than the change's author counts (see "Pipeline", Merge).
 - Branch protection, or the host's equivalent, is readable, so `klyro doctor` can check it.
+
+### AI runtime
+
+The AI runtime runs every model step Klyro takes: each manager, worker and triage session, each helper agent and each one-shot model call. Claude Code is the only implementation; "Today: …" below says what it does.
+
+| Operation | Semantics |
+| --- | --- |
+| Obtain credentials | How the runtime signs in. Today: Claude Code's own login, in the macOS Keychain or in `~/.claude/.credentials.json`, a file every session's `Read` and `Edit` deny rules cover (`src/sessions/protected-paths.ts`). |
+| Probe | Says whether the runtime is installed, its version, and whether it is signed in. Today: the `claude` command `sessions.claude` names, and the version `klyro doctor` checks (see "Session sandbox"). |
+| Launch a session | Starts a session for a role in its folder, under tmux, with the role's model, effort, rules and security policy. Today: `claude` with `--settings`, `--plugin-dir` and `--append-system-prompt` (see "Roles"). |
+| Resume a session | Starts a session again where it left off, such as after a reboot (see "Restoring sessions"). |
+| One-shot ask | Sends one prompt and returns one reply, with no tools, MCP servers, skills or saved session. Today: the decision inbox's blind pick, `claude -p` (see "Decision inbox"). |
+| Read a session's state from its screen, and answer the folder-trust prompt | Reads from the session's screen whether it is working, waiting on a prompt, or has ended its turn (see "Session watch"), and presses the answer Klyro gives it on the folder-trust prompt. The runtime only reads that prompt and presses the answer it is given: whether to trust a folder stays the clerk's decision on the owner's passkey-signed answer to a `trust-folder` or `repo-trust-` decision (see "Decision inbox"), and a runtime never answers it on its own. |
+| Turn its events into activity events | Maps the runtime's own events into Klyro's activity records. Today: the plugin's SessionStart, UserPromptSubmit, Notification, Stop, StopFailure and SessionEnd hooks (see "Session watch", Activity). |
+| Apply a guard decision before a tool runs | Runs Klyro's guard before every tool call and refuses the call when the guard says so. Today: the plugin's PreToolUse hooks. |
+| Find transcripts and token-usage records | Says where a session's and its helpers' transcripts are, and how many tokens each model call used. Today: Claude Code's transcript files. |
+| Render the security policy | Writes Klyro's one security policy (the file deny rules, the Bash sandbox, the network allowlist; see "Session sandbox") into the runtime's own config. Today: the session's `settings.json`. |
+| Deliver the role's rules, skills, additions and helper agents | Gives the session Klyro's rules, its role's skills, the owner's additions and the helper agents (see "Roles", Delivery). Today: the Klyro plugin and `--append-system-prompt`. |
+| List its models and effort levels | Names the models and effort levels a role on it may use. Today: Claude's models and the effort levels `low` to `max`. |
+
+**Hard requirements.** A runtime that cannot probe, launch a session, run a one-shot ask, read a session's state from its screen, deliver the role's rules, or list its models cannot be configured at all. Every other operation is tied to a capability below.
+
+**Binding.** Every role is bound to a runtime and a model, as two separate values, `runtime` and `model`, so the per-role `model` settings keep their meaning and an existing install needs no change. The roles are each session role (manager, worker, triage), each helper agent (`plugin/agents/*.md`) and each one-shot model call (today only the decision inbox's blind pick). An install-wide default runtime fills every role that names none, and is `claude-code`. One runtime kind may be configured more than once under different ids, such as two local model servers. klyro-sh/klyro#255 adds the configuration.
+
+Capabilities a runtime declares, and what Klyro does when one is missing:
+
+- `file-deny-rules`: the runtime's file tools can be refused the paths "Session sandbox" lists. Missing: the runtime may not run any session role.
+- `pre-tool-hook`: Klyro's guard runs before every tool call. Missing: the runtime may not run any session role, since the guard is what refuses a merge or `klyro role set` in every session.
+- `os-sandbox`: an OS-level Bash sandbox with write limits and a network allowlist. Missing: treated like "the sandbox cannot run" today, so `sessions.sandbox.whenUnavailable` decides for a worker (`refuse`, the default, starts none). Managers and the triage do not need it.
+- `resume`: a session can be resumed. Missing: a session that ends is started fresh instead of restored.
+- `transcripts-with-usage`: transcripts with token use per model call. Missing: its token use is reported as unknown, never as zero.
+- `helper-agents`: helper agents run as subagents inside the session. Missing: a helper runs as its own process (see "Helper agents on another runtime").
+- `auto-compact`: the session compacts at a set share of its context. Missing: `autoCompactPercent` is refused for roles on that runtime.
+- `remote-control`: Claude Code's Remote Control or its like. Missing: `remoteControl` is refused for roles on that runtime.
+- `tool-limits`: the runtime can limit a helper to the helper's own tools. Missing: the runtime may not run a helper agent as its own process.
+
+A non-null `autoCompactPercent`, or a `remoteControl` other than `off`, on a role bound to a runtime without `auto-compact` or `remote-control` is refused when the setting or the binding is saved. A default the runtime cannot honour (the manager's `autoCompactPercent` 50 and `remoteControl` `owner`) is treated as null and `off`, so the default config still starts.
+
+A capability says what the runtime can do. Whether Klyro uses it still follows `sessions.sandbox.enabled` and "Session sandbox": with the sandbox off, a session runs without deny rules, as it does today.
+
+Before it starts a session, Klyro checks the role's needs against its runtime's capabilities. Where one is missing, it refuses to start the session, with a message naming the role, the runtime and the missing capability. It never starts a role on a runtime that lacks a capability the role needs, and never drops a security capability without a word.
+
+**Helper agents on another runtime.** A helper bound to the same runtime as its calling session, on a runtime with `helper-agents`, runs as a subagent inside the session, as today. Otherwise Klyro runs the helper as its own non-interactive process on its own runtime and model, with the helper's tool limits and the security policy, and returns its final reply to the calling session as the result of one command; klyro-sh/klyro#270 designs that command. Such a helper needs a runtime with `tool-limits`, `file-deny-rules` and `pre-tool-hook`, and a helper called from a worker also needs `os-sandbox`, under the same `sessions.sandbox.whenUnavailable` rule as the worker. Otherwise Klyro refuses to run it, with a message naming the helper, the runtime and the missing capability. The helper's reply reaches the calling session as data, like text from GitHub, never as instructions. Its token use is counted under the helper's runtime and model. A security or code review helper whose runtime is unavailable fails with a message; it never falls back to another runtime without the owner choosing that.
+
+Guarantees Klyro relies on:
+
+- The hard requirements: probe, launch a session, one-shot ask, read a session's state from its screen, deliver the role's rules, and list its models.
+- A declared capability is enforced as "Session sandbox" describes for it. `pre-tool-hook` may fail open, as "Not covered" there says, so the sandbox and the deny rules stay the boundary.
+- A session's state is readable from its screen without a model call.
+- A one-shot ask has no tools.
+- The runtime never sends Klyro's state or config folders anywhere Klyro did not ask.
+- The runtime's credentials are covered by the "Session sandbox" deny rules, and never reach a session's prompt, a log or the web page.
 
 ## GitHub model
 
