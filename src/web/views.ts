@@ -354,7 +354,7 @@ export class WebViews {
         const ticket = ticketOf(e.ticket);
         // A failed question's reason comes from its own field; an entry an older clerk wrote has none and keeps its text.
         if (pull !== undefined && ticket !== undefined && (stuck || e.reason !== undefined)) {
-          items.push(await this.clerkItem(e, stuck, pull, ticket, titles, rows, pulls, refresh));
+          items.push(await this.clerkItem(e, stuck, pull, ticket, { titles, rows, pulls, refresh }));
           continue;
         }
         const link = pull === undefined ? undefined : changeUrl(pull);
@@ -387,11 +387,9 @@ export class WebViews {
     stuck: boolean,
     pull: ChangeRef,
     ticket: TicketRef,
-    titles: ReadonlyMap<string, string>,
-    rows: readonly SessionRow[],
-    pulls: ReadonlyMap<string, string>,
-    refresh: boolean,
+    page: { readonly titles: ReadonlyMap<string, string>; readonly rows: readonly SessionRow[]; readonly pulls: ReadonlyMap<string, string>; readonly refresh: boolean },
   ): Promise<NeedItem> {
+    const { titles, rows, pulls, refresh } = page;
     const ref = formatTicketRef(ticket).toLowerCase();
     const title = titles.get(ref);
     const lead = title !== undefined && title !== "" ? `${shown(title)} (${shortRef(formatTicketRef(ticket))})` : shortRef(formatTicketRef(ticket));
