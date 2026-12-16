@@ -2,7 +2,7 @@ import { type ChangeRef, formatChangeRef, type TicketRef } from "../refs.js";
 import type { GitHubClient } from "./client.js";
 import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
-import type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeRead, CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
 
@@ -305,10 +305,11 @@ export async function setCommitStatus(
   });
 }
 
-/** A pull request's body, head and base branch, read fresh. */
-export async function readPull(client: GitHubClient, pull: ChangeRef): Promise<{ body: string; headSha: string; baseRef: string }> {
+/** A pull request's body, head, base branch and state, read fresh. */
+export async function readPull(client: GitHubClient, pull: ChangeRef): Promise<ChangeRead> {
   const { data } = await client.rest.pulls.get(pullParams(pull));
-  return { body: data.body ?? "", headSha: data.head.sha, baseRef: data.base.ref };
+  const state = data.merged === true ? "merged" : data.state === "open" ? "open" : "closed";
+  return { body: data.body ?? "", headSha: data.head.sha, baseRef: data.base.ref, state };
 }
 
 export async function setPullBody(client: GitHubClient, pull: ChangeRef, body: string): Promise<void> {

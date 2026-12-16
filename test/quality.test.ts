@@ -983,6 +983,20 @@ describe("klyro check report", () => {
       expect(w.gh.statuses).toEqual([]);
     });
 
+    it("refuses a PR closed or merged since the clerk's read, before the body write", async () => {
+      for (const state of ["CLOSED", "MERGED"] as const) {
+        const w = await world();
+        await w.clerkRead();
+        const pull = w.gh.pulls[0];
+        if (pull === undefined) throw new Error("no pull");
+        pull.state = state;
+        const before = pull.body;
+        await expect(security(w)).rejects.toThrow(`o/r#10 was ${state.toLowerCase()} meanwhile; nothing was reported`);
+        expect(pull.body).toBe(before);
+        expect(w.gh.statuses).toEqual([]);
+      }
+    });
+
     it("still refuses a head that moved after the clerk's read, with today's message", async () => {
       const w = await world();
       await w.clerkRead();

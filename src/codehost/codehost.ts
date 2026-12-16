@@ -65,6 +65,14 @@ export interface CheckRunSummary {
 }
 
 /** A pull request that closes a ticket when it merges. */
+/** A pull request read fresh on its own: its body, head, base branch and state. */
+export interface ChangeRead {
+  readonly body: string;
+  readonly headSha: string;
+  readonly baseRef: string;
+  readonly state: LinkedPull["state"];
+}
+
 export interface LinkedPull {
   readonly ref: ChangeRef;
   readonly url: string;
@@ -161,7 +169,7 @@ export interface CodeHost {
   owner(): Promise<string>;
   /** Changes that close the ticket on merge, open ones first; with checksApp, that App's check runs on each head. */
   changesClosing(ticket: TicketRef, options?: { checksApp?: number | null }): Promise<LinkedPull[]>;
-  readChange(change: ChangeRef): Promise<{ body: string; headSha: string; baseRef: string }>;
+  readChange(change: ChangeRef): Promise<ChangeRead>;
   changeFiles(change: ChangeRef): Promise<PullFile[]>;
   readReview(change: ChangeRef): Promise<ReviewSnapshot>;
   writeChangeBody(change: ChangeRef, body: string): Promise<void>;

@@ -1,4 +1,4 @@
-import type { BranchProtection, CodeHost, LinkedPull, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeRead, CodeHost, LinkedPull, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
 import type { PullFile } from "../pipeline/dependencies.js";
@@ -56,7 +56,7 @@ export class GitHubCodeHost implements CodeHost {
     return fetchLinkedPulls(this.client, ticket, options);
   }
 
-  readChange(change: ChangeRef): Promise<{ body: string; headSha: string; baseRef: string }> {
+  readChange(change: ChangeRef): Promise<ChangeRead> {
     return readPull(this.client, change);
   }
 

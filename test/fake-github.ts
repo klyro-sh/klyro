@@ -593,7 +593,7 @@ export class FakeGitHub {
       const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${m?.[1]}/${m?.[2]}#${m?.[3]}`.toLowerCase());
       if (pull === undefined) return json(404, { message: "Not Found" });
       if (method === "PATCH" && typeof body?.body === "string") pull.body = body.body;
-      return json(200, { number: pull.number, body: pull.body, head: { sha: pull.headRefOid }, base: { ref: pull.baseRefName } });
+      return json(200, { number: pull.number, body: pull.body, state: pull.state === "OPEN" ? "open" : "closed", merged: pull.state === "MERGED", head: { sha: pull.headRefOid }, base: { ref: pull.baseRefName } });
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/issues$/.exec(path);
     if (m && method === "POST") {
