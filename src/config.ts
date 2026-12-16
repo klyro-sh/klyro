@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard.js";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
@@ -215,7 +216,7 @@ export const configSchema = z.strictObject({
        * Klyro slows its own reads until the budget resets
        * (src/github/budget-guard.ts). 0 turns the guard off.
        */
-      budgetGuardPercent: z.number().int().min(0).max(50).default(20),
+      budgetGuardPercent: z.number().int().min(0).max(MAX_GUARD_PERCENT).default(DEFAULT_GUARD_PERCENT),
       /**
        * Repos, as owner/repo, whose default branch someone may bypass because
        * the owner chose so: `klyro doctor` names the bypass without a warning.
