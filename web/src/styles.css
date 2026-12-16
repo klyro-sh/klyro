@@ -13,10 +13,10 @@ h2 { font-size: var(--text-lg); margin: calc(var(--space-6) + var(--space-4)) 0 
 h3 { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: var(--space-6) 0 var(--space-2); }
 
 .shell { max-width: 1200px; margin: 0 auto; padding: 0 var(--space-7) calc(var(--space-8) * 1.5); }
-.top { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-6) 0; border-bottom: 1px solid var(--line); margin-bottom: var(--space-7); }
+.top { display: flex; align-items: center; gap: var(--space-6); padding: var(--space-6) 0; border-bottom: 1px solid var(--line); margin-bottom: var(--space-7); }
 .brand { flex: none; line-height: 0; border-radius: var(--radius-sm); }
 .top nav { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-.top nav a { color: var(--muted); text-decoration: none; padding: var(--space-3) var(--space-5); border-radius: var(--radius-full); }
+.top nav a { color: var(--muted); text-decoration: none; padding: var(--space-3) var(--space-4); border-radius: var(--radius-full); }
 .top nav a:hover { color: var(--text); background: var(--panel); }
 .top nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 
@@ -117,11 +117,10 @@ details.card summary { cursor: pointer; }
 
 /* Owner actions: buttons beside what needs the owner, the action dialog, card menus, the away chip. */
 button.small-button { font-size: var(--text-sm); padding: var(--space-1) var(--space-4); }
-.away-chip { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-4); font-size: var(--text-sm); }
+.away-chip { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-4); font-size: var(--text-sm); white-space: nowrap; }
 .away-chip.away-on > span:first-child { color: var(--warn); font-weight: 600; }
 .live { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-3); font-size: var(--text-sm); color: var(--muted); white-space: nowrap; }
 .away-chip + .live { margin-left: 0; }
-.theme-switch select { font-size: var(--text-sm); padding: var(--space-1) var(--space-3); }
 .live-dot { width: 0.55rem; height: 0.55rem; border-radius: var(--radius-full); background: var(--warn); }
 .live-live .live-dot { background: var(--good); }
 dialog.dialog::backdrop { background: var(--backdrop); }

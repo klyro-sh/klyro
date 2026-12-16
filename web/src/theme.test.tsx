@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/decisions"}
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubOs } from "./test-media";
 import { App } from "./App";
 import { appliedTheme, getTheme, onThemeChange, setTheme } from "./theme";
+import { Appearance } from "./views/Appearance";
 
 // xterm.js needs a real browser's layout; the header is what is tested here.
 vi.mock("./views/terminal/LiveTerminal", async (original) => ({
@@ -29,18 +30,20 @@ afterEach(() => {
 
 const logoSrc = () => screen.getByRole("img", { name: "Klyro" }).getAttribute("src") ?? "";
 
-describe("the theme switch", () => {
+describe("the Appearance setting", () => {
+  const radio = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
+
   it("applies and keeps Dark, and System removes the attribute", () => {
     stubOs(false);
-    render(<App remote={false} />);
-    const theme = screen.getByRole("combobox", { name: "Theme" });
-    expect((theme as HTMLSelectElement).value).toBe("system");
+    render(<Appearance />);
+    expect(radio("System").checked).toBe(true);
 
-    fireEvent.change(theme, { target: { value: "dark" } });
+    fireEvent.click(radio("Dark"));
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(localStorage.getItem("klyro.theme")).toBe("dark");
+    expect(radio("Dark").checked).toBe(true);
 
-    fireEvent.change(theme, { target: { value: "system" } });
+    fireEvent.click(radio("System"));
     expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
     expect(localStorage.getItem("klyro.theme")).toBe("system");
   });
@@ -50,11 +53,10 @@ describe("the theme switch", () => {
     localStorage.setItem("klyro.theme", "light");
     // What web/public/theme.js does before first paint.
     document.documentElement.dataset.theme = "light";
-    render(<App remote={false} />);
-    const theme = screen.getByRole("combobox", { name: "Theme" }) as HTMLSelectElement;
-    expect(theme.value).toBe("light");
+    render(<Appearance />);
+    expect(radio("Light").checked).toBe(true);
     act(() => setTheme("dark"));
-    expect(theme.value).toBe("dark");
+    expect(radio("Dark").checked).toBe(true);
   });
 
   // A junk or unreadable stored value is theme.js's to ignore (test/design.test.ts); here the page only follows data-theme.
@@ -68,13 +70,28 @@ describe("the theme switch", () => {
       },
     });
     stubOs(false);
-    render(<App remote={false} />);
-    const theme = screen.getByRole("combobox", { name: "Theme" }) as HTMLSelectElement;
-    expect(theme.value).toBe("system");
-    fireEvent.change(theme, { target: { value: "dark" } });
+    render(<Appearance />);
+    expect(radio("System").checked).toBe(true);
+    fireEvent.click(radio("Dark"));
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(getTheme()).toBe("dark");
-    expect(theme.value).toBe("dark");
+    expect(radio("Dark").checked).toBe(true);
+  });
+
+  it("offers System, Light and Dark in a Theme radio group, with the hint", () => {
+    render(<Appearance />);
+    const group = screen.getByRole("radiogroup", { name: "Theme" });
+    expect(within(group).getAllByRole("radio").map((r) => r.parentElement?.textContent)).toEqual(["System", "Light", "Dark"]);
+    expect(screen.getByText("Applies to this browser only. System follows your device's light or dark setting.")).toBeTruthy();
+    expect(group.getAttribute("aria-describedby")).toBe("appearance-hint");
+  });
+
+  it("the header has no theme control", () => {
+    render(<App remote={false} />);
+    const header = screen.getByRole("banner");
+    expect(within(header).queryByRole("combobox")).toBeNull();
+    expect(within(header).queryByRole("radiogroup")).toBeNull();
+    expect(within(header).queryByRole("radio")).toBeNull();
   });
 });
 

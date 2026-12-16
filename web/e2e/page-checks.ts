@@ -160,3 +160,47 @@ export async function axeCheck(): Promise<Problem[]> {
   }
   return out;
 }
+
+/**
+ * `header-wrap`: a page header (one not inside `main` or `article`) that takes
+ * a second line. It reports the `nav` when its links sit on more than one
+ * line, the element holding any text that wraps, and any direct child of the
+ * header that does not overlap its first child vertically.
+ */
+export function headerWraps(): Problem[] {
+  const name = (el: Element): string => {
+    if (el.id !== "") return `#${el.id}`;
+    const classes = [...el.classList].map((c) => `.${c}`).join("");
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return `${el.tagName.toLowerCase()}${classes}${text === "" ? "" : ` "${text}"`}`;
+  };
+  const out: Problem[] = [];
+  for (const header of document.querySelectorAll("header:not(main header):not(article header)")) {
+    for (const nav of header.querySelectorAll("nav")) {
+      const tops = new Set([...nav.querySelectorAll("a")].map((a) => a.getBoundingClientRect()).filter((r) => r.height > 0).map((r) => Math.round(r.top)));
+      if (tops.size > 1) out.push({ selector: name(nav), detail: `links on ${tops.size} lines` });
+    }
+    const walker = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    const wrapped = new Map<Element, number>();
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (parent === null || (node.textContent ?? "").trim() === "") continue;
+      range.selectNodeContents(node);
+      const tops = new Set([...range.getClientRects()].filter((r) => r.height > 0).map((r) => Math.round(r.top)));
+      if (tops.size > 1) wrapped.set(parent, Math.max(tops.size, wrapped.get(parent) ?? 0));
+    }
+    for (const [parent, lines] of wrapped) out.push({ selector: name(parent), detail: `text wraps onto ${lines} lines` });
+    const children = [...header.children].filter((c) => {
+      const r = c.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    const first = children[0]?.getBoundingClientRect();
+    if (first === undefined) continue;
+    for (const child of children.slice(1)) {
+      const r = child.getBoundingClientRect();
+      if (r.bottom <= first.top || r.top >= first.bottom) out.push({ selector: name(child), detail: "on a second row" });
+    }
+  }
+  return out;
+}

@@ -3,7 +3,8 @@
  * Google Chrome, in both themes at 360, 768 and 1280px, and fails on a page
  * that scrolls sideways, an element that escapes the page or is clipped,
  * interactive elements that overlap, an axe WCAG A/AA violation (colour
- * contrast included), or an error the page logs.
+ * contrast included), or an error the page logs. It also fails when the
+ * header of /now takes a second line at 1280px (`header-wrap`).
  *
  * No port is bound: every http://localhost request is answered in-process
  * through `context.route`, with dist/ui's files under the server's own
@@ -20,7 +21,7 @@ import axeCore from "axe-core";
 import { type Browser, type BrowserContext, chromium, type Page, type Route } from "playwright-core";
 import { z } from "zod";
 import { FIXTURES } from "./fixtures.ts";
-import { axeCheck, clipped, escapes, overlap, pageScroll, type Problem } from "./page-checks.ts";
+import { axeCheck, clipped, escapes, headerWraps, overlap, pageScroll, type Problem } from "./page-checks.ts";
 
 const ROOT = new URL("../../", import.meta.url);
 const UI_DIR = fileURLToPath(new URL("dist/ui/", ROOT));
@@ -199,6 +200,14 @@ async function open(browser: Browser, theme: Theme, width: number): Promise<{ co
   return { context, page, errors };
 }
 
+/** Waits for fonts and two frames, so layout has settled before a check reads it. */
+async function settle(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  });
+}
+
 /** Loads `path`, waits for it to settle, and runs every check. */
 async function checkPage(browser: Browser, path: string, theme: Theme, width: number): Promise<Failure[]> {
   const { context, page, errors } = await open(browser, theme, width);
@@ -206,10 +215,7 @@ async function checkPage(browser: Browser, path: string, theme: Theme, width: nu
     const label = `${path} ${theme} ${width}`;
     await context.route(`${ORIGIN}/**`, (route) => answer(route, label));
     await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
-    await page.evaluate(async () => {
-      await document.fonts.ready;
-      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    });
+    await settle(page);
     const found: Array<[CheckName, Problem[]]> = [
       ["page-scroll", await page.evaluate(pageScroll)],
       ["escapes", await page.evaluate(escapes)],
@@ -223,6 +229,32 @@ async function checkPage(browser: Browser, path: string, theme: Theme, width: nu
   } finally {
     await context.close();
   }
+}
+
+/** Loads `path` at `width`, waits for it to settle, and runs `headerWraps`. */
+async function headerProblems(browser: Browser, path: string, theme: Theme, width: number): Promise<Problem[]> {
+  const { context, page } = await open(browser, theme, width);
+  try {
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, `${path} ${theme} ${width} (header)`));
+    await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
+    await settle(page);
+    return await page.evaluate(headerWraps);
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * `header-wrap`: the app's header must fit on one line at 1280px in each theme.
+ * It is not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function headerFits(browser: Browser): Promise<Array<{ theme: Theme; lines: string[] }>> {
+  const out: Array<{ theme: Theme; lines: string[] }> = [];
+  for (const theme of THEMES) {
+    const problems = await headerProblems(browser, "/now", theme, 1280);
+    out.push({ theme, lines: problems.map((p) => `/now ${theme} 1280 header-wrap ${p.selector} ${p.detail}`) });
+  }
+  return out;
 }
 
 function line(f: Failure): string {
@@ -241,12 +273,19 @@ const SELF_TEST_EXPECTS: ReadonlyArray<{ check: CheckName; selector?: string; de
 
 async function selfTest(browser: Browser): Promise<string[]> {
   const found = await checkPage(browser, "/__webcheck/broken", "light", 360);
-  return SELF_TEST_EXPECTS.filter(
+  const missed = SELF_TEST_EXPECTS.filter(
     (e) =>
       !found.some(
         (f) => f.check === e.check && (e.selector === undefined || f.selector === e.selector) && (e.detail === undefined || f.detail.startsWith(e.detail)),
       ),
   ).map((e) => `webcheck self-test: ${e.check} did not fire`);
+  const header = await headerProblems(browser, "/__webcheck/broken", "light", 360);
+  const fired =
+    header.some((p) => p.selector === "#header-wrap-nav" && p.detail.startsWith("links on")) &&
+    header.some((p) => (p.selector === "#header-wrap-nav" || p.selector.startsWith('a "')) && p.detail.startsWith("text wraps")) &&
+    header.some((p) => p.selector === "#header-row-b" && p.detail.startsWith("on a second row"));
+  if (!fired) missed.push("webcheck self-test: header-wrap did not fire");
+  return missed;
 }
 
 /** The views, as the app's own navigation lists them. */
@@ -292,6 +331,14 @@ async function main(): Promise<number> {
           console.log(`${path} ${theme} ${width}: ${fresh.length === 0 ? "ok" : `${fresh.length} failed`}${allowed > 0 ? `, ${allowed} known` : ""}`);
         }
       }
+    }
+
+    for (const { theme, lines } of await headerFits(browser)) {
+      for (const l of lines) {
+        problems.push(l);
+        console.error(l);
+      }
+      console.log(`header /now ${theme} 1280: ${lines.length === 0 ? "ok" : `${lines.length} failed`}`);
     }
   } finally {
     await browser.close();

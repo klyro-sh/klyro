@@ -450,6 +450,27 @@ describe("over Tailscale with remote.full", () => {
     expect(calls.find((c) => c.path === "/api/sign/challenge")?.body).toEqual({ action: { kind: "settings", change: { kind: "switch", track: "o/r#1", name: "autoMerge", value: "true" } } });
     expect(calls.some((c) => c.path === "/api/admin/sign")).toBe(false);
   });
+
+  it("changes the theme from Appearance in this browser only, with no request and no signature", async () => {
+    // Node's own localStorage, off without --localstorage-file, hides happy-dom's.
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
+    at("/settings");
+    routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
+    routes["GET /api/settings"] = settingsView;
+    try {
+      render(<App remote />);
+      const group = await screen.findByRole("radiogroup", { name: "Theme" });
+      const field = screen.getByLabelText("Most working sessions");
+      expect(group.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      await act(async () => fireEvent.click(within(group).getByRole("radio", { name: "Dark" })));
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(calls.some((c) => c.path === "/api/sign/challenge")).toBe(false);
+      expect(calls.some((c) => c.body !== undefined)).toBe(false);
+    } finally {
+      delete document.documentElement.dataset.theme;
+    }
+  });
 });
 
 describe("Header", () => {

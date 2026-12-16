@@ -44,3 +44,12 @@
 #scroller-content {
   width: 3000px;
 }
+
+/* header-wrap: a header too narrow for its links, and one whose second item drops to a new row. */
+#header-wrap {
+  width: 5rem;
+}
+
+#header-row-b {
+  display: block;
+}

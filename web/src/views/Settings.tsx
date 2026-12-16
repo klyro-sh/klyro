@@ -8,6 +8,7 @@ import { ago, api } from "../api";
 import { signWithPasskey } from "../passkey";
 import { usePoll } from "../usePoll";
 import { AdminSections, signChange, useRemote } from "./Admin";
+import { Appearance } from "./Appearance";
 import { Roles } from "./Roles";
 
 interface Result {
@@ -158,6 +159,7 @@ function General({ settings, apply }: { settings: WebSettings; apply: Apply }) {
   return (
     <section aria-labelledby="general">
       <h2 id="general">General</h2>
+      <Appearance />
       <div className="form">
         <TextSetting label="Most working sessions" configKey="maxWorkingSessions" current={String(settings.maxWorkingSessions)} type="number" apply={apply} />
         <TextSetting label="Time zone" configKey="timeZone" current={settings.timeZone} apply={apply} />
