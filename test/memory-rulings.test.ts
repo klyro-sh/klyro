@@ -454,7 +454,7 @@ describe("AdminService rulings", () => {
     expect((await a.admin.forgetFact("o/r", fact.id, "stale")).text).toBe(`Retired ${fact.id} for o/r.`);
   });
 
-  it("tells the owner on the page to register the passkey again when the key cannot be read, writing nothing", async () => {
+  it("tells the owner on the page to remove the unreadable passkey, writing nothing, and then retires the fact", async () => {
     const a = await admin();
     await a.rule(a.content("M-00000a", TEXT));
     const { rm } = await import("node:fs/promises");
@@ -465,12 +465,15 @@ describe("AdminService rulings", () => {
       const refused = a.admin.forgetFact("o/r", "M-00000a", "stale", {}, a.signer);
       await expect(refused).rejects.toBeInstanceOf(Refusal);
       await expect(refused).rejects.toThrow(
-        "M-00000a has an owner ruling and Klyro cannot read your passkey to check it; register your passkey again under Passkey in Settings, then retire it",
+        "M-00000a has an owner ruling and Klyro cannot read your passkey to check it; remove the passkey in a terminal with klyro passkey remove, then retire it, and register a new passkey under Passkey in Settings",
       );
     } finally {
       denied.clear();
     }
     expect(await readFile(a.file, "utf8")).toBe(before);
+    // What klyro passkey remove does to an unreadable file: then the step the message names works.
+    await a.passkeys.remove();
+    expect((await a.admin.forgetFact("o/r", "M-00000a", "stale", {}, a.signer)).text).toBe("Retired M-00000a for o/r.");
   });
 
   it("lists rulings first, with ruling only when verified and rulingProblem when not", async () => {

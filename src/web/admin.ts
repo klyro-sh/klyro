@@ -89,9 +89,14 @@ export interface AdminDeps {
 export type RulingSigner = Pick<Signer, "rulingOptions" | "verifyRuling" | "rulingRetireOptions" | "verifyRulingRetire">;
 
 
-/** Why the page cannot retire a fact with a ruling while the owner's key cannot be read: the CLI's text sends the owner to this page. */
+/**
+ * Why the page cannot retire a fact with a ruling while the owner's key cannot
+ * be read. Registering again would read the same file and fail, so it names
+ * `klyro passkey remove`, which removes an unreadable file; with no passkey
+ * the fact is an ordinary one and retires without a signature.
+ */
 export const RULING_KEY_UNREADABLE_ON_PAGE = (id: string) =>
-  `${id} has an owner ruling and Klyro cannot read your passkey to check it; register your passkey again under Passkey in Settings, then retire it`;
+  `${id} has an owner ruling and Klyro cannot read your passkey to check it; remove the passkey in a terminal with klyro passkey remove, then retire it, and register a new passkey under Passkey in Settings`;
 
 /** What the Memory page asks for: a repo, words to match and whether retired facts show. */
 export interface MemoryQuery {
