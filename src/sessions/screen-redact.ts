@@ -1,10 +1,10 @@
 /**
  * Reading a session's screen: where Claude Code's input box is, the screen
- * without its escape codes, its rows without the text drawn dim, and whether
- * the box holds typed text or a menu. It serves the stall watchdog, which
- * shows no screen text, and `peekText` for `klyro session peek`, which shows
- * the screen to the session that runs it, with dim text in the input box left
- * out.
+ * without its escape codes, its rows without the text drawn dim (SGR 2) or
+ * in the prompt suggestion's grey (palette 240), and whether the box holds
+ * typed text or a menu. It serves the stall watchdog, which shows no screen
+ * text, and `peekText` for `klyro session peek`, which shows the screen to
+ * the session that runs it, with that hidden text in the input box left out.
  */
 
 /** A trimmed line of 10 or more U+2500 and nothing else: the prompt box's border. */
@@ -130,36 +130,57 @@ export function plainScreen(screen: string): string {
   return out;
 }
 
-/** The dim state after one SGR sequence's parameters, from the state before it. */
-function sgrDim(params: string, dim: boolean): boolean {
+/** What hides a character: dim (SGR 2), and the prompt suggestion's grey (foreground palette 240). */
+type Hidden = { readonly dim: boolean; readonly grey: boolean };
+
+/** The palette index Claude Code draws its prompt suggestion in. */
+const SUGGESTION_GREY = "240";
+
+/** The hidden state after one SGR sequence's parameters, from the state before it. */
+function sgrDim(params: string, state: Hidden): Hidden {
+  let { dim, grey } = state;
   const list = params === "" ? ["0"] : params.split(";");
   for (let k = 0; k < list.length; k++) {
     const p = list[k] === "" ? "0" : (list[k] ?? "0");
-    if (p === "0" || p === "22") dim = false;
+    if (p.includes(":")) {
+      // The colon form carries a colour's arguments in one param: 38:5:n or 38:2::r:g:b.
+      const sub = p.split(":");
+      if (sub[0] === "38") grey = sub[1] === "5" && sub[2] === SUGGESTION_GREY;
+    } else if (p === "0") {
+      dim = false;
+      grey = false;
+    } else if (p === "22") dim = false;
     else if (p === "2") dim = true;
+    else if (p === "39" || /^(?:3[0-7]|9[0-7])$/.test(p)) grey = false;
     else if (p === "38" || p === "48" || p === "58") {
-      // A colour takes its arguments with it: 5;n or 2;r;g;b. A colon form is one param.
+      // A colour takes its arguments with it: 5;n or 2;r;g;b. Only a foreground turns the grey on or off.
       const mode = list[k + 1];
-      if (mode === "5") k += 2;
-      else if (mode === "2") k += 4;
+      if (mode === "5") {
+        if (p === "38") grey = list[k + 2] === SUGGESTION_GREY;
+        k += 2;
+      } else if (mode === "2") {
+        if (p === "38") grey = false;
+        k += 4;
+      }
     }
   }
-  return dim;
+  return { dim, grey };
 }
 
 /**
  * The screen's rows, split as `screenRows` splits them but with trailing
  * rows kept, with every escape sequence and every character drawn dim
- * (SGR 2) removed. The SGR state carries across rows.
+ * (SGR 2) or in the prompt suggestion's grey (palette 240) removed. The SGR
+ * state carries across rows.
  */
 export function undimmedRows(screen: string): string[] {
-  let dim = false;
+  let hidden: Hidden = { dim: false, grey: false };
   let out = "";
   for (const t of tokens(screen)) {
     if ("text" in t) {
       // Newlines always stay, so rows never shift.
-      out += dim ? t.text.replace(/[^\r\n]/g, "") : t.text;
-    } else if (t.final === "m") dim = sgrDim(t.params ?? "", dim);
+      out += hidden.dim || hidden.grey ? t.text.replace(/[^\r\n]/g, "") : t.text;
+    } else if (t.final === "m") hidden = sgrDim(t.params ?? "", hidden);
   }
   return out.split(/\r?\n/);
 }

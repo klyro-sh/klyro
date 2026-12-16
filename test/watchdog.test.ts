@@ -31,7 +31,7 @@ import type { ResumeOutcome, ResumeStart, SessionView } from "../src/sessions/se
 import type { Ticket } from "../src/tickets/model.js";
 import { DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
-import { DIM_SCREEN, EMPTY_SCREEN, SUGGESTION, TYPED_SCREEN } from "./screen-fixtures.js";
+import { DIM_SCREEN, EMPTY_SCREEN, GREY_SCREEN, SUGGESTION, TYPED_SCREEN } from "./screen-fixtures.js";
 
 /** Runs the doctor offline: a fake runner and a fake GitHub. */
 function doctorAt(paths: Awaited<ReturnType<typeof tempPaths>>, now: number) {
@@ -1817,7 +1817,7 @@ describe("watchdog settings, inbox guard and doctor check", () => {
     expect(section.length).toBeGreaterThan(100);
     for (const cause of STALL_CAUSES) expect(section).toContain(`\`${cause}\``);
     for (const key of ["stallFixes", "autoFix", "capPerHour", "stopAfter"]) expect(section).toContain(key);
-    for (const text of ["MANAGER_EVENT_GRACE_MS", "capture-pane -e", "dim suggestion text", "`<session>: <role> on <ticket or track>, stalled <m> min, no known cause`"]) {
+    for (const text of ["MANAGER_EVENT_GRACE_MS", "capture-pane -e", "suggestion text drawn dim (SGR 2) or in the prompt suggestion's grey (palette 240)", "`<session>: <role> on <ticket or track>, stalled <m> min, no known cause`"]) {
       expect(section).toContain(text);
     }
     expect(section).not.toContain("prompt line hidden");
@@ -1907,6 +1907,16 @@ describe("stall watchdog on a real Claude Code screen (#246)", () => {
     const input = { role: "manager" as const, activity: act("idle"), waiting: 1 };
     expect(classifyStall({ ...input, screen: DIM_SCREEN })).toEqual({ cause: "unclassified", ownerOnly: false });
     expect(classifyStall({ ...input, screen: TYPED_SCREEN })).toEqual({ cause: "unsent-prompt", ownerOnly: true });
+  });
+
+  it("does not read Claude Code's suggestion in palette 240 as an unsent prompt, for an idle worker or manager", () => {
+    const idle = act("idle");
+    const worker = { role: "worker" as const, activity: idle, waiting: 0, ticket: { status: "working" as const, closed: false, ciPending: false } };
+    const manager = { role: "manager" as const, activity: idle, waiting: 1 };
+    for (const input of [worker, manager]) {
+      expect(classifyStall({ ...input, screen: GREY_SCREEN })?.cause, input.role).not.toBe("unsent-prompt");
+      expect(classifyStall({ ...input, screen: TYPED_SCREEN })?.cause, input.role).toBe("unsent-prompt");
+    }
   });
 
   it("reads the screen with its styles", async () => {

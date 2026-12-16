@@ -2284,3 +2284,24 @@ describe("the manager playbook on the input box", () => {
     expect(answering.split("Input box:").length - 1).toBe(1);
   });
 });
+
+describe("the playbooks on a hook that asks for /compact", () => {
+  it("tells every session to carry on, the worker not to stop, and the manager not to tell a worker to wait", async () => {
+    const rules = await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8");
+    expect(rules).toContain("is not a reason to stop, wait, or start no helpers");
+    const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+    expect(worker.slice(worker.indexOf("## Never"))).toContain("asks for `/compact`");
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    expect(manager).toContain("Never tell a worker to wait for the owner to run `/compact`");
+    expect(manager.slice(manager.indexOf("\n## Never"))).toContain("Tell a worker to wait for a compaction.");
+  });
+
+  it("names palette 240 in SPEC.md's unsent-prompt row, watchdog line and peek paragraph", async () => {
+    const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
+    const lines = spec.split("\n");
+    const row = lines.find((l) => l.includes("| `unsent-prompt` |")) ?? "";
+    const watchdog = lines.find((l) => l.includes("The watchdog captures the screen with its SGR attributes")) ?? "";
+    const peek = lines.find((l) => l.includes("`klyro session peek` reads the input box with the same helpers")) ?? "";
+    for (const [name, line] of [["row", row], ["watchdog", watchdog], ["peek", peek]] as const) expect(line, name).toContain("palette 240");
+  });
+});

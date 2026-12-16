@@ -7,6 +7,8 @@ import {
   DIM_PREFIX_SCREEN,
   DIM_SCREEN,
   EMPTY_SCREEN,
+  GREY_SCREEN,
+  GREY_THEN_TYPED_SCREEN,
   MENU_SCREEN,
   MIXED_SCREEN,
   R,
@@ -14,7 +16,17 @@ import {
   TYPED_SCREEN,
 } from "./screen-fixtures.js";
 
-const FIXTURES = { DIM_SCREEN, TYPED_SCREEN, EMPTY_SCREEN, MIXED_SCREEN, MENU_SCREEN, DIM_PREFIX_SCREEN, DIM_NUMBERED_SCREEN };
+const FIXTURES = {
+  DIM_SCREEN,
+  TYPED_SCREEN,
+  EMPTY_SCREEN,
+  MIXED_SCREEN,
+  MENU_SCREEN,
+  DIM_PREFIX_SCREEN,
+  DIM_NUMBERED_SCREEN,
+  GREY_SCREEN,
+  GREY_THEN_TYPED_SCREEN,
+};
 
 describe("promptBox", () => {
   it("finds the box of a real Claude Code 2.1.346 capture, whose top rule carries the session name", () => {
@@ -60,6 +72,18 @@ describe("undimmedRows", () => {
     ["\x1b[38;5;2mk", ["k"]],
     ["\x1b[38:2::2:2:2mk", ["k"]],
     ["\x1b[48;2;1;1;1;2mk", [""]],
+    ["\x1b[38;5;240mk", [""]],
+    ["\x1b[38:5:240mk", [""]],
+    ["a\x1b[38;5;240mb\x1b[39mc", ["ac"]],
+    ["\x1b[38;5;240ma\x1b[38;5;2mb", ["b"]],
+    ["\x1b[38;5;240ma\x1b[0mb", ["b"]],
+    ["\x1b[38;5;240m\x1b[22mk", [""]],
+    ["\x1b[38;5;241mk", ["k"]],
+    ["\x1b[38;5;245mk", ["k"]],
+    ["\x1b[38;5;240ma\x1b[38:5:2mb", ["b"]],
+    ["\x1b[38;5;240ma\x1b[38:2::1:1:1mb", ["b"]],
+    ["\x1b[48;5;240mk", ["k"]],
+    ["\x1b[38;5;240ma\x1b[48;5;2mb", [""]],
   ])("reads %j as %j", (screen, rows) => {
     expect(undimmedRows(screen)).toEqual(rows);
   });
@@ -112,6 +136,23 @@ describe("peekText", () => {
     const text = peekText(DIM_NUMBERED_SCREEN);
     expect(text).not.toContain("do it");
     expect(text.endsWith(NOTHING)).toBe(true);
+  });
+
+  it("reads the suggestion grey (palette 240) as nothing typed, as it reads dim", () => {
+    expect(typedPromptText(GREY_SCREEN)).toBeUndefined();
+    expect(typedPromptText(DIM_SCREEN)).toBeUndefined();
+    expect(typedPromptText(TYPED_SCREEN)).toBe(SUGGESTION);
+    const text = peekText(GREY_SCREEN);
+    expect(text).not.toContain("/compact");
+    expect(text.endsWith(NOTHING)).toBe(true);
+  });
+
+  it("keeps typed text before a suggestion in palette 240 and leaves the suggestion out", () => {
+    expect(typedPromptText(GREY_THEN_TYPED_SCREEN)).toBe("abc");
+    const text = peekText(GREY_THEN_TYPED_SCREEN);
+    expect(text).toContain("abc");
+    expect(text).not.toContain(SUGGESTION);
+    expect(text.endsWith(TYPED)).toBe(true);
   });
 
   it("reads a menu only in the menu screen", () => {

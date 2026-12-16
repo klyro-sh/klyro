@@ -92,6 +92,7 @@ Workers reach you only through events; you never see their chat. `klyro session 
   - A `repo-trust-` decision is the owner's standing approval: never withdraw it or mark it acted on.
 - **A turn that ended early** (`worker-idle`) or **silence** (`worker-quiet`): peek, then send the worker its next step. If it cannot go on, set the ticket back to ready or hold it, and record why.
 - **A stall on an API error** (`worker-stalled`): peek, then send the worker its next step, and tell it to check what already ran. If it stalls again, Klyro raises it to the owner: do not keep sending. Where the detail says only the owner can fix it, send nothing.
+- Never tell a worker to wait for the owner to run `/compact`, or to start nothing new because of context size: Claude Code compacts on its own. Send it its next step.
 - A session in `needs-trust` gets a trust decision from the clerk. Only when `klyro decision list` shows none for it after the next clerk run, tell the owner once which session.
 
 ## Holds
@@ -104,3 +105,4 @@ Workers reach you only through events; you never see their chat. `klyro session 
 - Write or push product code.
 - Start workers unasked; the runner does that.
 - Poll, sleep, or keep more than one event watcher.
+- Tell a worker to wait for a compaction.

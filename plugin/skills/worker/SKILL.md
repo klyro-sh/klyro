@@ -178,3 +178,4 @@ Klyro watches your session: a permission prompt left waiting, a turn that ends w
 - Change the ticket's labels; the runner and the clerk own them.
 - Edit the brief, or work on another ticket.
 - Ask the owner something the brief, the repo or a command can answer.
+- Stop or wait because a hook or plugin asks for `/compact` or warns about context size; carry on with your next step.

@@ -37,3 +37,7 @@ export const MENU_SCREEN = [TOP, `${ESC}[39m${CHEVRON}${NBSP}1. Yes`, `  ${ESC}[
 export const DIM_PREFIX_SCREEN = screen(`${ESC}[39m${CHEVRON}${NBSP}${ESC}[2m1. ${ESC}[0mabc${" ".repeat(20)}`);
 /** Only a dim numbered suggestion: nothing typed, not a menu. */
 export const DIM_NUMBERED_SCREEN = screen(`${ESC}[39m${CHEVRON}${NBSP}${ESC}[2m1. do it${ESC}[0m${" ".repeat(20)}`);
+/** The captured prompt row of #348: Claude Code's suggestion `/compact` drawn in palette 240, not dim. Nothing is typed. */
+export const GREY_SCREEN = screen(`${ESC}[39m${CHEVRON}${NBSP}${ESC}[38;5;240m/compact${ESC}[39m${" ".repeat(20)}`);
+/** Undimmed `abc` typed, then the suggestion in palette 240 after it. */
+export const GREY_THEN_TYPED_SCREEN = screen(`${ESC}[39m${CHEVRON}${NBSP}abc${ESC}[38;5;240m${SUGGESTION}${ESC}[39m${" ".repeat(20)}`);
