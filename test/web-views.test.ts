@@ -12,7 +12,7 @@ import { liveWaits, type RunnerWait } from "../src/pipeline/waits.js";
 import type { SessionView } from "../src/sessions/service.js";
 import { SettingsService } from "../src/settings.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
-import { parseChangeRef, parseTicketRef, type ChangeRef } from "../src/refs.js";
+import { formatChangeRef, parseChangeRef, parseTicketRef, type ChangeRef } from "../src/refs.js";
 import type { ReviewDetail, ReviewFinding } from "../src/github/review-panel.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
@@ -1214,6 +1214,38 @@ describe("Now view: a review-stuck PR", () => {
     const text = (await item())?.text ?? "";
     expect(text).toContain("could not be read (bad \\u001b[2J \\u202e text)");
     expect(text).not.toMatch(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/);
+  });
+
+  it("escapes a control or bidi character in a read error that is not an Error", async () => {
+    const { item } = await stuckWorld(async () => {
+      throw `ring\u0007 \u2066isolate\u2069 done`;
+    });
+    const text = (await item())?.text ?? "";
+    expect(text).toContain("could not be read (ring\\u0007 \\u2066isolate\\u2069 done)");
+    expect(text).not.toMatch(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/);
+  });
+
+  it("reads the stuck PRs' reviews at once, and keeps the escalations' order", async () => {
+    const started: string[] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const w = await world({
+      reviewDetail: async (pr) => {
+        started.push(formatChangeRef(pr));
+        if (started.length === 2) release();
+        await held;
+        return detail({ title: `PR ${formatChangeRef(pr)}` });
+      },
+    });
+    const at = w.clock.now() - 25 * 60_000;
+    w.setEscalations([
+      { track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "review-stuck", since: 0, at, text: STUCK },
+      { track: "o/r#1", ticket: "o/r#3", session: "clerk", state: "review-stuck", since: 0, at, text: "o/r#11: o/r#3 waits in review with no approval on aaaaaaa (changes requested)" },
+    ]);
+    // Read one after another, the first read would wait forever for the second to start.
+    const needs = (await w.views.now()).needsYou.filter((n) => n.link?.startsWith("https://github.com/o/r/pull/") === true);
+    expect(started).toEqual(["o/r#10", "o/r#11"]);
+    expect(needs.map((n) => n.link)).toEqual(["https://github.com/o/r/pull/10", "https://github.com/o/r/pull/11"]);
   });
 
   it("escapes and caps every text from GitHub", async () => {

@@ -9,7 +9,7 @@ import type { Escalation, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
 import { loginOf, severityOf, shown, type ReviewDetail } from "../github/review-panel.js";
-import { cut } from "../text.js";
+import { cut, safeText } from "../text.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
@@ -346,7 +346,8 @@ export class WebViews {
     for (const board of boards) {
       for (const status of TICKET_STATUSES) for (const t of board.columns[status]) titles.set(t.ref.toLowerCase(), t.title);
     }
-    const items: NeedItem[] = [];
+    // A clerk item may wait on a GitHub read: start them all, then keep the escalations' order.
+    const items: Array<NeedItem | Promise<NeedItem>> = [];
     for (const e of raised) {
       if (e.session === CLERK_SESSION) {
         const stuck = e.state === "review-stuck";
@@ -354,7 +355,7 @@ export class WebViews {
         const ticket = ticketOf(e.ticket);
         // A failed question's reason comes from its own field; an entry an older clerk wrote has none and keeps its text.
         if (pull !== undefined && ticket !== undefined && (stuck || e.reason !== undefined)) {
-          items.push(await this.clerkItem(e, stuck, pull, ticket, { titles, rows, pulls, refresh }));
+          items.push(this.clerkItem(e, stuck, pull, ticket, { titles, rows, pulls, refresh }));
           continue;
         }
         const link = pull === undefined ? undefined : changeUrl(pull);
@@ -378,7 +379,7 @@ export class WebViews {
       const next = ESCALATION_ACTION[e.state] ?? ESCALATION_ACTION.quiet;
       items.push({ kind: "session", text: `${e.text}. ${next?.text ?? ""}`, actions: sessionActions(row, next?.actions ?? ["open-terminal"]), related: sessionNeedRelated(row, rows, pulls) });
     }
-    return items;
+    return Promise.all(items);
   }
 
   /** The Needs-you item for the clerk's failed merge question or review-stuck PR, once both its refs parse. */
@@ -413,7 +414,7 @@ export class WebViews {
     try {
       detail = await this.reviews.get(pull, read, refresh);
     } catch (error) {
-      return { kind: "ticket", text: `${lead}: PR ${shortPr}, ${ago}. The PR's review could not be read (${cut(errorReason(error), 300)}). ${last}`, ...extra };
+      return { kind: "ticket", text: `${lead}: PR ${shortPr}, ${ago}. The PR's review could not be read (${cut(safeText(errorReason(error)), 300)}). ${last}`, ...extra };
     }
     const prTitle = detail.title !== "" ? ` "${shown(detail.title)}"` : "";
     return { kind: "ticket", text: [`${lead}: PR ${shortPr}${prTitle}, ${ago}.`, ...reviewSentences(detail), last].join(" "), ...extra };
