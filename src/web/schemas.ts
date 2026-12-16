@@ -38,7 +38,7 @@ export const errorSchema = z.strictObject({ error: z.string() }).meta({ id: "Err
 const activity = z.strictObject({ state: z.string(), since: iso.optional(), detail: z.string().optional() }).meta({ id: "Activity" });
 const related = z
   .strictObject({
-    kind: z.enum(["track", "ticket", "worker-session", "manager-session", "change"]),
+    kind: z.enum(["track", "ticket", "worker-session", "manager-session", "change", "decision"]),
     label: z.string(),
     href: z.string().optional(),
     missing: z.string().optional(),
@@ -272,6 +272,7 @@ export const decisionViewSchema = z
     needsSignature: z.boolean(),
     signature: z.strictObject({ state: z.enum(["signed", "unsigned", "invalid"]), why: z.string().optional() }),
     settled: z.boolean(),
+    related: z.array(related).optional(),
   })
   .meta({ id: "DecisionView" });
 export const answeredSchema = decisionViewSchema.extend({ told: z.boolean() }).meta({ id: "AnsweredDecision" });

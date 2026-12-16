@@ -2716,6 +2716,12 @@
           "settled": {
             "type": "boolean"
           },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedLink"
+            }
+          },
           "told": {
             "type": "boolean"
           }
@@ -3582,6 +3588,12 @@
           },
           "settled": {
             "type": "boolean"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedLink"
+            }
           }
         },
         "required": [
@@ -5001,7 +5013,8 @@
               "ticket",
               "worker-session",
               "manager-session",
-              "change"
+              "change",
+              "decision"
             ]
           },
           "label": {

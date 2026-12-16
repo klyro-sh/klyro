@@ -115,12 +115,17 @@ export class WebViews {
     const allHealth = [...health, ...managers];
     // Each held ticket that waits for the owner's merge approval, with its link; worked out once for the item and the card.
     const waits = new Map<string, string>();
+    // The merge question each waiting held ticket links to, by lowercase ref.
+    const asked = new Map<string, string>();
     for (const board of boards) {
       for (const t of board.columns.held) {
         // The owner answered; the clerk has yet to act on it.
         if (answered.some((d) => d.posted.ticket?.toLowerCase() === t.ref.toLowerCase())) continue;
-        const link = mergeWait(t, holds, decisions);
-        if (link !== undefined) waits.set(t.ref.toLowerCase(), link);
+        const wait = mergeWait(t, holds, decisions);
+        if (wait !== undefined) {
+          waits.set(t.ref.toLowerCase(), wait.link);
+          if (wait.decision !== undefined) asked.set(t.ref.toLowerCase(), wait.decision);
+        }
       }
     }
     const now = this.deps.clock.now();
@@ -128,7 +133,7 @@ export class WebViews {
 
     const needsYou: NeedItem[] = [];
     for (const d of open) {
-      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions", related: ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, d.posted.pr) });
+      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions", related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, d.posted.pr), decisionLink(d.posted.id)] });
     }
     for (const item of await this.stillStuck(sessions.rows, pulls, boards, options.refresh === true)) needsYou.push(item);
     // One short line per stalled session, with no screen text; it replaces the `stalls` check's item.
@@ -168,13 +173,14 @@ export class WebViews {
       for (const t of board.columns.held) {
         const link = waits.get(t.ref.toLowerCase());
         if (link === undefined) continue;
+        const asking = asked.get(t.ref.toLowerCase());
         needsYou.push({
           kind: "held",
           text: `${t.ref} waits for your merge approval: ${t.title}`,
           link,
           // Without the passkey switch an unsigned go-ahead counts; with it, only the signed answer on Decisions does.
           ...(board.requireSignature ? {} : { actions: [{ id: "approve-merge", label: "Approve merge", issue: t.ref }] }),
-          related: t.related ?? [],
+          related: [...(t.related ?? []), ...(asking !== undefined ? [decisionLink(asking)] : [])],
         });
       }
       for (const status of TICKET_STATUSES) {
@@ -680,6 +686,20 @@ function refLink(kind: "track" | "ticket", text: string, fallback: string): Rela
   }
 }
 
+/** A decision entry: its place on the Decisions page, the id encoded so it cannot change the route. */
+export function decisionLink(id: string): RelatedLink {
+  return link("decision", id, `/decisions?id=${encodeURIComponent(id)}`);
+}
+
+/** A decision's links: its track, ticket and PR, or why each is missing; built from the decision alone. */
+export function decisionRelated(posted: { readonly track: string; readonly ticket?: string | undefined; readonly pr?: string | undefined }): RelatedLink[] {
+  return [
+    refLink("track", posted.track, "Track"),
+    posted.ticket !== undefined ? refLink("ticket", posted.ticket, "Ticket") : { kind: "ticket", label: "Ticket", missing: "no ticket named" },
+    prLink(posted.pr, "no PR named"),
+  ];
+}
+
 /** The track ref in canonical lowercase form, or undefined when it does not parse. */
 function trackKey(track: string): string | undefined {
   try {
@@ -776,9 +796,10 @@ const NOTE_MAX = 200;
  * ticket wait: any session can post a decision that looks like the clerk's
  * merge question. Only a question about the PR the clerk recorded for this
  * hold can name the link; the newest one does, unless the owner answered it
- * "hold". With none open, the link is that PR.
+ * "hold". With none open, the link is that PR. When the link opens a merge
+ * question, `decision` names that question's id.
  */
-function mergeWait(t: TicketCard, holds: ReadonlyMap<string, string | undefined>, decisions: readonly Decision[]): string | undefined {
+function mergeWait(t: TicketCard, holds: ReadonlyMap<string, string | undefined>, decisions: readonly Decision[]): { readonly link: string; readonly decision?: string } | undefined {
   const key = t.ref.toLowerCase();
   if (!holds.has(key)) return undefined;
   const pr = holds.get(key);
@@ -790,14 +811,14 @@ function mergeWait(t: TicketCard, holds: ReadonlyMap<string, string | undefined>
     if (newest === undefined || d.postedAt > newest.postedAt || (d.postedAt === newest.postedAt && d.posted.id > newest.posted.id)) newest = d;
   }
   if (newest !== undefined) {
-    if (newest.status === "open" || (newest.status === "answered" && newest.acted === undefined)) return `/decisions?id=${encodeURIComponent(newest.posted.id)}`;
+    if (newest.status === "open" || (newest.status === "answered" && newest.acted === undefined)) return { link: `/decisions?id=${encodeURIComponent(newest.posted.id)}`, decision: newest.posted.id };
     if (newest.status === "answered" && newest.acted !== undefined && newest.acted.chosen !== "merge") return undefined;
   }
-  if (pr === undefined) return t.url;
+  if (pr === undefined) return { link: t.url };
   try {
-    return changeUrl(parseChangeRef(pr));
+    return { link: changeUrl(parseChangeRef(pr)) };
   } catch {
-    return t.url;
+    return { link: t.url };
   }
 }
 

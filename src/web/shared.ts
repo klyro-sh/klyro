@@ -37,9 +37,9 @@ export interface NeedItem {
   readonly related?: readonly RelatedLink[];
 }
 
-/** One thing a ticket, session, Needs-you item or shipped item links to, or why that link is missing. */
+/** One thing a ticket, session, decision, Needs-you item or shipped item links to, or why that link is missing. */
 export interface RelatedLink {
-  readonly kind: "track" | "ticket" | "worker-session" | "manager-session" | "change";
+  readonly kind: "track" | "ticket" | "worker-session" | "manager-session" | "change" | "decision";
   readonly label: string;
   /** A Klyro route (starts with one `/`) or an https URL from the tracker or code host. Exactly one of `href` and `missing` is set. */
   readonly href?: string;
@@ -360,6 +360,8 @@ export interface DecisionViewJson {
   readonly needsSignature: boolean;
   readonly signature: { readonly state: "signed" | "unsigned" | "invalid"; readonly why?: string };
   readonly settled: boolean;
+  /** What this decision links to; GET /decisions always sets it. */
+  readonly related?: readonly RelatedLink[];
 }
 
 export interface DecisionsResponse {

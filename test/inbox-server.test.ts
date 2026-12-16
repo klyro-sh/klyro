@@ -829,6 +829,15 @@ describe("API v1 on the localhost page", () => {
     const decisions = await api("/api/v1/decisions");
     expect(decisions.status).toBe(200);
     expect(decisionsSchema.parse(decisions.body)).toEqual((await api("/api/decisions")).body);
+    const related = [
+      { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+      { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" },
+      { kind: "change", label: "PR", missing: "no PR named" },
+    ];
+    expect(decisionsSchema.parse(decisions.body).decisions[0]?.related).toEqual(related);
+    await inbox.store.withdraw("cache", "no longer needed");
+    const all = await api("/api/v1/decisions?all=1");
+    expect(decisionsSchema.parse(all.body).decisions.find((d) => d.decision.posted.id === "cache")?.related).toEqual(related);
     settingsSchema.parse((await api("/api/v1/settings")).body);
     shippedSchema.parse((await api("/api/v1/shipped")).body);
     const doc = await api("/api/v1/openapi.json");

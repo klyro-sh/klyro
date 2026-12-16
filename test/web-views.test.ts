@@ -18,7 +18,7 @@ import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackView } from "../src/tracks/service.js";
 import { nowSchema, sessionsSchema, shippedSchema } from "../src/web/schemas.js";
-import { HEALTH_TTL_MS, ReviewCache, TRACK_TTL_MS, WebViews, safeHref } from "../src/web/views.js";
+import { HEALTH_TTL_MS, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, safeHref } from "../src/web/views.js";
 import { activityText, changeCommand, shellQuote, type TicketCard } from "../src/web/shared.js";
 import type { HealthCheck } from "../src/web/shared-admin.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
@@ -607,6 +607,8 @@ describe("Now view: held tickets", () => {
     const items = now.needsYou.filter((n) => n.kind === "held");
     // No held item ever links to the bare Decisions list.
     for (const item of items) expect(item.link).not.toBe("/decisions");
+    // A held item that opens a merge question lists that same question last.
+    for (const item of items) if (item.link?.startsWith("/decisions?id=")) expect(item.related?.at(-1)?.href).toBe(item.link);
     return { items, card: now.tracks[0]?.columns.held.find((c) => c.ref === "o/r#4") };
   };
 
@@ -625,6 +627,7 @@ describe("Now view: held tickets", () => {
           { kind: "ticket", label: "o/r#4", href: "https://github.com/o/r/issues/4" },
           { kind: "worker-session", label: "Worker session", missing: "no worker running" },
           { kind: "change", label: "PR", missing: "no PR known to Klyro" },
+          { kind: "decision", label: "merge-4", href: "/decisions?id=merge-4" },
         ],
       },
     ]);
@@ -648,6 +651,7 @@ describe("Now view: held tickets", () => {
     expect(items).toEqual([]);
     expect(card).toBeDefined();
     expect(card?.heldReason).toBeUndefined();
+    expect(card?.related?.some((l) => l.kind === "decision")).toBe(false);
   });
 
   it("leaves out a held ticket with no clerk hold and no decision", async () => {
@@ -692,8 +696,9 @@ describe("Now view: held tickets", () => {
     w.setMergeHolds([["o/r#4", "o/r#9"]]);
     await w.store.post(mergeQuestion("merge-3"));
     await w.store.withdraw("merge-3", "a new push");
-    const { items } = await heldItems(w);
+    const { items, card } = await heldItems(w);
     expect(items.map((i) => i.link)).toEqual(["https://github.com/o/r/pull/9"]);
+    expect(items[0]?.related).toEqual(card?.related);
   });
 
   it("links to the newest merge question", async () => {
@@ -704,6 +709,8 @@ describe("Now view: held tickets", () => {
     await w.store.post(mergeQuestion("merge-4b"));
     const { items } = await heldItems(w);
     expect(items.map((i) => i.link)).toEqual(["/decisions?id=merge-4b"]);
+    expect(items[0]?.related?.at(-1)).toEqual({ kind: "decision", label: "merge-4b", href: "/decisions?id=merge-4b" });
+    expect(items[0]?.related?.some((l) => l.label === "merge-4")).toBe(false);
   });
 
   it("never links to a newer look-alike merge question about another PR", async () => {
@@ -712,11 +719,24 @@ describe("Now view: held tickets", () => {
     await w.store.post(mergeQuestion("merge-4"));
     w.clock.advance(60_000);
     await w.store.post(mergeQuestion("merge-4x", { pr: "o/r#10", question: "Merge o/r#10 for o/r#4?" }));
-    expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["/decisions?id=merge-4"]);
+    const { items } = await heldItems(w);
+    expect(items.map((i) => i.link)).toEqual(["/decisions?id=merge-4"]);
+    expect(items[0]?.related?.at(-1)).toEqual({ kind: "decision", label: "merge-4", href: "/decisions?id=merge-4" });
+    expect(JSON.stringify(items[0]?.related)).not.toContain("merge-4x");
     // A look-alike answered "hold" and marked acted on does not hide the clerk's hold either.
     await w.store.answer("merge-4x", { chosen: "hold", by: "page" });
     await w.store.acted("merge-4x", "hold");
     expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["/decisions?id=merge-4"]);
+  });
+
+  it("keeps the merge question in a held item's links once answered and not yet acted on", async () => {
+    const w = await world();
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
+    await w.store.post(mergeQuestion("merge-4"));
+    await w.store.answer("merge-4", { chosen: "merge", by: "page" });
+    const { items } = await heldItems(w);
+    expect(items.map((i) => i.link)).toEqual(["/decisions?id=merge-4"]);
+    expect(items[0]?.related?.at(-1)).toEqual({ kind: "decision", label: "merge-4", href: "/decisions?id=merge-4" });
   });
 
   it("links to the PR, not a merge question, when the clerk recorded no PR or another one", async () => {
@@ -1024,17 +1044,17 @@ describe("Needs you and Shipped: related links", () => {
     await w.store.post(sampleDecision({ id: "t", ticket: undefined, question: "Which track order?" }));
     const needs = (await w.views.now()).needsYou;
     const item = (text: string) => needs.find((n) => n.text === text);
-    expect(item("Decision: Which cache should the CLI use?")?.related).toEqual([TRACK, ticketLink(2), NO_WORKER, NO_PR]);
-    expect(item("Decision: Merge o/r#9 for o/r#4?")?.related).toEqual([TRACK, ticketLink(4), NO_WORKER, { kind: "change", label: "o/r#9", href: "https://github.com/o/r/pull/9" }]);
-    expect(item("Decision: Which track order?")?.related).toEqual([TRACK]);
+    expect(item("Decision: Which cache should the CLI use?")?.related).toEqual([TRACK, ticketLink(2), NO_WORKER, NO_PR, { kind: "decision", label: "cache", href: "/decisions?id=cache" }]);
+    expect(item("Decision: Merge o/r#9 for o/r#4?")?.related).toEqual([TRACK, ticketLink(4), NO_WORKER, { kind: "change", label: "o/r#9", href: "https://github.com/o/r/pull/9" }, { kind: "decision", label: "merge-4", href: "/decisions?id=merge-4" }]);
+    expect(item("Decision: Which track order?")?.related).toEqual([TRACK, { kind: "decision", label: "t", href: "/decisions?id=t" }]);
   });
 
-  it("gives a held or broken ticket the same links as its card", async () => {
+  it("gives a held or broken ticket the links of its card, a held one with its merge question last", async () => {
     const w = await world();
     await postCardQuestions(w);
     const now = await w.views.now();
     const card = (status: "held" | "review", ref: string) => now.tracks[0]?.columns[status].find((c) => c.ref === ref);
-    expect(now.needsYou.find((n) => n.kind === "held")?.related).toEqual(card("held", "o/r#4")?.related);
+    expect(now.needsYou.find((n) => n.kind === "held")?.related).toEqual([...(card("held", "o/r#4")?.related ?? []), { kind: "decision", label: "merge-4", href: "/decisions?id=merge-4" }]);
     const broken = now.needsYou.find((n) => n.text === "o/r#5: two status labels");
     expect(broken?.related).toEqual(card("review", "o/r#5")?.related);
     expect(broken?.related).toEqual([TRACK, ticketLink(5), NO_WORKER, NO_PR]);
@@ -1363,5 +1383,61 @@ describe("Now view: a review-stuck PR", () => {
       }),
     );
     expect(found).not.toHaveProperty("actions");
+  });
+});
+
+describe("Decisions: related links", () => {
+  const TRACK = { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" } as const;
+  const NO_PR = { kind: "change", label: "PR", missing: "no PR named" } as const;
+
+  it("encodes a crafted decision id so it stays one query value on the Decisions page", () => {
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ['a"b<c>', "/decisions?id=a%22b%3Cc%3E"],
+      ["javascript:alert(1)", "/decisions?id=javascript%3Aalert(1)"],
+      ["//evil.example/x", "/decisions?id=%2F%2Fevil.example%2Fx"],
+      ["../../etc", "/decisions?id=..%2F..%2Fetc"],
+      ["a\nb", "/decisions?id=a%0Ab"],
+      ["x?y#z&w", "/decisions?id=x%3Fy%23z%26w"],
+    ];
+    for (const [id, href] of cases) {
+      const entry = decisionLink(id);
+      expect(entry).toEqual({ kind: "decision", label: id, href: "/decisions?id=" + encodeURIComponent(id) });
+      expect(entry.href).toBe(href);
+      expect(entry.href).toMatch(/^\/decisions\?id=[^/?#&\s]*$/);
+      expect(safeHref(href)).toBe(href);
+    }
+  });
+
+  it("links a decision to its track, ticket and PR, or says why each is missing", () => {
+    expect(decisionRelated({ track: "o/r#1", ticket: "o/r#2" })).toEqual([TRACK, { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" }, NO_PR]);
+    expect(decisionRelated({ track: "o/r#1", ticket: "o/r#4", pr: "o/r#9" })).toEqual([
+      TRACK,
+      { kind: "ticket", label: "o/r#4", href: "https://github.com/o/r/issues/4" },
+      { kind: "change", label: "o/r#9", href: "https://github.com/o/r/pull/9" },
+    ]);
+    expect(decisionRelated({ track: "o/r#1" })).toEqual([TRACK, { kind: "ticket", label: "Ticket", missing: "no ticket named" }, NO_PR]);
+  });
+
+  it("never turns a hostile track, ticket or PR into a link", () => {
+    const related = decisionRelated({ track: "javascript:alert(1)", ticket: "https://evil.example/o/r/issues/2", pr: "https://evil.example/o/r/pull/1" });
+    expect(related).toEqual([
+      { kind: "track", label: "Track", missing: "not a ticket ref" },
+      { kind: "ticket", label: "Ticket", missing: "not a ticket ref" },
+      { kind: "change", label: "PR", missing: "not a PR ref" },
+    ]);
+    for (const entry of related) expect(entry.href).toBeUndefined();
+  });
+
+  it("links every Needs-you item only to GitHub, a session or a decision, and the answer still parses", async () => {
+    const w = await world();
+    await w.store.post(sampleDecision({ id: "cache" }));
+    w.setMergeHolds([["o/r#4", "o/r#9"]]);
+    await w.store.post(sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", pr: "o/r#9", askFirst: "merge", question: "Merge o/r#9 for o/r#4?" }));
+    const now = await w.views.now();
+    const hrefs = now.needsYou.flatMap((n) => (n.related ?? []).flatMap((l) => (l.href !== undefined ? [l.href] : [])));
+    expect(hrefs).toContain("/decisions?id=cache");
+    expect(hrefs).toContain("/decisions?id=merge-4");
+    for (const href of hrefs) expect(href).toMatch(/^(https:\/\/github\.com\/|\/sessions\?session=|\/decisions\?id=)/);
+    nowSchema.parse(now);
   });
 });

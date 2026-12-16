@@ -203,6 +203,22 @@ describe("remote server: what each route does", () => {
     expect((await r.call("/api/v1/now", { body: {} })).status).toBe(405);
   });
 
+  it("links each decision it serves to GitHub only, and never to a trust decision's folder", async () => {
+    const r = await remote();
+    await r.inbox.post(sampleTrustDecision(), { clerk: true });
+    await r.inbox.post(sampleDecision({ id: "cache", pr: "o/r#9" }));
+    const answer = await r.call("/api/v1/decisions");
+    expect(answer.status).toBe(200);
+    const decisions = answer.json().decisions as { decision: { posted: { id: string } }; related?: { kind: string; href?: string }[] }[];
+    expect(decisions).toHaveLength(2);
+    for (const d of decisions) expect(d.related).toBeDefined();
+    const cache = decisions.find((d) => d.decision.posted.id === "cache");
+    expect(cache?.related?.find((l) => l.kind === "change")).toEqual({ kind: "change", label: "o/r#9", href: "https://github.com/o/r/pull/9" });
+    const lists = decisions.map((d) => d.related ?? []);
+    for (const href of lists.flat().flatMap((l) => (l.href !== undefined ? [l.href] : []))) expect(href).toMatch(/^https:\/\/github\.com\//);
+    expect(JSON.stringify(lists)).not.toContain("/work/");
+  });
+
   it("refuses a settings change or an update without a remote signature", async () => {
     const r = await remote();
     const change = await r.call("/api/v1/settings", { body: { kind: "config", key: "timeZone", value: "Europe/Sofia" } });

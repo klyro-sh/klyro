@@ -19,7 +19,7 @@ import type { awayBody, withdrawBody } from "./schemas-actions.js";
 import type { AwayControl } from "./actions.js";
 import { actionCommand } from "./shared-actions.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
-import type { WebViews } from "./views.js";
+import { decisionRelated, type WebViews } from "./views.js";
 
 /** The only pages of the React app served over Tailscale. */
 export const REMOTE_ROUTES: ReadonlySet<string> = new Set(["/decisions", "/sessions"]);
@@ -267,7 +267,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer): Handlers {
       const decisions = await deps.inbox.store.list();
       const shown = all ? decisions.slice(-100) : decisions.filter((d) => d.status === "open" || (d.status === "answered" && d.acted === undefined));
       const views = await Promise.all(shown.map((d) => deps.inbox.viewOf(d)));
-      return { decisions: views.reverse(), passkey: await signer.registered(), remote: true, full: deps.full !== undefined };
+      return { decisions: views.reverse().map((v) => ({ ...v, related: decisionRelated(v.decision.posted) })), passkey: await signer.registered(), remote: true, full: deps.full !== undefined };
     },
     getSessions: async () => {
       const rows = await deps.views.sessionRows();
