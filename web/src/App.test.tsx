@@ -1085,7 +1085,7 @@ describe("Now", () => {
     ]);
     render(<App />);
     const again = await screen.findByRole("region", { name: "Health" });
-    expect(await within(again).findByText("No check failed; 1 warning is on the Health page.")).toBeTruthy();
+    expect(await within(again).findByText("No check failed.")).toBeTruthy();
     expect(within(again).queryByText("not installed: semgrep (optional)")).toBeNull();
   });
 

@@ -91,14 +91,14 @@ export function Now() {
   );
 }
 
-/** A compact summary: the failed checks, one line each; warnings and fixes are on the Health page. */
+/** A compact summary: the failed checks, one line each. A manager's warning is its own "Needs you" item; a setup check's warning and its fixes are on the Health page. */
 function HealthSummary({ items }: { items: readonly HealthItem[] }) {
   const problems = items.filter((h) => h.status === "fail");
   const warnings = items.filter((h) => h.status === "warn").length;
   return (
     <>
       {problems.length === 0 ? (
-        <EmptyState title={warnings === 0 ? `All ${items.length} checks are ok.` : `No check failed; ${warnings} ${warnings === 1 ? "warning is" : "warnings are"} on the Health page.`} />
+        <EmptyState title={warnings === 0 ? `All ${items.length} checks are ok.` : "No check failed."} />
       ) : (
         <ul className="now-health">
           {problems.map((h) => (
