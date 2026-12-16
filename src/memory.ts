@@ -123,6 +123,19 @@ export async function rulingChecks(stateDir: string, repo: string, facts: readon
 }
 
 /**
+ * Whether retiring `fact` needs the owner's signature: `verified` for a live
+ * fact whose ruling verifies against the owner's key, `unreadable` for a live
+ * fact with a ruling while that key cannot be read, otherwise `ordinary`.
+ * The one rule both `MemoryStore.retire` and the Memory page decide by.
+ */
+export async function rulingStanding(stateDir: string, repo: string, fact: Fact): Promise<"verified" | "unreadable" | "ordinary"> {
+  if (fact.ruling === undefined || fact.retired !== undefined) return "ordinary";
+  const found = await rulingKey(stateDir).catch(() => ({ none: "unreadable" }) as const);
+  if ("none" in found) return found.none === "unreadable" ? "unreadable" : "ordinary";
+  return (await checkSignedRuling(repo, fact, found.key)).state === "signed" ? "verified" : "ordinary";
+}
+
+/**
  * Verified rulings first, newest `ruling.at` first, ties by id; then the other
  * facts in the order given. Pure.
  */
@@ -333,12 +346,10 @@ export class MemoryStore {
       const fact = facts.find((f) => f.id === id);
       if (fact === undefined) throw new Error(`no fact ${id} for ${repo}`);
       if (isRetired(fact)) return { fact, already: true };
-      if (fact.ruling !== undefined && signature === undefined) {
-        const found = await rulingKey(this.deps.stateDir).catch(() => ({ none: "unreadable" }) as const);
-        if ("none" in found && found.none === "unreadable") throw new Error(`${id} has an owner ruling and the owner's key cannot be read; retire it on the Memory page`);
-        if ("key" in found && (await checkSignedRuling(repo, fact, found.key)).state === "signed") {
-          throw new Error(`${id} is an owner ruling; only the owner retires it, on the Memory page`);
-        }
+      if (signature === undefined) {
+        const standing = await rulingStanding(this.deps.stateDir, repo, fact);
+        if (standing === "unreadable") throw new Error(`${id} has an owner ruling and the owner's key cannot be read; retire it on the Memory page`);
+        if (standing === "verified") throw new Error(`${id} is an owner ruling; only the owner retires it, on the Memory page`);
       }
       const retired = {
         at: new Date(this.deps.clock.now()).toISOString(),
