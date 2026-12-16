@@ -6,17 +6,19 @@ import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
+import { failedQuestionText } from "../src/pipeline/clerk.js";
 import type { Escalation, StallEntry } from "../src/pipeline/state.js";
 import { liveWaits, type RunnerWait } from "../src/pipeline/waits.js";
 import type { SessionView } from "../src/sessions/service.js";
 import { SettingsService } from "../src/settings.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
-import { parseTicketRef } from "../src/refs.js";
+import { parseChangeRef, parseTicketRef, type ChangeRef } from "../src/refs.js";
+import type { ReviewDetail, ReviewFinding } from "../src/github/review-panel.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackView } from "../src/tracks/service.js";
 import { nowSchema, sessionsSchema, shippedSchema } from "../src/web/schemas.js";
-import { HEALTH_TTL_MS, TRACK_TTL_MS, WebViews, safeHref } from "../src/web/views.js";
+import { HEALTH_TTL_MS, ReviewCache, TRACK_TTL_MS, WebViews, safeHref } from "../src/web/views.js";
 import { activityText, changeCommand, shellQuote, type TicketCard } from "../src/web/shared.js";
 import type { HealthCheck } from "../src/web/shared-admin.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
@@ -58,7 +60,7 @@ function session(name: string, role: "manager" | "worker" | "triage", ref: strin
   };
 }
 
-async function world() {
+async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail> } = {}) {
   const dir = await tempDir();
   const clock = new FakeClock(Date.parse("2026-12-10T12:00:00Z"));
   const registry = new TrackRegistry(join(dir, "tracks.json"));
@@ -117,6 +119,7 @@ async function world() {
     waits: async () => liveWaits(waits(), watchdog),
     mergeHolds: async () => holds(),
     openPulls: async () => pulls(),
+    ...(options.reviewDetail !== undefined ? { reviewDetail: options.reviewDetail } : {}),
   });
   return {
     setSettled: (value: boolean) => (settled = value),
@@ -401,18 +404,19 @@ describe("Now view", () => {
     const since = w.clock.now() - 40 * 60_000;
     const moved = { ...session("klyro-worker-o-r-7", "worker", "o/r#7", "running"), activity: { state: "working" as const, since: w.clock.now() } };
     w.setSessions([moved]);
-    const text = "o/r#10: the merge question for o/r#2 could not be posted to the inbox (x)";
+    // Built by the clerk's own writer, so a change to its wording breaks this test.
+    const text = failedQuestionText("o/r#10", "o/r#2", "x");
     w.setEscalations([
-      { track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "merge-question-failed", since: 0, at: w.clock.now() - 25 * 60_000, text },
+      { track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "merge-question-failed", since: 0, at: w.clock.now() - 25 * 60_000, text, reason: "x" },
       // A worker that moved on since the clerk raised it still shows nothing.
       { track: "o/r#1", ticket: "o/r#7", session: "klyro-worker-o-r-7", state: "quiet", since, at: w.clock.now(), text: "o/r#7: worker quiet for 40 min" },
     ]);
     const needs = (await w.views.now()).needsYou;
-    const raised = needs.filter((n) => n.text.startsWith(text));
+    const raised = needs.filter((n) => n.link === "https://github.com/o/r/pull/10");
     expect(raised).toEqual([
       {
         kind: "ticket",
-        text: `${text} (raised 25 min ago). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
+        text: "Ticket 2 (r#2): PR r#10: the merge question for o/r#2 could not be posted to the inbox (x), raised 25 min ago. Klyro asks again on each clerk run; tell the track's manager if it keeps failing.",
         link: "https://github.com/o/r/pull/10",
         related: [
           { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
@@ -422,6 +426,7 @@ describe("Now view", () => {
         ],
       },
     ]);
+    expect(raised[0]).not.toHaveProperty("actions");
     expect(needs.some((n) => n.text.startsWith("o/r#7: worker quiet"))).toBe(false);
   });
 
@@ -429,11 +434,11 @@ describe("Now view", () => {
     const w = await world();
     const text = "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)";
     w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "review-stuck", since: 0, at: w.clock.now() - 25 * 60_000, text }]);
-    const raised = (await w.views.now()).needsYou.filter((n) => n.text.startsWith(text));
+    const raised = (await w.views.now()).needsYou.filter((n) => n.link === "https://github.com/o/r/pull/10");
     expect(raised).toEqual([
       {
         kind: "ticket",
-        text: `${text} (raised 25 min ago). Read the PR's review, then tell the track's manager what the worker should do.`,
+        text: "Ticket 2 (r#2): PR r#10, raised 25 min ago. The PR's review could not be read (no GitHub reader). Open the PR to accept a finding, or tell the track's manager what the worker should do.",
         link: "https://github.com/o/r/pull/10",
         related: [
           { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
@@ -1129,5 +1134,202 @@ describe("Needs you and Shipped: related links", () => {
     const hrefs = shipped.days.flatMap((d) => d.items.flatMap((i) => (i.related ?? []).flatMap((l) => (l.href !== undefined ? [l.href] : []))));
     expect(hrefs.length).toBeGreaterThan(0);
     for (const href of hrefs) expect(href).toMatch(/^https:\/\/github\.com\//);
+  });
+});
+
+describe("Now view: a review-stuck PR", () => {
+  const STUCK = "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (changes requested)";
+  const HEAD = "b".repeat(40);
+  const PR216: ReviewFinding = { id: "1ui30uea9qbz1", severity: "low", title: "Repeated githubParts calls in one expression", file: "src/commands/checks.ts", line: 138, contested: true };
+  const BEE = { login: "klyro-worker-bee", bot: true, commit: "a".repeat(40) };
+
+  /** A detail with the given fields; a field given as undefined is left out. */
+  function detail(extra: { [K in keyof ReviewDetail]?: ReviewDetail[K] | undefined } = {}): ReviewDetail {
+    const merged: Record<string, unknown> = { title: "Fix the cache", headSha: HEAD, reviewDecision: "CHANGES_REQUESTED", requester: BEE, findings: [PR216], panelFound: true, rounds: 6, openThreads: 1, ...extra };
+    for (const key of Object.keys(merged)) if (merged[key] === undefined) delete merged[key];
+    return merged as unknown as ReviewDetail;
+  }
+
+  async function stuckWorld(read: (pr: ChangeRef) => Promise<ReviewDetail>) {
+    let calls = 0;
+    const w = await world({
+      reviewDetail: (pr) => {
+        calls += 1;
+        return read(pr);
+      },
+    });
+    w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "review-stuck", since: 0, at: w.clock.now() - 25 * 60_000, text: STUCK }]);
+    const item = async (options: { refresh?: boolean } = {}) => (await w.views.now(options)).needsYou.find((n) => n.link === "https://github.com/o/r/pull/10");
+    return { w, item, calls: () => calls };
+  }
+
+  it("names the titles, the requester, the open finding and the rounds, with the worker's buttons", async () => {
+    const { w, item } = await stuckWorld(async () => detail());
+    w.setSessions([session("klyro-worker-o-r-2", "worker", "o/r#2", "running")]);
+    const found = await item();
+    expect(found?.text).toBe(
+      'Ticket 2 (r#2): PR r#10 "Fix the cache", raised 25 min ago. AI review (klyro-worker-bee) requests changes since aaaaaaa (older head). Open finding 1ui30uea9qbz1 (low, contested and upheld): Repeated githubParts calls in one expression, src/commands/checks.ts:138. 6 review rounds. Open the PR to accept a finding, or the worker\'s terminal to tell it what to change.',
+    );
+    expect(found?.actions?.map((a) => a.id)).toEqual(["open-terminal", "peek"]);
+    expect(found?.link).toBe("https://github.com/o/r/pull/10");
+  });
+
+  it.each([
+    [{ requester: undefined, reviewDecision: null, findings: undefined, panelFound: false, openThreads: 3 }, "No review requests changes; GitHub's review decision is none. 3 open review threads, see the PR."],
+    [{ requester: { login: "alice", bot: false, commit: HEAD }, findings: undefined, panelFound: false }, "alice requests changes since bbbbbbb."],
+    [{ findings: undefined, panelFound: false }, "klyro-worker-bee (bot) requests changes since"],
+    [{ requester: { ...BEE, commit: null } }, "requests changes on an older head."],
+    [{ findings: [] }, "The last review panel lists no open finding."],
+    [{ rounds: 1 }, "1 review round."],
+  ])("says %j as %s", async (extra, text) => {
+    const { item } = await stuckWorld(async () => detail(extra));
+    expect((await item())?.text).toContain(text);
+  });
+
+  it("names five open findings and counts the rest", async () => {
+    const findings = Array.from({ length: 7 }, (_, i): ReviewFinding => ({ ...PR216, id: `f${i}`, contested: false }));
+    const { item } = await stuckWorld(async () => detail({ findings }));
+    const text = (await item())?.text ?? "";
+    expect(text.match(/Open finding /g)).toHaveLength(5);
+    expect(text).toContain("Open finding f4 (low): ");
+    expect(text).not.toContain("Open finding f5");
+    expect(text).toContain("And 2 more open findings.");
+  });
+
+  it("says when the review could not be read", async () => {
+    const { item } = await stuckWorld(async () => {
+      throw new Error("GraphQL limit");
+    });
+    const found = await item();
+    expect(found?.text).toBe(
+      "Ticket 2 (r#2): PR r#10, raised 25 min ago. The PR's review could not be read (GraphQL limit). Open the PR to accept a finding, or tell the track's manager what the worker should do.",
+    );
+    expect(found).not.toHaveProperty("actions");
+  });
+
+  it("escapes a control or bidi character in the read's error", async () => {
+    const { item } = await stuckWorld(async () => {
+      throw new Error("bad \u001b[2J \u202e text");
+    });
+    const text = (await item())?.text ?? "";
+    expect(text).toContain("could not be read (bad \\u001b[2J \\u202e text)");
+    expect(text).not.toMatch(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/);
+  });
+
+  it("escapes and caps every text from GitHub", async () => {
+    const hostile = `<b>bold</b>\u001b[2J\u202e${"x".repeat(5000)}`;
+    const { w, item } = await stuckWorld(async () =>
+      detail({ title: hostile, requester: { login: "a b", bot: false, commit: HEAD }, findings: [{ ...PR216, title: hostile, file: hostile, severity: "CRITICAL!" }] }),
+    );
+    w.setNext(() => trackView([ticket(2, "review", { title: hostile })]));
+    const text = (await item())?.text ?? "";
+    expect(text).toContain("(unrated");
+    expect(text).toContain("a reviewer requests changes");
+    expect(text).not.toMatch(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/);
+    expect(text.length).toBeLessThan(1500);
+    const { item: botItem } = await stuckWorld(async () => detail({ requester: { login: "x y", bot: true, commit: HEAD }, panelFound: false, findings: undefined }));
+    expect((await botItem())?.text).toContain("a reviewer (bot) requests changes since");
+  });
+
+  it("reads a PR once per TRACK_TTL_MS, again on refresh, and again after a failure", async () => {
+    const ok = await stuckWorld(async () => detail());
+    await ok.item();
+    ok.w.clock.advance(TRACK_TTL_MS - 1);
+    await ok.item();
+    expect(ok.calls()).toBe(1);
+    await ok.item({ refresh: true });
+    expect(ok.calls()).toBe(2);
+    await Promise.all([ok.w.views.now({ refresh: true }), ok.w.views.now()]);
+    expect(ok.calls()).toBe(3);
+
+    let fail = true;
+    const flaky = await stuckWorld(async () => {
+      if (fail) throw new Error("down");
+      return detail();
+    });
+    expect((await flaky.item())?.text).toContain("could not be read (down)");
+    fail = false;
+    expect((await flaky.item())?.text).toContain("AI review (klyro-worker-bee)");
+    expect(flaky.calls()).toBe(2);
+
+    const shared = await stuckWorld(async () => detail());
+    await Promise.all([shared.w.views.now(), shared.w.views.now()]);
+    expect(shared.calls()).toBe(1);
+  });
+
+  it("shares a read in flight, keeps a success, drops a failure, and drops a read past its TTL", async () => {
+    const clock = new FakeClock();
+    const cache = new ReviewCache(clock);
+    const pr = parseChangeRef("o/r#10");
+    let calls = 0;
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const read = async () => {
+      calls += 1;
+      await held;
+      return detail();
+    };
+    // Both ask while the first read is still held open.
+    const first = cache.get(pr, read);
+    const second = cache.get(pr, read);
+    expect(calls).toBe(1);
+    release();
+    expect(await second).toBe(await first);
+    expect(await cache.get(pr, read)).toBe(await first);
+    expect(calls).toBe(1);
+    await cache.get(pr, read, true);
+    expect(calls).toBe(2);
+
+    const failing = parseChangeRef("o/r#12");
+    await expect(cache.get(failing, async () => Promise.reject(new Error("down")))).rejects.toThrow("down");
+    expect(cache.size).toBe(1);
+
+    clock.advance(TRACK_TTL_MS);
+    await cache.get(parseChangeRef("o/r#11"), read);
+    expect(cache.size).toBe(1);
+    await cache.get(pr, read);
+    expect(calls).toBe(4);
+  });
+
+  it.each([
+    ["has no ticket", {}],
+    ["names a ticket that does not parse", { ticket: "nonsense" }],
+  ])("keeps today's text when the escalation %s", async (_case, ticket) => {
+    const { w, calls } = await stuckWorld(async () => detail());
+    const text = "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (x)";
+    w.setSessions([session("klyro-worker-o-r-2", "worker", "o/r#2", "running")]);
+    w.setEscalations([{ track: "o/r#1", ...ticket, session: "clerk", state: "review-stuck", since: 0, at: w.clock.now() - 25 * 60_000, text }]);
+    const found = (await w.views.now()).needsYou.find((n) => n.text.startsWith(text));
+    expect(found).toEqual(
+      expect.objectContaining({ kind: "ticket", text: `${text} (raised 25 min ago). Read the PR's review, then tell the track's manager what the worker should do.`, link: "https://github.com/o/r/pull/10" }),
+    );
+    expect(found).not.toHaveProperty("actions");
+    expect(calls()).toBe(0);
+  });
+
+  it("shows a failed merge question's reason from its own field, not from the stored text", async () => {
+    const w = await world();
+    const text = failedQuestionText("o/r#10", "o/r#2", "an older wording: with a colon");
+    w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "merge-question-failed", since: 0, at: w.clock.now() - 25 * 60_000, text, reason: "inbox full: try later" }]);
+    const found = (await w.views.now()).needsYou.find((n) => n.link === "https://github.com/o/r/pull/10");
+    expect(found?.text).toBe(
+      "Ticket 2 (r#2): PR r#10: the merge question for o/r#2 could not be posted to the inbox (inbox full: try later), raised 25 min ago. Klyro asks again on each clerk run; tell the track's manager if it keeps failing.",
+    );
+  });
+
+  it("keeps today's text for a failed merge question an older clerk stored without a reason", async () => {
+    const w = await world();
+    const text = failedQuestionText("o/r#10", "o/r#2", "x");
+    w.setSessions([session("klyro-worker-o-r-2", "worker", "o/r#2", "running")]);
+    w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "merge-question-failed", since: 0, at: w.clock.now() - 25 * 60_000, text }]);
+    const found = (await w.views.now()).needsYou.find((n) => n.link === "https://github.com/o/r/pull/10");
+    expect(found).toEqual(
+      expect.objectContaining({
+        kind: "ticket",
+        text: `${text} (raised 25 min ago). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
+        link: "https://github.com/o/r/pull/10",
+      }),
+    );
+    expect(found).not.toHaveProperty("actions");
   });
 });

@@ -15,6 +15,8 @@ const escalationSchema = z.strictObject({
   /** When the clerk raised it to the owner. */
   at: z.number(),
   text: z.string(),
+  /** Why a merge question could not be posted (`errorReason`: one line, escaped, cut); the page shows it, so it never reads it back from `text`. */
+  reason: z.string().optional(),
   /** "stall": raised by the stall watchdog (src/pipeline/watchdog.ts); the page shows its text alone. */
   kind: z.literal("stall").optional(),
 });

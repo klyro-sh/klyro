@@ -1821,7 +1821,9 @@ describe("clerk", () => {
         // Read back with today's schema: an older web build parses it too.
         const state = await new ClerkStateStore(join(w.dir, "clerk.json")).read();
         const entry = state.escalated[`merge-question:o/r#10:${HEAD}`];
-        expect(entry).toEqual(expect.objectContaining({ session: "clerk", ticket: "o/r#2", state: "merge-question-failed" }));
+        expect(entry).toEqual(
+          expect.objectContaining({ session: "clerk", ticket: "o/r#2", state: "merge-question-failed", reason: "the decision is not complete: - evidence: Too big: expected array to have <=12 items" }),
+        );
         // The Now page reads the PR back from the text for its link.
         expect(failedQuestionPull(entry?.text ?? "")).toEqual(parseChangeRef("o/r#10"));
       }

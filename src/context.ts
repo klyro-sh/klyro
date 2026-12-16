@@ -16,6 +16,7 @@ import { EventBus } from "./events/bus.js";
 import { budgetTarget } from "./github/budget.js";
 import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
 import { putLinked } from "./github/linked-cache.js";
+import { fetchReviewDetail } from "./github/review-panel.js";
 import { Clerk } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
@@ -230,6 +231,7 @@ export function feedWatch(deps: ContextDeps): Array<{ readonly what: FeedChange;
 export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
   let tracks: Promise<TrackService> | undefined;
   let sessions: Promise<SessionService> | undefined;
+  let github: Promise<GitHubClient> | undefined;
   return new WebViews({
     registry: trackRegistry(deps.paths),
     tracks: () => {
@@ -268,6 +270,15 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
         if (ticket.pull !== undefined) pulls.set(key.toLowerCase(), ticket.pull.pr);
       }
       return pulls;
+    },
+    reviewDetail: async (pr) => {
+      github ??= signIn(deps);
+      // A failed sign-in is tried again on the next view.
+      const client = await github.catch((error: unknown) => {
+        github = undefined;
+        throw error;
+      });
+      return fetchReviewDetail(client, pr);
     },
   });
 }
