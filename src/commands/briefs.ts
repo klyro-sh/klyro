@@ -4,7 +4,7 @@ import { AWAY_ASK_REASON, wasSentByKlyro } from "../away.js";
 import { systemClock } from "../clock.js";
 import { runActivityHook } from "../plugin/activity-hook.js";
 import { carryOnLauncher, resumeWaitLauncher, runStopFailureHook } from "../plugin/stop-failure-hook.js";
-import { deleteWait, isCompactPrompt, readWait, updateWait, waitLock } from "../sessions/wait.js";
+import { compactWaitPending, deleteWait, isCompactPrompt, updateWait, waitLock } from "../sessions/wait.js";
 import { type ActivityEvent, recordActivity } from "../sessions/activity.js";
 import { clearFailures } from "../sessions/failures.js";
 import { awayMode, type ContextDeps, createTrackService } from "../context.js";
@@ -178,12 +178,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     if (deps.env.KLYRO_ROLE !== "worker" || session === undefined || session === "") return;
     try {
       const now = (deps.clock ?? systemClock).now();
-      const current = await readWait(deps.paths.stateDir, session);
-      if (current?.on !== "compact" || current.stoppedAt === undefined || current.sentAt !== undefined) return;
-      const wait = await updateWait(deps.paths.stateDir, session, (w) =>
-        w.on === "compact" && w.at === current.at && w.stoppedAt !== undefined && w.sentAt === undefined ? { ...w, compactedAt: now } : undefined,
-        waitLock(deps.clock ?? systemClock),
-      );
+      const wait = await updateWait(deps.paths.stateDir, session, (w) => (compactWaitPending(w) ? { ...w, compactedAt: now } : undefined), waitLock(deps.clock ?? systemClock));
       if (wait?.compactedAt !== now) return;
       await resumeWaitLauncher(deps)(session, wait.at);
     } catch {

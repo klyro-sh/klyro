@@ -14,7 +14,7 @@ import { SessionError, type SessionView } from "../sessions/service.js";
 import { peekText, typedPromptText } from "../sessions/screen-redact.js";
 import { activityText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
-import { COMPACT_DONE_LINE, readWait, recordWait, sendOnce, WAIT_KINDS, waitLock, type Wait, type WaitKind } from "../sessions/wait.js";
+import { COMPACT_DONE_LINE, compactWaitPending, readWait, recordWait, sendOnce, WAIT_KINDS, waitLock, type Wait, type WaitKind } from "../sessions/wait.js";
 import type { CommandIo } from "./tracks.js";
 import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, type TicketRef } from "../refs.js";
 
@@ -194,7 +194,7 @@ async function resumeWait(deps: ContextDeps, name: string, at: number): Promise<
   const record = await new SessionRegistry(join(deps.paths.stateDir, "sessions.json")).get(name);
   if (record?.role !== "worker") throw new Refusal(`${name} is not a Klyro worker session`);
   const due = (wait: Wait | undefined): wait is Wait & { compactedAt: number } =>
-    wait !== undefined && wait.on === "compact" && wait.at === at && wait.stoppedAt !== undefined && wait.compactedAt !== undefined && wait.sentAt === undefined;
+    compactWaitPending(wait) && wait.at === at && wait.compactedAt !== undefined;
   if (!due(await readWait(deps.paths.stateDir, name))) return;
   await clock.sleep(RESUME_WAIT_MS);
   const wait = await readWait(deps.paths.stateDir, name);

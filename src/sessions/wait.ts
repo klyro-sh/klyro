@@ -151,6 +151,15 @@ export function nudgeLine(minutes: number, ticket: string, status: string): stri
 }
 
 /**
+ * Whether a compact wait still owes its compaction-done line: it covers a
+ * turn end and nothing sent it yet. The session-start hook and
+ * `klyro session resume-wait` both decide by this one rule.
+ */
+export function compactWaitPending(wait: Wait | undefined): wait is Wait & { stoppedAt: number } {
+  return wait !== undefined && wait.on === "compact" && wait.stoppedAt !== undefined && wait.sentAt === undefined;
+}
+
+/**
  * Sends a wait's one line: claims `sentAt` under the lock while `isDue` still
  * holds for the wait recorded at `at`, then runs `send`. A failed send clears
  * that `sentAt` again and rethrows, so a later run or call tries again.
