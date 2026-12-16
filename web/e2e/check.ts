@@ -1,10 +1,11 @@
 /**
  * `./zuke webcheck`: opens every view the header links to, and `/design`, of
- * the built web app in the installed Google Chrome, in both themes at 360, 768 and 1280px, and fails on a page
- * that scrolls sideways, an element that escapes the page or is clipped,
- * interactive elements that overlap, an axe WCAG A/AA violation (colour
- * contrast included), or an error the page logs. It also fails when the
- * header of /now takes a second line at 1280px (`header-wrap`).
+ * the built web app in the installed Google Chrome, in both themes at 360,
+ * 768 and 1280px, and fails on a page that scrolls sideways, an element that
+ * escapes the page or is clipped, interactive elements that overlap, an axe
+ * WCAG A/AA violation (colour contrast included), or an error the page logs.
+ * It also fails when the header of /now takes a second line at 1280px
+ * (`header-wrap`).
  *
  * No port is bound: every http://localhost request is answered in-process
  * through `context.route`, with dist/ui's files under the server's own
