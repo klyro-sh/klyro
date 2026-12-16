@@ -15,12 +15,18 @@ export type { HeadChecks, ReviewSnapshot, SeenReview } from "../codehost/codehos
  *
  * It spends no model tokens: the worker runs it as a background shell and
  * Claude Code wakes the session when it exits. While it waits it makes one
- * small GraphQL read per poll, and it stops when a review lands and the
- * head's checks are done, when the PR is merged or closed, or at its timeout.
+ * small GraphQL read per poll: every minute for its first 10 minutes, then
+ * every 2 minutes, since every Klyro job shares the owner's one API budget.
+ * It stops when a review lands and the head's checks are done, when the PR
+ * is merged or closed, or at its timeout.
  */
 
-/** Time between reads of the PR. */
-export const WAIT_POLL_MS = 30_000;
+/** Time between reads of the PR, for the first WAIT_SLOW_AFTER_MS of a wait. */
+export const WAIT_POLL_MS = 60_000;
+/** Time between reads once a wait has run WAIT_SLOW_AFTER_MS. */
+export const WAIT_SLOW_POLL_MS = 120_000;
+/** How long a wait reads every WAIT_POLL_MS before it slows to WAIT_SLOW_POLL_MS. */
+export const WAIT_SLOW_AFTER_MS = 10 * 60_000;
 /** How long a wait lasts by default before it gives up. */
 export const WAIT_TIMEOUT_MS = 30 * 60_000;
 /** The longest wait a worker may ask for: a background shell should not outlive the review by hours. */
@@ -39,7 +45,6 @@ export type WaitOutcome =
 export interface WaitDeps {
   readonly read: () => Promise<ReviewSnapshot>;
   readonly clock: Clock;
-  readonly pollMs?: number;
   readonly timeoutMs?: number;
 }
 
@@ -51,7 +56,6 @@ export interface WaitDeps {
  * already approved on its head ends the wait at once.
  */
 export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
-  const pollMs = deps.pollMs ?? WAIT_POLL_MS;
   const timeoutMs = deps.timeoutMs ?? WAIT_TIMEOUT_MS;
   const start = deps.clock.now();
   let snapshot = await deps.read();
@@ -64,7 +68,7 @@ export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
   let failures = 0;
   for (;;) {
     if (deps.clock.now() - start >= timeoutMs) return { kind: "timeout", snapshot };
-    await deps.clock.sleep(pollMs);
+    await deps.clock.sleep(deps.clock.now() - start < WAIT_SLOW_AFTER_MS ? WAIT_POLL_MS : WAIT_SLOW_POLL_MS);
     try {
       snapshot = await deps.read();
       failures = 0;

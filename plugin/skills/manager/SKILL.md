@@ -25,6 +25,8 @@ klyro events wait <track>
 
 It blocks, costing nothing, until events arrive, then prints them and exits. Handle every event in the batch, then acknowledge with the `klyro events ack <track> <id>` line it printed, and start the watcher again. Unacknowledged events are printed again by the next wait, so acknowledge only what you handled.
 
+Never poll GitHub by hand: no `gh pr checks --watch` (unless `--interval 60` or more), no `gh run watch` without it, and no `gh` call in a loop. Wait with `klyro events wait <track>`.
+
 | Event | What you do |
 | --- | --- |
 | `claimed` | Nothing; the worker is starting. |

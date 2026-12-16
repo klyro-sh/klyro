@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
-import { FREE_TEXT_COMMANDS, guardBash, guardFile, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
+import { commandStart, FREE_TEXT_COMMANDS, ghInLoopReason, ghPollReason, ghWatchReason, guardBash, guardFile, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { GUARD_HOOKS, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService } from "../src/sessions/service.js";
@@ -1300,6 +1300,129 @@ describe("guardBash", () => {
     expect(guardFile("/w/app/2/.env", context)).toBeUndefined();
     expect(guardFile("/w/app/2/src/index.ts", context)).toBeUndefined();
     expect(guardFile("", context)).toBeUndefined();
+  });
+});
+
+describe("the guard on polling GitHub by hand", () => {
+  const refused = [
+    "gh pr checks 1 --watch",
+    "gh pr checks 1 --watch --interval=59",
+    "gh pr checks 1 --watch -i $N",
+    "gh run watch 5",
+    "for i in 1 2; do gh api x; done",
+    "while true; do gh pr view 1; sleep 5; done",
+    "until gh pr checks 1; do sleep 30; done",
+    "for i in 1 2\ndo\n  gh api x\ndone",
+    "echo $(for i in 1; do gh api x; done)",
+    'until [ "$(gh pr view 1 --json state -q .state)" = MERGED ]; do sleep 30; done',
+    "while true; do timeout 10 gh pr view 1; done",
+    "while ! gh pr checks 1; do sleep 30; done",
+    "for a in 1; do for b in 2; do echo; done; gh api x; done",
+    "gh pr list | while read n; do gh pr view $n; done",
+    "time gh pr checks 1 --watch",
+    "while true; do for x in $(gh pr checks 1); do echo $x; done; sleep 5; done",
+  ];
+  const allowed = [
+    "gh pr checks 1 --watch --interval 60",
+    "gh pr checks 1 --watch -i 120",
+    "gh pr checks 1",
+    "gh pr checks 1 --watch=false",
+    "gh run watch 5 --interval 60",
+    "for f in *.ts; do wc -l $f; done; gh pr view 1",
+    "gh pr view 1",
+    "for n in $(gh pr list -q .[].number); do echo $n; done",
+    "(for f in a b; do echo $f; done); gh pr view 1",
+    "while read l; do echo $l; done<list; gh pr view 1",
+    "gh pr view 1; for f in a; do echo; done",
+    "gh api x | while read l; do echo $l; done",
+    "(gh pr checks 1 --watch --interval 60)",
+    "gh pr checks 1 --watch --interval=60",
+    "gh pr checks 1 --watch -i60",
+    "gh pr checks 1 --watch -i=60",
+    "gh pr checks 1 --watch -i 60",
+    "gh pr checks 1 --watch --watch=false",
+    "cat <<'EOF'\nfor i in 1; do gh api x; done\nEOF",
+    "cat <<EOF\nfor i in 1; do gh api x; done\nEOF",
+  ];
+
+  it.each(refused)("refuses %j in every role", (command) => {
+    for (const role of ["worker", "manager", undefined]) expect(guardBash(command, role)).toBe(ghPollReason(role));
+  });
+
+  it.each(allowed)("allows %j", (command) => {
+    for (const role of ["worker", "manager"]) expect(guardBash(command, role)).toBeUndefined();
+  });
+
+  it("reads a heredoc body that holds a loop as text, under both readings", () => {
+    const command = "cat <<'EOF'\nfor i in 1; do gh api x; done\nEOF";
+    expect(ghInLoopReason(withoutQuoted(command), "worker")).toBeUndefined();
+    expect(guardBash(command, "worker")).toBeUndefined();
+  });
+
+  it("names the right wait for each role, and a one-off batch", () => {
+    const worker = guardBash("gh pr checks 1 --watch", "worker") ?? "";
+    const manager = guardBash("gh pr checks 1 --watch", "manager") ?? "";
+    const none = guardBash("gh pr checks 1 --watch", undefined) ?? "";
+    expect(worker).toContain("klyro worker wait-review");
+    expect(manager).toContain("klyro events wait");
+    expect(none).toContain("klyro events wait");
+    for (const text of [worker, manager, none]) {
+      expect(text).toContain("For a one-off batch, run each gh call as its own command.");
+      expect(text).toContain("--interval 60");
+    }
+    expect(guardBash("for i in 1 2; do gh api x; done", "manager")).toContain("klyro events wait");
+  });
+
+  it("reads parts by their command word", () => {
+    expect(commandStart("  ( { ! do then time A=1 B= gh pr view 1 )")).toBe("gh pr view 1 ");
+    expect(commandStart("done)")).toBe("done");
+    expect(commandStart("download x")).toBe("download x");
+  });
+
+  it("runs both checks in linear time on long commands", () => {
+    const loops = "do ;".repeat(25_000);
+    let start = performance.now();
+    expect(() => ghInLoopReason(loops, "worker")).not.toThrow();
+    expect(performance.now() - start).toBeLessThan(1000);
+    const flags = `gh pr checks 1 --watch ${"--interval ".repeat(10_000)}`;
+    start = performance.now();
+    expect(() => ghWatchReason(flags, "worker")).not.toThrow();
+    expect(performance.now() - start).toBeLessThan(1000);
+    const keywords = `${"do ".repeat(30_000)}gh pr checks 1 --watch`;
+    start = performance.now();
+    expect(ghWatchReason(keywords, "worker")).toBe(ghPollReason("worker"));
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it("is named in the playbooks and rules", async () => {
+    const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    const rules = await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8");
+    const sentence = (text: string) => text.split("\n").find((line) => line.includes("Never poll GitHub by hand")) ?? "";
+    expect(sentence(worker)).toContain("klyro worker wait-review");
+    expect(sentence(manager)).toContain("klyro events wait");
+    expect(sentence(rules)).not.toBe("");
+  });
+
+  it("leaves no fast check watch in a skill or rules file", async () => {
+    const files: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) await walk(path);
+        else if (entry.name.endsWith(".md")) files.push(path);
+      }
+    };
+    await walk(join(pluginDir(), "skills"));
+    await walk(join(pluginDir(), "rules"));
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      for (const line of (await readFile(file, "utf8")).split("\n")) {
+        if (!line.includes("--watch")) continue;
+        const interval = /--interval[ =](\d+)/.exec(line);
+        expect(interval !== null && Number(interval[1]) >= 60, `${file}: ${line}`).toBe(true);
+      }
+    }
   });
 });
 

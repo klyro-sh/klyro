@@ -192,6 +192,9 @@ function substitutionTexts(command: string): string[] | undefined {
   return texts;
 }
 
+/** The separators between the parts of a chain, pipe or background `&`, captured so they stay at odd indexes (see checkReading). */
+const PART_SEPARATORS = /(&&|\|\||(?<!>)\|&|;|(?<!>)\||\n|(?<![<>])&(?!>))/;
+
 /** The checks guardBash runs on one reading (`stripped`) of the command. */
 function checkReading(command: string, stripped: string, role: string | undefined, context: GuardContext): string | undefined {
   // Free text in a call that runs outside the worker's sandbox: checked first,
@@ -207,13 +210,18 @@ function checkReading(command: string, stripped: string, role: string | undefine
   // withoutQuoted is a real redirect.
   // The separators are kept (odd indexes), so each part knows whether a pipe
   // feeds its stdin: `|` or `|&`, never `||`.
-  const pieces = stripped.split(/(&&|\|\||(?<!>)\|&|;|(?<!>)\||\n|(?<![<>])&(?!>))/);
+  const pieces = stripped.split(PART_SEPARATORS);
+  // Polling GitHub by hand, in every role: a `gh` call in a loop, read over
+  // the parts in order, then a fast check watch in each part.
+  const loopReason = ghInLoopReason(pieces, role);
+  if (loopReason !== undefined) return loopReason;
   for (let i = 0; i < pieces.length; i += 2) {
     const part = pieces[i] ?? "";
     const separator = pieces[i - 1];
     const afterPipe = separator === "|" || separator === "|&";
     const reason =
       guardOne(part.trim(), role) ??
+      ghWatchReason(part, role) ??
       guardPaths(part, context) ??
       (role === "worker" ? (ghFileReason(part.trim(), context) ?? ghResultReason(command, stripped, part.trim(), afterPipe, context)) : undefined);
     if (reason !== undefined) return reason;
@@ -645,4 +653,123 @@ function guardOne(part: string, role: string | undefined): string | undefined {
   for (const [pattern, reason] of RULES) if (pattern.test(part)) return reason;
   if (role === "worker") for (const [pattern, reason] of WORKER_RULES) if (pattern.test(part)) return reason;
   return undefined;
+}
+
+/** Why polling GitHub by hand is refused: the worker waits with wait-review, every other session with its track's events. */
+export function ghPollReason(role: string | undefined): string {
+  const wait =
+    role === "worker"
+      ? "run `klyro worker wait-review` in the background, which ends when a review lands and the head's checks finish, then end your turn."
+      : "wait with `klyro events wait <track>` in the background, then handle what it prints.";
+  return `Polling GitHub from a session spends the owner's API budget for every Klyro job. Do not watch checks or call gh in a loop: ${wait} For a one-off batch, run each gh call as its own command. \`gh pr checks <n> --watch --interval 60\` or longer is allowed.`;
+}
+
+/** Keywords and openers dropped from the start of a part before its command word, each only as a whole word. */
+const START_KEYWORDS: readonly string[] = ["do", "then", "else", "elif", "if", "time"];
+/** A leading `VAR=value` word. */
+const ASSIGNMENT = /[A-Za-z_][A-Za-z0-9_]*=\S*/y;
+
+/**
+ * A part's command: without leading `(`, `{`, `!`, the keywords `do`, `then`,
+ * `else`, `elif`, `if` and `time`, and `VAR=value` words, as many as there
+ * are, and without a trailing `)` or `}`. One pass over the part, by index,
+ * so a long run of keywords costs linear time.
+ */
+export function commandStart(part: string): string {
+  let i = 0;
+  for (;;) {
+    while (i < part.length && /\s/.test(part.charAt(i))) i += 1;
+    const c = part.charAt(i);
+    if (c === "(" || c === "{" || c === "!") {
+      i += 1;
+      continue;
+    }
+    const keyword = START_KEYWORDS.find((k) => part.startsWith(k, i) && (i + k.length === part.length || /\s/.test(part.charAt(i + k.length))));
+    if (keyword !== undefined) {
+      i += keyword.length;
+      continue;
+    }
+    ASSIGNMENT.lastIndex = i;
+    if (ASSIGNMENT.test(part)) {
+      i = ASSIGNMENT.lastIndex;
+      continue;
+    }
+    break;
+  }
+  let end = part.length;
+  while (end > i && /\s/.test(part.charAt(end - 1))) end -= 1;
+  if (end > i && (part.charAt(end - 1) === ")" || part.charAt(end - 1) === "}")) end -= 1;
+  return part.slice(i, end);
+}
+
+/** The first word of a command: up to whitespace or `)`, `}`, `<`, `>` or `;`. */
+function firstWord(command: string): string {
+  return /^[^\s)}<>;]*/.exec(command)?.[0] ?? "";
+}
+
+/** `gh` standing as a command word anywhere in a part: after `$(`, a backtick, a wrapper, or in double quotes (whose spaces are "·"). */
+const GH_WORD = /(?<![A-Za-z0-9_./-])gh[\s·]/;
+
+/**
+ * Why a `gh` call in a loop is refused, or undefined. Walks the parts of one
+ * reading in order (separators at odd indexes) and keeps a loop depth: `for`
+ * and `select` open a loop whose header, at depth 0, is not read; `while` and
+ * `until` open one whose condition is read; `done` closes one. Any part read
+ * while a loop is open that calls `gh` is refused. Linear in the command's length.
+ */
+export function ghInLoopReason(pieces: readonly string[] | string, role: string | undefined): string | undefined {
+  const parts = typeof pieces === "string" ? pieces.split(PART_SEPARATORS) : pieces;
+  let depth = 0;
+  for (let i = 0; i < parts.length; i += 2) {
+    const command = commandStart(parts[i] ?? "");
+    const word = firstWord(command);
+    if (word === "for" || word === "select") {
+      depth += 1;
+      if (depth === 1) continue;
+    } else if (word === "while" || word === "until") {
+      depth += 1;
+      if (GH_WORD.test(commandStart(command.slice(word.length)))) return ghPollReason(role);
+      continue;
+    } else if (word === "done") {
+      depth = Math.max(0, depth - 1);
+    }
+    if (depth > 0 && GH_WORD.test(command)) return ghPollReason(role);
+  }
+  return undefined;
+}
+
+/** `--watch=<value>` values that turn watch mode off. */
+const WATCH_OFF = new Set(["0", "f", "F", "false", "FALSE", "False"]);
+/** The shortest interval, in seconds, a check watch may poll at. */
+const MIN_WATCH_INTERVAL = 60;
+
+/**
+ * Why a check watch is refused, or undefined: `gh pr checks` in watch mode, or
+ * `gh run watch`, with an interval missing or under 60 seconds. The last
+ * `--watch` and the last interval flag count. Linear in the part's length.
+ */
+export function ghWatchReason(part: string, role: string | undefined): string | undefined {
+  const command = commandStart(part);
+  const checks = /^gh\s+pr\s+checks(?=\s|$)/.test(command);
+  const runWatch = !checks && /^gh\s+run\s+watch(?=\s|$)/.test(command);
+  if (!checks && !runWatch) return undefined;
+  const words = command.split(/\s+/);
+  let watch = false;
+  let interval: string | undefined;
+  for (let i = 3; i < words.length; i += 1) {
+    const word = words[i] ?? "";
+    if (word === "--watch") watch = true;
+    else if (word.startsWith("--watch=")) watch = !WATCH_OFF.has(word.slice("--watch=".length));
+    else if (word === "--interval" || word === "-i") {
+      i += 1;
+      interval = words[i] ?? "";
+    }
+    else if (word.startsWith("--interval=")) interval = word.slice("--interval=".length);
+    else if (word.startsWith("-i=")) interval = word.slice(3);
+    else if (word.startsWith("-i")) interval = word.slice(2);
+  }
+  // `gh run watch` always watches; its --watch flags mean nothing.
+  if (!runWatch && !watch) return undefined;
+  const ok = interval !== undefined && /^\d+$/.test(interval) && Number(interval) >= MIN_WATCH_INTERVAL;
+  return ok ? undefined : ghPollReason(role);
 }

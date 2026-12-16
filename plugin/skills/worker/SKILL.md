@@ -94,6 +94,7 @@ Run `gh` and `klyro` as their own commands, not after `cd` or `&&` and with no `
   - If the next review still holds a finding you contested, do not argue again. If the fix is small, breaks nothing and goes against neither the brief nor an owner decision, fix it and push: only the owner can clear a held finding, so leaving it parks the PR until they act. Otherwise end your turn with a line naming the finding's id and the brief section, owner decision, test or `file:line` your contest rests on; the manager settles it.
   - Never accept a finding on the reviewer's behalf, for example with `@klyro-worker-bee accept`. Only the owner accepts findings.
 - After each push, and after each review request with nothing to push, run `klyro worker wait-review` with `run_in_background: true`, then end your turn. It waits in code, spending no tokens, until a new review lands on your PR's head and the head's checks are done, and Claude Code wakes you the moment it exits. Then act on what it prints at once: settle the findings, fix failed checks, or go on to step 7 once approved. A timeout exits non-zero: then end your turn and do not run it again for that head; the clerk's events and the stall watchdog take over. After you ask for review and nothing is left to settle, end your turn; never block on the review.
+- Never poll GitHub by hand: no `gh pr checks --watch` (unless `--interval 60` or more), no `gh run watch` without it, and no `gh` call in a loop. Wait with `klyro worker wait-review`.
 - Never reopen a resolved thread. If findings keep coming after 5 rounds, tell the manager with `klyro worker ask`.
 
 ## 5. Scenario (before marking the PR ready)
@@ -168,7 +169,7 @@ klyro worker ask '<the question>. Checked: <what you checked>. I recommend: <you
 
 It reaches the manager as a `worker-question` event. Keep working on what does not depend on the answer; if nothing is left, end your turn. The answer arrives as a message in this session. Claude Code refuses `AskUserQuestion` for a worker.
 
-Klyro watches your session: a permission prompt left waiting, a turn that ends while the ticket is still being built, or a long silence is reported to the manager, and then to the owner. So end a turn only when the PR is ready, after `klyro worker ask`, while the PR waits on review, or while your PR's checks run and a blocking command waits for them in the background (`gh pr checks <pr> --watch`), as the rules say. A turn that ends with no PR, or with a draft PR whose checks are done, is reported.
+Klyro watches your session: a permission prompt left waiting, a turn that ends while the ticket is still being built, or a long silence is reported to the manager, and then to the owner. So end a turn only when the PR is ready, after `klyro worker ask`, while the PR waits on review, or while your PR's checks run and a blocking command waits for them in the background (`klyro worker wait-review`), as the rules say. A turn that ends with no PR, or with a draft PR whose checks are done, is reported.
 
 ## Never
 

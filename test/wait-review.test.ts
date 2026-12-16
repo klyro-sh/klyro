@@ -9,6 +9,8 @@ import {
   type ReviewSnapshot,
   type SeenReview,
   WAIT_POLL_MS,
+  WAIT_SLOW_AFTER_MS,
+  WAIT_SLOW_POLL_MS,
   WAIT_TIMEOUT_MS,
   waitForReview,
   waitOutcomeText,
@@ -92,7 +94,7 @@ describe("waitForReview", () => {
     const stuck = await waitForReview({ read: reads(snap(), landed).read, clock });
     expect(stuck.kind).toBe("reviewed");
     expect(stuck.snapshot.checks).toBe("pending");
-    expect(clock.sleeps.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(CHECKS_GRACE_MS + 3 * WAIT_POLL_MS);
+    expect(clock.sleeps.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(CHECKS_GRACE_MS + 3 * WAIT_SLOW_POLL_MS);
   });
 
   it("ends at once on a PR already approved on its head, or merged", async () => {
@@ -132,7 +134,19 @@ describe("waitForReview", () => {
     const clock = new FakeClock();
     const outcome = await waitForReview({ read, clock });
     expect(outcome.kind).toBe("timeout");
-    expect(calls.count).toBe(WAIT_TIMEOUT_MS / WAIT_POLL_MS + 1);
+    expect(calls.count).toBe(21);
+  });
+
+  it("reads every minute for its first 10 minutes, then every 2 minutes", async () => {
+    expect(WAIT_POLL_MS).toBe(60_000);
+    expect(WAIT_SLOW_POLL_MS).toBe(120_000);
+    expect(WAIT_SLOW_AFTER_MS).toBe(10 * 60_000);
+    const { read, calls } = reads(snap());
+    const clock = new FakeClock();
+    expect((await waitForReview({ read, clock })).kind).toBe("timeout");
+    expect(clock.sleeps).toEqual([...Array<number>(10).fill(WAIT_POLL_MS), ...Array<number>(10).fill(WAIT_SLOW_POLL_MS)]);
+    expect(calls.count).toBe(1 + 10 + 10);
+    expect(WAIT_TIMEOUT_MS).toBe(30 * 60_000);
   });
 });
 
