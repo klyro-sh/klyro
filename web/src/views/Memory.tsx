@@ -287,7 +287,7 @@ function Facts({ repo, rows, words, reload }: { repo: string; rows: readonly Mem
         row.retired === undefined ? (
           <>
             {row.ruling === undefined && (
-              <Button variant="secondary" size="sm" aria-label={`Make ${row.id} a ruling`} onClick={() => void makeRuling(row)}>
+              <Button variant="secondary" size="sm" aria-label={`Make ruling ${row.id}`} onClick={() => void makeRuling(row)}>
                 Make ruling
               </Button>
             )}{" "}

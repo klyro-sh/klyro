@@ -259,10 +259,10 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 30 local-only routes' handlers", async () => {
+  it("hands over exactly the 33 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     expect(new Set(Object.keys(r.local.fullRemote))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(r.local.fullRemote)).toHaveLength(30);
+    expect(Object.keys(r.local.fullRemote)).toHaveLength(33);
     expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
   });
 

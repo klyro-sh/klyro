@@ -231,10 +231,10 @@ describe("owner rulings on the Memory page", () => {
     await show(view([fact("M-000001", { ruling: { at: AT } }), fact("M-000002", { rulingProblem: "the signature does not verify over this fact" })]));
     await screen.findByText("M-000001");
     expect(within(rowOf("M-000001")).getByText("Ruling")).toBeTruthy();
-    expect(within(rowOf("M-000001")).queryByRole("button", { name: "Make M-000001 a ruling" })).toBeNull();
+    expect(within(rowOf("M-000001")).queryByRole("button", { name: "Make ruling M-000001" })).toBeNull();
     expect(within(rowOf("M-000002")).queryByText("Ruling")).toBeNull();
     expect(rowOf("M-000002").textContent).toContain("its signature does not hold");
-    expect(within(rowOf("M-000002")).getByRole("button", { name: "Make M-000002 a ruling" })).toBeTruthy();
+    expect(within(rowOf("M-000002")).getByRole("button", { name: "Make ruling M-000002" })).toBeTruthy();
   });
 
   it("Add owner ruling asks for the challenge, shows its content, signs it, then posts it", async () => {
@@ -265,7 +265,7 @@ describe("owner rulings on the Memory page", () => {
     const ruling = { repo: "o/r", id: "M-000001", text: "Run ./zuke test for M-000001", at: AT };
     routes["POST /api/memory/ruling/challenge"] = ok({ options: { challenge: "abc" }, ruling });
     routes["POST /api/memory/ruling"] = ok({ id: "M-000001", text: "M-000001 is an owner ruling for o/r." });
-    await act(async () => fireEvent.click(within(rowOf("M-000001")).getByRole("button", { name: "Make M-000001 a ruling" })));
+    await act(async () => fireEvent.click(within(rowOf("M-000001")).getByRole("button", { name: "Make ruling M-000001" })));
     const dialog = await screen.findByRole("dialog", { name: "Owner ruling" });
     expect(posts()).toEqual([{ method: "POST", path: "/api/memory/ruling/challenge", body: { repo: "o/r", text: "Run ./zuke test for M-000001" } }]);
     trace();
