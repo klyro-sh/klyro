@@ -64,7 +64,7 @@ const naming = (ref: string, ...files: string[]) => {
 async function world(
   tickets: Record<string, string[]> = {},
   switches: Record<string, string> = {},
-  options: { inbox?: boolean; files?: (pull: ChangeRef) => Promise<PullFile[]>; checksApp?: number | null } = {},
+  options: { inbox?: boolean; files?: ((pull: ChangeRef) => Promise<PullFile[]>) | null; checksApp?: number | null } = {},
 ) {
   const gh = new FakeGitHub();
   for (const name of ["new", "ready", "working", "review", "held", "done", "track", "ask-before-merge"]) {
@@ -136,8 +136,10 @@ async function world(
     url: "http://localhost:6767/inbox",
     now: () => clock.now(),
   });
+  /** The owner's config the clerk reads each run: `sensitivePaths`. */
+  const clerkConfig = { sensitivePaths: [] as string[] };
   /** Failures the clerk's own brief and PR body reads hit, so a test can break one without the runner's reads. */
-  const clerkFail = { readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, close: undefined as Error | undefined };
+  const clerkFail = { merge: undefined as Error | undefined, readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, close: undefined as Error | undefined };
   const clerkTracks = {
     read: (ref: TicketRef) => tracks.read(ref),
     setStatus: async (...args: Parameters<TrackService["setStatus"]>) => {
@@ -162,7 +164,10 @@ async function world(
       events,
       pulls: {
         linked: (t) => fetchLinkedPulls(client, t, options.checksApp !== undefined ? { checksApp: options.checksApp } : {}),
-        merge: (p, sha) => squashMerge(client, p, sha),
+        merge: async (p, sha) => {
+          if (clerkFail.merge !== undefined) throw clerkFail.merge;
+          return squashMerge(client, p, sha);
+        },
         closeIssue: async (r) => {
           if (clerkFail.close !== undefined) throw clerkFail.close;
           return closeIssue(client, r);
@@ -175,9 +180,11 @@ async function world(
           if (githubDown) throw new Error("Bad credentials");
           return "owner";
         },
-        ...(options.files !== undefined ? { files: options.files } : {}),
+        // The fake GitHub's file list unless a test passes its own, or null for a clerk with no way to read files.
+        ...(options.files === null ? {} : { files: options.files ?? ((p: ChangeRef) => fetchPullFiles(client, p)) }),
       },
       state,
+      sensitivePaths: clerkConfig.sensitivePaths,
       stateDir: dir,
       clock,
       dryRun,
@@ -288,6 +295,7 @@ async function world(
     tracksReadBrief: (ref: string) => tracks.readBrief(parseTicketRef(ref)),
     claimHooks,
     clerkFail,
+    clerkConfig,
     eventReads: () => eventReads,
   };
 }
@@ -1489,10 +1497,11 @@ describe("clerk", () => {
       const [decision] = await w.inbox.store.list({ pr: "o/r#10" });
       const evidence = decision?.posted.evidence ?? [];
       const facts = evidence.map((e) => e.fact);
-      // Three fixed facts and the quality gate's: room for eight dependency facts.
+      // Three fixed facts, the quality gate's and package.json as a sensitive file: room for seven dependency facts.
       expect(facts).toHaveLength(12);
-      expect(facts.slice(4, 11)).toEqual(Array.from({ length: 7 }, (_, i) => `Dependency: ${depLine(i + 1)}`));
-      expect(facts[11]).toBe(`Dependencies: ${Array.from({ length: 13 }, (_, i) => depLine(i + 8)).join("; ")}`);
+      expect(facts[4]).toBe("Sensitive file: package.json");
+      expect(facts.slice(5, 11)).toEqual(Array.from({ length: 6 }, (_, i) => `Dependency: ${depLine(i + 1)}`));
+      expect(facts[11]).toBe(`Dependencies: ${Array.from({ length: 14 }, (_, i) => depLine(i + 7)).join("; ")}`);
       expect(shownDependencies(facts)).toEqual({ lines: depLines(20), more: 0 });
       for (const e of evidence.filter((e) => isDependencyFact(e.fact))) expect(e.source).toMatch(/\/files$/);
     });
@@ -1597,27 +1606,171 @@ describe("clerk", () => {
     });
   });
 
-  it("merges without reading files when hold_new_dependencies is off, and waits when the files cannot be read", async () => {
+  it("reads the files once for the sensitive-path gate when hold_new_dependencies is off, merges with no dependency question, and waits when the files cannot be read", async () => {
     let reads = 0;
-    const files = async (): Promise<PullFile[]> => {
+    const read = async (): Promise<PullFile[]> => {
       reads += 1;
-      throw new Error("boom");
+      return [{ filename: "src/web/server.ts", status: "modified", patch: "@@ -1 +1 @@\n+x" }];
     };
-    const off = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0", holdNewDependencies: "false" }, { files });
+    const off = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0", holdNewDependencies: "false" }, { inbox: true, files: read });
     off.gh.addPull("o/r#10", { closes: ["o/r#2"] });
     await off.clerk().run();
     off.clock.advance(SETTLE_MS);
     await off.clerk().run();
     expect(off.gh.merges).toHaveLength(1);
-    expect(reads).toBe(0);
+    expect(reads).toBe(1);
+    expect(await off.inbox.store.list({ pr: "o/r#10" })).toEqual([]);
+    expect((await off.state.read()).dependencies).toEqual({});
 
+    const files = async (): Promise<PullFile[]> => {
+      throw new Error("boom");
+    };
     const on = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" }, { files });
     on.gh.addPull("o/r#10", { closes: ["o/r#2"] });
     await on.clerk().run();
     on.clock.advance(SETTLE_MS);
     const report = await on.clerk().run();
     expect(on.gh.merges).toEqual([]);
-    expect(report.notes.join("\n")).toMatch(/could not read its files to check dependencies \(boom\)/);
+    expect(report.notes.join("\n")).toMatch(/could not read its files to check dependencies and sensitive paths \(boom\)/);
+  });
+
+  describe("the sensitive-path gate", () => {
+    const changed = (...names: string[]): PullFile[] => names.map((filename) => ({ filename, status: "modified", patch: "@@ -1 +1 @@\n+x" }));
+    /** A green, approved PR on a track with auto_merge on and hold_new_dependencies off, run until it would merge. */
+    const gated = async (files: PullFile[] | null, options: { pr?: string; switches?: Record<string, string> } = {}) => {
+      let reads = 0;
+      const read = async (): Promise<PullFile[]> => {
+        reads += 1;
+        return files ?? [];
+      };
+      const w = await world(
+        { "o/r#2": ["klyro:review"] },
+        { autoMerge: "true", holdNewDependencies: "false", readyFloor: "0", ...options.switches },
+        { inbox: true, files: files === null ? null : read },
+      );
+      const pr = options.pr ?? "o/r#10";
+      const pull = w.gh.addPull(pr, { closes: ["o/r#2"] });
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      const report = await w.clerk().run();
+      const [decision] = await w.inbox.store.list({ pr });
+      return { ...w, pull, report, decision, reads: () => reads };
+    };
+    const factsOf = (decision: { posted: { evidence: readonly { fact: string }[] } } | undefined) => decision?.posted.evidence.map((e) => e.fact) ?? [];
+
+    it("asks before merging a PR that changes a workflow, with auto_merge on and hold_new_dependencies off, and names the file", async () => {
+      const w = await gated(changed(".github/workflows/ci.yml"));
+      expect(w.gh.merges).toEqual([]);
+      expect(w.labels("o/r#2")).toEqual(["klyro:held"]);
+      expect(w.decision?.posted.why).toMatch(/^it changes 1 sensitive file, so Klyro merges only with your go-ahead\.$/);
+      expect(w.decision?.posted.askFirst).toBe("merge");
+      const facts = factsOf(w.decision);
+      expect(facts).toContain("Sensitive file: .github/workflows/ci.yml");
+      expect(facts.some((f) => f.startsWith("Dependency"))).toBe(false);
+      const asked = (await w.log()).find((e) => e.type === "merge-needs-approval");
+      expect(asked?.detail).toContain("because it changes 1 sensitive file");
+    });
+
+    it("merges a PR that changes no sensitive file without a question", async () => {
+      const w = await gated(changed("src/web/server.ts"));
+      expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
+      expect(w.decision).toBeUndefined();
+      expect(w.reads()).toBe(1);
+    });
+
+    it("asks about a renamed file whose old name is sensitive", async () => {
+      const w = await gated([{ filename: "docs/old-ci.yml", previousFilename: ".github/workflows/ci.yml", status: "renamed" }]);
+      expect(w.gh.merges).toEqual([]);
+      expect(factsOf(w.decision)).toContain("Sensitive file: .github/workflows/ci.yml");
+    });
+
+    it("asks about Klyro's own guard on klyro-sh/klyro, and not about the same path on another repo", async () => {
+      const klyro = await gated(changed("src/plugin/hooks.ts"), { pr: "klyro-sh/klyro#10" });
+      expect(klyro.gh.merges).toEqual([]);
+      expect(factsOf(klyro.decision)).toContain("Sensitive file: src/plugin/hooks.ts");
+
+      const other = await gated(changed("src/plugin/hooks.ts"));
+      expect(other.gh.merges).toHaveLength(1);
+      expect(other.decision).toBeUndefined();
+    });
+
+    it("asks about a PR that edits the list itself: the running build's list decides, not the PR's", async () => {
+      const w = await gated(
+        [{ filename: "src/pipeline/sensitive-paths.ts", status: "modified", patch: '@@ -1,2 +1,1 @@\n-  ".github/**",\n   "build.ts",' }],
+        { pr: "klyro-sh/klyro#10" },
+      );
+      expect(w.gh.merges).toEqual([]);
+      expect(factsOf(w.decision)).toContain("Sensitive file: src/pipeline/sensitive-paths.ts");
+    });
+
+    it("merges nothing while the files cannot be read, with a note, even with hold_new_dependencies off", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", holdNewDependencies: "false", readyFloor: "0" }, {
+        files: async () => {
+          throw new Error("boom");
+        },
+      });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      const report = await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      expect(report.notes).toContain("o/r#10: could not read its files to check dependencies and sensitive paths (boom); not merged this run");
+    });
+
+    it("merges nothing when the clerk has no way to read a PR's files", async () => {
+      const w = await gated(null);
+      expect(w.gh.merges).toEqual([]);
+      expect(w.decision).toBeUndefined();
+      expect(w.report.notes).toContain("o/r#10: Klyro cannot read its files to check for sensitive paths; not merged this run");
+    });
+
+    it("asks about a PR whose file list reaches GitHub's cap of 3000, though none of them match", async () => {
+      const w = await gated(Array.from({ length: 3000 }, (_, i) => ({ filename: `src/gen/f${i}.ts`, status: "added" })));
+      expect(w.gh.merges).toEqual([]);
+      expect(w.decision?.posted.why).toMatch(/lists 3000 files or more, so its file list may be cut off/);
+      expect(factsOf(w.decision)).toContain("GitHub lists 3000 files or more for this PR, so its file list may be cut off and a sensitive file may not be shown");
+      expect((await w.state.read()).pullFiles["o/r#10"]).toMatchObject({ head: HEAD, capped: true });
+    });
+
+    it("matches a head read earlier against the current list: a glob the owner adds later makes it ask, with no new read", async () => {
+      let reads = 0;
+      const files = async (): Promise<PullFile[]> => {
+        reads += 1;
+        return changed("deploy/run.sh");
+      };
+      const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" }, { inbox: true, files });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      // The first merge fails after the files were read and found not sensitive.
+      w.clerkFail.merge = new Error("GitHub is down");
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(reads).toBe(1);
+      expect((await w.state.read()).pullFiles["o/r#10"]).toMatchObject({ head: HEAD, names: ["deploy/run.sh"], capped: false });
+      w.clerkFail.merge = undefined;
+
+      w.clerkConfig.sensitivePaths = ["deploy/**"];
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      expect(reads).toBe(1);
+      const [decision] = await w.inbox.store.list({ pr: "o/r#10" });
+      expect(factsOf(decision)).toContain("Sensitive file: deploy/run.sh");
+    });
+
+    it("does not merge a sensitive PR on an unsigned answer where the track requires signatures", async () => {
+      const w = await gated(changed(".github/workflows/ci.yml"), { switches: { requireSignature: "true" } });
+      const id = w.decision?.posted.id ?? "";
+      expect(id).not.toBe("");
+      await expect(w.inbox.answer(id, { chosen: "merge", by: "cli" })).rejects.toThrow(/answer it on the inbox page/);
+      await w.clerk().approveMerge(parseTicketRef("o/r#2"));
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      expect(w.labels("o/r#2")).toEqual(["klyro:held"]);
+    });
   });
 
   it("does not count an approval on an older commit, by a reader without write access, or by the author", async () => {

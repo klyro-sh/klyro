@@ -28,6 +28,7 @@
     }
   },
   "dependencies": {},
+  "pullFiles": {},
   "scenarios": {},
   "scenarioTold": {},
   "pullHeads": {

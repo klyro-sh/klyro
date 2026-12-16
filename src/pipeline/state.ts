@@ -185,6 +185,12 @@ const stateSchema = z.strictObject({
   /** Per PR: the dependencies its head adds or changes, read once per push. */
   dependencies: z.record(z.string(), z.strictObject({ head: z.string(), at: z.number(), changes: z.array(z.string()) })).default({}),
   /**
+   * Per PR: the names of its head's files, read once per push, with whether
+   * the list reached GitHub's cap. The sensitive-path gate matches them
+   * against the current list on every run, so a new glob applies at once.
+   */
+  pullFiles: z.record(z.string(), z.strictObject({ head: z.string(), at: z.number(), names: z.array(z.string()), capped: z.boolean() })).default({}),
+  /**
    * Per PR: the digest of its brief's scenario ("" for none) as last read
    * while the owner was the brief's last editor, so a waiting PR does not
    * check it on every run. Before a merge it is checked against that run's
@@ -221,7 +227,7 @@ export type ClerkState = z.infer<typeof stateSchema>;
 export const SENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export function emptyState(): ClerkState {
-  return { version: 1, sent: {}, readySince: {}, blockedSince: {}, gateMissingSince: {}, heldForMerge: {}, workerMissing: {}, outbox: [], approvals: {}, escalated: {}, tickets: {}, dependencies: {}, scenarios: {}, scenarioTold: {}, pullHeads: {}, trust: {}, watchdog: {}, stallFixes: [], reviewSeen: {} };
+  return { version: 1, sent: {}, readySince: {}, blockedSince: {}, gateMissingSince: {}, heldForMerge: {}, workerMissing: {}, outbox: [], approvals: {}, escalated: {}, tickets: {}, dependencies: {}, pullFiles: {}, scenarios: {}, scenarioTold: {}, pullHeads: {}, trust: {}, watchdog: {}, stallFixes: [], reviewSeen: {} };
 }
 
 /**
@@ -262,6 +268,7 @@ export class ClerkStateStore {
       for (const [key, entry] of Object.entries(map)) if (now - entry.since > SENT_RETENTION_MS) delete map[key];
     }
     for (const [key, entry] of Object.entries(state.dependencies)) if (now - entry.at > SENT_RETENTION_MS) delete state.dependencies[key];
+    for (const [key, entry] of Object.entries(state.pullFiles)) if (now - entry.at > SENT_RETENTION_MS) delete state.pullFiles[key];
     for (const map of [state.scenarios, state.scenarioTold]) {
       for (const [key, entry] of Object.entries(map)) if (now - entry.at > SENT_RETENTION_MS) delete map[key];
     }

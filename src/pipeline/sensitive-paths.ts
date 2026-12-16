@@ -1,0 +1,103 @@
+/**
+ * The sensitive-path gate's list: files whose change the clerk always asks the
+ * owner about before it merges, whatever the track's switches say.
+ *
+ * The list comes from the running Klyro build and the owner's config, never
+ * from the PR it judges, so a PR that edits this file is judged by the old
+ * list, and this file is on it.
+ */
+import { posix } from "node:path";
+
+import { isDependencyFile } from "./dependencies.js";
+
+/**
+ * GitHub lists at most this many files of a PR and does not say when it cut
+ * the list, so a PR with this many files may hide a sensitive one past it.
+ */
+export const MAX_PULL_FILES = 3000;
+
+/**
+ * Sensitive in every repo, besides every file a dependency detector reads
+ * (`isDependencyFile`: manifests, lockfiles, registry config, workflows and
+ * actions): repo automation, the build and its launchers, code owners, and
+ * the files that configure the sessions Klyro starts in the repo.
+ */
+export const SENSITIVE_DEFAULTS: readonly string[] = [
+  ".github/**",
+  "**/.github/**",
+  "build.ts",
+  "zuke",
+  "zuke.ps1",
+  "zuke.json",
+  "**/Makefile",
+  "**/Dockerfile",
+  "CODEOWNERS",
+  ".github/CODEOWNERS",
+  ".claude/**",
+  ".mcp.json",
+  "**/CLAUDE.md",
+];
+
+/** The repo whose extras below apply, lowercased. */
+export const KLYRO_REPO = "klyro-sh/klyro";
+
+/**
+ * Sensitive in Klyro's own repo too: the update path, the guard and plugin
+ * hooks, the sandbox and safe git, and the code that decides this list.
+ */
+export const KLYRO_EXTRAS: readonly string[] = [
+  "src/update.ts",
+  "src/plugin/**",
+  "src/sessions/sandbox.ts",
+  "src/sessions/safe-git.ts",
+  "plugin/hooks/**",
+  "plugin/bin/**",
+  "src/pipeline/sensitive-paths.ts",
+  "src/pipeline/dependencies.ts",
+];
+
+/** A file of a PR as the gate reads it: its name, and a renamed file's old name. */
+export interface NamedFile {
+  readonly filename: string;
+  readonly previousFilename?: string;
+}
+
+/**
+ * Stands in for a leading dot of a path segment. Node's glob never lets `*`
+ * or `**` match a name that starts with a dot, so `src/plugin/**` would miss
+ * `src/plugin/.x`; with every such dot swapped, in the path and the glob
+ * alike, dot names match like any other and a literal `.github` still matches.
+ */
+const DOT = "";
+
+function undotted(text: string): string {
+  return text.replace(/(^|\/)\./g, `$1${DOT}`);
+}
+
+function matches(path: string, glob: string): boolean {
+  return posix.matchesGlob(undotted(path), undotted(glob));
+}
+
+/** The globs that apply to `repo` (owner/repo): the defaults, Klyro's own extras on its repo, then the owner's. */
+export function sensitiveGlobs(repo: string, extra: readonly string[]): string[] {
+  return [...SENSITIVE_DEFAULTS, ...(repo.toLowerCase() === KLYRO_REPO ? KLYRO_EXTRAS : []), ...extra];
+}
+
+/** Whether one path is sensitive in `repo`, given the owner's extra globs. Compared case-sensitively, as GitHub reports paths. */
+export function isSensitive(repo: string, path: string, extra: readonly string[]): boolean {
+  return isDependencyFile(path) || sensitiveGlobs(repo, extra).some((glob) => matches(path, glob));
+}
+
+/**
+ * The names of the PR's files that are sensitive in `repo`, in file order,
+ * each once. A renamed file counts under its new and its old name, so moving
+ * a sensitive file out of a listed path still counts.
+ */
+export function sensitiveFiles(repo: string, files: readonly (NamedFile | string)[], extra: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const file of files) {
+    const names = typeof file === "string" ? [file] : [file.filename, ...(file.previousFilename === undefined ? [] : [file.previousFilename])];
+    for (const name of names) if (isSensitive(repo, name, extra)) out.add(name);
+  }
+  return [...out];
+}

@@ -44,6 +44,11 @@ const DETECTORS: readonly Detector[] = [
   { match: /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$|(?:^|\/)action\.ya?ml$/, read: workflowUses },
 ];
 
+/** Whether a dependency detector reads this file: a manifest, lockfile, registry config, workflow or action. */
+export function isDependencyFile(filename: string): boolean {
+  return DETECTORS.some((d) => d.match.test(filename));
+}
+
 /** Each dependency the PR adds or changes, as "file: name version", in file order. */
 export function dependencyChanges(files: readonly PullFile[]): string[] {
   const out: string[] = [];

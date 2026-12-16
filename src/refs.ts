@@ -98,6 +98,11 @@ export function ticketRepo(ref: TicketRef): string {
   return codec(ref).repo(ref.key);
 }
 
+/** The change's repository as written. */
+export function changeRepo(ref: ChangeRef): string {
+  return codec(ref).repo(ref.key);
+}
+
 /** The string two tickets' repositories are equal by. */
 export function ticketRepoKey(ref: TicketRef): string {
   return codec(ref).repoKey(ref.key);

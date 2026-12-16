@@ -176,6 +176,17 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/away.ts",
     related: ["timeZone"],
   },
+  sensitivePaths: {
+    title: "Sensitive paths",
+    what: "Globs of files, relative to a repo's top folder, such as deploy/** or **/*.pem. The clerk always asks you before it merges a PR that changes one, in every repo, whatever auto_merge says. They add to Klyro's built-in list of workflows, build files, launchers, lockfiles and its own guard and update code, and never remove from it.",
+    when: "Add the paths of a repo whose change you want to see before it merges, such as its deploy scripts.",
+    default: "[]: only the built-in list.",
+    risk: "high",
+    confirm: { text: "Removing a glob lets PRs that change those files merge without asking you. Change the list?" },
+    takesEffect: "now",
+    source: "src/pipeline/clerk.ts",
+    related: ["track.autoMerge", "track.holdNewDependencies"],
+  },
 
   // ---- Sessions ----
   "sessions.claude": {

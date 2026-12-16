@@ -55,6 +55,21 @@ export const configSchema = z.strictObject({
   maxWorkingSessions: z.number().int().min(1).max(20).default(3),
   /** When set, sessions route questions to the inbox in this window. */
   awayHours: z.strictObject({ start: clockTime, end: clockTime }).nullable().default(null),
+  /**
+   * Globs of files, relative to a repo's top folder, whose change the clerk
+   * always asks you about before it merges, in every repo. They add to the
+   * built-in list (src/pipeline/sensitive-paths.ts) and never remove from it.
+   */
+  sensitivePaths: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(200)
+        .refine((glob) => !glob.startsWith("/") && !glob.startsWith("./") && !glob.startsWith("../"), "must be relative to the repo's top folder, with no leading /, ./ or ../"),
+    )
+    .max(200)
+    .default([]),
   sessions: z
     .strictObject({
       /** The Claude Code CLI to run; a name on PATH or an absolute path. */

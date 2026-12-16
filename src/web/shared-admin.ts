@@ -289,6 +289,7 @@ export const SIGNED_CONFIG_PREFIXES = [
   "github.acceptedBypass",
   "github.checksApp",
   "updates.auto",
+  "sensitivePaths",
 ] as const;
 
 /** A key is signed when it is a signed key, lies under one, or holds one (setting `sessions` whole replaces `sessions.sandbox`). */

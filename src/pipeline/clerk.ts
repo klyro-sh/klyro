@@ -9,7 +9,7 @@ import type { SessionService, SessionState, SessionView } from "../sessions/serv
 import type { SessionRestore } from "../sessions/restore.js";
 import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
-import { type ChangeRef, changeIdentity, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity } from "../refs.js";
+import { type ChangeRef, changeIdentity, changeRepo, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketRepo } from "../refs.js";
 import { DEFAULT_SWITCHES, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
@@ -20,6 +20,7 @@ import { dependencyChanges, dependencyCount, markedFirst, markerTail, moreLine, 
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
+import { MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
 import { type TrackFacts, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
@@ -128,7 +129,11 @@ export interface PullHost {
   closeIssue(ref: TicketRef): Promise<void>;
   /** The signed-in GitHub login. Klyro merges only PRs this login opened. */
   viewer(): Promise<string>;
-  /** The PR's changed files with their patches; with it, a PR that adds or changes a dependency waits for the owner. */
+  /**
+   * The PR's changed files with their patches. The clerk reads them for the
+   * sensitive-path gate and, with hold_new_dependencies on, for dependencies;
+   * without it, no PR merges.
+   */
   files?(pull: ChangeRef): Promise<PullFile[]>;
   /** The PR's body, read fresh; the merge question says whether it has a `## Rollback` section. */
   body(pull: ChangeRef): Promise<string>;
@@ -167,6 +172,23 @@ export interface ClerkDeps {
    * owner's own statuses count.
    */
   readonly checksApp?: number | null;
+  /** The owner's own sensitive-path globs (config `sensitivePaths`), added to the built-in list in src/pipeline/sensitive-paths.ts. */
+  readonly sensitivePaths?: readonly string[];
+}
+
+/** What the clerk read from a PR's files on its head: the files that make it ask the owner. */
+interface FileChecks {
+  /** Each dependency it adds or changes; empty with hold_new_dependencies off. */
+  readonly dependencies: readonly string[];
+  /** Its files on the sensitive-path list, by the running build's list and the owner's config. */
+  readonly sensitive: readonly string[];
+  /** GitHub listed MAX_PULL_FILES files or more, so the list may be cut off. */
+  readonly capped: boolean;
+}
+
+/** Whether these file checks keep the PR for the owner's go-ahead. */
+function filesHold(files: FileChecks): boolean {
+  return files.dependencies.length > 0 || files.sensitive.length > 0 || files.capped;
 }
 
 export interface ClerkReport {
@@ -744,21 +766,21 @@ export class TrackRun {
       return this.notReady(key);
     }
 
-    const dependencies = await this.newDependencies(pull);
-    if (dependencies === undefined) return;
+    const files = await this.fileChecks(ticket, pull);
+    if (files === undefined) return;
     // The scenario is checked against this run's read of the brief right before
     // the question, or, for a held ticket whose head was asked about already,
     // only once the answer lets it merge.
     const asked = ticket.status === "held" && this.state.sent[mergeQuestionKey(pr, pull.headSha)] !== undefined;
     const beforeQuestion = asked ? scenario : await this.recheckScenario(ticket, pull, workerBusy);
     if (!letsMerge(beforeQuestion)) return;
-    if (!this.switches.autoMerge || ticket.askBeforeMerge || dependencies.length > 0) {
+    if (!this.switches.autoMerge || ticket.askBeforeMerge || filesHold(files)) {
       // `klyro ticket approve-merge` is an unsigned go-ahead: it counts only where the track does not require signatures.
       const cliApproved =
         this.state.approvals[approvalKey(pr, pull.headSha)] !== undefined && (this.deps.inbox === undefined || !this.switches.requireSignature);
       if (!cliApproved) {
-        if (this.deps.inbox === undefined) return this.askOwner(ticket, pull, undefined, dependencies);
-        if (!(await this.askInbox(ticket, pull, dependencies, beforeQuestion.state === "passed"))) return;
+        if (this.deps.inbox === undefined) return this.askOwner(ticket, pull, undefined, files);
+        if (!(await this.askInbox(ticket, pull, files, beforeQuestion.state === "passed"))) return;
       }
     }
     if (asked && !letsMerge(await this.recheckScenario(ticket, pull, workerBusy))) return;
@@ -766,25 +788,48 @@ export class TrackRun {
   }
 
   /**
-   * The dependencies this PR adds or changes, read once per head from its
-   * files and kept in the clerk's state. Undefined when they could not be
-   * read: the PR then waits for the next run instead of merging unread.
+   * The PR's sensitive files and, with hold_new_dependencies on, the
+   * dependencies it adds or changes. Its files are read once per head: the
+   * names are kept in the clerk's state and matched against the current list
+   * on every run, so a new glob or a Klyro upgrade applies to a PR already
+   * read. Undefined when the files could not be read, or the clerk has no way
+   * to read them: the PR then waits instead of merging unread.
    */
-  private async newDependencies(pull: LinkedPull): Promise<string[] | undefined> {
-    const files = this.deps.pulls.files;
-    if (!this.switches.holdNewDependencies || files === undefined) return [];
-    const key = formatChangeRef(pull.ref).toLowerCase();
-    const kept = this.state.dependencies[key];
-    if (kept !== undefined && kept.head === pull.headSha) return kept.changes;
-    let changes: string[];
-    try {
-      changes = dependencyChanges(await files.call(this.deps.pulls, pull.ref));
-    } catch (error) {
-      this.report.notes.push(`${formatChangeRef(pull.ref)}: could not read its files to check dependencies (${(error as Error).message}); not merged this run`);
+  private async fileChecks(ticket: Ticket, pull: LinkedPull): Promise<FileChecks | undefined> {
+    const pr = formatChangeRef(pull.ref);
+    const read = this.deps.pulls.files;
+    if (read === undefined) {
+      this.report.notes.push(`${pr}: Klyro cannot read its files to check for sensitive paths; not merged this run`);
       return undefined;
     }
-    this.state.dependencies[key] = { head: pull.headSha, at: this.now, changes };
-    return changes;
+    const key = pr.toLowerCase();
+    const holdDependencies = this.switches.holdNewDependencies;
+    let kept = this.state.pullFiles[key];
+    let changes = this.state.dependencies[key];
+    if (kept?.head !== pull.headSha || (holdDependencies && changes?.head !== pull.headSha)) {
+      let files: PullFile[];
+      try {
+        files = await read.call(this.deps.pulls, pull.ref);
+      } catch (error) {
+        this.report.notes.push(`${pr}: could not read its files to check dependencies and sensitive paths (${(error as Error).message}); not merged this run`);
+        return undefined;
+      }
+      const names = [...new Set(files.flatMap((f) => [f.filename, ...(f.previousFilename === undefined ? [] : [f.previousFilename])]))];
+      kept = { head: pull.headSha, at: this.now, names, capped: files.length >= MAX_PULL_FILES };
+      this.state.pullFiles[key] = kept;
+      if (holdDependencies) {
+        changes = { head: pull.headSha, at: this.now, changes: dependencyChanges(files) };
+        this.state.dependencies[key] = changes;
+      }
+    }
+    // The extras of Klyro's own repo apply when either the PR's or the ticket's repo is it.
+    const extra = this.deps.sensitivePaths ?? [];
+    const sensitive = new Set([...sensitiveFiles(changeRepo(pull.ref), kept.names, extra), ...sensitiveFiles(ticketRepo(ticket.ref), kept.names, extra)]);
+    return {
+      dependencies: holdDependencies && changes !== undefined ? changes.changes : [],
+      sensitive: kept.names.filter((name) => sensitive.has(name)),
+      capped: kept.capped,
+    };
   }
 
   /**
@@ -862,7 +907,7 @@ export class TrackRun {
    * A question the inbox refuses is raised to the owner (the Now page) and to
    * the manager, and is asked again next run; the ticket is then not held.
    */
-  private async askInbox(ticket: Ticket, pull: LinkedPull, dependencies: readonly string[], scenarioPassed: boolean): Promise<boolean> {
+  private async askInbox(ticket: Ticket, pull: LinkedPull, files: FileChecks, scenarioPassed: boolean): Promise<boolean> {
     const inbox = this.deps.inbox;
     if (inbox === undefined) return false;
     const t = formatTicketRef(ticket.ref);
@@ -903,13 +948,13 @@ export class TrackRun {
       }
       this.act(`ask in the inbox whether to merge ${pr}`);
       try {
-        if (!this.dry) decision = (await inbox.post(this.mergeQuestion(ticket, pull, base, dependencies, scenarioPassed, risk), { fresh: askAgain })).decision;
+        if (!this.dry) decision = (await inbox.post(this.mergeQuestion(ticket, pull, base, files, scenarioPassed, risk), { fresh: askAgain })).decision;
       } catch (error) {
         this.questionFailed(t, pr, pull, errorReason(error));
         return false;
       }
     }
-    await this.askOwner(ticket, pull, decision?.posted.id, dependencies);
+    await this.askOwner(ticket, pull, decision?.posted.id, files);
     return false;
   }
 
@@ -968,17 +1013,29 @@ export class TrackRun {
   }
 
   /** Why a merge waits for the owner, as a clause. */
-  private holdReason(ticket: Ticket, dependencies: readonly string[]): string {
+  private holdReason(ticket: Ticket, files: FileChecks): string {
     if (ticket.askBeforeMerge) return `${formatTicketRef(ticket.ref)} is labelled ${marksFor(ticket.ref.provider).askBeforeMerge}`;
+    const dependencies =
+      files.dependencies.length === 0
+        ? undefined
+        : `adds or changes ${dependencyCount(files.dependencies) === 1 ? "a dependency" : `${dependencyCount(files.dependencies)} dependencies`} (hold_new_dependencies is on)`;
+    const n = files.sensitive.length;
+    // The sensitive-path gate always asks, so it comes before the switches; dependencies it holds too are named with it.
+    if (n > 0 || files.capped) {
+      const paths =
+        n > 0
+          ? `it changes ${n} sensitive ${n === 1 ? "file" : "files"}${files.capped ? `, and its file list may be cut off at ${MAX_PULL_FILES}` : ""}`
+          : `it lists ${MAX_PULL_FILES} files or more, so its file list may be cut off and hide a sensitive file`;
+      return dependencies === undefined ? paths : `${paths}, and it ${dependencies}`;
+    }
     if (!this.switches.autoMerge) return `auto_merge is off on the track ${formatTicketRef(this.track)}`;
-    const count = dependencyCount(dependencies);
-    return `it adds or changes ${count === 1 ? "a dependency" : `${count} dependencies`} (hold_new_dependencies is on)`;
+    return `it ${dependencies ?? "adds or changes a dependency (hold_new_dependencies is on)"}`;
   }
 
-  private mergeQuestion(ticket: Ticket, pull: LinkedPull, id: string, dependencies: readonly string[], scenarioPassed: boolean, risk: RiskOutcome): Record<string, unknown> {
+  private mergeQuestion(ticket: Ticket, pull: LinkedPull, id: string, files: FileChecks, scenarioPassed: boolean, risk: RiskOutcome): Record<string, unknown> {
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
-    const why = this.holdReason(ticket, dependencies);
+    const why = this.holdReason(ticket, files);
     const riskTag = risk === undefined ? "" : "level" in risk ? ` (risk: ${risk.level})` : " (risk unknown)";
     const riskFacts =
       risk === undefined
@@ -1006,7 +1063,7 @@ export class TrackRun {
       kind: "approval",
       question: `Merge ${pr} for ${t}${riskTag} into ${pull.baseRef}?`,
       why: `${why}, so Klyro merges only with your go-ahead.`,
-      evidence: mergeEvidence(fixed, dependencies, `${pull.url}/files`),
+      evidence: mergeEvidence(fixed, files.dependencies, `${pull.url}/files`, { files: files.sensitive, capped: files.capped }),
       options: [
         {
           id: "merge",
@@ -1226,7 +1283,7 @@ export class TrackRun {
     }
   }
 
-  private async askOwner(ticket: Ticket, pull: LinkedPull, decisionId?: string, dependencies: readonly string[] = []): Promise<void> {
+  private async askOwner(ticket: Ticket, pull: LinkedPull, decisionId: string | undefined, files: FileChecks): Promise<void> {
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
     if (ticket.status !== "held") {
@@ -1241,7 +1298,7 @@ export class TrackRun {
         await this.deps.tracks.setStatus(ticket.ref, "held", { from: ["review"] });
       }
     }
-    const why = this.holdReason(ticket, dependencies);
+    const why = this.holdReason(ticket, files);
     this.emit(mergeQuestionKey(pr, pull.headSha), {
       type: "merge-needs-approval",
       ticket: t,
@@ -1293,6 +1350,7 @@ export class TrackRun {
       delete this.state.gateMissingSince[`${pr.toLowerCase()}#scenario`];
       delete this.state.gateMissingSince[`${pr.toLowerCase()}#review`];
       delete this.state.dependencies[pr.toLowerCase()];
+      delete this.state.pullFiles[pr.toLowerCase()];
       delete this.state.scenarios[pr.toLowerCase()];
       delete this.state.scenarioTold[pr.toLowerCase()];
     }
@@ -1513,17 +1571,57 @@ export function dependencyFacts(changes: readonly string[], room: number): strin
   return facts;
 }
 
+/** One text cut with `…` to fit a fact, never leaving half a surrogate pair. */
+function cutFact(fact: string): string {
+  if (fact.length <= MAX_FACT) return fact;
+  let cut = fact.slice(0, MAX_FACT - 1);
+  if (isHighSurrogate(cut.charCodeAt(cut.length - 1))) cut = cut.slice(0, -1);
+  return `${cut}…`;
+}
+
 /**
- * The merge question's evidence: the fixed facts, then the dependency facts in
- * the room left. It refuses evidence the inbox would refuse, so a fact added
+ * The merge question's sensitive-path facts, at most `room` of them: first
+ * that the file list may be cut off, then each sensitive file as its own fact
+ * while they fit, else a last fact listing as many more as fit and how many
+ * are not shown. With something to say and no room it throws, so the clerk
+ * never posts a question that hides them.
+ */
+export function sensitiveFacts(files: readonly string[], capped: boolean, room: number): string[] {
+  const names = files.map(safeText);
+  const facts = capped ? [`GitHub lists ${MAX_PULL_FILES} files or more for this PR, so its file list may be cut off and a sensitive file may not be shown`] : [];
+  if (facts.length + names.length === 0) return [];
+  if (room < facts.length + (names.length > 0 ? 1 : 0)) throw new Error("no room in the merge question for the sensitive-path facts");
+  const left = room - facts.length;
+  if (names.length <= left) return [...facts, ...names.map((name) => cutFact(`Sensitive file: ${name}`))];
+  const singles = left - 1;
+  facts.push(...names.slice(0, singles).map((name) => cutFact(`Sensitive file: ${name}`)));
+  const rest = names.slice(singles);
+  const list = (n: number) => `Sensitive files: ${[...rest.slice(0, n), ...(rest.length - n > 0 ? [moreLine(rest.length - n)] : [])].join("; ")}`;
+  let listed = 0;
+  while (listed < rest.length && list(listed + 1).length <= MAX_FACT) listed += 1;
+  facts.push(cutFact(list(listed)));
+  return facts;
+}
+
+/**
+ * The merge question's evidence: the fixed facts, then the sensitive-path
+ * facts, then the dependency facts in the room left (one kept for them when
+ * there are any). It refuses evidence the inbox would refuse, so a fact added
  * outside the fixed ones fails here rather than in the store.
  */
 export function mergeEvidence(
   fixed: readonly { fact: string; source: string }[],
   dependencies: readonly string[],
   source: string,
+  sensitive: { readonly files: readonly string[]; readonly capped: boolean } = { files: [], capped: false },
 ): Array<{ fact: string; source: string }> {
-  const evidence = [...fixed, ...dependencyFacts(dependencies, MAX_EVIDENCE - fixed.length).map((fact) => ({ fact, source }))];
+  const keptForDependencies = dependencies.length > 0 ? 1 : 0;
+  const paths = sensitiveFacts(sensitive.files, sensitive.capped, MAX_EVIDENCE - fixed.length - keptForDependencies);
+  const evidence = [
+    ...fixed,
+    ...paths.map((fact) => ({ fact, source })),
+    ...dependencyFacts(dependencies, MAX_EVIDENCE - fixed.length - paths.length).map((fact) => ({ fact, source })),
+  ];
   if (evidence.length > MAX_EVIDENCE) throw new Error(`merge question has ${evidence.length} facts; the inbox allows ${MAX_EVIDENCE}`);
   return evidence;
 }
