@@ -64,7 +64,6 @@ export interface CheckRunSummary {
   readonly conclusion: string | null;
 }
 
-/** A pull request that closes a ticket when it merges. */
 /** A pull request read fresh on its own: its body, head, base branch and state. */
 export interface ChangeRead {
   readonly body: string;
@@ -73,6 +72,7 @@ export interface ChangeRead {
   readonly state: LinkedPull["state"];
 }
 
+/** A pull request that closes a ticket when it merges. */
 export interface LinkedPull {
   readonly ref: ChangeRef;
   readonly url: string;
