@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
-import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard.js";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
+import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
 import { PROVIDER_IDS, type ProviderId } from "./refs.js";
 import { REMOTE_CONTROL, type RemoteControl } from "./web/shared.js";
 

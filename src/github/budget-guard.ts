@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./budget-guard-limits.js";
 import { type BudgetView, budgetDir, ensureBudgetDir, GUARD_LOG, GUARD_LOG_CAP, type GuardWho, RESOURCE_PATTERN } from "./budget.js";
 
 /**
@@ -11,10 +12,7 @@ import { type BudgetView, budgetDir, ensureBudgetDir, GUARD_LOG, GUARD_LOG_CAP, 
  * per budget window to `<state>/github-budget/guard.log`.
  */
 
-/** The guard's default share, in percent; the config schema's default too. */
-export const DEFAULT_GUARD_PERCENT = 20;
-/** The highest share the setting takes. */
-export const MAX_GUARD_PERCENT = 50;
+export { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT };
 /** The resources the guard watches: GitHub's GraphQL and REST core budgets. */
 const GUARDED: readonly string[] = ["graphql", "core"];
 

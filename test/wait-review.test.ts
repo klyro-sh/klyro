@@ -426,6 +426,14 @@ describe("waitForReview under the budget guard", () => {
     expect(clock.sleeps).toEqual([timeoutMs]);
   });
 
+  it("ends on what that one read shows when the PR was merged or approved during the sleep", async () => {
+    const reset = Math.floor(Date.UTC(2026, 11, 10, 12, 0, 0) / 1000) + 3600;
+    const merged = await waitForReview({ read: reads(snap({ state: "merged" })).read, clock: new FakeClock(), timeoutMs: 5 * WAIT_POLL_MS, budget: () => ({ resource: "core", reset }) });
+    expect(merged.kind).toBe("merged");
+    const approved = snap({ decision: "approved", reviews: [review("r1", { state: "APPROVED" })] });
+    expect((await waitForReview({ read: reads(approved).read, clock: new FakeClock(), timeoutMs: 5 * WAIT_POLL_MS, budget: () => ({ resource: "core", reset }) })).kind).toBe("approved");
+  });
+
   it("ends at the timeout when the budget runs low between reads", async () => {
     const clock = new FakeClock();
     const timeoutMs = 5 * WAIT_POLL_MS;

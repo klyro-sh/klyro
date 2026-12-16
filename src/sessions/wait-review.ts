@@ -93,9 +93,12 @@ export function waitBudget(stateDir: string, clock: Clock, percent: number, writ
 export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
   const timeoutMs = deps.timeoutMs ?? WAIT_TIMEOUT_MS;
   const start = deps.clock.now();
-  // A low budget before the first read: sleep to the reset; at the timeout, read once and end.
-  if (await sleptPastTimeout(deps, start, timeoutMs)) return { kind: "timeout", snapshot: await deps.read() };
+  // A low budget before the first read: sleep to the reset; at the timeout, read once and end on what it shows.
+  const ended = await sleptPastTimeout(deps, start, timeoutMs);
   let snapshot = await deps.read();
+  if (snapshot.state !== "open") return { kind: snapshot.state, snapshot };
+  if (approvedOnHead(snapshot)) return { kind: "approved", snapshot };
+  if (ended) return { kind: "timeout", snapshot };
   if (snapshot.state !== "open") return { kind: snapshot.state, snapshot };
   if (approvedOnHead(snapshot)) return { kind: "approved", snapshot };
   // Reviews there before the wait began never count; a reviewer's later ones on the same head do.
