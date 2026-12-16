@@ -247,8 +247,9 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     try {
       const fresh = await host.readChange(pull.ref);
       if (fresh.headSha !== head) throw new Error(`${formatChangeRef(pull.ref)} got a new push meanwhile (${fresh.headSha.slice(0, 7)}); check and report that head`);
-      // The report measured its history against the cached base: a retarget since the clerk's read voids it.
+      // The cached pull was open when the clerk read it; it may have been closed or merged since.
       if (at.cached && fresh.state !== "open") throw new Error(`${formatChangeRef(pull.ref)} was ${fresh.state} meanwhile; nothing was reported`);
+      // The report measured its history against the cached base: a retarget since the clerk's read voids it.
       if (at.cached && fresh.baseRef !== pull.baseRef) throw new Error(`${formatChangeRef(pull.ref)} was retargeted to ${safeText(fresh.baseRef)} meanwhile; report again`);
       await host.writeChangeBody(pull.ref, upsertQualitySection(fresh.body, kind, block));
       if (app !== undefined && kind !== "scenario") {
