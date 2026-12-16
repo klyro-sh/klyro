@@ -700,6 +700,11 @@ export function decisionRelated(posted: { readonly track: string; readonly ticke
   ];
 }
 
+/** Decision views as GET /decisions serves them, on the localhost page and over Tailscale: each with its links. */
+export function withDecisionRelated<T extends { readonly decision: { readonly posted: Parameters<typeof decisionRelated>[0] } }>(views: readonly T[]): (T & { readonly related: RelatedLink[] })[] {
+  return views.map((v) => ({ ...v, related: decisionRelated(v.decision.posted) }));
+}
+
 /** The track ref in canonical lowercase form, or undefined when it does not parse. */
 function trackKey(track: string): string | undefined {
   try {

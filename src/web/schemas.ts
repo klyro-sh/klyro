@@ -272,7 +272,10 @@ export const decisionViewSchema = z
     needsSignature: z.boolean(),
     signature: z.strictObject({ state: z.enum(["signed", "unsigned", "invalid"]), why: z.string().optional() }),
     settled: z.boolean(),
-    related: z.array(related).optional(),
+    related: z
+      .array(related)
+      .optional()
+      .meta({ description: "What this decision links to. GET /decisions always sets it; the answer routes leave it out." }),
   })
   .meta({ id: "DecisionView" });
 export const answeredSchema = decisionViewSchema.extend({ told: z.boolean() }).meta({ id: "AnsweredDecision" });

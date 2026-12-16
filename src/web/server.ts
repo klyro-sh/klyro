@@ -21,7 +21,7 @@ import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, ma
 import type { LiveFeed } from "./feed.js";
 import { withoutPaths } from "./paths-text.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
-import { decisionRelated, type WebViews } from "./views.js";
+import { withDecisionRelated, type WebViews } from "./views.js";
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -371,7 +371,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       const decisions = await deps.inbox.store.list();
       const shown = all ? decisions.slice(-100) : decisions.filter((d) => d.status === "open" || (d.status === "answered" && d.acted === undefined));
       const views = await Promise.all(shown.map((d) => deps.inbox.viewOf(d)));
-      return { decisions: views.reverse().map((v) => ({ ...v, related: decisionRelated(v.decision.posted) })), passkey: await deps.signer.registered() };
+      return { decisions: withDecisionRelated(views.reverse()), passkey: await deps.signer.registered() };
     },
     getSessions: async () => {
       const rows = await deps.views.sessionRows();
