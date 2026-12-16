@@ -1,4 +1,5 @@
 import type { Clock } from "../clock.js";
+import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import type { KlyroConfig } from "../config.js";
 import { optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
@@ -175,7 +176,7 @@ export class WebViews {
         if (stalls === undefined && h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health", related: [] });
         continue;
       }
-      if (h.status === "fail" || (h.name === "github budget" && h.status !== "ok")) needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health", related: [] });
+      if (h.status === "fail" || (h.name === GITHUB_BUDGET_CHECK && h.status !== "ok")) needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health", related: [] });
     }
     for (const { entry, check: h } of managerChecks) {
       if (h.status === "ok") continue;

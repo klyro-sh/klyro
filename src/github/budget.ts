@@ -12,6 +12,8 @@ import { join } from "node:path";
  */
 
 export const BUDGET_DIR = "github-budget";
+/** The name of `klyro doctor`'s budget check; the Now page lifts it into Needs you when it is not ok. */
+export const GITHUB_BUDGET_CHECK = "github budget";
 /** A line longer than this is never written, and readers skip it. */
 export const MAX_LINE_BYTES = 512;
 /** Hook lines stop here, so session-driven lines cannot crowd out the client's header lines. */

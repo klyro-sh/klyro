@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { GITHUB_BUDGET_CHECK } from "../src/github/budget.js";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -257,18 +258,18 @@ describe("Now view", () => {
 
   it("lists the github budget check with the setup checks, and a budget that is not ok in Needs you", async () => {
     const w = await world();
-    w.setExtraChecks([{ name: "github budget", status: "ok", detail: "graphql 4000/5000 left, resets 13:00 UTC; last hour: 12 calls; top: clerk 12" }]);
+    w.setExtraChecks([{ name: GITHUB_BUDGET_CHECK, status: "ok", detail: "graphql 4000/5000 left, resets 13:00 UTC; last hour: 12 calls; top: clerk 12" }]);
     let now = await w.views.now({ refresh: true });
-    expect(now.health).toContainEqual({ name: "github budget", status: "ok", detail: "graphql 4000/5000 left, resets 13:00 UTC; last hour: 12 calls; top: clerk 12" });
+    expect(now.health).toContainEqual({ name: GITHUB_BUDGET_CHECK, status: "ok", detail: "graphql 4000/5000 left, resets 13:00 UTC; last hour: 12 calls; top: clerk 12" });
     expect(now.needsYou.filter((n) => n.kind === "health")).toEqual([]);
     const detail = "graphql 999/5000 left, resets 13:00 UTC; last hour: 40 calls; top: gh pr @ w-1 30, clerk 10";
     w.setExtraChecks([
-      { name: "github budget", status: "warn", detail },
+      { name: GITHUB_BUDGET_CHECK, status: "warn", detail },
       { name: "scanners", status: "warn", detail: "not installed: semgrep (optional)" },
     ]);
     now = await w.views.now({ refresh: true });
     // The budget's warning needs the owner; another setup check's warning stays on the Health page.
-    expect(now.needsYou.filter((n) => n.kind === "health").map((n) => [n.text, n.link])).toEqual([[`github budget: ${detail}`, "/health"]]);
+    expect(now.needsYou.filter((n) => n.kind === "health").map((n) => [n.text, n.link])).toEqual([[`${GITHUB_BUDGET_CHECK}: ${detail}`, "/health"]]);
   });
 
   it("shows each working ticket's real activity, and a ticket whose worker is gone", async () => {

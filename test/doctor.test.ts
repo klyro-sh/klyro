@@ -909,6 +909,16 @@ describe("the github budget check", () => {
     expect(await budget(d)).toMatchObject({ status: "warn", detail: expect.stringContaining("could not be read") });
   });
 
+  it("records doctor's own GitHub calls at its fixed time", async () => {
+    const headers = { "x-ratelimit-used": "1", "x-ratelimit-remaining": "4999", "x-ratelimit-limit": "5000", "x-ratelimit-reset": String(future), "x-ratelimit-resource": "graphql" };
+    const d = await deps({ github: { fetch: fakeGraphQlFetch({ body: viewerBody, headers }).fetch, throttle: false } });
+    await runDoctor({ ...d, now: NOW });
+    const file = join(d.paths.stateDir, "github-budget", `${new Date(NOW).toISOString().slice(0, 13)}.jsonl`);
+    const lines = (await readFile(file, "utf8")).split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as { at: number });
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line.at).toBe(NOW);
+  });
+
   it("sits right after the provider checks", async () => {
     const names = (await runDoctor({ ...(await deps()), now: NOW })).map((r) => r.name);
     expect(names.indexOf("github budget")).toBe(names.indexOf("github") + 1);

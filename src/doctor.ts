@@ -16,7 +16,7 @@ import { TrackRegistry } from "./tracks/registry.js";
 import { trackKey } from "./tracks/service.js";
 import { z } from "zod";
 import { APP_KEY_FILE, appKeyProblem, type InstallationState, isAppCallError, readApp, readAppKey, readInstallation } from "./github/app.js";
-import { type BudgetView, budgetTarget, pruneBudget, readBudget } from "./github/budget.js";
+import { type BudgetView, budgetTarget, GITHUB_BUDGET_CHECK, pruneBudget, readBudget } from "./github/budget.js";
 import { GitHubCodeHost, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import { JOBS } from "./install.js";
@@ -177,7 +177,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("key exchange", () => checkKeyExchange(deps, remote)),
     guard("providers", async () => checkProviders(config, inUse)),
     ...inUse.map((id) => PROVIDER_CHECKS[id](deps)),
-    guard("github budget", () => checkGitHubBudget(deps)),
+    guard(GITHUB_BUDGET_CHECK, () => checkGitHubBudget(deps)),
     guard("branch protection", () => checkBranchProtection(deps)),
     guard("checks app", () => checkChecksApp(deps)),
   ];
@@ -427,7 +427,7 @@ async function checkTriage(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
 async function checkGitHub(deps: DoctorDeps): Promise<CheckResult> {
   let credentials;
   try {
-    credentials = await obtainCredentials(deps.env, deps.run, { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {}, budget: budgetTarget(deps.paths.stateDir, deps.env) });
+    credentials = await obtainCredentials(deps.env, deps.run, { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {}, budget: budgetTarget(deps.paths.stateDir, deps.env, doctorClock(deps)) });
   } catch (error) {
     // Says nothing about the sign-in, so it must not send the owner to sign in again.
     if (error instanceof SignInTimeoutError) {
@@ -630,7 +630,7 @@ async function checkBranchProtection(deps: DoctorDeps): Promise<Omit<CheckResult
   if (stale.length > 0) {
     let credentials;
     try {
-      credentials = await obtainCredentials(deps.env, deps.run, { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {}, budget: budgetTarget(deps.paths.stateDir, deps.env) });
+      credentials = await obtainCredentials(deps.env, deps.run, { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {}, budget: budgetTarget(deps.paths.stateDir, deps.env, doctorClock(deps)) });
     } catch (error) {
       return { status: "warn", detail: `not checked: ${error instanceof SignInTimeoutError ? error.message : "no GitHub token"}` };
     }
@@ -884,6 +884,11 @@ function checkNode(version: string): Omit<CheckResult, "name"> {
   return ok
     ? { status: "ok", detail: version }
     : { status: "fail", detail: `${version}; Klyro needs ${MIN_NODE.join(".")} or newer` };
+}
+
+/** Doctor's clock: its fixed `now` when a test sets one, so recorded lines and the budget check agree. */
+function doctorClock(deps: DoctorDeps): { now(): number } {
+  return { now: () => deps.now ?? Date.now() };
 }
 
 /** Below this share of its limit, a resource's budget left is a warning. */
