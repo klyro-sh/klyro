@@ -4,6 +4,7 @@ import { activityText, TICKET_STATUSES } from "../../../src/web/shared";
 import { ActionButton } from "../action-button";
 import { ago, api } from "../api";
 import { Badge, type BadgeTone, EmptyState, ErrorState, LoadingState } from "../components";
+import { RelatedBar } from "../related";
 import { usePoll } from "../usePoll";
 import { AddTrack } from "./now/AddTrack";
 import { Jobs } from "./now/Jobs";
@@ -133,6 +134,7 @@ function Need({ item }: { item: NeedItem }) {
       )}
       {/* The terminal's way to it, to copy, beside the buttons (a trust prompt is never a dead end). */}
       {item.command !== undefined && <code className="command">{item.command}</code>}
+      <RelatedBar links={item.related} label="Related" className="now-need-related" />
     </li>
   );
 }
@@ -199,6 +201,7 @@ function Board({ board, sessions, now }: { board: TrackBoard; sessions: readonly
                     )}
                   </a>
                   <TicketMenu card={c} status={status} board={board} />
+                  <RelatedBar links={c.related} label={`Related to ${c.ref}`} className="now-ticket-related" />
                 </div>
               ))}
               {cards.length > shown.length && (

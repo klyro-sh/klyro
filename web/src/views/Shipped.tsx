@@ -1,6 +1,7 @@
 import type { ShippedView } from "../../../src/web/shared";
 import { api } from "../api";
 import { EmptyState, ErrorState, LoadingState } from "../components";
+import { RelatedBar } from "../related";
 import { usePoll } from "../usePoll";
 import "./shipped.css";
 
@@ -33,6 +34,7 @@ export function Shipped() {
                   {item.pr !== undefined && <span className="muted"> · PR {item.pr}</span>}
                 </span>
                 <span className="shipped-track">{item.track}</span>
+                <RelatedBar links={item.related} label={`Related to ${item.ticket ?? item.track}`} className="shipped-related" />
               </li>
             ))}
           </ul>

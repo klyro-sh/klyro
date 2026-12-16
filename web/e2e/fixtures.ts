@@ -37,7 +37,20 @@ const TRACK = "klyro-sh/klyro#147";
 const LONG_URL = `https://github.com/${LONG_REPO}/issues/4242`;
 
 function card(ref: string, title: string, url: string): TicketCard {
-  return { ref, title, url, askBeforeMerge: false, blocked: false, activity: { state: "working", since: EARLIER } };
+  return {
+    ref,
+    title,
+    url,
+    askBeforeMerge: false,
+    blocked: false,
+    activity: { state: "working", since: EARLIER },
+    related: [
+      { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" },
+      { kind: "ticket", label: ref, href: url },
+      { kind: "worker-session", label: `klyro-worker-${TOKEN}`, href: `/sessions?session=klyro-worker-${TOKEN}` },
+      { kind: "change", label: "PR", missing: "no PR yet" },
+    ],
+  };
 }
 
 const column = (n: number): readonly TicketCard[] => [
@@ -55,6 +68,12 @@ const sessions = [
     attach: `tmux -L klyro attach -t klyro-worker-${TOKEN}`,
     activity: { state: "waiting-permission", since: EARLIER, detail: LONG_TITLE },
     track: TRACK,
+    related: [
+      { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" },
+      { kind: "ticket", label: LONG_REF, href: LONG_URL },
+      { kind: "manager-session", label: "klyro-manager-klyro-sh-klyro-147", href: "/sessions?session=klyro-manager-klyro-sh-klyro-147" },
+      { kind: "change", label: "PR", missing: "no PR known to Klyro" },
+    ],
   },
   {
     name: "klyro-manager-klyro-sh-klyro-147",
@@ -65,6 +84,7 @@ const sessions = [
     attach: "tmux -L klyro attach -t klyro-manager-klyro-sh-klyro-147",
     activity: { state: "working", since: EARLIER },
     track: TRACK,
+    related: [{ kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" }],
   },
 ] as const;
 
@@ -83,6 +103,13 @@ export const now = {
       text: `${LONG_REF} waits for you to trust its folder`,
       command: `tmux -L klyro attach -t klyro-worker-${TOKEN}`,
       actions: [{ id: "open-terminal", label: "Open terminal", session: `klyro-worker-${TOKEN}` }],
+      related: [
+        { kind: "worker-session", label: `klyro-worker-${TOKEN}`, href: `/sessions?session=klyro-worker-${TOKEN}` },
+        { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" },
+        { kind: "ticket", label: LONG_REF, href: LONG_URL },
+        { kind: "manager-session", label: "klyro-manager-klyro-sh-klyro-147", href: "/sessions?session=klyro-manager-klyro-sh-klyro-147" },
+        { kind: "change", label: "PR", missing: "no PR known to Klyro" },
+      ],
     },
   ],
   tracks: [
@@ -159,7 +186,19 @@ export const shipped = {
     {
       date: "2026-12-14",
       items: [
-        { track: TRACK, ticket: LONG_REF, title: LONG_TITLE, pr: `https://github.com/${LONG_REPO}/pull/4243`, at: AT, detail: "merged" },
+        {
+          track: TRACK,
+          ticket: LONG_REF,
+          title: LONG_TITLE,
+          pr: `https://github.com/${LONG_REPO}/pull/4243`,
+          at: AT,
+          detail: "merged",
+          related: [
+            { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" },
+            { kind: "ticket", label: LONG_REF, href: LONG_URL },
+            { kind: "change", label: `${LONG_REPO}#4243`, href: `https://github.com/${LONG_REPO}/pull/4243` },
+          ],
+        },
         { track: TRACK, ticket: REF, title: "Short title", pr: "https://github.com/klyro-sh/klyro/pull/210", at: EARLIER, detail: "merged" },
       ],
     },

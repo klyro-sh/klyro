@@ -15,12 +15,13 @@
 .now-column h3 { margin: var(--space-1) var(--space-2) var(--space-3); display: flex; justify-content: space-between; }
 .now-column-held h3 { color: var(--good); }
 .now-count { font-weight: 400; }
-.now-ticket { display: flex; align-items: start; gap: var(--space-3); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-3); font-size: var(--text-sm); }
+.now-ticket { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-3); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-3); font-size: var(--text-sm); }
 .now-ticket:hover { border-color: var(--accent); }
 .now-ticket-link { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text); text-decoration: none; }
 .now-ticket-ref { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-sm); }
 .now-ticket-flags { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 .now-flag, .now-ticket-ref { min-width: 0; overflow-wrap: anywhere; }
+.now-ticket-related, .now-need-related { flex: 1 1 100%; }
 
 .now-add-track { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); margin: var(--space-4) 0 var(--space-6); }
 .now-add-track-field { flex: 1 1 14rem; min-width: 0; }

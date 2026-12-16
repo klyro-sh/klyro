@@ -1701,3 +1701,141 @@ describe("scorecard text", () => {
     expect(container.querySelector("b")).toBeNull();
   });
 });
+
+describe("Related bar", () => {
+  const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
+  const board = (card: NowView["tracks"][number]["columns"]["working"][number]): NowView["tracks"][number] => ({
+    ref: "o/r#1",
+    title: "Cache work",
+    url: "https://github.com/o/r/issues/1",
+    paused: false,
+    requireSignature: false,
+    fresh: true,
+    columns: { ...empty, working: [card] },
+  });
+  const row = (name: string, role: string, related: NowView["sessions"][number]["related"]): NowView["sessions"][number] => ({
+    name,
+    role,
+    ref: "o/r#2",
+    state: "running",
+    startedAt: "2026-12-10T10:00:00Z",
+    attach: `klyro session attach ${name}`,
+    ...(related !== undefined ? { related } : {}),
+  });
+
+  it("shows each card's, Needs-you item's and session row's links on Now", async () => {
+    at("/now");
+    routes["GET /api/now"] = {
+      at: new Date().toISOString(),
+      needsYou: [{ kind: "session", text: "w-2 waits", related: [{ kind: "worker-session", label: "w-2", href: "/sessions?session=w-2" }] }],
+      tracks: [
+        board({
+          ref: "o/r#2",
+          title: "Parser",
+          url: "https://github.com/o/r/issues/2",
+          askBeforeMerge: false,
+          blocked: false,
+          related: [
+            { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+            { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" },
+            { kind: "worker-session", label: "w-2", href: "/sessions?session=w-2" },
+            { kind: "change", label: "PR", missing: "no PR yet" },
+          ],
+        }),
+      ],
+      sessions: [row("w-2", "worker", [{ kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" }])],
+      health: [],
+    } satisfies NowView;
+    render(<App />);
+
+    const bar = await screen.findByRole("list", { name: "Related to o/r#2" });
+    const card = bar.closest(".now-ticket") as HTMLElement;
+    expect(card).not.toBeNull();
+    expect((card.querySelector("a.now-ticket-link") as HTMLElement).contains(bar)).toBe(false);
+    for (const name of ["o/r#1", "o/r#2"]) expect(within(bar).getByRole("link", { name }).getAttribute("target")).toBe("_blank");
+    const worker = within(bar).getByRole("link", { name: "w-2" });
+    expect(worker.getAttribute("href")).toBe("/sessions?session=w-2");
+    expect(worker.hasAttribute("target")).toBe(false);
+    const missing = within(bar).getByText("PR", { exact: false, selector: ".related-missing" });
+    expect(missing.textContent).toBe("PR (no PR yet)");
+    expect(missing.closest("a")).toBeNull();
+
+    const need = screen.getByText("w-2 waits").closest("li.now-need") as HTMLElement;
+    const needBar = within(need).getByRole("list", { name: "Related" });
+    expect(within(needBar).getByRole("link", { name: "w-2" })).toBeTruthy();
+
+    const table = screen.getByRole("region", { name: "All sessions" });
+    expect(within(table).getByRole("columnheader", { name: "Related" })).toBeTruthy();
+    expect(within(table).getByRole("list", { name: "Related to w-2" })).toBeTruthy();
+  });
+
+  it("shows worker and manager rows' links on the Sessions page", async () => {
+    at("/sessions");
+    routes["GET /api/sessions"] = {
+      sessions: [
+        row("w-2", "worker", [{ kind: "manager-session", label: "m-1", href: "/sessions?session=m-1" }]),
+        row("m-1", "manager", [{ kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" }]),
+      ],
+    };
+    render(<App />);
+    const worker = await screen.findByRole("list", { name: "Related to w-2" });
+    const m1 = within(worker).getByRole("link", { name: "m-1" });
+    expect(m1.getAttribute("href")).toBe("/sessions?session=m-1");
+    expect(m1.hasAttribute("target")).toBe(false);
+    const manager = screen.getByRole("list", { name: "Related to m-1" });
+    expect(within(manager).getByRole("link", { name: "o/r#1" }).getAttribute("target")).toBe("_blank");
+  });
+
+  it("shows a shipped item's links", async () => {
+    at("/shipped");
+    routes["GET /api/shipped"] = {
+      days: [
+        {
+          date: "2026-12-14",
+          items: [
+            {
+              track: "o/r#1",
+              ticket: "o/r#2",
+              title: "Cache reads",
+              at: "2026-12-14T10:00:00Z",
+              detail: "merged",
+              related: [{ kind: "change", label: "o/r#3", href: "https://github.com/o/r/pull/3" }],
+            },
+          ],
+        },
+      ],
+      timeZone: "UTC",
+      total: 1,
+    };
+    render(<App />);
+    const bar = await screen.findByRole("list", { name: "Related to o/r#2" });
+    expect(bar.parentElement?.closest("li")?.textContent).toContain("Cache reads");
+    const link = within(bar).getByRole("link", { name: "o/r#3" });
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  it("never turns a hostile href into a link in a view", async () => {
+    at("/now");
+    const hostile = [
+      { kind: "change", label: "PR", href: "javascript:alert(1)" },
+      { kind: "ticket", label: "x", href: "//evil.example/x" },
+    ] as const;
+    routes["GET /api/now"] = {
+      at: new Date().toISOString(),
+      needsYou: [{ kind: "session", text: "w-2 waits", related: hostile }],
+      tracks: [board({ ref: "o/r#2", title: "Parser", url: "https://github.com/o/r/issues/2", askBeforeMerge: false, blocked: false, related: hostile })],
+      sessions: [row("w-2", "worker", hostile)],
+      health: [],
+    } satisfies NowView;
+    const { container } = render(<App />);
+    await screen.findByRole("list", { name: "Related to o/r#2" });
+    expect(screen.getByRole("list", { name: "Related to w-2" })).toBeTruthy();
+    for (const a of container.querySelectorAll("a")) {
+      const href = a.getAttribute("href") ?? "";
+      expect(href.startsWith("javascript:") || href.startsWith("//")).toBe(false);
+    }
+    for (const a of container.querySelectorAll(".related-bar a")) expect(a.getAttribute("href")).toMatch(/^(\/[^/\\]|https:\/\/)/);
+    expect(container.querySelectorAll(".related-bar .related-missing").length).toBe(6);
+  });
+});

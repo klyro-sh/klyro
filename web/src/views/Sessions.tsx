@@ -5,6 +5,7 @@ import { useActions } from "../action-dialog";
 import { specs } from "../action-specs";
 import { ago } from "../api";
 import { Badge, type BadgeTone, Button, EmptyState, Table, type TableColumn } from "../components";
+import { RelatedBar } from "../related";
 import "./sessions.css";
 
 const GOOD: ReadonlySet<string> = new Set(["running", "working"]);
@@ -66,6 +67,7 @@ export function SessionTable({
       },
     },
     { key: "started", header: "Started", render: (s) => ago(s.startedAt) },
+    { key: "related", header: "Related", render: (s) => <RelatedBar links={s.related} label={`Related to ${s.name}`} /> },
   ];
   if (canAct) columns.push({ key: "actions", header: "Actions", render: (s) => <SessionActions session={s} /> });
   return <Table caption={caption} captionHidden columns={columns} rows={sessions} rowKey={(s) => s.name} />;
