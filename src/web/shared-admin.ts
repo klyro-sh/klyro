@@ -328,6 +328,7 @@ export const SIGNED_CONFIG_PREFIXES = [
   "github.acceptedBypass",
   "github.checksApp",
   "updates.auto",
+  "providers.",
   "sensitivePaths",
 ] as const;
 

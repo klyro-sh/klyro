@@ -230,6 +230,10 @@ describe("config", () => {
     expect(merge).toContain("Confirmation (asked when set to true): The clerk will merge this track's approved PRs without asking you. Turn it on?");
     expect(merge).toContain("Risk: high");
 
+    const codeHost = explainSetting("providers.codeHost").text;
+    expect(codeHost).toContain("Risk: high");
+    expect(codeHost).toContain("Confirmation: Klyro will open, check and merge the changes of every repo not listed per repo on this code host. Change it?");
+
     const nope = await explain("nope");
     expect(failed).toBe(1);
     expect(nope).toBe("Unknown setting: nope\n");

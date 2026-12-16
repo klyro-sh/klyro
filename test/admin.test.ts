@@ -389,9 +389,9 @@ describe("All settings", () => {
     expect(byKey.get("updates.auto")).toMatchObject({ type: "boolean", group: "updates", signed: true });
     expect(byKey.get("updates.intervalMinutes")).toMatchObject({ type: "integer", group: "updates", signed: false });
     const defaults = new Map(configFields(parseConfig({}), {}).map((f) => [f.key, f]));
-    expect(defaults.get("providers.tracker")).toMatchObject({ type: "enum", choices: ["github"], signed: false });
-    expect(defaults.get("providers.codeHost")).toMatchObject({ type: "enum", choices: ["github"], signed: false });
-    expect(defaults.get("providers.repoCodeHosts")).toMatchObject({ type: "object", default: "{}", signed: false });
+    expect(defaults.get("providers.tracker")).toMatchObject({ type: "enum", choices: ["github"], signed: true });
+    expect(defaults.get("providers.codeHost")).toMatchObject({ type: "enum", choices: ["github"], signed: true });
+    expect(defaults.get("providers.repoCodeHosts")).toMatchObject({ type: "object", default: "{}", signed: true });
   });
 
   it("marks the keys that weaken a safety check", () => {
@@ -412,6 +412,9 @@ describe("All settings", () => {
       "github.acceptedBypass",
       "github.checksApp",
       "github.checksApp.id",
+      "providers.tracker",
+      "providers.codeHost",
+      "providers.repoCodeHosts",
       "sensitivePaths",
       // A parent holds signed keys: setting it whole would replace them.
       "sessions",
@@ -422,6 +425,7 @@ describe("All settings", () => {
       "janitor",
       "selfImprovement",
       "github",
+      "providers",
     ]) {
       expect(configChangeSigned(key), key).toBe(true);
     }
@@ -480,6 +484,24 @@ describe("All settings", () => {
     const assertion = await s.sign(key, { kind: "config", key: "updates.auto", value: "true" });
     expect((await s.api("/api/admin/config", { key: "updates.auto", value: "true", assertion })).status).toBe(200);
     expect(JSON.parse(await readFile(s.configFile, "utf8")).updates).toEqual({ intervalMinutes: 60, auto: true });
+  });
+
+  it("signs changing a provider key", async () => {
+    const s = await serve();
+    const body = { key: "providers.codeHost", value: "github" };
+    // No passkey yet: the page refuses the key and writes nothing.
+    expect((await s.api("/api/admin/config", body)).status).toBe(409);
+    expect(await readFile(s.configFile, "utf8").catch(() => "{}")).not.toContain("providers");
+    // A parent is not a key the page lists.
+    expect((await s.api("/api/admin/config", { key: "providers", value: "{}" })).status).toBe(400);
+    const key = await s.register();
+    expect((await s.api("/api/admin/config", body)).status).toBe(403);
+    // A signature over another providers key does not carry over.
+    const other = await s.sign(key, { kind: "config", key: "providers.tracker", value: "github" });
+    expect((await s.api("/api/admin/config", { ...body, assertion: other })).status).toBe(403);
+    const assertion = await s.sign(key, { kind: "config", key: "providers.codeHost", value: "github" });
+    expect((await s.api("/api/admin/config", { ...body, assertion })).status).toBe(200);
+    expect(JSON.parse(await readFile(s.configFile, "utf8")).providers).toEqual({ codeHost: "github" });
   });
 
   it("signs the newly signed keys once a passkey exists", async () => {
