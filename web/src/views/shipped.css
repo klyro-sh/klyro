@@ -1,0 +1,12 @@
+/* The Shipped view: one list of merged work per day. Classes start shipped-. */
+.shipped-day h2 { margin-top: var(--space-7); }
+.shipped-list { list-style: none; padding: 0; margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.shipped-list li { display: grid; grid-template-columns: 4rem 1fr auto; gap: var(--space-5); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--line); }
+.shipped-list li:last-child { border-bottom: none; }
+.shipped-time { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-sm); }
+.shipped-item { min-width: 0; overflow-wrap: anywhere; }
+.shipped-track { color: var(--muted); font-size: var(--text-sm); }
+
+@media (max-width: 720px) {
+  .shipped-list li { grid-template-columns: 3.5rem 1fr; }
+}

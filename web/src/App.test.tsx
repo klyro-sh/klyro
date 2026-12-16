@@ -793,6 +793,98 @@ describe("Decisions", () => {
       expect(box("trust-a")!.checked).toBe(false);
     });
   });
+
+  it("shows each badge in its tone, and an answered card undimmed", async () => {
+    at("/decisions");
+    const view = decision("deploy", { askFirst: "merge", needsSignature: true });
+    const signed: DecisionViewJson = {
+      ...view,
+      decision: { ...view.decision, status: "answered", answer: { chosen: "disk", note: "", at: "2026-12-10T10:05:00Z", by: "page" } },
+      signature: { state: "signed" },
+      settled: true,
+    };
+    routes["GET /api/decisions"] = { decisions: [signed, decision("prod", { askFirst: "production", needsSignature: true })], passkey: true };
+    render(<App />);
+    const card = await screen.findByRole("article", { name: "Question deploy?" });
+    expect(within(card).getByText("signed").classList.contains("k-badge-good")).toBe(true);
+    expect(card.classList.contains("decision-card-done")).toBe(true);
+    const open = screen.getByRole("article", { name: "Question prod?" });
+    expect(within(open).getByText("asks first: production (passkey)").classList.contains("k-badge-warn")).toBe(true);
+  });
+
+  it("shows a session's markup in a decision as text", async () => {
+    at("/decisions");
+    const xss = '<img src=x onerror="alert(1)">';
+    const view = decision("x");
+    const posted = {
+      ...view.decision.posted,
+      question: xss,
+      why: xss,
+      evidence: [{ fact: xss, source: "src/cli.ts:40" }],
+      options: view.decision.posted.options.map((o) => (o.id === "none" ? { ...o, label: xss } : o)),
+    };
+    routes["GET /api/decisions"] = { decisions: [{ ...view, decision: { ...view.decision, posted } }], passkey: true };
+    render(<App />);
+    await screen.findByRole("article", { name: xss });
+    const shown = screen.getAllByText(xss);
+    expect(shown.map((e) => e.tagName)).toEqual(["H2", "P", "LI", "P"]);
+    expect(shown[3]!.classList.contains("decision-option-label")).toBe(true);
+    expect(document.querySelector("img[src='x']")).toBeNull();
+  });
+
+  it("asks for past decisions too once \"Show past decisions\" is checked", async () => {
+    at("/decisions");
+    routes["GET /api/decisions"] = { decisions: [], passkey: true };
+    routes["GET /api/decisions?all=1"] = { decisions: [], passkey: true };
+    render(<App />);
+    await screen.findByText("Nothing waits for you.");
+    expect(calls.some((c) => c.path === "/api/decisions?all=1")).toBe(false);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show past decisions" }));
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/decisions?all=1")).toBe(true));
+  });
+
+  it("shows a failed load as an alert that loads again on \"Try again\"", async () => {
+    at("/decisions");
+    routes["GET /api/decisions"] = fail(500, "down");
+    render(<App />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Could not load decisions");
+    const loads = () => calls.filter((c) => c.path === "/api/decisions").length;
+    const before = loads();
+    await act(async () => fireEvent.click(within(alert).getByRole("button", { name: "Try again" })));
+    await waitFor(() => expect(loads()).toBe(before + 1));
+  });
+});
+
+describe("Shipped", () => {
+  it("says which tracks could not be read, and lists each day as a region", async () => {
+    at("/shipped");
+    routes["GET /api/shipped"] = {
+      days: [{ date: "2026-12-14", items: [{ track: "o/r#1", ticket: "o/r#2", title: "Cache reads", pr: "https://github.com/o/r/pull/3", at: "2026-12-14T10:00:00Z", detail: "merged" }] }],
+      timeZone: "UTC",
+      total: 1,
+      unread: ["o/r#1"],
+    };
+    render(<App />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Could not read the events of o/r#1.");
+    const day = screen.getByRole("region", { name: "2026-12-14" });
+    expect(day.querySelector("ul.shipped-list")).not.toBeNull();
+  });
+
+  it("shows a title's markup as text", async () => {
+    at("/shipped");
+    const xss = '<img src=x onerror="alert(1)">';
+    routes["GET /api/shipped"] = { days: [{ date: "2026-12-14", items: [{ track: "o/r#1", title: xss, at: "2026-12-14T10:00:00Z", detail: "accepted" }] }], timeZone: "UTC", total: 1 };
+    render(<App />);
+    await screen.findByRole("region", { name: "2026-12-14" });
+    const shown = screen.getAllByText(xss);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]!.tagName).toBe("SPAN");
+    expect(shown[0]!.parentElement?.tagName).toBe("LI");
+    expect(shown[0]!.previousElementSibling?.classList.contains("shipped-time")).toBe(true);
+    expect(document.querySelector("img[src='x']")).toBeNull();
+  });
 });
 
 const settingsView: SettingsView = {
