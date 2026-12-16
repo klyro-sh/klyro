@@ -123,6 +123,11 @@ export function errorReason(error: unknown): string {
  */
 const MANAGER_LISTENING: ReadonlySet<string> = new Set(["working", "idle", "quiet", "retrying"]);
 
+/** What the macOS re-run says about `ci-failed`: hold it this run, or send it, with the second-loss detail when there is one. */
+type MacosOutcome = { readonly kind: "wait" } | { readonly kind: "send"; readonly detail?: string };
+const WAIT: MacosOutcome = { kind: "wait" };
+const SEND: MacosOutcome = { kind: "send" };
+
 /** How long the macOS re-run holds `ci-failed` while the head's ci.yml run has not completed. */
 export const MACOS_WAIT_MS = 60 * 60_000;
 
@@ -659,25 +664,24 @@ export class TrackRun {
   /**
    * The macOS re-run (SPEC.md "Pipeline", Merge): on a failing head, reads the
    * newest `ci.yml` run, and when its `Full check (macos-latest)` job got no
-   * runner, re-runs it once per head. "wait" holds the `ci-failed` event this
-   * run: the re-run is the fix, or the run is not completed yet. A string is
-   * the `ci-failed` detail for a second loss; undefined lets `ci-failed` go
-   * out as before. Each attempt is read at most once, once its run completed.
+   * runner, re-runs it once per head. `wait` holds the `ci-failed` event this
+   * run: the re-run is the fix, or the run is not completed yet. `send` lets
+   * `ci-failed` go out, with the second loss's detail when there is one. Each attempt is read at most once, once its run completed.
    */
-  private async macosRerun(pr: string, atHead: string, pull: LinkedPull): Promise<"wait" | string | undefined> {
+  private async macosRerun(pr: string, atHead: string, pull: LinkedPull): Promise<MacosOutcome> {
     const read = this.deps.pulls.ciJobs?.bind(this.deps.pulls);
     const rerun = this.deps.pulls.rerunFailedJobs?.bind(this.deps.pulls);
-    if (read === undefined || rerun === undefined) return undefined;
+    if (read === undefined || rerun === undefined) return SEND;
     const rerunKey = `macos-rerun:${atHead}`;
     const attempt = this.state.sent[rerunKey] === undefined ? 1 : 2;
     const readKey = `macos-read:${atHead}:${attempt}`;
-    if (this.state.sent[readKey] !== undefined) return undefined;
+    if (this.state.sent[readKey] !== undefined) return SEND;
     let run: CiRun | undefined;
     try {
       run = await read(pull.ref, pull.headSha);
     } catch (error) {
       this.report.notes.push(`${pr}: could not read its CI jobs (${errorReason(error)}); read again next run`);
-      return undefined;
+      return SEND;
     }
     // A head with no ci.yml run has no macOS job to lose: counted, so it is not read again.
     if (run !== undefined && (run.status !== "completed" || run.attempt < attempt)) {
@@ -686,32 +690,32 @@ export class TrackRun {
       const waitKey = `macos-wait:${atHead}:${attempt}:${run.id}:${run.attempt}`;
       const since = this.state.sent[waitKey] ?? this.now;
       this.state.sent[waitKey] = since;
-      if (this.now - since < MACOS_WAIT_MS) return "wait";
+      if (this.now - since < MACOS_WAIT_MS) return WAIT;
       // Given up on this phase: counted as read, so the head is not read again and nothing is re-run late.
       this.state.sent[readKey] = this.now;
       if (this.state.sent[`ci-failed:${atHead}`] === undefined) {
         this.report.notes.push(`${pr}: its ci.yml run has not completed in ${MACOS_WAIT_MS / 60_000} minutes; ci-failed sent without waiting longer`);
       }
-      return undefined;
+      return SEND;
     }
     this.state.sent[readKey] = this.now;
-    if (run === undefined || !runnerLess(run.jobs)) return undefined;
+    if (run === undefined || !runnerLess(run.jobs)) return SEND;
     const sha = pull.headSha.slice(0, 7);
     if (attempt === 2) {
       const job = run.jobs.find((j) => j.name === MACOS_JOB);
-      return `${pr}: ${MACOS_JOB} got no runner twice on ${sha}; the clerk re-ran it once. Run: ${run.url}; job: ${job?.url ?? ""}`;
+      return { kind: "send", detail: `${pr}: ${MACOS_JOB} got no runner twice on ${sha}; the clerk re-ran it once. Run: ${run.url}; job: ${job?.url ?? ""}` };
     }
     this.act(`re-run ${MACOS_JOB} on ${pr} at ${sha} (no runner)`);
-    if (this.dry) return "wait";
+    if (this.dry) return WAIT;
     try {
       await rerun(pull.ref, run.id);
     } catch (error) {
       this.report.notes.push(`${pr}: the macOS re-run failed (${errorReason(error)})`);
-      return undefined;
+      return SEND;
     }
     this.state.sent[rerunKey] = this.now;
     await this.save();
-    return "wait";
+    return WAIT;
   }
 
   /** `workerBusy`: a live worker that has not ended its turn, so it may still be running the quality gate. */
@@ -751,8 +755,8 @@ export class TrackRun {
     }
     if (pull.checks === "failure") {
       const macos = await this.macosRerun(pr, atHead, pull);
-      if (macos !== "wait") {
-        this.emit(`ci-failed:${atHead}`, { type: "ci-failed", ticket: t, pr, detail: macos ?? `${pr}: checks failed on ${pull.headSha.slice(0, 7)}` });
+      if (macos.kind === "send") {
+        this.emit(`ci-failed:${atHead}`, { type: "ci-failed", ticket: t, pr, detail: macos.detail ?? `${pr}: checks failed on ${pull.headSha.slice(0, 7)}` });
       }
     }
     // Keyed by the newest writer's changes-requested review seen too, so a new one on the same head wakes the worker again.
