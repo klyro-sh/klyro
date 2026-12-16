@@ -15,7 +15,7 @@ import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState } from "../remote/admin.js";
 import { latestDigest, parseDigest } from "../memory-digest.js";
 import { cleanFact, cleanShort, type Fact, lastSeen, liveRepeat, type MemoryStore, memoryRepos, newFactId, pickFacts, type RulingChecks, rulingChecks, rulingsFirst, searchTerms } from "../memory.js";
-import { RULING_LOCAL_ONLY, rulingKey, type Signer } from "../decisions/passkey.js";
+import { checkSignedRuling, RULING_LOCAL_ONLY, rulingKey, type Signer } from "../decisions/passkey.js";
 import { parseRepoName } from "../github/refs.js";
 import { type ActionResult as OwnerActionResult, actionCommand } from "./shared-actions.js";
 import { reportsDir } from "../scorecard.js";
@@ -88,14 +88,13 @@ export interface AdminDeps {
 /** The signer's owner-ruling methods, on the localhost page; absent over Tailscale, where no ruling is signed. */
 export type RulingSigner = Pick<Signer, "rulingOptions" | "verifyRuling" | "rulingRetireOptions" | "verifyRulingRetire">;
 
-
 /**
  * Why the page cannot retire a fact with a ruling while the owner's key cannot
  * be read. Registering again would read the same file and fail, so it names
  * `klyro passkey remove`, which removes an unreadable file; with no passkey
  * the fact is an ordinary one and retires without a signature.
  */
-export const RULING_KEY_UNREADABLE_ON_PAGE = (id: string) =>
+export const rulingKeyUnreadableOnPage = (id: string): string =>
   `${id} has an owner ruling and Klyro cannot read your passkey to check it; remove the passkey in a terminal with klyro passkey remove, then retire it, and register a new passkey under Passkey in Settings`;
 
 /** What the Memory page asks for: a repo, words to match and whether retired facts show. */
@@ -345,11 +344,15 @@ export class AdminService {
       const facts = await this.deps.memory.facts(repo);
       const fact = facts.find((f) => f.id === id);
       let signature;
+      // The page's own checks, to ask for the passkey or say what to do: the key is read once here.
+      // `MemoryStore.retire` decides again under the lock, and only its answer counts.
+      let verified = false;
       if (fact?.ruling !== undefined && fact.retired === undefined) {
         const found = await rulingKey(this.deps.stateDir).catch(() => ({ none: "unreadable" }) as const);
-        if ("none" in found && found.none === "unreadable") throw new Error(RULING_KEY_UNREADABLE_ON_PAGE(id));
+        if ("none" in found && found.none === "unreadable") throw new Error(rulingKeyUnreadableOnPage(id));
+        verified = "key" in found && (await checkSignedRuling(repo, fact, found.key)).state === "signed";
       }
-      if (fact !== undefined && fact.retired === undefined && (await rulingChecks(this.deps.stateDir, repo, [fact])).verified.has(id)) {
+      if (verified) {
         if (signer === undefined) throw new Error("retiring an owner ruling needs your passkey, which signs only on the localhost page");
         if (signed.at === undefined || signed.assertion === undefined) throw new Error("retiring an owner ruling needs your passkey");
         signature = await signer.verifyRulingRetire({ repo, id, reason: cleanShort(reason, "the reason"), at: signed.at }, signed.assertion as never);
