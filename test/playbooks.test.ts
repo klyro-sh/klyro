@@ -2497,7 +2497,7 @@ describe("the guard hook's budget step", () => {
       const output = await hook(stateDir, command);
       expect(output, command).toMatch(/"permissionDecision":"deny"/);
       expect(reason(output)).toBe(
-        `Klyro: GitHub's graphql budget for the owner's token is below 20% until ${UNTIL} UTC. Klyro refuses session gh reads until then; writes such as pushing or updating your PR still run. Work on what needs no GitHub read, then try again after the reset.`,
+        `Klyro: GitHub's graphql budget for the owner's token is below 20% until ${UNTIL} UTC. Klyro refuses session gh reads until then; writes such as pushing or updating your PR still run, but every gh api graphql call, mutations included, counts as a read and waits too. Work on what needs no GitHub read, then try again after the reset.`,
       );
     }
   });
