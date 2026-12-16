@@ -1,6 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
 import {
   type AuthenticationResponseJSON,
   generateAuthenticationOptions,
