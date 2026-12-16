@@ -137,6 +137,13 @@ export const CRYPTO_INVENTORY = [
     quantumSafe: false,
     usedIn: ["src/github/app.ts"],
   },
+  {
+    // The hybrid TLS group the remote portal's endpoint should negotiate; Node offers it by default, and doctor checks it.
+    name: "X25519MLKEM768",
+    primitive: "kem",
+    quantumSafe: true,
+    usedIn: ["src/remote/key-exchange.ts"],
+  },
 ] as const satisfies readonly CryptoAlgorithm[];
 
 /**

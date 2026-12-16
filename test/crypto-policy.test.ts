@@ -4,6 +4,7 @@ import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 import { buildCbom, type Cbom } from "../src/crypto/cbom.js";
 import { CRYPTO_INVENTORY, type CryptoAlgorithm, WEBAUTHN_ALGORITHM_IDS } from "../src/crypto/inventory.js";
+import { HYBRID_GROUP } from "../src/remote/key-exchange.js";
 
 /**
  * Keeps Klyro's code inside docs/security/crypto-policy.md. It reads every
@@ -209,6 +210,18 @@ function scanSource(file: string, source: string, inventory: readonly CryptoAlgo
   // Passkey algorithms: the file that passes the inventory's COSE ids to @simplewebauthn/server.
   if (/\bsupportedAlgorithmIDs\s*:/.test(text)) for (const e of inventory) if (e.coseId !== undefined) uses.add(e.name);
 
+  // The hybrid TLS group: a file that names it in a string literal. The inventory's own name fields are not a use.
+  const hybrid = inventory.find((e) => e.name === HYBRID_GROUP)?.name;
+  if (hybrid !== undefined && file !== "src/crypto/inventory.ts" && /(["'`])X25519MLKEM768\1/.test(text)) uses.add(hybrid);
+
+  // Narrowing the TLS groups would undo Node's hybrid default, which the policy relies on.
+  for (const m of text.matchAll(/\becdhCurve["']?\s*[:=](?!=)/g)) {
+    errors.push(`${file}:${lineOf(text, m.index)}: sets ecdhCurve, which narrows the TLS groups and undoes Node's hybrid ${HYBRID_GROUP} default; leave it unset`);
+  }
+  for (const m of text.matchAll(/\bDEFAULT_ECDH_CURVE\s*=(?!=)/g)) {
+    errors.push(`${file}:${lineOf(text, m.index)}: assigns DEFAULT_ECDH_CURVE, which narrows the TLS groups and undoes Node's hybrid ${HYBRID_GROUP} default; leave it unset`);
+  }
+
   return { errors, uses };
 }
 
@@ -321,9 +334,10 @@ describe("Klyro's code follows the crypto policy", () => {
     }
   });
 
-  it("holds the eight entries in order, with ML-DSA-44 quantum-safe", () => {
-    expect(CRYPTO_INVENTORY.map((e) => e.name)).toEqual(["sha256", "CSPRNG", "timingSafeEqual", "ML-DSA-44", "EdDSA", "ES256", "RS256", "RSA-SHA256"]);
+  it("holds the nine entries in order, with ML-DSA-44 and X25519MLKEM768 quantum-safe", () => {
+    expect(CRYPTO_INVENTORY.map((e) => e.name)).toEqual(["sha256", "CSPRNG", "timingSafeEqual", "ML-DSA-44", "EdDSA", "ES256", "RS256", "RSA-SHA256", "X25519MLKEM768"]);
     expect(CRYPTO_INVENTORY.find((e) => e.name === "ML-DSA-44")?.quantumSafe).toBe(true);
+    expect(CRYPTO_INVENTORY.find((e) => e.name === HYBRID_GROUP)).toEqual({ name: "X25519MLKEM768", primitive: "kem", quantumSafe: true, usedIn: ["src/remote/key-exchange.ts"] });
     expect(WEBAUTHN_ALGORITHM_IDS).toEqual([-48, -8, -7, -257]);
   });
 });
@@ -402,6 +416,30 @@ describe("the policy check refuses", () => {
     expect(scan(`import { createHash } from "node:crypto";\n// createHash("md5") and Math.random\ncreateHash("sha256");`)).toEqual([]);
   });
 
+  it("a file that narrows the TLS groups with ecdhCurve or DEFAULT_ECDH_CURVE", () => {
+    expect(scan(`import tls from "node:tls";\nconst s = tls.connect({ ecdhCurve: "X25519" });`)).toEqual([
+      "src/bad.ts:2: sets ecdhCurve, which narrows the TLS groups and undoes Node's hybrid X25519MLKEM768 default; leave it unset",
+    ]);
+    expect(scan(`import tls from "node:tls";\n\ntls.DEFAULT_ECDH_CURVE = "X25519";`)).toEqual([
+      "src/bad.ts:3: assigns DEFAULT_ECDH_CURVE, which narrows the TLS groups and undoes Node's hybrid X25519MLKEM768 default; leave it unset",
+    ]);
+    // Reading the default, or naming it in a comment, is not narrowing it.
+    expect(scan(`import tls from "node:tls";\nconst auto = tls.DEFAULT_ECDH_CURVE === "auto";\n// never set ecdhCurve: "X25519"`)).toEqual([]);
+  });
+
+  it("a file outside usedIn that names X25519MLKEM768, but not the inventory's own name field", async () => {
+    const rogue = scanSource("src/bad.ts", `const group = "X25519MLKEM768";`);
+    expect(rogue.errors).toEqual([]);
+    expect(checkUsedIn(new Map([["src/bad.ts", rogue.uses]]), CRYPTO_INVENTORY.filter((e) => e.name === HYBRID_GROUP))).toEqual([
+      "src/bad.ts uses X25519MLKEM768 but is not in its usedIn in src/crypto/inventory.ts",
+      "src/remote/key-exchange.ts is in X25519MLKEM768's usedIn in src/crypto/inventory.ts but no longer uses it",
+    ]);
+    expect(scanSource("src/bad.ts", `// "X25519MLKEM768" in a comment`).uses.has(HYBRID_GROUP)).toBe(false);
+    const inventory = scanSource("src/crypto/inventory.ts", await readFile(join(ROOT, "src/crypto/inventory.ts"), "utf8"));
+    expect(inventory.uses.has(HYBRID_GROUP)).toBe(false);
+    expect(checkUsedIn(new Map([["src/crypto/inventory.ts", inventory.uses], ["src/remote/key-exchange.ts", new Set([HYBRID_GROUP])]]), CRYPTO_INVENTORY.filter((e) => e.name === HYBRID_GROUP))).toEqual([]);
+  });
+
   it("a file that uses an algorithm but is not in its usedIn, and one listed that no longer uses it", () => {
     const uses = new Map<string, Set<string>>();
     for (const entry of CRYPTO_INVENTORY as readonly CryptoAlgorithm[]) {
@@ -446,5 +484,6 @@ describe("the CBOM", () => {
     }
     expect(new Set(bom.components.map((c) => c["bom-ref"])).size).toBe(CRYPTO_INVENTORY.length);
     expect(bom.components.find((c) => c.name === "ML-DSA-44")?.cryptoProperties.oid).toBe("2.16.840.1.101.3.4.3.17");
+    expect(bom.components.find((c) => c.name === "X25519MLKEM768")?.cryptoProperties.algorithmProperties.primitive).toBe("kem");
   });
 });

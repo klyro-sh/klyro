@@ -34,6 +34,7 @@ import { stallLine } from "./pipeline/watchdog.js";
 import { claudeProjectsDir, readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
 import { backendUrl, checkServe, ServeRecordStore } from "./remote/serve.js";
 import { Tailscale } from "./remote/tailscale.js";
+import { judgeKeyExchange, type KeyExchange, probeKeyExchange } from "./remote/key-exchange.js";
 import { RemoteKeyStore } from "./decisions/remote-keys.js";
 import { actionFix, type CheckFix, configCommand } from "./web/shared-admin.js";
 
@@ -61,6 +62,10 @@ export interface DoctorDeps {
   readonly root?: string;
   /** Lets tests reach a fake GitHub. */
   readonly github?: Pick<GitHubConnection, "fetch" | "throttle">;
+  /** Reads the TLS key exchange of a host's HTTPS port; tests pass a fake. Defaults to probeKeyExchange. */
+  readonly keyExchange?: (host: string, port: number) => Promise<KeyExchange>;
+  /** Node's OpenSSL version; defaults to process.versions.openssl. */
+  readonly openssl?: string;
 }
 
 const MIN_NODE: readonly [number, number] = [26, 0];
@@ -159,6 +164,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("sessions", () => checkRestore(deps)),
     guard("stalls", () => checkStalls(deps)),
     guard("remote", () => checkRemote(deps)),
+    guard("key exchange", () => checkKeyExchange(deps)),
     checkGitHub(deps),
     guard("branch protection", () => checkBranchProtection(deps)),
     guard("checks app", () => checkChecksApp(deps)),
@@ -195,6 +201,41 @@ async function checkRemote(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
   return health.ok
     ? { status: "ok", detail: `on for ${remote.login}: ${health.detail}; ${signers}; ${full}` }
     : { status: "warn", detail: `${health.detail}; ${signers}; ${full}`, fixes: [{ kind: "page", page: "/settings", section: "access", label: "Set up remote access again in Settings", command: "klyro remote setup" }] };
+}
+
+/**
+ * The TLS key exchange of the remote portal's endpoint (docs/security/crypto-policy.md
+ * "Key exchange"). tailscale serve terminates its TLS, so doctor connects to
+ * it as a client, with certificate checks on, and reads the group. It never
+ * fails: anything that stops it from probing is the remote check's to report.
+ */
+async function checkKeyExchange(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
+  let remote;
+  try {
+    remote = (await loadConfig(deps.paths.configFile)).config.remote;
+  } catch {
+    return { status: "ok", detail: "see the config check" };
+  }
+  if (!remote.enabled || remote.login === null) return { status: "ok", detail: "remote access off; Klyro terminates no TLS itself" };
+  let host;
+  let port;
+  try {
+    const record = await new ServeRecordStore(join(deps.paths.stateDir, "remote-serve.json")).read();
+    host = record === undefined ? "" : (await new Tailscale(deps.run).self()).dnsName;
+    port = record?.port;
+  } catch {
+    return { status: "ok", detail: "not checked: see the remote check" };
+  }
+  if (port === undefined || host === "") return { status: "ok", detail: "not checked: see the remote check" };
+  const where = `https://${host}:${port}`;
+  const probe = deps.keyExchange ?? ((h: string, p: number) => probeKeyExchange({ host: h, port: p, servername: h }));
+  let result;
+  try {
+    result = await probe(host, port);
+  } catch (error) {
+    return { status: "warn", detail: `could not connect to ${where}: ${(error as Error).message}` };
+  }
+  return judgeKeyExchange(result, where, deps.openssl ?? process.versions.openssl);
 }
 
 /**

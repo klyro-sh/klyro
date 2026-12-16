@@ -13,6 +13,7 @@ import { parseIssueRef } from "../src/tickets/ref.js";
 import { trackKey } from "../src/tracks/service.js";
 import { createGitHubClient, fetchViewer } from "../src/github/client.js";
 import { NoTokenError, resolveToken } from "../src/github/token.js";
+import type { KeyExchange } from "../src/remote/key-exchange.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempPaths } from "./helpers.js";
 
 const viewerBody = {
@@ -29,6 +30,7 @@ async function deps(overrides: Partial<DoctorDeps> = {}): Promise<DoctorDeps> {
     platform: "darwin",
     nodeVersion: "v26.13.1",
     github: { fetch: fakeGraphQlFetch({ body: viewerBody }).fetch, throttle: false },
+    keyExchange: async () => ({ protocol: "TLSv1.3", group: "X25519MLKEM768" }),
     ...overrides,
   };
 }
@@ -41,7 +43,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "claude", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "github", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "claude", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "key exchange", "github", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -135,6 +137,55 @@ describe("runDoctor", () => {
     await writeFile(d.paths.configFile, JSON.stringify({ remote: { enabled: true, login: "o@x" } }));
     serve = { TCP: { "8443": { HTTPS: true } }, Web: { [`${host}:8443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9000" } } } } };
     expect((await runDoctor(d)).find((r) => r.name === "remote")).toMatchObject({ status: "warn", detail: expect.stringContaining("points elsewhere") });
+  });
+
+  it("reads the remote portal's TLS key exchange only while remote access is on", async () => {
+    const host = "mac.tail1234.ts.net";
+    let backend = "Running";
+    const run = fakeRunner((program, args) => {
+      if (program !== "tailscale") return allToolsWork(program);
+      if (args[0] === "status") return { stdout: JSON.stringify({ BackendState: backend, Self: { TailscaleIPs: ["100.64.0.2"], DNSName: `${host}.`, UserID: 1 }, User: { "1": { LoginName: "o@x" } } }) };
+      return { stdout: "{}" };
+    });
+    const probed: Array<[string, number]> = [];
+    let answer: () => Promise<KeyExchange> = async () => ({ protocol: "TLSv1.3", group: "X25519MLKEM768" });
+    const keyExchange = (h: string, p: number) => {
+      probed.push([h, p]);
+      return answer();
+    };
+    const d = await deps({ run: run.run, keyExchange, openssl: "3.5.7" });
+    const check = async () => (await runDoctor(d)).find((r) => r.name === "key exchange");
+
+    expect(await check()).toEqual({ name: "key exchange", status: "ok", detail: "remote access off; Klyro terminates no TLS itself" });
+    expect(probed).toEqual([]);
+
+    await mkdir(d.paths.configDir, { recursive: true });
+    await writeFile(d.paths.configFile, JSON.stringify({ remote: { enabled: true, login: "o@x" } }));
+    expect(await check()).toMatchObject({ status: "ok", detail: "not checked: see the remote check" });
+    expect(probed).toEqual([]);
+    await mkdir(d.paths.stateDir, { recursive: true });
+    await writeFile(join(d.paths.stateDir, "remote-serve.json"), JSON.stringify({ host, port: 8443, backend: "http://127.0.0.1:6780", adopted: false, addedAt: "2026-12-10T12:00:00.000Z" }));
+
+    expect(await check()).toEqual({ name: "key exchange", status: "ok", detail: `https://${host}:8443: TLSv1.3, X25519MLKEM768 (hybrid ML-KEM)` });
+    expect(probed).toEqual([[host, 8443]]);
+
+    answer = async () => ({ protocol: "TLSv1.3", group: "X25519" });
+    const classical = await check();
+    expect(classical?.status).toBe("warn");
+    expect(classical?.detail).toContain("update Tailscale");
+
+    answer = async () => {
+      throw new Error("connect ECONNREFUSED");
+    };
+    const refused = await check();
+    expect(refused?.status).toBe("warn");
+    expect(refused?.detail.startsWith("could not connect to https://")).toBe(true);
+    expect(refused?.detail).toBe(`could not connect to https://${host}:8443: connect ECONNREFUSED`);
+
+    backend = "Stopped";
+    probed.length = 0;
+    expect(await check()).toEqual({ name: "key exchange", status: "ok", detail: "not checked: see the remote check" });
+    expect(probed).toEqual([]);
   });
 
   it("warns which quality gate scanners are missing, with install hints, and which one is required", async () => {

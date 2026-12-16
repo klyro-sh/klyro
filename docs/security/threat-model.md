@@ -87,6 +87,6 @@ Defence: stdio only, with no port; five read tools and two write tools for low-i
 
 The passkeys, the action signatures and the hashes Klyro stores rest on today's algorithms.
 
-Defence: signatures are WebAuthn passkeys checked by `@simplewebauthn/server`, over a nonce and a SHA-256 hash of the exact action, with single-use challenges that expire after two minutes and a sign counter per key ([SPEC.md "Remote signing"](../../SPEC.md#remote-signing), [`src/decisions/passkey.ts`](../../src/decisions/passkey.ts)).
+Defence: signatures are WebAuthn passkeys checked by `@simplewebauthn/server`, over a nonce and a SHA-256 hash of the exact action, with single-use challenges that expire after two minutes and a sign counter per key ([SPEC.md "Remote signing"](../../SPEC.md#remote-signing), [`src/decisions/passkey.ts`](../../src/decisions/passkey.ts)). `klyro doctor`'s `key exchange` check warns when the remote portal's endpoint does not negotiate the hybrid post-quantum group X25519MLKEM768, and the crypto policy test refuses code that narrows Node's TLS groups ([crypto-policy.md "Key exchange"](crypto-policy.md#key-exchange), [`src/remote/key-exchange.ts`](../../src/remote/key-exchange.ts)).
 
-- **Open:** there is no written crypto policy and no plan for post-quantum algorithms. [klyro-sh/klyro#153](https://github.com/klyro-sh/klyro/issues/153) closes this.
+- **Accepted:** the group a browser negotiates with the remote portal is invisible to Klyro, because `tailscale serve` terminates the TLS and Klyro's listener gets plain HTTP; doctor checks only what Node's own client negotiates.
