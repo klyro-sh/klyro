@@ -22,14 +22,25 @@ function repoParams(change: ChangeRef): { owner: string; repo: string } {
 }
 
 /**
- * The newest `ci.yml` run on headSha: the one with the highest run number
- * among the five GitHub lists first. Undefined when there is none, or when
- * the repo has no `ci.yml` workflow (404).
+ * The newest `ci.yml` run on headSha from the repo itself: the one with the
+ * highest run number among the five GitHub lists first. A run from a fork at
+ * the same commit (anyone may open a PR from the owner's public head) is left
+ * out, so it can neither hold nor take the owner's re-run. Undefined when
+ * there is none, or when the repo has no `ci.yml` workflow (404).
  */
 export async function latestCiRun(client: GitHubClient, change: ChangeRef, headSha: string): Promise<CiRunSummary | undefined> {
-  let runs: ReadonlyArray<{ id: number; run_number: number; status: string | null; run_attempt?: number; html_url: string }>;
+  const params = repoParams(change);
+  const own = `${params.owner}/${params.repo}`.toLowerCase();
+  let runs: ReadonlyArray<{
+    id: number;
+    run_number: number;
+    status: string | null;
+    run_attempt?: number;
+    html_url: string;
+    head_repository?: { full_name?: string } | null;
+  }>;
   try {
-    const { data } = await client.rest.actions.listWorkflowRuns({ ...repoParams(change), workflow_id: CI_WORKFLOW, head_sha: headSha, per_page: 5 });
+    const { data } = await client.rest.actions.listWorkflowRuns({ ...params, workflow_id: CI_WORKFLOW, head_sha: headSha, per_page: 5 });
     runs = data.workflow_runs;
   } catch (error) {
     if ((error as { status?: number }).status === 404) return undefined;
@@ -37,6 +48,7 @@ export async function latestCiRun(client: GitHubClient, change: ChangeRef, headS
   }
   let newest: CiRunSummary | undefined;
   for (const run of runs) {
+    if (run.head_repository?.full_name?.toLowerCase() !== own) continue;
     if (newest !== undefined && run.run_number <= newest.runNumber) continue;
     newest = { id: run.id, runNumber: run.run_number, status: run.status ?? "", attempt: run.run_attempt ?? 1, url: run.html_url };
   }

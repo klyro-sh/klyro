@@ -121,6 +121,8 @@ export interface FakeCiRun {
   headSha: string;
   status: string;
   attempt: number;
+  /** The repo the run's head came from; `repo` when missing, a fork's name for a fork PR's run. */
+  headRepo?: string;
   jobs: Array<{ name: string; status: string; conclusion: string | null; runner_name: string | null; steps: number }>;
 }
 
@@ -601,6 +603,7 @@ export class FakeGitHub {
           status: r.status,
           run_attempt: r.attempt,
           html_url: `https://github.com/${r.repo}/actions/runs/${r.id}`,
+          head_repository: { full_name: r.headRepo ?? r.repo },
         })),
       });
     }

@@ -85,6 +85,19 @@ describe("GitHubCodeHost CI jobs", () => {
     expect(jobsQuery?.get("per_page")).toBe("50");
   });
 
+  it("leaves out a fork's run at the same commit, however new", async () => {
+    const gh = new FakeGitHub();
+    gh.ciRuns.push(
+      { repo: "o/r", id: 9, runNumber: 41, headSha: SHA, status: "completed", attempt: 1, jobs: [] },
+      { repo: "o/r", id: 12, runNumber: 50, headSha: SHA, status: "waiting", attempt: 1, headRepo: "mallory/r", jobs: [] },
+    );
+    expect((await host(gh).ciJobs(pull, SHA))?.id).toBe(9);
+    gh.ciRuns.splice(0, 1);
+    gh.requests.length = 0;
+    expect(await host(gh).ciJobs(pull, SHA)).toBeUndefined();
+    expect(gh.requests.map((r) => r.path)).toEqual(["/repos/o/r/actions/workflows/ci.yml/runs"]);
+  });
+
   it("answers undefined, with no jobs read, for a head with no ci.yml run", async () => {
     const gh = new FakeGitHub();
     expect(await host(gh).ciJobs(pull, SHA)).toBeUndefined();
