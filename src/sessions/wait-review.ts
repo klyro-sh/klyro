@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { type Clock, systemClock } from "../clock.js";
 import type { CodeHost, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
+import { readBudget } from "../github/budget.js";
+import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-guard.js";
 import { getLinked } from "../github/linked-cache.js";
 import { githubParts } from "../github/refs.js";
 import { type ChangeRef, changeRepoKey, formatChangeRef, formatTicketRef, parseTicketRef, sameTicket, ticketRepoKey } from "../refs.js";
@@ -47,6 +49,38 @@ export interface WaitDeps {
   readonly read: () => Promise<ReviewSnapshot>;
   readonly clock: Clock;
   readonly timeoutMs?: number;
+  /**
+   * The budget guard: the owner's GitHub budget below its share, with its
+   * reset in epoch seconds, or undefined. Asked before every read; a low
+   * answer sleeps until BUDGET_RESET_SLACK_MS past the reset, never past the timeout.
+   */
+  readonly budget?: () => BudgetAnswer | Promise<BudgetAnswer>;
+}
+
+type BudgetAnswer = { readonly resource: string; readonly reset: number } | undefined;
+
+/** How long after a low budget's reset a wait reads again. */
+export const BUDGET_RESET_SLACK_MS = 10_000;
+
+/**
+ * The budget guard as `klyro worker wait-review` asks it: reads the budget
+ * record before each PR read. On the first low answer of a budget window it
+ * logs once with noteOnce and writes one line through `write` (stderr).
+ */
+export function waitBudget(stateDir: string, clock: Clock, percent: number, write: (line: string) => void): () => Promise<BudgetAnswer> {
+  const told = new Set<string>();
+  return async () => {
+    const now = clock.now();
+    const low = budgetLow(await readBudget(stateDir, now), now, percent);
+    if (low === undefined) return undefined;
+    const key = `${low.resource}-${low.reset}`;
+    if (!told.has(key)) {
+      told.add(key);
+      noteOnce(stateDir, "wait-review", low.resource, low.reset, guardLogLine(now, "wait-review", low, percent, "wait-review sleeps until the reset"));
+      write(`GitHub's ${low.resource} budget is below ${percent}%; waiting until ${resetTime(low.reset)} UTC before reading\n`);
+    }
+    return low;
+  };
 }
 
 /**
@@ -59,6 +93,8 @@ export interface WaitDeps {
 export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
   const timeoutMs = deps.timeoutMs ?? WAIT_TIMEOUT_MS;
   const start = deps.clock.now();
+  // A low budget before the first read: sleep to the reset; at the timeout, read once and end.
+  if (await sleptPastTimeout(deps, start, timeoutMs)) return { kind: "timeout", snapshot: await deps.read() };
   let snapshot = await deps.read();
   if (snapshot.state !== "open") return { kind: snapshot.state, snapshot };
   if (approvedOnHead(snapshot)) return { kind: "approved", snapshot };
@@ -72,6 +108,7 @@ export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
     if (elapsed >= timeoutMs) return { kind: "timeout", snapshot };
     // The last sleep is cut short so the wait ends at its timeout, not up to a poll past it.
     await deps.clock.sleep(Math.min(elapsed < WAIT_SLOW_AFTER_MS ? WAIT_POLL_MS : WAIT_SLOW_POLL_MS, timeoutMs - elapsed));
+    if (await sleptPastTimeout(deps, start, timeoutMs)) return { kind: "timeout", snapshot };
     try {
       snapshot = await deps.read();
       failures = 0;
@@ -95,6 +132,20 @@ export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
     if (snapshot.checks === "pending" && deps.clock.now() - landedAt < CHECKS_GRACE_MS) continue;
     return { kind: "reviewed", snapshot, fresh };
   }
+}
+
+/**
+ * When the budget guard says the budget is low, sleeps until shortly after its
+ * reset, but never past the wait's timeout. Returns whether the wait reached
+ * its timeout in that sleep.
+ */
+async function sleptPastTimeout(deps: WaitDeps, start: number, timeoutMs: number): Promise<boolean> {
+  const low = await deps.budget?.();
+  if (low === undefined) return false;
+  const now = deps.clock.now();
+  const until = Math.min(low.reset * 1000 + BUDGET_RESET_SLACK_MS, start + timeoutMs);
+  if (until > now) await deps.clock.sleep(until - now);
+  return deps.clock.now() - start >= timeoutMs;
 }
 
 function approvedOnHead(snapshot: ReviewSnapshot): boolean {

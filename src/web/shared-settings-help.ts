@@ -571,6 +571,18 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/cli.ts",
     related: [],
   },
+  "github.budgetGuardPercent": {
+    title: "Budget guard",
+    what: "Below this share of the owner's GitHub GraphQL or core budget, Klyro's runner skips its reads, the clerk reads only tickets with an open PR, wait-review sleeps until the reset, and sessions' gh reads are refused. 0 turns the guard off.",
+    when: "Raise it to keep more of the budget for your own use; set 0 to turn the guard off.",
+    default: "20 percent.",
+    units: "percent",
+    range: { min: 0, max: 50 },
+    risk: "low",
+    takesEffect: "now",
+    source: "src/github/budget-guard.ts",
+    related: ["github.searchSpacingMs"],
+  },
   "github.acceptedBypass": {
     title: "Accepted branch bypasses",
     what: "Repos, as owner/repo, whose default branch someone may bypass because you chose so: klyro doctor names the bypass without a warning. Every other gap still warns.",

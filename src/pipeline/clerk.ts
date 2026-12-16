@@ -28,6 +28,8 @@ import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
 import { MACOS_JOB, runnerLess } from "./macos-rerun.js";
 import { marksFor } from "../tracker/marks.js";
+import { readBudget } from "../github/budget.js";
+import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-guard.js";
 
 export { acceptQuestionId, isClerkAcceptQuestion } from "./acceptance.js";
 
@@ -189,6 +191,8 @@ export interface ClerkDeps {
   readonly checksApp?: number | null;
   /** The owner's own sensitive-path globs (config `sensitivePaths`), added to the built-in list in src/pipeline/sensitive-paths.ts. */
   readonly sensitivePaths?: readonly string[];
+  /** `github.budgetGuardPercent`: below this share of the owner's GitHub budget, a run reads only tickets with an open PR. */
+  readonly budgetGuardPercent: number;
 }
 
 /** What the clerk read from a PR's files on its head: the files that make it ask the owner. */
@@ -282,6 +286,14 @@ export class Clerk {
       // PRs wait for the next run; the session watch below needs no GitHub.
       report.notes.push(`GitHub could not be reached (${(error as Error).message}); PRs are followed next run`);
     }
+    // The budget guard: below its share, a run reads only tickets that had an open PR; merges and the watches go on.
+    const budgetNow = this.deps.clock.now();
+    const percent = this.deps.budgetGuardPercent;
+    const low = viewer === undefined ? undefined : budgetLow(await readBudget(this.deps.stateDir, budgetNow), budgetNow, percent);
+    if (low !== undefined) {
+      report.notes.push(`GitHub's ${low.resource} budget is below ${percent}% until ${resetTime(low.reset)} UTC: read only tickets with an open PR`);
+      if (this.deps.dryRun !== true) noteOnce(this.deps.stateDir, "clerk", low.resource, low.reset, guardLogLine(budgetNow, "clerk", low, percent, "the clerk reads only tickets with an open PR"));
+    }
     // The review waits this run kept; only a run that read every track and ticket drops the rest.
     const reviewWaits = new Set<string>();
     let readAll = viewer !== undefined;
@@ -303,6 +315,11 @@ export class Clerk {
         readAll = false;
         continue;
       }
+      // Under the budget guard, the tickets this run still reads: those whose last read had an open PR.
+      const withPull = new Set<string>();
+      if (low !== undefined) {
+        for (const [key, info] of Object.entries(state.tickets)) if (info.track.toLowerCase() === name.toLowerCase() && info.pull !== undefined) withPull.add(key.toLowerCase());
+      }
       // What the session watch reads: each ticket as GitHub shows it now.
       for (const [key, info] of Object.entries(state.tickets)) if (info.track.toLowerCase() === name.toLowerCase()) delete state.tickets[key];
       for (const ticket of view.track.tickets) {
@@ -312,6 +329,11 @@ export class Clerk {
       const run = new TrackRun(this.deps, state, report, entry.ref, entry.switches, viewer, save);
       for (const ticket of view.track.tickets) {
         if (!needsClerk(ticket)) continue;
+        if (low !== undefined && !withPull.has(formatTicketRef(ticket.ref).toLowerCase())) {
+          // Not read until the budget resets; its review wait is kept, since this run did not read everything.
+          readAll = false;
+          continue;
+        }
         try {
           const worker = workers.find((w) => sameTicket(parseTicketRef(w.record.ref), ticket.ref));
           await run.ticket(ticket, worker !== undefined, worker?.activity?.state);

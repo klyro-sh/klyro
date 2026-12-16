@@ -211,6 +211,12 @@ export const configSchema = z.strictObject({
       /** Pause between two GitHub searches, so bursts stay under the search limit. */
       searchSpacingMs: z.number().int().min(0).max(60_000).default(2_000),
       /**
+       * Below this share of the owner's GraphQL or core budget, in percent,
+       * Klyro slows its own reads until the budget resets
+       * (src/github/budget-guard.ts). 0 turns the guard off.
+       */
+      budgetGuardPercent: z.number().int().min(0).max(50).default(20),
+      /**
        * Repos, as owner/repo, whose default branch someone may bypass because
        * the owner chose so: `klyro doctor` names the bypass without a warning.
        * Every other gap in the branch's rules still warns.

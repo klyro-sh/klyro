@@ -691,6 +691,113 @@ export function ghCallCounts(command: string): Partial<Record<GhSubcommand, numb
   return counts;
 }
 
+/** `gh pr` and `gh issue` subcommands that write; every other one reads. */
+const GH_WRITES: Readonly<Record<string, ReadonlySet<string>>> = {
+  pr: new Set(["create", "comment", "edit", "merge", "ready", "close", "reopen", "review"]),
+  issue: new Set(["create", "comment", "edit", "close", "reopen"]),
+  run: new Set(["rerun", "cancel"]),
+};
+/** gh flags that take a value, so the next word is not a subcommand. */
+const GH_VALUE_FLAGS: ReadonlySet<string> = new Set(["-R", "--repo"]);
+
+/**
+ * How many parts of the command are `gh` reads, split as ghCallCounts splits
+ * them. Every part ghCallCounts counts is a read except a write: `gh pr
+ * create|comment|edit|merge|ready|close|reopen|review`, `gh issue
+ * create|comment|edit|close|reopen`, `gh run rerun|cancel`, and a `gh api`
+ * call that names a method other than GET, or carries fields with no method.
+ * `gh api graphql` is a read in every form, and a part whose subcommand
+ * cannot be read counts as a read. Linear in the command's length; never throws.
+ */
+export function ghReadCount(command: string): number {
+  let reads = 0;
+  try {
+    const parts = withoutQuoted(command).split(PART_SEPARATORS);
+    for (let i = 0; i < parts.length; i += 2) {
+      const start = commandStart(parts[i] ?? "");
+      const match = GH_COUNTED.exec(start);
+      if (match === null) continue;
+      const sub = match[1] ?? "";
+      const words = start.slice(match[0].length).split(/\s+/).filter((w) => w !== "");
+      if (!ghWrites(sub, words)) reads += 1;
+    }
+  } catch {
+    return reads;
+  }
+  return reads;
+}
+
+/** Whether a counted gh part, its subcommand `sub` and the words after it, is one of the writes ghReadCount lets through. */
+function ghWrites(sub: string, words: readonly string[]): boolean {
+  if (sub === "api") return ghApiWrites(words);
+  const writes = GH_WRITES[sub];
+  if (writes === undefined) return false;
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i] ?? "";
+    if (GH_VALUE_FLAGS.has(word)) {
+      i += 1;
+      continue;
+    }
+    if (word.startsWith("-")) continue;
+    return writes.has(word);
+  }
+  return false;
+}
+
+/** `gh api` short flags that take a value, attached or as the next word. */
+const API_SHORT_VALUE = new Set(["X", "f", "F", "H", "p", "q", "t"]);
+/** `gh api` long flags that take a value. */
+const API_LONG_VALUE = new Set(["--method", "--field", "--raw-field", "--input", "--header", "--preview", "--jq", "--template", "--hostname", "--cache"]);
+const API_FIELD_LONG = new Set(["--field", "--raw-field", "--input"]);
+
+/**
+ * Whether a `gh api` call writes: a method other than GET, in any of gh's
+ * spellings (`-X M`, `-XM`, `-X=M`, `--method M`, `--method=M`, inside a
+ * cluster of short flags), or fields (`-f`, `-F`, `--field`, `--raw-field`,
+ * `--input`) with no method given. `gh api graphql` never writes here.
+ */
+function ghApiWrites(words: readonly string[]): boolean {
+  let method: string | undefined;
+  let fields = false;
+  let endpoint: string | undefined;
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i] ?? "";
+    if (word.startsWith("--")) {
+      const eq = word.indexOf("=");
+      const name = eq === -1 ? word : word.slice(0, eq);
+      let value: string | undefined = eq === -1 ? undefined : word.slice(eq + 1);
+      if (API_LONG_VALUE.has(name) && value === undefined) {
+        value = words[i + 1];
+        i += 1;
+      }
+      if (name === "--method") method = value;
+      if (API_FIELD_LONG.has(name)) fields = true;
+      continue;
+    }
+    if (word.startsWith("-") && word.length > 1) {
+      // A cluster of short flags: the first one that takes a value takes the rest, or the next word.
+      for (let j = 1; j < word.length; j += 1) {
+        const flag = word.charAt(j);
+        if (!API_SHORT_VALUE.has(flag)) continue;
+        let value = word.slice(j + 1);
+        if (value.startsWith("=")) value = value.slice(1);
+        if (value === "") {
+          value = words[i + 1] ?? "";
+          i += 1;
+        }
+        if (flag === "X") method = value;
+        if (flag === "f" || flag === "F") fields = true;
+        break;
+      }
+      continue;
+    }
+    endpoint ??= word;
+  }
+  if (endpoint === "graphql") return false;
+  if (method !== undefined) return method.toUpperCase() !== "GET";
+  return fields;
+}
+
 /** Keywords and openers dropped from the start of a part before its command word, each only as a whole word. */
 const START_KEYWORDS: readonly string[] = ["do", "then", "else", "elif", "if", "time"];
 /** A leading `VAR=value` word. */

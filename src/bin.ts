@@ -19,7 +19,7 @@ try {
   } else if (command === "hook" && hook !== undefined && GUARD_HOOKS.includes(hook)) {
     const [{ runGuardHook }, { resolvePaths }] = await Promise.all([import("./plugin/guard-hook.js"), import("./paths.js")]);
     const paths = resolvePaths();
-    const output = runGuardHook(hook, process.env, await readStdin(), paths.stateDir, paths.configDir);
+    const output = await runGuardHook(hook, process.env, await readStdin(), paths.stateDir, paths.configDir);
     if (output !== "") process.stdout.write(`${output}\n`);
   } else {
     const { buildProgram } = await import("./cli.js");

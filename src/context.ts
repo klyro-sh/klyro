@@ -471,7 +471,7 @@ export async function createRunner(deps: ContextDeps): Promise<PipelineRunner> {
     sessions: await createSessionService(deps),
     events: eventBus(deps),
     stalls: async () => Object.values((await clerkStateStore(deps).read()).watchdog),
-    config,
+    config: { ...config, budgetGuardPercent: config.github.budgetGuardPercent },
     stateDir: deps.paths.stateDir,
     clock,
   });
@@ -522,6 +522,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     watchdog: config.watchdog,
     checksApp: config.github.checksApp.id,
     sensitivePaths: config.sensitivePaths,
+    budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),
   });
 }

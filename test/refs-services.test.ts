@@ -267,6 +267,7 @@ async function trustWorld() {
   tmux.screens.set(WORKER, prompt.replace("/tmp/klyro-trust-fixture", folder));
 
   const clerk = new Clerk({
+    budgetGuardPercent: 20,
     tracks: {
       read: async () => {
         throw new Error("not in tests");

@@ -154,6 +154,7 @@ async function world(options: { home?: string } = {}) {
   const appended: Array<NewEvent & { track: string }> = [];
   const clerk = (dryRun = false) =>
     new Clerk({
+      budgetGuardPercent: 20,
       tracks: {
         read: async () => {
           throw new Error("not in tests");

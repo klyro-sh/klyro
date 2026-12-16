@@ -13,6 +13,7 @@ import {
   WAIT_SLOW_AFTER_MS,
   WAIT_SLOW_POLL_MS,
   WAIT_TIMEOUT_MS,
+  waitBudget,
   waitForReview,
   waitOutcomeText,
   workerOpenPull,
@@ -22,6 +23,8 @@ import { readReviewSnapshot } from "../src/github/pulls.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import type { CodeHost } from "../src/codehost/codehost.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { readdirSync, readFileSync } from "node:fs";
+import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
 
 const HEAD = "a".repeat(40);
 const NEXT = "b".repeat(40);
@@ -374,5 +377,74 @@ describe("klyro worker wait-review", () => {
       program.exitOverride();
       await expect(program.parseAsync(["node", "klyro", "worker", "wait-review", "--timeout", timeout])).rejects.toThrow(/--timeout takes whole minutes from 1 to 120/);
     }
+  });
+});
+
+describe("waitForReview under the budget guard", () => {
+  /** A state folder whose record says graphql is at 1/5000 until `reset` (epoch seconds), written at `now`. */
+  const lowRecord = async (now: number, reset: number): Promise<string> => {
+    const stateDir = await tempDir();
+    appendBudget(stateDir, { src: "client", cmd: "klyro", resource: "graphql", used: 4999, remaining: 1, limit: 5000, reset }, now);
+    return stateDir;
+  };
+
+  it("sleeps until 10 s past the reset before the first read, and prints its line once", async () => {
+    const clock = new FakeClock();
+    const reset = Math.floor(clock.now() / 1000) + 600;
+    const stateDir = await lowRecord(clock.now(), reset);
+    const lines: string[] = [];
+    const readAt: number[] = [];
+    const landed = snap({ reviews: [review("r1")] });
+    const { read } = reads(snap(), landed, landed);
+    const budget = waitBudget(stateDir, clock, 20, (line) => lines.push(line));
+    // A second low answer in the same window prints nothing more.
+    await budget();
+    const outcome = await waitForReview({ read: async () => (readAt.push(clock.now()), read()), clock, budget });
+    expect(outcome.kind).toBe("reviewed");
+    expect(readAt[0]).toBe(reset * 1000 + 10_000);
+    expect(lines).toEqual([`GitHub's graphql budget is below 20%; waiting until ${new Date(reset * 1000).toISOString().slice(11, 16)} UTC before reading\n`]);
+    expect(readFileSync(join(stateDir, BUDGET_DIR, GUARD_LOG), "utf8").split("\n").filter((l) => l !== "")).toHaveLength(1);
+  });
+
+  it("writes the wait-review mark once across two waits in one window", async () => {
+    const clock = new FakeClock();
+    const reset = Math.floor(clock.now() / 1000) + 600;
+    const stateDir = await lowRecord(clock.now(), reset);
+    for (let run = 0; run < 2; run += 1) await waitBudget(stateDir, new FakeClock(clock.now()), 20, () => {})();
+    expect(readdirSync(join(stateDir, BUDGET_DIR)).filter((n) => n.startsWith("guard-"))).toEqual([`guard-wait-review-graphql-${reset}`]);
+    expect(readFileSync(join(stateDir, BUDGET_DIR, GUARD_LOG), "utf8").split("\n").filter((l) => l !== "")).toHaveLength(1);
+  });
+
+  it("with the reset after the timeout, sleeps to the timeout, reads once and returns timeout with that snapshot", async () => {
+    const clock = new FakeClock();
+    const timeoutMs = 5 * WAIT_POLL_MS;
+    const reset = Math.floor(clock.now() / 1000) + 3600;
+    const { read, calls } = reads(snap({ checks: "pending" }));
+    const outcome = await waitForReview({ read, clock, timeoutMs, budget: () => ({ resource: "core", reset }) });
+    expect(outcome).toEqual({ kind: "timeout", snapshot: snap({ checks: "pending" }) });
+    expect(calls.count).toBe(1);
+    expect(clock.sleeps).toEqual([timeoutMs]);
+  });
+
+  it("ends at the timeout when the budget runs low between reads", async () => {
+    const clock = new FakeClock();
+    const timeoutMs = 5 * WAIT_POLL_MS;
+    const reset = Math.floor(clock.now() / 1000) + 3600;
+    let asked = 0;
+    const { read, calls } = reads(snap());
+    const outcome = await waitForReview({ read, clock, timeoutMs, budget: () => (++asked > 1 ? { resource: "graphql", reset } : undefined) });
+    expect(outcome.kind).toBe("timeout");
+    expect(calls.count).toBe(1);
+    expect(clock.sleeps).toEqual([WAIT_POLL_MS, timeoutMs - WAIT_POLL_MS]);
+  });
+
+  it("keeps the schedule without a budget, or with one that is never low", async () => {
+    const landed = snap({ reviews: [review("r1")] });
+    const plain = new FakeClock();
+    await waitForReview({ read: reads(snap(), snap(), landed, landed).read, clock: plain });
+    const guarded = new FakeClock();
+    await waitForReview({ read: reads(snap(), snap(), landed, landed).read, clock: guarded, budget: () => undefined });
+    expect(guarded.sleeps).toEqual(plain.sleeps);
+    expect(plain.sleeps).toEqual([WAIT_POLL_MS, WAIT_POLL_MS, WAIT_POLL_MS]);
   });
 });

@@ -233,6 +233,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
     result: { start: { argv: ["claude", "--resume", "11111111-1111-4111-8111-111111111111"], cwd: "/w", env: { A: "1" }, prompt: "restore prompt" } },
   };
   const deps = (dryRun = false): ClerkDeps => ({
+      budgetGuardPercent: 20,
       tracks: {
         read: async (ref) => {
           if (track.fail) throw new Error("GitHub is down");

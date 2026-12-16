@@ -24,6 +24,8 @@ import { QUIET_MS } from "../src/sessions/activity.js";
 import { readWait, recordWait, updateWait, type Wait, waitFile } from "../src/sessions/wait.js";
 import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./screen-fixtures.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
+import { outcomeLines } from "../src/pipeline/actions.js";
+import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
 import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
@@ -212,6 +214,7 @@ async function world(
       ...(options.checksApp !== undefined ? { checksApp: options.checksApp } : {}),
       // These suites test the session watch; test/watchdog.test.ts covers the stall watchdog, kept out of the way here.
       watchdog: parseConfig({ watchdog: { thresholdMinutes: 240 } }).watchdog,
+      budgetGuardPercent: 20,
     });
   /** Event log reads the runner made, per track. */
   let eventReads = 0;
@@ -292,7 +295,7 @@ async function world(
         if (stalls.error !== undefined) throw stalls.error;
         return stalls.list;
       },
-      config: { maxWorkingSessions: max, ...(extra.watchdog !== undefined ? { watchdog: extra.watchdog } : {}) },
+      config: { maxWorkingSessions: max, budgetGuardPercent: 20, ...(extra.watchdog !== undefined ? { watchdog: extra.watchdog } : {}) },
       stateDir: dir,
       clock,
       ...(extra.waits !== undefined ? { waits: extra.waits } : {}),
@@ -4940,5 +4943,80 @@ describe("clerk: carry-on lines and the nudge", () => {
     expect(w.typing.sent).toEqual([]);
     expect(await readFile(waitFile(w.dir, "w-3"), "utf8")).toBe(before);
     expect(Object.keys((await saved(w)).sent).filter((k) => k.startsWith("nudge:"))).toEqual([]);
+  });
+});
+
+describe("the budget guard", () => {
+  /** Writes a client line that says graphql is at 999/5000 until 30 minutes from now. */
+  const lowBudget = (w: { dir: string; clock: FakeClock }): number => {
+    const reset = Math.floor(w.clock.now() / 1000) + 1800;
+    appendBudget(w.dir, { src: "client", cmd: "klyro", resource: "graphql", used: 4001, remaining: 999, limit: 5000, reset }, w.clock.now());
+    return reset;
+  };
+  const marks = async (dir: string): Promise<string[]> => (await readdir(join(dir, BUDGET_DIR))).filter((n) => n.startsWith("guard-"));
+  const guardLog = async (dir: string): Promise<string[]> => (await readFile(join(dir, BUDGET_DIR, GUARD_LOG), "utf8")).split("\n").filter((l) => l !== "");
+
+  describe("runner", () => {
+    it("reads nothing below 20% of the budget, says so, and logs once per window", async () => {
+      const w = await world({ "o/r#3": ["klyro:ready"] });
+      const reset = lowBudget(w);
+      const outcome = await w.runner().run();
+      expect(outcome).toEqual({ kind: "budget", resource: "graphql", reset, percent: 20 });
+      expect(w.gh.requests).toEqual([]);
+      expect(w.labels("o/r#3")).toEqual(["klyro:ready"]);
+      expect(outcomeLines(outcome)).toEqual([`GitHub's graphql budget is below 20% until ${new Date(reset * 1000).toISOString().slice(11, 16)} UTC; the runner reads nothing until then.`]);
+      await w.runner().run();
+      expect(await marks(w.dir)).toEqual([`guard-runner-graphql-${reset}`]);
+      expect(await guardLog(w.dir)).toHaveLength(1);
+    });
+
+    it("still claims a ticket the owner names", async () => {
+      const w = await world({ "o/r#3": ["klyro:ready"] });
+      lowBudget(w);
+      expect((await w.runner().claimTicket(parseTicketRef("o/r#3"))).ticket).toEqual(parseTicketRef("o/r#3"));
+      expect(w.labels("o/r#3")).toEqual(["klyro:working"]);
+    });
+
+    it("runs as before above the threshold", async () => {
+      const w = await world({ "o/r#3": ["klyro:ready"] });
+      appendBudget(w.dir, { src: "client", cmd: "klyro", resource: "graphql", used: 4000, remaining: 1000, limit: 5000, reset: Math.floor(w.clock.now() / 1000) + 1800 }, w.clock.now());
+      expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#3")] });
+    });
+  });
+
+  describe("clerk", () => {
+    it("reads only tickets that had an open PR, keeps review waits, and still merges", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:working"] }, { autoMerge: "true", readyFloor: "0" });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      await w.clerk().run();
+      expect((await w.state.read()).tickets["o/r#2"]?.pull).toBeDefined();
+      expect((await w.state.read()).tickets["o/r#3"]?.pull).toBeUndefined();
+      // A review wait of a PR this run will not read.
+      const seeded = await w.state.read();
+      seeded.gateMissingSince["o/r#11#review"] = { head: HEAD, since: w.clock.now() };
+      await w.state.write(seeded, w.clock.now());
+
+      w.clock.advance(SETTLE_MS);
+      const reset = lowBudget(w);
+      w.gh.requests.length = 0;
+      const report = await w.clerk().run();
+      const linked = w.gh.requests.filter((r) => r.operation === "KlyroLinkedPulls");
+      expect(linked.map((r) => r.variables?.number)).toEqual([2]);
+      expect(report.notes).toContain(`GitHub's graphql budget is below 20% until ${new Date(reset * 1000).toISOString().slice(11, 16)} UTC: read only tickets with an open PR`);
+      expect((await w.state.read()).gateMissingSince["o/r#11#review"]).toEqual({ head: HEAD, since: expect.any(Number) });
+      expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
+
+      await w.clerk().run();
+      expect(await marks(w.dir)).toEqual([`guard-clerk-graphql-${reset}`]);
+      expect(await guardLog(w.dir)).toHaveLength(1);
+    });
+
+    it("writes no mark in a dry run", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" });
+      lowBudget(w);
+      const report = await w.clerk(true).run();
+      expect(report.notes.some((n) => n.includes("read only tickets with an open PR"))).toBe(true);
+      expect(await marks(w.dir)).toEqual([]);
+    });
   });
 });

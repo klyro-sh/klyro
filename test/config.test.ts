@@ -16,6 +16,12 @@ import { explainSetting, levenshtein, suggestSettings } from "../src/settings-ex
 import { FakeClock, tempPaths } from "./helpers.js";
 
 describe("config", () => {
+  it("defaults github.budgetGuardPercent to 20, takes 0 to 50, and refuses -1, 51 and 20.5", () => {
+    expect(parseConfig({}).github.budgetGuardPercent).toBe(20);
+    for (const value of [0, 50]) expect(parseConfig({ github: { budgetGuardPercent: value } }).github.budgetGuardPercent).toBe(value);
+    for (const value of [-1, 51, 20.5]) expect(() => parseConfig({ github: { budgetGuardPercent: value } }), String(value)).toThrow(ConfigError);
+  });
+
   it("uses defaults when no file exists", async () => {
     const paths = await tempPaths();
     const loaded = await loadConfig(paths.configFile);
@@ -224,6 +230,12 @@ describe("config", () => {
     expect(most).toContain("Default: 3 workers.");
     expect(most).toContain("Range: 1 to 20");
     expect(most).toContain("Takes effect: now");
+
+    const guard = await explain("github.budgetGuardPercent");
+    expect(failed).toBe(0);
+    expect(guard).toContain("github.budgetGuardPercent: Budget guard");
+    expect(guard).toContain("Default: 20 percent.");
+    expect(guard).toContain("Range: 0 to 50");
 
     const merge = await explain("track.autoMerge");
     expect(failed).toBe(0);

@@ -16,6 +16,8 @@ import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIden
 import type { StallEntry } from "./state.js";
 import { type RunnerWait, RunnerWaitsStore, sameStall } from "./waits.js";
 import { safeText } from "../text.js";
+import { readBudget } from "../github/budget.js";
+import { budgetLow, guardLogLine, noteOnce } from "../github/budget-guard.js";
 
 /** States in which a worker holds a working slot (as SessionService counts them). */
 const LIVE: ReadonlySet<SessionState> = new Set(["running", "needs-trust", "needs-attention"]);
@@ -29,7 +31,7 @@ export interface RunnerDeps {
   /** clerk.json's watchdog entries, to name a held ticket's other ticket whose worker has stalled. */
   readonly stalls: () => Promise<readonly StallEntry[]>;
   /** Without `watchdog`, the schema's default threshold, as the watchdog uses. */
-  readonly config: { readonly maxWorkingSessions: number; readonly watchdog?: { readonly thresholdMinutes: number } };
+  readonly config: { readonly maxWorkingSessions: number; readonly watchdog?: { readonly thresholdMinutes: number }; readonly budgetGuardPercent: number };
   readonly stateDir: string;
   readonly clock: Clock;
   /** runner-waits.json; tests pass one that fails. */
@@ -174,7 +176,9 @@ export type RunnerOutcome =
   /** `notes` only when the waits check, which runs with every slot full too, failed. */
   | { readonly kind: "full"; readonly working: number; readonly limit: number; readonly notes?: readonly string[] }
   | { readonly kind: "nothing"; readonly notes: readonly string[] }
-  | { readonly kind: "ran"; readonly claimed: readonly TicketRef[]; readonly failed: readonly string[]; readonly notes: readonly string[] };
+  | { readonly kind: "ran"; readonly claimed: readonly TicketRef[]; readonly failed: readonly string[]; readonly notes: readonly string[] }
+  /** The owner's GitHub budget is below the guard's share until `reset` (epoch seconds): the run read nothing. */
+  | { readonly kind: "budget"; readonly resource: string; readonly reset: number; readonly percent: number };
 
 /**
  * The runner: claims the top startable ticket of each active track and starts
@@ -369,6 +373,14 @@ export class PipelineRunner {
   }
 
   private async runLocked(): Promise<RunnerOutcome> {
+    // The budget guard: below its share, a run reads nothing until the reset. The owner's own start and --peek are not guarded.
+    const now = this.deps.clock.now();
+    const percent = this.deps.config.budgetGuardPercent;
+    const low = budgetLow(await readBudget(this.deps.stateDir, now), now, percent);
+    if (low !== undefined) {
+      noteOnce(this.deps.stateDir, "runner", low.resource, low.reset, guardLogLine(now, "runner", low, percent, "the runner reads nothing"));
+      return { kind: "budget", resource: low.resource, reset: low.reset, percent };
+    }
     const limit = this.deps.config.maxWorkingSessions;
     const live = await this.liveWorkers();
     const overlaps = live.length < limit;

@@ -3,7 +3,8 @@ import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { repoAccess } from "../codehost/access.js";
 import { type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, signInCodeHosts, trackRegistry } from "../context.js";
-import { WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitForReview, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
+import { WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
+import { loadConfig } from "../config.js";
 import { reportResult } from "../sessions/report.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
@@ -275,7 +276,10 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       // GitHub-only until a repo can name its code host (klyro-sh/klyro#161): the ticket is read from the session record inside workerOpenPull.
       const host = (await signInCodeHosts(deps)).github;
       const pr = await workerOpenPull({ env: deps.env, stateDir: deps.paths.stateDir, cacheDir: deps.paths.cacheDir, ...(deps.clock !== undefined ? { clock: deps.clock } : {}) }, host);
-      const outcome = await waitForReview({ read: () => host.readReview(pr), clock: deps.clock ?? systemClock, timeoutMs: minutes * 60_000 });
+      const clock = deps.clock ?? systemClock;
+      const { config } = await loadConfig(deps.paths.configFile);
+      const budget = waitBudget(deps.paths.stateDir, clock, config.github.budgetGuardPercent, (line) => process.stderr.write(line));
+      const outcome = await waitForReview({ read: () => host.readReview(pr), clock, timeoutMs: minutes * 60_000, budget });
       const text = waitOutcomeText(pr, outcome);
       // A timeout exits non-zero, so the worker can tell it from a review that landed.
       if (outcome.kind === "timeout") throw new Refusal(text);

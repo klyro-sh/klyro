@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, unlinkSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -41,6 +41,12 @@ export const CMD_PATTERN = /^[a-z][a-z0-9 -]{0,59}$/;
 export const SESSION_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 export const RESOURCE_PATTERN = /^[a-z_]{1,30}$/;
 const HOUR_FILE = /^(\d{4}-\d{2}-\d{2}T\d{2})\.jsonl$/;
+/** The budget guard's log (src/github/budget-guard.ts), one line per guarded path and budget window. */
+export const GUARD_LOG = "guard.log";
+/** Nothing more is appended to the guard's log at this size, and pruning empties it. */
+export const GUARD_LOG_CAP = 256 * 1024;
+/** The guard's once-per-window marks: `guard-<who>-<resource>-<reset>`. */
+export const GUARD_MARK = /^guard-(?:clerk|runner|wait-review|hook)-[a-z_]{1,30}-(\d{1,15})$/;
 
 export interface ClientBudgetEntry {
   readonly src: "client";
@@ -123,7 +129,7 @@ function budgetLine(entry: BudgetEntry, now: number): string | undefined {
 }
 
 /** Creates the record's folder owner-only, or tightens an existing one; false when it is not a plain folder. */
-function ensureBudgetDir(dir: string): boolean {
+export function ensureBudgetDir(dir: string): boolean {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir);
   if (!stat.isDirectory()) return false;
@@ -159,23 +165,46 @@ export function appendBudget(stateDir: string, entry: BudgetEntry, now: number):
   }
 }
 
-/** Deletes hour files whose hour ended more than two hours before `now`. Ignores errors. */
+/**
+ * Deletes hour files whose hour ended more than two hours before `now`, and
+ * the guard's marks whose budget reset more than two hours before `now`, and
+ * empties the guard's log once it holds GUARD_LOG_CAP bytes. Ignores errors.
+ */
 export function pruneBudget(stateDir: string, now: number): void {
   try {
     const dir = budgetDir(stateDir);
     for (const name of readdirSync(dir)) {
-      const match = HOUR_FILE.exec(name);
-      if (match === null) continue;
-      const start = Date.parse(`${match[1]}:00:00Z`);
-      if (Number.isNaN(start) || now - (start + HOUR_MS) <= KEEP_AFTER_HOUR_MS) continue;
+      const hour = HOUR_FILE.exec(name);
+      const mark = hour === null ? GUARD_MARK.exec(name) : null;
+      let ended: number;
+      if (hour !== null) ended = Date.parse(`${hour[1]}:00:00Z`) + HOUR_MS;
+      else if (mark !== null) ended = Number(mark[1]) * 1000;
+      else continue;
+      if (Number.isNaN(ended) || now - ended <= KEEP_AFTER_HOUR_MS) continue;
       try {
         unlinkSync(join(dir, name));
       } catch {
         // Another process pruned it, or it cannot go; the next prune tries again.
       }
     }
+    emptyFullGuardLog(join(dir, GUARD_LOG));
   } catch {
     // No folder yet, or unreadable: nothing to prune.
+  }
+}
+
+/** Empties the guard's log when it holds GUARD_LOG_CAP bytes or more, without following a symlink. Ignores errors. */
+function emptyFullGuardLog(path: string): void {
+  try {
+    const fd = openSync(path, constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const stat = fstatSync(fd);
+      if (stat.isFile() && stat.size >= GUARD_LOG_CAP) ftruncateSync(fd, 0);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // Missing, a symlink, or not writable: left as it is.
   }
 }
 
