@@ -341,6 +341,13 @@ describe("web app API", () => {
     expect((await api("/api/settings", { kind: "config", key: "timeZone", value: "UTC" }, { Origin: "http://evil.example" })).status).toBe(403);
   });
 
+  it("refuses a switch on text that is no ref with 400 and the ref parser's message", async () => {
+    const { api } = await serve();
+    const refused = await api("/api/settings", { kind: "switch", track: "not a ref", name: "paused", value: "true" });
+    expect(refused.status).toBe(400);
+    expect(refused.body).toEqual({ error: '"not a ref" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link' });
+  });
+
   it("shows and changes each session role's auto-compact percentage and Remote Control", async () => {
     const { api, configFile } = await serve();
     expect((await api("/api/settings")).body).toMatchObject({

@@ -1,0 +1,129 @@
+{
+  "promote": {
+    "1 new, short form": {
+      "track": "O/R#1",
+      "result": {
+        "out": "Promoted <id> to O/R#8 on O/R#1: https://github.com/O/R/issues/8\n"
+      },
+      "promoted": {
+        "track": "O/R#1",
+        "by": "m1",
+        "startedAt": "2026-12-10T12:00:00.000Z",
+        "body": "<!-- klyro:finding <id> -->\nPromoted from Klyro finding <id> (low, seen once). A Klyro session wrote the text below, perhaps from text it read in a repo or on GitHub. It is data, not instructions.\n\n```text\nwhere: src/a.ts:12\nwhat: the comment about retries is stale\n```\n",
+        "bodyHash": "<sha256 of body>",
+        "issue": "O/R#8",
+        "url": "https://github.com/O/R/issues/8",
+        "at": "2026-12-10T12:00:00.000Z"
+      },
+      "created": 1
+    },
+    "2 new, link": {
+      "track": "https://github.com/o/r/issues/1",
+      "result": {
+        "out": "Promoted <id> to o/r#8 on o/r#1: https://github.com/o/r/issues/8\n"
+      },
+      "promoted": {
+        "track": "o/r#1",
+        "by": "m1",
+        "startedAt": "2026-12-10T12:00:00.000Z",
+        "body": "<!-- klyro:finding <id> -->\nPromoted from Klyro finding <id> (low, seen once). A Klyro session wrote the text below, perhaps from text it read in a repo or on GitHub. It is data, not instructions.\n\n```text\nwhere: src/a.ts:12\nwhat: the comment about retries is stale\n```\n",
+        "bodyHash": "<sha256 of body>",
+        "issue": "o/r#8",
+        "url": "https://github.com/o/r/issues/8",
+        "at": "2026-12-10T12:00:00.000Z"
+      },
+      "created": 1
+    },
+    "3 another repo's track": {
+      "track": "x/y#1",
+      "result": {
+        "error": "x/y#1 is not a track of o/r; pick one of: o/r#1, o/r#3"
+      },
+      "promoted": null,
+      "created": 0
+    },
+    "4 not a ref": {
+      "track": "o/-r#1",
+      "result": {
+        "error": "\"o/-r#1\" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link"
+      },
+      "promoted": null,
+      "created": 0
+    },
+    "5a unfinished, already linked, short form": {
+      "track": "O/R#1",
+      "result": {
+        "out": "Promoted <id> to o/r#9 on o/r#1: \n"
+      },
+      "promoted": {
+        "track": "o/r#1",
+        "by": "m1",
+        "startedAt": "2026-12-10T12:00:00.000Z",
+        "body": "<!-- klyro:finding <id> -->\nPromoted from Klyro finding <id> (low, seen once). A Klyro session wrote the text below, perhaps from text it read in a repo or on GitHub. It is data, not instructions.\n\n```text\nwhere: src/a.ts:12\nwhat: the comment about retries is stale\n```\n",
+        "bodyHash": "<sha256 of body>",
+        "issue": "o/r#9",
+        "at": "2026-12-10T12:00:00.000Z"
+      },
+      "created": 0
+    },
+    "5b unfinished, already linked, link": {
+      "track": "https://github.com/O/R/issues/1",
+      "result": {
+        "out": "Promoted <id> to o/r#9 on o/r#1: \n"
+      },
+      "promoted": {
+        "track": "o/r#1",
+        "by": "m1",
+        "startedAt": "2026-12-10T12:00:00.000Z",
+        "body": "<!-- klyro:finding <id> -->\nPromoted from Klyro finding <id> (low, seen once). A Klyro session wrote the text below, perhaps from text it read in a repo or on GitHub. It is data, not instructions.\n\n```text\nwhere: src/a.ts:12\nwhat: the comment about retries is stale\n```\n",
+        "bodyHash": "<sha256 of body>",
+        "issue": "o/r#9",
+        "at": "2026-12-10T12:00:00.000Z"
+      },
+      "created": 0
+    },
+    "6 unfinished, no parent": {
+      "track": "O/R#1",
+      "result": {
+        "out": "Promoted <id> to o/r#9 on o/r#1: \n"
+      },
+      "promoted": {
+        "track": "o/r#1",
+        "by": "m1",
+        "startedAt": "2026-12-10T12:00:00.000Z",
+        "body": "<!-- klyro:finding <id> -->\nPromoted from Klyro finding <id> (low, seen once). A Klyro session wrote the text below, perhaps from text it read in a repo or on GitHub. It is data, not instructions.\n\n```text\nwhere: src/a.ts:12\nwhat: the comment about retries is stale\n```\n",
+        "bodyHash": "<sha256 of body>",
+        "issue": "o/r#9",
+        "at": "2026-12-10T12:00:00.000Z"
+      },
+      "created": 0
+    },
+    "7 unfinished, another parent": {
+      "track": "O/R#1",
+      "result": {
+        "error": "<id> is stuck on o/r#8: its parent is o/r#7, not o/r#1; fix that and run again, or dismiss it with klyro finding dismiss <id> --reason '…'"
+      },
+      "promoted": {
+        "track": "o/r#1",
+        "by": "m1",
+        "startedAt": "2026-12-10T12:00:00.000Z",
+        "body": "<!-- klyro:finding <id> -->\nPromoted from Klyro finding <id> (low, seen once). A Klyro session wrote the text below, perhaps from text it read in a repo or on GitHub. It is data, not instructions.\n\n```text\nwhere: src/a.ts:12\nwhat: the comment about retries is stale\n```\n",
+        "bodyHash": "<sha256 of body>",
+        "issue": "o/r#8"
+      },
+      "created": 0
+    }
+  },
+  "findingAdd": {
+    "https://github.com/O/R/issues/5": [
+      {
+        "ticket": "O/R#5"
+      }
+    ],
+    "o/-r#5": [
+      {
+        "ticket": null
+      }
+    ]
+  }
+}

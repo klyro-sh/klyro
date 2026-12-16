@@ -1,0 +1,337 @@
+{
+  "answers": [
+    {
+      "tool": "track_show",
+      "args": {
+        "track": "https://github.com/O/R/issues/1"
+      },
+      "answer": {
+        "structuredContent": {
+          "track": "o/r#1",
+          "title": "The track",
+          "url": "https://github.com/o/r/issues/1",
+          "closed": false,
+          "labelled": true,
+          "fresh": true,
+          "fetchedAt": "2026-12-10T12:00:00.000Z",
+          "ticketsTruncated": false,
+          "tickets": [
+            {
+              "ticket": "o/r#2",
+              "title": "Ticket 2",
+              "url": "https://github.com/o/r/issues/2",
+              "status": "ready",
+              "statusProblem": null,
+              "closed": false,
+              "blockedBy": [],
+              "blockersUnread": 0,
+              "startable": {
+                "ok": true,
+                "why": null
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tool": "track_show",
+      "args": {
+        "track": "O/R#1"
+      },
+      "answer": {
+        "structuredContent": {
+          "track": "o/r#1",
+          "title": "The track",
+          "url": "https://github.com/o/r/issues/1",
+          "closed": false,
+          "labelled": true,
+          "fresh": true,
+          "fetchedAt": "2026-12-10T12:00:00.000Z",
+          "ticketsTruncated": false,
+          "tickets": [
+            {
+              "ticket": "o/r#2",
+              "title": "Ticket 2",
+              "url": "https://github.com/o/r/issues/2",
+              "status": "ready",
+              "statusProblem": null,
+              "closed": false,
+              "blockedBy": [],
+              "blockersUnread": 0,
+              "startable": {
+                "ok": true,
+                "why": null
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tool": "track_show",
+      "args": {
+        "track": "o/-r#1"
+      },
+      "answer": {
+        "error": {
+          "code": "invalid_input",
+          "field": "track",
+          "retryable": false,
+          "message": "\"o/-r#1\" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link"
+        }
+      }
+    },
+    {
+      "tool": "ticket_show",
+      "args": {
+        "ticket": "https://github.com/O/R/issues/2"
+      },
+      "answer": {
+        "structuredContent": {
+          "ticket": "o/r#2",
+          "title": "Ticket 2",
+          "url": "https://github.com/o/r/issues/2",
+          "status": "ready",
+          "statusProblem": null,
+          "closed": false,
+          "blockedBy": [],
+          "blockersUnread": 0,
+          "startable": {
+            "ok": true,
+            "why": null
+          },
+          "track": "o/r#1",
+          "brief": {
+            "present": false,
+            "parsed": false,
+            "text": null,
+            "review": null,
+            "problem": null,
+            "editedByOther": false
+          }
+        }
+      }
+    },
+    {
+      "tool": "ticket_show",
+      "args": {
+        "ticket": "O/R#2"
+      },
+      "answer": {
+        "structuredContent": {
+          "ticket": "o/r#2",
+          "title": "Ticket 2",
+          "url": "https://github.com/o/r/issues/2",
+          "status": "ready",
+          "statusProblem": null,
+          "closed": false,
+          "blockedBy": [],
+          "blockersUnread": 0,
+          "startable": {
+            "ok": true,
+            "why": null
+          },
+          "track": "o/r#1",
+          "brief": {
+            "present": false,
+            "parsed": false,
+            "text": null,
+            "review": null,
+            "problem": null,
+            "editedByOther": false
+          }
+        }
+      }
+    },
+    {
+      "tool": "ticket_show",
+      "args": {
+        "ticket": "not a ref"
+      },
+      "answer": {
+        "error": {
+          "code": "invalid_input",
+          "field": "ticket",
+          "retryable": false,
+          "message": "\"not a ref\" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link"
+        }
+      }
+    },
+    {
+      "tool": "decisions_list",
+      "args": {
+        "track": "https://github.com/O/R/issues/1",
+        "all": true
+      },
+      "answer": {
+        "structuredContent": {
+          "decisions": [
+            {
+              "id": "d1",
+              "status": "open",
+              "question": "Which cache should the CLI use?",
+              "track": "O/R#1",
+              "ticket": "O/R#2",
+              "postedAt": "2026-12-10T12:00:00.000Z",
+              "answered": null,
+              "acted": false
+            },
+            {
+              "id": "d2",
+              "status": "open",
+              "question": "Which cache should the CLI use?",
+              "track": "not a ref",
+              "ticket": "o/-r#5\\u202e",
+              "postedAt": "2026-12-10T12:00:00.000Z",
+              "answered": null,
+              "acted": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tool": "decisions_list",
+      "args": {
+        "track": "O/R#1",
+        "all": true
+      },
+      "answer": {
+        "structuredContent": {
+          "decisions": [
+            {
+              "id": "d1",
+              "status": "open",
+              "question": "Which cache should the CLI use?",
+              "track": "O/R#1",
+              "ticket": "O/R#2",
+              "postedAt": "2026-12-10T12:00:00.000Z",
+              "answered": null,
+              "acted": false
+            },
+            {
+              "id": "d2",
+              "status": "open",
+              "question": "Which cache should the CLI use?",
+              "track": "not a ref",
+              "ticket": "o/-r#5\\u202e",
+              "postedAt": "2026-12-10T12:00:00.000Z",
+              "answered": null,
+              "acted": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tool": "decisions_list",
+      "args": {
+        "track": "o/-r#1",
+        "all": true
+      },
+      "answer": {
+        "error": {
+          "code": "invalid_input",
+          "field": "track",
+          "retryable": false,
+          "message": "\"o/-r#1\" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link"
+        }
+      }
+    },
+    {
+      "tool": "decisions_list",
+      "args": {
+        "all": true
+      },
+      "answer": {
+        "structuredContent": {
+          "decisions": [
+            {
+              "id": "d1",
+              "status": "open",
+              "question": "Which cache should the CLI use?",
+              "track": "O/R#1",
+              "ticket": "O/R#2",
+              "postedAt": "2026-12-10T12:00:00.000Z",
+              "answered": null,
+              "acted": false
+            },
+            {
+              "id": "d2",
+              "status": "open",
+              "question": "Which cache should the CLI use?",
+              "track": "not a ref",
+              "ticket": "o/-r#5\\u202e",
+              "postedAt": "2026-12-10T12:00:00.000Z",
+              "answered": null,
+              "acted": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tool": "decision_show",
+      "args": {
+        "id": "d1"
+      },
+      "answer": {
+        "structuredContent": {
+          "id": "d1",
+          "status": "open",
+          "kind": "decision",
+          "question": "Which cache should the CLI use?",
+          "why": "It changes what every user sees offline; the brief does not say.",
+          "evidence": [
+            {
+              "fact": "The CLI reads GitHub on every command",
+              "source": "src/cli.ts:40"
+            }
+          ],
+          "options": [
+            {
+              "id": "disk",
+              "label": "Cache on disk"
+            },
+            {
+              "id": "none",
+              "label": "No cache"
+            }
+          ],
+          "recommended": "disk",
+          "recommendedBecause": "Offline use was asked for in o/r#2.",
+          "track": "O/R#1",
+          "ticket": "O/R#2",
+          "pr": "o/-r#5\\u202e",
+          "session": "klyro-manager-o-r-1",
+          "postedAt": "2026-12-10T12:00:00.000Z",
+          "answer": null,
+          "acted": null,
+          "withdrawn": null,
+          "needsSignature": false,
+          "signature": "unsigned",
+          "settled": false,
+          "blindPick": null
+        }
+      }
+    }
+  ],
+  "reads": [
+    "O/R#1",
+    "O/R#1",
+    "O/R#2",
+    "O/R#2",
+    "O/R#2",
+    "O/R#2"
+  ],
+  "filters": [
+    {
+      "track": "O/R#1"
+    },
+    {
+      "track": "O/R#1"
+    },
+    {}
+  ]
+}
