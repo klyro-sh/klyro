@@ -547,7 +547,7 @@ export class Clerk {
     if (pull === undefined) return undefined;
     const key = pull.pr.toLowerCase();
     if (wait.on === "ci") {
-      return wait.head === pull.head && state.sent[`checks-done:${key}:${pull.head}`] !== undefined ? checksDoneLine(pull.pr) : undefined;
+      return wait.head === pull.head && state.sent[checksDoneKey(pull.pr, pull.head)] !== undefined ? checksDoneLine(pull.pr) : undefined;
     }
     if (!pull.changesRequested) return undefined;
     const seen = state.reviewSeen[key];
@@ -756,7 +756,7 @@ export class TrackRun {
     }
     // A worker's ci wait on this head is due once its checks are done: passed, or, on a ready PR, failed with
     // ci-failed sent (assess), so a macOS loss the clerk holds and re-runs does not count as done.
-    if (open.checks === "success" || (open.checks === "failure" && open.draft)) this.state.sent[`checks-done:${formatChangeRef(open.ref).toLowerCase()}:${open.headSha}`] ??= this.now;
+    if (open.checks === "success" || (open.checks === "failure" && open.draft)) this.state.sent[checksDoneKey(formatChangeRef(open.ref), open.headSha)] ??= this.now;
     if (open.draft) return;
 
     const pr = formatChangeRef(open.ref);
@@ -836,7 +836,7 @@ export class TrackRun {
 
     // A blocked PR sends no ci-failed and has no macOS re-run, so a worker's ci wait on it is due once its checks failed.
     const blocked = () => {
-      if (pull.checks === "failure") this.state.sent[`checks-done:${atHead}`] ??= this.now;
+      if (pull.checks === "failure") this.state.sent[checksDoneKey(pr, pull.headSha)] ??= this.now;
       return this.notReady(key);
     };
     if (pull.closesCount > 1) {
@@ -870,7 +870,7 @@ export class TrackRun {
     if (pull.checks === "failure") {
       const macos = await this.macosRerun(pr, atHead, pull);
       if (macos.kind === "send") {
-        this.state.sent[`checks-done:${atHead}`] ??= this.now;
+        this.state.sent[checksDoneKey(pr, pull.headSha)] ??= this.now;
         this.emit(`ci-failed:${atHead}`, { type: "ci-failed", ticket: t, pr, detail: macos.detail ?? `${pr}: checks failed on ${pull.headSha.slice(0, 7)}` });
       }
     }
@@ -1821,6 +1821,11 @@ export function mergeQuestionId(pull: Pick<LinkedPull, "ref" | "headSha">): stri
   const change: ChangeRef = pull.ref;
   const repo = createHash("sha256").update(changeIdentity(change)).digest("hex").slice(0, 10);
   return `merge-${changeShortId(change)}-${repo}-${pull.headSha.slice(0, 12).toLowerCase()}`;
+}
+
+/** The `sent` key that marks a PR head's checks done, which a worker's ci wait on that head waits for. */
+export function checksDoneKey(pr: string, head: string): string {
+  return `checks-done:${pr.toLowerCase()}:${head}`;
 }
 
 /**

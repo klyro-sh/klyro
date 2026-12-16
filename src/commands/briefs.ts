@@ -158,7 +158,8 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
    * that the next Stop ends the compaction's turn. Never fails.
    */
   const promptStartsTurn = async (session: string, prompt: string) => {
-    if (session === "") return;
+    // Only a worker records a wait.
+    if (session === "" || deps.env.KLYRO_ROLE !== "worker") return;
     try {
       const lock = waitLock(deps.clock ?? systemClock);
       if (isCompactPrompt(prompt)) await updateWait(deps.paths.stateDir, session, (wait) => ({ ...wait, compactPrompt: true }), lock);
@@ -255,7 +256,8 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       .command(name)
       .description(description)
       .action(async () => {
-        await runActivityHook(name, deps.env, await io.stdin(), deps.paths.stateDir, (deps.clock ?? systemClock).now());
+        const clock = deps.clock ?? systemClock;
+        await runActivityHook(name, deps.env, await io.stdin(), deps.paths.stateDir, clock.now(), clock);
       });
   }
 

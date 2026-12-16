@@ -275,9 +275,27 @@ describe("the hooks keep a wait to its turn", () => {
     await startup.hook("session-start", { source: "startup" });
     expect(await startup.wait()).not.toHaveProperty("compactedAt");
     const manager = await cli({ env: { KLYRO_SESSION: S, KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1" } });
-    await stoppedWait(manager, "compact");
+    // A manager's hooks never stop a wait: write one stopped by hand.
+    await recordWait(manager.dir, S, { on: "compact", at: manager.clock.now() });
+    await writeFile(waitFile(manager.dir, S), JSON.stringify({ version: 1, on: "compact", at: manager.clock.now(), stoppedAt: manager.clock.now() }));
     await manager.hook("session-start", { source: "compact" });
+    expect(await manager.wait()).not.toHaveProperty("compactedAt");
     for (const k of [none, ci, startup, manager]) expect(k.detached).toEqual([]);
+  });
+});
+
+describe("the wait hooks in a session that is not a worker", () => {
+  it("leave a wait as it is on a turn end and on a prompt", async () => {
+    const k = await cli({ env: { KLYRO_SESSION: S, KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1" } });
+    await recordWait(k.dir, S, { on: "compact", at: k.clock.now() });
+    const before = await readFile(waitFile(k.dir, S), "utf8");
+    // In a worker, the turn end sets stoppedAt, /compact sets compactPrompt, and any other prompt deletes the wait.
+    await k.hook("stop");
+    expect(await readFile(waitFile(k.dir, S), "utf8")).toBe(before);
+    await k.hook("prompt", { prompt: "/compact" });
+    expect(await readFile(waitFile(k.dir, S), "utf8")).toBe(before);
+    await k.hook("prompt", { prompt: "go on" });
+    expect(await readFile(waitFile(k.dir, S), "utf8")).toBe(before);
   });
 });
 
