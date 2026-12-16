@@ -9,7 +9,7 @@ import { Inbox } from "./decisions/inbox.js";
 import { EnrollmentStore, RemoteKeyStore } from "./decisions/remote-keys.js";
 import { IdentityStore } from "./identity/store.js";
 import { ServeRecordStore } from "./remote/serve.js";
-import { PasskeyStore } from "./decisions/passkey.js";
+import { ownerKeyFile, PasskeyStore } from "./decisions/passkey.js";
 import { DecisionStore } from "./decisions/store.js";
 import type { Runner } from "./exec.js";
 import { EventBus } from "./events/bus.js";
@@ -387,7 +387,7 @@ function withKeepAwake(deps: ContextDeps): { keepAwake?: (argv: readonly string[
 export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; passkeys: PasskeyStore; remoteKeys: RemoteKeyStore; config: KlyroConfig }> {
   const clock = deps.clock ?? systemClock;
   const { config } = await loadConfig(deps.paths.configFile);
-  const passkeys = new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir));
+  const passkeys = new PasskeyStore(klyroFiles.passkey(deps.paths.stateDir), ownerKeyFile(deps.paths.stateDir));
   const remoteKeys = remoteKeyStore(deps);
   const inbox = new Inbox({
     store: new DecisionStore({ dir: join(deps.paths.stateDir, "decisions"), clock }),

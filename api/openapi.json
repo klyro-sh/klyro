@@ -1897,7 +1897,7 @@
     "/memory/forget": {
       "post": {
         "operationId": "postMemoryForget",
-        "summary": "Retire a fact that is wrong or stale (`klyro forget`)",
+        "summary": "Retire a fact that is wrong or stale (`klyro forget`); an owner ruling only with the passkey's signature over its retire challenge",
         "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
@@ -1917,6 +1917,126 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ActionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/forget/challenge": {
+      "post": {
+        "operationId": "postMemoryForgetChallenge",
+        "summary": "Passkey options to retire one owner ruling, and the exact content signed; only for a fact whose ruling verifies",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryForgetChallengeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryRetireChallenge"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/ruling/challenge": {
+      "post": {
+        "operationId": "postMemoryRulingChallenge",
+        "summary": "Passkey options to make a fact an owner ruling, and the exact content signed: a live fact the text repeats, or a new one",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryRulingChallengeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryRulingChallenge"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/ruling": {
+      "post": {
+        "operationId": "postMemoryRuling",
+        "summary": "Store an owner ruling signed with the passkey on the localhost page; no CLI command writes one",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryRulingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryRulingResult"
                 }
               }
             }
@@ -4289,6 +4409,24 @@
               "reason"
             ],
             "additionalProperties": false
+          },
+          "ruling": {
+            "description": "Set only on a live owner ruling whose passkey signature verifies.",
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string",
+                "description": "ISO 8601 time"
+              }
+            },
+            "required": [
+              "at"
+            ],
+            "additionalProperties": false
+          },
+          "rulingProblem": {
+            "description": "Why a stored owner ruling does not verify; the fact counts as an ordinary one.",
+            "type": "string"
           }
         },
         "required": [
@@ -4299,6 +4437,31 @@
           "lastSeenAt",
           "lastSeenBy",
           "seen"
+        ],
+        "additionalProperties": false
+      },
+      "MemoryForgetChallengeRequest": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^M-[0-9a-f]{6}$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "description": "At most 240 characters once runs of whitespace are one space, counted as `klyro forget` counts them."
+          }
+        },
+        "required": [
+          "repo",
+          "id",
+          "reason"
         ],
         "additionalProperties": false
       },
@@ -4318,6 +4481,18 @@
             "type": "string",
             "minLength": 1,
             "description": "At most 240 characters once runs of whitespace are one space, counted as `klyro forget` counts them."
+          },
+          "at": {
+            "description": "For an owner ruling: the time the retire challenge named.",
+            "type": "string"
+          },
+          "assertion": {
+            "description": "For an owner ruling: the passkey's assertion over the retire challenge.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
           }
         },
         "required": [
@@ -4370,6 +4545,162 @@
             "additionalProperties": false
           }
         ]
+      },
+      "MemoryRetireChallenge": {
+        "type": "object",
+        "properties": {
+          "options": {
+            "$ref": "#/components/schemas/WebAuthnOptions"
+          },
+          "retire": {
+            "$ref": "#/components/schemas/MemoryRetireContent"
+          }
+        },
+        "required": [
+          "options",
+          "retire"
+        ],
+        "additionalProperties": false
+      },
+      "MemoryRetireContent": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          }
+        },
+        "required": [
+          "repo",
+          "id",
+          "reason",
+          "at"
+        ],
+        "additionalProperties": false
+      },
+      "MemoryRulingChallenge": {
+        "type": "object",
+        "properties": {
+          "options": {
+            "$ref": "#/components/schemas/WebAuthnOptions"
+          },
+          "ruling": {
+            "$ref": "#/components/schemas/MemoryRulingContent"
+          }
+        },
+        "required": [
+          "options",
+          "ruling"
+        ],
+        "additionalProperties": false
+      },
+      "MemoryRulingChallengeRequest": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "At most 240 characters once runs of whitespace are one space, counted as `klyro remember` counts them."
+          }
+        },
+        "required": [
+          "repo",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "MemoryRulingContent": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          }
+        },
+        "required": [
+          "repo",
+          "id",
+          "text",
+          "at"
+        ],
+        "additionalProperties": false
+      },
+      "MemoryRulingRequest": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^M-[0-9a-f]{6}$"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 960
+          },
+          "at": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "assertion": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "repo",
+          "id",
+          "text",
+          "at",
+          "assertion"
+        ],
+        "additionalProperties": false
+      },
+      "MemoryRulingResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "additionalProperties": false
       },
       "MemoryView": {
         "type": "object",

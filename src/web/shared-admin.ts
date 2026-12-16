@@ -219,6 +219,45 @@ export interface MemoryFactRow {
   readonly recalled?: { readonly count: number; readonly at: string };
   /** Set once `klyro forget` or the page retired it. */
   readonly retired?: { readonly at: string; readonly by: string; readonly reason: string };
+  /** Set only on a live owner ruling whose passkey signature verifies: when the owner signed it. */
+  readonly ruling?: { readonly at: string };
+  /** Why a stored owner ruling does not verify, so the fact shows as an ordinary one. */
+  readonly rulingProblem?: string;
+}
+
+/** What the owner signs on the Memory page to make a fact an owner ruling. */
+export interface MemoryRulingContent {
+  readonly repo: string;
+  readonly id: string;
+  readonly text: string;
+  /** When the server issued the challenge. */
+  readonly at: string;
+}
+
+/** What the owner signs on the Memory page to retire an owner ruling. */
+export interface MemoryRetireContent {
+  readonly repo: string;
+  readonly id: string;
+  readonly reason: string;
+  readonly at: string;
+}
+
+/** The passkey options for one ruling, and the exact content the page shows before the prompt. */
+export interface MemoryRulingChallenge {
+  readonly options: Readonly<Record<string, unknown>>;
+  readonly ruling: MemoryRulingContent;
+}
+
+/** The passkey options for retiring one ruling, and the content the page shows before the prompt. */
+export interface MemoryRetireChallenge {
+  readonly options: Readonly<Record<string, unknown>>;
+  readonly retire: MemoryRetireContent;
+}
+
+/** What storing a ruling did. */
+export interface MemoryRulingResult {
+  readonly id: string;
+  readonly text: string;
 }
 
 /** A repo with a memory file: its live and retired counts, or why the store refused its file. */

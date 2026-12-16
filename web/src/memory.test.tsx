@@ -201,3 +201,96 @@ describe("the Memory page", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("memory exploded");
   });
 });
+
+describe("owner rulings on the Memory page", () => {
+  let get: ReturnType<typeof vi.fn>;
+  /** Every call in order, with the passkey prompt as `sign`. */
+  const order: string[] = [];
+
+  beforeEach(() => {
+    order.length = 0;
+    vi.stubGlobal("PublicKeyCredential", { parseCreationOptionsFromJSON: (o: unknown) => o, parseRequestOptionsFromJSON: (o: unknown) => o });
+    get = vi.fn(async () => {
+      order.push("sign");
+      return { toJSON: () => ({ id: "cred" }) };
+    });
+    Object.defineProperty(navigator, "credentials", { value: { get }, configurable: true });
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "credentials");
+  });
+
+  const AT = "2026-12-10T12:00:00.000Z";
+  const posts = () => calls.filter((c) => c.method === "POST");
+  const trace = () => {
+    for (const c of posts()) if (!order.includes(c.path)) order.splice(order.length, 0, c.path);
+  };
+
+  it("shows the Ruling badge only on rows with ruling, and Make ruling only on the others", async () => {
+    await show(view([fact("M-000001", { ruling: { at: AT } }), fact("M-000002", { rulingProblem: "the signature does not verify over this fact" })]));
+    await screen.findByText("M-000001");
+    expect(within(rowOf("M-000001")).getByText("Ruling")).toBeTruthy();
+    expect(within(rowOf("M-000001")).queryByRole("button", { name: "Make M-000001 a ruling" })).toBeNull();
+    expect(within(rowOf("M-000002")).queryByText("Ruling")).toBeNull();
+    expect(rowOf("M-000002").textContent).toContain("its signature does not hold");
+    expect(within(rowOf("M-000002")).getByRole("button", { name: "Make M-000002 a ruling" })).toBeTruthy();
+  });
+
+  it("Add owner ruling asks for the challenge, shows its content, signs it, then posts it", async () => {
+    await show(view([fact("M-000001")]));
+    await screen.findByText("M-000001");
+    const ruling = { repo: "o/r", id: "M-0000aa", text: "Never skip the guard", at: AT };
+    routes["POST /api/memory/ruling/challenge"] = ok({ options: { challenge: "abc" }, ruling });
+    routes["POST /api/memory/ruling"] = ok({ id: "M-0000aa", text: "M-0000aa is an owner ruling for o/r." });
+    fireEvent.click(screen.getByRole("button", { name: "Add owner ruling" }));
+    const dialog = screen.getByRole("dialog", { name: "Owner ruling" });
+    fireEvent.change(within(dialog).getByLabelText("The ruling, in one short line"), { target: { value: "Never skip the guard" } });
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Next" })));
+    expect(await within(dialog).findByText("“Never skip the guard”")).toBeTruthy();
+    expect(get).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Sign with passkey" })));
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()).toEqual([
+      { method: "POST", path: "/api/memory/ruling/challenge", body: { repo: "o/r", text: "Never skip the guard" } },
+      { method: "POST", path: "/api/memory/ruling", body: { ...ruling, assertion: { id: "cred" } } },
+    ]);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("M-0000aa is an owner ruling for o/r.")).toBeTruthy();
+  });
+
+  it("Make ruling asks for the fact's challenge, then signs, then posts", async () => {
+    await show(view([fact("M-000001")]));
+    await screen.findByText("M-000001");
+    const ruling = { repo: "o/r", id: "M-000001", text: "Run ./zuke test for M-000001", at: AT };
+    routes["POST /api/memory/ruling/challenge"] = ok({ options: { challenge: "abc" }, ruling });
+    routes["POST /api/memory/ruling"] = ok({ id: "M-000001", text: "M-000001 is an owner ruling for o/r." });
+    await act(async () => fireEvent.click(within(rowOf("M-000001")).getByRole("button", { name: "Make M-000001 a ruling" })));
+    const dialog = await screen.findByRole("dialog", { name: "Owner ruling" });
+    expect(posts()).toEqual([{ method: "POST", path: "/api/memory/ruling/challenge", body: { repo: "o/r", text: "Run ./zuke test for M-000001" } }]);
+    trace();
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Sign with passkey" })));
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    trace();
+    expect(order).toEqual(["/api/memory/ruling/challenge", "sign", "/api/memory/ruling"]);
+  });
+
+  it("Retire on a ruling asks why, signs the retire challenge, then posts the retirement with it", async () => {
+    await show(view([fact("M-000001", { ruling: { at: AT } })]));
+    await screen.findByText("M-000001");
+    const retire = { repo: "o/r", id: "M-000001", reason: "moved on", at: AT };
+    routes["POST /api/memory/forget/challenge"] = ok({ options: { challenge: "abc" }, retire });
+    routes["POST /api/memory/forget"] = ok({ command: "klyro forget o/r M-000001 --reason 'moved on'", text: "Retired M-000001 for o/r." });
+    fireEvent.click(within(rowOf("M-000001")).getByRole("button", { name: "Retire M-000001" }));
+    const dialog = screen.getByRole("dialog", { name: "Retire owner ruling" });
+    fireEvent.change(within(dialog).getByLabelText("Why it no longer holds"), { target: { value: "moved on" } });
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Next" })));
+    await within(dialog).findByText("“moved on”");
+    trace();
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Sign with passkey" })));
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    trace();
+    expect(order).toEqual(["/api/memory/forget/challenge", "sign", "/api/memory/forget"]);
+    expect(posts()[1]).toEqual({ method: "POST", path: "/api/memory/forget", body: { ...retire, assertion: { id: "cred" } } });
+  });
+});

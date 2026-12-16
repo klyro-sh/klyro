@@ -1,8 +1,10 @@
 import { type FormEvent, useState } from "react";
-import type { MemoryFactRow, MemoryView } from "../../../src/web/shared-admin";
+import type { ActionResult } from "../../../src/web/shared-actions";
+import type { MemoryFactRow, MemoryRetireChallenge, MemoryRulingChallenge, MemoryRulingResult, MemoryView } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
 import { api } from "../api";
-import { Badge, Button, Checkbox, EmptyState, ErrorState, LoadingState, Select, Table, type TableColumn, TextField } from "../components";
+import { Badge, Button, Checkbox, Dialog, EmptyState, ErrorState, LoadingState, Select, Table, type TableColumn, TextField } from "../components";
+import { signWithPasskey } from "../passkey";
 import { usePoll } from "../usePoll";
 
 /** The address the page reads: the repo, the words and "Show retired" it was asked for. */
@@ -57,7 +59,7 @@ export function Memory() {
       </div>
       <p className="muted">
         Short facts sessions saved about each repo with <code>klyro remember</code>, so later sessions need not find them again. Retire one that no longer holds: recall stops listing it, and
-        it stays in the file as the record.
+        it stays in the file as the record. An owner ruling is a fact you signed with your passkey here: sessions rank it above the facts they wrote, and only you retire it.
       </p>
       {polled.error !== undefined && <ErrorState title="Could not load the facts" message={polled.error} onRetry={() => void polled.reload()} />}
       {data === undefined && polled.error === undefined && <LoadingState />}
@@ -87,16 +89,128 @@ export function Memory() {
           )}
           {data.error !== undefined && <ErrorState title="Could not read the memory" message={data.error} />}
           {data.repos.length === 0 && data.error === undefined && <EmptyState title="No facts yet. Sessions save them with klyro remember." />}
-          {data.repo !== undefined && data.error === undefined && <Facts repo={data.repo} rows={data.facts} words={words} />}
+          {data.repo !== undefined && data.error === undefined && <Facts repo={data.repo} rows={data.facts} words={words} reload={() => void polled.reload()} />}
         </>
       )}
     </section>
   );
 }
 
-function Facts({ repo, rows, words }: { repo: string; rows: readonly MemoryFactRow[]; words: string }) {
+/** One signing step the dialog walks through: what the owner types, then the exact content the passkey signs. */
+type Signing =
+  | { readonly kind: "add" }
+  | { readonly kind: "ruling"; readonly challenge: MemoryRulingChallenge }
+  | { readonly kind: "retire-reason"; readonly row: MemoryFactRow }
+  | { readonly kind: "retire"; readonly challenge: MemoryRetireChallenge };
+
+/**
+ * Owner rulings: Add owner ruling and Make ruling ask the server for the exact
+ * content first, show it, and only then open the passkey prompt; Retire on a
+ * ruling does the same for its reason. The server checks the signature.
+ */
+function RulingDialog({ repo, signing, onClose, onDone }: { repo: string; signing: Signing; onClose: () => void; onDone: (text: string) => void }) {
+  const [step, setStep] = useState<Signing>(signing);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const prepare = () =>
+    run(async () => {
+      const text = typed.trim();
+      if (text === "") return;
+      if (step.kind === "add") setStep({ kind: "ruling", challenge: await api<MemoryRulingChallenge>("/api/memory/ruling/challenge", { repo, text }) });
+      if (step.kind === "retire-reason") {
+        setStep({ kind: "retire", challenge: await api<MemoryRetireChallenge>("/api/memory/forget/challenge", { repo, id: step.row.id, reason: text }) });
+      }
+    });
+  const sign = () =>
+    run(async () => {
+      if (step.kind === "ruling") {
+        const assertion = await signWithPasskey(step.challenge.options);
+        const done = await api<MemoryRulingResult>("/api/memory/ruling", { ...step.challenge.ruling, assertion });
+        onDone(done.text);
+      }
+      if (step.kind === "retire") {
+        const assertion = await signWithPasskey(step.challenge.options);
+        const done = await api<ActionResult>("/api/memory/forget", { ...step.challenge.retire, assertion });
+        onDone(done.text);
+      }
+    });
+  const typing = step.kind === "add" || step.kind === "retire-reason";
+  const title = step.kind === "add" || step.kind === "ruling" ? "Owner ruling" : "Retire owner ruling";
+  return (
+    <Dialog
+      open
+      title={title}
+      onClose={onClose}
+      actions={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          {typing ? (
+            <Button onClick={() => void prepare()} disabled={busy || typed.trim() === ""}>
+              Next
+            </Button>
+          ) : (
+            <Button onClick={() => void sign()} disabled={busy}>
+              Sign with passkey
+            </Button>
+          )}
+        </>
+      }
+    >
+      {step.kind === "add" && <TextField label="The ruling, in one short line" value={typed} maxLength={1000} onChange={(e) => setTyped(e.target.value)} />}
+      {step.kind === "retire-reason" && (
+        <>
+          <p className="memory-fact">“{step.row.text}”</p>
+          <TextField label="Why it no longer holds" value={typed} maxLength={1000} onChange={(e) => setTyped(e.target.value)} />
+        </>
+      )}
+      {step.kind === "ruling" && (
+        <>
+          <p>Your passkey signs exactly this. Every later session on {step.challenge.ruling.repo} reads it as your ruling.</p>
+          <p className="memory-fact">“{step.challenge.ruling.text}”</p>
+          <p className="muted small">
+            <code>{step.challenge.ruling.id}</code> · {step.challenge.ruling.at}
+          </p>
+        </>
+      )}
+      {step.kind === "retire" && (
+        <>
+          <p>Your passkey signs the retirement of {step.challenge.retire.id}, with this reason:</p>
+          <p className="memory-fact">“{step.challenge.retire.reason}”</p>
+        </>
+      )}
+      {error !== undefined && (
+        <p className="status error" role="alert">
+          {error}
+        </p>
+      )}
+    </Dialog>
+  );
+}
+
+function Facts({ repo, rows, words, reload }: { repo: string; rows: readonly MemoryFactRow[]; words: string; reload: () => void }) {
   const { ask } = useActions();
-  const retire = (row: MemoryFactRow) =>
+  const [signing, setSigning] = useState<Signing>();
+  const [done, setDone] = useState<string>();
+  const [failed, setFailed] = useState<string>();
+  const retire = (row: MemoryFactRow) => {
+    if (row.ruling !== undefined) {
+      setSigning({ kind: "retire-reason", row });
+      return;
+    }
     ask({
       title: `Retire ${row.id}`,
       text: `“${row.text}”`,
@@ -107,17 +221,36 @@ function Facts({ repo, rows, words }: { repo: string; rows: readonly MemoryFactR
       },
       runLabel: "Retire",
     });
+  };
+  // Make ruling asks for the content of this fact at once: there is nothing to type.
+  const makeRuling = async (row: MemoryFactRow) => {
+    setFailed(undefined);
+    try {
+      setSigning({ kind: "ruling", challenge: await api<MemoryRulingChallenge>("/api/memory/ruling/challenge", { repo, text: row.text }) });
+    } catch (e) {
+      setFailed((e as Error).message);
+    }
+  };
   const columns: readonly TableColumn<MemoryFactRow>[] = [
     {
       key: "fact",
       header: "Fact",
       render: (row) => (
         <>
-          <div className="memory-fact">{row.text}</div>
+          <div className="memory-fact">
+            {row.ruling !== undefined && (
+              <>
+                <Badge tone="accent">Ruling</Badge>{" "}
+              </>
+            )}
+            {row.text}
+          </div>
           <div className="muted small">
             <code>{row.id}</code>
+            {row.ruling !== undefined && ` · signed by you ${day(row.ruling.at)}`}
             {row.recalled !== undefined && ` · recalled ${row.recalled.count === 1 ? "once" : `${row.recalled.count} times`}, last ${day(row.recalled.at)}`}
           </div>
+          {row.rulingProblem !== undefined && <div className="muted small">Not a ruling: its signature does not hold ({row.rulingProblem}). Make ruling signs it again.</div>}
           {row.retired !== undefined && (
             <div className="small">
               <Badge tone="warn">Retired</Badge> {day(row.retired.at)} by {row.retired.by}: {row.retired.reason}
@@ -149,15 +282,47 @@ function Facts({ repo, rows, words }: { repo: string; rows: readonly MemoryFactR
     { key: "seen", header: "Seen", align: "end", render: (row) => String(row.seen) },
     {
       key: "retire",
-      header: "Retire",
+      header: "Actions",
       render: (row) =>
         row.retired === undefined ? (
-          <Button variant="secondary" size="sm" aria-label={`Retire ${row.id}`} onClick={() => retire(row)}>
-            Retire
-          </Button>
+          <>
+            {row.ruling === undefined && (
+              <Button variant="secondary" size="sm" aria-label={`Make ${row.id} a ruling`} onClick={() => void makeRuling(row)}>
+                Make ruling
+              </Button>
+            )}{" "}
+            <Button variant="secondary" size="sm" aria-label={`Retire ${row.id}`} onClick={() => retire(row)}>
+              Retire
+            </Button>
+          </>
         ) : null,
     },
   ];
   const empty = words === "" ? `No facts for ${repo}.` : `No facts for ${repo} match: ${words}.`;
-  return <Table caption="Facts" columns={columns} rows={rows} rowKey={(row) => row.id} empty={<EmptyState title={empty} />} />;
+  return (
+    <>
+      <div className="view-head">
+        <Button variant="secondary" onClick={() => setSigning({ kind: "add" })}>
+          Add owner ruling
+        </Button>
+      </div>
+      <p className={failed !== undefined ? "status error" : "status"} role="status" aria-live="polite">
+        {failed ?? done ?? ""}
+      </p>
+      <Table caption="Facts" columns={columns} rows={rows} rowKey={(row) => row.id} empty={<EmptyState title={empty} />} />
+      {signing !== undefined && (
+        <RulingDialog
+          repo={repo}
+          signing={signing}
+          onClose={() => setSigning(undefined)}
+          onDone={(text) => {
+            setSigning(undefined);
+            setFailed(undefined);
+            setDone(text);
+            reload();
+          }}
+        />
+      )}
+    </>
+  );
 }

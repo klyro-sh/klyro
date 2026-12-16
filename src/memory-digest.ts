@@ -5,7 +5,7 @@ import type { Clock } from "./clock.js";
 import type { KlyroConfig } from "./config.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { withLock } from "./lock.js";
-import type { Fact, MemoryStore } from "./memory.js";
+import { type Fact, type MemoryStore, rulingChecks } from "./memory.js";
 import { reportsDir } from "./scorecard.js";
 import { localDate } from "./snapshot.js";
 import { safeText } from "./text.js";
@@ -187,6 +187,8 @@ function stateOf(state: DigestState, repo: string): RepoState | undefined {
 interface RepoFacts {
   readonly repo: string;
   readonly facts: readonly Fact[];
+  /** The live facts whose owner ruling verifies against the owner's passkey. */
+  readonly rulings: ReadonlySet<string>;
 }
 
 /**
@@ -207,7 +209,8 @@ async function readMemory(deps: DigestDeps): Promise<{ repos: RepoFacts[]; unrea
       try {
         // The store lowercases the name; a name it would read from another file is not this file's repo.
         if (parseRepoName(name) !== name) throw new Error("not a repo file");
-        repos.push({ repo: name, facts: await deps.store.facts(name) });
+        const facts = await deps.store.facts(name);
+        repos.push({ repo: name, facts, rulings: (await rulingChecks(deps.stateDir, name, facts)).verified });
       } catch {
         unreadable += 1;
       }
@@ -235,7 +238,7 @@ interface Section {
   readonly text: string;
 }
 
-function section({ repo, facts }: RepoFacts, previous: RepoState | undefined): Section {
+function section({ repo, facts, rulings }: RepoFacts, previous: RepoState | undefined): Section {
   const since = previous === undefined ? Number.NEGATIVE_INFINITY : Date.parse(previous.sentAt);
   // At or after the window start: a fact stamped in the same millisecond as the last run's start may be listed
   // by both runs, but never by neither.
@@ -256,7 +259,8 @@ function section({ repo, facts }: RepoFacts, previous: RepoState | undefined): S
 
   const quote = (text: string) => safeText(JSON.stringify(text));
   const lines = [
-    ...added.slice(0, MAX_LINES).map((f) => ["added".padEnd(10) + f.id, firstSeen(f).at.slice(0, 10), quote(firstSeen(f).by), quote(f.text)].join("  ")),
+    // `ruling` is for the owner's reading; sessions take owner rulings only from `klyro recall` lines.
+    ...added.slice(0, MAX_LINES).map((f) => [(rulings.has(f.id) ? "ruling" : "added").padEnd(10) + f.id, firstSeen(f).at.slice(0, 10), quote(firstSeen(f).by), quote(f.text)].join("  ")),
     ...retired
       .slice(0, MAX_LINES)
       .map(({ fact, retired: r }) => ["retired".padEnd(10) + fact.id, r.at.slice(0, 10), quote(r.by), `reason ${quote(r.reason)}`, quote(fact.text)].join("  ")),

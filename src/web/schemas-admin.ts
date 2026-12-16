@@ -11,6 +11,9 @@ import {
   type JobsRun,
   type MemoryDigestView,
   type MemoryFactRow,
+  type MemoryRetireChallenge,
+  type MemoryRulingChallenge,
+  type MemoryRulingResult,
   type MemoryView,
   type PasskeyStatus,
   type RemoteView,
@@ -146,6 +149,8 @@ const memoryFactRow = z
     seen: count,
     recalled: z.strictObject({ count, at: iso }).optional(),
     retired: z.strictObject({ at: iso, by: z.string(), reason: z.string() }).optional(),
+    ruling: z.strictObject({ at: iso }).optional().meta({ description: "Set only on a live owner ruling whose passkey signature verifies." }),
+    rulingProblem: z.string().optional().meta({ description: "Why a stored owner ruling does not verify; the fact counts as an ordinary one." }),
   })
   .meta({ id: "MemoryFactRow" });
 const memoryRepoRow = z
@@ -159,18 +164,35 @@ export const memoryViewSchema = z
     error: z.string().optional(),
   })
   .meta({ id: "MemoryView" });
+const factId = z.string().regex(/^M-[0-9a-f]{6}$/);
+const memoryRepo = z.string().trim().min(1).max(200);
+const shortText = (name: string) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .refine((text) => shortLength(text) <= MAX_FACT, { error: (issue) => `the ${name} has ${shortLength(String(issue.input))} characters; keep it to ${MAX_FACT}` })
+    .meta({ description: `At most ${MAX_FACT} characters once runs of whitespace are one space, counted as \`klyro ${name === "fact" ? "remember" : "forget"}\` counts them.` });
 export const memoryForgetBody = z
   .strictObject({
-    repo: z.string().trim().min(1).max(200),
-    id: z.string().regex(/^M-[0-9a-f]{6}$/),
-    reason: z
-      .string()
-      .trim()
-      .min(1)
-      .refine((reason) => shortLength(reason) <= MAX_FACT, { error: (issue) => `the reason has ${shortLength(String(issue.input))} characters; keep it to ${MAX_FACT}` })
-      .meta({ description: `At most ${MAX_FACT} characters once runs of whitespace are one space, counted as \`klyro forget\` counts them.` }),
+    repo: memoryRepo,
+    id: factId,
+    reason: shortText("reason"),
+    at: iso.optional().meta({ description: "For an owner ruling: the time the retire challenge named." }),
+    assertion: webauthnResponse.optional().meta({ description: "For an owner ruling: the passkey's assertion over the retire challenge." }),
   })
   .meta({ id: "MemoryForgetRequest" });
+export const memoryForgetChallengeBody = z.strictObject({ repo: memoryRepo, id: factId, reason: shortText("reason") }).meta({ id: "MemoryForgetChallengeRequest" });
+export const memoryRulingChallengeBody = z.strictObject({ repo: memoryRepo, text: shortText("fact") }).meta({ id: "MemoryRulingChallengeRequest" });
+/** Exactly the content the challenge named, as it named it, with the assertion over it. */
+export const memoryRulingBody = z
+  .strictObject({ repo: z.string().min(1).max(200), id: factId, text: z.string().min(1).max(4 * MAX_FACT), at: iso, assertion: webauthnResponse })
+  .meta({ id: "MemoryRulingRequest" });
+const rulingContent = z.strictObject({ repo: z.string(), id: z.string(), text: z.string(), at: iso }).meta({ id: "MemoryRulingContent" });
+const retireContent = z.strictObject({ repo: z.string(), id: z.string(), reason: z.string(), at: iso }).meta({ id: "MemoryRetireContent" });
+export const memoryRulingChallengeSchema = z.strictObject({ options: webauthnOptionsSchema, ruling: rulingContent }).meta({ id: "MemoryRulingChallenge" });
+export const memoryRetireChallengeSchema = z.strictObject({ options: webauthnOptionsSchema, retire: retireContent }).meta({ id: "MemoryRetireChallenge" });
+export const memoryRulingResultSchema = z.strictObject({ id: z.string(), text: z.string() }).meta({ id: "MemoryRulingResult" });
 
 const configField = z
   .strictObject({
@@ -263,6 +285,9 @@ export type AdminSchemaChecks = [
   Assert<Matches<z.infer<typeof memoryDigestSchema>, MemoryDigestView>>,
   Assert<Matches<z.infer<typeof memoryViewSchema>, MemoryView>>,
   Assert<Matches<z.infer<typeof memoryFactRow>, MemoryFactRow>>,
+  Assert<Matches<z.infer<typeof memoryRulingChallengeSchema>, MemoryRulingChallenge>>,
+  Assert<Matches<z.infer<typeof memoryRetireChallengeSchema>, MemoryRetireChallenge>>,
+  Assert<Matches<z.infer<typeof memoryRulingResultSchema>, MemoryRulingResult>>,
   Assert<Matches<z.infer<typeof configViewSchema>, ConfigView>>,
   Assert<Matches<z.infer<typeof remoteViewSchema>, RemoteView>>,
   Assert<Matches<z.infer<typeof passkeyStatus>, PasskeyStatus>>,

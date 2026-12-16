@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { BATCH_MAX, type Decision, decisionSchema, digestOf, needsSignature, postProblems } from "../src/decisions/model.js";
-import { batchList, checkSignedAnswer, PasskeyStore, Signer } from "../src/decisions/passkey.js";
+import { actionChallenge, answerChallenge, batchList, checkSignedAnswer, PasskeyStore, rulingChallenge, rulingRetireChallenge, Signer } from "../src/decisions/passkey.js";
 import { trustQuestion } from "../src/pipeline/trust.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { BLIND_TIMEOUT_MS } from "../src/decisions/blind.js";
@@ -808,5 +808,21 @@ describe("klyro passkey remove", () => {
     expect(await w.remove()).toMatch(/^Removed the passkey\. Register a new one on the inbox page\.\n/);
     expect(await w.passkeys.read()).toBeUndefined();
     expect(await readFile(devices, "utf8")).toBe("{");
+  });
+});
+
+describe("ruling challenges", () => {
+  it("bind their own prefix, so no other challenge's bytes match", () => {
+    const nonce = new Uint8Array(16).fill(7);
+    const ruling = Buffer.from(rulingChallenge(nonce, { repo: "o/r", id: "M-000001", text: "x", at: "2026-12-01T10:00:00.000Z" }));
+    const retire = Buffer.from(rulingRetireChallenge(nonce, { repo: "o/r", id: "M-000001", reason: "x", at: "2026-12-01T10:00:00.000Z" }));
+    const decision = { digest: "d".repeat(64), posted: { id: "cache" } } as never;
+    const answer = Buffer.from(answerChallenge(nonce, decision, "a", ""));
+    const action = Buffer.from(actionChallenge(nonce, "http://localhost:6767", { kind: "update" }));
+    expect(ruling.equals(retire)).toBe(false);
+    for (const other of [answer, action]) {
+      expect(ruling.equals(other)).toBe(false);
+      expect(retire.equals(other)).toBe(false);
+    }
   });
 });

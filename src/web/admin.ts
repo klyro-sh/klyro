@@ -14,7 +14,8 @@ import type { TrackRegistry } from "../tracks/registry.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState } from "../remote/admin.js";
 import { latestDigest, parseDigest } from "../memory-digest.js";
-import { type Fact, lastSeen, type MemoryStore, memoryRepos, pickFacts, searchTerms } from "../memory.js";
+import { cleanFact, cleanShort, type Fact, lastSeen, liveRepeat, type MemoryStore, memoryRepos, newFactId, pickFacts, type RulingChecks, rulingChecks, rulingsFirst, searchTerms } from "../memory.js";
+import type { Signer } from "../decisions/passkey.js";
 import { parseRepoName } from "../github/refs.js";
 import { type ActionResult as OwnerActionResult, actionCommand } from "./shared-actions.js";
 import { reportsDir } from "../scorecard.js";
@@ -36,6 +37,10 @@ import {
   type MemoryDigestView,
   type MemoryFactRow,
   type MemoryRepoRow,
+  type MemoryRetireChallenge,
+  type MemoryRulingChallenge,
+  type MemoryRulingContent,
+  type MemoryRulingResult,
   type MemoryView,
   type PasskeyStatus,
   type RemoteView,
@@ -77,8 +82,14 @@ export interface AdminDeps {
   /** The clerk's state as clerk.json holds it, for the stall watchdog's fix log. */
   readonly clerkState: () => Promise<{ readonly stallFixes: readonly StallFix[] }>;
   /** The repo memory `klyro recall` and `klyro forget` use. */
-  readonly memory: Pick<MemoryStore, "facts" | "retire">;
+  readonly memory: Pick<MemoryStore, "facts" | "retire" | "rule">;
 }
+
+/** The signer's owner-ruling methods, on the localhost page; absent over Tailscale, where no ruling is signed. */
+export type RulingSigner = Pick<Signer, "rulingOptions" | "verifyRuling" | "rulingRetireOptions" | "verifyRulingRetire">;
+
+/** Why a ruling route answers nothing over Tailscale. */
+const RULING_ON_LOCALHOST = "an owner ruling is signed only on the localhost page";
 
 /** What the Memory page asks for: a repo, words to match and whether retired facts show. */
 export interface MemoryQuery {
@@ -305,20 +316,95 @@ export class AdminService {
     let facts = read.get(repo);
     if (facts === undefined) facts = await factsOf(repo);
     if (facts instanceof Error) return { repos, repo: safeText(repo), facts: [], error: safeText(facts.message) };
-    return { repos, repo: safeText(repo), facts: pickFacts(facts, terms, query.all).map(memoryFactRow) };
+    const checks = await rulingChecks(this.deps.stateDir, repo, facts);
+    return { repos, repo: safeText(repo), facts: rulingsFirst(pickFacts(facts, terms, query.all), checks.verified).map((f) => memoryFactRow(f, checks)) };
   }
 
   /**
-   * Retires one fact for the owner, as `klyro forget` does. Every error is the
-   * store refusing it, so it is a 409 with the store's own text, made safe.
+   * Retires one fact for the owner, as `klyro forget` does. A live fact whose
+   * owner ruling verifies needs `signed`: the time its retire challenge named
+   * and the passkey's assertion over it, checked by `signer` on the localhost
+   * page. Every error is a refusal: a 409 with its own text, made safe.
    */
-  async forgetFact(repoText: string, id: string, reason: string): Promise<OwnerActionResult> {
+  async forgetFact(
+    repoText: string,
+    id: string,
+    reason: string,
+    signed: { readonly at?: string | undefined; readonly assertion?: unknown } = {},
+    signer?: RulingSigner,
+  ): Promise<OwnerActionResult> {
     try {
       const repo = parseRepoName(repoText);
-      const { fact, already } = await this.deps.memory.retire(repo, id, reason, "owner");
+      const facts = await this.deps.memory.facts(repo);
+      const fact = facts.find((f) => f.id === id);
+      let signature;
+      if (fact !== undefined && fact.retired === undefined && (await rulingChecks(this.deps.stateDir, repo, [fact])).verified.has(id)) {
+        if (signer === undefined) throw new Error("retiring an owner ruling needs your passkey, which signs only on the localhost page");
+        if (signed.at === undefined || signed.assertion === undefined) throw new Error("retiring an owner ruling needs your passkey");
+        signature = await signer.verifyRulingRetire({ repo, id, reason: cleanShort(reason, "the reason"), at: signed.at }, signed.assertion as never);
+      }
+      const { fact: done, already } = await this.deps.memory.retire(repo, id, reason, "owner", signature);
       const command = actionCommand({ kind: "memory-forget", repo, id, reason });
-      if (already) return { command, text: `${fact.id} is already retired, since ${fact.retired.at.slice(0, 10)}.` };
-      return { command, text: `Retired ${fact.id} for ${repo}.` };
+      if (already) return { command, text: `${done.id} is already retired, since ${done.retired.at.slice(0, 10)}.` };
+      return { command, text: `Retired ${done.id} for ${repo}.` };
+    } catch (error) {
+      throw new Refusal(safeText(errorMessage(error)));
+    }
+  }
+
+  /**
+   * The passkey options and exact content for retiring one owner ruling, only
+   * for a live fact whose ruling verifies.
+   */
+  async forgetChallenge(repoText: string, id: string, reason: string, signer?: RulingSigner): Promise<MemoryRetireChallenge> {
+    try {
+      if (signer === undefined) throw new Error(RULING_ON_LOCALHOST);
+      const repo = parseRepoName(repoText);
+      const clean = cleanShort(reason, "the reason");
+      const facts = await this.deps.memory.facts(repo);
+      const fact = facts.find((f) => f.id === id);
+      if (fact === undefined || fact.retired !== undefined || !(await rulingChecks(this.deps.stateDir, repo, [fact])).verified.has(id)) {
+        throw new Error(`${id} is not an owner ruling; retire it without a passkey`);
+      }
+      const retire = { repo, id, reason: clean, at: new Date(this.deps.clock.now()).toISOString() };
+      return { options: (await signer.rulingRetireOptions(retire)) as unknown as Record<string, unknown>, retire };
+    } catch (error) {
+      throw new Refusal(safeText(errorMessage(error)));
+    }
+  }
+
+  /**
+   * The passkey options and exact content for one owner ruling: the live fact
+   * the text repeats, with its own id and stored text, or a new fact id.
+   */
+  async rulingChallenge(repoText: string, text: string, signer?: RulingSigner): Promise<MemoryRulingChallenge> {
+    let repo: string;
+    let clean: string;
+    try {
+      repo = parseRepoName(repoText);
+      clean = cleanFact(text);
+    } catch (error) {
+      throw new InvalidRequest(safeText(errorMessage(error)));
+    }
+    try {
+      if (signer === undefined) throw new Error(RULING_ON_LOCALHOST);
+      const facts = await this.deps.memory.facts(repo);
+      const known = liveRepeat(facts, clean);
+      const ruling = { repo, id: known?.id ?? newFactId(facts), text: known?.text ?? clean, at: new Date(this.deps.clock.now()).toISOString() };
+      return { options: (await signer.rulingOptions(ruling)) as unknown as Record<string, unknown>, ruling };
+    } catch (error) {
+      throw new Refusal(safeText(errorMessage(error)));
+    }
+  }
+
+  /** Checks the owner's signature over exactly `content` and stores the ruling. */
+  async rule(content: MemoryRulingContent, assertion: unknown, signer?: RulingSigner): Promise<MemoryRulingResult> {
+    try {
+      if (signer === undefined) throw new Error(RULING_ON_LOCALHOST);
+      const { repo, id, text, at } = content;
+      const signature = await signer.verifyRuling({ repo, id, text, at }, assertion as never);
+      const fact = await this.deps.memory.rule({ repo, id, text, at }, signature);
+      return { id: fact.id, text: safeText(`${fact.id} is an owner ruling for ${repo}.`) };
     } catch (error) {
       throw new Refusal(safeText(errorMessage(error)));
     }
@@ -405,7 +491,8 @@ export class AdminService {
 }
 
 /** One fact for the Memory page. Text a session wrote passes through `safeText`. */
-function memoryFactRow(f: Fact): MemoryFactRow {
+function memoryFactRow(f: Fact, checks: RulingChecks): MemoryFactRow {
+  const problem = checks.problems.get(f.id);
   const saved = f.seen[0] ?? lastSeen(f);
   const newest = lastSeen(f);
   return {
@@ -418,6 +505,8 @@ function memoryFactRow(f: Fact): MemoryFactRow {
     seen: f.seen.length,
     ...(f.recalled !== undefined ? { recalled: { count: f.recalled.count, at: f.recalled.at } } : {}),
     ...(f.retired !== undefined ? { retired: { at: f.retired.at, by: safeText(f.retired.by), reason: safeText(f.retired.reason) } } : {}),
+    ...(checks.verified.has(f.id) && f.ruling !== undefined ? { ruling: { at: f.ruling.at } } : {}),
+    ...(problem !== undefined ? { rulingProblem: safeText(problem) } : {}),
   };
 }
 

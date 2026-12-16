@@ -47,7 +47,17 @@ import type {
 } from "./schemas-actions.js";
 import { actionCommand } from "./shared-actions.js";
 import type { AdminService } from "./admin.js";
-import type { adminActionBody, adminChallengeBody, configSetBody, healthActionBody, memoryForgetBody, signedBody } from "./schemas-admin.js";
+import type {
+  adminActionBody,
+  adminChallengeBody,
+  configSetBody,
+  healthActionBody,
+  memoryForgetBody,
+  memoryForgetChallengeBody,
+  memoryRulingBody,
+  memoryRulingChallengeBody,
+  signedBody,
+} from "./schemas-admin.js";
 import { adminCommand, configChangeSigned, switchChangeSigned } from "./shared-admin.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
 
@@ -164,6 +174,8 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
     },
   );
   signer = new Signer({ passkeys: deps.passkeys, clock: deps.clock, origin: `http://localhost:${port}` });
+  // A passkey registered before owner rulings existed gets its public copy here; a stale or orphan copy is fixed.
+  await syncOwnerKey(deps);
   return {
     port,
     url: `http://localhost:${port}/now`,
@@ -191,6 +203,21 @@ export function close(server: Server): Promise<void> {
     server.closeAllConnections();
     server.close(() => resolve());
   });
+}
+
+/**
+ * Brings `memory/owner-key.json` in line with `passkey.json` and logs one line
+ * when it changed it. A failure is logged, not thrown: owner rulings then
+ * verify against whatever key recall can read.
+ */
+async function syncOwnerKey(deps: Pick<InboxServerDeps, "passkeys" | "log">): Promise<void> {
+  const log = deps.log ?? ((line: string) => process.stderr.write(`${line}\n`));
+  try {
+    const line = await deps.passkeys.syncOwnerKey();
+    if (line !== undefined) log(line);
+  } catch (error) {
+    log(`The owner's public key copy could not be checked: ${(error as Error).message}`);
+  }
 }
 
 export interface Handling extends InboxServerDeps {
@@ -567,6 +594,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     }
   };
   // A key or action that weakens a safety check needs a passkey to exist first: until then a local process could change it with nothing asked.
+  const rulingSigner = mode.by === "remote" ? undefined : deps.signer;
   const signedAdmin: SignedCheck = async (action, assertion, what) => {
     if (!(await deps.signer.registered())) throw new Refusal(`${what} needs your passkey; register one under Passkey in Settings first`);
     await signed(action, assertion, what);
@@ -598,8 +626,23 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       };
     },
     postMemoryForget: async ({ body }) => {
-      const { repo, id, reason } = body as z.infer<typeof memoryForgetBody>;
-      return admin.forgetFact(repo, id, reason);
+      const { repo, id, reason, at, assertion } = body as z.infer<typeof memoryForgetBody>;
+      return admin.forgetFact(repo, id, reason, { at, assertion }, rulingSigner);
+    },
+    // Owner rulings are signed only on the localhost page with the local passkey: over Tailscale there is no ruling signer.
+    postMemoryForgetChallenge: async ({ body }) => {
+      const { repo, id, reason } = body as z.infer<typeof memoryForgetChallengeBody>;
+      await syncOwnerKey(deps);
+      return admin.forgetChallenge(repo, id, reason, rulingSigner);
+    },
+    postMemoryRulingChallenge: async ({ body }) => {
+      const { repo, text } = body as z.infer<typeof memoryRulingChallengeBody>;
+      await syncOwnerKey(deps);
+      return admin.rulingChallenge(repo, text, rulingSigner);
+    },
+    postMemoryRuling: async ({ body }) => {
+      const { repo, id, text, at, assertion } = body as z.infer<typeof memoryRulingBody>;
+      return admin.rule({ repo, id, text, at }, assertion, rulingSigner);
     },
     getConfig: async () => admin.config(await deps.signer.registered()),
     postConfig: async ({ body }) => {
