@@ -824,7 +824,9 @@ export class TrackRun {
     }
     // The extras of Klyro's own repo apply when either the PR's or the ticket's repo is it.
     const extra = this.deps.sensitivePaths ?? [];
-    const sensitive = new Set([...sensitiveFiles(changeRepo(pull.ref), kept.names, extra), ...sensitiveFiles(ticketRepo(ticket.ref), kept.names, extra)]);
+    // The kept names already hold each renamed file's old name as a name of its own.
+    const named = kept.names.map((filename) => ({ filename }));
+    const sensitive = new Set([...sensitiveFiles(changeRepo(pull.ref), named, extra), ...sensitiveFiles(ticketRepo(ticket.ref), named, extra)]);
     return {
       dependencies: holdDependencies && changes !== undefined ? changes.changes : [],
       sensitive: kept.names.filter((name) => sensitive.has(name)),

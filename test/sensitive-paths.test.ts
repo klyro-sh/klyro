@@ -6,7 +6,7 @@ import { KLYRO_EXTRAS, MAX_PULL_FILES, SENSITIVE_DEFAULTS, sensitiveFiles } from
 import { MAX_FACT } from "../src/decisions/model.js";
 
 const OTHER = "o/r";
-const sensitive = (path: string, repo = OTHER, extra: readonly string[] = []) => sensitiveFiles(repo, [path], extra).length === 1;
+const sensitive = (path: string, repo = OTHER, extra: readonly string[] = []) => sensitiveFiles(repo, [{ filename: path }], extra).length === 1;
 
 /** For each default glob: a file at the top and, where the glob allows one, a nested file. */
 const DEFAULT_SAMPLES: Readonly<Record<string, readonly string[]>> = {

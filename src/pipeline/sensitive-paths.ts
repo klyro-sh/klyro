@@ -114,10 +114,10 @@ export function isSensitive(repo: string, path: string, extra: readonly string[]
  * each once. A renamed file counts under its new and its old name, so moving
  * a sensitive file out of a listed path still counts.
  */
-export function sensitiveFiles(repo: string, files: readonly (NamedFile | string)[], extra: readonly string[]): string[] {
+export function sensitiveFiles(repo: string, files: readonly NamedFile[], extra: readonly string[]): string[] {
   const out = new Set<string>();
   for (const file of files) {
-    const names = typeof file === "string" ? [file] : [file.filename, ...(file.previousFilename === undefined ? [] : [file.previousFilename])];
+    const names = [file.filename, ...(file.previousFilename === undefined ? [] : [file.previousFilename])];
     for (const name of names) if (isSensitive(repo, name, extra)) out.add(name);
   }
   return [...out];

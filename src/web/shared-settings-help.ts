@@ -184,7 +184,7 @@ const CONFIG_HELP: SettingsHelp = {
     risk: "high",
     confirm: { text: "Removing a glob lets PRs that change those files merge without asking you. Change the list?" },
     takesEffect: "now",
-    source: "src/pipeline/clerk.ts",
+    source: "src/context.ts",
     related: ["track.autoMerge", "track.holdNewDependencies"],
   },
 
