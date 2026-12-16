@@ -17,7 +17,7 @@ import { activityFile } from "../src/sessions/activity.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { SessionService, type TmuxHost } from "../src/sessions/service.js";
 import type { NamedKey, NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseGitHubRef } from "../src/github/refs.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { projectFolderName } from "../src/transcripts.js";
@@ -264,7 +264,7 @@ async function world(options: { home?: string } = {}) {
   const wt = (owner: string, repo: string, n: number) => join(stateDir, "worktrees", owner, repo, String(n));
   /** A worker at the prompt for `ref`, its folder Klyro's worktree for it unless given. */
   const workerFor = (name: string, ref: string, options: { folder?: string; track?: string } = {}) => {
-    const parsed = parseIssueRef(ref);
+    const parsed = parseGitHubRef(ref);
     const folder = options.folder ?? wt(parsed.owner, parsed.repo, parsed.number);
     return add(
       name,

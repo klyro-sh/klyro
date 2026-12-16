@@ -1,25 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { isStartable, nextStartable, type Ticket, type Track, whyNotStartable } from "../src/tickets/model.js";
-import { formatIssueRef, parseIssueRef, sameIssue } from "../src/tickets/ref.js";
-import { parseTicketRef } from "../src/refs.js";
+import { formatTicketRef, parseTicketRef, sameTicket } from "../src/refs.js";
 import { KLYRO_LABELS, readStatus } from "../src/github/labels.js";
 
-describe("parseIssueRef", () => {
+describe("parseTicketRef", () => {
   it("reads the short form and a github.com link", () => {
-    expect(parseIssueRef("octo/klyro#12")).toEqual({ owner: "octo", repo: "klyro", number: 12 });
-    expect(parseIssueRef(" https://github.com/octo/my.repo/issues/7?x=1 ")).toEqual({ owner: "octo", repo: "my.repo", number: 7 });
-    expect(formatIssueRef(parseIssueRef("a-b/c_d#3"))).toBe("a-b/c_d#3");
+    expect(parseTicketRef("octo/klyro#12").key).toBe("octo/klyro#12");
+    expect(parseTicketRef(" https://github.com/octo/my.repo/issues/7?x=1 ").key).toBe("octo/my.repo#7");
+    expect(formatTicketRef(parseTicketRef("a-b/c_d#3"))).toBe("a-b/c_d#3");
   });
 
   it("refuses anything else", () => {
     for (const bad of ["octo/klyro", "octo#1", "octo/klyro#0", "../x#1", "octo/..#1", "https://github.com/o/r/pull/1", "o/r#1 extra"]) {
-      expect(() => parseIssueRef(bad), bad).toThrow(/is not an issue/);
+      expect(() => parseTicketRef(bad), bad).toThrow(/is not an issue/);
     }
   });
 
   it("compares owner and repo without case", () => {
-    expect(sameIssue(parseIssueRef("Octo/Klyro#1"), parseIssueRef("octo/klyro#1"))).toBe(true);
-    expect(sameIssue(parseIssueRef("octo/klyro#1"), parseIssueRef("octo/klyro#2"))).toBe(false);
+    expect(sameTicket(parseTicketRef("Octo/Klyro#1"), parseTicketRef("octo/klyro#1"))).toBe(true);
+    expect(sameTicket(parseTicketRef("octo/klyro#1"), parseTicketRef("octo/klyro#2"))).toBe(false);
   });
 });
 

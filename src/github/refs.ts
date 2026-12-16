@@ -16,10 +16,10 @@ const URL_FORM = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/issues/(\
 /** A number as Klyro writes it in a folder name: decimal, no leading zero. */
 const NUMBER_SEGMENT = /^[1-9]\d*$/;
 
-export class IssueRefError extends Error {
+export class TicketRefError extends Error {
   constructor(text: string) {
     super(`"${text}" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link`);
-    this.name = "IssueRefError";
+    this.name = "TicketRefError";
   }
 }
 
@@ -38,11 +38,11 @@ function validName(name: string): boolean {
 export function parseGitHubRef(text: string): GitHubRefParts {
   const trimmed = text.trim();
   const match = SHORT.exec(trimmed) ?? URL_FORM.exec(trimmed);
-  if (match === null) throw new IssueRefError(text);
+  if (match === null) throw new TicketRefError(text);
   const [, owner = "", repo = "", digits = ""] = match;
   const number = Number(digits);
   if (!Number.isSafeInteger(number) || number < 1 || owner === "." || owner === ".." || repo === "." || repo === "..") {
-    throw new IssueRefError(text);
+    throw new TicketRefError(text);
   }
   return { owner, repo, number };
 }
@@ -98,7 +98,7 @@ export function changeFromParts(parts: GitHubRefParts): ChangeRef {
 /** A key is always written by `parseKey`, so it parses; the short form only, never a link. */
 function parts(key: string): GitHubRefParts {
   const match = SHORT.exec(key);
-  if (match === null) throw new IssueRefError(key);
+  if (match === null) throw new TicketRefError(key);
   return parseGitHubRef(key);
 }
 

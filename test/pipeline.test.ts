@@ -28,8 +28,7 @@ import type { JobSpec, Scheduler } from "../src/platform/types.js";
 import { SessionRestore } from "../src/sessions/restore.js";
 import { SessionService, type SessionView } from "../src/sessions/service.js";
 import { briefHash, parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/brief.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
-import { githubParts } from "../src/github/refs.js";
+import { githubParts, parseGitHubRef } from "../src/github/refs.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
@@ -595,7 +594,6 @@ describe("runner overlap hold", () => {
   const B = "o/r#3";
   const C = "o/r#4";
   const T2 = "o/r#50";
-  const ref = parseIssueRef;
 
   /** A `working` A naming src/a.ts, then ready B naming src/a.ts and C naming src/c.ts, on o/r#1. */
   async function abc(aStatus = "working") {
@@ -2406,7 +2404,7 @@ describe("clerk", () => {
 
   describe("a done ticket's worker", () => {
     const worker = (ref: string, activity?: SessionView["activity"]): SessionView => ({
-      record: { name: `w-${parseIssueRef(ref).number}`, role: "worker", ref, cwd: "/w", startedAt: new Date(0).toISOString() },
+      record: { name: `w-${parseGitHubRef(ref).number}`, role: "worker", ref, cwd: "/w", startedAt: new Date(0).toISOString() },
       state: "running",
       ...(activity !== undefined ? { activity } : {}),
     });

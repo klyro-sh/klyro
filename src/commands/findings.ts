@@ -4,7 +4,8 @@ import { findingState, type LoggedFinding, parsePriority, parseWhere } from "../
 import { InvalidRequest } from "../refusal.js";
 import { promoteFinding, promotedText, seenTimes } from "../findings-promote.js";
 import { marksFor } from "../tracker/marks.js";
-import { formatIssueRef, parseIssueRef, parseRepoName } from "../tickets/ref.js";
+import { formatTicketRef, parseTicketRef } from "../refs.js";
+import { parseRepoName } from "../github/refs.js";
 import { safeText } from "../text.js";
 import { actionCommand } from "../web/shared-actions.js";
 import type { CommandIo } from "./tracks.js";
@@ -30,7 +31,7 @@ function findingNote(f: LoggedFinding): string {
 function workerTicket(env: ContextDeps["env"]): string | undefined {
   if (env.KLYRO_ROLE !== "worker") return undefined;
   try {
-    return formatIssueRef(parseIssueRef(env.KLYRO_REF ?? ""));
+    return formatTicketRef(parseTicketRef(env.KLYRO_REF ?? ""));
   } catch {
     return undefined;
   }

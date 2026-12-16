@@ -14,7 +14,7 @@ import { ConfigError } from "../config.js";
 import { isNotFound } from "../fsutil.js";
 import type { ChangeSource, SettingsService } from "../settings.js";
 import { RegistryError } from "../tracks/registry.js";
-import { IssueRefError } from "../tickets/ref.js";
+import { TicketRefError } from "../refs.js";
 import { checkAdditions, RoleError } from "../roles.js";
 import type { RolesView } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, matchRoute, openApiText, type RouteHandler, type ServerSide, servesRoute, STREAMED } from "./api.js";
@@ -261,7 +261,7 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
       return fail(409, error.message);
     }
     if (error instanceof InvalidRequest) return fail(400, error.message);
-    if (error instanceof ConfigError || error instanceof RegistryError || error instanceof IssueRefError || error instanceof RoleError) return fail(400, error.message.replace(/^[^:]*config: /, ""));
+    if (error instanceof ConfigError || error instanceof RegistryError || error instanceof TicketRefError || error instanceof RoleError) return fail(400, error.message.replace(/^[^:]*config: /, ""));
     throw error;
   }
 }

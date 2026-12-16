@@ -19,8 +19,8 @@ import {
   ticketShortId,
   ticketUrl,
 } from "../src/refs.js";
-import { IssueRefError } from "../src/github/refs.js";
-import { formatIssueRef, fromChangeRef, fromTicketRef, IssueRefError as ShimError, parseIssueRef, sameIssue, toChangeRef, toTicketRef } from "../src/tickets/ref.js";
+import { TicketRefError } from "../src/refs.js";
+import { TicketRefError as GitHubTicketRefError } from "../src/github/refs.js";
 
 const message = (text: string) => `"${text}" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link`;
 
@@ -31,8 +31,6 @@ describe("ticket and change refs", () => {
     expect(formatTicketRef(short)).toBe("Octo/App.x#12");
     expect(formatTicketRef(parseTicketRef(" https://github.com/Octo/App.x/issues/12/?x=1#c "))).toBe("Octo/App.x#12");
     expect(formatTicketRef(parseTicketRef("https://github.com/Octo/App.x/issues/12"))).toBe("Octo/App.x#12");
-    // The key is what formatIssueRef(parseIssueRef(text)) gave.
-    expect(parseTicketRef("o/r#1").key).toBe(formatIssueRef(parseIssueRef("o/r#1")));
   });
 
   it("reads a change from the same text as a ticket, and no /pull/ link", () => {
@@ -40,7 +38,7 @@ describe("ticket and change refs", () => {
     expect(change).toEqual({ kind: "change", provider: "github", key: "Octo/App#30" });
     expect(formatChangeRef(change)).toBe("Octo/App#30");
     expect(formatChangeRef(parseChangeRef("https://github.com/Octo/App/issues/30"))).toBe("Octo/App#30");
-    expect(() => parseChangeRef("https://github.com/Octo/App/pull/30")).toThrow(IssueRefError);
+    expect(() => parseChangeRef("https://github.com/Octo/App/pull/30")).toThrow(TicketRefError);
   });
 
   it.each([
@@ -59,22 +57,21 @@ describe("ticket and change refs", () => {
     "https://gitlab.com/o/r/issues/1",
     "http://github.com/o/r/issues/1",
     "https://github.com/-o/r/issues/1",
-  ])("refuses %s, with IssueRefError's message", (text) => {
-    expect(() => parseTicketRef(text)).toThrow(new IssueRefError(text));
+  ])("refuses %s, with TicketRefError's message", (text) => {
+    expect(() => parseTicketRef(text)).toThrow(new TicketRefError(text));
     expect(() => parseChangeRef(text)).toThrow(message(text));
-    expect(() => parseIssueRef(text)).toThrow(ShimError);
   });
 
-  it("keeps IssueRefError's message and name, the same class through the old module", () => {
+  it("keeps TicketRefError's message and name, the same class from src/refs.ts and src/github/refs.ts", () => {
     let caught: unknown;
     try {
       parseTicketRef("nope");
     } catch (error) {
       caught = error;
     }
-    expect(caught).toBeInstanceOf(ShimError);
+    expect(caught).toBeInstanceOf(GitHubTicketRefError);
     expect((caught as Error).message).toBe(message("nope"));
-    expect((caught as Error).name).toBe("IssueRefError");
+    expect((caught as Error).name).toBe("TicketRefError");
   });
 
   it("compares tickets and changes ignoring case", () => {
@@ -146,17 +143,5 @@ describe("path segments", () => {
         expect(segment).not.toContain("/");
       }
     }
-  });
-});
-
-describe("the IssueRef shim", () => {
-  it("converts to and from ticket and change refs", () => {
-    const issue = parseIssueRef("Octo/App#12");
-    expect(toTicketRef(issue)).toEqual(parseTicketRef("Octo/App#12"));
-    expect(fromTicketRef(toTicketRef(issue))).toEqual(issue);
-    expect(toChangeRef(issue)).toEqual(parseChangeRef("Octo/App#12"));
-    expect(fromChangeRef(toChangeRef(issue))).toEqual(issue);
-    expect(sameIssue(issue, parseIssueRef("octo/app#12"))).toBe(true);
-    expect(sameIssue(issue, parseIssueRef("octo/app#13"))).toBe(false);
   });
 });

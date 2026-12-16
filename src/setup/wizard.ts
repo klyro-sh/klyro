@@ -1,5 +1,4 @@
-import { IssueRefError } from "../github/refs.js";
-import { formatTicketRef, parseTicketRef } from "../refs.js";
+import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
 
 /**
  * The setup wizard `./zuke setup` runs: it walks a new owner through
@@ -302,7 +301,7 @@ async function trackStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
       parseTicketRef(value);
       return undefined;
     } catch (error) {
-      if (error instanceof IssueRefError) return error.message;
+      if (error instanceof TicketRefError) return error.message;
       throw error;
     }
   });

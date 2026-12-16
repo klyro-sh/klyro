@@ -17,7 +17,7 @@ import type { Env, KlyroPaths } from "../src/paths.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { createMcpServer, type McpWriteServices } from "../src/mcp/server.js";
 import { parseTicketRef } from "../src/refs.js";
-import { parseIssueRef } from "../src/tickets/ref.js";
+import { parseGitHubRef } from "../src/github/refs.js";
 import { trackKey } from "../src/tracks/service.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
@@ -79,7 +79,7 @@ async function withTrack(paths: KlyroPaths, keptRead: boolean): Promise<void> {
   await writeFile(join(paths.configDir, "tracks.json"), JSON.stringify({ version: 1, tracks: [{ ref: "o/r#1", addedAt: "2026-12-01T00:00:00.000Z", switches: {} }] }));
   if (!keptRead) return;
   const cache = new SearchCache({ dir: join(paths.cacheDir, "graphql"), clock: new FakeClock(), spacingMs: 0 });
-  await cache.search(trackKey(parseTicketRef("o/r#1")), async () => ({ tickets: [{ ref: parseIssueRef("o/lib#5") }] }));
+  await cache.search(trackKey(parseTicketRef("o/r#1")), async () => ({ tickets: [{ ref: parseGitHubRef("o/lib#5") }] }));
 }
 
 interface DoctorWorld {

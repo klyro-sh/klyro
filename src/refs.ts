@@ -9,6 +9,7 @@
  * as GitHub's: no provider prefix is syntax.
  */
 import { githubRefs } from "./github/refs.js";
+export { TicketRefError } from "./github/refs.js";
 
 export type ProviderId = "github";
 

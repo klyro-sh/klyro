@@ -274,7 +274,7 @@ describe("the docker sweep's session for a worktree path", () => {
       "/wt/o/r/012": { value: "klyro-worker-o-r-12-58f7d7" },
       "/wt/Zed/App/10": { value: "klyro-worker-zed-app-10-3e9409" },
       "/wt/a:b/r/1": {
-        threw: "IssueRefError",
+        threw: "TicketRefError",
         message: '"a:b/r#1" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link',
       },
     });

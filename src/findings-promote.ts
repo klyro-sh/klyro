@@ -2,12 +2,10 @@ import { createHash } from "node:crypto";
 import type { Clock } from "./clock.js";
 import { FINDING_ID, FINDINGS_LOCK, type FindingStore, type LoggedFinding, promoteLockFile } from "./findings.js";
 import { LockTimeoutError, withLock } from "./lock.js";
-import type { IssueRef } from "./tickets/ref.js";
-import { formatIssueRef, parseIssueRef, sameIssue, toTicketRef } from "./tickets/ref.js";
 import { dropUnsafe, hasUnsafeChar } from "./text.js";
 import type { TrackRegistry } from "./tracks/registry.js";
-import { formatTicketRef } from "./refs.js";
-import { githubParts } from "./github/refs.js";
+import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketRepo, ticketRepoKey } from "./refs.js";
+import { parseRepo } from "./github/refs.js";
 import { trackerFor, type Trackers } from "./tracker/registry.js";
 
 /**
@@ -95,20 +93,20 @@ class NoRetryError extends Error {}
 export async function promoteFinding(deps: PromoteDeps, id: string, trackText: string): Promise<Promoted> {
   if (deps.role === "worker") throw new Error("A worker records findings; the owner or the manager promotes them.");
   if (!FINDING_ID.test(id)) throw new Error(`${id} is not a finding; see klyro finding list`);
-  const track = parseIssueRef(trackText);
-  const trackName = formatIssueRef(track);
+  const track = parseTicketRef(trackText);
+  const trackName = formatTicketRef(track);
   const stuck = (issue: string, cause: string) =>
     new StuckError(`${id} is stuck on ${issue}: ${cause}; fix that and run again, or dismiss it with klyro finding dismiss ${id} --reason '…'`);
 
   // Step 1, no lock held: the track.
   const known = await deps.store.get(id);
   if (known === undefined) throw new Error(`${id} is not a finding; see klyro finding list`);
-  const pending = known.promoted?.at === undefined && known.promoted?.issue !== undefined && sameIssue(parseIssueRef(known.promoted.track), track) ? known.promoted.issue : undefined;
-  const entry = await deps.registry.get(toTicketRef(track));
-  const ofRepo = (ref: IssueRef) => `${ref.owner}/${ref.repo}`.toLowerCase() === known.repo;
+  const pending = known.promoted?.at === undefined && known.promoted?.issue !== undefined && sameTicket(parseTicketRef(known.promoted.track), track) ? known.promoted.issue : undefined;
+  const entry = await deps.registry.get(track);
+  const ofRepo = (ref: TicketRef) => ticketRepoKey(ref) === known.repo;
   if (entry === undefined || !ofRepo(track)) {
     if (pending !== undefined && ofRepo(track)) throw stuck(pending, `its track ${trackName} is no longer in tracks.json`);
-    const others = (await deps.registry.list()).filter((e) => ofRepo(githubParts(e.ref))).map((e) => formatTicketRef(e.ref));
+    const others = (await deps.registry.list()).filter((e) => ofRepo(e.ref)).map((e) => formatTicketRef(e.ref));
     throw new Error(`${trackName} is not a track of ${known.repo}; pick one of: ${others.length > 0 ? others.join(", ") : "none, add one with klyro track add"}`);
   }
   const again = `run klyro finding promote ${id} --track ${trackName} again`;
@@ -116,7 +114,7 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
   let closed: boolean;
   try {
     trackers = await deps.trackers();
-    closed = (await trackerFor(trackers, toTicketRef(track)).readTrack(toTicketRef(track), () => deps.clock.now())).closed;
+    closed = (await trackerFor(trackers, track).readTrack(track, () => deps.clock.now())).closed;
   } catch (error) {
     throw new Error(`${(error as Error).message}; ${again}`, { cause: error });
   }
@@ -143,7 +141,7 @@ async function promoteLocked(
   deps: PromoteDeps,
   trackers: Trackers,
   id: string,
-  track: IssueRef,
+  track: TicketRef,
   trackName: string,
   stuck: (issue: string, cause: string) => StuckError,
 ): Promise<Promoted> {
@@ -158,7 +156,7 @@ async function promoteLocked(
     }
     const current = finding.promoted;
     if (current !== undefined) {
-      const same = sameIssue(parseIssueRef(current.track), track);
+      const same = sameTicket(parseTicketRef(current.track), track);
       if (current.issue !== undefined && !same) {
         throw new Error(`${id} has an unfinished promotion: ${current.issue} on ${current.track}; run klyro finding promote ${id} --track ${current.track}`);
       }
@@ -169,7 +167,7 @@ async function promoteLocked(
     finding.promoted = fresh;
     return { ...fresh };
   });
-  const recordTrack = parseIssueRef(record.track);
+  const recordTrack = parseTicketRef(record.track);
   try {
     return await finish(deps, trackers, id, record, recordTrack, stuck);
   } catch (error) {
@@ -184,10 +182,10 @@ async function finish(
   trackers: Trackers,
   id: string,
   record: Promotion,
-  track: IssueRef,
+  track: TicketRef,
   stuck: (issue: string, cause: string) => StuckError,
 ): Promise<Promoted> {
-  const tracker = trackerFor(trackers, toTicketRef(track));
+  const tracker = trackerFor(trackers, track);
   let issue = record.issue;
   /** Reads the finding under the lock, and stops if it was dismissed meanwhile. */
   const stillOpen = async () => {
@@ -201,7 +199,7 @@ async function finish(
   let url = record.url;
   if (issue === undefined) {
     const finding = await stillOpen();
-    const repo = { owner: track.owner, repo: track.repo };
+    const repo = parseRepo(ticketRepo(track));
     const viewer = await tracker.owner();
     const earliest = Date.parse(record.startedAt) - SKEW_MS;
     const listed = await tracker.listOpenBy(repo, viewer, new Date(earliest).toISOString());
@@ -220,15 +218,15 @@ async function finish(
 
   // Step 5: link it to the record's track.
   await stillOpen();
-  const issueRef = parseIssueRef(issue);
-  const trackName = formatIssueRef(track);
-  if ((await deps.registry.get(toTicketRef(track))) === undefined) throw stuck(issue, `its track ${trackName} is no longer in tracks.json`);
-  if ((await tracker.readTrack(toTicketRef(track), () => deps.clock.now())).closed) throw stuck(issue, `its track ${trackName} is closed`);
-  const { parent } = await tracker.readTicket(toTicketRef(issueRef));
-  if (parent !== undefined && !sameIssue(githubParts(parent), track)) throw stuck(issue, `its parent is ${formatTicketRef(parent)}, not ${trackName}`);
+  const issueRef = parseTicketRef(issue);
+  const trackName = formatTicketRef(track);
+  if ((await deps.registry.get(track)) === undefined) throw stuck(issue, `its track ${trackName} is no longer in tracks.json`);
+  if ((await tracker.readTrack(track, () => deps.clock.now())).closed) throw stuck(issue, `its track ${trackName} is closed`);
+  const { parent } = await tracker.readTicket(issueRef);
+  if (parent !== undefined && !sameTicket(parent, track)) throw stuck(issue, `its parent is ${formatTicketRef(parent)}, not ${trackName}`);
   if (parent === undefined) {
     try {
-      await tracker.linkTicket(toTicketRef(track), toTicketRef(issueRef));
+      await tracker.linkTicket(track, issueRef);
     } catch (error) {
       if (isSubIssueLimit(error)) throw stuck(issue, `${trackName} has reached GitHub's sub-issue limit`);
       throw error;
