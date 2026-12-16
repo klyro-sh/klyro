@@ -173,7 +173,7 @@ function sgrHidden(params: string, state: Hidden): Hidden {
  * (SGR 2) or in the prompt suggestion's grey (palette 240) removed. The SGR
  * state carries across rows.
  */
-export function undimmedRows(screen: string): string[] {
+export function visibleRows(screen: string): string[] {
   let hidden: Hidden = { dim: false, grey: false };
   let out = "";
   for (const t of tokens(screen)) {
@@ -206,12 +206,12 @@ export function promptBox(screen: string): { readonly top: number; readonly bott
 }
 
 /**
- * The input box's text without dim characters: the rows strictly between its
+ * The input box's text without hidden characters (dim or palette 240): the rows strictly between its
  * rules, the prompt mark removed from the first, each row trimmed, empty rows
  * dropped, the rest joined with one space.
  */
 function boxText(screen: string, box: { readonly top: number; readonly bottom: number }): string {
-  const rows = undimmedRows(screen).slice(box.top + 1, box.bottom);
+  const rows = visibleRows(screen).slice(box.top + 1, box.bottom);
   const first = withoutPromptMark((rows[0] ?? "").trimStart());
   return [first, ...rows.slice(1)]
     .map((l) => l.trim())
@@ -233,7 +233,7 @@ export function typedPromptText(screen: string): string | undefined {
   return text;
 }
 
-/** Whether the input box's undimmed text starts like a menu option: a digit, a dot and a space. */
+/** Whether the input box's visible text starts like a menu option: a digit, a dot and a space. */
 export function boxShowsMenu(screen: string): boolean {
   const box = promptBox(screen);
   if (box === undefined) return false;
@@ -256,11 +256,11 @@ export function peekText(screen: string): string {
   const rows = screenRows(plainScreen(screen));
   const box = promptBox(screen);
   const menu = boxShowsMenu(screen);
-  const undimmed = box !== undefined && !menu ? undimmedRows(screen) : undefined;
+  const visible = box !== undefined && !menu ? visibleRows(screen) : undefined;
   const out = rows.map((row, i) => {
     const inBox = box !== undefined && i > box.top && i < box.bottom;
     if (!inBox) return printable(row);
-    return printable(undimmed?.[i] ?? row).trimEnd();
+    return printable(visible?.[i] ?? row).trimEnd();
   });
   let verdict: string;
   if (box === undefined) verdict = "Input box: not found on this screen.";

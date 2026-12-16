@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionActivity } from "../src/sessions/activity.js";
 import { classifyStall } from "../src/pipeline/watchdog.js";
-import { boxShowsMenu, peekText, plainScreen, promptBox, screenRows, typedPromptText, undimmedRows } from "../src/sessions/screen-redact.js";
+import { boxShowsMenu, peekText, plainScreen, promptBox, screenRows, typedPromptText, visibleRows } from "../src/sessions/screen-redact.js";
 import {
   DIM_NUMBERED_SCREEN,
   DIM_PREFIX_SCREEN,
@@ -59,7 +59,7 @@ describe("plainScreen", () => {
   });
 });
 
-describe("undimmedRows", () => {
+describe("visibleRows", () => {
   it.each<[string, string[]]>([
     ["x\x1b[2my\x1b[22mz", ["xz"]],
     ["\x1b[2ma\nb\x1b[0mc", ["", "c"]],
@@ -85,7 +85,7 @@ describe("undimmedRows", () => {
     ["\x1b[48;5;240mk", ["k"]],
     ["\x1b[38;5;240ma\x1b[48;5;2mb", [""]],
   ])("reads %j as %j", (screen, rows) => {
-    expect(undimmedRows(screen)).toEqual(rows);
+    expect(visibleRows(screen)).toEqual(rows);
   });
 });
 
