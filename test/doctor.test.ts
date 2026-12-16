@@ -168,6 +168,11 @@ describe("runDoctor", () => {
 
     expect(await check()).toEqual({ name: "key exchange", status: "ok", detail: `https://${host}:8443: TLSv1.3, X25519MLKEM768 (hybrid ML-KEM)` });
     expect(probed).toEqual([[host, 8443]]);
+    // The remote and key exchange checks share one tailscale status read per doctor run.
+    const statusReads = () => run.calls.filter((c) => c.program === "tailscale" && c.args[0] === "status").length;
+    const before = statusReads();
+    await runDoctor(d);
+    expect(statusReads() - before).toBe(1);
 
     answer = async () => ({ protocol: "TLSv1.3", group: "X25519" });
     const classical = await check();

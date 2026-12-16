@@ -32,8 +32,8 @@ import { safeText } from "./text.js";
 import { ClerkStateStore, healthStalls } from "./pipeline/state.js";
 import { stallLine } from "./pipeline/watchdog.js";
 import { claudeProjectsDir, readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
-import { backendUrl, checkServe, ServeRecordStore } from "./remote/serve.js";
-import { Tailscale } from "./remote/tailscale.js";
+import { backendUrl, checkServe, type ServeRecord, ServeRecordStore } from "./remote/serve.js";
+import { Tailscale, type TailscaleSelf } from "./remote/tailscale.js";
 import { judgeKeyExchange, type KeyExchange, probeKeyExchange } from "./remote/key-exchange.js";
 import { RemoteKeyStore } from "./decisions/remote-keys.js";
 import { actionFix, type CheckFix, configCommand } from "./web/shared-admin.js";
@@ -92,6 +92,7 @@ const TOOLS: ReadonlyArray<readonly [string, string, string]> = [
 
 /** Runs every setup check. Never throws: a check that errors reports `fail`. */
 export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
+  const remote = remoteReads(deps);
   const checks: Array<Promise<CheckResult>> = [
     guard("node", async () => checkNode(deps.nodeVersion)),
     guard("platform", async () => {
@@ -163,8 +164,8 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("disk", () => checkDisk(deps)),
     guard("sessions", () => checkRestore(deps)),
     guard("stalls", () => checkStalls(deps)),
-    guard("remote", () => checkRemote(deps)),
-    guard("key exchange", () => checkKeyExchange(deps)),
+    guard("remote", () => checkRemote(deps, remote)),
+    guard("key exchange", () => checkKeyExchange(deps, remote)),
     checkGitHub(deps),
     guard("branch protection", () => checkBranchProtection(deps)),
     guard("checks app", () => checkChecksApp(deps)),
@@ -172,12 +173,27 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
   return Promise.all(checks);
 }
 
+/** What the remote and key exchange checks both read, each read at most once per doctor run, and only when a check asks. */
+interface RemoteReads {
+  record(): Promise<ServeRecord | undefined>;
+  self(): Promise<TailscaleSelf>;
+}
+
+function remoteReads(deps: DoctorDeps): RemoteReads {
+  let record: Promise<ServeRecord | undefined> | undefined;
+  let self: Promise<TailscaleSelf> | undefined;
+  return {
+    record: () => (record ??= new ServeRecordStore(join(deps.paths.stateDir, "remote-serve.json")).read()),
+    self: () => (self ??= new Tailscale(deps.run).self()),
+  };
+}
+
 /**
  * Remote access (SPEC "Remote access"): with it on, Klyro's route must be in
  * tailscale serve as setup added it, pointing at Klyro, with funnel off.
  * Nothing runs while remote access is off.
  */
-async function checkRemote(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
+async function checkRemote(deps: DoctorDeps, reads: RemoteReads): Promise<Omit<CheckResult, "name">> {
   let remote;
   try {
     remote = (await loadConfig(deps.paths.configFile)).config.remote;
@@ -185,11 +201,11 @@ async function checkRemote(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
     return { status: "ok", detail: "see the config check" };
   }
   if (!remote.enabled || remote.login === null) return { status: "ok", detail: "off" };
-  const record = await new ServeRecordStore(join(deps.paths.stateDir, "remote-serve.json")).read();
+  const record = await reads.record();
   const tailscale = new Tailscale(deps.run);
   let health;
   try {
-    const [self, status] = await Promise.all([tailscale.self(), tailscale.serveStatus()]);
+    const [self, status] = await Promise.all([reads.self(), tailscale.serveStatus()]);
     health = checkServe(status, record, self.dnsName, backendUrl(remote.port));
   } catch (error) {
     return { status: "warn", detail: `remote access is on, but Tailscale could not be read: ${(error as Error).message}` };
@@ -209,7 +225,7 @@ async function checkRemote(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
  * it as a client, with certificate checks on, and reads the group. It never
  * fails: anything that stops it from probing is the remote check's to report.
  */
-async function checkKeyExchange(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
+async function checkKeyExchange(deps: DoctorDeps, reads: RemoteReads): Promise<Omit<CheckResult, "name">> {
   let remote;
   try {
     remote = (await loadConfig(deps.paths.configFile)).config.remote;
@@ -220,8 +236,8 @@ async function checkKeyExchange(deps: DoctorDeps): Promise<Omit<CheckResult, "na
   let host;
   let port;
   try {
-    const record = await new ServeRecordStore(join(deps.paths.stateDir, "remote-serve.json")).read();
-    host = record === undefined ? "" : (await new Tailscale(deps.run).self()).dnsName;
+    const record = await reads.record();
+    host = record === undefined ? "" : (await reads.self()).dnsName;
     port = record?.port;
   } catch {
     return { status: "ok", detail: "not checked: see the remote check" };
