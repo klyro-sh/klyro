@@ -2138,3 +2138,14 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(section(spec, "### Session watch", "\n### ")).toContain("raises a `review-stuck` PR to the owner");
   });
 });
+
+describe("the manager playbook on the input box", () => {
+  it("tells the manager what peek's Input box line means in the stall row and once in Answering workers", async () => {
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    const row = manager.split("\n").find((r) => r.startsWith("| `stall` |")) ?? "";
+    for (const phrase of ["Input box: text typed and not sent.", "Input box: nothing typed.", "klyro session choose"]) expect(row, phrase).toContain(phrase);
+    const start = manager.indexOf("## Answering workers");
+    const answering = manager.slice(start, manager.indexOf("\n## ", start + 1));
+    expect(answering.split("Input box:").length - 1).toBe(1);
+  });
+});

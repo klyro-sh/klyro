@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { type Runner, runProcess } from "../src/exec.js";
@@ -16,6 +16,8 @@ import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import type { KlyroPaths } from "../src/paths.js";
+import { peekText } from "../src/sessions/screen-redact.js";
+import { DIM_SCREEN } from "./screen-fixtures.js";
 
 describe("Tmux", () => {
   it("starts a detached session on Klyro's own server, running the command without a shell", async () => {
@@ -197,6 +199,23 @@ describe("SessionService", () => {
     expect(listed).toBe(0);
   });
 
+  it("captures a session's screen without styles by default, and with them when asked", async () => {
+    const { svc, tmux } = await service();
+    await svc.startWorker(ticket, { prompt: "go" });
+    const calls: unknown[][] = [];
+    tmux.capture = async (...args: unknown[]) => {
+      calls.push(args);
+      return "screen";
+    };
+    expect(await svc.capture(W, 40)).toBe("screen");
+    expect(await svc.capture(W, 40, { styles: true })).toBe("screen");
+    // Finding the session reads its whole screen too; keep only the peek's reads.
+    expect(calls.filter((c) => c[1] === 40)).toEqual([
+      [W, 40, undefined],
+      [W, 40, { styles: true }],
+    ]);
+  });
+
   it("keeps the machine awake while a session works, and records what Klyro types so it is not taken for the owner", async () => {
     const { svc, tmux, stateDir } = await service({}, { keepAwake: (argv) => ["/usr/bin/caffeinate", "-i", ...argv] });
     await svc.startWorker(ticket, { prompt: "go" });
@@ -321,11 +340,11 @@ describe("SessionService", () => {
     await off.svc.startWorker(ticket, { prompt: "go" });
     const file = join(off.stateDir, "sessions", W, "settings.json");
     expect(off.tmux.sessions.get(W)?.options.command.slice(-4)).toEqual(["--settings", file, "--", "go"]);
-    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ disableAgentView: true, remoteControlAtStartup: false });
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ disableAgentView: true, promptSuggestionEnabled: false, env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" }, remoteControlAtStartup: false });
 
     const least = await service({ sessions: { sandbox: { enabled: false }, worker: { autoCompactPercent: null, remoteControl: "owner" } } }, { sandbox });
     await least.svc.startWorker(ticket, { prompt: "go" });
-    expect(JSON.parse(await readFile(join(least.stateDir, "sessions", W, "settings.json"), "utf8"))).toEqual({ disableAgentView: true });
+    expect(JSON.parse(await readFile(join(least.stateDir, "sessions", W, "settings.json"), "utf8"))).toEqual({ disableAgentView: true, promptSuggestionEnabled: false, env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" } });
   });
 
   describe("role settings", () => {
@@ -342,24 +361,24 @@ describe("SessionService", () => {
 
     it("compacts a manager at 50% and starts workers and the triage with Remote Control off by default", async () => {
       const { manager, worker, triage } = await started({});
-      expect(manager.env).toEqual({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "50" });
+      expect(manager.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "50" });
       expect(manager).not.toHaveProperty("remoteControlAtStartup");
       for (const settings of [worker, triage]) {
         expect(settings.remoteControlAtStartup).toBe(false);
-        expect(settings).not.toHaveProperty("env");
+        expect(settings.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" });
       }
     });
 
     it("never gives the triage the manager's values", async () => {
       const { triage } = await started({ manager: { autoCompactPercent: 70, remoteControl: "owner" } });
       expect(triage.remoteControlAtStartup).toBe(false);
-      expect(triage).not.toHaveProperty("env");
+      expect(triage.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" });
     });
 
     it("writes each role's own percentage, and none for null", async () => {
       const { manager, worker } = await started({ manager: { autoCompactPercent: null }, worker: { autoCompactPercent: 80 } });
-      expect(manager).not.toHaveProperty("env");
-      expect(worker.env).toEqual({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80" });
+      expect(manager.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" });
+      expect(worker.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80" });
     });
   });
 
@@ -624,6 +643,36 @@ describe("klyro session commands", () => {
     await program.parseAsync(["node", "klyro", "session", "list"]);
     expect(output).toMatch(/No sessions/);
     await expect(program.parseAsync(["node", "klyro", "session", "start", "boss", "o/r#1"])).rejects.toThrow(/manager or worker/);
+  });
+});
+
+describe("klyro session peek", () => {
+  it("captures with styles and prints the peek text with one newline", async () => {
+    const calls: unknown[][] = [];
+    const spy = vi.spyOn(SessionService.prototype, "capture").mockImplementation(async (...args: unknown[]) => {
+      calls.push(args);
+      return DIM_SCREEN;
+    });
+    try {
+      let output = "";
+      const program = buildProgram({
+        env: {},
+        paths: await tempPaths(),
+        run: fakeRunner(() => undefined).run,
+        out: (text) => {
+          output += text;
+        },
+        fail: () => {},
+        interactive: async () => 0,
+        clock: new FakeClock(),
+      });
+      program.exitOverride();
+      await program.parseAsync(["node", "klyro", "session", "peek", "s1", "--lines", "30"]);
+      expect(calls).toEqual([["s1", 30, { styles: true }]]);
+      expect(output).toBe(`${peekText(DIM_SCREEN)}\n`);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

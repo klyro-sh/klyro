@@ -242,10 +242,11 @@ describe("buildSessionSettings", () => {
 
   it("gives a manager or the triage the deny rules and their role settings, without a sandbox", () => {
     const manager = buildSessionSettings({ ...base, role: "manager", sandbox: false, failIfUnavailable: false, autoCompactPercent: 50, remoteControl: "owner" });
-    expect(Object.keys(manager).sort()).toEqual(["disableAgentView", "env", "permissions"]);
-    expect(manager.env).toEqual({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "50" });
+    expect(Object.keys(manager).sort()).toEqual(["disableAgentView", "env", "permissions", "promptSuggestionEnabled"]);
+    expect(manager.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "50" });
     const triage = buildSessionSettings({ ...base, role: "triage", sandbox: false, failIfUnavailable: false, autoCompactPercent: null, remoteControl: "off" });
-    expect(Object.keys(triage).sort()).toEqual(["disableAgentView", "permissions", "remoteControlAtStartup"]);
+    expect(Object.keys(triage).sort()).toEqual(["disableAgentView", "env", "permissions", "promptSuggestionEnabled", "remoteControlAtStartup"]);
+    expect(triage.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" });
     expect(triage.remoteControlAtStartup).toBe(false);
   });
 
@@ -253,21 +254,43 @@ describe("buildSessionSettings", () => {
     const worker = { ...base, role: "worker", failIfUnavailable: true, remoteControl: "off" } as const;
     const plain = buildSessionSettings({ ...worker, sandbox: true });
     expect(plain.remoteControlAtStartup).toBe(false);
-    expect(plain).not.toHaveProperty("env");
+    expect(plain.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" });
     for (const sandbox of [true, false]) {
       const settings = buildSessionSettings({ ...worker, sandbox, autoCompactPercent: 80 });
       expect((settings.permissions as { deny: string[] }).deny.length).toBeGreaterThan(0);
       expect(settings.remoteControlAtStartup).toBe(false);
-      expect(settings.env).toEqual({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80" });
+      expect(settings.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80" });
       if (sandbox) expect(settings.sandbox).toMatchObject({ enabled: true });
       else expect(settings).not.toHaveProperty("sandbox");
     }
   });
 
   it("keeps every session out of Claude Code's background daemon, whatever the role sets", () => {
-    expect(buildBaseSettings({ autoCompactPercent: null, remoteControl: "owner" })).toEqual({ disableAgentView: true });
+    expect(buildBaseSettings({ autoCompactPercent: null, remoteControl: "owner" })).toEqual({
+      disableAgentView: true,
+      promptSuggestionEnabled: false,
+      env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" },
+    });
     for (const role of ["manager", "worker", "triage"] as const) {
       expect(buildSessionSettings({ ...base, role, sandbox: role === "worker", failIfUnavailable: true }).disableAgentView).toBe(true);
+    }
+  });
+});
+
+describe("prompt suggestions", () => {
+  it("turns Claude Code's prompt suggestions off in every session, by setting and by variable, beside the auto-compact override", () => {
+    for (const autoCompactPercent of [null, 70] as const) {
+      const extra = autoCompactPercent === null ? {} : { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "70" };
+      const settingsList = [
+        buildBaseSettings({ autoCompactPercent, remoteControl: "owner" }),
+        ...(["manager", "worker", "triage"] as const).flatMap((role) =>
+          [true, false].map((sandbox) => buildSessionSettings({ ...base, role, sandbox, failIfUnavailable: sandbox, autoCompactPercent })),
+        ),
+      ];
+      for (const settings of settingsList) {
+        expect(settings.promptSuggestionEnabled).toBe(false);
+        expect(settings.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false", ...extra });
+      }
     }
   });
 });

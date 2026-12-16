@@ -11,7 +11,7 @@ import type { SessionActivity } from "../sessions/activity.js";
 import { API_ERRORS, type ApiErrorWord } from "../sessions/api-errors.js";
 import { restartPrompt, RETRY_WAITS_MS } from "../sessions/failures.js";
 import type { SessionRestore } from "../sessions/restore.js";
-import { plainScreen, promptBox, screenRows, undimmedRows, withoutPromptMark } from "../sessions/screen-redact.js";
+import { plainScreen, screenRows, typedPromptText } from "../sessions/screen-redact.js";
 import type { ResumeOutcome, SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
 import { parseTicketRef } from "../refs.js";
@@ -78,25 +78,6 @@ function bottom(screen: string | undefined, n: number): string {
 
 function lastNonBlank(screen: string | undefined, n: number): string {
   return screen === undefined ? "" : screenRows(plainScreen(screen)).filter((l) => l.trim() !== "").slice(-n).join("\n");
-}
-
-/**
- * The text typed and not sent in the input box, or undefined for an empty
- * box, Claude Code's placeholder, dim suggestion text or a menu option. Used
- * only to decide: it is never stored, shown or sent.
- */
-export function typedPromptText(screen: string): string | undefined {
-  const box = promptBox(screen);
-  if (box === undefined) return undefined;
-  const rows = undimmedRows(screen).slice(box.top + 1, box.bottom);
-  const first = withoutPromptMark((rows[0] ?? "").trimStart());
-  const text = [first, ...rows.slice(1)]
-    .map((l) => l.trim())
-    .filter((l) => l !== "")
-    .join(" ")
-    .trim();
-  if (text === "" || text.startsWith('Try "') || /^[0-9]\. /.test(text)) return undefined;
-  return text;
 }
 
 /** Whether the session should be working now: a worker on its ticket, or a manager with events to handle. */

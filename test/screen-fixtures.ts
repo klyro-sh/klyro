@@ -29,3 +29,11 @@ export const DIM_SCREEN = screen(`${ESC}[39m${CHEVRON}${NBSP}${ESC}[2m${SUGGESTI
 export const TYPED_SCREEN = screen(`${ESC}[39m${CHEVRON}${NBSP}${SUGGESTION}${ESC}[0m${" ".repeat(20)}`);
 /** An empty box with no suggestion. */
 export const EMPTY_SCREEN = screen(`${ESC}[39m${CHEVRON}${NBSP}${" ".repeat(40)}`);
+/** Undimmed `abc` typed, then a dim suggestion after it. */
+export const MIXED_SCREEN = screen(`${ESC}[39m${CHEVRON}${NBSP}abc${ESC}[2m${SUGGESTION}${ESC}[0m${" ".repeat(20)}`);
+/** A menu in the box: `1. Yes` undimmed on the prompt row, `2. No` dim on the next. */
+export const MENU_SCREEN = [TOP, `${ESC}[39m${CHEVRON}${NBSP}1. Yes`, `  ${ESC}[2m2. No${ESC}[0m`, BOTTOM, ...STATUS, "", ""].join("\n");
+/** A dim `1. ` then undimmed `abc`: typed text, not a menu. */
+export const DIM_PREFIX_SCREEN = screen(`${ESC}[39m${CHEVRON}${NBSP}${ESC}[2m1. ${ESC}[0mabc${" ".repeat(20)}`);
+/** Only a dim numbered suggestion: nothing typed, not a menu. */
+export const DIM_NUMBERED_SCREEN = screen(`${ESC}[39m${CHEVRON}${NBSP}${ESC}[2m1. do it${ESC}[0m${" ".repeat(20)}`);

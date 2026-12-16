@@ -10,6 +10,7 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
 import { type Role, SessionRegistry } from "../sessions/registry.js";
 import { SessionError, type SessionView } from "../sessions/service.js";
+import { peekText } from "../sessions/screen-redact.js";
 import { activityText } from "../web/shared.js";
 import { GH_CREDENTIALS, guardRepo, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import type { CommandIo } from "./tracks.js";
@@ -90,8 +91,9 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
     .action(async (name: string, options: { lines: string }) => {
       const lines = Number(options.lines);
       if (!Number.isInteger(lines) || lines < 1) throw new Error("--lines must be a whole number above 0");
-      // The screen is the session's own output, shown as it is, like attach does.
-      io.out(await (await service()).capture(name, lines));
+      // The session's own output, read with its styles so dim suggestion text
+      // in the input box is left out, then one line on what the box holds.
+      io.out(`${peekText(await (await service()).capture(name, lines, { styles: true }))}\n`);
     });
 
   session

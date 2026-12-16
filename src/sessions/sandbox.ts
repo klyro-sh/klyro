@@ -73,6 +73,14 @@ import type { Role } from "./registry.js";
  *   which move a running session into Claude Code's own daemon and end the
  *   process in its terminal.
  *   https://code.claude.com/docs/en/agent-view
+ * - `promptSuggestionEnabled: false` and the `env` variable
+ *   `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false` turn off Claude Code's
+ *   prompt suggestions: the guess at the next message drawn dim in the input
+ *   box, which a reader of the screen can take for typed text. The variable
+ *   (Claude Code v2.1.238 or later) overrides the setting, so both are set.
+ *   https://code.claude.com/docs/en/settings-reference#promptsuggestionenabled
+ *   https://code.claude.com/docs/en/env-vars
+ *   https://code.claude.com/docs/en/interactive-mode.md#prompt-suggestions
  *
  * The sandbox leaves `gh`'s and git-over-HTTPS credentials readable by
  * default, and the macOS Keychain is not covered at all. Klyro denies
@@ -276,14 +284,19 @@ export interface BaseSettingsInput {
 
 /**
  * The Claude Code settings every session gets, sandbox or not: what its role
- * sets, and `disableAgentView`, which keeps it in its tmux window. A session
+ * sets, prompt suggestions off, and `disableAgentView`, which keeps it in its
+ * tmux window. A session
  * moved to Claude Code's background daemon works on while Klyro sees it
  * exited, and a second one then starts for the same track or ticket.
  */
 export function buildBaseSettings({ autoCompactPercent, remoteControl }: BaseSettingsInput): Record<string, unknown> {
   return {
     disableAgentView: true,
-    ...(autoCompactPercent !== null ? { env: { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(autoCompactPercent) } } : {}),
+    promptSuggestionEnabled: false,
+    env: {
+      CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false",
+      ...(autoCompactPercent !== null ? { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(autoCompactPercent) } : {}),
+    },
     ...(remoteControl === "off" ? { remoteControlAtStartup: false } : {}),
   };
 }

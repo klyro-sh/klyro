@@ -20,13 +20,12 @@ import {
   stallLine,
   STALL_CAUSES,
   type StallInput,
-  typedPromptText,
   watchStalls,
 } from "../src/pipeline/watchdog.js";
 import { LockTimeoutError } from "../src/lock.js";
 import type { SessionActivity } from "../src/sessions/activity.js";
 import { restartPrompt } from "../src/sessions/failures.js";
-import { promptBox } from "../src/sessions/screen-redact.js";
+import { promptBox, typedPromptText } from "../src/sessions/screen-redact.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
 import type { ResumeOutcome, ResumeStart, SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";

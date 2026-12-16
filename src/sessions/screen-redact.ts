@@ -1,7 +1,10 @@
 /**
- * Reading a session's screen for the stall watchdog: where Claude Code's
- * input box is, the screen without its escape codes, and its rows without the
- * text drawn dim. Nothing here shows screen text to the owner.
+ * Reading a session's screen: where Claude Code's input box is, the screen
+ * without its escape codes, its rows without the text drawn dim, and whether
+ * the box holds typed text or a menu. It serves the stall watchdog, which
+ * shows no screen text, and `peekText` for `klyro session peek`, which shows
+ * the screen to the session that runs it, with dim text in the input box left
+ * out.
  */
 
 /** A trimmed line of 10 or more U+2500 and nothing else: the prompt box's border. */
@@ -179,4 +182,69 @@ export function promptBox(screen: string): { readonly top: number; readonly bott
     return undefined;
   }
   return undefined;
+}
+
+/**
+ * The input box's text without dim characters: the rows strictly between its
+ * rules, the prompt mark removed from the first, each row trimmed, empty rows
+ * dropped, the rest joined with one space.
+ */
+function boxText(screen: string, box: { readonly top: number; readonly bottom: number }): string {
+  const rows = undimmedRows(screen).slice(box.top + 1, box.bottom);
+  const first = withoutPromptMark((rows[0] ?? "").trimStart());
+  return [first, ...rows.slice(1)]
+    .map((l) => l.trim())
+    .filter((l) => l !== "")
+    .join(" ")
+    .trim();
+}
+
+/**
+ * The text typed and not sent in the input box, or undefined for an empty
+ * box, Claude Code's placeholder, dim suggestion text or a menu option. Used
+ * only to decide: it is never stored, shown or sent.
+ */
+export function typedPromptText(screen: string): string | undefined {
+  const box = promptBox(screen);
+  if (box === undefined) return undefined;
+  const text = boxText(screen, box);
+  if (text === "" || text.startsWith('Try "') || /^[0-9]\. /.test(text)) return undefined;
+  return text;
+}
+
+/** Whether the input box's undimmed text starts like a menu option: a digit, a dot and a space. */
+export function boxShowsMenu(screen: string): boolean {
+  const box = promptBox(screen);
+  if (box === undefined) return false;
+  return /^[0-9]\. /.test(boxText(screen, box));
+}
+
+/** A row with a tab as one space and every other C0 control, DEL and C1 control removed. */
+function printable(row: string): string {
+  return row.replace(/\t/g, " ").replace(/[\x00-\x1f\x7f-\x9f]/g, "");
+}
+
+/**
+ * The screen for `klyro session peek`, from a capture with SGR codes (`-e`):
+ * its rows without escape codes or control bytes, with dim text inside the
+ * input box left out unless the box shows a menu, then one `Input box:` line
+ * that says whether the box holds typed text, a menu or nothing. No trailing
+ * newline.
+ */
+export function peekText(screen: string): string {
+  const rows = screenRows(plainScreen(screen));
+  const box = promptBox(screen);
+  const menu = boxShowsMenu(screen);
+  const undimmed = box !== undefined && !menu ? undimmedRows(screen) : undefined;
+  const out = rows.map((row, i) => {
+    const inBox = box !== undefined && i > box.top && i < box.bottom;
+    if (!inBox) return printable(row);
+    return printable(undimmed?.[i] ?? row).trimEnd();
+  });
+  let verdict: string;
+  if (box === undefined) verdict = "Input box: not found on this screen.";
+  else if (typedPromptText(screen) !== undefined) verdict = "Input box: text typed and not sent.";
+  else if (menu) verdict = "Input box: shows a menu, not typed text.";
+  else verdict = "Input box: nothing typed.";
+  return [...out, verdict].join("\n");
 }
