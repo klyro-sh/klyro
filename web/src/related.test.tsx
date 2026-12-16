@@ -70,12 +70,15 @@ describe("RelatedBar", () => {
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
-  it("shows a missing link as text with its reason", () => {
+  it("shows a missing link as text with its reason on screen", () => {
     const { container } = render(<RelatedBar label="Related" links={[{ kind: "change", label: "PR", missing: "no PR yet" }]} />);
     expect(container.querySelector("a")).toBeNull();
     const span = container.querySelector("span.related-missing");
     expect(span?.getAttribute("title")).toBe("no PR yet");
     expect(span?.textContent).toBe("PR (no PR yet)");
+    // The reason is on screen for every owner, touch screens included, not hidden for screen readers only.
+    expect(span?.querySelector(".sr-only")).toBeNull();
+    expect(span?.children.length).toBe(0);
   });
 
   it("renders no link for any hostile href", () => {

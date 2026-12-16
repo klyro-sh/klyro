@@ -38,7 +38,7 @@ function isApi(href: string): boolean {
   }
 }
 
-/** A row of what an item links to. Klyro routes load in this tab (a session's opens its terminal), https links open in a new tab, and a missing or unsafe link shows as text with its reason. */
+/** A row of what an item links to. Klyro routes load in this tab (a session's opens its terminal), https links open in a new tab, and a missing or unsafe link shows as muted text with its reason, on screen and in its title. */
 export function RelatedBar({ links, label, className }: { links: readonly RelatedLink[] | undefined; label: string; className?: string | undefined }) {
   if (links === undefined || links.length === 0) return null;
   return (
@@ -49,8 +49,7 @@ export function RelatedBar({ links, label, className }: { links: readonly Relate
           <li key={i}>
             {t.open === "none" ? (
               <span className="related-missing" title={t.reason}>
-                {link.label}
-                <span className="sr-only"> ({t.reason})</span>
+                {link.label} ({t.reason})
               </span>
             ) : t.open === "app" ? (
               <a href={t.href}>{link.label}</a>
