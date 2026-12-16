@@ -2,6 +2,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { lstat, readdir, readFile, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path";
 import { z } from "zod";
+import { isEntryFile } from "../changelog.js";
 import { type After, type Clock, realAfter, systemClock } from "../clock.js";
 import type { Runner, RunResult } from "../exec.js";
 import { safeText } from "../text.js";
@@ -11,9 +12,9 @@ import { jsonProblem, schemaProblems } from "./problems.js";
 /**
  * The revert check (SPEC "Quality gate", Proof): `klyro prove` runs the repo's
  * test command at the PR's head, where it must pass, then with the PR's
- * non-test files put back to the merge base and its test files kept, where it
- * must fail. Plain code, no model. It runs in the worker's own worktree,
- * inside its sandbox, and puts every file back however it ends: a journal in
+ * non-test files other than changelog entries put back to the merge base and
+ * its test files kept, where it must fail. Plain code, no model. It runs in
+ * the worker's own worktree, inside its sandbox, and puts every file back however it ends: a journal in
  * the worktree's git folder lets the next run undo a run that was killed.
  */
 
@@ -87,10 +88,11 @@ export function parseRawDiff(text: string): ChangedFile[] {
   return files;
 }
 
-/** Sorts changed files into tests and reverted: the `tests` globs when the settings have them, `isTestPath` otherwise. */
+/** Sorts changed files into tests and reverted: the `tests` globs when the settings have them, `isTestPath` otherwise; changelog entries (`isEntryFile`) are in neither list. */
 export function classify(files: readonly ChangedFile[], tests: readonly string[] | undefined): Classification {
   const isTest = (path: string) => (tests === undefined ? isTestPath(path) : tests.some((glob) => matchesGlob(path, glob)));
-  return { tests: files.filter((f) => isTest(f.path)), reverted: files.filter((f) => !isTest(f.path)) };
+  const sorted = files.filter((f) => !isEntryFile(f.path));
+  return { tests: sorted.filter((f) => isTest(f.path)), reverted: sorted.filter((f) => !isTest(f.path)) };
 }
 
 /** Why the proof is skipped, in the brief's order, or undefined when it runs. */

@@ -17,6 +17,7 @@ import {
   parseRawDiff,
   type ProofPlan,
   proofPlan,
+  proofRefusal,
   type ProofResult,
   prove,
   type ProveDeps,
@@ -210,6 +211,7 @@ describe("klyro prove", () => {
       [{ ...baseFiles(), "package-lock.json": "{}\n" }, { "README.md": "new\n", "package-lock.json": "{ }\n" }, "the PR adds or changes no test file"],
       [{ ...baseFiles(), "test/old.test.txt": "x\n" }, { "test/old.test.txt": null }, "the PR adds or changes no test file"],
       [baseFiles(), { "test/a.test.txt": "a\n" }, "the PR changes only test files, so there is nothing to revert"],
+      [baseFiles(), { "test/a.test.txt": "a\n", "changes/x.md": "---\ntype: fix\n---\nx\n" }, "the PR changes only test files, so there is nothing to revert"],
     ];
     for (const [baseSet, change, reason] of cases) {
       const base = await pr(baseSet, change);
@@ -585,6 +587,48 @@ describe("the proof's shared rules", () => {
       `- Files reverted to ccccccc: 12 (${reverted.slice(0, 10).map((f) => f.path).join(", ")} and 2 more)`,
       "- Runs: head exit 0 in 12 s; without the change exit 1 in 600 s, timed out",
     ]);
+  });
+
+  it("leaves changelog entries out of both lists", () => {
+    const test = { path: "test/a.test.ts", status: "A" as const };
+    const entry = { path: "changes/x.md", status: "A" as const };
+    expect(skipReason(classify([test, entry], undefined))).toBe("the PR changes only test files, so there is nothing to revert");
+    const both = classify([{ path: "src/a.ts", status: "M" }, { path: "test/a.test.ts", status: "M" }, entry], undefined);
+    expect(both.reverted).toEqual([{ path: "src/a.ts", status: "M" }]);
+    expect(both.tests).toEqual([{ path: "test/a.test.ts", status: "M" }]);
+    expect(skipReason(classify([entry], undefined))).toBe("the PR adds or changes no test file");
+    const globbed = classify([test, entry], ["test/**", "**/*.md"]);
+    expect(globbed.tests).toEqual([test]);
+    expect(globbed.reverted).toEqual([]);
+  });
+
+  it("still reverts files in changes/ that are not entries", () => {
+    for (const path of ["changes/README.md", "changes/sub/x.md", "changes/x.txt"]) {
+      const c = classify([{ path: "test/a.test.ts", status: "A" }, { path, status: "M" }], undefined);
+      expect(c.reverted.map((f) => f.path)).toEqual([path]);
+      expect(skipReason(c)).toBeUndefined();
+    }
+  });
+
+  it("plans a run without the changelog entry, and refuses an older result that reverted it", async () => {
+    const base = await pr({ ...baseFiles(), "src/a.ts": "a\n", "test/a.test.ts": "t\n" }, { "src/a.ts": "b\n", "test/a.test.ts": "u\n", "changes/x.md": "---\ntype: fix\n---\nx\n" });
+    const plan = await planOf(base);
+    expect(plan.kind).toBe("run");
+    if (plan.kind !== "run") return;
+    expect(plan.classes.reverted.map((f) => f.path)).toEqual(["src/a.ts"]);
+    const result = (reverted: string[]): ProofResult => ({
+      version: 1,
+      head: "a".repeat(40),
+      mergeBase: "c".repeat(40),
+      base,
+      command: ["node", "check.mjs"],
+      tests: ["test/a.test.ts"],
+      reverted,
+      outcome: "proved",
+      runs: { head: { code: 0, timedOut: false, seconds: 1 }, reverted: { code: 1, timedOut: false, seconds: 1 } },
+    });
+    expect(proofRefusal(result(["src/a.ts", "changes/x.md"]), plan)).toContain("differ from git's");
+    expect(proofRefusal(result(["src/a.ts"]), plan)).toBeUndefined();
   });
 });
 
