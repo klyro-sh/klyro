@@ -2,7 +2,7 @@ import type { RepoAccess } from "../codehost/access.js";
 
 /** origin as Klyro may print it: userinfo that can hold a password becomes `***`, control and invisible characters become `?`, and it is cut to 200 characters. */
 export function printableOrigin(origin: string): string {
-  const hidden = origin.includes("://") ? origin.replace(/(:\/\/)[\s\S]*@/, "$1***@") : origin.replace(/^[^\s/@]*:[\s\S]*@/, "***@");
+  const hidden = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(origin) ? origin.replace(/(:\/\/)[\s\S]*@/, "$1***@") : origin.replace(/^[^\s/@]*:[\s\S]*@/, "***@");
   const shown = hidden.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, "?");
   return shown.length > 200 ? `${shown.slice(0, 200)}\u2026` : shown;
 }

@@ -80,6 +80,7 @@ describe("printableOrigin", () => {
       ["ssh://user:fake-test-token@evil.example/o/r.git", "ssh://***@evil.example/o/r.git"],
       ["x-access-token:fake-test-token@evil.example:o/r.git", "***@evil.example:o/r.git"],
       ["x-access-token:fake/test token@evil.example:o/r.git", "***@evil.example:o/r.git"],
+      ["x-access-token:fake-test-token@evil.example:o/r.git?u=https://h", "***@evil.example:o/r.git?u=https://h"],
       ["https://evil.example/o/r.git", "https://evil.example/o/r.git"],
       ["git@gitlab.com:o/r.git", "git@gitlab.com:o/r.git"],
       ["ext::sh -c touch% /tmp/x", "ext::sh -c touch% /tmp/x"],
