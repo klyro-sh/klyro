@@ -400,8 +400,12 @@ describe("wait.json.lock", () => {
     await expect(deleteWait(k.dir, S, waitLock(clock))).rejects.toThrow(/still holds/);
     expect(clock.now() - T0).toBeGreaterThanOrEqual(WAIT_LOCK_MS);
     expect(clock.now() - T0).toBeLessThan(WAIT_LOCK_MS + SEC);
+    const before = k.clock.now();
     await k.hook("prompt", { prompt: "go on" });
     expect((await readActivity(k.dir, S))?.event).toBe("prompt");
-    expect(k.clock.now() - T0).toBeLessThan(WAIT_LOCK_MS + SEC);
+    // The hook tried the lock on the session's clock and gave up after WAIT_LOCK_MS, leaving the wait as it was.
+    expect(k.clock.now() - before).toBeGreaterThanOrEqual(WAIT_LOCK_MS);
+    expect(k.clock.now() - before).toBeLessThan(WAIT_LOCK_MS + SEC);
+    expect((await readWait(k.dir, S))?.on).toBe("compact");
   });
 });
