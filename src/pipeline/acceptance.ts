@@ -257,7 +257,7 @@ export class Acceptance {
   }
 
   /** The question that asks the owner to accept a result. Only fixed words, refs, ids, URLs and a risk level go in: no comment or brief text. */
-  private question(ticket: Ticket, brief: Brief, review: BriefReview | undefined, result: { id: number; url: string }, id: string): Record<string, unknown> {
+  private question(ticket: Ticket, brief: Brief, review: BriefReview | undefined, result: { id: number | string; url: string }, id: string): Record<string, unknown> {
     const t = formatTicketRef(ticket.ref);
     const riskTag = brief.risk === undefined ? "" : ` (risk: ${brief.risk})`;
     return {
@@ -313,7 +313,7 @@ export function isClerkAcceptQuestion(decision: Pick<Decision, "posted">): boole
  * edit to the comment, or a newer result, gives another id, so an answer
  * always refers to the exact text the clerk read.
  */
-export function acceptQuestionId(ticket: TicketRef, result: { id: number; sha256: string }): string {
+export function acceptQuestionId(ticket: TicketRef, result: { id: number | string; sha256: string }): string {
   const repo = createHash("sha256").update(ticketIdentity(ticket)).digest("hex").slice(0, 10);
   return `accept-${ticketShortId(ticket)}-${repo}-${result.id}-${result.sha256.slice(0, 12).toLowerCase()}`;
 }

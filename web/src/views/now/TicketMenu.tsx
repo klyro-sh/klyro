@@ -6,6 +6,7 @@ import { specs } from "../../action-specs";
 
 /** A ticket's PR, found by the branch its worker pushes (`klyro/<n>`). */
 function pullsLink(card: TicketCard): string {
+  if (card.pullsUrl) return card.pullsUrl;
   try {
     const ticket = parseTicketRef(card.ref);
     return ticketChangesUrl(ticket, `klyro/${ticketShortId(ticket)}`);

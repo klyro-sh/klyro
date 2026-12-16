@@ -62,6 +62,7 @@ const need = z
   .meta({ id: "NeedItem" });
 const card = z
   .strictObject({
+    pullsUrl: z.string().optional(),
     ref: z.string(),
     title: z.string(),
     url: z.string(),
@@ -90,6 +91,10 @@ export const nowSchema = z
   .strictObject({
     at: iso,
     needsYou: z.array(need),
+    linear: z.strictObject({
+      at: iso, repo: z.string(), workspace: z.string(), prefix: z.string(),
+      issues: z.array(z.strictObject({ id: z.string(), title: z.string(), status: z.string(), parentId: z.string().nullable().optional(), updatedAt: iso })),
+    }).optional(),
     tracks: z.array(board),
     sessions: z.array(sessionRow),
     sessionsError: z.string().optional(),

@@ -23,7 +23,7 @@ export function AddTrack() {
       }}
     >
       <label htmlFor="add-track">Add a track</label>
-      <input id="add-track" type="text" value={issue} placeholder="owner/repo#123 or the issue's URL" onChange={(e) => setIssue(e.target.value)} />
+      <input id="add-track" type="text" value={issue} placeholder="owner/repo#123, TEAM-123 or issue URL" onChange={(e) => setIssue(e.target.value)} />
       <button type="submit" disabled={trimmed === ""}>
         Add track
       </button>

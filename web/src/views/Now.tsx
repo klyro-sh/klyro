@@ -4,6 +4,7 @@ import { activityText, TICKET_STATUSES } from "../../../src/web/shared";
 import { ActionButton } from "../action-button";
 import { ago, api } from "../api";
 import { usePoll } from "../usePoll";
+import { LinearIssues } from "./now/LinearIssues";
 import { AddTrack } from "./now/AddTrack";
 import { Jobs } from "./now/Jobs";
 import { Manager } from "./now/Manager";
@@ -64,6 +65,7 @@ export function Now() {
             {data.needsYou.length === 0 ? <p className="empty">Nothing needs you.</p> : <ul className="needs">{data.needsYou.map((n, i) => <Need key={i} item={n} />)}</ul>}
           </section>
 
+          {data.linear && <LinearIssues index={data.linear} />}
           <section aria-labelledby="tracks">
             <h2 id="tracks">Tracks</h2>
             {data.tracks.length === 0 && <p className="empty">No tracks yet. Add a parent issue below to run it as a track.</p>}

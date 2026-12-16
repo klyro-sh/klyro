@@ -9,7 +9,7 @@ import type { Env } from "../paths.js";
  * share its session id or messaging socket, or refuse to start as nested)
  * and the owner's tmux pointers.
  */
-const INHERITED = /^(CLAUDE|TMUX$|TMUX_PANE$)/;
+const INHERITED = /^(LINEAR_API_KEY$|CLAUDE|TMUX$|TMUX_PANE$)/;
 
 export function sessionEnv(env: Env): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined && !INHERITED.test(key)));

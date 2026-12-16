@@ -14,7 +14,7 @@ import { type ActivityRecord, readActivity } from "./activity.js";
 import { checkLaunchRecord, type LaunchRecord, launchRecordSchema } from "./launch-record.js";
 import type { SessionRecord } from "./registry.js";
 import { exitedFile, launchRecordFile, readExited, type ResumeStart, type SessionService, type SessionView } from "./service.js";
-import { githubParts } from "../github/refs.js";
+import { fromTicketRef } from "../tickets/ref.js";
 
 /**
  * Starts again the managers and workers a reboot or a tmux crash ended:
@@ -365,7 +365,7 @@ export class SessionRestore {
 /** Whether the read tracks still want this session, and the track checks' reason when they cannot say. */
 function trackVerdict(record: SessionRecord, results: TrackResults): Verdict {
   if (record.role === "manager") {
-    const own = results.find((r) => sameRef(githubParts(r.entry.ref), record.ref));
+    const own = results.find((r) => sameRef(fromTicketRef(r.entry.ref), record.ref));
     if (own === undefined) return skip("its track is no longer registered");
     if (own.error !== undefined) return fail(`${TRACK_UNREAD}: ${own.error.message}`);
     if (own.view === undefined) return fail(`${TRACK_UNREAD}: no view`);
@@ -379,28 +379,28 @@ function trackVerdict(record: SessionRecord, results: TrackResults): Verdict {
   } catch {
     return fail("its ticket ref cannot be read");
   }
-  const listing = results.filter((r) => r.view?.track.tickets.some((t) => sameIssue(githubParts(t.ref), ref)) === true);
+  const listing = results.filter((r) => r.view?.track.tickets.some((t) => sameIssue(fromTicketRef(t.ref), ref)) === true);
   if (listing.length === 0) {
     const errors = results.filter((r) => r.error !== undefined);
     if (errors.length > 0) {
-      const own = errors.find((r) => record.track !== undefined && sameRef(githubParts(r.entry.ref), record.track)) ?? errors[0];
+      const own = errors.find((r) => record.track !== undefined && sameRef(fromTicketRef(r.entry.ref), record.track)) ?? errors[0];
       return fail(`${TRACK_UNREAD}: ${own?.error?.message ?? ""}`);
     }
     if (results.some((r) => r.view?.fresh === false)) return fail(RATE_LIMITED);
     return fail("its ticket is on no track Klyro reads");
   }
-  const track = listing.find((r) => record.track !== undefined && sameRef(githubParts(r.entry.ref), record.track)) ?? listing[0];
+  const track = listing.find((r) => record.track !== undefined && sameRef(fromTicketRef(r.entry.ref), record.track)) ?? listing[0];
   const view = track?.view;
   if (track === undefined || view === undefined) return fail("its ticket is on no track Klyro reads");
   if (!view.fresh) return fail(RATE_LIMITED);
-  const ticket = view.track.tickets.find((t) => sameIssue(githubParts(t.ref), ref));
+  const ticket = view.track.tickets.find((t) => sameIssue(fromTicketRef(t.ref), ref));
   if (view.track.closed) return skip("its track is closed");
   if (ticket === undefined) return fail("its ticket is on no track Klyro reads");
   if (ticket.closed) return skip("its ticket is closed");
   if (!WANTED.has(ticket.status)) return skip(`its ticket is ${ticket.status}`);
   if (ticket.statusProblem !== undefined) return fail(`its ticket's labels do not say one status: ${ticket.statusProblem}`);
   if (record.track === undefined) return fail("it was started without a track; start it again");
-  if (!sameRef(githubParts(track.entry.ref), record.track)) return fail("its ticket moved to another track; start it again");
+  if (!sameRef(fromTicketRef(track.entry.ref), record.track)) return fail("its ticket moved to another track; start it again");
   return OK;
 }
 

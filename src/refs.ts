@@ -9,8 +9,9 @@
  * as GitHub's: no provider prefix is syntax.
  */
 import { githubRefs } from "./github/refs.js";
+import { isLinear, linearRef, linearRefs } from "./linear/refs.js";
 
-export type ProviderId = "github";
+export type ProviderId = "github" | "linear";
 
 /** A ticket: an issue, for GitHub. */
 export interface TicketRef {
@@ -52,7 +53,7 @@ export interface RefCodec {
   changesUrl(key: string, branch: string): string;
 }
 
-const CODECS: Readonly<Record<ProviderId, RefCodec>> = { github: githubRefs };
+const CODECS: Readonly<Record<ProviderId, RefCodec>> = { github: githubRefs, linear: linearRefs };
 
 function codec(ref: { readonly provider: ProviderId }): RefCodec {
   return CODECS[ref.provider];
@@ -60,6 +61,7 @@ function codec(ref: { readonly provider: ProviderId }): RefCodec {
 
 /** Reads ticket text as GitHub's: `owner/repo#123` or an issue link. */
 export function parseTicketRef(text: string): TicketRef {
+  if (isLinear(text)) return linearRef(text);
   return { kind: "ticket", provider: "github", key: githubRefs.parseTicket(text) };
 }
 
@@ -113,7 +115,7 @@ export function changeShortId(ref: ChangeRef): string {
 
 /** Orders two tickets of one repository. */
 export function compareTickets(a: TicketRef, b: TicketRef): number {
-  return codec(a).compare(a.key, b.key);
+  return a.provider === b.provider ? codec(a).compare(a.key, b.key) : a.provider.localeCompare(b.provider);
 }
 
 /** The folder names of a ticket's working folders, such as its worktree. */
@@ -123,6 +125,7 @@ export function ticketPathSegments(ref: TicketRef): string[] {
 
 /** The ticket whose `ticketPathSegments` these are, or undefined for names the parser refuses. */
 export function ticketFromPathSegments(provider: ProviderId, segments: readonly string[]): TicketRef | undefined {
+  if (provider === "github" && isLinear(segments.at(-1) ?? "")) return ticketFromPathSegments("linear", segments);
   const key = CODECS[provider].fromPathSegments(segments);
   return key === undefined ? undefined : { kind: "ticket", provider, key };
 }

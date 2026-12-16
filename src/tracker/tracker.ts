@@ -39,7 +39,7 @@ export interface SetStatusOptions {
 /** A `ships: none` ticket's result comment, as the tracker returned it. */
 export interface ResultComment {
   /** The comment's database id. */
-  readonly id: number;
+  readonly id: number | string;
   readonly url: string;
   readonly body: string;
 }
@@ -86,7 +86,7 @@ export interface Tracker {
   readBrief(ref: TicketRef): Promise<TicketBrief>;
   writeBody(ref: TicketRef, body: string): Promise<void>;
   setStatus(ref: TicketRef, status: TicketStatus, options?: SetStatusOptions): Promise<void>;
-  comment(ref: TicketRef, body: string): Promise<{ id: number; url: string }>;
+  comment(ref: TicketRef, body: string): Promise<{ id: number | string; url: string }>;
   readResult(ref: TicketRef): Promise<ResultComment | undefined>;
   /** Opens a new ticket on the track. Callers name it by its ref only, so no link is returned. */
   createTicket(track: TicketRef, repo: { owner: string; repo: string }, title: string, body: string): Promise<TicketRef>;

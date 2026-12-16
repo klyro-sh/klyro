@@ -4447,6 +4447,66 @@
               "$ref": "#/components/schemas/NeedItem"
             }
           },
+          "linear": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string",
+                "description": "ISO 8601 time"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "workspace": {
+                "type": "string"
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "issues": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "parentId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "description": "ISO 8601 time"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "status",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "at",
+              "repo",
+              "workspace",
+              "prefix",
+              "issues"
+            ],
+            "additionalProperties": false
+          },
           "tracks": {
             "type": "array",
             "items": {
@@ -5831,6 +5891,9 @@
       "TicketCard": {
         "type": "object",
         "properties": {
+          "pullsUrl": {
+            "type": "string"
+          },
           "ref": {
             "type": "string"
           },

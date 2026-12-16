@@ -36,6 +36,7 @@ export interface NeedItem {
 }
 
 export interface TicketCard {
+  readonly pullsUrl?: string;
   readonly ref: string;
   readonly title: string;
   readonly url: string;
@@ -126,7 +127,16 @@ export interface SessionRow {
   readonly track?: string;
 }
 
+export interface LinearIndex {
+  at: string;
+  repo: string;
+  workspace: string;
+  prefix: string;
+  issues: Array<{ id: string; title: string; status: string; parentId?: string | null; updatedAt: string }>;
+}
+
 export interface NowView {
+  readonly linear?: LinearIndex;
   readonly at: string;
   readonly needsYou: readonly NeedItem[];
   readonly tracks: readonly TrackBoard[];

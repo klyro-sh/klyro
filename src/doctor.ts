@@ -8,7 +8,7 @@ import { type BranchProtection, bypassGaps, readBranchProtection, ruleGaps } fro
 import { SearchCache } from "./github/search-cache.js";
 import { type SandboxSupport, sandboxReadiness } from "./sessions/sandbox.js";
 import type { TrackJson } from "./github/ref-json.js";
-import { githubParts } from "./github/refs.js";
+import { fromTicketRef } from "./tickets/ref.js";
 import { TrackRegistry } from "./tracks/registry.js";
 import { trackKey } from "./tracks/service.js";
 import { createGitHubClient, fetchViewer, type GitHubClientOptions } from "./github/client.js";
@@ -613,7 +613,7 @@ async function trackRepos(deps: DoctorDeps): Promise<string[]> {
   const repos = new Set<string>();
   const add = (owner: string, repo: string) => repos.add(`${owner}/${repo}`.toLowerCase());
   for (const entry of entries) {
-    const entryRef = githubParts(entry.ref);
+    const entryRef = fromTicketRef(entry.ref);
     add(entryRef.owner, entryRef.repo);
     const track = await cache.peek<TrackJson>(trackKey(entry.ref)).catch(() => undefined);
     for (const ticket of track?.tickets ?? []) add(ticket.ref.owner, ticket.ref.repo);

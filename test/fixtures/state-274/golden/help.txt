@@ -12,8 +12,8 @@ Commands:
                                 klyro:track label; tickets keep their labels
   list [options]                List the tracks on this machine and their
                                 switches, without calling GitHub
-  show [options] [issue]        Read tracks from GitHub and show each ticket's
-                                status; every track here when no issue is named
+  show [options] [issue]        Show a GitHub or Linear parent. Without an
+                                issue, list local tracks
   set <issue> <switch> <value>  Set a track switch: autoMerge, requireSignature,
                                 scenarioBeforeMerge, requireBriefReview, paused,
                                 readyFloor, qualityGate, holdNewDependencies

@@ -28,6 +28,8 @@ import { Tmux } from "./sessions/tmux.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import { TrackRegistry } from "./tracks/registry.js";
 import { TrackService } from "./tracks/service.js";
+import { mapping } from "./linear/refs.js";
+import { LinearTracker } from "./linear/tracker.js";
 import { createTrackers, trackerFor } from "./tracker/registry.js";
 import { type CodeHosts, codeHostFor, createCodeHosts } from "./codehost/registry.js";
 import type { McpReadServices } from "./mcp/server.js";
@@ -117,7 +119,7 @@ export function findingPromoteDeps(deps: ContextDeps, by: string): PromoteDeps {
     registry: trackRegistry(deps.paths),
     stateDir: deps.paths.stateDir,
     clock: deps.clock ?? systemClock,
-    trackers: async () => createTrackers(await signIn(deps)),
+    trackers: async () => createTrackers(await signIn(deps), deps),
     role: deps.env.KLYRO_ROLE,
     by,
   };
@@ -229,6 +231,15 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
   let tracks: Promise<TrackService> | undefined;
   let sessions: Promise<SessionService> | undefined;
   return new WebViews({
+    linear: async () => {
+      if (!mapping) return undefined;
+      const { workspace, prefix, repo } = mapping;
+      const snapshot = await new LinearTracker(deps.paths.cacheDir).list().catch(() => undefined);
+      if (!snapshot) return undefined;
+      const issues = snapshot.issues.map(({ id, title, status, updatedAt, parentId }) =>
+        ({ id, title, status, updatedAt, ...(parentId ? { parentId } : {}) }));
+      return { workspace, prefix, repo, at: snapshot.at, issues };
+    },
     registry: trackRegistry(deps.paths),
     tracks: () => {
       tracks ??= signIn(deps).then((client) => trackServiceFor(deps, client));
@@ -308,7 +319,7 @@ export async function signInCodeHosts(deps: ContextDeps): Promise<CodeHosts> {
 function trackServiceFor(deps: ContextDeps, client: GitHubClient): TrackService {
   const clock = deps.clock ?? systemClock;
   return new TrackService({
-    trackers: createTrackers(client),
+    trackers: createTrackers(client, deps),
     registry: trackRegistry(deps.paths),
     // GraphQL reads have their own rate limit, separate from search's, so
     // they keep their own pause; they need no spacing.
@@ -449,7 +460,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
   const { config } = await loadConfig(deps.paths.configFile);
   const client = await signIn(deps);
   const hosts = createCodeHosts(client);
-  const trackers = createTrackers(client);
+  const trackers = createTrackers(client, deps);
   let login: string | undefined;
   return new Clerk({
     tracks: trackServiceFor(deps, client),

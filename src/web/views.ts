@@ -10,7 +10,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
-import { changeUrl, formatTicketRef, parseChangeRef, ticketUrl } from "../refs.js";
+import { ticketChangesUrl, changeUrl, formatTicketRef, parseChangeRef, ticketUrl } from "../refs.js";
 import { formatIssueRef, type IssueRef, toTicketRef } from "../tickets/ref.js";
 import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
@@ -31,7 +31,7 @@ import {
 } from "./shared.js";
 import type { OwnerAction } from "./shared-actions.js";
 import type { HealthCheck } from "./shared-admin.js";
-import { githubParts } from "../github/refs.js";
+import { fromTicketRef } from "../tickets/ref.js";
 
 /** A track read from GitHub is reused this long, so a page left open does not use up the GraphQL limit. */
 export const TRACK_TTL_MS = 60_000;
@@ -40,6 +40,7 @@ export const HEALTH_TTL_MS = 5 * 60_000;
 const SHIPPED_DAYS = 7;
 
 export interface WebViewDeps {
+  readonly linear?: () => Promise<NowView["linear"]>;
   readonly registry: Pick<TrackRegistry, "list">;
   /** Signs in to GitHub on first use; a failure shows on the page, not at start. */
   readonly tracks: () => Promise<Pick<TrackService, "read">>;
@@ -72,6 +73,11 @@ export class WebViews {
   private health: Kept<readonly HealthCheck[]> | undefined;
 
   constructor(private readonly deps: WebViewDeps) {}
+
+  private async linearIndex() {
+    const linear = await this.deps.linear?.();
+    return linear ? { linear } : {};
+  }
 
   async now(options: { refresh?: boolean } = {}): Promise<NowView> {
     const entries = await this.deps.registry.list();
@@ -169,6 +175,7 @@ export class WebViews {
 
     return {
       at: new Date(now).toISOString(),
+      ...await this.linearIndex(),
       needsYou,
       tracks: boards.map((board) => withHeldReasons(withActivity(board, sessions.rows), waits, decisions)),
       sessions: sessions.rows,
@@ -484,6 +491,7 @@ function toCard(ticket: Ticket): TicketCard {
   const why = ticket.status === "ready" ? whyNotStartable(ticket) : undefined;
   return {
     ref: formatTicketRef(ticket.ref),
+    ...(ticket.ref.provider === "linear" ? { pullsUrl: ticketChangesUrl(ticket.ref, "klyro/" + ticket.ref.key) } : {}),
     title: ticket.title,
     url: ticket.url,
     askBeforeMerge: ticket.askBeforeMerge,
@@ -497,7 +505,7 @@ function emptyColumns(): Record<TicketStatusName, TicketCard[]> {
 }
 
 function emptyBoard(entry: TrackEntry, error: string): TrackBoard {
-  const ref: IssueRef = githubParts(entry.ref);
+  const ref: IssueRef = fromTicketRef(entry.ref);
   return {
     ref: formatIssueRef(ref),
     title: "",

@@ -66,6 +66,7 @@ export const CRYPTO_INVENTORY = [
       "src/quality/scenario.ts",
       "src/roles.ts",
       "src/sessions/activity.ts",
+      "src/linear/tracker.ts",
       "src/sessions/service.ts",
       "src/tickets/brief.ts",
       "src/tracks/service.ts",

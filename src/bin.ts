@@ -21,6 +21,8 @@ try {
     const output = runGuardHook(hook, process.env, await readStdin(), paths.stateDir, paths.configDir);
     if (output !== "") process.stdout.write(`${output}\n`);
   } else {
+    const { loadLinear } = await import("./linear/config.js");
+    loadLinear((await import("./paths.js")).resolvePaths().configDir);
     const { buildProgram } = await import("./cli.js");
     await buildProgram().parseAsync(process.argv);
   }

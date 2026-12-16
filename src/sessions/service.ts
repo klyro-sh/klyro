@@ -12,6 +12,7 @@ import { LockTimeoutError, withLock } from "../lock.js";
 import { listTranscripts, projectFolderName } from "../transcripts.js";
 import { MENU_PROMPT, readTrustPrompt, TRUST_OPTION, type TrustProblem } from "./trust-prompt.js";
 import { ticketIdentity, ticketPathSegments } from "../refs.js";
+import { ticketUrl as issueLink, ticketRepo as issueRepo } from "../refs.js";
 import { formatIssueRef, type IssueRef, parseIssueRef, sameIssue, toTicketRef } from "../tickets/ref.js";
 import {
   activityFile,
@@ -801,7 +802,14 @@ export class SessionService {
       ...(additions !== "" ? ["--append-system-prompt", additionsBlock(input.role, additions)] : []),
     ];
     // `--` ends the options, so a prompt that starts with `-` stays a prompt.
-    const argv = [...claude, "--", input.prompt];
+    const ticket = input.role === "triage" ? undefined : toTicketRef(parseIssueRef(input.ref));
+    const prompt = ticket?.provider === "linear"
+      ? input.prompt + "\nThis ticket is on Linear. Use klyro linear text " + input.ref +
+        " instead of gh issue view. Use klyro ticket, track and brief for all issue operations. GitHub repository: " +
+        issueRepo(ticket) + ". Use the exact branch klyro/<TEAM-number> for each worker. In place of a GitHub Closes line, write exactly one line for the worker ticket: Linear: " +
+        issueLink(ticket) + (input.role === "manager" ? " (substitute the child identifier for the parent)." : "")
+      : input.prompt;
+    const argv = [...claude, "--", prompt];
     const command = this.deps.keepAwake !== undefined ? await this.deps.keepAwake(argv) : argv;
     const ref = input.ref;
     const env: Record<string, string> = {

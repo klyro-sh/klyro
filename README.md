@@ -21,7 +21,7 @@
 
 ---
 
-Klyro runs Claude Code sessions on your Mac or Linux box and takes tickets from a brief to a merged change. Today tickets are GitHub issues and changes are GitHub pull requests. Scheduled scripts do the routine work without model calls: claiming tickets, following CI, merging what is green and approved. A manager session per track writes the briefs, and a worker session per ticket delivers one PR. When a session needs you, it posts a decision to a local inbox instead of waiting in a chat, and keeps working on what it can.
+Klyro runs Claude Code sessions on your Mac or Linux box and takes tickets from a brief to a merged change. Tickets are GitHub or Linear issues and changes are GitHub pull requests. Scheduled scripts do the routine work without model calls: claiming tickets, following CI, merging what is green and approved. A manager session per track writes the briefs, and a worker session per ticket delivers one PR. When a session needs you, it posts a decision to a local inbox instead of waiting in a chat, and keeps working on what it can.
 
 **Klyro is built with Klyro.** Its own features run as a track in this repository: a Klyro manager writes the briefs, and Klyro workers open the pull requests. [The track](https://github.com/klyro-sh/klyro/issues/147) shows what it is working on.
 
@@ -51,7 +51,7 @@ Klyro runs Claude Code sessions on your Mac or Linux box and takes tickets from 
 ## Why Klyro
 
 - **Your machine, your account.** Klyro runs where your code and your Claude Code sign-in already are. Nothing is hosted, and no other service calls it.
-- **Your tracker is the board.** With GitHub Issues, the only tracker today, a track is a parent issue, its sub-issues are the tickets, and a ticket's status is one `klyro:*` label. There is no other tracker to keep in sync.
+- **Your tracker is the board.** With GitHub Issues, a track is a parent issue, its sub-issues are the tickets, and a ticket's status is one `klyro:*` label. There is no other tracker to keep in sync.
 - **Cheap to leave running.** Waiting and checking happen in plain code: the runner exits when nothing is startable, and a manager blocks on an event file instead of polling with model calls.
 - **You stay in charge.** No session ever merges, approves its own work or answers for you. Risky answers, such as a merge, are signed with your passkey (Touch ID on a Mac).
 
@@ -85,7 +85,30 @@ flowchart LR
 
 Klyro talks to two providers. The tracker is where tracks and tickets live. The code host is where branches, changes, checks and reviews live.
 
-GitHub Issues is the only tracker and GitHub the only code host. They are the only implementations, and the only ones supported. [SPEC.md "Providers"](SPEC.md#providers) describes the boundary.
+GitHub hosts the code and pull requests. Choose GitHub Issues or Linear for each track.
+
+### Linear
+
+Map one Linear team to a GitHub repository. Put the following in `linear.json` beside the file printed by `klyro config path`. Replace the example values with the workspace URL slug, team key, team UUID and GitHub repository. Keep the mapping fixed while tracks are registered.
+
+```json
+{"workspace":"example","prefix":"ENG","team":"11111111-1111-1111-1111-111111111111","repo":"owner/project"}
+```
+
+Set `LINEAR_API_KEY` for one command or store the key in an owner-only `linear.key` beside that file for the web app and scheduled jobs. Restart the jobs after configuration changes. Reading needs team access. Running tracks also needs permission to write issues, comments and labels.
+
+```bash
+klyro linear sync
+klyro ticket show ENG-2
+klyro track show ENG-1
+klyro track add ENG-1
+```
+
+Sync saves a private snapshot of non-archived issue summaries. Now shows the snapshot time, a search by issue, parent or title, and a status filter. Run sync again to refresh it. Adding a parent in Tracks or through the CLI opts its direct children into the normal pipeline. Active boards use live data when connected. Offline summaries cannot authorize work.
+
+The team needs Backlog, Todo, In Progress, In Review and Done states. A hold adds the `klyro:held` label. The tracker treats Canceled and Duplicate as closed. A reviewed brief must match the exact description this installation wrote for the same Linear account and issue. Losing the local review cache requires a fresh review. Claims recheck status and blockers immediately before updating. This is not a distributed lock, so run one scheduler per team.
+
+Workers push `klyro/ENG-2` and include `Linear: https://linear.app/example/issue/ENG-2` on its own PR body line. The clerk looks up this exact branch and link, checks the GitHub author and applies the same review, checks, approval and merge rules. A merge to the default branch moves the Linear issue to Done. Avoid configuring another integration to change the same workflow states.
 
 ## Features
 

@@ -7,7 +7,7 @@ import { formatIssueRef, parseIssueRef, sameIssue, toTicketRef } from "./tickets
 import { dropUnsafe, hasUnsafeChar } from "./text.js";
 import type { TrackRegistry } from "./tracks/registry.js";
 import { formatTicketRef } from "./refs.js";
-import { githubParts } from "./github/refs.js";
+import { fromTicketRef } from "./tickets/ref.js";
 import { trackerFor, type Trackers } from "./tracker/registry.js";
 
 /**
@@ -108,7 +108,7 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
   const ofRepo = (ref: IssueRef) => `${ref.owner}/${ref.repo}`.toLowerCase() === known.repo;
   if (entry === undefined || !ofRepo(track)) {
     if (pending !== undefined && ofRepo(track)) throw stuck(pending, `its track ${trackName} is no longer in tracks.json`);
-    const others = (await deps.registry.list()).filter((e) => ofRepo(githubParts(e.ref))).map((e) => formatTicketRef(e.ref));
+    const others = (await deps.registry.list()).filter((e) => ofRepo(fromTicketRef(e.ref))).map((e) => formatTicketRef(e.ref));
     throw new Error(`${trackName} is not a track of ${known.repo}; pick one of: ${others.length > 0 ? others.join(", ") : "none, add one with klyro track add"}`);
   }
   const again = `run klyro finding promote ${id} --track ${trackName} again`;
@@ -225,7 +225,7 @@ async function finish(
   if ((await deps.registry.get(toTicketRef(track))) === undefined) throw stuck(issue, `its track ${trackName} is no longer in tracks.json`);
   if ((await tracker.readTrack(toTicketRef(track), () => deps.clock.now())).closed) throw stuck(issue, `its track ${trackName} is closed`);
   const { parent } = await tracker.readTicket(toTicketRef(issueRef));
-  if (parent !== undefined && !sameIssue(githubParts(parent), track)) throw stuck(issue, `its parent is ${formatTicketRef(parent)}, not ${trackName}`);
+  if (parent !== undefined && !sameIssue(fromTicketRef(parent), track)) throw stuck(issue, `its parent is ${formatTicketRef(parent)}, not ${trackName}`);
   if (parent === undefined) {
     try {
       await tracker.linkTicket(toTicketRef(track), toTicketRef(issueRef));

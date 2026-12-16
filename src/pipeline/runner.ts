@@ -11,7 +11,7 @@ import type { TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import { briefFiles, type Hold, heldBy, type InFlight, type InFlightTicket, errorMessage, listFiles, type OverlapChecker, overlapMark, statusLabel } from "./overlaps.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
-import { githubParts } from "../github/refs.js";
+import { fromTicketRef } from "../tickets/ref.js";
 
 /** States in which a worker holds a working slot (as SessionService counts them). */
 const LIVE: ReadonlySet<SessionState> = new Set(["running", "needs-trust", "needs-attention"]);
@@ -438,7 +438,7 @@ export class PipelineRunner {
     const startSize = size === undefined ? undefined : await this.sizeAtClaim(ticket.ref, notes);
     let session;
     try {
-      session = await this.deps.sessions.startWorker(githubParts(ticket.ref), { track: githubParts(track), ...(startSize !== undefined ? { size: startSize } : {}) });
+      session = await this.deps.sessions.startWorker(fromTicketRef(ticket.ref), { track: fromTicketRef(track), ...(startSize !== undefined ? { size: startSize } : {}) });
     } catch (error) {
       const why = (error as Error).message;
       // Only a worker that did not start gives the ticket back, so the next run can try again.

@@ -81,6 +81,7 @@ export function refFromNameWithOwner(nameWithOwner: string, number: number): Git
  * answer, which the parser might refuse, is carried as it is.
  */
 export function githubParts(ref: TicketRef | ChangeRef): GitHubRefParts {
+  if (ref.provider !== "github") throw new Error("Expected a GitHub reference");
   const hash = ref.key.lastIndexOf("#");
   return refFromNameWithOwner(ref.key.slice(0, hash), Number(ref.key.slice(hash + 1)));
 }

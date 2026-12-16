@@ -1,3 +1,6 @@
+import { registerLinear } from "./linear.js";
+import { linearTracker } from "../tracker/registry.js";
+import { isLinear, linearRef } from "../linear/refs.js";
 import { readFile, realpath } from "node:fs/promises";
 import { sep } from "node:path";
 import type { Command } from "commander";
@@ -5,7 +8,7 @@ import { createTrackService, settingsService, trackRegistry, type ContextDeps } 
 import { whyNotStartable } from "../tickets/model.js";
 import { formatTicketRef, parseTicketRef, sameTicket } from "../refs.js";
 import { refsAsJson } from "../github/ref-json.js";
-import { githubParts, parseRepo } from "../github/refs.js";
+import { fromTicketRef, parseRepo } from "../tickets/ref.js";
 import { STATUSES } from "../tickets/status.js";
 import { marksFor } from "../tracker/marks.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -37,6 +40,7 @@ async function bodyFileHere(file: string, cwd: string): Promise<string> {
 /** `klyro track …` and `klyro ticket …`. */
 export function registerTrackCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
+  registerLinear(program, deps, print);
   const service = () => createTrackService(deps);
 
   const track = program.command("track").description("Run parent issues as tracks; their sub-issues are the tickets");
@@ -73,9 +77,18 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
 
   track
     .command("show [issue]")
-    .description("Read tracks from GitHub and show each ticket's status; every track here when no issue is named")
+    .description("Show a GitHub or Linear parent. Without an issue, list local tracks")
     .option("--json", "print as JSON")
     .action(async (issue: string | undefined, options: { json?: boolean }) => {
+      if (issue && isLinear(issue) && !linearTracker(deps).live) {
+        const tracker = linearTracker(deps);
+        const track = await tracker.readTrack(linearRef(issue), Date.now);
+        if (options.json) return print(JSON.stringify({ fresh: tracker.live, track }, null, 2));
+        print((tracker.live ? "Live " : "Cached ") + track.fetchedAt + " · Linear summaries");
+        print(track.ref.key + "  " + safeText(track.title));
+        for (const t of track.tickets) print("  " + t.ref.key + "  " + t.status + "  " + safeText(t.title));
+        return;
+      }
       const svc = await service();
       if (issue !== undefined) {
         const view = await svc.read(parseTicketRef(issue));
@@ -109,8 +122,12 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .description("Show one ticket: status, blockers and its track")
     .option("--json", "print as JSON")
     .action(async (issue: string, options: { json?: boolean }) => {
-      const result = await (await service()).readTicket(parseTicketRef(issue));
+      const tracker = isLinear(issue) ? linearTracker(deps) : undefined;
+      const result = tracker
+        ? { ...await tracker.readTicket(linearRef(issue)), live: tracker.live }
+        : await (await service()).readTicket(parseTicketRef(issue));
       if (options.json) return print(JSON.stringify(result, refsAsJson, 2));
+      if ("linearStatus" in result) print((tracker?.live ? "Live" : "Cached summary, blockers unavailable") + " · " + safeText(result.linearStatus) + " · updated " + safeText(result.updatedAt));
       const t = result.ticket;
       print(`${formatTicketRef(t.ref)}  ${safeText(t.title)}`);
       print(`  ${safeText(t.url)}`);
@@ -119,6 +136,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       if (t.blockedBy.length > 0) {
         print(`  blocked by: ${t.blockedBy.map((b) => `${formatTicketRef(b.ref)}${b.closed ? " (closed)" : ""}`).join(", ")}`);
       }
+      if (tracker && !tracker.live) return print("  offline snapshot");
       print(`  startable: ${whyNotStartable(t) ?? "yes"}`);
     });
 
@@ -130,7 +148,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .option("--repo <owner/repo>", "the repo to open it in; the track's own by default")
     .action(async (track: string, options: { title: string; bodyFile: string; repo?: string }) => {
       const parent = parseTicketRef(track);
-      const home = githubParts(parent);
+      const home = fromTicketRef(parent);
       const repo = options.repo === undefined ? home : parseRepo(options.repo);
       // Only where a fix belongs: the track's own repo, and on the triage's track (selfImprovement.track) also the
       // repo Klyro's fixes go to. Checked before GitHub is called.

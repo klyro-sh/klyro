@@ -1,4 +1,4 @@
-import { type ChangeRef, formatChangeRef, type TicketRef } from "../refs.js";
+import { ticketRepo, ticketShortId, ticketUrl, type ChangeRef, formatChangeRef, type TicketRef } from "../refs.js";
 import type { GitHubClient } from "./client.js";
 import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
@@ -18,12 +18,7 @@ export const SAFE_ID = /^[A-Za-z0-9_=-]{1,100}$/;
 
 const PULLS_PER_TICKET = 10;
 
-const LINKED_PULLS_QUERY = `
-query KlyroLinkedPulls($owner: String!, $repo: String!, $number: Int!, $withChecks: Boolean!, $checksApp: Int) {
-  repository(owner: $owner, name: $repo) {
-    issue(number: $number) {
-      closedByPullRequestsReferences(first: ${PULLS_PER_TICKET}, includeClosedPrs: true) {
-        nodes {
+const PULL_FIELDS = `
           number url state isDraft mergedAt headRefName headRefOid baseRefName mergeable mergeStateStatus reviewDecision
           author { login }
           repository { nameWithOwner defaultBranchRef { name } }
@@ -35,8 +30,21 @@ query KlyroLinkedPulls($owner: String!, $repo: String!, $number: Int!, $withChec
           closingIssuesReferences(first: 1) { totalCount }
           latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { id submittedAt state author { login } commit { oid } } }
           reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { author { __typename login } } } } }
-        }
-      }
+`;
+const LINKED_PULLS_QUERY = `
+query KlyroLinkedPulls($owner: String!, $repo: String!, $number: Int!, $withChecks: Boolean!, $checksApp: Int) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {
+      closedByPullRequestsReferences(first: ${PULLS_PER_TICKET}, includeClosedPrs: true) { nodes { ${PULL_FIELDS} } }
+    }
+  }
+}`;
+
+const LINEAR_PULLS = `query KlyroLinearPulls($owner:String!, $repo:String!, $branch:String!, $withChecks:Boolean!, $checksApp:Int) {
+  repository(owner:$owner, name:$repo) {
+    pullRequests(headRefName:$branch, first:50, orderBy:{field:CREATED_AT,direction:DESC}) {
+      pageInfo { hasNextPage }
+      nodes { body isCrossRepository ${PULL_FIELDS} }
     }
   }
 }`;
@@ -102,6 +110,24 @@ export async function fetchLinkedPulls(
   options: { checksApp?: number | null } = {},
 ): Promise<LinkedPull[]> {
   const checksApp = typeof options.checksApp === "number" ? options.checksApp : null;
+  if (ticket.provider === "linear") {
+    const [owner, repo] = ticketRepo(ticket).split("/");
+    const branch = "klyro/" + ticketShortId(ticket);
+    type Pull = GqlPull & { body: string; isCrossRepository: boolean };
+    const data = await client.graphql<{ repository: { pullRequests: { nodes: Pull[]; pageInfo: { hasNextPage: boolean } } } }>(
+      LINEAR_PULLS, { owner, repo, branch, checksApp, withChecks: checksApp !== null });
+    const pulls = data.repository.pullRequests;
+    if (pulls.pageInfo.hasNextPage) throw new Error("Too many PRs on the Linear ticket branch");
+    const result = [];
+    for (const p of pulls.nodes) {
+      if (p.isCrossRepository || p.headRefName !== branch) continue;
+      const links = p.body.split(/\r?\n/).map(line => line.trim()).filter(line => /^Linear:/i.test(line));
+      if (links.length !== 1 || links[0] !== "Linear: " + ticketUrl(ticket)) continue;
+      if (p.closingIssuesReferences?.totalCount !== 0) throw new Error("Linear PR also closes GitHub issues");
+      result.push({ ...toPull(p), closesCount: 1 });
+    }
+    return result;
+  }
   const data = await client.graphql<{
     repository: { issue: { closedByPullRequestsReferences: { nodes: Array<GqlPull | null> | null } } | null } | null;
   }>(LINKED_PULLS_QUERY, {

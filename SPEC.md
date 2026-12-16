@@ -39,10 +39,10 @@ This document records what v1 is and why. It is the source of truth for scope. A
 
 Klyro reaches the outside world through two providers. The rest of this document describes what Klyro does in their terms; "GitHub model" describes the only implementation of each.
 
-- **Tracker:** where tracks and tickets live. GitHub Issues is the only implementation.
+- **Tracker:** GitHub Issues or Linear. A configured Linear team maps to one GitHub repository. The Now view lists the last team sync. Register a parent for live processing of its children. The owner and exact description must match the local brief receipt. Holds use a label. Native workflow states represent other stages. Workers link their GitHub PR with an exact Linear URL and ticket branch. Only GitHub hosts changes.
 - **Code host:** where branches, changes, checks, reviews and branch protection live. GitHub is the only implementation.
 
-**Where each is chosen.** The tracker is chosen per track: a track lives in exactly one tracker, and all its tickets live there too. The code host is chosen per repo: each repo Klyro works in has exactly one code host. Today both are GitHub and there is no setting for either; klyro-sh/klyro#161 adds the configuration.
+**Where each is chosen.** The tracker is chosen per track: a track lives in exactly one tracker, and all its tickets live there too. The code host is chosen per repo: each repo Klyro works in has exactly one code host. A linear.json mapping enables the configured team prefix. GitHub issue references keep their existing meaning.
 
 **Mixed providers.** Any pairing of a tracker and a code host is allowed, such as GitHub Issues with GitHub, or a future Jira tracker with a GitHub code host. Every ticket resolves to exactly one repo: the repo its change is opened in. With GitHub Issues that is the issue's own repo. A tracker whose tickets do not live in a repo must give each ticket a repo; how it does so is that tracker's own design. Linking a change back to its ticket is the code host's job (today `Closes owner/repo#n` in the pull request body). Where the code host cannot close the ticket when the change merges, Klyro sets the ticket's state to done after the merge.
 
