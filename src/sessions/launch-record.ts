@@ -2,6 +2,7 @@ import { join, sep } from "node:path";
 import { z } from "zod";
 import type { Runner } from "../exec.js";
 import { parseTicketRef, ticketPathSegments } from "../refs.js";
+import { DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
 import { TRIAGE_SESSION } from "../triage-cost.js";
 import { Workspaces } from "./git.js";
 import { ROLES, type SessionRecord } from "./registry.js";
@@ -17,6 +18,8 @@ import { SessionService } from "./service.js";
  */
 export const launchRecordSchema = z.strictObject({
   version: z.literal(1),
+  /** The runtime id the session started on; absent means `claude-code`, and Klyro writes it only for another id. */
+  runtime: z.string().min(1).optional(),
   /** The `claude` command as `launch` built it, without `--` and the first prompt, and before the keep-awake wrapper. */
   argv: z.array(z.string()).min(1),
   /** The variables passed to the tmux session. */
@@ -32,9 +35,11 @@ export type LaunchRecord = z.infer<typeof launchRecordSchema>;
 
 /** What the caller read now, to compare a launch record with. */
 export interface LaunchCurrent {
-  /** `sessions.claude`. */
-  readonly claude: string;
-  /** `sessions.permissionMode`. */
+  /** The runtime id the record's role uses now (`roleRuntime`). */
+  readonly runtime: string;
+  /** That runtime's command (`runtimes.<id>.command`). */
+  readonly command: string;
+  /** That runtime's `runtimes.<id>.permissionMode`. */
   readonly permissionMode: string | null;
   /** Whether a start of this role now would turn the Bash sandbox on. */
   readonly sandbox: boolean;
@@ -88,9 +93,10 @@ export function checkLaunchRecord(record: LaunchRecord, registryRecord: SessionR
 
 function check(record: LaunchRecord, registryRecord: SessionRecord, current: LaunchCurrent): LaunchCheck {
   const mismatch = refuse(LAUNCH_MISMATCH);
-  // 1. The program.
+  // 1. The runtime, even when the record's id still resolves, and its program.
+  if ((record.runtime ?? DEFAULT_RUNTIME_ID) !== current.runtime) return mismatch;
   const [program, ...rest] = record.argv;
-  if (program !== current.claude) return mismatch;
+  if (program !== current.command) return mismatch;
   // 2. Known flags as pairs, each once, in launch's order, with --name.
   if (rest.length % 2 !== 0) return mismatch;
   const flags = new Map<Flag, string>();

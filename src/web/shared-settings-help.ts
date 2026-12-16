@@ -138,6 +138,46 @@ function roleEntries(role: "manager" | "worker" | "triage", who: string, compact
       source: "src/sessions/service.ts",
       related: [...others(`${key}.remoteControl`), "remote.enabled"],
     },
+    [`${key}.runtime`]: {
+      title: `${who} runtime`,
+      what: `The AI runtime ${who.toLowerCase()} sessions run on: an id from runtimes, or claude-code, which always exists.${role === "worker" ? " A small-ticket worker runs on it too." : ""}`,
+      when: "Set it to run these sessions on another configured runtime, such as a second Claude Code install.",
+      default: role === "triage" ? "null: the manager's runtime, or defaultRuntime when that is unset too." : "null: defaultRuntime.",
+      risk: "high",
+      confirm: { text: `New ${who.toLowerCase()} sessions will run on this runtime's program and settings. Change it?` },
+      takesEffect: "next-session",
+      source: "src/runtimes/index.ts",
+      related: ["defaultRuntime", "runtimes", `${key}.model`],
+    },
+  };
+}
+
+const PERMISSION_OPTIONS: readonly SettingOption[] = [
+  { value: "acceptEdits", text: "File edits are accepted without asking; other actions still ask." },
+  { value: "auto", text: "Claude Code's automatic mode: an automated check reviews each action." },
+  { value: "bypassPermissions", text: "Nothing asks: every action runs. Only the sandbox and deny rules still hold." },
+  { value: "manual", text: "Every action asks first." },
+  { value: "dontAsk", text: "Actions not already allowed are refused instead of asking." },
+  { value: "plan", text: "Sessions only plan and change nothing." },
+];
+
+/**
+ * An old `sessions.*` key the claude-code runtime's settings replaced: still
+ * read from a file that sets it, never set by `klyro config set` or the page.
+ */
+function legacyEntry(key: string, title: string, replacement: string): Record<string, SettingHelp> {
+  return {
+    [key]: {
+      title,
+      what: `Read for compatibility only: a config file that sets it still works, as ${replacement} with the same value. ${replacement} wins when only it is set, and a file that sets both to different values does not load.`,
+      when: `Never set it: klyro config set refuses it. Set ${replacement} instead.`,
+      default: "Unset: Klyro reads the new key.",
+      risk: "high",
+      confirm: { text: `Set ${replacement} instead.` },
+      takesEffect: "next-session",
+      source: "src/config.ts",
+      related: [replacement],
+    },
   };
 }
 
@@ -189,48 +229,66 @@ const CONFIG_HELP: SettingsHelp = {
   },
 
   // ---- Sessions ----
-  "sessions.claude": {
+  defaultRuntime: {
+    title: "Default runtime",
+    what: "The AI runtime every session role and the blind pick run on when they name none: an id from runtimes, or claude-code, which always exists.",
+    when: "Change it to move every role that names no runtime to another configured runtime at once.",
+    default: "claude-code: Claude Code, as runtimes.claude-code configures it.",
+    risk: "high",
+    confirm: { text: "Every new session and blind pick that names no runtime will run this runtime's program. Change it?" },
+    takesEffect: "next-session",
+    source: "src/runtimes/index.ts",
+    related: ["runtimes", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime"],
+  },
+  runtimes: {
+    title: "Runtimes",
+    what: "The AI runtimes Klyro may run, by id, such as { \"claude-code\": { \"kind\": \"claude-code\", \"command\": \"/opt/claude\" } }. Each has a kind (today only claude-code) and that kind's settings. The id claude-code exists without an entry, with Claude Code's defaults.",
+    when: "Add an entry to change how Claude Code runs, or to configure a second install under another id.",
+    default: "{}: only claude-code, with its defaults.",
+    risk: "high",
+    confirm: { text: "This changes which program every session on these runtimes runs, and with what permissions. Change the runtimes?" },
+    takesEffect: "next-session",
+    source: "src/runtimes/index.ts",
+    related: ["defaultRuntime", "runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "runtimes.claude-code.plugin"],
+  },
+  "runtimes.claude-code.command": {
     title: "Claude Code command",
-    what: "The Claude Code CLI Klyro runs for every session: a name on PATH or an absolute path.",
+    what: "The Claude Code CLI Klyro runs for every session on the claude-code runtime: a name on PATH or an absolute path.",
     when: "Change it only when Claude Code is installed under another name or outside PATH.",
     default: "claude, found on PATH.",
     risk: "high",
     confirm: { text: "Every new session will run this program instead of Claude Code, with your sign-in and Klyro's rules left to it. Change it?" },
     takesEffect: "next-session",
-    source: "src/sessions/service.ts",
-    related: ["sessions.plugin", "sessions.permissionMode"],
+    source: "src/runtimes/claude-code/index.ts",
+    related: ["runtimes.claude-code.plugin", "runtimes.claude-code.permissionMode", "sessions.claude"],
   },
-  "sessions.permissionMode": {
+  "runtimes.claude-code.permissionMode": {
     title: "Permission mode",
-    what: "Passed to Claude Code as --permission-mode for every session: how much a session may do without asking.",
+    what: "Passed to Claude Code as --permission-mode for every session on the claude-code runtime: how much a session may do without asking.",
     when: "Change it only when you know which prompts you want sessions to skip or keep.",
     default: "null: Claude Code's own default mode.",
-    options: [
-      { value: "acceptEdits", text: "File edits are accepted without asking; other actions still ask." },
-      { value: "auto", text: "Claude Code's automatic mode: an automated check reviews each action." },
-      { value: "bypassPermissions", text: "Nothing asks: every action runs. Only the sandbox and deny rules still hold." },
-      { value: "manual", text: "Every action asks first." },
-      { value: "dontAsk", text: "Actions not already allowed are refused instead of asking." },
-      { value: "plan", text: "Sessions only plan and change nothing." },
-    ],
+    options: PERMISSION_OPTIONS,
     risk: "high",
     confirm: { text: "This changes what every new session may do without asking you. Change the permission mode?" },
     takesEffect: "next-session",
-    source: "src/sessions/service.ts",
-    related: ["sessions.sandbox.enabled", "sessions.plugin"],
+    source: "src/runtimes/claude-code/index.ts",
+    related: ["sessions.sandbox.enabled", "runtimes.claude-code.plugin", "sessions.permissionMode"],
   },
-  "sessions.plugin": {
+  "runtimes.claude-code.plugin": {
     title: "Klyro plugin",
-    what: "Loads Klyro's Claude Code plugin into every session: the rules, the playbooks, the helper agents and the guard that refuses merges, approvals and credential reads.",
+    what: "Loads Klyro's Claude Code plugin into every session on the claude-code runtime: the rules, the playbooks, the helper agents and the guard that refuses merges, approvals and credential reads.",
     when: "Leave it on. Turn it off only to debug a session without Klyro's plugin.",
     default: "true: every session loads the plugin.",
     options: onOff("Sessions load Klyro's rules, playbooks, helpers and guard.", "Sessions start without them: no guard, and no Klyro playbook."),
     risk: "high",
     confirm: { text: "New sessions will start without Klyro's rules and guard, so nothing refuses a merge, an approval or a credential read. Turn the plugin off?" },
     takesEffect: "next-session",
-    source: "src/sessions/service.ts",
-    related: ["sessions.sandbox.enabled", "sessions.claude"],
+    source: "src/runtimes/claude-code/index.ts",
+    related: ["sessions.sandbox.enabled", "runtimes.claude-code.command", "sessions.plugin"],
   },
+  ...legacyEntry("sessions.claude", "Claude Code command (old key)", "runtimes.claude-code.command"),
+  ...legacyEntry("sessions.permissionMode", "Permission mode (old key)", "runtimes.claude-code.permissionMode"),
+  ...legacyEntry("sessions.plugin", "Klyro plugin (old key)", "runtimes.claude-code.plugin"),
   ...roleEntries("manager", "Manager", "50 percent.", "owner: follows your own Claude Code setting."),
   ...roleEntries("worker", "Worker", "null: Claude Code's own threshold.", "off: workers start without Remote Control."),
   "sessions.worker.small.model": {
@@ -342,7 +400,18 @@ const CONFIG_HELP: SettingsHelp = {
     risk: "low",
     takesEffect: "now",
     source: "src/context.ts",
-    related: [],
+    related: ["inbox.blindPickRuntime"],
+  },
+  "inbox.blindPickRuntime": {
+    title: "Blind pick runtime",
+    what: "The AI runtime the second, blind pick runs on: an id from runtimes, or claude-code, which always exists.",
+    when: "Set it to have the blind pick run on another configured runtime.",
+    default: "null: defaultRuntime.",
+    risk: "high",
+    confirm: { text: "The blind pick on important decisions will run this runtime's program. Change it?" },
+    takesEffect: "now",
+    source: "src/runtimes/index.ts",
+    related: ["inbox.blindPickModel", "defaultRuntime"],
   },
 
   // ---- Snapshots ----

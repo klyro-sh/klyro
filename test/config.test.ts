@@ -163,7 +163,7 @@ describe("config", () => {
       sessions: { worker: { model: "opus", effort: "high", autoCompactPercent: 80, small: { model: "haiku" } } },
     });
     expect((await loadConfig(paths.configFile)).config.sessions.worker).toEqual({
-      model: "opus", effort: "high", autoCompactPercent: 80, remoteControl: "off", small: { model: "haiku", effort: null },
+      runtime: null, model: "opus", effort: "high", autoCompactPercent: 80, remoteControl: "off", small: { model: "haiku", effort: null },
     });
   });
 

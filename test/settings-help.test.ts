@@ -1,7 +1,7 @@
 import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseConfig } from "../src/config.js";
+import { LEGACY_RUNTIME_KEYS, PERMISSION_MODES, parseConfig } from "../src/config.js";
 import { DEFAULT_SWITCHES, SWITCH_NAMES } from "../src/tracks/registry.js";
 import { configFields } from "../src/web/admin.js";
 import type { ConfigField } from "../src/web/shared-admin.js";
@@ -15,8 +15,19 @@ import { type SettingHelp, SETTINGS_HELP, type SettingsHelp } from "../src/web/s
  */
 
 const ROOT = join(import.meta.dirname, "..");
-/** Shown read-only by configFields() through ELSEWHERE; listed here too, since the brief names it. */
-const EXTRA_CONFIG_KEYS = ["sessions.agents"];
+/**
+ * Keys configFields() does not list one by one: sessions.agents, shown
+ * read-only through ELSEWHERE; the claude-code runtime's settings, set inside
+ * the one `runtimes` field or with klyro config set; and the old keys they
+ * replaced, still read but never set (LEGACY_RUNTIME_KEYS).
+ */
+const EXTRA_CONFIG_KEYS = [
+  "sessions.agents",
+  "runtimes.claude-code.command",
+  "runtimes.claude-code.permissionMode",
+  "runtimes.claude-code.plugin",
+  ...Object.keys(LEGACY_RUNTIME_KEYS),
+];
 
 const fields: readonly ConfigField[] = configFields(parseConfig({ timeZone: "UTC" }), {});
 const fieldOf = new Map(fields.map((f) => [f.key, f]));
@@ -147,12 +158,15 @@ describe("settings help catalogue", () => {
 
   it("explains exactly the choices of every enum and list, and true and false for every boolean", () => {
     expect(badOptions(SETTINGS_HELP)).toEqual([]);
-    const permission = entry("sessions.permissionMode");
-    expect(badOptions(withEntry("sessions.permissionMode", { ...permission, options: permission.options?.slice(1) ?? [] }))).toHaveLength(1);
+    const unavailable = entry("sessions.sandbox.whenUnavailable");
+    expect(badOptions(withEntry("sessions.sandbox.whenUnavailable", { ...unavailable, options: unavailable.options?.slice(1) ?? [] }))).toHaveLength(1);
     const scanners = entry("qualityGate.requiredScanners");
     expect(badOptions(withEntry("qualityGate.requiredScanners", { ...scanners, options: [...(scanners.options ?? []), { value: "trivy", text: "x" }] }))).toHaveLength(1);
-    const { options: _plugin, ...plugin } = entry("sessions.plugin");
-    expect(badOptions(withEntry("sessions.plugin", plugin))).toHaveLength(1);
+    const { options: _sandbox, ...sandbox } = entry("sessions.sandbox.enabled");
+    expect(badOptions(withEntry("sessions.sandbox.enabled", sandbox))).toHaveLength(1);
+    // The claude-code runtime's settings are not fields of their own, so their choices are checked here.
+    expect(entry("runtimes.claude-code.permissionMode").options?.map((o) => o.value)).toEqual([...PERMISSION_MODES]);
+    expect(entry("runtimes.claude-code.plugin").options?.map((o) => o.value)).toEqual(["true", "false"]);
     const { options: _merge, ...merge } = entry("track.autoMerge");
     expect(badOptions(withEntry("track.autoMerge", merge))).toHaveLength(1);
   });
@@ -185,7 +199,7 @@ describe("settings help catalogue", () => {
     expect(badRangesAndDefaults(withEntry("maxWorkingSessions", { ...most, default: "Four workers." }))).toHaveLength(1);
     const { range: _range, ...noRange } = entry("inbox.port");
     expect(badRangesAndDefaults(withEntry("inbox.port", noRange))).toHaveLength(1);
-    expect(badRangesAndDefaults(withEntry("sessions.plugin", { ...entry("sessions.plugin"), range: { min: 0 } }))).toHaveLength(1);
+    expect(badRangesAndDefaults(withEntry("sessions.sandbox.enabled", { ...entry("sessions.sandbox.enabled"), range: { min: 0 } }))).toHaveLength(1);
     expect(badRangesAndDefaults(withEntry("janitor.disposableIgnored", { ...entry("janitor.disposableIgnored"), default: "node_modules and dist." }))).toHaveLength(1);
     expect(badRangesAndDefaults(withEntry("track.autoMerge", { ...entry("track.autoMerge"), default: "On." }))).toHaveLength(1);
     expect(badRangesAndDefaults(withEntry("track.readyFloor", { ...entry("track.readyFloor"), range: { min: 0, max: 20 } }))).toHaveLength(1);

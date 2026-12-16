@@ -3,6 +3,8 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { PROVIDER_IDS, type ProviderId } from "./refs.js";
+import { CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
+import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeKind } from "./runtimes/types.js";
 import { REMOTE_CONTROL, type RemoteControl } from "./web/shared.js";
 
 const clockTime = z
@@ -11,17 +13,20 @@ const clockTime = z
 
 const timeZone = z.string().refine(isValidTimeZone, "must be an IANA time zone such as Europe/Sofia");
 
-/** Claude Code's `--permission-mode` choices. */
-export const PERMISSION_MODES = ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"] as const;
+export { PERMISSION_MODES };
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 /** Models a helper agent's frontmatter may be switched to (src/roles.ts). */
 export const AGENT_MODELS = ["haiku", "sonnet", "opus", "fable"] as const;
 
+/** A runtime id a role or the blind pick names; parseConfig checks that it resolves. */
+const runtimeIdSetting = () => z.string().min(1).nullable().default(null);
 const modelSetting = () => z.string().min(1).nullable().default(null);
 const effortSetting = () => z.enum(EFFORT_LEVELS).nullable().default(null);
 
 /** The keys every session role has, shared by `roleSettings` and the worker's `workerSettings`. */
 const roleShape = (defaults: { autoCompactPercent: number | null; remoteControl: RemoteControl }) => ({
+  /** The runtime id the role runs on; null uses `defaultRuntime` (the triage: the manager's). */
+  runtime: runtimeIdSetting(),
   model: modelSetting(),
   effort: effortSetting(),
   /** Compact the conversation at this percentage of the auto-compact window; null leaves Claude Code's own threshold. */
@@ -48,11 +53,36 @@ const workerSettings = z
 /** The numeric id of the GitHub Actions App, whose check runs any workflow in a PR can create. */
 export const GITHUB_ACTIONS_APP_ID = 15368;
 
+/** A runtime id, as `runtimes` keys one. */
+const RUNTIME_ID = /^[a-z][a-z0-9-]{0,31}$/;
+
+/**
+ * A `runtimes.<id>` entry: a kind Klyro has and that kind's settings, each
+ * optional with no default, so a setting counts as set only when the file has it.
+ */
+const runtimeEntry = z.strictObject({
+  kind: z.enum(RUNTIME_KINDS, { error: () => `must be a runtime kind Klyro has: ${RUNTIME_KINDS.join(", ")}` }),
+  /** The Claude Code CLI to run; a name on PATH or an absolute path. */
+  command: z.string().min(1).optional(),
+  /** Passed as `--permission-mode`; null leaves Claude Code's own default. */
+  permissionMode: z.enum(PERMISSION_MODES).nullable().optional(),
+  /** Load Klyro's Claude Code plugin (rules, playbooks, guards) into every session. */
+  plugin: z.boolean().optional(),
+});
+
 /** A provider id: only one Klyro has passes, so an unknown id never reaches a provider lookup. */
 const providerId = () => z.enum(PROVIDER_IDS, { error: () => `must be a provider Klyro has: ${PROVIDER_IDS.join(", ")}` });
 
 export const configSchema = z.strictObject({
   version: z.literal(1).default(1),
+  /** The runtime id every role that names none runs on. */
+  defaultRuntime: z.string().min(1).default(DEFAULT_RUNTIME_ID),
+  /** Configured runtimes by id; the id `claude-code` exists without an entry. */
+  runtimes: z
+    .record(z.string().regex(RUNTIME_ID), runtimeEntry, {
+      error: (issue) => (issue.code === "invalid_key" ? "must be a runtime id: a lowercase letter, then up to 31 lowercase letters, digits or -" : undefined),
+    })
+    .default({}),
   /** IANA time zone for away hours and daily jobs. Defaults to the machine's. */
   timeZone: timeZone.default(() => systemTimeZone()),
   /** Most worker sessions working at once, across all tracks. */
@@ -76,12 +106,12 @@ export const configSchema = z.strictObject({
     .default([]),
   sessions: z
     .strictObject({
-      /** The Claude Code CLI to run; a name on PATH or an absolute path. */
-      claude: z.string().min(1).default("claude"),
-      /** Passed as `--permission-mode`; unset leaves Claude Code's own default. */
-      permissionMode: z.enum(PERMISSION_MODES).nullable().default(null),
-      /** Load Klyro's Claude Code plugin (rules, playbooks, guards) into every session. */
-      plugin: z.boolean().default(true),
+      /** Read for compatibility: `runtimes.claude-code.command` (LEGACY_RUNTIME_KEYS). */
+      claude: z.string().min(1).optional(),
+      /** Read for compatibility: `runtimes.claude-code.permissionMode`. */
+      permissionMode: z.enum(PERMISSION_MODES).nullable().optional(),
+      /** Read for compatibility: `runtimes.claude-code.plugin`. */
+      plugin: z.boolean().optional(),
       manager: roleSettings({ autoCompactPercent: 50, remoteControl: "owner" }),
       worker: workerSettings,
       /** The daily triage session; a model or effort left unset uses the manager's, the other two keys never do. */
@@ -123,6 +153,8 @@ export const configSchema = z.strictObject({
       port: z.number().int().min(1024).max(65535).default(6767),
       /** Model for the second, blind pick on important decisions; unset uses Claude Code's default. */
       blindPickModel: z.string().min(1).nullable().default(null),
+      /** The runtime id of the blind pick; null uses `defaultRuntime`. */
+      blindPickRuntime: runtimeIdSetting(),
     })
     .prefault({}),
   snapshots: z
@@ -361,7 +393,82 @@ export function parseConfig(raw: unknown, file = "config"): KlyroConfig {
   if (protoAt !== undefined) throw new ConfigError(file, `${protoAt} holds a "__proto__" key, which no setting may use`);
   const result = configSchema.safeParse(raw);
   if (!result.success) throw new ConfigError(file, `\n${z.prettifyError(result.error)}`);
+  const problem = legacyConflict(result.data) ?? unknownRuntime(result.data);
+  if (problem !== undefined) throw new ConfigError(file, problem);
   return result.data;
+}
+
+/**
+ * The old `sessions.*` keys the `claude-code` runtime's settings replaced,
+ * each with its new key. They are still read, and a file that sets one never
+ * needs rewriting, but `setConfigValue` refuses them and the Settings page
+ * lists no field for them.
+ */
+export const LEGACY_RUNTIME_KEYS: Readonly<Record<string, string>> = {
+  "sessions.claude": `runtimes.${DEFAULT_RUNTIME_ID}.command`,
+  "sessions.permissionMode": `runtimes.${DEFAULT_RUNTIME_ID}.permissionMode`,
+  "sessions.plugin": `runtimes.${DEFAULT_RUNTIME_ID}.plugin`,
+};
+
+/** Why the file sets an old key and its new key to different values, or undefined. */
+function legacyConflict(config: KlyroConfig): string | undefined {
+  const entry = config.runtimes[DEFAULT_RUNTIME_ID];
+  if (entry === undefined) return undefined;
+  const { sessions } = config;
+  const pairs: [string, unknown, unknown][] = [
+    ["sessions.claude", sessions.claude, entry.command],
+    ["sessions.permissionMode", sessions.permissionMode, entry.permissionMode],
+    ["sessions.plugin", sessions.plugin, entry.plugin],
+  ];
+  for (const [old, before, now] of pairs) {
+    if (now !== undefined && before !== undefined && now !== before) {
+      const replacement = LEGACY_RUNTIME_KEYS[old] ?? old;
+      return `${old} (${JSON.stringify(before)}) and ${replacement} (${JSON.stringify(now)}) differ; keep ${replacement} and remove ${old}`;
+    }
+  }
+  return undefined;
+}
+
+/** Why a key names a runtime id that does not resolve, or undefined. */
+function unknownRuntime(config: KlyroConfig): string | undefined {
+  const ids = Object.keys(runtimeEntries(config));
+  const named: [string, string | null][] = [
+    ["defaultRuntime", config.defaultRuntime],
+    ["sessions.manager.runtime", config.sessions.manager.runtime],
+    ["sessions.worker.runtime", config.sessions.worker.runtime],
+    ["sessions.triage.runtime", config.sessions.triage.runtime],
+    ["inbox.blindPickRuntime", config.inbox.blindPickRuntime],
+  ];
+  for (const [key, id] of named) {
+    if (id !== null && !ids.includes(id)) return `${key}: unknown runtime ${JSON.stringify(id)}; configured runtimes: ${ids.join(", ")}`;
+  }
+  return undefined;
+}
+
+/** A configured runtime's kind and its settings, resolved. */
+export type RuntimeEntry = { readonly kind: RuntimeKind } & ClaudeCodeSettings;
+
+/**
+ * Every configured runtime by id, its settings resolved: the `runtimes`
+ * entry's value, else, for the id `claude-code`, the old `sessions.*` key,
+ * else the built-in default. The id `claude-code` is always there.
+ * src/runtimes/index.ts builds runtimes from these; nothing else reads the
+ * old keys.
+ */
+export function runtimeEntries(config: KlyroConfig): Readonly<Record<string, RuntimeEntry>> {
+  const entries: Record<string, RuntimeEntry> = {};
+  const configured: KlyroConfig["runtimes"] = { [DEFAULT_RUNTIME_ID]: { kind: "claude-code" }, ...config.runtimes };
+  const none: Partial<KlyroConfig["sessions"]> = {};
+  for (const [id, entry] of Object.entries(configured)) {
+    const legacy = id === DEFAULT_RUNTIME_ID ? config.sessions : none;
+    entries[id] = {
+      kind: entry.kind,
+      command: entry.command ?? legacy.claude ?? CLAUDE_CODE_DEFAULTS.command,
+      permissionMode: entry.permissionMode !== undefined ? entry.permissionMode : legacy.permissionMode !== undefined ? legacy.permissionMode : CLAUDE_CODE_DEFAULTS.permissionMode,
+      plugin: entry.plugin ?? legacy.plugin ?? CLAUDE_CODE_DEFAULTS.plugin,
+    };
+  }
+  return entries;
 }
 
 /**
@@ -409,15 +516,26 @@ export function setConfigValue(raw: RawConfig, keyPath: string, value: string): 
   if (keys.some((key) => key === "" || key === "__proto__" || key === "constructor" || key === "prototype")) {
     throw new ConfigError("config", `"${keyPath}" is not a valid key`);
   }
-  // A key is a setting when the full config, defaults included, has it.
-  getConfigValue(parseConfig({}), keyPath);
+  const replaced = LEGACY_RUNTIME_KEYS[keyPath];
+  if (replaced !== undefined) throw new ConfigError("config", `"${keyPath}" is read only for compatibility; set ${replaced} instead`);
+  if (keys[0] === "runtimes" && keys.length > 1) {
+    // A runtime id or one setting of it; a new id's entry is checked whole below.
+    const setting = keys[2];
+    if (keys.length > 3 || (setting !== undefined && !Object.hasOwn(runtimeEntry.shape, setting))) {
+      throw new ConfigError("config", `"${keyPath}" is not a setting`);
+    }
+  } else {
+    // A key is a setting when the full config, defaults included, has it.
+    getConfigValue(parseConfig({}), keyPath);
+  }
 
   const copy = structuredClone(raw);
   let node: RawConfig = copy;
   for (const key of keys.slice(0, -1)) {
     const next = node[key];
     if (next === undefined || next === null) {
-      node[key] = {};
+      // The id claude-code has one kind, so its entry starts with it.
+      node[key] = node === copy.runtimes && key === DEFAULT_RUNTIME_ID ? { kind: "claude-code" } : {};
     } else if (!isPlainObject(next)) {
       throw new ConfigError("config", `"${keyPath}" is not a setting`);
     }

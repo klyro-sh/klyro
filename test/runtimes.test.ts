@@ -1,0 +1,174 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { describe, expect, it } from "vitest";
+import { buildProgram } from "../src/cli.js";
+import { ConfigError, loadConfig, parseConfig, runtimeEntries, setConfigValue } from "../src/config.js";
+import { CLAUDE_CODE_DEFAULTS } from "../src/runtimes/claude-code/index.js";
+import { blindPickRuntime, resolveRuntime, RUNTIME_CAPABILITIES, RUNTIMES, roleRuntime } from "../src/runtimes/index.js";
+import { configFields } from "../src/web/admin.js";
+import { configChangeSigned } from "../src/web/shared-admin.js";
+import { FakeClock, tempPaths } from "./helpers.js";
+
+const load = (raw: Record<string, unknown>) => parseConfig({ timeZone: "UTC", ...raw });
+const fails = (raw: Record<string, unknown>) => {
+  try {
+    load(raw);
+  } catch (error) {
+    expect(error).toBeInstanceOf(ConfigError);
+    return (error as Error).message;
+  }
+  throw new Error("the config loaded");
+};
+
+describe("runtime registry", () => {
+  it("has the claude-code kind, which declares every capability", () => {
+    expect(Object.keys(RUNTIMES)).toEqual(["claude-code"]);
+    expect(RUNTIME_CAPABILITIES).toHaveLength(9);
+    const runtime = resolveRuntime(load({}), "claude-code");
+    expect(runtime).toMatchObject({ id: "claude-code", kind: "claude-code", command: "claude", permissionMode: null, plugin: true });
+    expect([...runtime.capabilities].sort()).toEqual([...RUNTIME_CAPABILITIES].sort());
+    expect(CLAUDE_CODE_DEFAULTS).toEqual({ command: "claude", permissionMode: null, plugin: true });
+  });
+
+  it("resolves claude-code without a runtimes entry, and a second entry by its own id", () => {
+    const config = load({ runtimes: { cc2: { kind: "claude-code", command: "/opt/cc2" } } });
+    expect(Object.keys(runtimeEntries(config)).sort()).toEqual(["cc2", "claude-code"]);
+    expect(resolveRuntime(config, "cc2")).toMatchObject({ id: "cc2", command: "/opt/cc2", permissionMode: null, plugin: true });
+    expect(() => resolveRuntime(config, "nope")).toThrow(/unknown runtime "nope"/);
+  });
+
+  it("does not let an old key reach a runtime under another id", () => {
+    const config = load({ sessions: { claude: "/old" }, runtimes: { cc2: { kind: "claude-code" } } });
+    expect(resolveRuntime(config, "claude-code").command).toBe("/old");
+    expect(resolveRuntime(config, "cc2").command).toBe("claude");
+  });
+});
+
+describe("runtime config", () => {
+  it("takes the new key, else the old key, else the built-in default, per setting", () => {
+    const only = resolveRuntime(load({ runtimes: { "claude-code": { kind: "claude-code", command: "/opt/claude" } } }), "claude-code");
+    expect(only).toMatchObject({ command: "/opt/claude", permissionMode: null, plugin: true });
+    const old = resolveRuntime(load({ sessions: { claude: "/old", permissionMode: "auto", plugin: false } }), "claude-code");
+    expect(old).toMatchObject({ command: "/old", permissionMode: "auto", plugin: false });
+    const mixed = resolveRuntime(load({ sessions: { permissionMode: "plan" }, runtimes: { "claude-code": { kind: "claude-code", command: "/new" } } }), "claude-code");
+    expect(mixed).toMatchObject({ command: "/new", permissionMode: "plan", plugin: true });
+    // A null new value is a value: it is not the old key's.
+    expect(resolveRuntime(load({ runtimes: { "claude-code": { kind: "claude-code", permissionMode: null } } }), "claude-code").permissionMode).toBeNull();
+  });
+
+  it("refuses an old key and its new key set to different values, naming both, and loads them equal", () => {
+    const message = fails({ sessions: { claude: "/a" }, runtimes: { "claude-code": { kind: "claude-code", command: "/b" } } });
+    expect(message).toContain("sessions.claude");
+    expect(message).toContain("runtimes.claude-code.command");
+    expect(fails({ sessions: { permissionMode: "auto" }, runtimes: { "claude-code": { kind: "claude-code", permissionMode: null } } })).toMatch(/sessions\.permissionMode.*runtimes\.claude-code\.permissionMode/);
+    expect(fails({ sessions: { plugin: false }, runtimes: { "claude-code": { kind: "claude-code", plugin: true } } })).toMatch(/sessions\.plugin.*runtimes\.claude-code\.plugin/);
+    const same = load({ sessions: { claude: "/a" }, runtimes: { "claude-code": { kind: "claude-code", command: "/a" } } });
+    expect(resolveRuntime(same, "claude-code").command).toBe("/a");
+  });
+
+  it.each(["defaultRuntime", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime"])(
+    "refuses %s naming a runtime that does not resolve",
+    (key) => {
+      const [first, second, third] = key.split(".") as [string, string?, string?];
+      const raw = second === undefined ? { [first]: "codex" } : third === undefined ? { [first]: { [second]: "codex" } } : { [first]: { [second]: { [third]: "codex" } } };
+      const message = fails(raw);
+      expect(message).toContain(`${key}: unknown runtime "codex"; configured runtimes: claude-code`);
+    },
+  );
+
+  it("refuses a runtime kind Klyro does not have, naming runtimes.<id>.kind, and a bad id", () => {
+    expect(fails({ runtimes: { x: { kind: "nope" } } })).toContain("runtimes.x.kind");
+    expect(fails({ runtimes: { X: { kind: "claude-code" } } })).toContain("must be a runtime id");
+    expect(fails({ runtimes: { x: { kind: "claude-code", extra: 1 } } })).toContain("extra");
+  });
+
+  it("gives each role its runtime: its own, the triage the manager's, a small worker the worker's, else defaultRuntime", () => {
+    const runtimes = { cc2: { kind: "claude-code" }, cc3: { kind: "claude-code" } };
+    const config = load({ runtimes, sessions: { manager: { runtime: "cc2" }, worker: { runtime: "cc3" } } });
+    expect(roleRuntime(config, "triage")).toBe("cc2");
+    expect(roleRuntime(config, "manager")).toBe("cc2");
+    expect(roleRuntime(config, "worker")).toBe("cc3");
+    expect(roleRuntime(config, "worker", "small")).toBe("cc3");
+    const fallback = load({ runtimes, defaultRuntime: "cc3", sessions: { triage: { runtime: "cc2" } } });
+    expect(roleRuntime(fallback, "manager")).toBe("cc3");
+    expect(roleRuntime(fallback, "triage")).toBe("cc2");
+    expect(roleRuntime(load({}), "worker", "small")).toBe("claude-code");
+    expect(blindPickRuntime(fallback)).toBe("cc3");
+    expect(blindPickRuntime(load({ runtimes, inbox: { blindPickRuntime: "cc2" } }))).toBe("cc2");
+    // A small worker has no runtime of its own.
+    expect(fails({ sessions: { worker: { small: { runtime: "cc2" } } } })).toContain("runtime");
+  });
+
+  it("refuses the old keys in setConfigValue, naming the new key", () => {
+    for (const [old, replacement] of [
+      ["sessions.claude", "runtimes.claude-code.command"],
+      ["sessions.permissionMode", "runtimes.claude-code.permissionMode"],
+      ["sessions.plugin", "runtimes.claude-code.plugin"],
+    ] as const) {
+      expect(() => setConfigValue({}, old, "x")).toThrow(ConfigError);
+      expect(() => setConfigValue({}, old, "x")).toThrow(replacement);
+    }
+  });
+
+  it("sets a runtime's settings and the runtime keys through setConfigValue", () => {
+    let raw = setConfigValue({}, "runtimes.claude-code.command", "/opt/claude");
+    expect(raw).toEqual({ runtimes: { "claude-code": { kind: "claude-code", command: "/opt/claude" } } });
+    raw = setConfigValue(raw, "runtimes.claude-code.plugin", "false");
+    raw = setConfigValue(raw, "runtimes.cc2", JSON.stringify({ kind: "claude-code" }));
+    raw = setConfigValue(raw, "sessions.worker.runtime", "cc2");
+    raw = setConfigValue(raw, "defaultRuntime", "cc2");
+    raw = setConfigValue(raw, "inbox.blindPickRuntime", "claude-code");
+    const config = load(raw);
+    expect(resolveRuntime(config, "claude-code")).toMatchObject({ command: "/opt/claude", plugin: false });
+    expect(roleRuntime(config, "worker")).toBe("cc2");
+    expect(() => setConfigValue(raw, "sessions.worker.runtime", "codex")).toThrow('unknown runtime "codex"');
+    expect(() => setConfigValue(raw, "runtimes.claude-code.nope", "1")).toThrow("is not a setting");
+    expect(() => setConfigValue(raw, "runtimes.claude-code.command.x", "1")).toThrow("is not a setting");
+    // Another id has no kind until one is given.
+    expect(() => setConfigValue({}, "runtimes.cc9.command", "/x")).toThrow(ConfigError);
+  });
+
+  it("refuses klyro config set on an old key and leaves the file unchanged", async () => {
+    const paths = await tempPaths();
+    const text = `${JSON.stringify({ sessions: { claude: "/opt/claude" } }, null, 2)}\n`;
+    await mkdir(dirname(paths.configFile), { recursive: true });
+    await writeFile(paths.configFile, text);
+    const program = buildProgram({
+      env: {},
+      paths,
+      run: async () => ({ code: 0, stdout: "", stderr: "" }),
+      out: () => {},
+      fail: () => {},
+      interactive: async () => 0,
+      clock: new FakeClock(),
+    });
+    program.exitOverride();
+    for (const command of program.commands) command.exitOverride();
+    const run = program.parseAsync(["node", "klyro", "config", "set", "sessions.claude", "/x"]);
+    await expect(run).rejects.toThrow("runtimes.claude-code.command");
+    expect(await readFile(paths.configFile, "utf8")).toBe(text);
+    expect((await loadConfig(paths.configFile)).config.sessions.claude).toBe("/opt/claude");
+  });
+
+  it("lists no old key on the Settings page, and lists the runtime keys", () => {
+    const raw = { sessions: { claude: "/opt/claude" } };
+    const keys = configFields(load(raw), raw).map((f) => f.key);
+    for (const old of ["sessions.claude", "sessions.permissionMode", "sessions.plugin"]) expect(keys).not.toContain(old);
+    for (const key of ["defaultRuntime", "runtimes", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime"]) {
+      expect(keys).toContain(key);
+    }
+    expect(keys).not.toContain("sessions.worker.small.runtime");
+  });
+
+  it("signs a change to every runtime key", () => {
+    for (const key of [
+      "runtimes", "runtimes.claude-code.command", "runtimes.cc2", "defaultRuntime",
+      "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime",
+      "sessions.claude", "sessions.permissionMode", "sessions.plugin",
+    ]) {
+      expect(configChangeSigned(key), key).toBe(true);
+    }
+    expect(configChangeSigned("sessions.worker.model")).toBe(false);
+    expect(configChangeSigned("inbox.blindPickModel")).toBe(false);
+  });
+});

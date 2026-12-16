@@ -371,14 +371,18 @@ describe("All settings", () => {
     const fields = configFields(parseConfig({ timeZone: "UTC" }), { timeZone: "UTC" });
     const keys = fields.map((f) => f.key);
     const leaves = (value: unknown, path: string[]): string[] =>
-      typeof value === "object" && value !== null && !Array.isArray(value) && path.join(".") !== "sessions.agents" && path.join(".") !== "providers.repoCodeHosts" && path.join(".") !== "awayHours"
+      typeof value === "object" && value !== null && !Array.isArray(value) && path.join(".") !== "sessions.agents" && path.join(".") !== "providers.repoCodeHosts" && path.join(".") !== "runtimes" && path.join(".") !== "awayHours"
         ? Object.entries(value).flatMap(([k, v]) => leaves(v, [...path, k]))
         : [path.join(".")];
     expect(keys.sort()).toEqual(leaves(parseConfig({}), []).filter((k) => k !== "version").sort());
     const byKey = new Map(fields.map((f) => [f.key, f]));
     expect(byKey.get("maxWorkingSessions")).toMatchObject({ type: "integer", min: 1, max: 20, group: "general", set: false, value: "3" });
     expect(byKey.get("timeZone")).toMatchObject({ type: "string", set: true, value: '"UTC"' });
-    expect(byKey.get("sessions.permissionMode")).toMatchObject({ type: "enum", nullable: true, signed: true });
+    expect(byKey.get("runtimes")).toMatchObject({ type: "object", default: "{}", signed: true });
+    expect(byKey.get("defaultRuntime")).toMatchObject({ type: "string", default: '"claude-code"', signed: true });
+    expect(byKey.get("sessions.worker.runtime")).toMatchObject({ type: "string", nullable: true, signed: true });
+    // The old keys are still read but the page never sets them: runtimes.claude-code does.
+    for (const old of ["sessions.claude", "sessions.permissionMode", "sessions.plugin"]) expect(byKey.has(old), old).toBe(false);
     expect(byKey.get("qualityGate.requiredScanners")).toMatchObject({ type: "list", choices: ["gitleaks", "osv-scanner", "semgrep"], signed: true });
     expect(byKey.get("awayHours")).toMatchObject({ type: "object", nullable: true, signed: false });
     expect(byKey.get("sessions.agents")?.readOnly).toBeDefined();
@@ -405,6 +409,13 @@ describe("All settings", () => {
       "sessions.permissionMode",
       "sessions.plugin",
       "sessions.claude",
+      "runtimes",
+      "runtimes.claude-code.command",
+      "defaultRuntime",
+      "sessions.manager.runtime",
+      "sessions.worker.runtime",
+      "sessions.triage.runtime",
+      "inbox.blindPickRuntime",
       "janitor.disposableIgnored",
       "selfImprovement.repo",
       "selfImprovement.track",
@@ -432,7 +443,7 @@ describe("All settings", () => {
     for (const key of ["maxWorkingSessions", "janitor.enabled", "sessions.manager.model", "sessions.pluginX", "sessions.sandboxX", "remoteX", "github.searchSpacingMs", "sensitivePathsX"]) expect(configChangeSigned(key), key).toBe(false);
     // Every signed key is a key the page lists.
     const keys = new Set(configFields(parseConfig({}), {}).map((f) => f.key));
-    for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "selfImprovement.track", "github.acceptedBypass", "github.checksApp.id", "sessions.permissionMode", "sessions.plugin", "sessions.claude"]) expect(keys.has(key), key).toBe(true);
+    for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "selfImprovement.track", "github.acceptedBypass", "github.checksApp.id", "runtimes", "defaultRuntime", "sessions.worker.runtime", "inbox.blindPickRuntime"]) expect(keys.has(key), key).toBe(true);
   });
 
   it("changes any key through the settings service, and shows where config and state live", async () => {
@@ -509,6 +520,9 @@ describe("All settings", () => {
     await s.register();
     expect((await s.api("/api/admin/config", { key: "janitor.disposableIgnored", value: '["*"]' })).status).toBe(403);
     expect((await s.api("/api/admin/config", { key: "selfImprovement.repo", value: '"o/other"' })).status).toBe(403);
+    for (const [key, value] of [["runtimes", '{"claude-code":{"kind":"claude-code","command":"/opt/claude"}}'], ["defaultRuntime", '"claude-code"'], ["sessions.worker.runtime", '"claude-code"'], ["inbox.blindPickRuntime", '"claude-code"']]) {
+      expect((await s.api("/api/admin/config", { key, value })).status, key).toBe(403);
+    }
   });
 
   it("signs every config write and uninstalling the jobs once a passkey exists", async () => {

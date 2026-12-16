@@ -45,7 +45,7 @@ export function parseBlindReply(reply: string, decision: Decision): BlindPick {
 export interface BlindPickDeps {
   readonly run: Runner;
   readonly env: Env;
-  /** The Claude Code CLI, as in `sessions.claude`. */
+  /** The Claude Code CLI: the command of the blind pick's runtime (`runtimes.<id>.command`, src/runtimes/index.ts). */
   readonly claude: string;
   readonly model: string | null;
 }

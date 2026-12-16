@@ -1,0 +1,41 @@
+import { type KlyroConfig, runtimeEntries } from "../config.js";
+import { type ClaudeCodeRuntime, type ClaudeCodeSettings, claudeCodeRuntime } from "./claude-code/index.js";
+import type { RuntimeKind } from "./types.js";
+
+export { DEFAULT_RUNTIME_ID, RUNTIME_CAPABILITIES, RUNTIME_KINDS, type AgentRuntime, type RuntimeCapability, type RuntimeKind } from "./types.js";
+
+/** A runtime of any kind Klyro has. Each kind's own fields stay on its type. */
+export type KnownRuntime = ClaudeCodeRuntime;
+
+/** Each runtime kind's constructor, keyed by kind, as `CODECS` keys ref codecs by provider (src/refs.ts). */
+export const RUNTIMES: Readonly<Record<RuntimeKind, (id: string, settings: ClaudeCodeSettings) => KnownRuntime>> = {
+  "claude-code": claudeCodeRuntime,
+};
+
+/**
+ * The runtime configured under `id`. A config that loaded names only ids
+ * that resolve (src/config.ts), so this throws only for an id it never named.
+ */
+export function resolveRuntime(config: KlyroConfig, id: string): KnownRuntime {
+  const entry = runtimeEntries(config)[id];
+  if (entry === undefined) throw new Error(`unknown runtime "${id}"`);
+  const { kind, ...settings } = entry;
+  return RUNTIMES[kind](id, settings);
+}
+
+/**
+ * The runtime id a session role uses: its own `runtime`, else
+ * `defaultRuntime`. The triage's null runtime uses the manager's, as its
+ * model and effort do, and a small worker runs on the worker's.
+ */
+export function roleRuntime(config: KlyroConfig, role: "manager" | "worker" | "triage", size?: "small"): string {
+  void size;
+  const { sessions } = config;
+  if (role === "triage") return sessions.triage.runtime ?? sessions.manager.runtime ?? config.defaultRuntime;
+  return sessions[role].runtime ?? config.defaultRuntime;
+}
+
+/** The runtime id the decision inbox's blind pick runs on: `inbox.blindPickRuntime`, else `defaultRuntime`. */
+export function blindPickRuntime(config: KlyroConfig): string {
+  return config.inbox.blindPickRuntime ?? config.defaultRuntime;
+}

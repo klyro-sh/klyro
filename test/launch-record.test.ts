@@ -209,6 +209,41 @@ describe("checkLaunchRecord on real starts", () => {
     expect(small.sandbox).toBe(true);
   });
 
+  it("writes no runtime on a default config, and the role's runtime id when it is another", async () => {
+    const plain = await service();
+    await plain.svc.startWorker(ticket);
+    expect(await readRecord(plain.stateDir, W)).not.toHaveProperty("runtime");
+    expect(JSON.parse(await readFile(launchRecordFile(plain.stateDir, W), "utf8"))).not.toHaveProperty("runtime");
+
+    const cc2 = { kind: "claude-code", command: "/opt/cc2/claude" };
+    const { svc, stateDir } = await service({ runtimes: { cc2 }, sessions: { manager: { runtime: "cc2" } } });
+    const manager = await svc.startManager(track);
+    const triage = await svc.startTriage("go");
+    const worker = await svc.startWorker(ticket);
+    for (const started of [manager, triage]) {
+      const record = await readRecord(stateDir, started.record.name);
+      expect(record.runtime, started.record.role).toBe("cc2");
+      expect(record.argv[0]).toBe("/opt/cc2/claude");
+      const current = await svc.launchCurrent(started.record);
+      expect(current).toMatchObject({ runtime: "cc2", command: "/opt/cc2/claude" });
+      expect(checkLaunchRecord(record, started.record, current)).toEqual({ ok: true });
+    }
+    expect(await readRecord(stateDir, W)).not.toHaveProperty("runtime");
+    expect((await readRecord(stateDir, W)).argv[0]).toBe("claude");
+    expect((await svc.launchCurrent(worker.record)).runtime).toBe("claude-code");
+  });
+
+  it("refuses a worker's record after sessions.worker.runtime moves to another runtime that still resolves", async () => {
+    const runtimes = { a: { kind: "claude-code" }, b: { kind: "claude-code" } };
+    const before = await service({ runtimes, sessions: { worker: { runtime: "a" } } });
+    const started = await before.svc.startWorker(ticket);
+    const record = await readRecord(before.stateDir, W);
+    expect(record.runtime).toBe("a");
+    expect(checkLaunchRecord(record, started.record, await before.svc.launchCurrent(started.record))).toEqual({ ok: true });
+    const after = new SessionService({ ...before.deps, config: parseConfig({ runtimes, sessions: { worker: { runtime: "b" } } }) });
+    expect(checkLaunchRecord(record, started.record, await after.launchCurrent(started.record))).toEqual({ ok: false, reason: LAUNCH_MISMATCH });
+  });
+
   it("gives launchCurrent the small pair for a worker only", async () => {
     const config = { sessions: { worker: { model: "opus", effort: "high", small: { model: "haiku" } } } };
     const { svc } = await service(config);
@@ -265,7 +300,8 @@ describe("checkLaunchRecord", () => {
       settingsSha256: settingsSha,
     };
     const current: Mutable<LaunchCurrent> = {
-      claude: "claude",
+      runtime: "claude-code",
+      command: "claude",
       permissionMode: "acceptEdits",
       sandbox: true,
       settingsSha256: settingsSha,
@@ -293,7 +329,7 @@ describe("checkLaunchRecord", () => {
       settingsSha256: settingsSha,
     };
     const current: Mutable<LaunchCurrent> = {
-      claude: "claude", permissionMode: null, sandbox: false, settingsSha256: settingsSha, settingsFileSha256: settingsSha,
+      runtime: "claude-code", command: "claude", permissionMode: null, sandbox: false, settingsSha256: settingsSha, settingsFileSha256: settingsSha,
       shippedPluginDir: null, pluginDir: null, node: null, model: null, effort: null, appendSystemPrompt: null, stateDir,
     };
     return { record, registryRecord, current };
@@ -312,6 +348,34 @@ describe("checkLaunchRecord", () => {
   it("accepts the records the fixtures describe", () => {
     expect(run(worker())).toEqual({ ok: true });
     expect(run(manager())).toEqual({ ok: true });
+  });
+
+  it("reads a record without a runtime as claude-code", () => {
+    const c = worker();
+    expect(c.record).not.toHaveProperty("runtime");
+    expect(run(c)).toEqual({ ok: true });
+    c.current.runtime = "cc2";
+    expect(run(c)).toEqual(refusal(LAUNCH_MISMATCH));
+  });
+
+  it("refuses a record whose runtime is not the role's runtime now, even one that still resolves", () => {
+    const gone = worker();
+    gone.record.runtime = "gone";
+    expect(run(gone)).toEqual(refusal(LAUNCH_MISMATCH));
+    const moved = worker();
+    moved.record.runtime = "a";
+    moved.current.runtime = "b";
+    expect(run(moved)).toEqual(refusal(LAUNCH_MISMATCH));
+    const same = worker();
+    same.record.runtime = "a";
+    same.current.runtime = "a";
+    expect(run(same)).toEqual({ ok: true });
+  });
+
+  it("refuses a program other than the current runtime's command", () => {
+    const c = worker();
+    c.current.command = "/opt/claude";
+    expect(run(c)).toEqual(refusal(LAUNCH_MISMATCH));
   });
 
   it("refuses a ref it cannot parse without throwing", () => {

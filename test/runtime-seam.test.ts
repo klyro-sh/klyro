@@ -1,0 +1,77 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
+import { describe, expect, it } from "vitest";
+
+/**
+ * The AI runtime seam (SPEC "AI runtime"): only src/runtimes/claude-code/
+ * names Claude Code's `claude` command. Each later ticket that moves a file
+ * behind the runtime deletes its line here.
+ */
+const ALLOWED = new Set([
+  // klyro-sh/klyro#263 moves the probe, the setup wizard and `klyro mcp --install` behind the runtime and deletes these three lines.
+  "src/doctor.ts",
+  "src/setup/wizard.ts",
+  "src/commands/mcp.ts",
+  // Permanent: "claude" is the autoCompactPercent value for Claude Code's own threshold, not a command.
+  "src/settings.ts",
+]);
+
+const OWN_FOLDER = "src/runtimes/claude-code/";
+
+/** (a) a "claude" or 'claude' string literal. */
+const LITERAL = /(["'])claude\1/;
+/** (b) a string or template starting with `claude ` and a word or a flag, such as "claude mcp add" or `claude -p`. */
+const COMMAND = /(["'`])claude +-{0,2}[A-Za-z]/;
+
+/** A trimmed line that is a comment. */
+const isComment = (line: string) => {
+  const trimmed = line.trim();
+  return trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*");
+};
+
+/** The lines of `text` that name the `claude` command, as `<path>:<line>`, unless the file may. */
+function seamHits(path: string, text: string): string[] {
+  if (path.startsWith(OWN_FOLDER) || ALLOWED.has(path)) return [];
+  return text.split("\n").flatMap((line, i) => (!isComment(line) && (LITERAL.test(line) || COMMAND.test(line)) ? [`${path}:${i + 1}`] : []));
+}
+
+const ROOT = join(import.meta.dirname, "..");
+
+async function sources(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const nested = await Promise.all(entries.map((e) => (e.isDirectory() ? sources(join(dir, e.name)) : Promise.resolve(e.name.endsWith(".ts") ? [join(dir, e.name)] : []))));
+  return nested.flat();
+}
+
+describe("the claude command stays behind the runtime seam", () => {
+  it("is named in src/ only under src/runtimes/claude-code/ and the allowlist", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) {
+      hits.push(...seamHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("lists only files that still exist", async () => {
+    const all = new Set((await sources(join(ROOT, "src"))).map((f) => relative(ROOT, f).split(sep).join("/")));
+    for (const path of ALLOWED) expect(all.has(path), path).toBe(true);
+  });
+
+  it("fails on a \"claude\" literal outside the allowlist", () => {
+    expect(seamHits("src/elsewhere.ts", 'const cli = "claude";')).toEqual(["src/elsewhere.ts:1"]);
+    expect(seamHits("src/elsewhere.ts", "const cli = 'claude';")).toEqual(["src/elsewhere.ts:1"]);
+  });
+
+  it("fails on a string or template starting with claude and a word or a flag", () => {
+    expect(seamHits("src/elsewhere.ts", 'run("claude mcp add klyro")')).toEqual(["src/elsewhere.ts:1"]);
+    expect(seamHits("src/elsewhere.ts", "const x = `claude -p ${prompt}`;")).toEqual(["src/elsewhere.ts:1"]);
+    expect(seamHits("src/elsewhere.ts", "a\nconst y = 'claude --settings f';")).toEqual(["src/elsewhere.ts:2"]);
+  });
+
+  it("passes a comment line, the runtime's own folder, an allowlisted file and other words", () => {
+    expect(seamHits("src/elsewhere.ts", "// run claude --settings here\n * \"claude\" is the CLI\n/* `claude -p` */")).toEqual([]);
+    expect(seamHits("src/runtimes/claude-code/index.ts", 'command: "claude",')).toEqual([]);
+    expect(seamHits("src/doctor.ts", 'const cli = "claude";')).toEqual([]);
+    expect(seamHits("src/elsewhere.ts", 'const id = "claude-code"; const s = "the claude app";')).toEqual([]);
+  });
+});

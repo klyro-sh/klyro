@@ -1,0 +1,36 @@
+import { type AgentRuntime, RUNTIME_CAPABILITIES } from "../types.js";
+
+/** Claude Code's `--permission-mode` choices. */
+export const PERMISSION_MODES = ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"] as const;
+export type PermissionMode = (typeof PERMISSION_MODES)[number];
+
+/** What a `claude-code` runtime uses for a setting its config entry, and the old `sessions.*` key, leave unset. */
+export const CLAUDE_CODE_DEFAULTS: { readonly command: string; readonly permissionMode: PermissionMode | null; readonly plugin: boolean } = {
+  /** Claude Code's CLI, found on PATH. */
+  command: "claude",
+  /** Unset leaves Claude Code's own default mode. */
+  permissionMode: null,
+  /** Load Klyro's Claude Code plugin (rules, playbooks, guards) into every session. */
+  plugin: true,
+};
+
+/** A `claude-code` runtime's settings, each resolved from its config entry (src/config.ts `runtimeEntries`). */
+export interface ClaudeCodeSettings {
+  readonly command: string;
+  /** Passed as `--permission-mode`; null passes none. */
+  readonly permissionMode: PermissionMode | null;
+  /** Whether sessions load Klyro's plugin with `--plugin-dir`. */
+  readonly plugin: boolean;
+}
+
+export interface ClaudeCodeRuntime extends AgentRuntime, ClaudeCodeSettings {
+  readonly kind: "claude-code";
+}
+
+/** Claude Code declares every capability. */
+const CAPABILITIES: ReadonlySet<(typeof RUNTIME_CAPABILITIES)[number]> = new Set(RUNTIME_CAPABILITIES);
+
+/** The `claude-code` runtime under `id`, with its resolved settings. */
+export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): ClaudeCodeRuntime {
+  return { id, kind: "claude-code", capabilities: CAPABILITIES, command: settings.command, permissionMode: settings.permissionMode, plugin: settings.plugin };
+}

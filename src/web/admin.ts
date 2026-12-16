@@ -3,7 +3,7 @@ import { open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
-import { configSchema, getConfigValue, type KlyroConfig, loadConfig, type RawConfig } from "../config.js";
+import { configSchema, getConfigValue, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, type RawConfig } from "../config.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.js";
 import type { FindingStore, LoggedFinding } from "../findings.js";
@@ -575,7 +575,8 @@ export function configFields(config: KlyroConfig, raw: RawConfig): ConfigField[]
     for (const [name, child] of Object.entries(schema.properties ?? {})) {
       const keyPath = [...path, name];
       const key = keyPath.join(".");
-      if (key === "version") continue;
+      // An old key is still read but never set from the page: its runtimes.claude-code key is.
+      if (key === "version" || Object.hasOwn(LEGACY_RUNTIME_KEYS, key)) continue;
       const nested = child.type === "object" && child.properties !== undefined && ELSEWHERE[key] === undefined;
       if (nested) {
         walk(child, keyPath);

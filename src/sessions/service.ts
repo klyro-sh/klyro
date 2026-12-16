@@ -24,6 +24,7 @@ import {
   transcriptWrittenAt,
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
+import { DEFAULT_RUNTIME_ID, resolveRuntime, roleRuntime } from "../runtimes/index.js";
 import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { buildBaseSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
@@ -91,7 +92,7 @@ export interface SessionServiceDeps {
   readonly config: KlyroConfig;
   readonly stateDir: string;
   readonly clock: Clock;
-  /** Klyro's plugin folder, passed as `--plugin-dir` when `sessions.plugin` is on. */
+  /** Klyro's plugin folder, passed as `--plugin-dir` when the role's runtime has `plugin` on (`runtimes.<id>.plugin`). */
   readonly pluginDir?: string;
   /** The Node binary the plugin's hooks and `klyro` shim run with. */
   readonly node?: string;
@@ -635,8 +636,10 @@ export class SessionService {
     const role = registryRecord.role;
     const settings = await sessionSettingsJson(deps, registryRecord.name, role);
     const file = await readFile(settingsFile(stateDir, registryRecord.name)).catch(() => undefined);
+    const runtimeId = roleRuntime(config, role);
+    const runtime = resolveRuntime(config, runtimeId);
     let plugin: string | null = null;
-    if (config.sessions.plugin && deps.pluginDir !== undefined) {
+    if (runtime.plugin && deps.pluginDir !== undefined) {
       plugin = deps.roles === undefined
         ? deps.pluginDir
         : (await rolePluginTarget({ pluginDir: deps.pluginDir, stateDir, configDir: deps.roles.configDir, config, bin: deps.roles.bin })).dir;
@@ -646,8 +649,9 @@ export class SessionService {
     // A worker may have started small; a restore accepts either pair the owner set.
     const small = role === "worker" ? sessionParams(config, "worker", "small") : undefined;
     return {
-      claude: config.sessions.claude,
-      permissionMode: config.sessions.permissionMode,
+      runtime: runtimeId,
+      command: runtime.command,
+      permissionMode: runtime.permissionMode,
       sandbox: (settings.sandbox as { enabled?: boolean } | undefined)?.enabled === true,
       settingsSha256: sha256(settingsBytes(settings)),
       settingsFileSha256: file === undefined ? null : sha256(file),
@@ -806,19 +810,20 @@ export class SessionService {
     /** A worker only: start on `sessions.worker.small`'s model and effort. */
     size?: "small";
   }): Promise<SessionView> {
-    const { sessions } = this.deps.config;
+    const runtimeId = roleRuntime(this.deps.config, input.role, input.size);
+    const runtime = resolveRuntime(this.deps.config, runtimeId);
     // The triage session uses the manager's model and effort for what it leaves unset.
     const role = sessionParams(this.deps.config, input.role, input.size);
     const settings = input.settings ?? await writeSessionSettings(this.deps, input.name, input.role);
     const additions = await this.additions(input.role);
-    const plugin = sessions.plugin ? await this.plugin() : undefined;
+    const plugin = runtime.plugin ? await this.plugin() : undefined;
     const claude = [
-      sessions.claude,
+      runtime.command,
       "--name",
       input.name,
       ...(role.model !== null ? ["--model", role.model] : []),
       ...(role.effort !== null ? ["--effort", role.effort] : []),
-      ...(sessions.permissionMode !== null ? ["--permission-mode", sessions.permissionMode] : []),
+      ...(runtime.permissionMode !== null ? ["--permission-mode", runtime.permissionMode] : []),
       ...(plugin !== undefined ? ["--plugin-dir", plugin] : []),
       "--settings",
       settings.file,
@@ -850,7 +855,8 @@ export class SessionService {
       startedAt: new Date(this.deps.clock.now()).toISOString(),
     };
     // How it starts, kept for a later restore to check (src/sessions/launch-record.ts). A failed write starts nothing.
-    const launchRecord: LaunchRecord = { version: 1, argv: claude, env, cwd: input.cwd, sandbox: settings.sandbox, settingsSha256: settings.sha256 };
+    // The runtime id only off the default, so a default setup's record stays readable by an older Klyro.
+    const launchRecord: LaunchRecord = { version: 1, ...(runtimeId !== DEFAULT_RUNTIME_ID ? { runtime: runtimeId } : {}), argv: claude, env, cwd: input.cwd, sandbox: settings.sandbox, settingsSha256: settings.sha256 };
     await writeFileAtomic(launchRecordFile(this.deps.stateDir, input.name), `${JSON.stringify(launchRecord, null, 2)}\n`);
     // Recorded first: a session that starts is never left untracked.
     await this.deps.registry.put(record);
