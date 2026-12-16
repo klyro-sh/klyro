@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
 import { z } from "zod";
@@ -203,6 +203,22 @@ export class IdentityStore {
   }
 
   /** Forgets every device and session, without reading the files: a torn or hand-edited store is replaced too. */
+  /**
+   * Forgets every device and session, after a passkey whose record could not be
+   * read was removed: with no credential id to match, every device goes. Like
+   * `reset`, it rewrites both files without reading them, so a file that does not
+   * parse cannot keep a device. Nothing was ever enrolled: it creates no file or folder.
+   */
+  async forgetAll(): Promise<void> {
+    try {
+      await access(this.devicesFile);
+    } catch (error) {
+      if (isNotFound(error)) return;
+      throw error;
+    }
+    await this.reset();
+  }
+
   async reset(): Promise<void> {
     await this.lockBoth(async () => {
       await this.writeDevices([]);

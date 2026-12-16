@@ -770,6 +770,24 @@ describe("klyro passkey remove", () => {
     expect(w.failed()).toBe(true);
   });
 
+  it("forgets every sign-in device when the passkey file cannot be read, and still removes it", async () => {
+    const w = await removeWorld();
+    const file = join(w.paths.stateDir, "passkey.json");
+    await writeFile(file, "{");
+    expect(await w.remove()).toBe("Removed the passkey. Register a new one on the inbox page.\nThe passkey file could not be read, so every sign-in device was forgotten.\n");
+    await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await w.identity.devices()).toEqual([]);
+    expect(JSON.parse(await readFile(join(w.paths.stateDir, "identity", "sessions.json"), "utf8"))).toEqual({ version: 1, sessions: [] });
+    expect(w.failed()).toBe(false);
+  });
+
+  it("creates no identity folder when the unreadable passkey signed nothing in", async () => {
+    const w = await removeWorld({ identity: false });
+    await writeFile(join(w.paths.stateDir, "passkey.json"), "{");
+    expect(await w.remove()).toMatch(/^Removed the passkey\./);
+    await expect(stat(join(w.paths.stateDir, "identity"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("removes the passkey even when the device store does not parse, and leaves that file as it was", async () => {
     const w = await removeWorld();
     const devices = join(w.paths.stateDir, "identity", "devices.json");

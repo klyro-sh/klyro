@@ -219,12 +219,22 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
     .command("remove")
     .description("Forget the registered passkey, to register another on the inbox page; signed answers it made stop verifying")
     .action(async () => {
-      const removed = await (await createInbox(deps)).passkeys.remove();
-      print(removed !== undefined ? "Removed the passkey. Register a new one on the inbox page." : "No passkey was registered.");
-      if (removed === undefined) return;
+      const { passkeys } = await createInbox(deps);
+      // A passkey file that does not read is still removed, and then no device can stay tied to it.
+      const unreadable = await passkeys.read().then(
+        () => false,
+        () => true,
+      );
+      const removed = await passkeys.remove();
+      print(removed !== undefined || unreadable ? "Removed the passkey. Register a new one on the inbox page." : "No passkey was registered.");
+      if (removed === undefined && !unreadable) return;
       // The devices that passkey signed in go with it; the passkey stays removed if this fails.
       try {
-        await identityStore(deps).removeForCredential(removed.id);
+        if (removed !== undefined) await identityStore(deps).removeForCredential(removed.id);
+        else {
+          await identityStore(deps).forgetAll();
+          print("The passkey file could not be read, so every sign-in device was forgotten.");
+        }
       } catch (error) {
         // A store that does not parse, a held lock or a failed write alike: the passkey is removed already.
         print(`Could not forget the devices it signed in: ${(error as Error).message}`);
