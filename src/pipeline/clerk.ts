@@ -1816,7 +1816,6 @@ export function mergeQuestionId(pull: Pick<LinkedPull, "ref" | "headSha">): stri
   return `merge-${changeShortId(change)}-${repo}-${pull.headSha.slice(0, 12).toLowerCase()}`;
 }
 
-/** `a` is a later ISO time than `b`; any valid time beats "". */
 /**
  * Whether a worker's ticket is being built: working, with no checks pending.
  * Waiting in the background for its PR's checks is how a worker should wait,
@@ -1826,6 +1825,7 @@ function isBuilding(info: ClerkState["tickets"][string]): boolean {
   return info.status === "working" && !info.ciPending;
 }
 
+/** `a` is a later ISO time than `b`; any valid time beats "". */
 function laterThan(a: string, b: string): boolean {
   const ta = Date.parse(a);
   if (Number.isNaN(ta)) return false;
