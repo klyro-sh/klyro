@@ -429,6 +429,25 @@ function legacyConflict(config: KlyroConfig): string | undefined {
   return undefined;
 }
 
+/**
+ * Removes each old `sessions.*` key whose `runtimes.claude-code` setting the
+ * write now sets, so a file that still holds an old key can change the new
+ * one: the new key wins, and the old one would only conflict with it. Only
+ * on a write; loading never rewrites the file.
+ */
+function dropReplacedLegacyKeys(raw: RawConfig): void {
+  const runtimes = raw.runtimes;
+  const sessions = raw.sessions;
+  if (!isPlainObject(runtimes) || !isPlainObject(sessions)) return;
+  const entry = runtimes[DEFAULT_RUNTIME_ID];
+  if (!isPlainObject(entry)) return;
+  for (const [old, replacement] of Object.entries(LEGACY_RUNTIME_KEYS)) {
+    const oldName = old.slice("sessions.".length);
+    const setting = replacement.slice(`runtimes.${DEFAULT_RUNTIME_ID}.`.length);
+    if (Object.hasOwn(entry, setting)) delete sessions[oldName];
+  }
+}
+
 /** Why a key names a runtime id that does not resolve, or undefined. */
 function unknownRuntime(config: KlyroConfig): string | undefined {
   const ids = Object.keys(runtimeEntries(config));
@@ -542,6 +561,7 @@ export function setConfigValue(raw: RawConfig, keyPath: string, value: string): 
     node = node[key] as RawConfig;
   }
   node[keys.at(-1) as string] = parseValue(value);
+  if (keys[0] === "runtimes") dropReplacedLegacyKeys(copy);
   parseConfig(copy);
   return copy;
 }

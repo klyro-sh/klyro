@@ -52,6 +52,15 @@ describe("the claude command stays behind the runtime seam", () => {
     expect(hits).toEqual([]);
   });
 
+  it("keeps the old sessions.* runtime keys out of src/ but config.ts, the signed list and the help", async () => {
+    const OLD_KEYS = /sessions\.(claude|permissionMode|plugin)/;
+    const files: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) {
+      if (OLD_KEYS.test(await readFile(file, "utf8"))) files.push(relative(ROOT, file).split(sep).join("/"));
+    }
+    expect(files.sort()).toEqual(["src/config.ts", "src/web/shared-admin.ts", "src/web/shared-settings-help.ts"]);
+  });
+
   it("lists only files that still exist", async () => {
     const all = new Set((await sources(join(ROOT, "src"))).map((f) => relative(ROOT, f).split(sep).join("/")));
     for (const path of ALLOWED) expect(all.has(path), path).toBe(true);

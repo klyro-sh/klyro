@@ -128,6 +128,24 @@ describe("runtime config", () => {
     expect(() => setConfigValue({}, "runtimes.cc9.command", "/x")).toThrow(ConfigError);
   });
 
+  it("drops an old key when a write sets its runtimes.claude-code setting, so a file with old keys can still change them", () => {
+    const raw = { sessions: { claude: "/old", permissionMode: "auto", plugin: false, worker: { model: "opus" } } };
+    const changed = setConfigValue(raw, "runtimes.claude-code.permissionMode", "plan");
+    expect(changed).toEqual({
+      sessions: { claude: "/old", plugin: false, worker: { model: "opus" } },
+      runtimes: { "claude-code": { kind: "claude-code", permissionMode: "plan" } },
+    });
+    expect(resolveRuntime(load(changed), "claude-code")).toMatchObject({ command: "/old", permissionMode: "plan", plugin: false });
+    // The page sets the runtimes field whole.
+    const whole = setConfigValue(raw, "runtimes", JSON.stringify({ "claude-code": { kind: "claude-code", command: "/new", plugin: true } }));
+    expect(whole.sessions).toEqual({ permissionMode: "auto", worker: { model: "opus" } });
+    expect(resolveRuntime(load(whole), "claude-code")).toMatchObject({ command: "/new", permissionMode: "auto", plugin: true });
+    // Another id leaves the old keys, which only the id claude-code reads.
+    expect(setConfigValue(raw, "runtimes.cc2", JSON.stringify({ kind: "claude-code", command: "/x" })).sessions).toEqual(raw.sessions);
+    // The input is not changed.
+    expect(raw.sessions.permissionMode).toBe("auto");
+  });
+
   it("refuses klyro config set on an old key and leaves the file unchanged", async () => {
     const paths = await tempPaths();
     const text = `${JSON.stringify({ sessions: { claude: "/opt/claude" } }, null, 2)}\n`;

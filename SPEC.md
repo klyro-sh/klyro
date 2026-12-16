@@ -128,7 +128,7 @@ The configuration (src/config.ts; the registry in src/runtimes/):
 
 Every id these keys name must resolve, or the config does not load, with a message naming the key and the unknown id. A helper agent's runtime is not configurable yet: `sessions.agents.<name>` is still a model only.
 
-**Old keys.** `sessions.claude`, `sessions.permissionMode` and `sessions.plugin` came before `runtimes.claude-code.command`, `.permissionMode` and `.plugin`. They are still read, with no removal date: each `claude-code` setting takes its `runtimes.claude-code` value, else the old key, else the built-in default. A file that sets an old key and its new key to different values does not load, and the message names both. Loading never rewrites the file. `klyro config set` and the Settings page refuse the old keys, naming the new one, and the page lists no field for them.
+**Old keys.** `sessions.claude`, `sessions.permissionMode` and `sessions.plugin` came before `runtimes.claude-code.command`, `.permissionMode` and `.plugin`. They are still read, with no removal date: each `claude-code` setting takes its `runtimes.claude-code` value, else the old key, else the built-in default. A file that sets an old key and its new key to different values does not load, and the message names both. Loading never rewrites the file. `klyro config set` and the Settings page refuse the old keys, naming the new one, and the page lists no field for them. A write that sets a `runtimes.claude-code` setting removes its old key from the file, so a file that still holds old keys can change them.
 
 Capabilities a runtime declares, and what Klyro does when one is missing:
 
