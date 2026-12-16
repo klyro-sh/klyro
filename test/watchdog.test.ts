@@ -205,7 +205,8 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
     url: "http://localhost:6767/inbox",
     now: () => clock.now(),
   });
-  const fail: { withdraw?: Error; post?: Error; cursor?: Error; send?: Error; append?: Error } = {};
+  const fail: { withdraw?: Error; post?: Error; cursor?: Error; send?: Error; append?: Error; compact?: Error } = {};
+  const compacts: string[] = [];
   const inboxView = {
     post: (input: unknown, opts: { fresh?: boolean; clerk?: boolean } = {}) => {
       if (fail.post !== undefined) return Promise.reject(fail.post);
@@ -261,6 +262,11 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
         send: async (name: string, text: string) => {
           if (fail.send !== undefined) throw fail.send;
           sent.push({ name, text });
+          return {} as never;
+        },
+        compact: async (name: string) => {
+          if (fail.compact !== undefined) throw fail.compact;
+          compacts.push(name);
           return {} as never;
         },
         restart: async (name: string, startedAt: string, expectRunAt: number, start: ResumeStart) => {
@@ -330,6 +336,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
     appended,
     screenReads,
     sent,
+    compacts,
     nextScreens,
     restarts,
     restartWith,
@@ -1998,5 +2005,180 @@ describe("stallLine", () => {
     expect(stallLine({ ...entry, session: "s2", ticket: "o/r#2" }, now)).toBe("s2: worker on o/r#2, stalled 20 min, no known cause");
     expect(stallLine({ ...entry, session: "m" }, now)).toBe("m: manager on o/r#1, stalled 20 min, no known cause");
     expect(stallLine({ ...entry, cause: "api-error", session: "s1", role: "worker", ticket: "o/r#1" }, now)).toBe("s1: worker on o/r#1, stalled 20 min, api-error");
+  });
+});
+
+describe("stall watchdog compaction of an idle worker (#349)", () => {
+  const CONTEXT_LOW = "Context low (3% remaining) - Run /compact to compact & continue";
+  const ASKS = ["working on the ticket", CONTEXT_LOW].join("\n");
+  const compactFix = (w: { t0: number }, at: number, head: string): StallFix => ({
+    at: w.t0 + at,
+    session: WORKER,
+    track: TRACK,
+    ticket: "o/r#2",
+    head,
+    cause: "unclassified",
+    action: "message",
+    what: `typed /compact into ${WORKER}`,
+    outcome: "pending",
+  });
+  const seed = async (w: Awaited<ReturnType<typeof world>>, fix: StallFix) => {
+    const state = await w.state();
+    state.stallFixes.push(fix);
+    await new ClerkStateStore(join(w.dir, "clerk.json")).write(state, w.t0);
+  };
+
+  it("compacts an idle worker whose screen asks, once per idle spell, and logs one fix entry", async () => {
+    const w = await world();
+    const activity = idleAt(w);
+    w.worker(activity, ASKS);
+    await w.run();
+    w.at(M);
+    const report = await w.run();
+    expect(w.compacts).toEqual([WORKER]);
+    expect(report.actions).toContain(`compact ${WORKER}`);
+    const s = await w.state();
+    expect(s.stallFixes).toEqual([{ ...compactFix(w, M, String(activity.since)) }]);
+    // A successful compaction skips the health mark on that run.
+    expect(s.watchdog[`session:${WORKER}`]?.health).toBeUndefined();
+    w.at(M + 20 * MIN);
+    await w.run();
+    expect(w.compacts).toEqual([WORKER]);
+  });
+
+  it("compacts again once the idle spell changed, and settles the first entry as cleared", async () => {
+    const w = await world();
+    w.worker(idleAt(w), ASKS);
+    await w.run();
+    w.at(M);
+    await w.run();
+    const next = { state: "idle" as const, since: w.t0 + M + 5 * MIN };
+    w.setActivity(WORKER, next);
+    w.at(M + 70 * MIN);
+    await w.run();
+    expect(w.compacts).toEqual([WORKER, WORKER]);
+    const fixes = (await w.state()).stallFixes;
+    expect(fixes.map((f) => [f.head, f.outcome])).toEqual([
+      [String(w.t0 - 5 * MIN), "cleared"],
+      [String(next.since), "pending"],
+    ]);
+  });
+
+  it("makes no compact call with autoFix off, and marks the health issue as today", async () => {
+    const w = await world({ watchdog: { autoFix: false } });
+    w.worker(idleAt(w), ASKS);
+    await w.run();
+    w.at(M);
+    await w.run();
+    expect(w.compacts).toEqual([]);
+    expect((await w.state()).watchdog[`session:${WORKER}`]?.health).toEqual({ at: w.t0 + M, state: "idle" });
+  });
+
+  it("with capPerHour 1, a compaction of another spell 10 minutes earlier stops it", async () => {
+    const w = await world({ watchdog: { capPerHour: 1 } });
+    w.worker(idleAt(w), ASKS);
+    await w.run();
+    await seed(w, compactFix(w, M - 10 * MIN, "123"));
+    w.at(M);
+    await w.run();
+    expect(w.compacts).toEqual([]);
+  });
+
+  it("with capPerHour 1, a restart of that session 10 minutes earlier stops it", async () => {
+    const w = await world({ watchdog: { capPerHour: 1 } });
+    w.worker(idleAt(w), ASKS);
+    await w.run();
+    await seed(w, restartFix(w, M - 10 * MIN, "cleared"));
+    w.at(M);
+    await w.run();
+    expect(w.compacts).toEqual([]);
+  });
+
+  it("with capPerHour 1, a compaction of that session 10 minutes earlier stops an api-error restart", async () => {
+    const w = await apiWorld({ watchdog: { capPerHour: 1 } });
+    await seed(w, { ...compactFix(w, M - 10 * MIN, "123"), outcome: "cleared" });
+    w.at(M);
+    await w.run();
+    expect(w.restarts).toEqual([]);
+  });
+
+  it("compacts a worker whose screen is GREY_SCREEN with the context-low line above the box", async () => {
+    const w = await world();
+    w.worker(idleAt(w), `${CONTEXT_LOW}\n${GREY_SCREEN}`);
+    await w.run();
+    w.at(M);
+    await w.run();
+    expect(w.compacts).toEqual([WORKER]);
+  });
+
+  it("compacts a worker already marked as a health issue once its idle spell changes", async () => {
+    const w = await world();
+    w.worker(idleAt(w), "plain output");
+    await w.run();
+    w.at(M);
+    await w.run();
+    expect((await w.state()).watchdog[`session:${WORKER}`]?.health).toBeDefined();
+    w.setActivity(WORKER, { state: "idle", since: w.t0 + M + MIN });
+    w.screens.set(WORKER, ASKS);
+    w.at(M + 2 * MIN);
+    await w.run();
+    expect(w.compacts).toEqual([WORKER]);
+  });
+
+  it("marks the health issue when compact is refused, and notes why", async () => {
+    const w = await world();
+    w.worker(idleAt(w), ASKS);
+    await w.run();
+    w.fail.compact = new Error(`${WORKER} has text typed in its input box; nothing was typed`);
+    w.at(M);
+    const report = await w.run();
+    expect(report.notes.some((n) => n.startsWith(`${WORKER}: not compacted`))).toBe(true);
+    const s = await w.state();
+    expect(s.stallFixes).toEqual([]);
+    expect(s.watchdog[`session:${WORKER}`]?.health).toEqual({ at: w.t0 + M, state: "idle" });
+  });
+
+  it("settles a pending compaction as ended once its session is gone", async () => {
+    const w = await world();
+    w.worker(idleAt(w), ASKS);
+    await w.run();
+    w.at(M);
+    await w.run();
+    w.sessions.splice(0, w.sessions.length);
+    w.at(M + MIN);
+    await w.run();
+    expect((await w.state()).stallFixes.map((f) => f.outcome)).toEqual(["ended"]);
+  });
+
+  it("does not compact a worker whose screen does not ask, and marks it as today", async () => {
+    const w = await world();
+    w.worker(idleAt(w), "plain output");
+    await w.run();
+    w.at(M);
+    await w.run();
+    expect(w.compacts).toEqual([]);
+    expect((await w.state()).watchdog[`session:${WORKER}`]?.health).toEqual({ at: w.t0 + M, state: "idle" });
+  });
+
+  it("does not compact a manager whose screen asks", async () => {
+    const w = await world();
+    w.manager({ state: "idle", since: w.t0 - 5 * MIN }, ASKS);
+    await w.events.append(parseTicketRef(TRACK), [{ type: "ready-low", detail: "x" }]);
+    w.at(10 * MIN);
+    await w.run();
+    w.at(10 * MIN + M);
+    await w.run();
+    expect(w.compacts).toEqual([]);
+  });
+
+  it("lists would compact in a dry run, and compacts and logs nothing", async () => {
+    const w = await world();
+    w.worker(idleAt(w), ASKS);
+    await w.run();
+    w.at(M);
+    const report = await w.run(true);
+    expect(report.actions).toContain(`would compact ${WORKER}`);
+    expect(w.compacts).toEqual([]);
+    expect((await w.state()).stallFixes).toEqual([]);
   });
 });

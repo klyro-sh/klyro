@@ -27,7 +27,7 @@ import type { Workspaces } from "./git.js";
 import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { buildBaseSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
-import { plainScreen } from "./screen-redact.js";
+import { boxShowsMenu, plainScreen, typedPromptText } from "./screen-redact.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
 
 /** The one triage session's tmux name. */
@@ -413,6 +413,30 @@ export class SessionService {
     if (session.state !== "running") throw new SessionError(`${session.record.name} is ${session.state}; start it again first`);
     await recordSent(this.deps.stateDir, session.record.name, text);
     await this.deps.tmux.send(session.record.name, text);
+    return session;
+  }
+
+  /**
+   * Types `/compact` into a running session that is idle or waits on its
+   * manager, with an empty input box and no menu. It checks no caller:
+   * `klyro session compact` and the stall watchdog do. The screen is read once,
+   * right before the send; a typed line is never put in the refusal.
+   */
+  async compact(nameOrRef: string): Promise<SessionView> {
+    const session = await this.find(nameOrRef);
+    const name = session.record.name;
+    if (session.state !== "running") throw new SessionError(`${name} is ${session.state}; only an idle session is compacted`);
+    const activity = session.activity?.state;
+    if (activity === undefined) throw new SessionError(`${name} has no activity record; only an idle session is compacted`);
+    if (activity !== "idle" && activity !== "waiting-manager") throw new SessionError(`${name} is ${activity}; only an idle session is compacted`);
+    // One read decides, right before the send: the screen shown now, not the one `find` saw.
+    const screen = await this.deps.tmux.capture(name, undefined, { styles: true });
+    const state = screenState(plainScreen(screen));
+    if (state !== "running") throw new SessionError(`${name} shows a Claude Code menu or prompt waiting for a choice (${state}); nothing was typed`);
+    if (boxShowsMenu(screen)) throw new SessionError(`${name} shows a menu in its input box; nothing was typed`);
+    if (typedPromptText(screen) !== undefined) throw new SessionError(`${name} has text typed in its input box; nothing was typed`);
+    await recordSent(this.deps.stateDir, name, "/compact");
+    await this.deps.tmux.send(name, "/compact");
     return session;
   }
 

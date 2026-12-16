@@ -64,6 +64,8 @@ const USAGE_LIMIT = /usage limit reached|you've hit your (usage )?limit|limit wi
 const GH_LOGIN = /gh auth login|HTTP 401: Bad credentials|No GitHub token: set GITHUB_TOKEN/;
 /** Klyro's own refusal of an answer that must be signed (src/web/server.ts). */
 const PASSKEY = /needs your passkey/;
+/** Claude Code's own ask for a compaction, in the last lines of an idle worker's screen. */
+export const COMPACT_ASK = /run \/compact|context low|until auto-compact/i;
 
 /**
  * How long an event past a manager's cursor stands before the manager counts
@@ -181,7 +183,7 @@ export interface WatchedTrack {
 }
 
 export interface WatchdogDeps {
-  readonly sessions: Pick<SessionService, "readScreen" | "send" | "restart">;
+  readonly sessions: Pick<SessionService, "readScreen" | "send" | "restart" | "compact">;
   /** Builds a worker's restart command; without it, no worker is restarted. */
   readonly restorer?: Pick<SessionRestore, "resumeStart">;
   readonly events: Pick<EventBus, "read" | "cursor" | "append">;
@@ -308,6 +310,8 @@ class Watchdog {
     // Read only for a session that should be working and is not.
     const screen = await this.deps.sessions.readScreen(record.name, { styles: true });
     const stall = classifyStall({ ...input, screen });
+    // Kept for the compaction check below: the tail `classifyStall` read.
+    const tail = lastNonBlank(screen, 15);
     if (stall === undefined) return;
     kept.add(key);
     const head = stall.cause === "api-error" ? (activity.failure !== undefined ? String(activity.failure.runAt) : undefined) : ticket?.pull?.head;
@@ -350,6 +354,9 @@ class Watchdog {
     if (role === "worker" && stall.cause === "unsent-prompt") {
       await this.reportStall(entry, record.name, undefined, false);
       return;
+    }
+    if (role === "worker" && stall.cause === "unclassified" && activity.state === "idle" && COMPACT_ASK.test(tail)) {
+      if (await this.compactWorker(entry, record.name, activity)) return;
     }
     if (stall.cause === "unclassified" && entry.health === undefined) {
       entry.health = { at: this.now, state: activity.state };
@@ -405,6 +412,10 @@ class Watchdog {
           const unread = ticket !== undefined && !ticket.closed && ticket.status === "review" && ticket.pull === undefined;
           if (ticket !== undefined && !unread && (ticket.closed || ticket.status !== "review" || ticket.pull?.changesRequested !== true)) outcome = "cleared";
         }
+      } else if (fix.cause === "unclassified" && fix.action === "message" && fix.outcome === "pending") {
+        // A compaction: settled once its idle spell is over.
+        if (session === undefined) outcome = "ended";
+        else if (session.activity !== undefined && String(session.activity.since) !== fix.head) outcome = "cleared";
       } else if (fix.cause === "api-error" && ((fix.action === "restart" && fix.outcome === "pending") || (fix.action === "raise" && fix.outcome === "raised"))) {
         if (session === undefined) outcome = "ended";
         else if (session.activity !== undefined) {
@@ -417,6 +428,42 @@ class Watchdog {
         fix.outcomeAt = this.now;
       }
     }
+  }
+
+  /**
+   * An idle worker past the threshold whose screen asks for a compaction: one
+   * `/compact` per idle spell (its activity's `since`), with `autoFix` on and
+   * within the hourly cap it shares with messages and restarts. Returns
+   * whether it was typed (or would be, in a dry run).
+   */
+  private async compactWorker(entry: StallEntry, name: string, activity: SessionActivity): Promise<boolean> {
+    if (!this.settings.autoFix) return false;
+    const spell = String(activity.since);
+    const own = this.state.stallFixes.filter((f) => f.session.toLowerCase() === name.toLowerCase());
+    if (own.some((f) => f.cause === "unclassified" && f.action === "message" && f.head === spell)) return false;
+    const lastHour = own.filter((f) => (f.action === "message" || f.action === "restart") && f.at > this.now - 60 * 60_000);
+    if (lastHour.length >= this.settings.capPerHour) return false;
+    if (this.dry) {
+      this.act(`compact ${name}`);
+      return true;
+    }
+    try {
+      await this.deps.sessions.compact(name);
+    } catch (error) {
+      this.report.notes.push(`${name}: not compacted (${(error as Error).message})`);
+      return false;
+    }
+    this.log({
+      ...this.fixFields(entry, name, undefined),
+      head: spell,
+      cause: "unclassified",
+      action: "message",
+      what: `typed /compact into ${name}`,
+      outcome: "pending",
+    });
+    entry.lastFixAt = this.now;
+    this.act(`compact ${name}`);
+    return true;
   }
 
   /** The fix log entries of one session and cause. */

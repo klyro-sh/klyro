@@ -15,7 +15,7 @@ import { peekText } from "../sessions/screen-redact.js";
 import { activityText } from "../web/shared.js";
 import { guardRepo, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import type { CommandIo } from "./tracks.js";
-import { formatTicketRef, parseTicketRef, ticketIdentity, type TicketRef } from "../refs.js";
+import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, type TicketRef } from "../refs.js";
 
 export interface SessionCommandIo extends CommandIo {
   /** Runs a program attached to this terminal and resolves with its exit code. */
@@ -75,6 +75,16 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
     .action(async (name: string, words: string[]) => {
       const sent = await (await service()).send(name, words.join(" "));
       print(`Sent to ${sent.record.name}.`);
+    });
+
+  session
+    .command("compact <session>")
+    .description("Type /compact into an idle session of your own track; a manager only")
+    .action(async (name: string) => {
+      const svc = await service();
+      await checkCompactCaller(deps, svc, name);
+      const done = await svc.compact(name);
+      print(`Typed /compact into ${done.record.name}.`);
     });
 
   session
@@ -247,6 +257,23 @@ const SAFE_GIT = [
   ...SAFE_GIT_NETWORK,
   ...repoAccess.github.gitCredentials,
 ];
+
+/**
+ * `klyro session compact` runs only inside a Klyro manager session, on a
+ * manager or worker of that manager's own track.
+ */
+async function checkCompactCaller(deps: Pick<ContextDeps, "env" | "paths">, svc: { find(nameOrRef: string): Promise<SessionView> }, target: string): Promise<void> {
+  const caller = deps.env.KLYRO_SESSION;
+  const refused = "`klyro session compact` runs only inside a Klyro manager session";
+  if (deps.env.KLYRO_ROLE !== "manager" || caller === undefined || caller === "") throw new Refusal(refused);
+  const record = await new SessionRegistry(join(deps.paths.stateDir, "sessions.json")).get(caller);
+  if (record === undefined || record.role !== "manager") throw new Refusal(refused);
+  const view = await svc.find(target);
+  const targetTrack = view.record.role === "manager" ? view.record.ref : view.record.role === "worker" ? view.record.track : undefined;
+  if (targetTrack === undefined || !sameTicket(parseTicketRef(targetTrack), parseTicketRef(record.ref))) {
+    throw new Refusal(`${view.record.name} is not a session of your track`);
+  }
+}
 
 type WorkerGitDeps = Pick<ContextDeps, "env" | "run" | "paths">;
 

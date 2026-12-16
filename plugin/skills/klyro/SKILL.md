@@ -26,6 +26,7 @@ Run `klyro <command> --help` for each command's options.
 | List what waits for the owner | `klyro decision list`; the page is at `klyro inbox url` |
 | List sessions and their state | `klyro session list` |
 | Message a session | `klyro session send <session-or-ticket> "<message>"` |
+| Compact an idle session of your track | `klyro session compact <session>` |
 | Read a session's screen | `klyro session peek <session-or-ticket>` |
 | Wait for a track's events | `klyro events wait <track>`, then `klyro events ack <track> <id>` |
 | See what the runner would claim | `klyro runner --peek` |
