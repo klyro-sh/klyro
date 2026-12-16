@@ -156,7 +156,7 @@ export async function installationClient(input: {
 }): Promise<GitHubClient | undefined> {
   const { owner, repo } = input.repo;
   const asApp = createGitHubClient({ token: appJwt(input.appId, input.key, input.now), ...input.github });
-  let installation;
+  let installation: { readonly data: { readonly id: number } };
   try {
     installation = await asApp.request("GET /repos/{owner}/{repo}/installation", { owner, repo });
   } catch (error) {

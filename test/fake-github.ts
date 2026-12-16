@@ -156,6 +156,8 @@ export class FakeGitHub {
   readonly installationToken = "ghs_FakeInstallationToken0123456789";
   /** Answers `GET /repos/{o}/{r}/installation` with this status, when set. */
   failInstallation: number | undefined;
+  /** Repos (`owner/repo`, lowercase) the App is not installed on: their installation read answers 404. */
+  readonly notInstalledOn = new Set<string>();
   /** The installation's permissions and `suspended_at`, as `GET /repos/{o}/{r}/installation` answers them. */
   installationPermissions: Record<string, string> = { checks: "write", metadata: "read" };
   installationSuspendedAt: string | null = null;
@@ -519,6 +521,7 @@ export class FakeGitHub {
     m = /^\/repos\/([^/]+)\/([^/]+)\/installation$/.exec(path);
     if (m && method === "GET") {
       if (this.failInstallation !== undefined) return json(this.failInstallation, { message: "Not Found" });
+      if (this.notInstalledOn.has(`${m[1]}/${m[2]}`.toLowerCase())) return json(404, { message: "Not Found" });
       return json(200, {
         id: this.appInstallationId,
         account: { login: m[1] },

@@ -166,22 +166,19 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
    * owner's status as without it. The clerk reads that status for a head with
    * no run from the App.
    */
-  const appClientFor = async (kind: CheckKind, pull: LinkedPull): Promise<GitHubClient | undefined> => {
-    if (kind === "scenario") return undefined;
+  const appClientFor = async (kind: CheckKind, pull: LinkedPull): Promise<{ readonly client?: GitHubClient; readonly notInstalledOn?: string }> => {
+    if (kind === "scenario") return {};
     const { config } = await loadConfig(deps.paths.configFile);
     const appId = config.github.checksApp.id;
-    if (appId === null) return undefined;
+    if (appId === null) return {};
     // The key is kept from sessions by their sandbox and deny rules: without them it is not.
     const problem = appKeyProblem(config);
     if (problem !== undefined) throw new Error(problem);
     const key = await readAppKey(deps.paths.configDir);
     const now = Math.floor((deps.clock ?? systemClock).now() / 1000);
-    const client = await installationClient({ appId, key, repo: githubParts(pull.ref), now, github: deps.github });
-    if (client === undefined) {
-      const { owner, repo } = githubParts(pull.ref);
-      print(`the checks App is not installed on ${owner}/${repo}, so the report sets a status`);
-    }
-    return client;
+    const parts = githubParts(pull.ref);
+    const client = await installationClient({ appId, key, repo: parts, now, github: deps.github });
+    return client !== undefined ? { client } : { notInstalledOn: `${parts.owner}/${parts.repo}` };
   };
 
   /**
@@ -197,7 +194,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     findings?: readonly Finding[],
   ): Promise<void> => {
     const { host, pull, head } = at;
-    const app = await appClientFor(kind, pull);
+    const { client: app, notInstalledOn } = await appClientFor(kind, pull);
     const targetUrl = `${pull.url}#security-and-review`;
     try {
       const fresh = await host.readChange(pull.ref);
@@ -216,7 +213,9 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
         await host.setStatus(pull.ref, head, { context: CHECK_CONTEXT[kind], state: outcome.state, description: outcome.description, targetUrl });
       }
       const recorded = app !== undefined && kind !== "scenario" ? `${CHECK_CONTEXT[kind]} check run` : CHECK_CONTEXT[kind];
-      print(`${recorded} is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}: ${safeText(outcome.description)}`);
+      // A repo without the checks App keeps the owner's status; the result line says why it is a status.
+      const why = notInstalledOn !== undefined ? ` (a status: the checks App is not installed on ${notInstalledOn})` : "";
+      print(`${recorded} is ${outcome.state} on ${formatChangeRef(pull.ref)} at ${head.slice(0, 7)}${why}: ${safeText(outcome.description)}`);
     } finally {
       // The token dies with the report, whatever happened after the sign-in.
       if (app !== undefined) await revokeInstallationToken(app);

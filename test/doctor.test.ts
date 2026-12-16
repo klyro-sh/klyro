@@ -714,6 +714,26 @@ describe("doctor: checks app", () => {
     await s.noLeak();
   });
 
+  it("names the repos it is installed on and the ones that keep statuses, when tracks mix them", async () => {
+    const s = await setup();
+    await writeFile(
+      join(s.d.paths.configDir, "tracks.json"),
+      JSON.stringify({
+        version: 1,
+        tracks: [
+          { ref: "o/r#1", addedAt: "2026-12-01T00:00:00.000Z", switches: {} },
+          { ref: "o/other#1", addedAt: "2026-12-01T00:00:00.000Z", switches: {} },
+        ],
+      }),
+    );
+    s.gh.notInstalledOn.add("o/other");
+    expect(await s.run()).toMatchObject({
+      status: "ok",
+      detail: `App klyro-checks (id ${APP_ID}) signs in, installed with checks: write on o/r; not installed on o/other, which keep your own statuses`,
+    });
+    await s.noLeak();
+  });
+
   it("fails an App without checks write, and each installation problem", async () => {
     const noChecks = await setup();
     noChecks.gh.appPermissions = { metadata: "read" };

@@ -1486,6 +1486,7 @@ describe("klyro check report", () => {
       expect(result.failed).toBe(false);
       expect(w.gh.requests.some((r) => r.path.includes("/check-runs") || r.path.includes("access_tokens"))).toBe(false);
       expect(w.gh.statuses.map((s) => [s.context, s.state])).toEqual([["klyro/security", "success"]]);
+      expect(result.output).toContain("(a status: the checks App is not installed on o/r)");
       await expectNoSecrets(w, result);
     });
 
