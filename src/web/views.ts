@@ -90,13 +90,16 @@ export class WebViews {
     for (const d of decisions) {
       if (d.status === "answered" && d.acted === undefined && isClerkMergeQuestion(d) && (await this.deps.settled(d))) answered.push(d);
     }
-    const managers = await Promise.all(
-      entries.map((entry) =>
-        this.managerCheck(entry, sessions.rows).catch(
+    // Each manager check with the track it is about, so its Needs-you item links to that track.
+    const managerChecks = await Promise.all(
+      entries.map(async (entry) => ({
+        entry,
+        check: await this.managerCheck(entry, sessions.rows).catch(
           (error: unknown): HealthItem => ({ name: `manager ${formatTicketRef(entry.ref)}`, status: "warn", detail: `its events could not be read: ${(error as Error).message}` }),
         ),
-      ),
+      })),
     );
+    const managers = managerChecks.map(({ check }) => check);
     const allHealth = [...health, ...managers];
     // Each held ticket that waits for the owner's merge approval, with its link; worked out once for the item and the card.
     const waits = new Map<string, string>();
@@ -173,10 +176,8 @@ export class WebViews {
       }
       if (h.status === "fail") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health", related: [] });
     }
-    // `managers` is built from `entries` in order, so each check pairs with its track.
-    for (const [i, entry] of entries.entries()) {
-      const h = managers[i];
-      if (h === undefined || h.status === "ok") continue;
+    for (const { entry, check: h } of managerChecks) {
+      if (h.status === "ok") continue;
       needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, ...(h.actions !== undefined ? { actions: h.actions } : {}), related: managerNeedRelated(entry, sessions.rows) });
     }
 
