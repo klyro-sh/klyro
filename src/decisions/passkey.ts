@@ -130,7 +130,9 @@ export class PasskeyStore {
 
   async save(record: PasskeyRecord): Promise<void> {
     await writeFileAtomic(this.file, `${JSON.stringify(record, null, 2)}\n`);
-    await this.writeCopy(record);
+    // Every signature saves its counter here: a copy that cannot be written must not fail it. The server's
+    // `syncOwnerKey` writes the copy again, and logs it, at its next start or ruling challenge.
+    await this.writeCopy(record).catch(() => false);
   }
 
   /** Removes the passkey and its public copy; returns the record it removed, or undefined when none was readable. */

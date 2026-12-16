@@ -228,6 +228,19 @@ describe("the owner's key for rulings", () => {
   });
 });
 
+describe("PasskeyStore.save when the copy cannot be written", () => {
+  it("still saves the passkey, so a signature's counter never fails on the memory folder", async () => {
+    const paths = await tempPaths();
+    await mkdir(paths.stateDir, { recursive: true });
+    // A file where the memory folder should be: the copy cannot be written under it.
+    await writeFile(join(paths.stateDir, "memory"), "not a folder");
+    const passkeys = new PasskeyStore(join(paths.stateDir, "passkey.json"), ownerKeyFile(paths.stateDir));
+    const record = { id: "cred", publicKey: "AAAA", counter: 3, registeredAt: "2026-12-10T12:00:00.000Z" };
+    await passkeys.save(record);
+    expect(await passkeys.read()).toEqual(record);
+  });
+});
+
 describe("MemoryStore.rule", () => {
   it("adds a new ruling fact, seen by owner, and sets a ruling on a live fact with the same id and text", async () => {
     const w = await world();
