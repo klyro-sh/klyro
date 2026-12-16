@@ -2,6 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { readHeredocs, readHeredocsExactly } from "./heredocs.js";
 import { readSubstitutions } from "./substitutions.js";
@@ -662,6 +663,32 @@ export function ghPollReason(role: string | undefined): string {
       ? "run `klyro worker wait-review` in the background, which ends when a review lands and the head's checks finish, then end your turn."
       : "wait with `klyro events wait <track>` in the background, then handle what it prints.";
   return `Polling GitHub from a session spends the owner's API budget for every Klyro job. Do not watch checks or call gh in a loop: ${wait} For a one-off batch, run each gh call as its own command. \`gh pr checks <n> --watch --interval 60\` or longer is allowed.`;
+}
+
+/** A part whose command starts with a gh subcommand the GitHub budget record counts. */
+const GH_COUNTED = /^gh\s+(api|pr|issue|run|search)(?:\s|$)/;
+
+/**
+ * How many parts of the command start with each gh subcommand the GitHub
+ * budget record counts (`gh api`, `gh pr`, `gh issue`, `gh run`,
+ * `gh search`), read as guardBash reads parts: quoted text made one word, the
+ * command split on PART_SEPARATORS, and each part's command start. A measure,
+ * not an enforcement point: other forms are not counted. Never throws.
+ */
+export function ghCallCounts(command: string): Partial<Record<GhSubcommand, number>> {
+  const counts: Partial<Record<GhSubcommand, number>> = {};
+  try {
+    const parts = withoutQuoted(command).split(PART_SEPARATORS);
+    for (let i = 0; i < parts.length; i += 2) {
+      const match = GH_COUNTED.exec(commandStart(parts[i] ?? ""));
+      if (match === null) continue;
+      const key = `gh ${match[1]}` as GhSubcommand;
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+  } catch {
+    return {};
+  }
+  return counts;
 }
 
 /** Keywords and openers dropped from the start of a part before its command word, each only as a whole word. */

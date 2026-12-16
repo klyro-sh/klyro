@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
-import { commandStart, FREE_TEXT_COMMANDS, ghInLoopReason, ghPollReason, ghWatchReason, guardBash, guardFile, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
+import { commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghPollReason, ghWatchReason, guardBash, guardFile, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { GUARD_HOOKS, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService } from "../src/sessions/service.js";
@@ -12,6 +12,7 @@ import { parseReviewRecord, ReviewRecordError } from "../src/tickets/review.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { BUDGET_DIR, budgetFileName } from "../src/github/budget.js";
 
 const GOOD = `## Goal
 
@@ -2303,5 +2304,69 @@ describe("the playbooks on a hook that asks for /compact", () => {
     const watchdog = lines.find((l) => l.includes("The watchdog captures the screen with its SGR attributes")) ?? "";
     const peek = lines.find((l) => l.includes("`klyro session peek` reads the input box with the same helpers")) ?? "";
     for (const [name, line] of [["row", row], ["watchdog", watchdog], ["peek", peek]] as const) expect(line, name).toContain("palette 240");
+  });
+});
+
+describe("guardBash's GitHub budget count", () => {
+  const NOW = Date.UTC(2026, 11, 16, 10, 30, 0);
+  const hookLines = async (stateDir: string): Promise<Record<string, unknown>[]> => {
+    try {
+      const text = await readFile(join(stateDir, BUDGET_DIR, budgetFileName(NOW)), "utf8");
+      return text.split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown>);
+    } catch {
+      return [];
+    }
+  };
+  const bash = (command: string) => JSON.stringify({ tool_input: { command } });
+
+  it("counts each part that starts with a counted gh subcommand", () => {
+    expect(ghCallCounts("gh pr view 1 && gh api x | jq .; gh pr checks 2")).toEqual({ "gh pr": 2, "gh api": 1 });
+    expect(ghCallCounts("echo 'gh pr view'")).toEqual({});
+    expect(ghCallCounts("git status")).toEqual({});
+    expect(ghCallCounts("gh auth status; gh repo view")).toEqual({});
+    expect(ghCallCounts("KLYRO_X=1 gh issue view 3; (gh run list)")).toEqual({ "gh issue": 1, "gh run": 1 });
+  });
+
+  it("reads a 100 KB command within a second", () => {
+    const command = "gh pr view 1 && ".repeat(6400) + "echo 'x".repeat(10);
+    const started = performance.now();
+    ghCallCounts(command);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it("appends one hook line for an allowed gh call, with its session", async () => {
+    const stateDir = await tempDir();
+    expect(runGuardHook("guard-bash", { KLYRO_SESSION: "klyro-worker-o-r-7" }, bash("gh pr view 1"), stateDir, join(stateDir, "c"), () => NOW)).toBe("");
+    const lines = await hookLines(stateDir);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toEqual({ v: 1, at: NOW, src: "hook", cmd: "gh pr", session: "klyro-worker-o-r-7", calls: 1 });
+  });
+
+  it("appends nothing for a refused command", async () => {
+    const stateDir = await tempDir();
+    const output = runGuardHook("guard-bash", { KLYRO_ROLE: "worker" }, bash("gh pr view 1 && gh pr merge 1"), stateDir, join(stateDir, "c"), () => NOW);
+    expect(output).toMatch(/"permissionDecision":"deny"/);
+    expect(await hookLines(stateDir)).toEqual([]);
+  });
+
+  it("counts 1500 parts and writes the count as 1000", async () => {
+    const command = Array.from({ length: 1500 }, (_, i) => `gh pr view ${i}`).join("; ");
+    expect(ghCallCounts(command)).toEqual({ "gh pr": 1500 });
+    const stateDir = await tempDir();
+    expect(runGuardHook("guard-bash", {}, bash(command), stateDir, join(stateDir, "c"), () => NOW)).toBe("");
+    expect(await hookLines(stateDir)).toEqual([{ v: 1, at: NOW, src: "hook", cmd: "gh pr", calls: 1000 }]);
+  });
+
+  it("returns its normal output with an unwritable state folder", async () => {
+    const stateDir = await tempDir();
+    const { chmod } = await import("node:fs/promises");
+    await chmod(stateDir, 0o500);
+    try {
+      expect(runGuardHook("guard-bash", {}, bash("gh pr view 1"), stateDir, join(stateDir, "c"), () => NOW)).toBe("");
+      expect(runGuardHook("guard-bash", { KLYRO_ROLE: "worker" }, bash("gh pr merge 1"), stateDir, join(stateDir, "c"), () => NOW)).toMatch(/"permissionDecision":"deny"/);
+    } finally {
+      await chmod(stateDir, 0o700);
+    }
+    expect(await hookLines(stateDir)).toEqual([]);
   });
 });

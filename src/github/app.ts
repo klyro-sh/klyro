@@ -146,6 +146,24 @@ export interface RepoName {
  * App is optional per repo, and such a repo keeps the owner's statuses. Any
  * other refusal throws.
  */
+/**
+ * The client options an App client takes, and no others: an App's
+ * installation has its own rate limit, so its clients never write the
+ * owner's GitHub budget record, even if a caller's options carry a `budget`.
+ */
+function appConnection(
+  github: Pick<GitHubClientOptions, "fetch" | "throttle" | "maxRetryAfterSeconds" | "onWarn"> | undefined,
+): Pick<GitHubClientOptions, "fetch" | "throttle" | "maxRetryAfterSeconds" | "onWarn"> {
+  if (github === undefined) return {};
+  const { fetch, throttle, maxRetryAfterSeconds, onWarn } = github;
+  return {
+    ...(fetch !== undefined ? { fetch } : {}),
+    ...(throttle !== undefined ? { throttle } : {}),
+    ...(maxRetryAfterSeconds !== undefined ? { maxRetryAfterSeconds } : {}),
+    ...(onWarn !== undefined ? { onWarn } : {}),
+  };
+}
+
 export async function installationClient(input: {
   readonly appId: number;
   readonly key: KeyObject;
@@ -155,7 +173,7 @@ export async function installationClient(input: {
   readonly github?: Pick<GitHubClientOptions, "fetch" | "throttle"> | undefined;
 }): Promise<GitHubClient | undefined> {
   const { owner, repo } = input.repo;
-  const asApp = createGitHubClient({ token: appJwt(input.appId, input.key, input.now), ...input.github });
+  const asApp = createGitHubClient({ token: appJwt(input.appId, input.key, input.now), ...appConnection(input.github) });
   let installation: { readonly data: { readonly id: number } };
   try {
     installation = await asApp.request("GET /repos/{owner}/{repo}/installation", { owner, repo });
@@ -174,7 +192,7 @@ export async function installationClient(input: {
   } catch (error) {
     throw refused("the App sign-in", error);
   }
-  return createGitHubClient({ token, ...input.github });
+  return createGitHubClient({ token, ...appConnection(input.github) });
 }
 
 /** What `readApp` and `readInstallation` take: the App's id, its key, now in seconds, and client options. */
@@ -187,7 +205,7 @@ export interface AppReadInput {
 }
 
 const appClient = (input: AppReadInput): GitHubClient =>
-  createGitHubClient({ token: appJwt(input.appId, input.key, input.now), ...input.github });
+  createGitHubClient({ token: appJwt(input.appId, input.key, input.now), ...appConnection(input.github) });
 
 /**
  * Reads the App itself (`GET /app`) as the App: its slug, cleaned and cut,

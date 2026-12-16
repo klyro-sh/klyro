@@ -34,6 +34,7 @@ import { runUpdate, short, UpdateError, type UpdateResult } from "./update.js";
 import { QUIET_GIT_ENV, UpdateRecorder } from "./updates.js";
 import { autoUpdateTick, recordRun, type RunRecord, runRecordFor } from "./autoupdate.js";
 import { CLONE_ROOT } from "./root.js";
+import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
 
 function packageVersion(): string {
@@ -79,13 +80,22 @@ function defaultDeps(): ProgramDeps {
 }
 
 
+/** A command's names from the top, joined by spaces, such as `worker wait-review`. */
+function commandPath(command: Command): string {
+  const names: string[] = [];
+  for (let c: Command | null = command; c !== null && c.parent !== null; c = c.parent) names.unshift(c.name());
+  return names.join(" ");
+}
+
 export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
   const { paths } = deps;
   const root = deps.root ?? CLONE_ROOT;
   const program = new Command()
     .name("klyro")
     .description("Takes GitHub issues from a brief to a merged pull request with Claude Code sessions.")
-    .version(packageVersion());
+    .version(packageVersion())
+    // The GitHub budget record names the command that spent each call (src/github/budget.ts).
+    .hook("preAction", (_program, action) => setBudgetCommand(commandPath(action)));
 
   program
     .command("doctor")

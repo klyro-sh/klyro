@@ -13,6 +13,7 @@ import { PasskeyStore } from "./decisions/passkey.js";
 import { DecisionStore } from "./decisions/store.js";
 import type { Runner } from "./exec.js";
 import { EventBus } from "./events/bus.js";
+import { budgetTarget } from "./github/budget.js";
 import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
 import { putLinked } from "./github/linked-cache.js";
 import { Clerk } from "./pipeline/clerk.js";
@@ -304,7 +305,7 @@ export async function createTrackService(deps: ContextDeps): Promise<TrackServic
 
 /** A GitHub client signed in with the owner's token. */
 async function signIn(deps: ContextDeps): Promise<GitHubClient> {
-  return (await obtainCredentials(deps.env, deps.run, deps.github)).client;
+  return (await obtainCredentials(deps.env, deps.run, { ...deps.github, budget: budgetTarget(deps.paths.stateDir, deps.env) })).client;
 }
 
 /** The code hosts, signed in with the owner's token. */

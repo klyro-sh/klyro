@@ -255,6 +255,22 @@ describe("Now view", () => {
     expect(now.health.filter((h) => h.status === "warn").map((h) => h.name)).toEqual(["jobs", "scanners"]);
   });
 
+  it("lists the github budget check with the setup checks, and a budget that is not ok in Needs you", async () => {
+    const w = await world();
+    w.setExtraChecks([{ name: "github budget", status: "ok", detail: "graphql 4000/5000 left, resets 13:00 UTC; last hour: 12 calls; top: clerk 12" }]);
+    let now = await w.views.now({ refresh: true });
+    expect(now.health).toContainEqual({ name: "github budget", status: "ok", detail: "graphql 4000/5000 left, resets 13:00 UTC; last hour: 12 calls; top: clerk 12" });
+    expect(now.needsYou.filter((n) => n.kind === "health")).toEqual([]);
+    const detail = "graphql 999/5000 left, resets 13:00 UTC; last hour: 40 calls; top: gh pr @ w-1 30, clerk 10";
+    w.setExtraChecks([
+      { name: "github budget", status: "warn", detail },
+      { name: "scanners", status: "warn", detail: "not installed: semgrep (optional)" },
+    ]);
+    now = await w.views.now({ refresh: true });
+    // The budget's warning needs the owner; another setup check's warning stays on the Health page.
+    expect(now.needsYou.filter((n) => n.kind === "health").map((n) => [n.text, n.link])).toEqual([[`github budget: ${detail}`, "/health"]]);
+  });
+
   it("shows each working ticket's real activity, and a ticket whose worker is gone", async () => {
     const w = await world();
     const since = w.clock.now() - 12 * 60_000;

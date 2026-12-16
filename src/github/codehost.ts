@@ -20,7 +20,7 @@ export type { GitHubClient, ViewerInfo } from "./client.js";
 export type { TokenSource } from "./token.js";
 
 /** How the client reaches GitHub; tests pass a fake fetch. */
-export type GitHubConnection = Pick<GitHubClientOptions, "fetch" | "throttle" | "maxRetryAfterSeconds" | "onWarn">;
+export type GitHubConnection = Pick<GitHubClientOptions, "fetch" | "throttle" | "maxRetryAfterSeconds" | "onWarn" | "budget">;
 
 /** The owner's sign-in: a client that carries the token, and where the token came from. Never the token itself. */
 export interface GitHubCredentials {

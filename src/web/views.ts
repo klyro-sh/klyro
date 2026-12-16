@@ -167,14 +167,15 @@ export class WebViews {
       }
     }
     // A setup check is fixed on the Health page; a manager's check names its own command.
-    // Only a failed setup check needs the owner here: warnings stay on the Health page.
+    // A failed setup check needs the owner here, and so does a GitHub budget that is
+    // not ok (running low, or its record unreadable); other warnings stay on the Health page.
     for (const h of health) {
       if (h.name === "stalls") {
         // Each stalled session has its own item above; the check stands in only when they could not be read.
         if (stalls === undefined && h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health", related: [] });
         continue;
       }
-      if (h.status === "fail") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health", related: [] });
+      if (h.status === "fail" || (h.name === "github budget" && h.status !== "ok")) needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health", related: [] });
     }
     for (const { entry, check: h } of managerChecks) {
       if (h.status === "ok") continue;

@@ -1,4 +1,5 @@
 import { Octokit } from "octokit";
+import { type BudgetTarget, recordingFetch } from "./budget.js";
 
 export interface GitHubClientOptions {
   readonly token: string;
@@ -14,6 +15,12 @@ export interface GitHubClientOptions {
    * tests turn it off.
    */
   readonly throttle?: boolean;
+  /**
+   * Records each response's rate-limit headers in the GitHub budget record
+   * (budget.ts). Only the owner's token client sets it; the App's clients
+   * have their own limit and do not record.
+   */
+  readonly budget?: BudgetTarget;
 }
 
 export type GitHubClient = Octokit;
@@ -32,10 +39,15 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
     warn(`GitHub ${kind} on ${request.method} ${request.url}; ${retry ? `retrying in ${retryAfter}s` : "not retrying"}`);
     return retry;
   };
+  const inner = options.fetch;
+  const fetcher =
+    options.budget !== undefined
+      ? recordingFetch(inner ?? ((input, init) => globalThis.fetch(input, init)), options.budget)
+      : inner;
   return new Octokit({
     auth: options.token,
     userAgent: options.userAgent ?? "klyro",
-    ...(options.fetch ? { request: { fetch: options.fetch } } : {}),
+    ...(fetcher ? { request: { fetch: fetcher } } : {}),
     log: { debug: () => {}, info: () => {}, warn, error: warn },
     throttle: {
       enabled: options.throttle ?? true,

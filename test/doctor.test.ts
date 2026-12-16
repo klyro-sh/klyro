@@ -15,6 +15,7 @@ import { createGitHubClient, fetchViewer } from "../src/github/client.js";
 import { NoTokenError, resolveToken } from "../src/github/token.js";
 import type { KeyExchange } from "../src/remote/key-exchange.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempPaths } from "./helpers.js";
+import { appendBudget } from "../src/github/budget.js";
 
 const viewerBody = {
   data: { viewer: { login: "octo" }, rateLimit: { remaining: 4900, limit: 5000, resetAt: "2026-12-10T13:00:00Z" } },
@@ -43,7 +44,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "claude", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "key exchange", "providers", "github", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "claude", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "key exchange", "providers", "github", "github budget", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -861,5 +862,56 @@ describe("doctor: checks app", () => {
     expect(gate).toContain("`<cache>/checks-app.json` for 6 hours, and 30 minutes after a failed read");
     expect(gate).toContain("the check never stores or prints the key, the JWT or a token");
     expect(gate).not.toContain("Klyro reads it only as the report signs in");
+  });
+});
+
+describe("the github budget check", () => {
+  const NOW = Date.UTC(2026, 11, 16, 10, 30, 0);
+  const future = Math.floor(NOW / 1000) + 1800;
+  const budget = async (d: DoctorDeps) => (await runDoctor({ ...d, now: NOW })).find((r) => r.name === "github budget");
+  const client = (remaining: number, reset: number, cmd = "clerk") =>
+    ({ src: "client", cmd, resource: "graphql", used: 5000 - remaining, remaining, limit: 5000, reset }) as const;
+
+  it("is ok with no record", async () => {
+    expect(await budget(await deps())).toEqual({ name: "github budget", status: "ok", detail: "no GitHub calls recorded in the last hour" });
+  });
+
+  it("warns below 20% of the limit with a future reset, and names the top callers", async () => {
+    const d = await deps();
+    appendBudget(d.paths.stateDir, client(1200, future, "runner"), NOW - 120_000);
+    appendBudget(d.paths.stateDir, client(999, future), NOW - 60_000);
+    appendBudget(d.paths.stateDir, { src: "hook", cmd: "gh pr", calls: 3, session: "klyro-worker-o-r-7" }, NOW - 30_000);
+    const result = await budget(d);
+    expect(result?.status).toBe("warn");
+    expect(result?.detail).toContain("graphql 999/5000 left, resets 11:00 UTC");
+    expect(result?.detail).toContain("last hour: 5 calls");
+    expect(result?.detail).toContain("top: gh pr @ klyro-worker-o-r-7 3, clerk 1, runner 1");
+  });
+
+  it("is ok at 20% of the limit", async () => {
+    const d = await deps();
+    appendBudget(d.paths.stateDir, client(1000, future), NOW - 60_000);
+    expect(await budget(d)).toMatchObject({ status: "ok", detail: "graphql 1000/5000 left, resets 11:00 UTC; last hour: 1 call; top: clerk 1" });
+  });
+
+  it("says a past reset is behind it, and is ok", async () => {
+    const d = await deps();
+    appendBudget(d.paths.stateDir, client(10, Math.floor(NOW / 1000) - 60), NOW - 60_000);
+    expect(await budget(d)).toMatchObject({ status: "ok", detail: "graphql reset since its last call; last hour: 1 call; top: clerk 1" });
+  });
+
+  it("warns with the problem when the record cannot be read", async () => {
+    const d = await deps();
+    await mkdir(join(d.paths.stateDir, "github-budget"), { recursive: true });
+    await writeFile(join(d.paths.stateDir, "elsewhere"), "");
+    const { symlink } = await import("node:fs/promises");
+    await symlink(join(d.paths.stateDir, "elsewhere"), join(d.paths.stateDir, "github-budget", `${new Date(NOW).toISOString().slice(0, 13)}.jsonl`));
+    expect(await budget(d)).toMatchObject({ status: "warn", detail: expect.stringContaining("could not be read") });
+  });
+
+  it("sits right after the provider checks", async () => {
+    const names = (await runDoctor({ ...(await deps()), now: NOW })).map((r) => r.name);
+    expect(names.indexOf("github budget")).toBe(names.indexOf("github") + 1);
+    expect(names.indexOf("github")).toBe(names.indexOf("providers") + 1);
   });
 });
