@@ -82,7 +82,7 @@ async function budgetReason(command: string, env: Env, stateDir: string, configD
     if (low === undefined) return undefined;
     guard.noteOnce(stateDir, "hook", low.resource, low.reset, guard.guardLogLine(at, "hook", low, percent, "sessions' gh reads are refused"));
     const until = guard.resetTime(low.reset);
-    return `GitHub's ${low.resource} budget for the owner's token is below ${percent}% until ${until} UTC. Klyro refuses session gh reads until then; writes such as pushing or updating your PR still run, but every gh api graphql call, mutations included, counts as a read and waits too. Work on what needs no GitHub read, then try again after the reset.`;
+    return `GitHub's ${low.resource} budget for the owner's token is below ${percent}% until ${until} UTC. Klyro refuses session gh reads until then; writes such as pushing or updating your PR still run, but every GraphQL call, mutations included, counts as a read and waits too. Work on what needs no GitHub read, then try again after the reset.`;
   } catch {
     return undefined;
   }
