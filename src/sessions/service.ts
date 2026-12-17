@@ -20,7 +20,7 @@ import {
   screenChangedAt,
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
-import { DEFAULT_RUNTIME_ID, type DeliveryInput, type KnownRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "../runtimes/index.js";
+import { DEFAULT_RUNTIME_ID, type DeliveryInput, type KnownRuntime, resolveRuntime, roleRuntime, runtimeScreenFor, type TranscriptRole } from "../runtimes/index.js";
 import type { RuntimeScreen, ScreenReader, ScreenState, TranscriptSource, TrustProblem } from "../runtimes/types.js";
 import type { Env } from "../paths.js";
 import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
@@ -770,7 +770,7 @@ export class SessionService {
   }
 
   /** The transcripts of a role's runtime, or undefined when it has none. */
-  transcriptsFor(role: "manager" | "worker" | "triage"): TranscriptSource | undefined {
+  transcriptsFor(role: TranscriptRole): TranscriptSource | undefined {
     return this.runtimeOf(roleRuntime(this.deps.config, role)).transcripts?.(this.deps.env ?? {}, this.deps.home ?? homedir());
   }
 
