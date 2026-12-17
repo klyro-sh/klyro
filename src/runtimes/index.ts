@@ -71,7 +71,7 @@ export function blindPickRuntime(config: KlyroConfig): string {
 
 /** The screen reader of the runtime a session role uses (`roleRuntime`). */
 export function screenReaderFor(config: KlyroConfig, role: "manager" | "worker" | "triage"): ScreenReader {
-  return resolveRuntime(config, roleRuntime(config, role)).screen;
+  return runtimeScreenFor(config, role).reader;
 }
 
 /** The screen reader and display name of the runtime a session role uses, resolved once: the one place both are picked. */
