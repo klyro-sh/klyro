@@ -172,7 +172,13 @@ async function toolsStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
     io.say(`missing: ${tool.name} (${tool.hint})`);
     problems.push(tool.name);
   }
-  for (const runtime of await deps.state.runtimes()) problems.push(...(await runtimeProblems(deps, runtime)));
+  // Two runtime ids can run one command: probe it, and offer its sign-in, once.
+  const commands = new Set<string>();
+  for (const runtime of await deps.state.runtimes()) {
+    if (commands.has(runtime.command)) continue;
+    commands.add(runtime.command);
+    problems.push(...(await runtimeProblems(deps, runtime)));
+  }
   for (const tool of missing.filter((t) => TOOLS_AFTER_RUNTIMES.includes(t))) {
     io.say(`missing: ${tool.name} (${tool.hint})`);
     problems.push(tool.name);

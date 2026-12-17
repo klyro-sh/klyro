@@ -200,6 +200,19 @@ describe("setup wizard", () => {
     expect(results[0]).toMatchObject({ outcome: "attention", detail: "claude is not signed in" });
   });
 
+  it("asks once about a command two runtime ids share", async () => {
+    const config = parseConfig({ runtimes: { cc2: { kind: "claude-code" } }, sessions: { worker: { runtime: "cc2" } } });
+    const h = harness({
+      claudeAuth: ['{"loggedIn":false}'],
+      asks: KEEP_ALL,
+      confirms: [false, undefined],
+      state: { runtimes: async () => [resolveRuntime(config, "cc2"), resolveRuntime(config, "claude-code")] },
+    });
+    const results = await h.go();
+    expect(h.ran.filter((line) => line === "claude --version")).toHaveLength(1);
+    expect(results[0]).toMatchObject({ outcome: "attention", detail: "claude is not signed in" });
+  });
+
   it("never prints what claude auth status says about the account", async () => {
     const h = harness({ claudeAuth: ['{"loggedIn":true,"email":"a@b.c"}'], asks: KEEP_ALL, confirms: [undefined] });
     const results = await h.go();
