@@ -324,6 +324,7 @@ function DecisionCard({
   const signed = view.signature.state === "signed";
   const [expanded, setExpanded] = useState(false);
   const questionId = useId();
+  const related = view.related !== undefined && view.related.length > 0;
   if (groupOf(view) === "answered" && !expanded) return <AnsweredCard view={view} target={target} onExpand={() => setExpanded(true)} />;
 
   return (
@@ -335,9 +336,17 @@ function DecisionCard({
     >
       <h2 id={questionId}>{p.question}</h2>
       <p className="decision-meta">
-        {p.track}
-        {p.ticket !== undefined && ` · ${p.ticket}`}
-        {p.pr !== undefined && ` · PR ${p.pr}`} · asked by {p.session} · {new Date(d.postedAt).toLocaleString()}
+        {/* The Related bar below names the track, ticket and PR when the server sends it; without it, this line does. */}
+        {related ? (
+          <>asked by {p.session}</>
+        ) : (
+          <>
+            {p.track}
+            {p.ticket !== undefined && ` · ${p.ticket}`}
+            {p.pr !== undefined && ` · PR ${p.pr}`} · asked by {p.session}
+          </>
+        )}{" "}
+        · {new Date(d.postedAt).toLocaleString()}
       </p>
       <RelatedBar links={view.related} label={`Related to ${p.id}`} className="decision-related" />
       <div className="decision-badges">

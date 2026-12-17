@@ -1878,6 +1878,23 @@ describe("Decisions: related links", () => {
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Choose: Cache on disk", "Choose: No cache", "Withdraw"]);
   });
 
+  it("names the track, ticket and PR once: in the Related bar when it shows, else in the meta line", async () => {
+    at("/decisions");
+    const posted = (id: string) => ({ ...decision(id).decision.posted, ticket: "o/r#2", pr: "o/r#9" });
+    routes["GET /api/decisions"] = {
+      decisions: [
+        { ...decision("linked"), decision: { ...decision("linked").decision, posted: posted("linked") }, related: [{ kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" }] },
+        { ...decision("plain"), decision: { ...decision("plain").decision, posted: posted("plain") } },
+      ],
+      passkey: true,
+    };
+    render(<App />);
+    const linked = await screen.findByRole("article", { name: "Question linked?" });
+    const meta = (card: HTMLElement) => card.querySelector("p.decision-meta")?.textContent ?? "";
+    expect(meta(linked)).toMatch(/^asked by klyro-manager-o-r-1 · /);
+    expect(meta(screen.getByRole("article", { name: "Question plain?" }))).toMatch(/^o\/r#1 · o\/r#2 · PR o\/r#9 · asked by klyro-manager-o-r-1 · /);
+  });
+
   it("shows the Related bar on a collapsed answered card", async () => {
     at("/decisions");
     routes["GET /api/decisions"] = { decisions: [answered("deploy", [{ kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" }])], passkey: true };
