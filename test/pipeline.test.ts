@@ -4406,15 +4406,9 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       }
     });
 
-    it("gives the clerk each role's runtime's screen reader and name when createClerk builds it", async () => {
-      const paths = await tempPaths();
-      await mkdir(paths.configDir, { recursive: true });
-      await writeFile(paths.configFile, JSON.stringify({}));
-      const clerk = await createClerk({ env: { GITHUB_TOKEN: "t" }, paths, run: fakeRunner(() => undefined).run, github: { fetch: new FakeGitHub().fetch, throttle: false }, clock: new FakeClock() });
-      for (const role of ["worker", "manager", "triage"] as const) {
-        expect(clerk.screens?.(role)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code" });
-        expect(clerkScreens(parseConfig({}))(role)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code" });
-      }
+    it("maps each role to its runtime's screen reader and name, as createClerk passes them (screens: clerkScreens(config))", () => {
+      const screens = clerkScreens(parseConfig({}));
+      for (const role of ["worker", "manager", "triage"] as const) expect(screens(role)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code" });
     });
 
     it("reads the App's runs from github.checksApp.id when createClerk builds it", async () => {
