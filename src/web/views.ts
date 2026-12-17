@@ -402,25 +402,27 @@ export class WebViews {
       ...(worker !== undefined ? { actions: sessionActions(worker, ["open-terminal", "peek"]) } : {}),
       related: ticketNeedRelated(e.track, e.ticket, rows, pulls, formatChangeRef(pull)),
     };
+    // Every form shares the header's start and the PR ref; `after` is the age, with the PR's title first once it was read.
+    const item = (reason: readonly string[], after = `, ${ago}.`): NeedItem => ({ ...laidOut(`${lead}: PR `, shortPr, after, reason), ...extra });
     if (!stuck) {
       // The reason is the clerk's `errorReason`, already escaped and cut, shown as it stored it.
       const reason = [
         `The merge question for ${formatTicketRef(ticket)} could not be posted to the inbox (${e.reason ?? ""}).`,
         "Klyro asks again on each clerk run; tell the track's manager if it keeps failing.",
       ];
-      return { ...laidOut(`${lead}: PR `, shortPr, `, ${ago}.`, reason), ...extra };
+      return item(reason);
     }
     const last = worker !== undefined ? "Open the PR to accept a finding, or the worker's terminal to tell it what to change." : "Open the PR to accept a finding, or tell the track's manager what the worker should do.";
     const read = this.deps.reviewDetail;
-    if (read === undefined) return { ...laidOut(`${lead}: PR `, shortPr, `, ${ago}.`, ["The PR's review could not be read (no GitHub reader).", last]), ...extra };
+    if (read === undefined) return item(["The PR's review could not be read (no GitHub reader).", last]);
     let detail: ReviewDetail;
     try {
       detail = await this.reviews.get(pull, read, refresh);
     } catch (error) {
-      return { ...laidOut(`${lead}: PR `, shortPr, `, ${ago}.`, [`The PR's review could not be read (${cut(safeText(errorReason(error)), 300)}).`, last]), ...extra };
+      return item([`The PR's review could not be read (${cut(safeText(errorReason(error)), 300)}).`, last]);
     }
     const prTitle = detail.title !== "" ? ` "${shown(detail.title)}"` : "";
-    return { ...laidOut(`${lead}: PR `, shortPr, `${prTitle}, ${ago}.`, [...reviewSentences(detail), last]), ...extra };
+    return item([...reviewSentences(detail), last], `${prTitle}, ${ago}.`);
   }
 
   /**
