@@ -638,6 +638,21 @@ describe("the clerk and held findings", () => {
       expect(report.notes.join("\n")).toContain(`is already ${kind}; no message sent`);
     });
 
+    it("saves the settled fix at once, before the run reads anything more", async () => {
+      const w = await world();
+      const id = await w.answered("fix");
+      w.t.read = read([root(), contest(1), outcome("upheld", 2), outcome("fixed", 3)]);
+      // Each save records how many thread reads came before it: the fix step makes the first read.
+      const saved: number[] = [];
+      const write = w.state.write.bind(w.state);
+      w.state.write = async (...args) => {
+        if (args[0].sent[`finding-fix:${id}`] !== undefined) saved.push(w.t.reads);
+        return write(...args);
+      };
+      await w.run();
+      expect(saved[0]).toBe(1);
+    });
+
     it("waits on a failed read, unmarked, and sends on the next run", async () => {
       const w = await world();
       const id = await w.answered("fix");

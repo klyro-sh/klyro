@@ -17,6 +17,7 @@ import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
 import { safeText } from "../text.js";
+import { errorReason } from "./errors.js";
 import { approvalKey, type ClerkState, type ClerkStateStore, mergeQuestionKey } from "./state.js";
 import { dependencyChanges, dependencyCount, markedFirst, markerTail, moreLine, type PullFile, splitChanges } from "./dependencies.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
@@ -64,7 +65,6 @@ export const ESCALATE_MS = 20 * 60_000;
 export const CLERK_SESSION = "clerk";
 
 /** The longest error reason the clerk shows the owner, in UTF-16 units. */
-const MAX_REASON = 300;
 
 /**
  * The text of the clerk's escalation for a merge question the inbox refused.
@@ -116,11 +116,7 @@ const REVIEW_WORDS: Readonly<Record<ReviewDecision, string>> = {
   none: "no review decision",
 };
 
-/** An error's message on one line, escaped and cut to MAX_REASON. */
-export function errorReason(error: unknown): string {
-  const line = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim();
-  return safeText(line.length > MAX_REASON ? `${line.slice(0, MAX_REASON - 1)}…` : line);
-}
+export { errorReason } from "./errors.js";
 
 /**
  * Activity states in which a manager will act on events. A quiet one may be in

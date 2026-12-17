@@ -5,7 +5,8 @@ import { type Decision, isClerkFindingQuestion, MAX_FACT } from "../decisions/mo
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, type TicketRef } from "../refs.js";
 import type { SessionService } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
-import { errorReason, type PullHost } from "./clerk.js";
+import type { PullHost } from "./clerk.js";
+import { errorReason } from "./errors.js";
 import { type ClerkState, SENT_RETENTION_MS } from "./state.js";
 
 /**
@@ -523,6 +524,7 @@ export class HeldFindings {
       if (this.dry) return;
       await inbox.store.acted(id, "fix");
       this.run.state.sent[fixKey] = this.run.now();
+      await this.run.save();
       return;
     }
     if (workerName === undefined) {
