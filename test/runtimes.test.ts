@@ -289,7 +289,8 @@ describe("runtimeVerdict", () => {
     expect(runtimeVerdict(runtime, probe({ installed: false, signedIn: false }))).toEqual({ kind: "missing" });
     expect(runtimeVerdict(runtime, probe({ signedIn: false, versionOk: false }))).toEqual({ kind: "signed-out", signIn: ["/opt/my cc/claude", "auth", "login"] });
     expect(runtimeVerdict(runtime, probe({ versionOk: false, signedIn: null }))).toEqual({ kind: "too-old" });
-    expect(runtimeVerdict(runtime, probe({ versionOk: null, signedIn: null }))).toEqual({ kind: "version-unknown" });
+    expect(runtimeVerdict(runtime, probe({ versionOk: null, signedIn: null }))).toEqual({ kind: "version-unknown", signInUnknown: true });
+    expect(runtimeVerdict(runtime, probe({ versionOk: null }))).toEqual({ kind: "version-unknown", signInUnknown: false });
     expect(runtimeVerdict(runtime, probe({ signedIn: null }))).toEqual({ kind: "cannot-say" });
     expect(runtimeVerdict(runtime, probe({}))).toEqual({ kind: "ok" });
   });

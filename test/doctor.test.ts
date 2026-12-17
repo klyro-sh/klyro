@@ -454,6 +454,11 @@ describe("doctor: the AI runtime check", () => {
       status: "warn",
       detail: "Claude Code (version unknown); could not read its version, so could not tell whether it is 2.1.314 or newer",
     });
+    const neither = await check(await deps({ run: runtimeRun({ stdout: "Claude Code" }, { stdout: "error: unknown command 'auth'", code: 1 }).run }));
+    expect(neither.result).toMatchObject({
+      status: "warn",
+      detail: "Claude Code (version unknown); could not read its version, so could not tell whether it is 2.1.314 or newer; could not tell whether it is signed in",
+    });
   });
 
   it("runs the configured command, never a bare claude", async () => {

@@ -232,7 +232,7 @@ async function runtimeProblems(deps: WizardDeps, runtime: KnownRuntime): Promise
     }
     case "version-unknown":
       io.say(`${displayName} ${version}: could not read its version, so could not tell whether it is ${requirementText(probe)}`);
-      if (probe.signedIn === null) io.say(`${displayName} ${version}: could not tell whether it is signed in`);
+      if (verdict.signInUnknown) io.say(`${displayName} ${version}: could not tell whether it is signed in`);
       return [];
     case "cannot-say":
       io.say(`${displayName} ${version}: could not tell whether it is signed in`);

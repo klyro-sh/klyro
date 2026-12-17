@@ -697,7 +697,10 @@ function runtimeResult(runtime: KnownRuntime, probe: RuntimeProbe): Omit<CheckRe
     case "too-old":
       return { status: "warn", detail: `${name} ${version} is too old: Klyro needs ${requirementText(probe)}` };
     case "version-unknown":
-      return { status: "warn", detail: `${name} ${version}; could not read its version, so could not tell whether it is ${requirementText(probe)}` };
+      return {
+        status: "warn",
+        detail: `${name} ${version}; could not read its version, so could not tell whether it is ${requirementText(probe)}${verdict.signInUnknown ? "; could not tell whether it is signed in" : ""}`,
+      };
     case "cannot-say":
       return { status: "warn", detail: `${name} ${version}; could not tell whether it is signed in` };
     case "ok":

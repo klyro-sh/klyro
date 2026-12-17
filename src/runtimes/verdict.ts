@@ -10,7 +10,7 @@ export type RuntimeVerdict =
   | { readonly kind: "missing" }
   | { readonly kind: "signed-out"; readonly signIn: readonly string[] }
   | { readonly kind: "too-old" }
-  | { readonly kind: "version-unknown" }
+  | { readonly kind: "version-unknown"; readonly signInUnknown: boolean }
   | { readonly kind: "cannot-say" }
   | { readonly kind: "ok" };
 
@@ -19,7 +19,7 @@ export function runtimeVerdict(runtime: Pick<AgentRuntime, "command" | "signInAr
   if (!probe.installed) return { kind: "missing" };
   if (probe.signedIn === false) return { kind: "signed-out", signIn: [runtime.command, ...runtime.signInArgs] };
   if (probe.versionOk === false) return { kind: "too-old" };
-  if (probe.versionOk === null) return { kind: "version-unknown" };
+  if (probe.versionOk === null) return { kind: "version-unknown", signInUnknown: probe.signedIn === null };
   if (probe.signedIn === null) return { kind: "cannot-say" };
   return { kind: "ok" };
 }
