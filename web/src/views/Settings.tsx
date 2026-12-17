@@ -341,7 +341,16 @@ function SwitchRow({ track, name, on, fallback, apply }: { track: string; name: 
     void apply({ kind: "switch", track, name, value });
   };
   return (
-    <SettingRow setting={setting} scope={track} saved={String(on)} fallback={String(fallback)} draft={String(on)} onReset={() => set(String(fallback))} onSave={() => undefined}>
+    <SettingRow
+      setting={setting}
+      scope={track}
+      saved={String(on)}
+      fallback={String(fallback)}
+      draft={String(on)}
+      command={changeCommand({ kind: "switch", track, name, value: String(!on) })}
+      onReset={() => set(String(fallback))}
+      onSave={() => undefined}
+    >
       <Toggle label={settingLabel(setting, track)} hint={optionText(helpOf(setting), String(on))} checked={on} onChange={(checked) => set(String(checked))} />
     </SettingRow>
   );

@@ -41,7 +41,7 @@ export function optionText(help: SettingHelp, value: string): string | undefined
 export function confirmed(key: string, value: string, scope?: string): boolean {
   const ask = SETTINGS_HELP[key]?.confirm;
   if (ask === undefined) return true;
-  if (ask.value !== undefined) return String(ask.value) === value ? window.confirm(`${scope}: ${ask.text}`) : true;
+  if (ask.value !== undefined) return String(ask.value) === value ? window.confirm(scope === undefined ? ask.text : `${scope}: ${ask.text}`) : true;
   return window.confirm(ask.text);
 }
 
@@ -59,12 +59,14 @@ export interface SettingRowProps {
   onSave: () => void;
   /** The track ref or the helper agent's name, for a row that belongs to one. */
   scope?: string | undefined;
+  /** For a control that applies on click, such as a switch: the command a click runs, shown before it runs. */
+  command?: string | undefined;
   /** The control, labelled settingLabel(setting, scope). */
   children: ReactNode;
 }
 
 /** One setting: its control, the catalogue's help, its default and when a change applies, a Reset, and Save once changed. */
-export function SettingRow({ setting, saved, fallback, draft, error, onReset, change, onSave, scope, children }: SettingRowProps) {
+export function SettingRow({ setting, saved, fallback, draft, error, onReset, change, onSave, scope, command, children }: SettingRowProps) {
   const help = helpOf(setting);
   const label = settingLabel(setting, scope);
   return (
@@ -77,6 +79,7 @@ export function SettingRow({ setting, saved, fallback, draft, error, onReset, ch
         <span>Default: {help.default}</span>
         <span aria-hidden="true">·</span>
         <span>{TAKES_EFFECT[help.takesEffect]}</span>
+        {command !== undefined && <code className="setting-command">{command}</code>}
         {saved !== fallback && <Badge tone="accent">changed</Badge>}
         <Button variant="secondary" size="sm" aria-label={`Reset ${label} to default`} disabled={saved === fallback && draft === fallback} onClick={onReset}>
           Reset

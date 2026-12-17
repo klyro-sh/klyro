@@ -7,7 +7,7 @@ import type { RemoteView } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { AREAS } from "./areas";
-import { settingLabel } from "./SettingRow";
+import { confirmed, settingLabel } from "./SettingRow";
 
 interface Call {
   readonly path: string;
@@ -205,7 +205,27 @@ describe("Settings rows", () => {
   });
 });
 
+describe("Settings switches", () => {
+  it("shows the command a switch runs before it is clicked", async () => {
+    at("/settings?section=tracks");
+    routes["GET /api/settings"] = withSettings({}, { autoMerge: true });
+    render(<App />);
+    await screen.findByLabelText("o/r#1 Auto merge");
+    expect(within(rowOf("o/r#1 Auto merge")).getByText("klyro track set o/r#1 autoMerge false")).toBeTruthy();
+    expect(within(rowOf("o/r#1 Quality gate")).getByText("klyro track set o/r#1 qualityGate false")).toBeTruthy();
+  });
+});
+
 describe("Settings risk confirmation", () => {
+  it("asks the catalogue's question with no prefix when the row has no scope", () => {
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    expect(confirmed("track.autoMerge", "true")).toBe(true);
+    expect(confirm).toHaveBeenCalledWith(SETTINGS_HELP["track.autoMerge"]?.confirm?.text);
+    expect(confirmed("track.autoMerge", "false")).toBe(true);
+    expect(confirm).toHaveBeenCalledOnce();
+  });
+
   it("sends nothing and leaves the switch off when the owner declines auto merge", async () => {
     at("/settings?section=tracks");
     routes["GET /api/settings"] = settingsView;
