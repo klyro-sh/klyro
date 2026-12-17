@@ -5,6 +5,9 @@
 .now-need-health, .now-need-ticket { border-left-color: var(--warn); }
 .now-need-held { border-left-color: var(--good); }
 .now-need-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.now-need-body { flex: 1 1 100%; min-width: 0; }
+.now-need-head { margin: 0; font-weight: 600; }
+.now-need-reason { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); color: var(--muted); }
 
 .now-board { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-5) var(--space-6); margin-bottom: var(--space-6); }
 .now-board-head { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-4); }

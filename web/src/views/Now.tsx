@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { HealthItem, NeedItem, NowView, SessionRow, TicketCard, TrackBoard } from "../../../src/web/shared";
+import type { HealthItem, NeedItem, NeedParts, NowView, SessionRow, TicketCard, TrackBoard } from "../../../src/web/shared";
 import { activityText, TICKET_STATUSES } from "../../../src/web/shared";
 import { ActionButton } from "../action-button";
 import { ago, api } from "../api";
@@ -114,11 +114,56 @@ function HealthSummary({ items }: { items: readonly HealthItem[] }) {
   );
 }
 
+/** Where the short PR ref may point: an https URL (a new tab) or a Klyro route (this tab). Re-checks the server's link; undefined means plain text. */
+export function needHref(link: string | undefined): { readonly href: string; readonly tab: boolean } | undefined {
+  if (link === undefined || !/^[\x21-\x7e]+$/.test(link)) return undefined;
+  if (link.startsWith("/")) {
+    const second = link[1];
+    return second !== "/" && second !== "\\" && !link.startsWith("/api/") ? { href: link, tab: false } : undefined;
+  }
+  try {
+    return new URL(link).protocol === "https:" ? { href: link, tab: true } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A laid-out clerk item: its header with only the short PR ref as a link, then its reason one sentence per line. */
+function NeedBody({ parts: p, link }: { parts: NeedParts; link: string | undefined }) {
+  const t = needHref(link);
+  const ref =
+    t === undefined ? (
+      <span>{p.ref}</span>
+    ) : t.tab ? (
+      <a href={t.href} target="_blank" rel="noopener noreferrer">
+        {p.ref}
+      </a>
+    ) : (
+      <a href={t.href}>{p.ref}</a>
+    );
+  return (
+    <div className="now-need-body">
+      <p className="now-need-head">
+        {p.before}
+        {ref}
+        {p.after}
+      </p>
+      <ul className="now-need-reason">
+        {p.reason.map((r, i) => (
+          <li key={i}>{r}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Need({ item }: { item: NeedItem }) {
   const external = item.link !== undefined && !item.link.startsWith("/");
   return (
     <li className={`now-need now-need-${item.kind}`}>
-      {item.link !== undefined ? (
+      {item.parts !== undefined ? (
+        <NeedBody parts={item.parts} link={item.link} />
+      ) : item.link !== undefined ? (
         <a href={item.link} {...(external ? { target: "_blank", rel: "noreferrer" } : {})}>
           {item.text}
         </a>

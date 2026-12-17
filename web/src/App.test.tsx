@@ -8,7 +8,7 @@ import { SETTINGS_HELP } from "../../src/web/shared-settings-help";
 import { ActionHost } from "./action-dialog";
 import { App, isRemote, viewFor } from "./App";
 import { Markdown } from "./views/Improve";
-import { Now } from "./views/Now";
+import { Now, needHref } from "./views/Now";
 
 interface Call {
   readonly path: string;
@@ -1317,6 +1317,103 @@ describe("Now", () => {
     const badge = within(problem).getByText("fail");
     expect(badge.classList.contains("k-badge-bad")).toBe(true);
     expect(within(problem).getByText("gh").tagName).toBe("STRONG");
+  });
+
+  /** Renders the Now view alone (no header logo, so a stray `img` is the item's) with these Needs-you items, and returns the `li` that shows `shown`. */
+  async function needs(items: NowView["needsYou"], shown: string): Promise<HTMLElement> {
+    at("/now");
+    routes["GET /api/now"] = { at: new Date().toISOString(), needsYou: items, tracks: [], sessions: [], health: [] } satisfies NowView;
+    render(
+      <ActionHost remote={false}>
+        <Now />
+      </ActionHost>,
+    );
+    const found = await screen.findByText(shown, { exact: false });
+    const li = found.closest("li.now-need");
+    if (!(li instanceof HTMLElement)) throw new Error("no Needs-you item");
+    return li;
+  }
+
+  it("lays out a stuck review", async () => {
+    const reason = ["AI review (klyro-worker-bee) requests changes since aaaaaaa (older head).", "6 review rounds."];
+    const text = 'Parser (r#2): PR r#10 "Fix the cache", raised 25 min ago. AI review (klyro-worker-bee) requests changes since aaaaaaa (older head). 6 review rounds.';
+    const li = await needs(
+      [
+        {
+          kind: "ticket",
+          text,
+          link: "https://github.com/o/r/pull/10",
+          parts: { before: "Parser (r#2): PR ", ref: "r#10", after: ' "Fix the cache", raised 25 min ago.', reason },
+          actions: [
+            { id: "open-terminal", label: "Open terminal", session: "w-2" },
+            { id: "peek", label: "Peek", session: "w-2" },
+          ],
+        },
+      ],
+      "6 review rounds.",
+    );
+    const body = li.querySelector(".now-need-body");
+    if (!(body instanceof HTMLElement)) throw new Error("no body");
+    const links = body.querySelectorAll("a");
+    expect(links).toHaveLength(1);
+    const a = links[0]!;
+    expect(a.textContent).toBe("r#10");
+    expect(a.getAttribute("href")).toBe("https://github.com/o/r/pull/10");
+    expect(a.getAttribute("target")).toBe("_blank");
+    expect(a.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(body.querySelector(".now-need-head")?.textContent).toBe('Parser (r#2): PR r#10 "Fix the cache", raised 25 min ago.');
+    expect([...body.querySelectorAll(".now-need-reason > li")].map((r) => r.textContent)).toEqual(reason);
+    const actions = li.querySelector(".now-need-actions");
+    if (!(actions instanceof HTMLElement)) throw new Error("no actions");
+    expect(within(actions).getByRole("link", { name: "Open terminal" })).toBeTruthy();
+    expect(within(actions).getByRole("button", { name: /Peek/ })).toBeTruthy();
+    expect(body.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect([...li.querySelectorAll("a")].some((x) => x.textContent === text)).toBe(false);
+  });
+
+  it("keeps other Needs-you items as they were", async () => {
+    const li = await needs([{ kind: "ticket", text: "o/r#2: checks failed", link: "https://github.com/o/r/issues/2" }], "o/r#2: checks failed");
+    const link = within(li).getByRole("link", { name: "o/r#2: checks failed" });
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noreferrer");
+    expect(li.querySelector(".now-need-body")).toBeNull();
+  });
+
+  it("renders a stuck review's texts as text", async () => {
+    const before = "<script>alert(1)</script> (r#2): PR ";
+    const img = '<img src=x onerror="alert(1)">';
+    const li = await needs(
+      [{ kind: "ticket", text: `${before}r#10, raised 1 min ago. ${img}`, link: "javascript:alert(1)", parts: { before, ref: "r#10", after: ", raised 1 min ago.", reason: [img] } }],
+      "raised 1 min ago.",
+    );
+    const body = li.querySelector(".now-need-body");
+    if (!(body instanceof HTMLElement)) throw new Error("no body");
+    expect(body.querySelector("a")).toBeNull();
+    expect(within(body).getByText("r#10").tagName).toBe("SPAN");
+    expect(body.querySelector(".now-need-head")?.textContent).toBe("<script>alert(1)</script> (r#2): PR r#10, raised 1 min ago.");
+    expect(body.querySelector(".now-need-reason > li")?.textContent).toBe(img);
+    expect(document.querySelector("img")).toBeNull();
+    expect(document.querySelector("li.now-need script")).toBeNull();
+  });
+
+  it("links the short PR ref only to an https URL or a Klyro route", () => {
+    const refused = ["javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,<b>x</b>", "//evil.example/x", "/\\evil.example", "http://github.com/o/r/pull/1", "github.com/o/r/pull/1", "/\t/evil.example", " https://github.com/o/r", "https://github.com/o/r\n", "", "/api/now"];
+    for (const link of refused) expect(needHref(link)).toBeUndefined();
+    expect(needHref(undefined)).toBeUndefined();
+    expect(needHref("https://github.com/o/r/pull/10")).toEqual({ href: "https://github.com/o/r/pull/10", tab: true });
+    expect(needHref("/decisions")).toEqual({ href: "/decisions", tab: false });
+  });
+
+  it("links a Klyro route in this tab, and shows no link without one", async () => {
+    const parts = { before: "Parser (r#2): PR ", ref: "r#10", after: ", raised 2 min ago.", reason: ["6 review rounds."] };
+    const li = await needs([{ kind: "ticket", text: "Parser (r#2): PR r#10, raised 2 min ago. 6 review rounds.", link: "/decisions", parts }], "raised 2 min ago.");
+    const a = li.querySelector(".now-need-body a");
+    expect(a?.getAttribute("href")).toBe("/decisions");
+    expect(a?.hasAttribute("target")).toBe(false);
+    expect(a?.hasAttribute("rel")).toBe(false);
+    cleanup();
+    const bare = await needs([{ kind: "ticket", text: "Parser (r#2): PR r#10, raised 3 min ago. 6 review rounds.", parts: { ...parts, after: ", raised 3 min ago." } }], "raised 3 min ago.");
+    expect(bare.querySelector(".now-need-body a")).toBeNull();
   });
 });
 

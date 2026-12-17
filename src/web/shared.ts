@@ -23,6 +23,14 @@ export interface HealthItem {
   readonly actions?: readonly OwnerAction[];
 }
 
+/** A clerk Needs-you item split for layout: a header (`before`, then the short PR ref the page links, then `after`), then its reason, one sentence per entry. */
+export interface NeedParts {
+  readonly before: string;
+  readonly ref: string;
+  readonly after: string;
+  readonly reason: readonly string[];
+}
+
 /** One thing that waits for the owner, with where to deal with it. */
 export interface NeedItem {
   readonly kind: "decision" | "held" | "session" | "ticket" | "health";
@@ -33,6 +41,8 @@ export interface NeedItem {
   readonly command?: string;
   /** Buttons that deal with it on the page. */
   readonly actions?: readonly OwnerAction[];
+  /** Set on the clerk's review-stuck and failed-question items only; `text` is then `before + ref + after`, a space, and the reason joined by spaces. */
+  readonly parts?: NeedParts;
   /** What this item links to; the Now view always sets it. */
   readonly related?: readonly RelatedLink[];
 }

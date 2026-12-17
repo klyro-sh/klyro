@@ -60,6 +60,7 @@ const sessionRow = z
 const health = z
   .strictObject({ name: z.string(), status: z.enum(["ok", "warn", "fail"]), detail: z.string(), actions: z.array(ownerActionSchema).optional() })
   .meta({ id: "HealthItem" });
+const needParts = z.strictObject({ before: z.string(), ref: z.string(), after: z.string(), reason: z.array(z.string()) }).meta({ id: "NeedParts" });
 const need = z
   .strictObject({
     kind: z.enum(["decision", "held", "session", "ticket", "health"]),
@@ -67,6 +68,7 @@ const need = z
     link: z.string().optional(),
     command: z.string().optional(),
     actions: z.array(ownerActionSchema).optional(),
+    parts: needParts.optional(),
     related: z.array(related).optional(),
   })
   .meta({ id: "NeedItem" });

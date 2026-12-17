@@ -19,10 +19,13 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackView } from "../src/tracks/service.js";
 import { nowSchema, sessionsSchema, shippedSchema } from "../src/web/schemas.js";
 import { HEALTH_TTL_MS, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, safeHref } from "../src/web/views.js";
-import { activityText, changeCommand, shellQuote, type TicketCard } from "../src/web/shared.js";
+import { activityText, changeCommand, shellQuote, type NeedParts, type TicketCard } from "../src/web/shared.js";
 import type { HealthCheck } from "../src/web/shared-admin.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
+
+/** A laid-out item's `text`: its header, then its reason, joined by spaces. */
+const joined = (p: NeedParts): string => [p.before + p.ref + p.after, ...p.reason].join(" ");
 
 function ticket(n: number, status: TicketStatus, extra: Partial<Ticket> = {}): Ticket {
   return {
@@ -411,13 +414,20 @@ describe("Now view", () => {
       // A worker that moved on since the clerk raised it still shows nothing.
       { track: "o/r#1", ticket: "o/r#7", session: "klyro-worker-o-r-7", state: "quiet", since, at: w.clock.now(), text: "o/r#7: worker quiet for 40 min" },
     ]);
-    const needs = (await w.views.now()).needsYou;
+    const now = await w.views.now();
+    const needs = now.needsYou;
     const raised = needs.filter((n) => n.link === "https://github.com/o/r/pull/10");
     expect(raised).toEqual([
       {
         kind: "ticket",
-        text: "Ticket 2 (r#2): PR r#10: the merge question for o/r#2 could not be posted to the inbox (x), raised 25 min ago. Klyro asks again on each clerk run; tell the track's manager if it keeps failing.",
+        text: "Ticket 2 (r#2): PR r#10, raised 25 min ago. The merge question for o/r#2 could not be posted to the inbox (x). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.",
         link: "https://github.com/o/r/pull/10",
+        parts: {
+          before: "Ticket 2 (r#2): PR ",
+          ref: "r#10",
+          after: ", raised 25 min ago.",
+          reason: ["The merge question for o/r#2 could not be posted to the inbox (x).", "Klyro asks again on each clerk run; tell the track's manager if it keeps failing."],
+        },
         related: [
           { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
           { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" },
@@ -427,6 +437,8 @@ describe("Now view", () => {
       },
     ]);
     expect(raised[0]).not.toHaveProperty("actions");
+    expect(raised[0]?.text).toBe(joined(raised[0]!.parts!));
+    expect(() => nowSchema.parse(now)).not.toThrow();
     expect(needs.some((n) => n.text.startsWith("o/r#7: worker quiet"))).toBe(false);
   });
 
@@ -434,12 +446,19 @@ describe("Now view", () => {
     const w = await world();
     const text = "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)";
     w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "review-stuck", since: 0, at: w.clock.now() - 25 * 60_000, text }]);
-    const raised = (await w.views.now()).needsYou.filter((n) => n.link === "https://github.com/o/r/pull/10");
+    const now = await w.views.now();
+    const raised = now.needsYou.filter((n) => n.link === "https://github.com/o/r/pull/10");
     expect(raised).toEqual([
       {
         kind: "ticket",
         text: "Ticket 2 (r#2): PR r#10, raised 25 min ago. The PR's review could not be read (no GitHub reader). Open the PR to accept a finding, or tell the track's manager what the worker should do.",
         link: "https://github.com/o/r/pull/10",
+        parts: {
+          before: "Ticket 2 (r#2): PR ",
+          ref: "r#10",
+          after: ", raised 25 min ago.",
+          reason: ["The PR's review could not be read (no GitHub reader).", "Open the PR to accept a finding, or tell the track's manager what the worker should do."],
+        },
         related: [
           { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
           { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" },
@@ -448,6 +467,8 @@ describe("Now view", () => {
         ],
       },
     ]);
+    expect(raised[0]?.text).toBe(joined(raised[0]!.parts!));
+    expect(() => nowSchema.parse(now)).not.toThrow();
   });
 
   it("warns at once when the manager itself waits on a prompt or went quiet", async () => {
@@ -1186,10 +1207,24 @@ describe("Now view: a review-stuck PR", () => {
   it("names the titles, the requester, the open finding and the rounds, with the worker's buttons", async () => {
     const { w, item } = await stuckWorld(async () => detail());
     w.setSessions([session("klyro-worker-o-r-2", "worker", "o/r#2", "running")]);
-    const found = await item();
+    const now = await w.views.now();
+    const found = now.needsYou.find((n) => n.link === "https://github.com/o/r/pull/10");
     expect(found?.text).toBe(
       'Ticket 2 (r#2): PR r#10 "Fix the cache", raised 25 min ago. AI review (klyro-worker-bee) requests changes since aaaaaaa (older head). Open finding 1ui30uea9qbz1 (low, contested and upheld): Repeated githubParts calls in one expression, src/commands/checks.ts:138. 6 review rounds. Open the PR to accept a finding, or the worker\'s terminal to tell it what to change.',
     );
+    expect(found?.parts).toEqual({
+      before: "Ticket 2 (r#2): PR ",
+      ref: "r#10",
+      after: ' "Fix the cache", raised 25 min ago.',
+      reason: [
+        "AI review (klyro-worker-bee) requests changes since aaaaaaa (older head).",
+        "Open finding 1ui30uea9qbz1 (low, contested and upheld): Repeated githubParts calls in one expression, src/commands/checks.ts:138.",
+        "6 review rounds.",
+        "Open the PR to accept a finding, or the worker's terminal to tell it what to change.",
+      ],
+    });
+    expect(found?.text).toBe(joined(found!.parts!));
+    expect(() => nowSchema.parse(now)).not.toThrow();
     expect(found?.actions?.map((a) => a.id)).toEqual(["open-terminal", "peek"]);
     expect(found?.link).toBe("https://github.com/o/r/pull/10");
   });
@@ -1217,13 +1252,22 @@ describe("Now view: a review-stuck PR", () => {
   });
 
   it("says when the review could not be read", async () => {
-    const { item } = await stuckWorld(async () => {
+    const { w } = await stuckWorld(async () => {
       throw new Error("GraphQL limit");
     });
-    const found = await item();
+    const now = await w.views.now();
+    const found = now.needsYou.find((n) => n.link === "https://github.com/o/r/pull/10");
     expect(found?.text).toBe(
       "Ticket 2 (r#2): PR r#10, raised 25 min ago. The PR's review could not be read (GraphQL limit). Open the PR to accept a finding, or tell the track's manager what the worker should do.",
     );
+    expect(found?.parts).toEqual({
+      before: "Ticket 2 (r#2): PR ",
+      ref: "r#10",
+      after: ", raised 25 min ago.",
+      reason: ["The PR's review could not be read (GraphQL limit).", "Open the PR to accept a finding, or tell the track's manager what the worker should do."],
+    });
+    expect(found?.text).toBe(joined(found!.parts!));
+    expect(() => nowSchema.parse(now)).not.toThrow();
     expect(found).not.toHaveProperty("actions");
   });
 
@@ -1356,6 +1400,7 @@ describe("Now view: a review-stuck PR", () => {
       expect.objectContaining({ kind: "ticket", text: `${text} (raised 25 min ago). Read the PR's review, then tell the track's manager what the worker should do.`, link: "https://github.com/o/r/pull/10" }),
     );
     expect(found).not.toHaveProperty("actions");
+    expect(found).not.toHaveProperty("parts");
     expect(calls()).toBe(0);
   });
 
@@ -1363,10 +1408,19 @@ describe("Now view: a review-stuck PR", () => {
     const w = await world();
     const text = failedQuestionText("o/r#10", "o/r#2", "an older wording: with a colon");
     w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "merge-question-failed", since: 0, at: w.clock.now() - 25 * 60_000, text, reason: "inbox full: try later" }]);
-    const found = (await w.views.now()).needsYou.find((n) => n.link === "https://github.com/o/r/pull/10");
+    const now = await w.views.now();
+    const found = now.needsYou.find((n) => n.link === "https://github.com/o/r/pull/10");
     expect(found?.text).toBe(
-      "Ticket 2 (r#2): PR r#10: the merge question for o/r#2 could not be posted to the inbox (inbox full: try later), raised 25 min ago. Klyro asks again on each clerk run; tell the track's manager if it keeps failing.",
+      "Ticket 2 (r#2): PR r#10, raised 25 min ago. The merge question for o/r#2 could not be posted to the inbox (inbox full: try later). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.",
     );
+    expect(found?.parts).toEqual({
+      before: "Ticket 2 (r#2): PR ",
+      ref: "r#10",
+      after: ", raised 25 min ago.",
+      reason: ["The merge question for o/r#2 could not be posted to the inbox (inbox full: try later).", "Klyro asks again on each clerk run; tell the track's manager if it keeps failing."],
+    });
+    expect(found?.text).toBe(joined(found!.parts!));
+    expect(() => nowSchema.parse(now)).not.toThrow();
   });
 
   it("keeps today's text for a failed merge question an older clerk stored without a reason", async () => {
@@ -1383,6 +1437,7 @@ describe("Now view: a review-stuck PR", () => {
       }),
     );
     expect(found).not.toHaveProperty("actions");
+    expect(found).not.toHaveProperty("parts");
   });
 });
 

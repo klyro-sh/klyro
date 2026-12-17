@@ -4772,6 +4772,9 @@
               "$ref": "#/components/schemas/OwnerAction"
             }
           },
+          "parts": {
+            "$ref": "#/components/schemas/NeedParts"
+          },
           "related": {
             "type": "array",
             "items": {
@@ -4782,6 +4785,33 @@
         "required": [
           "kind",
           "text"
+        ],
+        "additionalProperties": false
+      },
+      "NeedParts": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "before",
+          "ref",
+          "after",
+          "reason"
         ],
         "additionalProperties": false
       },

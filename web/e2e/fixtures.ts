@@ -94,6 +94,18 @@ export const away = {
   timeZone: "Europe/Sofia",
 } satisfies AwayView;
 
+const STUCK_PARTS = {
+  before: `${LONG_TITLE} (${TOKEN}#4242): PR `,
+  ref: `${TOKEN}#4243`,
+  after: ` "${LONG_TITLE}", raised 9 h 14 min ago.`,
+  reason: [
+    "AI review (klyro-worker-bee) requests changes since a25565a (older head).",
+    `Open finding 1ui30uea9qbz1 (low, contested and upheld): ${LONG_TITLE}, src/${TOKEN}/checks.ts:138.`,
+    "6 review rounds.",
+    "Open the PR to accept a finding, or the worker's terminal to tell it what to change.",
+  ],
+} as const;
+
 export const now = {
   at: AT,
   needsYou: [
@@ -109,6 +121,16 @@ export const now = {
         { kind: "ticket", label: LONG_REF, href: LONG_URL },
         { kind: "manager-session", label: "klyro-manager-klyro-sh-klyro-147", href: "/sessions?session=klyro-manager-klyro-sh-klyro-147" },
         { kind: "change", label: "PR", missing: "no PR known to Klyro" },
+      ],
+    },
+    {
+      kind: "ticket",
+      text: [STUCK_PARTS.before + STUCK_PARTS.ref + STUCK_PARTS.after, ...STUCK_PARTS.reason].join(" "),
+      link: `https://github.com/${LONG_REPO}/pull/4243`,
+      parts: STUCK_PARTS,
+      actions: [
+        { id: "open-terminal", label: "Open terminal", session: `klyro-worker-${TOKEN}` },
+        { id: "peek", label: "Peek", session: `klyro-worker-${TOKEN}` },
       ],
     },
   ],
