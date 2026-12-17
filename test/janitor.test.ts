@@ -314,13 +314,12 @@ describe("Janitor: worktrees", () => {
     expect(world.removed).toEqual([]);
   });
 
-  it("saves at most 20 ignored names for a kept worktree, then a count of the rest", async () => {
+  it("saves at most 20 ignored names for a kept worktree and counts the rest apart", async () => {
     const { world, janitor } = await setup({ tickets: { "o/r#1": { status: "done", closed: true } } });
     await world.addWorktree(1, { head: "a1", ignored: Array.from({ length: 25 }, (_, i) => `f${String(i).padStart(2, "0")}.db`) });
     const report = await janitor.sweep();
-    const ignored = report.kept[0]?.ignored ?? [];
-    expect(ignored).toHaveLength(21);
-    expect(ignored.at(-1)).toBe("5 more");
+    expect(report.kept[0]?.ignored).toHaveLength(20);
+    expect(report.kept[0]?.ignoredMore).toBe(5);
   });
 
   it("removes a worktree that holds only a .zuke folder, a disposable cache by default", async () => {

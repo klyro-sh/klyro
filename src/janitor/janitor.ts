@@ -43,7 +43,7 @@ const DU_ONE_MS = 5 * 60_000;
 /** Where a fetched PR head is kept in Klyro's clone; never a branch or a remote ref. */
 const PULL_REFS = "refs/klyro/pull";
 
-/** Ignored names saved per kept worktree; the rest are one "<n> more" entry. */
+/** Ignored names saved per kept worktree; the rest are only counted, in `ignoredMore`. */
 const IGNORED_SAVED = 20;
 
 const keptSchema = z.strictObject({
@@ -64,6 +64,8 @@ const keptSchema = z.strictObject({
    * commits were not checked, so it is not counted as pushed either.
    */
   ignored: z.array(z.string()).optional(),
+  /** How many more names there were past the saved `ignored` ones; absent when none. */
+  ignoredMore: z.number().optional(),
 });
 
 /** A worktree the janitor left in place because removing it could lose work. */
@@ -408,7 +410,8 @@ export class Janitor {
       ...(bytes !== undefined ? { bytes } : {}),
       ...(head !== undefined ? { head } : {}),
       ...(waitingSince !== undefined ? { waiting: true as const } : {}),
-      ...(ignored !== undefined && ignored.length > 0 ? { ignored: [...ignored] } : {}),
+      ...(ignored !== undefined && ignored.length > 0 ? { ignored: ignored.slice(0, IGNORED_SAVED) } : {}),
+      ...(ignored !== undefined && ignored.length > IGNORED_SAVED ? { ignoredMore: ignored.length - IGNORED_SAVED } : {}),
     });
   }
 
@@ -452,9 +455,8 @@ export class Janitor {
     const withHead = head !== "" ? { head } : {};
     if (changed > 0) return { reason: `${changed} uncommitted change${changed === 1 ? "" : "s"}`, ...withHead };
     if (local.length > 0) {
-      const names = [...new Set(local.map((l) => l.split("/")[0] + (l.includes("/") ? "/" : "")))];
-      // A worker controls its worktree: at most IGNORED_SAVED names go into janitor.json, then a count.
-      const ignored = names.length > IGNORED_SAVED ? [...names.slice(0, IGNORED_SAVED), `${names.length - IGNORED_SAVED} more`] : names;
+      // A worker controls its worktree: `keep` saves at most IGNORED_SAVED of these, then a count.
+      const ignored = [...new Set(local.map((l) => l.split("/")[0] + (l.includes("/") ? "/" : "")))];
       return { reason: `local-only files: ${local.slice(0, 3).join(", ")}${local.length > 3 ? ` and ${local.length - 3} more` : ""}`, ignored, ...withHead };
     }
     if (head === "") return { reason: "git could not read its HEAD" };
