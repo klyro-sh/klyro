@@ -229,6 +229,11 @@ export interface ClerkReport {
 export class Clerk {
   constructor(private readonly deps: ClerkDeps) {}
 
+  /** Each role's runtime's screen reader and display name, as this clerk and its stall watchdog use them; unset, Claude Code's. */
+  get screens(): ClerkDeps["screens"] {
+    return this.deps.screens;
+  }
+
   async run(): Promise<ClerkReport> {
     try {
       return await withLock(this.lockFile(), { clock: this.deps.clock, waitMs: 0 }, () => this.runLocked());

@@ -114,6 +114,8 @@ export interface TrustPromptReader {
   read(screen: string, folder: string, home: string, cursorOn: "no" | "trust"): TrustProblem[];
   /** The option that trusts the folder, as the screen shows it; used only in the (g) timeout text. */
   readonly option: string;
+  /** The option the cursor starts on, which does not trust the folder, as the screen shows it. */
+  readonly noOption: string;
   /** The keys answerTrust presses: one to move the cursor to `option`, one to confirm. */
   readonly keys: { readonly toTrust: NamedKey; readonly confirm: NamedKey };
 }

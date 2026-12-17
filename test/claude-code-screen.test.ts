@@ -48,6 +48,7 @@ describe("the claude-code runtime's screen reader", () => {
   it("answers the trust prompt with Down then Enter, on its trust option", () => {
     expect(reader.trust.keys).toEqual({ toTrust: "Down", confirm: "Enter" });
     expect(reader.trust.option).toBe("Yes, I trust this folder");
+    expect(reader.trust.noOption).toBe("No, exit");
   });
 
   it("is the claude-code runtime's reader, the default one and each role's, with its display name", () => {

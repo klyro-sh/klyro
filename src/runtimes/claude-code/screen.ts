@@ -12,7 +12,7 @@
 
 import { plainScreen, printable, screenRows, screenTokens } from "../../sessions/screen-redact.js";
 import type { ScreenReader, ScreenState } from "../types.js";
-import { MENU_PROMPT, readTrustPrompt, TRUST_OPTION } from "./trust-prompt.js";
+import { MENU_PROMPT, NO_OPTION, readTrustPrompt, TRUST_OPTION } from "./trust-prompt.js";
 
 /** A trimmed line of 10 or more U+2500 and nothing else: the prompt box's border. */
 const RULE = /^\u2500{10,}$/;
@@ -238,6 +238,7 @@ export const CLAUDE_CODE_SCREEN: ScreenReader = {
   trust: {
     read: readTrustPrompt,
     option: TRUST_OPTION,
+    noOption: NO_OPTION,
     keys: { toTrust: "Down", confirm: "Enter" },
   },
 };

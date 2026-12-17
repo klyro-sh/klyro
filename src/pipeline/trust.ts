@@ -7,8 +7,8 @@ import { type Decision, isRepoTrustDecision, isTrustDecision, REPO_TRUST_ASK_EAC
 import type { EventBus } from "../events/bus.js";
 import { StatusConflictError } from "../tracker/tracker.js";
 import { worktreePathIn } from "../sessions/git.js";
-// The no option's text until klyro-sh/klyro#265 names it through the runtime, as the trust option's texts below do.
-import { NO_OPTION } from "../runtimes/claude-code/trust-prompt.js";
+// Claude Code's no option, read through the runtime seam; the session's own runtime names it once klyro-sh/klyro#265 does the same for the trust option's texts below.
+import { DEFAULT_SCREEN_READER } from "../runtimes/default-screen.js";
 import type { TrustProblem } from "../runtimes/types.js";
 import { CURSOR_MOVED, type SessionService, type SessionView, type TrustPromptTarget } from "../sessions/service.js";
 import { formatTicketRef, parseTicketRef, type TicketRef, ticketIdentity, ticketPathSegments, ticketRepoKey } from "../refs.js";
@@ -86,7 +86,7 @@ const REASON = {
   folder: "the folder line no longer matches",
   turn: "the session has had a turn or shows another menu",
   unsigned: "the answer is not signed",
-  cursor: `the cursor is not on "${NO_OPTION}"`,
+  cursor: `the cursor is not on "${DEFAULT_SCREEN_READER.trust.noOption}"`,
 } as const;
 
 /**

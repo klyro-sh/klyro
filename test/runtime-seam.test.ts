@@ -84,6 +84,29 @@ function screenHits(path: string, text: string): string[] {
   );
 }
 
+/** Files outside src/runtimes/ that may import from src/runtimes/claude-code/: config.ts reads the kind's settings schema and defaults. */
+const IMPORT_ALLOWED = new Set(["src/config.ts"]);
+
+/** The lines of `text` that import from src/runtimes/claude-code/, as `<path>:<line>`, unless the file may. */
+function importHits(path: string, text: string): string[] {
+  if (path.startsWith("src/runtimes/") || IMPORT_ALLOWED.has(path)) return [];
+  return text.split("\n").flatMap((line, i) => (!isComment(line) && /from\s+["'][^"']*runtimes\/claude-code\//.test(line) ? [`${path}:${i + 1}`] : []));
+}
+
+describe("only the runtime registry reaches into src/runtimes/claude-code/", () => {
+  it("is imported outside src/runtimes/ only by src/config.ts", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) hits.push(...importHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    expect(hits).toEqual([]);
+  });
+
+  it("fails on an import of the runtime's module from the pipeline, and passes the registry and config", () => {
+    expect(importHits("src/pipeline/trust.ts", 'import { NO_OPTION } from "../runtimes/claude-code/trust-prompt.js";')).toEqual(["src/pipeline/trust.ts:1"]);
+    expect(importHits("src/runtimes/index.ts", 'import { claudeCodeRuntime } from "./claude-code/index.js";')).toEqual([]);
+    expect(importHits("src/config.ts", 'import { CLAUDE_CODE_DEFAULTS } from "./runtimes/claude-code/index.js";')).toEqual([]);
+  });
+});
+
 describe("Claude Code's screen text stays behind the runtime seam", () => {
   it("is named in src/ only under src/runtimes/claude-code/, and in src/pipeline/trust.ts only as the trust option", async () => {
     const hits: string[] = [];
