@@ -137,23 +137,16 @@ export class WebViews {
       (list): readonly StallEntry[] | undefined => list,
       () => undefined,
     );
+    // Ready tickets the runner holds behind a stalled worker are not items of their own: the
+    // manager has an `overlap` event for each, and the stall clears or escalates by itself.
+    // The stalled session's own item names them. None when the waits cannot be read.
+    const runnerWaits = await (this.deps.waits?.() ?? Promise.resolve([])).catch((): readonly RunnerWait[] => []);
     for (const e of stalls ?? []) {
       const row = sessions.rows.find((r) => r.name === e.session);
       if (row === undefined) continue;
-      needsYou.push({ kind: "session", text: stallLine(e, now), actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, sessions.rows, pulls) });
-    }
-    // A ready ticket the runner holds behind a ticket whose worker has stalled; none when the waits cannot be read.
-    const runnerWaits = await (this.deps.waits?.() ?? Promise.resolve([])).catch((): readonly RunnerWait[] => []);
-    for (const w of runnerWaits) {
-      const row = sessions.rows.find((r) => r.name.toLowerCase() === w.session.toLowerCase());
-      const minutes = Math.max(0, Math.floor((now - w.since) / 60_000));
-      const pull = w.pull !== undefined ? ` (PR ${w.pull})` : "";
-      needsYou.push({
-        kind: "ticket",
-        text: `${w.ticket} waits on ${w.other}${pull}, whose worker has stalled ${minutes} min`,
-        ...(row !== undefined ? { actions: sessionActions(row, ["peek", "open-terminal"]) } : {}),
-        related: ticketNeedRelated(w.track, w.ticket, sessions.rows, pulls),
-      });
+      const held = runnerWaits.filter((w) => w.session.toLowerCase() === e.session?.toLowerCase()).map((w) => w.ticket);
+      const holds = held.length > 0 ? `; ${held.length === 1 ? "1 ready ticket waits" : `${held.length} ready tickets wait`} on it: ${held.join(", ")}` : "";
+      needsYou.push({ kind: "session", text: `${stallLine(e, now)}${holds}`, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, sessions.rows, pulls) });
     }
     for (const s of sessions.rows) {
       // The triage waiting, quiet or stalled; a manager's shows through its health check below.
