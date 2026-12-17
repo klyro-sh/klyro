@@ -391,6 +391,18 @@ describe("picking screenshots from an artifact", () => {
     expect(shots.shotProblem("now-dark-768.png", Buffer.from("not a png"))).toMatch(/not a PNG/);
   });
 
+  it("prints a refused name with a line break or a terminal escape quoted and escaped", async () => {
+    const dir = await tempDir();
+    await writeFile(join(dir, "x\nwebshots: wrote now-dark-768.png"), "x");
+    await writeFile(join(dir, "red\u001b[31m\u009b.png"), "x");
+    const { refused } = await shots.pickShots(dir, shots.expectedShots(["/now"]));
+    expect(refused).toEqual([
+      '"red\\u001b[31m\\u009b.png": not an expected screenshot name',
+      '"x\\nwebshots: wrote now-dark-768.png": not an expected screenshot name',
+    ]);
+    for (const r of refused) expect(r).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+  });
+
   it("refuses a file over the size limit", async () => {
     const dir = await tempDir();
     await writeFile(join(dir, "now-dark-768.png"), valid768);

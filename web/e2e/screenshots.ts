@@ -155,6 +155,11 @@ export async function readShotFile(file: string, maxBytes: number): Promise<Buff
   }
 }
 
+/** A file name as it may be printed: plain names as they are, any other quoted and escaped, so a name cannot carry a line break or a terminal escape. */
+export function printableName(entry: string): string {
+  return /^[A-Za-z0-9._-]+$/.test(entry) ? entry : JSON.stringify(entry).replace(/[\u007f-\u009f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 /**
  * Picks the usable screenshots in `dir` (not recursively): `<name>.png` for a
  * name in `names`, a regular file (no symlink, no directory) of at most
@@ -168,18 +173,19 @@ export async function pickShots(dir: string, names: readonly string[], maxBytes 
   const wanted = new Set(names.map((n) => `${n}.png`));
   for (const entry of (await readdir(dir)).sort()) {
     if (entry.endsWith(".expected.png") || entry.endsWith(".diff.png")) continue;
+    const shown = printableName(entry);
     if (!wanted.has(entry)) {
-      refused.push(`${entry}: not an expected screenshot name`);
+      refused.push(`${shown}: not an expected screenshot name`);
       continue;
     }
     const file = join(dir, entry);
     const stat = await lstat(file);
     if (!stat.isFile()) {
-      refused.push(`${entry}: not a regular file`);
+      refused.push(`${shown}: not a regular file`);
       continue;
     }
     if (stat.size > maxBytes) {
-      refused.push(`${entry}: larger than ${maxBytes} bytes`);
+      refused.push(`${shown}: larger than ${maxBytes} bytes`);
       continue;
     }
     let problem: string | undefined;
@@ -189,7 +195,7 @@ export async function pickShots(dir: string, names: readonly string[], maxBytes 
       problem = error instanceof Error ? error.message : String(error);
     }
     if (problem !== undefined) {
-      refused.push(`${entry}: ${problem}`);
+      refused.push(`${shown}: ${problem}`);
       continue;
     }
     picked.push(entry);
