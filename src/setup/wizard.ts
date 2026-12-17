@@ -218,7 +218,7 @@ async function runtimeProblems(deps: WizardDeps, runtime: KnownRuntime): Promise
     case "signed-out":
       return [`${command} is not signed in`];
     case "too-old": {
-      const problem = `${displayName} ${version} is older than ${requirementText(probe)}`;
+      const problem = `${displayName} ${version} is too old: Klyro needs ${requirementText(probe)}`;
       io.say(problem);
       return [problem];
     }

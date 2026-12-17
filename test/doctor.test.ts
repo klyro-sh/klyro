@@ -440,7 +440,7 @@ describe("doctor: the AI runtime check", () => {
     const old = await check(await deps({ run: runtimeRun({ stdout: "2.1.200 (Claude Code)" }, { stdout: '{"loggedIn":true}' }).run }));
     expect(old.result?.status).toBe("warn");
     expect(old.result?.detail).toContain("2.1.200");
-    expect(old.result?.detail).toContain("2.1.314");
+    expect(old.result?.detail).toBe("Claude Code 2.1.200 is too old: Klyro needs 2.1.314 or newer");
     const unknown = await check(await deps({ run: runtimeRun({ stdout: "2.1.350" }, { code: 1, stderr: "error: unknown command 'auth'" }).run }));
     expect(unknown.result).toMatchObject({ status: "warn", detail: "Claude Code 2.1.350; could not tell whether it is signed in" });
     const both = await check(await deps({ run: runtimeRun({ stdout: "2.1.200" }, { stdout: '{"loggedIn":false}' }).run }));

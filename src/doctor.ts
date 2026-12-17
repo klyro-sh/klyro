@@ -695,7 +695,7 @@ function runtimeResult(runtime: KnownRuntime, probe: RuntimeProbe): Omit<CheckRe
         fixes: [{ kind: "command", command: verdict.signIn.map(shellQuote).join(" "), why: `signs you in to ${name} in a browser; only you can do that` }],
       };
     case "too-old":
-      return { status: "warn", detail: `${name} ${version} is older than ${requirementText(probe)}` };
+      return { status: "warn", detail: `${name} ${version} is too old: Klyro needs ${requirementText(probe)}` };
     case "version-unknown":
       return { status: "warn", detail: `${name} ${version}; could not read its version, so could not tell whether it is ${requirementText(probe)}` };
     case "cannot-say":

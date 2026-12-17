@@ -168,7 +168,7 @@ describe("setup wizard", () => {
     const deps = { ...h.deps, run: async (program: string, args: readonly string[]) => (program === "claude" && args[0] === "--version" ? { code: 0, stdout: "2.1.200 (Claude Code)", stderr: "" } : run(program, args)) };
     const results = await runWizard(deps);
     expect(h.interactive).toContain("claude auth login");
-    expect(results[0]).toMatchObject({ outcome: "attention", detail: "Claude Code 2.1.200 is older than 2.1.314 or newer" });
+    expect(results[0]).toMatchObject({ outcome: "attention", detail: "Claude Code 2.1.200 is too old: Klyro needs 2.1.314 or newer" });
   });
 
   it("notes a Claude Code that cannot say whether it is signed in after the sign-in", async () => {
@@ -214,7 +214,7 @@ describe("setup wizard", () => {
     const run = old.deps.run;
     const deps = { ...old.deps, run: async (program: string, args: readonly string[]) => (program === "claude" && args[0] === "--version" ? { code: 0, stdout: "2.1.200 (Claude Code)", stderr: "" } : run(program, args)) };
     const results = await runWizard(deps);
-    expect(results[0]).toMatchObject({ outcome: "attention", detail: "Claude Code 2.1.200 is older than 2.1.314 or newer" });
+    expect(results[0]).toMatchObject({ outcome: "attention", detail: "Claude Code 2.1.200 is too old: Klyro needs 2.1.314 or newer" });
   });
 
   it("checks the configured runtime command, after tmux and before gitleaks", async () => {
