@@ -135,6 +135,8 @@ export interface JobsRun {
   readonly command: string;
   readonly startedAt: string;
   readonly lines: readonly string[];
+  /** What this run links to: its log on the Health page; GET /health/jobs always sets it. */
+  readonly related?: readonly RelatedLink[];
 }
 
 // ---- Improve ----

@@ -50,7 +50,7 @@ import {
 import type { StallFix } from "../pipeline/state.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { LockTimeoutError, withLock } from "../lock.js";
-import { findingRelated } from "./views.js";
+import { findingRelated, jobsLogLink } from "./views.js";
 
 /** The actions that run in this process and report their lines; install and uninstall run apart from it. */
 export type InProcessAction = Exclude<HealthAction, "install" | "uninstall">;
@@ -209,7 +209,7 @@ export class AdminService {
     );
     if (started === undefined) return undefined;
     const text = await readFile(join(dir, JOBS_LOG), "utf8").catch(() => "");
-    return { ...started, lines: text.split("\n").filter((l) => l !== "").slice(-200) };
+    return { ...started, lines: text.split("\n").filter((l) => l !== "").slice(-200), related: [jobsLogLink()] };
   }
 
   async improve(): Promise<ImproveView> {

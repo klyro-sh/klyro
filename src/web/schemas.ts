@@ -38,7 +38,7 @@ export const errorSchema = z.strictObject({ error: z.string() }).meta({ id: "Err
 const activity = z.strictObject({ state: z.string(), since: iso.optional(), detail: z.string().optional() }).meta({ id: "Activity" });
 const related = z
   .strictObject({
-    kind: z.enum(["track", "ticket", "worker-session", "manager-session", "change", "decision", "finding"]),
+    kind: z.enum(["track", "ticket", "worker-session", "manager-session", "change", "decision", "finding", "worktree", "log"]),
     label: z.string(),
     href: z.string().optional(),
     missing: z.string().optional(),

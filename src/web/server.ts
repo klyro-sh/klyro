@@ -605,11 +605,15 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       const { action, assertion } = body as z.infer<typeof healthActionBody>;
       // Uninstalling stops every job and this page: once a passkey exists, a local process cannot do it unasked.
       if (action === "uninstall") await signed({ kind: "admin", action: { id: "uninstall" } }, assertion, "klyro uninstall");
-      return admin.run(action);
+      const result = await admin.run(action);
+      // Over Tailscale no local path leaves the machine, as for Improve.
+      return mode.by === "remote" ? { ...result, lines: result.lines.map(withoutPaths) } : result;
     },
     getHealthJobs: async () => {
       const run = await admin.jobs();
-      return run !== undefined ? { run } : {};
+      if (run === undefined) return {};
+      // Over Tailscale no local path leaves the machine, as for Improve.
+      return { run: mode.by === "remote" ? { ...run, command: withoutPaths(run.command), lines: run.lines.map(withoutPaths) } : run };
     },
     getImprove: async () => {
       const view = await admin.improve();

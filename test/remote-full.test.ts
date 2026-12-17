@@ -103,9 +103,17 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     health: async () => ({ checks: [] }),
     run: async (action: string) => {
       adminCalls.push(`run ${action}`);
-      return { command: `klyro ${action}`, ok: true, lines: [] };
+      return {
+        command: `klyro ${action}`,
+        ok: true,
+        lines: [
+          `Its output goes to ${join(dir, "admin", "jobs.log")}. If this page does not come back, run \`klyro install\` in a terminal.`,
+          `\`klyro install\` started less than 2 minutes ago; wait for it, or read ${join(dir, "admin", "jobs.log")}.`,
+        ],
+      };
     },
-    jobs: async () => undefined,
+    // The real jobs run, read from the test state.
+    jobs: () => new AdminService({ clock, stateDir: dir } as unknown as AdminDeps).jobs(),
     // The real Improve view, read from the test state.
     improve: () =>
       new AdminService({
@@ -488,6 +496,46 @@ describe("remote.full on", () => {
     expect(far.body).not.toContain(r.dir);
     const near = (await r.call("/api/v1/improve", { port: r.local.port })).json();
     expect(near.findingsError).toContain(findingsFile(r.dir));
+  });
+
+  it("links the jobs run to its log and replaces local paths in its lines over Tailscale, and keeps them on localhost", async () => {
+    const r = await serve({ full: true });
+    await mkdir(join(r.dir, "admin"), { recursive: true });
+    await writeFile(join(r.dir, "admin", "jobs.json"), JSON.stringify({ command: "klyro install", startedAt: "2026-12-10T12:00:00.000Z" }));
+    await writeFile(
+      join(r.dir, "admin", "jobs.log"),
+      "installed runner: every 15 minutes (launchd)\nlogs in /Users/someone/Library/Logs/klyro\nwrote /Users/someone/Library/LaunchAgents/x.plist\n",
+    );
+    const far = await r.call("/api/v1/health/jobs");
+    expect(far.status).toBe(200);
+    const run = far.json().run;
+    expect(run.related).toEqual([{ kind: "log", label: "Jobs log", href: "/health" }]);
+    expect(run.lines).toEqual(["installed runner: every 15 minutes (launchd)", "logs in <path>", "wrote <path>"]);
+    expect(far.body).not.toContain("/Users/");
+    expect(far.body).not.toContain(r.dir);
+    const near = (await r.call("/api/v1/health/jobs", { port: r.local.port })).json();
+    expect(near.run.lines).toEqual([
+      "installed runner: every 15 minutes (launchd)",
+      "logs in /Users/someone/Library/Logs/klyro",
+      "wrote /Users/someone/Library/LaunchAgents/x.plist",
+    ]);
+  });
+
+  it("replaces the jobs log's path in the install answer over Tailscale, and keeps it on localhost", async () => {
+    const r = await serve({ full: true });
+    const far = await r.call("/api/v1/health/run", { body: { action: "install" } });
+    expect(far.status).toBe(200);
+    expect(far.json().lines).toEqual([
+      "Its output goes to <path> If this page does not come back, run `klyro install` in a terminal.",
+      "`klyro install` started less than 2 minutes ago; wait for it, or read <path>",
+    ]);
+    expect(far.body).not.toContain(r.dir);
+    const near = await r.call("/api/v1/health/run", { body: { action: "install" }, port: r.local.port });
+    expect(near.status).toBe(200);
+    const lines = near.json().lines;
+    expect(lines[0]).toContain(join(r.dir, "admin", "jobs.log"));
+    expect(lines[1]).toContain(join(r.dir, "admin", "jobs.log"));
+    expect(r.adminCalls).toEqual(["run install", "run install"]);
   });
 
   it("still listens on 127.0.0.1 only", async () => {

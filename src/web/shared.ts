@@ -47,9 +47,9 @@ export interface NeedItem {
   readonly related?: readonly RelatedLink[];
 }
 
-/** One thing a ticket, session, decision, finding, Needs-you item or shipped item links to, or why that link is missing. */
+/** One thing a ticket, session, decision, finding, jobs run, Needs-you item or shipped item links to, or why that link is missing. */
 export interface RelatedLink {
-  readonly kind: "track" | "ticket" | "worker-session" | "manager-session" | "change" | "decision" | "finding";
+  readonly kind: "track" | "ticket" | "worker-session" | "manager-session" | "change" | "decision" | "finding" | "worktree" | "log";
   readonly label: string;
   /** A Klyro route (starts with one `/`) or an https URL from the tracker or code host. Exactly one of `href` and `missing` is set. */
   readonly href?: string;
