@@ -669,6 +669,23 @@ export function ghPollReason(role: string | undefined): string {
 const GH_COUNTED = /^gh\s+(api|pr|issue|run|search)(?:\s|$)/;
 
 /**
+ * The command's counted gh parts, read as guardBash reads parts: quoted text
+ * made one word, the command split on PART_SEPARATORS, and each part's command
+ * start. Yields each part's subcommand and the words after it. The one split
+ * ghCallCounts and ghReadCount share.
+ */
+function* ghParts(command: string): Generator<{ readonly sub: string; readonly words: () => string[] }> {
+  const parts = withoutQuoted(command).split(PART_SEPARATORS);
+  for (let i = 0; i < parts.length; i += 2) {
+    const start = commandStart(parts[i] ?? "");
+    const match = GH_COUNTED.exec(start);
+    if (match === null) continue;
+    const rest = start.slice(match[0].length);
+    yield { sub: match[1] ?? "", words: () => rest.split(/\s+/).filter((w) => w !== "") };
+  }
+}
+
+/**
  * How many parts of the command start with each gh subcommand the GitHub
  * budget record counts (`gh api`, `gh pr`, `gh issue`, `gh run`,
  * `gh search`), read as guardBash reads parts: quoted text made one word, the
@@ -678,11 +695,8 @@ const GH_COUNTED = /^gh\s+(api|pr|issue|run|search)(?:\s|$)/;
 export function ghCallCounts(command: string): Partial<Record<GhSubcommand, number>> {
   const counts: Partial<Record<GhSubcommand, number>> = {};
   try {
-    const parts = withoutQuoted(command).split(PART_SEPARATORS);
-    for (let i = 0; i < parts.length; i += 2) {
-      const match = GH_COUNTED.exec(commandStart(parts[i] ?? ""));
-      if (match === null) continue;
-      const key = `gh ${match[1]}` as GhSubcommand;
+    for (const { sub } of ghParts(command)) {
+      const key = `gh ${sub}` as GhSubcommand;
       counts[key] = (counts[key] ?? 0) + 1;
     }
   } catch {
@@ -702,8 +716,8 @@ const GH_WRITES: Readonly<Record<string, ReadonlySet<string>>> = {
 const GH_VALUE_FLAGS: ReadonlySet<string> = new Set(["-R", "--repo"]);
 
 /**
- * How many parts of the command are `gh` reads, split as ghCallCounts splits
- * them. Every part ghCallCounts counts is a read except a write: the
+ * How many parts of the command are `gh` reads, split by ghParts as
+ * ghCallCounts splits them. Every part ghCallCounts counts is a read except a write: the
  * `gh pr`, `gh issue` and `gh run` subcommands in GH_WRITES, and a `gh api`
  * call that names a method other than GET, or carries fields with no method.
  * `gh api graphql` is a read in every form, and a part whose subcommand
@@ -712,15 +726,7 @@ const GH_VALUE_FLAGS: ReadonlySet<string> = new Set(["-R", "--repo"]);
 export function ghReadCount(command: string): number {
   let reads = 0;
   try {
-    const parts = withoutQuoted(command).split(PART_SEPARATORS);
-    for (let i = 0; i < parts.length; i += 2) {
-      const start = commandStart(parts[i] ?? "");
-      const match = GH_COUNTED.exec(start);
-      if (match === null) continue;
-      const sub = match[1] ?? "";
-      const words = start.slice(match[0].length).split(/\s+/).filter((w) => w !== "");
-      if (!ghWrites(sub, words)) reads += 1;
-    }
+    for (const { sub, words } of ghParts(command)) if (!ghWrites(sub, words())) reads += 1;
   } catch {
     return reads;
   }
