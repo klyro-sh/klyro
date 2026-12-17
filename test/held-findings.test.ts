@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
@@ -425,6 +426,26 @@ describe("the clerk and held findings", () => {
     expect(all.find((d) => d.posted.id === findingQuestionId(PR, ID, NEW_HEAD))?.status).toBe("open");
   });
 
+  it("never withdraws an old-head question the owner answered after the clerk listed it", async () => {
+    const w = await world();
+    await w.run();
+    const id = findingQuestionId(PR, ID, HEAD);
+    w.t.pulls = [pullOf({ headSha: NEW_HEAD, reviewDecision: "approved" })];
+    // The owner's answer lands right after the clerk lists the questions and before it withdraws the old-head one.
+    const list = w.store.list.bind(w.store);
+    w.store.list = async (filter) => {
+      const listed = await list(filter);
+      // Only the listing behind the head check (HeldFindings.check): the act step ran before it.
+      if (new Error().stack?.includes("HeldFindings.check") === true && (await w.store.get(id)).status === "open") await w.store.answer(id, { chosen: "accept", by: "page" });
+      return listed;
+    };
+    const report = await w.run();
+    expect((await w.store.get(id)).status).toBe("answered");
+    expect(report.notes.join("\n")).toContain(`${id}: not withdrawn`);
+    await w.run();
+    expect(w.t.comments).toEqual([ACCEPT_COMMAND(id)]);
+  });
+
   it("withdraws on a new approved head without reading threads, and an approved PR reads none", async () => {
     const w = await world();
     await w.run();
@@ -627,6 +648,14 @@ describe("the clerk and held findings", () => {
     w.t.ticket = ticketOf(2, "review", closed);
     await w.run();
     expect((await w.questions()).map((d) => d.status)).toEqual(["withdrawn"]);
+  });
+});
+
+describe("SPEC", () => {
+  it("describes held review findings", async () => {
+    const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
+    const section = spec.split("### Held review findings")[1]?.split("\n### ")[0] ?? "";
+    for (const word of ["zuke-ai-outcome", "upheld", "finding-", "always passkey-signed", "JSON"]) expect(section, word).toContain(word);
   });
 });
 

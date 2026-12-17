@@ -560,7 +560,13 @@ export class HeldFindings {
     for (const decision of await this.questions(pull.ref)) {
       if (decision.status !== "open" || parseFindingQuestionId(decision.posted.id)?.headTag === tag) continue;
       this.run.act(`withdraw ${decision.posted.id}: ${pr} has a new head, ${sha7}`);
-      if (!this.dry) await inbox.store.withdraw(decision.posted.id, `${pr} has a new head, ${sha7}`);
+      if (this.dry) continue;
+      try {
+        // Only while it is still unanswered: a signed answer given since the list is acted on next run.
+        await inbox.store.withdraw(decision.posted.id, `${pr} has a new head, ${sha7}`, { answerAt: undefined });
+      } catch (error) {
+        this.run.note(`${decision.posted.id}: not withdrawn (${errorText(error)}); its answer is acted on next run`);
+      }
     }
     const findingThreads = this.deps.pulls.findingThreads;
     if (findingThreads === undefined || this.deps.pulls.comment === undefined || this.deps.pulls.writeBody === undefined) return;

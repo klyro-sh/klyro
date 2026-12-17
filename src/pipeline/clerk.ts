@@ -985,8 +985,13 @@ export class TrackRun {
       });
     }
     // Held review findings: act on the owner's signed answers first, then ask about any new one on this head.
-    await this.held.act(t, pull, workerName);
-    await this.held.check(t, pull);
+    // A failure here is noted and never keeps this run from the PR's merge and gate checks below.
+    try {
+      await this.held.act(t, pull, workerName);
+      await this.held.check(t, pull);
+    } catch (error) {
+      this.report.notes.push(`${pr}: held review findings were not handled (${errorReason(error)}); tried next run`);
+    }
 
     const approved =
       pull.approvedAtHead && (pull.reviewDecision === "approved" || pull.reviewDecision === "none");
