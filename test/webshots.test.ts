@@ -269,7 +269,9 @@ describe("shot names and where shots run", () => {
     for (const p of shots.SHOT_PATHS.filter((p) => p !== "/now")) expect(shots.fullPageShot(p), p).toBe(false);
     expect(shots.shotHeight("now-dark-768")).toBeUndefined();
     expect(shots.shotHeight("design-light-360")).toBe(900);
-    expect(shots.MAX_BASELINES_BYTES).toBe(20971520);
+    // 20 MiB: the size gate of the brief for #393 (rule 5), from decision screenshot-baselines-repo-size.
+    const twentyMiB = 20 * 1024 * 1024;
+    expect(shots.MAX_BASELINES_BYTES).toBe(twentyMiB);
   });
 
   it("masks only the live indicator and single-class or single-attribute regions", () => {
