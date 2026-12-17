@@ -74,3 +74,12 @@ jobs:
           fetch-depth: "2"
       - name: Web checks
         run: ./zuke webcheck
+      - name: Upload the screenshots that do not match
+        if: "failure()"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webshots
+          path: dist/webshots/
+          if-no-files-found: ignore
+          retention-days: "7"
+          overwrite: "true"

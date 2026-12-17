@@ -246,12 +246,22 @@ class KlyroBuild extends Build {
         {
           // The browser checks (web/e2e/check.ts), on their own: they need Google
           // Chrome, which the runner image has and a worker's sandbox may not.
+          // When the check fails, the screenshots that do not match go up as the
+          // `webshots` artifact, which `./zuke webshots` downloads.
           id: "web",
           name: "Web checks (layout and accessibility)",
           runsOn: "ubuntu-latest",
           timeoutMinutes: 15,
           permissions: { contents: "read" },
-          steps: [{ name: "Web checks", run: "./zuke webcheck" }],
+          steps: [
+            { name: "Web checks", run: "./zuke webcheck" },
+            {
+              name: "Upload the screenshots that do not match",
+              if: "failure()",
+              uses: { ref: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", version: "v7.0.2" },
+              with: { name: "webshots", path: "dist/webshots/", "if-no-files-found": "ignore", "retention-days": "7", overwrite: "true" },
+            },
+          ],
         },
       ],
     },
@@ -392,6 +402,25 @@ class KlyroBuild extends Build {
     .executes(async () => {
       const { code } = await ProcessTasks.run(process.execPath, (s) => s.args("web/e2e/check.ts"));
       if (code !== 0) throw new Error(`webcheck failed (exit ${code}); the lines above name each problem`);
+    });
+
+  webshotsFrom = parameter("A folder holding a downloaded webshots artifact; skips gh").flag("--from");
+
+  /**
+   * Copies the screenshots the newest ci.yml run of HEAD uploaded (its
+   * `webshots` artifact) into web/e2e/screenshots/ (web/e2e/fetch-shots.ts),
+   * so a worker on macOS commits baselines made on Linux in CI. It is not part
+   * of the full check, and needs `gh` 2.63.1 or later logged in to the repo.
+   * `--from <dir>` takes an artifact the worker downloaded with
+   * `gh run download` itself, after checking `gh --version` is 2.63.1 or
+   * later, and runs no `gh` command.
+   */
+  webshots = target()
+    .description("Copy the screenshots the newest CI run of HEAD uploaded into web/e2e/screenshots/ (needs gh)")
+    .executes(async () => {
+      const from = this.webshotsFrom.value;
+      const { code } = await ProcessTasks.run(process.execPath, (s) => s.args("web/e2e/fetch-shots.ts", ...(from === undefined ? [] : ["--from", from])));
+      if (code !== 0) throw new Error(`webshots failed (exit ${code})`);
     });
 
   /**

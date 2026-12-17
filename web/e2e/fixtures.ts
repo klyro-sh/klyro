@@ -23,6 +23,8 @@ import type { ConfigView, HealthView, ImproveView, JobsRun, MemoryDigestView, Me
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
+/** The time every webcheck page reads as now (check.ts sets it), half an hour after AT, so relative times never change between runs. */
+export const CLOCK = "2026-12-14T10:00:00.000Z";
 
 /** An unbroken 60-character token, for refs and branch names that cannot wrap at a space. */
 const TOKEN = "an-unbroken-repository-name-that-never-gives-the-line-a-break";
