@@ -85,7 +85,7 @@ flowchart LR
 
 Klyro talks to two providers. The tracker is where tracks and tickets live. The code host is where branches, changes, checks and reviews live.
 
-GitHub Issues is the only tracker and GitHub the only code host. They are the only implementations, and the only ones supported. [SPEC.md "Providers"](SPEC.md#providers) describes the boundary.
+GitHub Issues is the only tracker and GitHub the only code host. They are the only implementations, and the only ones supported. [SPEC.md "Providers"](SPEC.md#providers) describes the boundary. [docs/providers.md](docs/providers.md) says how to add one.
 
 ## Features
 
