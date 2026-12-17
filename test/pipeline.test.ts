@@ -160,7 +160,7 @@ async function world(
   /** The owner's config the clerk reads each run: `sensitivePaths`. */
   const clerkConfig = { sensitivePaths: [] as string[] };
   /** Failures the clerk's own brief and PR body reads hit, so a test can break one without the runner's reads. */
-  const clerkFail = { merge: undefined as Error | undefined, readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, close: undefined as Error | undefined };
+  const clerkFail = { merge: undefined as Error | undefined, readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, close: undefined as Error | undefined, linked: undefined as Error | undefined };
   const clerkTracks = {
     read: (ref: TicketRef) => tracks.read(ref),
     setStatus: async (...args: Parameters<TrackService["setStatus"]>) => {
@@ -184,7 +184,10 @@ async function world(
       sessions: sessionHost,
       events,
       pulls: {
-        linked: (t) => fetchLinkedPulls(client, t, options.checksApp !== undefined ? { checksApp: options.checksApp } : {}),
+        linked: async (t) => {
+          if (clerkFail.linked !== undefined) throw clerkFail.linked;
+          return fetchLinkedPulls(client, t, options.checksApp !== undefined ? { checksApp: options.checksApp } : {});
+        },
         merge: async (p, sha) => {
           if (clerkFail.merge !== undefined) throw clerkFail.merge;
           return squashMerge(client, p, sha);
@@ -4977,6 +4980,15 @@ describe("the budget guard", () => {
       expect(w.labels("o/r#3")).toEqual(["klyro:working"]);
     });
 
+    it("still answers a peek, which reads the track", async () => {
+      const w = await world({ "o/r#3": ["klyro:ready"] });
+      lowBudget(w);
+      const peek = await w.runner().peek({ overlaps: false });
+      expect(w.gh.requests.length).toBeGreaterThan(0);
+      expect(peek).toMatchObject({ held: [] });
+      expect(await marks(w.dir)).toEqual([]);
+    });
+
     it("runs as before when the budget record cannot be read", async () => {
       const w = await world({ "o/r#3": ["klyro:ready"] });
       await writeFile(join(w.dir, BUDGET_DIR), "not a folder");
@@ -5015,6 +5027,29 @@ describe("the budget guard", () => {
       await w.clerk().run();
       expect(await marks(w.dir)).toEqual([`guard-clerk-graphql-${reset}`]);
       expect(await guardLog(w.dir)).toHaveLength(1);
+    });
+
+    it("keeps a ticket's open PR on record when its read fails or the owner holds it, so a later low run still reads it", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "PENDING" });
+      await w.clerk().run();
+      expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+      lowBudget(w);
+
+      w.clerkFail.linked = new Error("rate limited");
+      const failed = await w.clerk().run();
+      expect(failed.notes).toContain("o/r#2: rate limited");
+      expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+
+      w.clerkFail.linked = undefined;
+      w.gh.issue("o/r#2").labels = ["klyro:held"];
+      await w.clerk().run();
+      expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+
+      w.gh.issue("o/r#2").labels = ["klyro:review"];
+      w.gh.requests.length = 0;
+      await w.clerk().run();
+      expect(w.gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").map((r) => r.variables?.number)).toEqual([2]);
     });
 
     it("reads every ticket when the budget record cannot be read", async () => {

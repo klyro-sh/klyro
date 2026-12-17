@@ -315,10 +315,10 @@ export class Clerk {
         readAll = false;
         continue;
       }
-      // Under the budget guard, the tickets this run still reads: those whose last read had an open PR.
-      const withPull = new Set<string>();
+      // Under the budget guard, the tickets this run still reads: those whose last read had an open PR, with that PR.
+      const withPull = new Map<string, NonNullable<ClerkState["tickets"][string]["pull"]>>();
       if (low !== undefined) {
-        for (const [key, info] of Object.entries(state.tickets)) if (info.track.toLowerCase() === name.toLowerCase() && info.pull !== undefined) withPull.add(key.toLowerCase());
+        for (const [key, info] of Object.entries(state.tickets)) if (info.track.toLowerCase() === name.toLowerCase() && info.pull !== undefined) withPull.set(key.toLowerCase(), info.pull);
       }
       // What the session watch reads: each ticket as GitHub shows it now.
       for (const [key, info] of Object.entries(state.tickets)) if (info.track.toLowerCase() === name.toLowerCase()) delete state.tickets[key];
@@ -340,7 +340,10 @@ export class Clerk {
         } catch (error) {
           report.notes.push(`${formatTicketRef(ticket.ref)}: ${(error as Error).message}`);
           readAll = false;
+          keepPull(state, ticket, withPull);
         }
+        // An owner's hold returns before the PR is read: under the guard, keep its PR on record so the ticket is read again once released.
+        if (ticket.status === "held") keepPull(state, ticket, withPull);
       }
       for (const key of run.reviewWaits) reviewWaits.add(key);
       for (const worker of workers) {
@@ -596,6 +599,17 @@ export function isFinished(ticket: Ticket): boolean {
  * one of those statuses: GitHub closes a ticket when its PR merges, and the
  * clerk then moves it to done. Exported for tests.
  */
+/**
+ * Under the budget guard, puts back the open PR a ticket's last read found when this run did not read it again
+ * (the read failed, or the owner holds it), so the next low run still reads the ticket. A no-op without the guard.
+ */
+function keepPull(state: ClerkState, ticket: Ticket, withPull: ReadonlyMap<string, NonNullable<ClerkState["tickets"][string]["pull"]>>): void {
+  const key = formatTicketRef(ticket.ref).toLowerCase();
+  const pull = withPull.get(key);
+  const entry = state.tickets[key];
+  if (pull !== undefined && entry !== undefined && entry.pull === undefined) entry.pull = pull;
+}
+
 export function needsClerk(ticket: Ticket): boolean {
   if (ticket.closed) return marksFor(ticket.ref.provider).marked(ticket).some((status) => ACTIVE.includes(status));
   return ticket.statusProblem === undefined && ["working", "review", "held"].includes(ticket.status);
