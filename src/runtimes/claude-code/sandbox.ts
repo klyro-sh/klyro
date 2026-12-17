@@ -1,5 +1,5 @@
 import type { Runner } from "../../exec.js";
-import { type SandboxSupport, sandboxSupport } from "../../sessions/sandbox.js";
+import { type SandboxSupport, sandboxSupport } from "../../sessions/os-sandbox.js";
 
 /** Claude Code version that has every key its rendered settings use (blockWritesOutsideWorkingDirectories). */
 export const MIN_CLAUDE_VERSION: readonly [number, number, number] = [2, 1, 314];

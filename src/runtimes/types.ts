@@ -10,7 +10,7 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
 import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
 import type { Role } from "../sessions/registry.js";
-import type { SandboxSupport } from "../sessions/sandbox.js";
+import type { SandboxSupport } from "../sessions/os-sandbox.js";
 import type { RemoteControl } from "../web/shared.js";
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
