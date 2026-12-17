@@ -155,9 +155,14 @@ export async function readShotFile(file: string, maxBytes: number): Promise<Buff
   }
 }
 
-/** A file name as it may be printed: plain names as they are, any other quoted and escaped, so a name cannot carry a line break or a terminal escape. */
+/**
+ * A file name as it may be printed: plain names as they are, any other quoted
+ * with every character outside printable ASCII escaped, so a name cannot carry
+ * a line break, a terminal escape or a bidi control.
+ */
 export function printableName(entry: string): string {
-  return /^[A-Za-z0-9._-]+$/.test(entry) ? entry : JSON.stringify(entry).replace(/[\u007f-\u009f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  if (/^[A-Za-z0-9._-]+$/.test(entry)) return entry;
+  return JSON.stringify(entry).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
 /**
