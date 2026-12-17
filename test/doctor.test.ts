@@ -301,14 +301,19 @@ describe("runDoctor", () => {
     });
     // Branch protection's own calls only: the github check reads /repos/o/r and /repos/o/lib on every run.
     const ownCalls = () => requests.filter((p) => p !== "/graphql" && p !== "/repos/o/r" && p !== "/repos/o/lib").length;
+    // Each repo read: the github check's one per run, plus branch protection's default-branch read when it reads again.
+    const repoReads = () => ["/repos/o/r", "/repos/o/lib"].map((path) => requests.filter((p) => p === path).length);
     const restCalls = ownCalls();
     expect(restCalls).toBe(5);
+    expect(repoReads()).toEqual([2, 2]);
     // Read again within the cache time: no new GitHub calls.
     await check();
     expect(ownCalls()).toBe(restCalls);
+    expect(repoReads()).toEqual([3, 3]);
     // Hours later the repos are read again.
     expect((await runDoctor({ ...d, now: (d.now ?? 0) + PROTECTION_CACHE_MS + 1 })).find((r) => r.name === "branch protection")?.status).toBe("warn");
     expect(ownCalls()).toBe(restCalls * 2);
+    expect(repoReads()).toEqual([5, 5]);
 
     // An accepted bypass is left out; the missing rules still warn.
     const accept = (repos: string[]) => writeFile(d.paths.configFile, JSON.stringify({ github: { acceptedBypass: repos } }));
