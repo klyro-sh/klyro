@@ -532,6 +532,15 @@ describe("./zuke webshots", () => {
     if (options.ghVersion !== undefined) expect(fake.calls).toEqual([["git", ["rev-parse", "HEAD"]], ["gh", ["--version"]]]);
     if (options.headRepo !== undefined) expect(fake.calls.some(([c, a]) => c === "gh" && a[0] === "run" && a[1] === "download")).toBe(false);
   });
+
+  it("says a failed download may have other causes, and how to see gh's reason, without printing gh's output", async () => {
+    const root = await tempDir();
+    const fake = fakeExec({ downloadCode: 1 });
+    await expect(fetch.fetchShots({ root, exec: fake.exec, log: () => {} })).rejects.toThrow(
+      "webshots: run 42 has no webshots artifact: its screenshots matched, or the Web checks job stopped before them. " +
+        "If neither is so, the download failed (an artifact past its 7 days, the network or gh's sign-in): run gh run download 42 --name webshots yourself to see gh's reason",
+    );
+  });
 });
 
 // ---------------------------------------------------------------------------

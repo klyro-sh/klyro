@@ -105,7 +105,10 @@ export async function fetchShots(deps: FetchDeps): Promise<void> {
       tmp = await mkdtemp(join(tmpdir(), "klyro-webshots-"));
       const download = await deps.exec("gh", ["run", "download", String(id), "--name", "webshots", "--dir", tmp]);
       if (download.code !== 0) {
-        throw new Error(`webshots: run ${id} has no webshots artifact: its screenshots matched, or the Web checks job stopped before them`);
+        throw new Error(
+          `webshots: run ${id} has no webshots artifact: its screenshots matched, or the Web checks job stopped before them. ` +
+            `If neither is so, the download failed (an artifact past its 7 days, the network or gh's sign-in): run gh run download ${id} --name webshots yourself to see gh's reason`,
+        );
       }
       dir = tmp;
       source = `run ${id}`;
