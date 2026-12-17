@@ -21,7 +21,7 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, MACOS_WAIT_MS, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { QUIET_MS } from "../src/sessions/activity.js";
-import { readWait, recordWait, type Wait, waitFile } from "../src/sessions/wait.js";
+import { readWait, recordWait, updateWait, type Wait, waitFile } from "../src/sessions/wait.js";
 import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./screen-fixtures.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
@@ -4696,11 +4696,11 @@ describe("clerk: carry-on lines and the nudge", () => {
   const manager: SessionView = { record: { name: "m-1", role: "manager", ref: TRACK, cwd: "/w", startedAt: new Date(0).toISOString() }, state: "running", activity: { state: "idle", since: 0 } };
   const idleEvents = async (w: Awaited<ReturnType<typeof world>>) => (await w.log()).filter((e) => e.type === "worker-idle");
   const saved = async (w: Awaited<ReturnType<typeof world>>) => new ClerkStateStore(join(w.dir, "clerk.json")).read();
-  /** A wait as the hooks leave it after the worker's turn ended. */
+  /** A wait as the hooks leave it after the worker's turn ended: recorded by `klyro worker waiting`, then stopped (and any other fields set) through the same validated, locked update the stop hook uses. */
   const stoppedWait = async (w: Awaited<ReturnType<typeof world>>, name: string, wait: Partial<Wait> & Pick<Wait, "on">) => {
     const at = wait.at ?? w.clock.now();
     await recordWait(w.dir, name, { on: wait.on, at, ...(wait.on !== "compact" ? { head: wait.head ?? HEAD } : {}) });
-    await writeFile(waitFile(w.dir, name), JSON.stringify({ version: 1, at, stoppedAt: at, ...(wait.on !== "compact" ? { head: HEAD } : {}), ...wait }));
+    await updateWait(w.dir, name, (recorded) => ({ ...recorded, stoppedAt: at, ...wait }));
   };
 
   /** A working ticket whose draft PR o/r#10 is on HEAD with `checks`, and its idle worker. */

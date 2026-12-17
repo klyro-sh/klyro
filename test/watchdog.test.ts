@@ -735,7 +735,7 @@ async function reviewWorld(options: Parameters<typeof world>[0] = {}) {
   w.linked.set(2, [pull(9)]);
   w.worker({ state: "idle", since: w.t0 - MIN }, "all done");
   await w.run();
-  // These tests are about the watchdog's own message: the clerk's one nudge for this idle spell is taken as sent (test/worker-wait.test.ts covers it).
+  // These tests are about the watchdog's own message: the clerk's one nudge for this idle spell is taken as sent (test/pipeline.test.ts, "clerk: carry-on lines and the nudge", covers it).
   await nudged(w, w.t0 - MIN);
   return w;
 }
