@@ -12,6 +12,7 @@ import { Appearance } from "./Appearance";
 import { Roles } from "./Roles";
 import { AREAS } from "./settings/areas";
 import { confirmed, DraftRow, helpOf, invalid, optionText, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
+import { invalidTime } from "./settings/validate";
 import "./settings/settings.css";
 
 export { useDraft };
@@ -229,8 +230,8 @@ function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHou
     >
       <div className="setting-away">
         <Toggle label="Away hours" checked={on} onChange={setOn} />
-        <TextField label="Away from" type="time" value={start} disabled={!on} error={error} onChange={(e) => setStart(e.target.value)} />
-        <TextField label="Away until" type="time" value={end} disabled={!on} onChange={(e) => setEnd(e.target.value)} />
+        <TextField label="Away from" type="time" value={start} disabled={!on} error={on ? invalidTime(start) : undefined} onChange={(e) => setStart(e.target.value)} />
+        <TextField label="Away until" type="time" value={end} disabled={!on} error={on ? invalidTime(end) : undefined} onChange={(e) => setEnd(e.target.value)} />
       </div>
     </SettingRow>
   );

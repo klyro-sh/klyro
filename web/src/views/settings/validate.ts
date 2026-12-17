@@ -26,13 +26,18 @@ export function invalid(setting: string, value: string): string | undefined {
   }
   if (setting === "awayHours" && value !== "null") {
     const hours = JSON.parse(value) as { start: string; end: string };
-    return TIME.test(hours.start) && TIME.test(hours.end) ? undefined : "Must be a 24-hour time such as 23:00.";
+    return invalidTime(hours.start) ?? invalidTime(hours.end);
   }
   // The server reads the value as JSON first, so 123 or true would be stored as a number or a boolean, not a name.
   if (setting.endsWith(".model") && value !== "null" && typeof jsonValue(value) !== "string" && jsonValue(value) !== undefined) {
     return "Must be a model name, such as opus.";
   }
   return undefined;
+}
+
+/** The message for one away-hours time the server would refuse; undefined when it is fine. */
+export function invalidTime(time: string): string | undefined {
+  return TIME.test(time) ? undefined : "Must be a 24-hour time such as 23:00.";
 }
 
 /** The value as JSON, or undefined when it is not JSON (the server then takes it as text). */

@@ -151,6 +151,17 @@ describe("Settings rows", () => {
     expect(within(row).queryByRole("button", { name: "Save" })).toBeNull();
   });
 
+  it("marks only the away-hours field that is wrong", async () => {
+    at("/settings");
+    routes["GET /api/settings"] = settingsView;
+    render(<App />);
+    fireEvent.click(await screen.findByLabelText("Away hours"));
+    fireEvent.change(screen.getByLabelText("Away until"), { target: { value: "" } });
+    expect(screen.getByLabelText("Away until").getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText("Away from").getAttribute("aria-invalid")).toBeNull();
+    expect(within(rowOf("Away hours")).queryByRole("button", { name: "Save" })).toBeNull();
+  });
+
   it("saves an empty auto-compact point as null", async () => {
     at("/settings?section=roles");
     routes["GET /api/settings"] = settingsView;
