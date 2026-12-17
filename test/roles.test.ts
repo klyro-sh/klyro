@@ -463,7 +463,8 @@ describe("worker.small", () => {
     const view = await rolesView({ pluginDir: PLUGIN, configDir: (await tempPaths()).configDir, config: parseConfig({ timeZone: "UTC" }), passkey: false });
     const claude = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"] };
     expect(view.roles.find((r) => r.name === "worker")?.choices).toEqual({ ...claude, autoCompact: true, remoteControl: true });
-    expect(view.roles.find((r) => r.name === "klyro-lookup")?.choices).toMatchObject({ models: claude.models, effortLevels: [] });
+    // A helper's model must be one of the listed models, so its choices take no other.
+    expect(view.roles.find((r) => r.name === "klyro-lookup")?.choices).toEqual({ runtime: "claude-code", models: claude.models, acceptsOtherModels: false, effortLevels: [], autoCompact: false, remoteControl: false });
   });
 
   it("refuses `klyro role set worker effort turbo` with the catalog's message, leaving the config as it was", async () => {

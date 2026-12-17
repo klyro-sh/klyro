@@ -1134,7 +1134,7 @@ const rolesView: RolesView = {
     { name: "manager", kind: "session", model: null, effort: null, choices: CHOICES, shipped: "# Klyro rules\n\nManager skill.", additions: "" },
     { name: "worker", kind: "session", model: null, effort: "high", choices: CHOICES, shipped: "# Klyro rules\n\nWorker skill.", additions: "Prefer small commits." },
     { name: "triage", kind: "session", model: null, effort: null, choices: CHOICES, shipped: "# Klyro rules\n\nTriage skill.", additions: "" },
-    { name: "klyro-lookup", kind: "agent", model: null, shippedModel: "haiku", tools: "Read, Grep, Glob, Bash", choices: { ...CHOICES, effortLevels: [], autoCompact: false, remoteControl: false }, shipped: "You run one lookup.", additions: "" },
+    { name: "klyro-lookup", kind: "agent", model: null, shippedModel: "haiku", tools: "Read, Grep, Glob, Bash", choices: { ...CHOICES, acceptsOtherModels: false, effortLevels: [], autoCompact: false, remoteControl: false }, shipped: "You run one lookup.", additions: "" },
   ],
   maxAdditions: 4000,
   passkey: false,

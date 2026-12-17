@@ -4,9 +4,9 @@ import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
 import { PROVIDER_IDS, type ProviderId } from "./refs.js";
-import { catalogProblem, ROLE_CAPABILITY_DEFAULTS, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS } from "./runtimes/catalog.js";
+import { catalogProblem, configRuntimeOf, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
-import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeCapability, type RuntimeCatalog, type RuntimeKind } from "./runtimes/types.js";
+import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeKind } from "./runtimes/types.js";
 import { REMOTE_CONTROL, type RemoteControl } from "./web/shared.js";
 
 const clockTime = z
@@ -410,18 +410,9 @@ export function parseConfig(raw: unknown, file = "config"): KlyroConfig {
   const result = configSchema.safeParse(raw);
   if (!result.success) throw new ConfigError(file, `\n${z.prettifyError(result.error)}`);
   const config = result.data;
-  const problem = legacyConflict(config) ?? unknownRuntime(config) ?? catalogProblem({ ...config, runtimeOf: runtimeTraits(config) });
+  const problem = legacyConflict(config) ?? unknownRuntime(config) ?? catalogProblem({ ...config, runtimeOf: configRuntimeOf(config) });
   if (problem !== undefined) throw new ConfigError(file, problem);
   return config;
-}
-
-/** Each configured runtime id's catalog and capabilities, by its kind. */
-function runtimeTraits(config: KlyroConfig): (id: string) => { catalog: RuntimeCatalog; capabilities: ReadonlySet<RuntimeCapability> } {
-  const entries = runtimeEntries(config);
-  return (id) => {
-    const kind = (entries[id] as RuntimeEntry).kind;
-    return { catalog: RUNTIME_CATALOGS[kind], capabilities: RUNTIME_CAPABILITY_SETS[kind] };
-  };
 }
 
 /**

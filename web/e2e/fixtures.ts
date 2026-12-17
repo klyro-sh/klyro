@@ -286,7 +286,7 @@ export const roles = {
       model: null,
       shippedModel: "opus",
       tools: "Read, Grep, Glob",
-      choices: { ...choices, effortLevels: [], autoCompact: false, remoteControl: false },
+      choices: { ...choices, acceptsOtherModels: false, effortLevels: [], autoCompact: false, remoteControl: false },
       shipped: "Reviews one diff.",
       additions: `Name the file and line, such as ${LONG_BRANCH}.`,
     },

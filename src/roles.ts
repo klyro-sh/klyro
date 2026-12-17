@@ -3,7 +3,7 @@ import { chmod, cp, readdir, readFile, rename, rm, stat, writeFile } from "node:
 import { join, relative } from "node:path";
 import { AGENT_MODELS, type KlyroConfig } from "./config.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
-import { configRuntimeOf, helperAgentModels, runtimeChoices, sessionRoleRuntime } from "./runtimes/catalog.js";
+import { configRuntimeOf, helperAgentChoices, runtimeChoices, sessionRoleRuntime } from "./runtimes/catalog.js";
 import { additionsBlock, effectivePrompt, type RoleView, type RolesView } from "./web/shared.js";
 
 export { additionsBlock, effectivePrompt };
@@ -396,7 +396,7 @@ export async function rolesView(input: { pluginDir: string; configDir: string; c
     });
   }
   // A helper agent runs inside its session's runtime: offer only the models every such runtime lists, as saving checks (src/settings.ts).
-  const agentChoices = { ...runtimeChoices(config.defaultRuntime, runtimeOf), models: helperAgentModels({ ...config, runtimeOf }), effortLevels: [], autoCompact: false, remoteControl: false };
+  const agentChoices = helperAgentChoices({ ...config, runtimeOf });
   for (const agent of await readAgents(input.pluginDir)) {
     roles.push({
       name: agent.name,

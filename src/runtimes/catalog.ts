@@ -2,9 +2,11 @@
  * Each runtime kind's models, effort levels and capabilities, and the checks
  * that keep a config within them (SPEC "AI runtime", Binding). It imports
  * nothing from src/config.ts, which imports it: its inputs are the config's
- * shapes, written out here.
+ * shapes, written out here. Its only other import is a type of the
+ * import-free src/web/shared.ts.
  */
 import { CLAUDE_CODE_CAPABILITIES, CLAUDE_CODE_CATALOG } from "./claude-code/index.js";
+import type { RoleChoices } from "../web/shared.js";
 import { DEFAULT_RUNTIME_ID, type RuntimeCapability, type RuntimeCatalog, type RuntimeKind } from "./types.js";
 
 /** Each runtime kind's models and effort levels. */
@@ -92,10 +94,20 @@ function helperRuntimeIds(input: Omit<CatalogInput, "inbox">): string[] {
  * that runs them, the default runtime's, which saving still refuses.
  */
 export function helperAgentModels(input: Omit<CatalogInput, "inbox">): readonly string[] {
+  return helperAgentChoices(input).models;
+}
+
+/**
+ * What the pages offer a helper agent: the models `helperAgentModels`
+ * names, and nothing else, since a helper's model must be one of them. Its
+ * runtime is the first, by id, of those that run helpers (else the default).
+ * A helper has no effort, auto-compact or Remote Control setting.
+ */
+export function helperAgentChoices(input: Omit<CatalogInput, "inbox">): RoleChoices {
   const ids = helperRuntimeIds(input);
   const [first, ...rest] = ids.map((id) => input.runtimeOf(id).catalog.models);
-  if (first === undefined) return input.runtimeOf(input.defaultRuntime).catalog.models;
-  return first.filter((model) => rest.every((models) => models.includes(model)));
+  const models = first === undefined ? input.runtimeOf(input.defaultRuntime).catalog.models : first.filter((model) => rest.every((other) => other.includes(model)));
+  return { runtime: ids[0] ?? input.defaultRuntime, models, acceptsOtherModels: false, effortLevels: [], autoCompact: false, remoteControl: false };
 }
 
 /** A value and the key that holds it, after a role's fallbacks. */
@@ -212,15 +224,8 @@ export function effectiveCapabilitySettings(
   };
 }
 
-/** What the pages may offer a session role, from its runtime (src/web/shared.ts `RoleChoices`). */
-export function runtimeChoices(id: string, runtimeOf: RuntimeOf): {
-  runtime: string;
-  models: readonly string[];
-  acceptsOtherModels: boolean;
-  effortLevels: readonly string[];
-  autoCompact: boolean;
-  remoteControl: boolean;
-} {
+/** What the pages may offer a session role, from its runtime. */
+export function runtimeChoices(id: string, runtimeOf: RuntimeOf): RoleChoices {
   const { catalog, capabilities } = runtimeOf(id);
   return {
     runtime: id,
