@@ -1622,6 +1622,14 @@ describe("Now view: CI run links", () => {
     expect(() => nowSchema.parse(now)).not.toThrow();
   });
 
+  it("links the run of a PR in another repository than its ticket", async () => {
+    const w = await world();
+    w.setCiRuns([["o/r#5", "https://github.com/o/other/actions/runs/7"]]);
+    const now = await w.views.now();
+    const card = now.tracks[0]?.columns.review.find((c) => c.ref === "o/r#5");
+    expect(card?.related?.at(-1)).toEqual({ kind: "ci-run", label: "CI run", href: "https://github.com/o/other/actions/runs/7" });
+  });
+
   it("never turns a value that is not a github.com https URL into a link", async () => {
     for (const value of ["/Users/someone/.local/state/klyro/ci-runs.json", "javascript:alert(1)", "https://github.com.evil.example/o/r/actions/runs/7", "//evil.example/x"]) {
       const w = await world();

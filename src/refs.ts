@@ -54,6 +54,8 @@ export interface RefCodec {
   changeUrl(key: string): string;
   /** The URL as given when it is a CI run page of the ref's own repository (names ignore case); undefined otherwise. */
   runUrl(key: string, url: string): string | undefined;
+  /** The URL as given when it is a CI run page of any repository on this code host; undefined otherwise. */
+  hostRunUrl(url: string): string | undefined;
 }
 
 const CODECS: Readonly<Record<ProviderId, RefCodec>> = { github: githubRefs };
@@ -154,7 +156,10 @@ export function changeRunUrl(ref: ChangeRef, url: string): string | undefined {
   return codec(ref).runUrl(ref.key, url);
 }
 
-/** The URL as given when it is a CI run page of the ticket's own repository; undefined otherwise. */
-export function ticketRunUrl(ref: TicketRef, url: string): string | undefined {
-  return codec(ref).runUrl(ref.key, url);
+/**
+ * The URL as given when it is a CI run page on the ticket's code host, of any
+ * repository there: a ticket's PR may live in another repository.
+ */
+export function ticketHostRunUrl(ref: TicketRef, url: string): string | undefined {
+  return codec(ref).hostRunUrl(url);
 }

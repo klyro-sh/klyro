@@ -149,4 +149,5 @@ export const githubRefs: RefCodec = {
     const { owner, repo } = parts(key);
     return `${match[1]}/${match[2]}`.toLowerCase() === `${owner}/${repo}`.toLowerCase() ? url : undefined;
   },
+  hostRunUrl: (url) => (RUN_URL.test(url) ? url : undefined),
 };

@@ -14,7 +14,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
-import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
+import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
 import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
 import {
@@ -783,13 +783,13 @@ function workerLink(ref: string, rows: readonly SessionRow[]): RelatedLink {
     : { kind: "worker-session", label: "Worker session", missing: "no worker running" };
 }
 
-/** A ticket's failed CI run on its PR's current head: one entry when `runs` holds a URL for it, none otherwise; anything but a CI run page of the ticket's own repository (checked by its ref codec) is never an href. */
+/** A ticket's failed CI run on its PR's current head: one entry when `runs` holds a URL for it, none otherwise; anything but a CI run page on the ticket's code host (checked by its ref codec; the PR may be in another repository) is never an href. */
 function ciRunEntry(ticket: string, runs: ReadonlyMap<string, string>): RelatedLink[] {
   const value = runs.get(ticket.toLowerCase());
   if (value === undefined) return [];
   let href: string | undefined;
   try {
-    href = ticketRunUrl(parseTicketRef(ticket), value);
+    href = ticketHostRunUrl(parseTicketRef(ticket), value);
   } catch {
     href = undefined;
   }
