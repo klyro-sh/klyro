@@ -152,7 +152,14 @@ export interface SecurityPolicy {
 
 /** How a runtime enforces a SecurityPolicy. */
 export interface RuntimeSecurity {
-  /** The runtime's own credential files, home-relative (`~/x`). */
+  /**
+   * The runtime's own credential files, home-relative (`~/x`). It mirrors the
+   * kind's entry in `CREDENTIALS_BY_KIND` (src/runtimes/credentials.ts), which
+   * is what the deny rules and `klyro check report` read, through
+   * `CREDENTIAL_PATHS`, for every session whatever its runtime; nothing
+   * enforces from this field. test/security-policy.test.ts fails when an entry
+   * here is missing from `CREDENTIAL_PATHS`.
+   */
   readonly credentialPaths: readonly string[];
   /** The settings the runtime is started with. */
   render(policy: SecurityPolicy): Record<string, unknown>;
