@@ -1,36 +1,22 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { SETTINGS_DEFAULTS } from "./views/settings/test-defaults";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DecisionViewJson, NowView, RoleChoices, RolesView, SettingsView, UpdatesView } from "../../src/web/shared";
+import type { DecisionViewJson, NowView, RolesView, SettingsView, UpdatesView } from "../../src/web/shared";
 import type { ConfigView, HealthView, RemoteView } from "../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../src/web/shared-settings-help";
 import { ActionHost } from "./action-dialog";
 import { App, isRemote, viewFor } from "./App";
 import { Markdown } from "./views/Improve";
 import { Now, needHref } from "./views/Now";
-
-interface Call {
-  readonly path: string;
-  readonly body?: unknown;
-  readonly headers: Record<string, string>;
-}
+import { CHOICES, SETTINGS_DEFAULTS } from "./views/settings/test-defaults";
+import { at, type Call, fail, stubFetch } from "./test-fetch";
 
 // xterm.js needs a real browser's layout; which terminal the Sessions page picks is what is tested here.
 vi.mock("./views/terminal/LiveTerminal", async (original) => ({
   ...(await original<typeof import("./views/terminal/LiveTerminal")>()),
   LiveTerminal: ({ name }: { name: string }) => <div data-testid="terminal">{`${name} live`}</div>,
 }));
-
-/** A route that answers an error status with `{ error }`, as the server does. */
-class Failure {
-  constructor(
-    readonly status: number,
-    readonly error: string,
-  ) {}
-}
-const fail = (status: number, error: string) => new Failure(status, error);
 
 // The suite runs files in parallel; under load a first render can take over the default second.
 configure({ asyncUtilTimeout: 3_000 });
@@ -41,26 +27,16 @@ let routes: Record<string, unknown> = {};
 beforeEach(() => {
   calls = [];
   routes = {};
-  vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
-    const body = typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
-    calls.push({ path, headers: init.headers as Record<string, string>, ...(body !== undefined ? { body } : {}) });
-    const key = `${init.method ?? "GET"} ${path}`;
-    const answer = routes[key];
-    if (answer === undefined) return new Response(JSON.stringify({ error: `no route ${key}` }), { status: 404 });
-    if (answer instanceof Failure) return new Response(JSON.stringify({ error: answer.error }), { status: answer.status });
-    // A route's function may answer a promise, to hold the answer back.
-    return new Response(JSON.stringify(typeof answer === "function" ? await (answer as (b: unknown) => unknown)(body) : answer), { status: 200 });
-  });
+  stubFetch(
+    () => routes,
+    () => calls,
+  );
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-
-function at(path: string) {
-  history.replaceState(null, "", path);
-}
 
 function decision(id: string, extra: { askFirst?: string; needsSignature?: boolean } = {}): DecisionViewJson {
   return {
@@ -889,7 +865,6 @@ describe("Shipped", () => {
 });
 
 /** A `claude-code` role's choices, as the server sends them with the default config. */
-const CHOICES: RoleChoices = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
 const settingsView: SettingsView = {
   settings: {
     maxWorkingSessions: 3,
@@ -902,7 +877,6 @@ const settingsView: SettingsView = {
   tracks: [{ ref: "o/r#1", switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true } }],
   log: [],
   defaults: SETTINGS_DEFAULTS,
-
 };
 
 describe("Settings", () => {

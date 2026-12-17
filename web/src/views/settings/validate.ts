@@ -1,0 +1,41 @@
+import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help.js";
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * The message for a value the server would refuse, checked as src/config.ts checks it; undefined when it is fine.
+ * No JSX and no browser API, so test/settings-validate.test.ts checks it against the server's own setConfigValue.
+ */
+export function invalid(setting: string, value: string): string | undefined {
+  const help = SETTINGS_HELP[setting];
+  if (help?.range !== undefined) {
+    if (value === "null") return undefined;
+    // The server reads the value as JSON: "05" is not a number there, "1e1" is 10.
+    const n = jsonNumber(value);
+    const { min = 0, max = Number.MAX_SAFE_INTEGER } = help.range;
+    return Number.isInteger(n) && n >= min && n <= max ? undefined : `Must be a whole number from ${min} to ${max}.`;
+  }
+  if (setting === "timeZone") {
+    if (value === "") return "Must be an IANA time zone such as Europe/Sofia.";
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: value });
+      return undefined;
+    } catch {
+      return "Must be an IANA time zone such as Europe/Sofia.";
+    }
+  }
+  if (setting === "awayHours" && value !== "null") {
+    const hours = JSON.parse(value) as { start: string; end: string };
+    return TIME.test(hours.start) && TIME.test(hours.end) ? undefined : "Must be a 24-hour time such as 23:00.";
+  }
+  return undefined;
+}
+
+function jsonNumber(value: string): number {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === "number" ? parsed : Number.NaN;
+  } catch {
+    return Number.NaN;
+  }
+}

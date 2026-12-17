@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { SETTINGS_DEFAULTS } from "./views/settings/test-defaults";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SettingsView } from "../../src/web/shared";
 import { App } from "./App";
 import { topicOf } from "./live";
 import { released } from "./usePoll";
+import { SETTINGS_DEFAULTS } from "./views/settings/test-defaults";
 
 /** The paths the page fetched, in order. */
 let calls: string[] = [];
@@ -24,7 +24,6 @@ const settingsView: SettingsView = {
   tracks: [],
   log: [],
   defaults: SETTINGS_DEFAULTS,
-
 };
 
 beforeEach(() => {

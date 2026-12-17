@@ -2,27 +2,14 @@
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RoleChoices, RolesView, SettingsView } from "../../../../src/web/shared";
+import type { RolesView, SettingsView } from "../../../../src/web/shared";
 import type { RemoteView } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { AREAS } from "./areas";
-import { SETTINGS_DEFAULTS } from "./test-defaults";
+import { CHOICES, SETTINGS_DEFAULTS } from "./test-defaults";
+import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { confirmed, settingLabel } from "./SettingRow";
-
-interface Call {
-  readonly path: string;
-  readonly body?: unknown;
-}
-
-/** A route that answers an error status with `{ error }`, as the server does. */
-class Failure {
-  constructor(
-    readonly status: number,
-    readonly error: string,
-  ) {}
-}
-const fail = (status: number, error: string) => new Failure(status, error);
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -32,15 +19,10 @@ let routes: Record<string, unknown> = {};
 beforeEach(() => {
   calls = [];
   routes = {};
-  vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
-    const body = typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
-    calls.push({ path, ...(body !== undefined ? { body } : {}) });
-    const key = `${init.method ?? "GET"} ${path}`;
-    const answer = routes[key];
-    if (answer === undefined) return new Response(JSON.stringify({ error: `no route ${key}` }), { status: 404 });
-    if (answer instanceof Failure) return new Response(JSON.stringify({ error: answer.error }), { status: answer.status });
-    return new Response(JSON.stringify(typeof answer === "function" ? await (answer as (b: unknown) => unknown)(body) : answer), { status: 200 });
-  });
+  stubFetch(
+    () => routes,
+    () => calls,
+  );
 });
 
 afterEach(() => {
@@ -49,12 +31,7 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, "credentials");
 });
 
-function at(path: string) {
-  history.replaceState(null, "", path);
-}
-
-const CHOICES: RoleChoices = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
-const SWITCHES = { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true };
+const SWITCHES = SETTINGS_DEFAULTS.switches;
 const settingsView: SettingsView = {
   settings: {
     maxWorkingSessions: 3,

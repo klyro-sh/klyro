@@ -1,6 +1,9 @@
 import { type ReactNode, useState } from "react";
 import { type SettingHelp, SETTINGS_HELP, type SettingTakesEffect } from "../../../../src/web/shared-settings-help";
 import { Badge, Button, Select, type SelectOption, TextField } from "../../components";
+import { invalid } from "./validate";
+
+export { invalid };
 
 const TAKES_EFFECT: Readonly<Record<SettingTakesEffect, string>> = {
   now: "Takes effect at once.",
@@ -110,34 +113,6 @@ export function useDraft(current: string): [string, (value: string) => void] {
   return [draft, setDraft];
 }
 
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-/** The message for a value the server would refuse, checked as src/config.ts checks it; undefined when it is fine. */
-export function invalid(setting: string, value: string): string | undefined {
-  const help = helpOf(setting);
-  if (help.range !== undefined) {
-    if (value === "null") return undefined;
-    // No leading zero: the server reads the value as JSON, where "05" is not a number.
-    const n = /^(0|[1-9]\d*)$/.test(value) ? Number(value) : Number.NaN;
-    const { min = 0, max = Number.MAX_SAFE_INTEGER } = help.range;
-    return Number.isInteger(n) && n >= min && n <= max ? undefined : `Must be a whole number from ${min} to ${max}.`;
-  }
-  if (setting === "timeZone") {
-    if (value === "") return "Must be an IANA time zone such as Europe/Sofia.";
-    try {
-      new Intl.DateTimeFormat("en", { timeZone: value });
-      return undefined;
-    } catch {
-      return "Must be an IANA time zone such as Europe/Sofia.";
-    }
-  }
-  if (setting === "awayHours" && value !== "null") {
-    const hours = JSON.parse(value) as { start: string; end: string };
-    return TIME.test(hours.start) && TIME.test(hours.end) ? undefined : "Must be a 24-hour time such as 23:00.";
-  }
-  if (setting.endsWith(".model") && value.length > 200) return "At most 200 characters.";
-  return undefined;
-}
 
 export type DraftField =
   | { readonly kind: "number" | "text"; readonly placeholder?: string | undefined }
