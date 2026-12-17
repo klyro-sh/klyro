@@ -201,14 +201,14 @@ export function heldFindings(read: FindingThreadsRead): HeldFinding[] {
     // Rule 1: a finding with a thread follows the thread rules alone.
     if (threaded.has(id)) continue;
     // Rule 2: the newest state with a mention that stores it upheld.
-    const state = newest(states.filter((s) => s.mention !== undefined && s.findings.some((f) => f.id === id)));
-    const stored = state?.findings.find((f) => f.id === id);
-    if (state === undefined || state.mention === undefined || stored?.status !== "upheld") continue;
+    const picked = stateOf(states, id);
+    if (picked === undefined || picked.stored.status !== "upheld") continue;
+    const { state, stored } = picked;
     // Rule 3: the PR author's newest comment quoting the id, before the state.
     const contests = read.comments.filter((c) => {
-      if (c.bot || !sameLogin(c.author, read.author) || !c.body.includes(id)) return false;
+      if (c.bot || !sameLogin(c.author, read.author) || !quotesId(c.body, id)) return false;
       const body = c.body.trim().toLowerCase();
-      return !body.startsWith("<!-- zuke-ai-") && !body.startsWith(`${state.mention?.toLowerCase()} accept`);
+      return !body.startsWith("<!-- zuke-ai-") && !body.startsWith(`${state.mention.toLowerCase()} accept`);
     });
     const contest = newest(contests);
     if (contest === undefined || !(time(contest.at) < time(state.at))) continue;
@@ -333,11 +333,24 @@ function stateFindings(block: string): StateFinding[] | undefined {
   return out;
 }
 
+/** A panel's marker name: `panel:` and its members' names, joined by ` + ` (panel.js `panelHas` of `@zuke/ai`). */
+const PANEL_PREFIX = "panel:";
+const PANEL_SEPARATOR = " + ";
+
+/** Whether no one but its own Bot author edited the comment; an edit whose editor GitHub does not name counts as someone else's. */
+function editedOnlyByAuthor(comment: FindingComment): boolean {
+  if (comment.editedAt === undefined && comment.editedBy === undefined) return true;
+  return comment.editedBy !== undefined && comment.editedByBot === true && sameLogin(comment.editedBy, comment.author);
+}
+
 /**
- * The newest stored state of each AI reviewer on the PR: from its newest Bot
- * comment that opens with its marker, when no one but its author edited it
- * (else that reviewer gives no state), the last state block that is untagged or tagged with the marker's name.
- * Anything that does not validate is left out. Pure.
+ * The newest stored state of each AI reviewer on the PR, from the newest Bot
+ * comment that opens with each marker. A newest comment someone else edited
+ * gives no state. A single reviewer's state is the last block that is
+ * untagged or tagged with the marker's name. A panel's comment
+ * (`panel:<a> + <b>`) holds one state per member: the last block tagged with
+ * that member's name, as that member's state. Anything that does not validate
+ * is left out. Pure.
  */
 export function reviewerStates(read: FindingThreadsRead): ReviewerState[] {
   const newestByName = new Map<string, { comment: FindingComment; at: string }>();
@@ -350,16 +363,34 @@ export function reviewerStates(read: FindingThreadsRead): ReviewerState[] {
     if (seen === undefined || time(at) >= time(seen.at)) newestByName.set(name, { comment, at });
   }
   const states: ReviewerState[] = [];
-  for (const [reviewer, { comment, at }] of newestByName) {
+  for (const [name, { comment, at }] of newestByName) {
     // A newest comment someone else edited gives no state: falling back to an older one could revive a stale ruling.
-    if (comment.editedBy !== undefined && !sameLogin(comment.editedBy, comment.author)) continue;
-    const block = [...comment.body.matchAll(STATE_BLOCK)].filter((m) => m[1] === undefined || tagName(m[1]) === reviewer).at(-1);
-    const findings = block === undefined ? undefined : stateFindings(block[2] ?? "");
-    if (findings === undefined) continue;
+    if (!editedOnlyByAuthor(comment)) continue;
+    const blocks = [...comment.body.matchAll(STATE_BLOCK)];
     const mention = commandsMention(rawLines(comment.body));
-    states.push({ reviewer, by: comment.author, at, ...(mention !== undefined ? { mention } : {}), findings });
+    const members = name.startsWith(PANEL_PREFIX) ? name.slice(PANEL_PREFIX.length).split(PANEL_SEPARATOR) : undefined;
+    for (const reviewer of members ?? [name]) {
+      if (reviewer === "") continue;
+      const block = blocks.filter((m) => (m[1] === undefined ? members === undefined : tagName(m[1]) === reviewer)).at(-1);
+      const findings = block === undefined ? undefined : stateFindings(block[2] ?? "");
+      if (findings === undefined) continue;
+      states.push({ reviewer, by: comment.author, at, ...(mention !== undefined ? { mention } : {}), findings });
+    }
   }
   return states;
+}
+
+/** The newest of `states` with a mention that stores `id`, with that stored finding. */
+function stateOf(states: readonly ReviewerState[], id: string): { state: ReviewerState & { mention: string }; stored: StateFinding } | undefined {
+  const state = newest(states.filter((s) => s.mention !== undefined && s.findings.some((f) => f.id === id)));
+  const stored = state?.findings.find((f) => f.id === id);
+  if (state?.mention === undefined || stored === undefined) return undefined;
+  return { state: { ...state, mention: state.mention }, stored };
+}
+
+/** The id quoted as a whole token, not inside a longer run of id characters. */
+function quotesId(body: string, id: string): boolean {
+  return new RegExp(`(?<![0-9a-z])${id}(?![0-9a-z])`).test(body);
 }
 
 /** What `findingStateFor` gives: the newest reviewer state of one finding, as the act steps need it. */
@@ -370,11 +401,16 @@ export interface FindingStateFacts {
   readonly newestOutcome: StateStatus;
 }
 
-/** The finding as the newest reviewer state with a mention stores it, or undefined. Pure. */
+/**
+ * The finding as the newest reviewer state with a mention stores it, among
+ * states whose Bot has a changes-requested review on the PR (on any head: an
+ * accept answered on an older head still acts), or undefined. Pure.
+ */
 export function findingStateFor(read: FindingThreadsRead, findingId: string): FindingStateFacts | undefined {
-  const state = newest(reviewerStates(read).filter((s) => s.mention !== undefined && s.findings.some((f) => f.id === findingId)));
-  const stored = state?.findings.find((f) => f.id === findingId);
-  if (state?.mention === undefined || stored === undefined) return undefined;
+  const reviewers = reviewerStates(read).filter((s) => read.changesReviews.some((r) => r.bot && sameLogin(r.author, s.by)));
+  const picked = stateOf(reviewers, findingId);
+  if (picked === undefined) return undefined;
+  const { state, stored } = picked;
   return { mention: state.mention, severity: stored.severity, ...(stored.path !== undefined ? { path: stored.path } : {}), newestOutcome: stored.status };
 }
 

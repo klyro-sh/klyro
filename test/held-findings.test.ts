@@ -253,6 +253,36 @@ describe("reviewerStates", () => {
     expect(reviewerStates(stateRead([stateComment({ editedAt: at(11), editedBy: BOT, editedByBot: true })]))).toHaveLength(1);
   });
 
+  it("reads a panel comment's member blocks as each member's state, and ignores its untagged block", () => {
+    // As `@zuke/ai` writes a panel's comment (panel.js panelHas): `panel:<a> + <b>`, one block tagged per member.
+    const panel = stateComment({}, {
+      name: "panel:security review + generic review",
+      blocks: [
+        block([{ ...STORED, title: "untagged" }]),
+        block([{ ...STORED, title: "security" }], "security review"),
+        block([{ ...STORED, id: "abc", title: "generic" }], "generic review"),
+        block([{ ...STORED, title: "other" }], "secrets review"),
+      ],
+    });
+    const states = reviewerStates(stateRead([panel]));
+    expect(states.map((st) => [st.reviewer, st.mention, st.findings.map((f) => f.title)])).toEqual([
+      ["security review", "@klyro-worker-bee", ["security"]],
+      ["generic review", "@klyro-worker-bee", ["generic"]],
+    ]);
+    const [held] = heldFindings(stateRead([prContest(5), panel]));
+    expect(held).toMatchObject({ id: SID, reviewer: "security review", stateBy: BOT, title: "security" });
+  });
+
+  it("gives no state for a panel comment with only untagged or non-member blocks", () => {
+    const panel = stateComment({}, { name: "panel:security review + generic review", blocks: [block([STORED]), block([STORED], "panel:security review + generic review")] });
+    expect(reviewerStates(stateRead([panel]))).toEqual([]);
+  });
+
+  it("gives no state for a comment edited by an editor GitHub does not name", () => {
+    expect(reviewerStates(stateRead([stateComment({ editedAt: at(11) })]))).toEqual([]);
+    expect(reviewerStates(stateRead([stateComment({ editedAt: at(11), editedBy: BOT, editedByBot: false })]))).toEqual([]);
+  });
+
   it("gives no state for a reviewer whose newest comment a person edited, rather than an older one", () => {
     const older = stateComment({ at: at(1) });
     const edited = stateComment({ at: at(2), editedAt: at(3), editedBy: "owner", editedByBot: false }, { findings: [{ ...STORED, status: "dismissed" }] });
@@ -317,6 +347,7 @@ describe("heldFindings through the reviewer's state", () => {
     ["the review by another Bot", stateRead(undefined, { changesReviews: [{ author: "other-bot", bot: true, commit: HEAD, at: at(8) }] })],
     ["no Commands row", stateRead([prContest(5), stateComment({}, { commands: [] })])],
     ["a state comment by a person", stateRead([prContest(5), stateComment({ author: "owner", bot: false })])],
+    ["a contest that quotes the id only inside a longer word", stateRead([prContest(5, { body: `see x${SID}z and ab${SID}` }), stateComment()])],
   ])("finds nothing for %s", (_, fixture) => {
     expect(heldFindings(fixture).filter((f) => f.id === SID)).toEqual([]);
   });
@@ -340,6 +371,9 @@ describe("findingStateFor and findingLookup", () => {
   it("gives the newest state's facts, and prefers the thread", () => {
     expect(findingStateFor(stateRead(), SID)).toEqual({ mention: "@klyro-worker-bee", severity: "high", path: "src/a.ts", newestOutcome: "upheld" });
     expect(findingStateFor(stateRead(), "zzz")).toBeUndefined();
+    // A state by a Bot that never requested changes on the PR is not read at act time.
+    expect(findingStateFor(stateRead([stateComment({ author: "github-actions" })]), SID)).toBeUndefined();
+    expect(findingStateFor(stateRead(undefined, { changesReviews: [{ author: BOT, bot: true, commit: NEW_HEAD, at: at(8) }] }), SID)?.newestOutcome).toBe("upheld");
     expect(findingLookup(stateRead(), SID)?.newestOutcome).toBe("upheld");
     const both = { ...read(), comments: [stateComment({}, { findings: [{ ...STORED, id: ID, status: "accepted" }] })] };
     expect(findingLookup(both, ID)).toEqual(findingThreadFor(both, ID));
