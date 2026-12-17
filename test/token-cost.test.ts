@@ -545,6 +545,7 @@ describe("a runtime that reports no token usage", () => {
     expect(cost.unknownRoles).toEqual(["Manager", "Worker", "Triage"]);
     for (const role of ["Manager", "Worker", "Triage"]) expect(printed(cost, `| ${role} |`)).toBe(`| ${role} | ${Array(7).fill("unknown").join(" | ")} |`);
     expect(tokenCostLines(cost).join("\n")).not.toContain("no transcript found");
+    expect(printed(cost, "| All |")).toBe(`| All | ${Array(7).fill("unknown").join(" | ")} |`);
   });
 
   it("gives the reason of the first source that cannot be listed", async () => {

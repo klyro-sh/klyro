@@ -179,7 +179,8 @@ export function tokenCostLines(cost: TokenCost | TokenCostUnavailable): string[]
     "| Role | Requests | New input | Cached input | Output | Total | Per merged ticket | Total before |",
     "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ...cost.rows.map(line),
-    line({ label: "All", ...all }),
+    // With every role unknown nothing was summed, so All is unknown too, never 0.
+    known.length === 0 ? `| ${["All", ...Array<string>(7).fill("unknown")].join(" | ")} |` : line({ label: "All", ...all }),
     "",
     waitingLine,
     ...(cost.unknown.length > 0 && !workersUnknown ? ["", `Spend unknown, no transcript found: ${cost.unknown.map(safeText).join(", ")}.`] : []),
