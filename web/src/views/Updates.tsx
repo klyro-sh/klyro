@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AUTO_SKIP_THRESHOLD, AUTO_TICK_MINUTES, type ChangeEntry, type UpdatesView } from "../../../src/web/shared";
 import { ago, api } from "../api";
 import { Badge, type BadgeTone, Button, Card, EmptyState, ErrorState, LoadingState, Table } from "../components";
+import { RelatedBar } from "../related";
 import { usePoll } from "../usePoll";
 
 const TYPE_LABEL: Record<ChangeEntry["type"], string> = { feature: "New", fix: "Fix", change: "Change" };
@@ -174,7 +175,13 @@ function Changes({ caption, items }: { caption: string; items: readonly ChangeEn
         {
           key: "source",
           header: "Source",
-          render: (item) => (
+          render: (item) =>
+            item.related !== undefined && item.related.length > 0 ? (
+              <div className="muted small">
+                <RelatedBar links={item.related} label={`Related to ${item.pr !== undefined ? `PR ${item.pr}` : short(item.commit)}`} />
+                {new Date(item.date).toLocaleDateString()}
+              </div>
+            ) : (
             <span className="muted small">
               {item.prUrl !== undefined ? (
                 <a href={item.prUrl} target="_blank" rel="noreferrer">

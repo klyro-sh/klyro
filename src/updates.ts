@@ -8,7 +8,7 @@ import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { changeUrl } from "./refs.js";
 import { readBuildStamp, short } from "./update.js";
-import type { AutoUpdateView, ChangeEntry, UpdateStatus, UpdatesView } from "./web/shared.js";
+import type { AutoUpdateView, ChangeEntry, RelatedLink, UpdateStatus, UpdatesView } from "./web/shared.js";
 
 export type { AutoUpdateView, UpdateStatus, UpdatesView };
 
@@ -177,6 +177,19 @@ export class UpdateRefused extends Error {
 
 const INSTALLED_SHOWN = 15;
 
+/** A changelog entry's link: its PR when `prUrl` is set, its commit for a direct push (no PR); none when origin is not GitHub's repo, for a PR without `prUrl`, or for an id or repo name GitHub would refuse. */
+export function changeRelated(entry: ChangeEntry, origin: { readonly owner: string; readonly repo: string } | undefined): RelatedLink[] {
+  if (origin === undefined) return [];
+  if (entry.pr !== undefined) return entry.prUrl !== undefined ? [{ kind: "change", label: `PR ${entry.pr}`, href: entry.prUrl }] : [];
+  // Through a local: the boundary test reads `github` followed by `.commitUrl` as the host name.
+  const access = repoAccess.github;
+  try {
+    return [{ kind: "commit", label: `Commit ${short(entry.commit)}`, href: access.commitUrl(origin.owner, origin.repo, entry.commit) }];
+  } catch {
+    return []; // a name or commit id GitHub would refuse: no link
+  }
+}
+
 /** What the Updates page reads and does. */
 export class UpdatesService {
   constructor(private readonly deps: UpdatesDeps) {}
@@ -204,7 +217,8 @@ export class UpdatesService {
     const linked = (entries: readonly ChangeEntry[]): ChangeEntry[] =>
       entries.map((e) => {
         const url = e.pr === undefined ? undefined : prUrl(e.pr);
-        return url === undefined ? e : { ...e, prUrl: url };
+        const withUrl = url === undefined ? e : { ...e, prUrl: url };
+        return { ...withUrl, related: changeRelated(withUrl, origin) };
       });
     const installed = linked(await readChanges({ root: this.deps.root, run: this.deps.run, range: "HEAD", limit: INSTALLED_SHOWN }).catch(() => []));
     const here = { ...base, commit, installed, ...(stamp !== undefined ? { built: stamp.commit } : {}) };

@@ -7,7 +7,9 @@ import { ChangeEntryError, isEntryFile, parseChange, prNumber, readChanges } fro
 import { runProcess } from "../src/exec.js";
 import { changeUrl, parseChangeRef } from "../src/refs.js";
 import { systemdRunArgs } from "../src/platform/index.js";
-import { readUpdateLog, readUpdateStatus, STARTING_MS, UpdateRecorder, UpdateRefused, UpdatesService } from "../src/updates.js";
+import { changeRelated, readUpdateLog, readUpdateStatus, STARTING_MS, UpdateRecorder, UpdateRefused, UpdatesService } from "../src/updates.js";
+import { updatesSchema } from "../src/web/schemas.js";
+import { safeHref } from "../src/web/views.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
@@ -136,6 +138,8 @@ describe("the Updates page's service", () => {
     expect(view.fetchedAt).toBeDefined();
     expect(view.blocked).toBeUndefined();
     expect([...view.available, ...view.installed].filter((c) => c.prUrl !== undefined)).toEqual([]);
+    for (const c of [...view.available, ...view.installed]) expect(c.related).toEqual([]);
+    expect(JSON.stringify([...view.available, ...view.installed].map((c) => c.related))).not.toContain(remote);
   });
 
   /** The view with the clone's origin set to `origin`, put back to the local remote afterwards. */
@@ -156,12 +160,18 @@ describe("the Updates page's service", () => {
     expect(view.installed.find((c) => c.pr === 1)?.prUrl).toBe("https://github.com/o/r/pull/1");
     expect(entries.every((c) => c.prUrl === undefined || c.prUrl.startsWith("https://"))).toBe(true);
     expect(JSON.stringify(view)).not.toContain("fake-test-token");
+    for (const c of entries) {
+      expect(c.related).toEqual([{ kind: "change", label: `PR ${c.pr}`, href: c.prUrl }]);
+      for (const link of c.related ?? []) expect(safeHref(link.href ?? "")).toBe(link.href);
+    }
+    expect(() => updatesSchema.parse(view)).not.toThrow();
   });
 
   it("gives no link when the code host refuses the origin's repo as a key", async () => {
     const view = await viewWithOrigin("git@github.com:-o/r.git");
     expect(view.available.length).toBeGreaterThan(0);
     expect([...view.available, ...view.installed].filter((c) => c.prUrl !== undefined)).toEqual([]);
+    for (const c of [...view.available, ...view.installed]) expect(c.related).toEqual([]);
   });
 
   it("starts the update apart from the server, shows it starting at once, and refuses a second one", async () => {
@@ -321,5 +331,77 @@ describe("helpers", () => {
       "--",
       "/n",
     ]);
+  });
+});
+
+describe("Updates: related links", () => {
+  const e = { type: "fix", text: "t", file: "changes/t.md", commit: "c".repeat(40), date: "2026-12-10T10:00:00Z" } as const;
+  const o = { owner: "o", repo: "r" };
+
+  it("links a PR row to its PR and a direct push to its commit", () => {
+    const pr = changeRelated({ ...e, pr: 3, prUrl: "https://github.com/o/r/pull/3" }, o);
+    expect(pr).toEqual([{ kind: "change", label: "PR 3", href: "https://github.com/o/r/pull/3" }]);
+    const direct = changeRelated(e, o);
+    expect(direct).toEqual([{ kind: "commit", label: "Commit ccccccc", href: "https://github.com/o/r/commit/" + "c".repeat(40) }]);
+    for (const link of [...pr, ...direct]) expect(safeHref(link.href ?? "")).toBe(link.href);
+  });
+
+  it("gives no link for a PR without its page, or when origin is not GitHub's repo", () => {
+    expect(changeRelated({ ...e, pr: 3 }, o)).toEqual([]);
+    expect(changeRelated({ ...e, pr: 3, prUrl: "https://github.com/o/r/pull/3" }, undefined)).toEqual([]);
+  });
+
+  it.each(["../../evil", "javascript:alert(1)", "/Users/someone/.local/state/klyro/x", "c".repeat(40) + "#x"])("gives no link for the commit id %j", (commit) => {
+    expect(changeRelated({ ...e, commit }, o)).toEqual([]);
+  });
+
+  it.each([
+    { owner: "-o", repo: "r" },
+    { owner: "o", repo: ".." },
+    { owner: " o", repo: "r" },
+  ])("gives no link for the repo %j", (origin) => {
+    expect(changeRelated(e, origin)).toEqual([]);
+  });
+
+  it("links a change pushed straight to main to its commit on GitHub", async () => {
+    const base = await mkdtemp(join(tmpdir(), "klyro-updates-direct-"));
+    try {
+      const remote = join(base, "remote.git");
+      const author = join(base, "author");
+      const root = join(base, "clone");
+      await git(base, "init", "-q", "--bare", "-b", "main", remote);
+      await git(base, "clone", "-q", remote, author);
+      await git(author, "checkout", "-q", "-b", "main");
+      await writeFile(join(author, "README.md"), "klyro\n");
+      await git(author, "add", "-A");
+      await git(author, "commit", "-q", "-m", "first");
+      await git(author, "push", "-q", "origin", "main");
+      await git(base, "clone", "-q", remote, root);
+      await mkdir(join(author, "changes"), { recursive: true });
+      await writeFile(join(author, "changes", "direct.md"), entry("fix", "Pushed straight to main."));
+      await git(author, "add", "-A");
+      await git(author, "commit", "-q", "-m", "a direct push");
+      await git(author, "push", "-q", "origin", "main");
+      await git(root, "fetch", "-q");
+      await git(root, "remote", "set-url", "origin", "git@github.com:o/r.git");
+      const sha = await git(author, "rev-parse", "HEAD");
+      const view = await new UpdatesService({
+        now: () => new FakeClock().now(),
+        root,
+        stateDir: await tempDir(),
+        run: runProcess,
+        node: "/usr/bin/node",
+        launch: async () => {},
+        alive: () => false,
+      }).view();
+      expect(view.available).toHaveLength(1);
+      const [only] = view.available;
+      expect(only?.pr).toBeUndefined();
+      const href = `https://github.com/o/r/commit/${sha}`;
+      expect(only?.related).toEqual([{ kind: "commit", label: `Commit ${sha.slice(0, 7)}`, href }]);
+      expect(safeHref(href)).toBe(href);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 });

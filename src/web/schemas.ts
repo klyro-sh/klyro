@@ -38,7 +38,7 @@ export const errorSchema = z.strictObject({ error: z.string() }).meta({ id: "Err
 const activity = z.strictObject({ state: z.string(), since: iso.optional(), detail: z.string().optional() }).meta({ id: "Activity" });
 const related = z
   .strictObject({
-    kind: z.enum(["track", "ticket", "worker-session", "manager-session", "change", "decision", "finding", "ci-run"]),
+    kind: z.enum(["track", "ticket", "worker-session", "manager-session", "change", "decision", "finding", "ci-run", "commit"]),
     label: z.string(),
     href: z.string().optional(),
     missing: z.string().optional(),
@@ -206,6 +206,7 @@ const changeEntry = z
     date: iso,
     pr: z.number().int().optional(),
     prUrl: z.string().startsWith("https://").optional(),
+    related: z.array(related).optional(),
   })
   .meta({ id: "ChangeEntry" });
 const updateStatus = z

@@ -48,9 +48,9 @@ export interface NeedItem {
   readonly related?: readonly RelatedLink[];
 }
 
-/** One thing a ticket, session, decision, finding, Needs-you item or shipped item links to, such as a failed CI run, or why that link is missing. */
+/** One thing a ticket, session, decision, finding, Needs-you item, shipped item or changelog entry links to, such as a failed CI run, or why that link is missing. */
 export interface RelatedLink {
-  readonly kind: "track" | "ticket" | "worker-session" | "manager-session" | "change" | "decision" | "finding" | "ci-run";
+  readonly kind: "track" | "ticket" | "worker-session" | "manager-session" | "change" | "decision" | "finding" | "ci-run" | "commit";
   readonly label: string;
   /** A Klyro route (starts with one `/`) or an https URL from the tracker or code host. Exactly one of `href` and `missing` is set. */
   readonly href?: string;
@@ -415,6 +415,8 @@ export interface ChangeEntry {
   readonly pr?: number;
   /** The PR's page on the code host; absent when origin is not the code host's repo or the entry has no PR. */
   readonly prUrl?: string;
+  /** Its PR, or for a direct push its commit, on the code host; GET /updates always sets it, empty when origin is not the code host's repo. */
+  readonly related?: readonly RelatedLink[];
 }
 
 export type UpdateState = "running" | "succeeded" | "failed" | "interrupted";

@@ -1560,6 +1560,56 @@ describe("Updates", () => {
     expect((await screen.findByText(paragraph("Auto update:"))).textContent).toBe("Auto update: on, every 30 minutes; next check within 10 minutes.");
     expect(screen.getByText(/^Last check: the update to abc1234 failed/).closest(".k-error-state")).not.toBeNull();
   });
+
+  it("shows a Related row per change: its PR, or for a direct push its commit", async () => {
+    at("/updates");
+    routes["GET /api/updates"] = {
+      ...updatesView,
+      available: [
+        { type: "fix", text: "Linked work.", file: "changes/linked.md", commit: "1".repeat(40), date: "2026-12-10T10:00:00Z", pr: 19, prUrl: "https://github.com/o/r/pull/19", related: [{ kind: "change", label: "PR 19", href: "https://github.com/o/r/pull/19" }] },
+        { type: "fix", text: "Pushed work.", file: "changes/pushed.md", commit: "2".repeat(40), date: "2026-12-10T10:00:00Z", related: [{ kind: "commit", label: "Commit 2222222", href: "https://github.com/o/r/commit/" + "2".repeat(40) }] },
+      ],
+    };
+    render(<App />);
+    const prList = await screen.findByRole("list", { name: "Related to PR 19" });
+    const prLinks = within(prList).getAllByRole("link");
+    expect(prLinks).toHaveLength(1);
+    expect(prLinks[0]!.getAttribute("href")).toBe("https://github.com/o/r/pull/19");
+    expect(prLinks[0]!.getAttribute("target")).toBe("_blank");
+    expect(screen.getAllByRole("link", { name: "PR 19" })).toHaveLength(1);
+    expect(prList.parentElement?.textContent).toContain(new Date("2026-12-10T10:00:00Z").toLocaleDateString());
+    const commitList = screen.getByRole("list", { name: "Related to 2222222" });
+    const commitLinks = within(commitList).getAllByRole("link");
+    expect(commitLinks).toHaveLength(1);
+    expect(commitLinks[0]!.textContent).toBe("Commit 2222222");
+    expect(commitLinks[0]!.getAttribute("href")).toBe("https://github.com/o/r/commit/" + "2".repeat(40));
+    expect(commitLinks[0]!.getAttribute("target")).toBe("_blank");
+  });
+
+  it("shows a hostile commit href as text, never as a link", async () => {
+    at("/updates");
+    routes["GET /api/updates"] = {
+      ...updatesView,
+      available: [{ type: "fix", text: "Hostile work.", file: "changes/hostile.md", commit: "3".repeat(40), date: "2026-12-10T10:00:00Z", related: [{ kind: "commit", label: "Commit 3333333", href: "javascript:alert(1)" }] }],
+    };
+    render(<App />);
+    const list = await screen.findByRole("list", { name: "Related to 3333333" });
+    expect(within(list).getByText("Commit 3333333 (link is not safe)")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Commit 3333333" })).toBeNull();
+    expect([...document.querySelectorAll("[href]")].some((el) => (el.getAttribute("href") ?? "").startsWith("javascript:"))).toBe(false);
+  });
+
+  it("keeps the Source cell as it was when an entry has no related links", async () => {
+    at("/updates");
+    routes["GET /api/updates"] = {
+      ...updatesView,
+      available: [{ type: "feature", text: "Local work.", file: "changes/local.md", commit: "4".repeat(40), date: "2026-12-10T10:00:00Z", pr: 17, related: [] }],
+    };
+    render(<App />);
+    expect(await screen.findByText(/^PR 17 /)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "PR 17" })).toBeNull();
+    expect(screen.queryAllByRole("list").filter((l) => (l.getAttribute("aria-label") ?? "").startsWith("Related to"))).toEqual([]);
+  });
 });
 
 describe("Updates when offline", () => {

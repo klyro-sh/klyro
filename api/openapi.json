@@ -3027,6 +3027,12 @@
             "type": "string",
             "format": "starts_with",
             "pattern": "^https:\\/\\/.*"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedLink"
+            }
           }
         },
         "required": [
@@ -5059,7 +5065,8 @@
               "change",
               "decision",
               "finding",
-              "ci-run"
+              "ci-run",
+              "commit"
             ]
           },
           "label": {
