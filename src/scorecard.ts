@@ -8,6 +8,7 @@ import type { FrictionEntry, FrictionLog } from "./friction.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { localDate } from "./snapshot.js";
 import { safeText, sharesWords } from "./text.js";
+import type { TranscriptSources } from "./runtimes/index.js";
 import { readTokenCost, tokenCostLines } from "./token-cost.js";
 import type { TrackRegistry } from "./tracks/registry.js";
 import { describeRun, type TriageRun } from "./triage-cost.js";
@@ -25,8 +26,8 @@ export interface ScorecardDeps {
   readonly timeZone: string;
   /** The triage's runs and stop rule, for its cost report. A function, since it reads transcripts: called only when a scorecard is due. */
   readonly triage?: () => Promise<{ readonly runs: readonly TriageRun[]; readonly paused: boolean; readonly idleRuns: number }>;
-  /** Claude Code's projects folder, for the token cost section; left out, so is the section. */
-  readonly projectsDir?: string;
+  /** The roles' runtimes' transcript sources (`transcriptSources`), for the token cost section; left out, so is the section. */
+  readonly transcripts?: TranscriptSources;
 }
 
 export interface Recurrence {
@@ -185,7 +186,7 @@ export async function writeScorecard(deps: ScorecardDeps, options: { days?: numb
   const date = localDate(now, deps.timeZone);
   const triage = await deps.triage?.();
   const tokenCost =
-    deps.projectsDir === undefined ? undefined : await readTokenCost({ projectsDir: deps.projectsDir, stateDir: deps.stateDir, events, now, days });
+    deps.transcripts === undefined ? undefined : await readTokenCost({ transcripts: deps.transcripts, stateDir: deps.stateDir, events, now, days });
   const triageRuns = (triage?.runs ?? []).filter((r) => r.startedAt >= from);
   const acted = triageRuns.reduce((sum, r) => sum + r.acted, 0);
   const tokens = triageRuns.reduce((sum, r) => sum + (r.usage?.inputTokens ?? 0) + (r.usage?.outputTokens ?? 0), 0);

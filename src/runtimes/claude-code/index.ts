@@ -3,6 +3,7 @@ import { claudeAsk, claudeLaunchArgs, claudeParseLaunchArgs, claudePromptArgs, c
 import { CLAUDE_CODE_HOOKS } from "./hooks.js";
 import { CLAUDE_CODE_SCREEN } from "./screen.js";
 import { CLAUDE_CODE_DELIVERY, CLAUDE_CODE_NO_PLUGIN_DELIVERY } from "./plugin.js";
+import { claudeTranscripts } from "./transcripts.js";
 
 export { CLAUDE_CODE_INHERITED_ENV_PREFIXES } from "./argv.js";
 
@@ -68,5 +69,7 @@ export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): Cla
     screen: CLAUDE_CODE_SCREEN,
     // Delivery (klyro-sh/klyro#261), in src/runtimes/claude-code/plugin.ts: with `plugin: false` a session loads no plugin.
     delivery: settings.plugin ? CLAUDE_CODE_DELIVERY : CLAUDE_CODE_NO_PLUGIN_DELIVERY,
+    // klyro-sh/klyro#259: its transcripts, in src/runtimes/claude-code/transcripts.ts.
+    transcripts: claudeTranscripts,
   };
 }

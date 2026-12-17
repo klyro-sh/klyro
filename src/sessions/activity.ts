@@ -1,11 +1,10 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/default-screen.js";
 import type { ScreenReader } from "../runtimes/types.js";
-import { lastEntryAt } from "../transcripts.js";
 import type { ActivityJson } from "../web/shared.js";
 import { CLAUDE_NOTIFICATION_NEEDS } from "../runtimes/claude-code/hooks.js";
 import type { NotificationNeed } from "../runtimes/types.js";
@@ -238,30 +237,6 @@ function asksForSomething(notificationType: string | undefined): boolean {
 }
 
 /**
- * When the session last did work in a transcript: its own, or one of its
- * subagents' (`<project>/<session id>/subagents/*.jsonl`, written while a Task
- * runs), each from `lastEntryAt`. Undefined when none can be read.
- */
-export async function transcriptWrittenAt(path: string | undefined): Promise<number | undefined> {
-  if (path === undefined) return undefined;
-  let best = await lastEntryAt(path);
-  const subagents = join(dirname(path), basename(path, ".jsonl"), "subagents");
-  const files = await readdir(subagents).catch((): string[] => []);
-  for (const file of files) {
-    if (!file.endsWith(".jsonl")) continue;
-    const full = join(subagents, file);
-    if (best !== undefined) {
-      // lastEntryAt is never later than the file's mtime, so a file not modified since cannot win.
-      const info = await stat(full).catch(() => undefined);
-      if (info === undefined || info.mtimeMs <= best) continue;
-    }
-    const at = await lastEntryAt(full);
-    if (at !== undefined && (best === undefined || at > best)) best = at;
-  }
-  return best;
-}
-
-/**
  * The screen with what changes while nothing happens taken out: the
  * runtime's status line (`isStatusLine`; Claude Code's "esc to interrupt",
  * its elapsed time and token count), digits and
@@ -304,7 +279,7 @@ export interface DeriveInput {
   /** What tmux and the screen say: running, needs-trust, needs-attention (a menu), exited or gone. */
   readonly tmux: "running" | "needs-trust" | "needs-attention" | "exited" | "gone";
   readonly record?: ActivityRecord;
-  /** When the transcript last recorded work, from transcriptWrittenAt. */
+  /** When the transcript last recorded work, from the runtime's `TranscriptSource.lastWorkAt`. */
   readonly transcriptAt?: number;
   /** When the screen last changed, from screenChangedAt; it keeps a session that prints from going quiet. */
   readonly screenChangedAt?: number;

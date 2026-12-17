@@ -20,7 +20,7 @@ import type { NamedKey, NewSessionOptions, TmuxSession } from "../src/sessions/t
 import { parseGitHubRef } from "../src/github/refs.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
-import { projectFolderName } from "../src/transcripts.js";
+import { projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
 import { FakeClock, tempDir } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -89,7 +89,7 @@ async function world(options: { home?: string } = {}) {
     config: parseConfig({}),
     stateDir,
     clock,
-    claudeProjectsDir: projects,
+    env: { CLAUDE_CONFIG_DIR: dirname(projects) },
     home: options.home ?? "/home/owner",
   });
   const tracks = new TrackRegistry(join(dir, "tracks.json"));

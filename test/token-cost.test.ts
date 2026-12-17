@@ -6,6 +6,7 @@ import { trackRegistry } from "../src/context.js";
 import { parseTicketRef } from "../src/refs.js";
 import { type KlyroEvent, trackKey } from "../src/events/bus.js";
 import { writeScorecard } from "../src/scorecard.js";
+import { claudeTranscripts } from "../src/runtimes/claude-code/transcripts.js";
 import { readTokenCost, type TokenCost, tokenCostLines } from "../src/token-cost.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -28,6 +29,11 @@ const FROM = NOW - 7 * DAY;
 const BEFORE = FROM - 7 * DAY;
 
 type Line = Record<string, unknown> | string;
+
+/** The Claude source over `projectsDir`, as `transcriptSources` gives it for the default config. */
+function claudeOnly(projectsDir: string) {
+  return { sources: [claudeTranscripts({ CLAUDE_CONFIG_DIR: dirname(projectsDir) }, "/home/owner")], noUsage: [], unknownRoles: [] };
+}
 
 let nextId = 0;
 beforeEach(() => {
@@ -90,7 +96,7 @@ async function world() {
       return file;
     },
     async read(events: readonly KlyroEvent[] = [], days = 7): Promise<TokenCost> {
-      const cost = await readTokenCost({ projectsDir, stateDir, events, now: NOW, days });
+      const cost = await readTokenCost({ transcripts: claudeOnly(projectsDir), stateDir, events, now: NOW, days });
       if ("unavailable" in cost) throw new Error(cost.unavailable);
       return cost;
     },
@@ -187,7 +193,7 @@ describe("token cost per role and helper", () => {
     await w.session(w.worker("o/r/2"), "real", [request(NOW - HOUR)]);
     await w.session(join(link, "worktrees", "o", "r", "3"), "linked", [request(NOW - HOUR)]);
     for (const stateDir of [link, `${link}/`]) {
-      const cost = (await readTokenCost({ projectsDir: w.projectsDir, stateDir, events: [], now: NOW, days: 7 })) as TokenCost;
+      const cost = (await readTokenCost({ transcripts: claudeOnly(w.projectsDir), stateDir, events: [], now: NOW, days: 7 })) as TokenCost;
       expect(row(cost, "Worker")?.now.requests).toBe(2);
     }
   });
@@ -494,9 +500,55 @@ describe("the report's places", () => {
       clock: new FakeClock(),
       stateDir: w.stateDir,
       timeZone: "UTC",
-      projectsDir: w.projectsDir,
+      transcripts: claudeOnly(w.projectsDir),
     });
     expect(text).toContain("- Tickets merged: 2 (before: 1).");
     expect((await w.read(events)).merged).toBe(2);
+  });
+});
+
+describe("a runtime that reports no token usage", () => {
+  it("prints unknown, never 0, for its roles and leaves them out of All", async () => {
+    const w = await world();
+    const at = FROM + DAY;
+    await w.session(w.manager, "m", [request(at, [1, 2, 3])]);
+    await w.session(w.worker("o/r/2"), "w", [request(at, [10, 20, 30])]);
+    const transcripts = { ...claudeOnly(w.projectsDir), noUsage: ["fake"], unknownRoles: ["worker" as const] };
+    const cost = (await readTokenCost({ transcripts, stateDir: w.stateDir, events: [], now: NOW, days: 7 })) as TokenCost;
+    expect(cost.unknownRoles).toEqual(["Worker"]);
+    const worker = printed(cost, "| Worker |");
+    expect(worker).toBe("| Worker | unknown | unknown | unknown | unknown | unknown | unknown | unknown |");
+    expect(worker).not.toContain("| 0 |");
+    expect(printed(cost, "| All |")).toBe("| All | 1 | 1 | 2 | 3 | 6 | n/a | 0 |");
+    expect(tokenCostLines(cost).at(-1)).toBe("Spend unknown, runtime fake reports no token usage.");
+  });
+
+  it("with no source at all, reads nothing and prints every role as unknown", async () => {
+    const w = await world();
+    await w.session(w.worker("o/r/2"), "w", [request(FROM + DAY)]);
+    touched.length = 0;
+    const transcripts = { sources: [], noUsage: ["fake"], unknownRoles: ["manager" as const, "worker" as const, "triage" as const] };
+    const cost = (await readTokenCost({ transcripts, stateDir: w.stateDir, events: [event("claimed", "o/r#2", NOW - DAY)], now: NOW, days: 7 })) as TokenCost;
+    expect(touched.filter((p) => p.startsWith(w.projectsDir))).toEqual([]);
+    expect(cost.unknownRoles).toEqual(["Manager", "Worker", "Triage"]);
+    for (const role of ["Manager", "Worker", "Triage"]) expect(printed(cost, `| ${role} |`)).toBe(`| ${role} | ${Array(7).fill("unknown").join(" | ")} |`);
+    expect(tokenCostLines(cost).join("\n")).not.toContain("no transcript found");
+  });
+
+  it("gives the reason of the first source that cannot be listed", async () => {
+    const w = await world();
+    const missing = join(await tempDir(), "projects");
+    const transcripts = { sources: [...claudeOnly(w.projectsDir).sources, ...claudeOnly(missing).sources], noUsage: [], unknownRoles: [] };
+    expect(await readTokenCost({ transcripts, stateDir: w.stateDir, events: [], now: NOW, days: 7 })).toEqual({
+      unavailable: `there is no Claude Code transcripts folder at ${missing} (ENOENT); check CLAUDE_CONFIG_DIR if Claude Code keeps its files elsewhere`,
+    });
+  });
+
+  it("adds a line only when a runtime reports no usage", async () => {
+    const w = await world();
+    const cost = await w.read();
+    const lines = tokenCostLines(cost);
+    expect(lines.join("\n")).not.toContain("reports no token usage");
+    expect(tokenCostLines({ ...cost, noUsage: ["fake"] })).toEqual([...lines, "", "Spend unknown, runtime fake reports no token usage."]);
   });
 });

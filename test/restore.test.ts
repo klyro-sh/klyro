@@ -44,7 +44,7 @@ import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
 import { githubParts } from "../src/github/refs.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
-import { projectFolderName } from "../src/transcripts.js";
+import { projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
 const noRun: Runner = () => Promise.reject(new Error("no program runs here"));
@@ -99,7 +99,8 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 async function world(config: Record<string, unknown> = {}, extra: Partial<SessionServiceDeps> = {}) {
   const stateDir = await tempDir();
-  const projects = await tempDir();
+  const projects = join(await tempDir(), "projects");
+  await mkdir(projects);
   const home = await tempDir();
   const tmux = new FakeTmux();
   const clock = new FakeClock();
@@ -113,7 +114,7 @@ async function world(config: Record<string, unknown> = {}, extra: Partial<Sessio
     removeWorktree: async () => {},
   };
   const registry = new SessionRegistry(join(stateDir, "sessions.json"));
-  const deps: SessionServiceDeps = { tmux, workspaces, registry, config: parseConfig(config), stateDir, clock, claudeProjectsDir: projects, home, ...extra };
+  const deps: SessionServiceDeps = { tmux, workspaces, registry, config: parseConfig(config), stateDir, clock, env: { CLAUDE_CONFIG_DIR: dirname(projects) }, home, ...extra };
   const svc = new SessionService(deps);
   const counts = { created: 0, reads: 0 };
   let results: Result[] = [trackResult(TRACK, [ticket(TICKET)])];
@@ -442,7 +443,7 @@ describe("restore: reported reasons", () => {
       launchCurrent: (r) => w.svc.launchCurrent(r),
       runtimeOf: () => noResume as ReturnType<SessionService["runtimeOf"]>,
       sandboxSupport: () => w.svc.sandboxSupport(),
-      projectsDir: () => w.svc.projectsDir(),
+      transcriptsFor: (role) => w.svc.transcriptsFor(role),
       stateDir: w.stateDir,
       resume: (n, s, start) => w.svc.resume(n, s, start),
     };
@@ -451,6 +452,24 @@ describe("restore: reported reasons", () => {
     // With resume, the same session fails on its missing conversation instead.
     expect(await w.restore().resumeStart(record)).not.toEqual({ fail: reason });
     await expectFailed(w, name, reason, await w.restore(sessions).run({ dryRun: false }));
+  });
+
+  it("finds no conversation to resume, and starts nothing, when the role's runtime has no transcripts", async () => {
+    const w = await world();
+    const { name, record } = await w.gone("worker");
+    const sessions: RestoreDeps["sessions"] = {
+      list: (o) => w.svc.list(o),
+      launchCurrent: (r) => w.svc.launchCurrent(r),
+      runtimeOf: (id) => w.svc.runtimeOf(id),
+      sandboxSupport: () => w.svc.sandboxSupport(),
+      transcriptsFor: () => undefined,
+      stateDir: w.stateDir,
+      resume: (n, s, start) => w.svc.resume(n, s, start),
+    };
+    // With the Claude source, the same session resumes.
+    expect(await w.restore().resumeStart(record)).toHaveProperty("start");
+    expect(await w.restore(sessions).resumeStart(record)).toEqual({ fail: "no conversation to resume" });
+    await expectFailed(w, name, "no conversation to resume", await w.restore(sessions).run({ dryRun: false }));
   });
 
   it("reports the owner's additions that are not valid with the error's message", async () => {
@@ -611,7 +630,7 @@ describe("resume: never two copies", () => {
       launchCurrent: (r) => w.svc.launchCurrent(r),
       runtimeOf: (id) => w.svc.runtimeOf(id),
       sandboxSupport: () => w.svc.sandboxSupport(),
-      projectsDir: () => w.svc.projectsDir(),
+      transcriptsFor: (role) => w.svc.transcriptsFor(role),
       stateDir: w.stateDir,
       resume: async (n, s, start) => {
         await w.registry.put({ ...record, startedAt: iso(w.clock.now() + 60_000) });
@@ -799,7 +818,7 @@ describe("SessionRestore and the restart outcomes", () => {
       launchCurrent: (r) => w.svc.launchCurrent(r),
       runtimeOf: (id) => w.svc.runtimeOf(id),
       sandboxSupport: () => w.svc.sandboxSupport(),
-      projectsDir: () => w.svc.projectsDir(),
+      transcriptsFor: (role) => w.svc.transcriptsFor(role),
       stateDir: w.stateDir,
       resume: async () => outcome,
     };

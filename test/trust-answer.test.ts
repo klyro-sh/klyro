@@ -10,7 +10,7 @@ import type { RuntimeScreen, ScreenReader } from "../src/runtimes/types.js";
 import { type Role, SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { CURSOR_MOVED, SessionError, SessionService, type TmuxHost, type TrustPromptTarget } from "../src/sessions/service.js";
 import { type NamedKey, Tmux, type NewSessionOptions, type TmuxSession } from "../src/sessions/tmux.js";
-import { projectFolderName } from "../src/transcripts.js";
+import { projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
 import { FakeClock, fakeRunner, tempDir } from "./helpers.js";
 
 /** Real prompts of Claude Code 2.1.346 (`tmux capture-pane -p -J` at 200x50); only the folder line is the fixed path. */
@@ -64,14 +64,15 @@ const NAME = "klyro-worker-o-r-2-abcdef";
 async function setup(options: { fixture?: string; record?: Partial<SessionRecord>; screens?: (role: Role) => RuntimeScreen } = {}) {
   const stateDir = await tempDir();
   const cwd = await tempDir();
-  const projects = await tempDir();
+  const projects = join(await tempDir(), "projects");
+  await mkdir(projects);
   const clock = new FakeClock();
   const registry = new SessionRegistry(join(stateDir, "sessions.json"), { clock });
   const tmux = new FakeTmux();
   const startedAt = new Date(clock.now() - 60_000).toISOString();
   await registry.put({ name: NAME, role: "worker", ref: "o/r#2", cwd, startedAt, ...options.record });
   tmux.sessions.set(NAME, { name: NAME, alive: true, createdAt: "" });
-  const svc = new SessionService({ tmux, workspaces: { ensureWorktree: async () => ({ repoDir: "", path: "", branch: "" }), removeWorktree: async () => {} }, registry, config: parseConfig({}), stateDir, clock, claudeProjectsDir: projects, home: "/home/owner", ...(options.screens !== undefined ? { screens: options.screens } : {}) });
+  const svc = new SessionService({ tmux, workspaces: { ensureWorktree: async () => ({ repoDir: "", path: "", branch: "" }), removeWorktree: async () => {} }, registry, config: parseConfig({}), stateDir, clock, env: { CLAUDE_CONFIG_DIR: dirname(projects) }, home: "/home/owner", ...(options.screens !== undefined ? { screens: options.screens } : {}) });
   const prompt = raw[options.fixture ?? FIXTURES[0]!]!.replace(FIXED_FOLDER, cwd);
   const moved = prompt.replace(ON_NO, ON_TRUST);
   const expected: TrustPromptTarget = { folder: cwd, role: options.record?.role === "manager" ? "manager" : "worker", startedAt };
@@ -316,8 +317,8 @@ describe("the session service the context builds", () => {
     const root = await tempDir();
     const env = { HOME: join(root, "home"), CLAUDE_CONFIG_DIR: join(root, "claude-config") };
     const svc = await createSessionService({ paths: resolvePaths(env, env.HOME), run: fakeRunner(() => undefined).run, env });
-    const deps = (svc as unknown as { deps: { home?: string; claudeProjectsDir?: string } }).deps;
+    const deps = (svc as unknown as { deps: { home?: string } }).deps;
     expect(deps.home).toBe(env.HOME);
-    expect(deps.claudeProjectsDir).toBe(join(root, "claude-config", "projects"));
+    expect(svc.transcriptsFor("worker")?.location).toBe(join(root, "claude-config", "projects"));
   });
 });

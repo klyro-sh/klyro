@@ -1,16 +1,18 @@
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { KlyroEvent } from "./events/bus.js";
 import { isNotFound } from "./fsutil.js";
 import { ticketFromPathSegments, ticketIdentity } from "./refs.js";
+import type { TranscriptRole, TranscriptSources } from "./runtimes/index.js";
+import type { TranscriptFile, TranscriptSource } from "./runtimes/types.js";
 import { safeText } from "./text.js";
-import { listTranscripts, parseTranscriptLine, projectFolderName, type TranscriptFile } from "./transcripts.js";
 
 const DAY = 24 * 60 * 60_000;
 
 /** The roles' rows, always shown and in this order. */
 const ROLES = ["Manager", "Worker", "Triage"] as const;
-type Role = (typeof ROLES)[number];
+export type Role = (typeof ROLES)[number];
+const ROW: Readonly<Record<TranscriptRole, Role>> = { manager: "Manager", worker: "Worker", triage: "Triage" };
 
 export interface Spend {
   readonly requests: number;
@@ -43,6 +45,10 @@ export interface TokenCost {
   readonly unknownBefore: number;
   /** Transcripts and folders that could not be read. */
   readonly unreadable: number;
+  /** The runtime ids, sorted, whose runtime reports no token usage. */
+  readonly noUsage: readonly string[];
+  /** The roles on those runtimes: their spend is unknown, never zero. */
+  readonly unknownRoles: readonly Role[];
 }
 
 /** Why nothing could be read: the error code and the folder. */
@@ -81,17 +87,21 @@ interface TicketSpan {
 
 /**
  * Sums what Klyro's sessions spent in the last `days` days and the `days`
- * before, from Claude Code's transcripts. Only numbers, timestamps, request
- * ids, the working folder and a helper's type are taken from them.
+ * before, from the transcripts of the roles' runtimes. Only numbers,
+ * timestamps, request ids, the working folder and a helper's type are taken
+ * from them. A role whose runtime has no transcript source is unknown.
  */
 export async function readTokenCost(input: {
-  readonly projectsDir: string;
+  readonly transcripts: TranscriptSources;
   readonly stateDir: string;
   readonly events: readonly KlyroEvent[];
   readonly now: number;
   readonly days: number;
 }): Promise<TokenCost | TokenCostUnavailable> {
-  const { now, stateDir, projectsDir } = input;
+  const { now, stateDir } = input;
+  const { sources, noUsage } = input.transcripts;
+  // With no source at all, nothing is read, so no role's spend is known.
+  const unknownRoles = sources.length === 0 ? [...ROLES] : input.transcripts.unknownRoles.map((role) => ROW[role]);
   const from = now - input.days * DAY;
   const before = from - input.days * DAY;
   const inNow = (at: number | undefined): boolean => at !== undefined && at >= from && at < now;
@@ -103,8 +113,10 @@ export async function readTokenCost(input: {
   const needed = [...tickets].filter(([, t]) => t.active.some((at) => inNow(at) || inBefore(at))).map(([key]) => key);
 
   const reader = new TranscriptReader(roots, before);
-  const problem = await reader.read(projectsDir, needed);
-  if (problem !== undefined) return { unavailable: problem };
+  for (const source of sources) {
+    const problem = await reader.read(source, needed);
+    if (problem !== undefined) return { unavailable: problem };
+  }
 
   const rows = new Map<string, { now: Spend; before: Spend }>(ROLES.map((role) => [role, { now: ZERO, before: ZERO }]));
   const waitingTokens = new Map<string, number>();
@@ -141,28 +153,39 @@ export async function readTokenCost(input: {
     unknown: missing(inNow),
     unknownBefore: missing(inBefore).length,
     unreadable: reader.unreadable,
+    noUsage,
+    unknownRoles: ROLES.filter((role) => unknownRoles.includes(role)),
   };
 }
 
 /** The report as Markdown lines, for the scorecard and `klyro stats --cost`. */
 export function tokenCostLines(cost: TokenCost | TokenCostUnavailable): string[] {
   if ("unavailable" in cost) return [`Not available: ${cost.unavailable}.`];
-  const all = cost.rows.reduce((sum, row) => ({ now: add(sum.now, row.now), before: add(sum.before, row.before) }), { now: ZERO, before: ZERO });
+  const unknown = new Set<string>(cost.unknownRoles);
+  const known = cost.rows.filter((row) => !unknown.has(row.label));
+  const all = known.reduce((sum, row) => ({ now: add(sum.now, row.now), before: add(sum.before, row.before) }), { now: ZERO, before: ZERO });
   const line = ({ label, now, before }: TokenCostRow): string => {
+    if (unknown.has(label)) return `| ${[label, ...Array<string>(7).fill("unknown")].join(" | ")} |`;
     const perTicket = cost.merged === 0 ? "n/a" : short(total(now) / cost.merged);
     return `| ${[label, short(now.requests), short(now.newInput), short(now.cachedInput), short(now.output), short(total(now)), perTicket, short(total(before))].join(" | ")} |`;
   };
   const { now, before } = cost.waiting;
+  // A worker runtime without usage leaves the workers' spend and their tickets' transcripts unknown, not missing.
+  const workersUnknown = unknown.has("Worker");
+  const waitingLine = workersUnknown
+    ? "Spent by workers after their PR was ready and before it merged: unknown."
+    : `Spent by workers after their PR was ready and before it merged: ${short(now.tokens)} tokens on ${now.tickets} merged tickets (before: ${short(before.tokens)} on ${before.tickets}).`;
   return [
     "| Role | Requests | New input | Cached input | Output | Total | Per merged ticket | Total before |",
     "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ...cost.rows.map(line),
     line({ label: "All", ...all }),
     "",
-    `Spent by workers after their PR was ready and before it merged: ${short(now.tokens)} tokens on ${now.tickets} merged tickets (before: ${short(before.tokens)} on ${before.tickets}).`,
-    ...(cost.unknown.length > 0 ? ["", `Spend unknown, no transcript found: ${cost.unknown.map(safeText).join(", ")}.`] : []),
-    ...(cost.unknownBefore > 0 ? ["", `The period before is incomplete: no transcript found for ${count(cost.unknownBefore, "ticket")}.`] : []),
+    waitingLine,
+    ...(cost.unknown.length > 0 && !workersUnknown ? ["", `Spend unknown, no transcript found: ${cost.unknown.map(safeText).join(", ")}.`] : []),
+    ...(cost.unknownBefore > 0 && !workersUnknown ? ["", `The period before is incomplete: no transcript found for ${count(cost.unknownBefore, "ticket")}.`] : []),
     ...(cost.unreadable > 0 ? ["", `${count(cost.unreadable, "transcript")} could not be read.`] : []),
+    ...(cost.noUsage.length > 0 ? ["", `Spend unknown, runtime ${cost.noUsage.map(safeText).join(", ")} reports no token usage.`] : []),
   ];
 }
 
@@ -218,31 +241,25 @@ class TranscriptReader {
     private readonly since: number,
   ) {}
 
-  /** Reads every project folder that may be Klyro's; returns the reason when the projects folder itself cannot be listed. */
-  async read(projectsDir: string, needed: readonly string[]): Promise<string | undefined> {
-    let names: string[];
-    try {
-      names = (await readdir(projectsDir, { withFileTypes: true })).filter((e) => !e.isFile()).map((e) => e.name);
-    } catch (error) {
-      const folder = safeText(projectsDir);
-      if (isNotFound(error)) return `there is no Claude Code transcripts folder at ${folder} (ENOENT); check CLAUDE_CONFIG_DIR if Claude Code keeps its files elsewhere`;
-      return `Claude Code's transcripts folder ${folder} cannot be read (${(error as NodeJS.ErrnoException).code ?? "unknown error"}); check its permissions`;
-    }
-    const prefixes = this.roots.flatMap((root) => ["managers", "worktrees", "triage"].map((folder) => projectFolderName(join(root, folder))));
+  /** Reads every project folder of `source` that may be Klyro's; returns the reason when its folders cannot be listed. */
+  async read(source: TranscriptSource, needed: readonly string[]): Promise<string | undefined> {
+    const folders = await source.folders();
+    if ("unavailable" in folders) return folders.unavailable;
+    const prefixes = this.roots.flatMap((root) => ["managers", "worktrees", "triage"].map((folder) => source.folderOf(join(root, folder))));
     // Where the worker of a ticket in either period runs: there an old transcript is still read, to know that it exists.
-    const ticketFolders = new Set(this.roots.flatMap((root) => needed.map((ticket) => projectFolderName(join(root, "worktrees", ticket.replace("#", "/"))))));
-    for (const name of names) {
+    const ticketFolders = new Set(this.roots.flatMap((root) => needed.map((ticket) => source.folderOf(join(root, "worktrees", ticket.replace("#", "/"))))));
+    for (const name of folders.names) {
       if (!prefixes.some((prefix) => name.startsWith(prefix))) continue;
       const sessions = new Map<string, TranscriptFile[]>();
-      for (const found of await listTranscripts(join(projectsDir, name), (error) => this.failed(error))) {
+      for (const found of await source.list(name, (error) => this.failed(error))) {
         sessions.set(found.session, [...(sessions.get(found.session) ?? []), found]);
       }
-      for (const files of sessions.values()) await this.readSession(files, ticketFolders.has(name));
+      for (const files of sessions.values()) await this.readSession(source, files, ticketFolders.has(name));
     }
     return undefined;
   }
 
-  private async readSession(files: readonly TranscriptFile[], always: boolean): Promise<void> {
+  private async readSession(source: TranscriptSource, files: readonly TranscriptFile[], always: boolean): Promise<void> {
     // Without the session's own transcript nothing says where it ran.
     const own = files.find((f) => !f.helper)?.file;
     if (own === undefined) return;
@@ -252,15 +269,15 @@ class TranscriptReader {
     for (const { file, helper } of files) if (helper && (await this.isNew(file))) helpers.push(file);
     if (!ownIsNew && helpers.length === 0 && !always) return;
 
-    const session = await this.parse(own);
+    const session = await this.parse(source, own);
     const place = session?.cwd === undefined ? undefined : this.place(session.cwd);
     if (session === undefined || place === undefined) return;
     if (place.ticket !== undefined) this.tickets.add(place.ticket);
     const shared = { sessionStart: session.firstAt, ...(place.ticket !== undefined ? { ticket: place.ticket } : {}) };
     if (ownIsNew) this.sources.push({ ...shared, file: own, label: place.role, requests: session.requests });
     for (const file of helpers) {
-      const helper = await this.parse(file);
-      if (helper !== undefined) this.sources.push({ ...shared, file, label: `helper: ${await helperType(file)}`, requests: helper.requests });
+      const helper = await this.parse(source, file);
+      if (helper !== undefined) this.sources.push({ ...shared, file, label: `helper: ${(await source.helperType(file)) ?? "unknown"}`, requests: helper.requests });
     }
   }
 
@@ -274,9 +291,9 @@ class TranscriptReader {
     }
   }
 
-  private async parse(file: string): Promise<ParsedTranscript | undefined> {
+  private async parse(source: TranscriptSource, file: string): Promise<ParsedTranscript | undefined> {
     try {
-      return parseTranscript(await readFile(file, "utf8"));
+      return parseTranscript(source, await readFile(file, "utf8"));
     } catch (error) {
       this.failed(error);
       return undefined;
@@ -310,44 +327,20 @@ interface ParsedTranscript {
   readonly requests: readonly Request[];
 }
 
-function parseTranscript(text: string): ParsedTranscript {
+function parseTranscript(source: TranscriptSource, text: string): ParsedTranscript {
   let cwd: string | undefined;
   let firstAt = Number.POSITIVE_INFINITY;
   const requests: Request[] = [];
-  for (const line of text.split("\n")) {
-    const record = parseTranscriptLine(line);
-    if (record === undefined) continue;
-    const at = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : Number.NaN;
-    if (!Number.isFinite(at)) continue;
+  for (const line of source.usageLines(text)) {
+    const at = line.at;
+    if (at === undefined) continue;
     firstAt = Math.min(firstAt, at);
-    if (cwd === undefined && typeof record.cwd === "string") cwd = record.cwd;
-    const usage = record.message?.usage;
-    if (record.type !== "assistant" || typeof usage !== "object" || usage === null) continue;
-    const key = typeof record.requestId === "string" ? `request ${record.requestId}` : typeof record.message?.id === "string" ? `message ${record.message.id}` : undefined;
+    if (cwd === undefined && line.cwd !== undefined) cwd = line.cwd;
+    const usage = line.usage;
+    if (usage === undefined) continue;
+    const key = line.requestId !== undefined ? `request ${line.requestId}` : line.messageId !== undefined ? `message ${line.messageId}` : undefined;
     if (key === undefined) continue;
-    requests.push({
-      key,
-      at,
-      newInput: tokens(usage.input_tokens) + tokens(usage.cache_creation_input_tokens),
-      cachedInput: tokens(usage.cache_read_input_tokens),
-      output: tokens(usage.output_tokens),
-    });
+    requests.push({ key, at, newInput: usage.input + usage.cacheCreation, cachedInput: usage.cacheRead, output: usage.output });
   }
   return { firstAt, requests, ...(cwd !== undefined ? { cwd } : {}) };
-}
-
-function tokens(value: unknown): number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
-}
-
-/** A helper's type from the `agent-<id>.meta.json` beside its transcript, cut and escaped for a Markdown table. */
-async function helperType(transcript: string): Promise<string> {
-  let type: unknown;
-  try {
-    type = (JSON.parse(await readFile(transcript.replace(/\.jsonl$/, ".meta.json"), "utf8")) as { agentType?: unknown } | null)?.agentType;
-  } catch {
-    // Missing or broken: its tokens still count.
-  }
-  if (typeof type !== "string" || type.trim() === "") return "unknown";
-  return safeText([...type.slice(0, 120)].slice(0, 60).join("").replaceAll("\\", "\\\\").replaceAll("|", "\\|"));
 }

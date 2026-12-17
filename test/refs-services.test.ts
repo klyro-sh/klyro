@@ -217,7 +217,7 @@ async function trustWorld() {
     config: parseConfig({}),
     stateDir,
     clock,
-    claudeProjectsDir: join(dir, "projects"),
+    env: { CLAUDE_CONFIG_DIR: dir },
     home: "/home/owner",
   });
   const tracks = new TrackRegistry(join(dir, "tracks.json"));

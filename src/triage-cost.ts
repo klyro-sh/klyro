@@ -1,11 +1,9 @@
 import { appendFile, readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { type FrictionEntry, OUTCOMES, type Outcome } from "./friction.js";
 import { ensurePrivateDir } from "./fsutil.js";
-import type { Env } from "./paths.js";
+import type { TranscriptSource } from "./runtimes/types.js";
 import { localDate } from "./snapshot.js";
-import { listTranscripts, parseTranscriptLine, projectFolderName } from "./transcripts.js";
 
 /** The triage session's name, as tmux and `klyro friction handle` know it. */
 export const TRIAGE_SESSION = "klyro-triage";
@@ -36,8 +34,10 @@ export interface TriageRun {
   readonly handled: Readonly<Record<Outcome, number>>;
   /** Entries it fixed or sent as a PR or an issue. */
   readonly acted: number;
-  /** What it spent, from Claude Code's transcripts; missing when none was found. */
+  /** What it spent, from its runtime's transcripts; missing when none was found or the runtime reports no usage. */
   readonly usage?: TriageUsage;
+  /** Set when the triage's runtime has no transcript source, so its spend cannot be known. */
+  readonly noUsage?: true;
 }
 
 /** `forced`: an owner-reported entry started it after the triage had already run that day. */
@@ -57,11 +57,6 @@ export async function forcedStartsToday(stateDir: string, now: number, timeZone:
   return (await readStarts(stateDir)).filter((s) => s.forced && localDate(s.at, timeZone) === today).length;
 }
 
-/** Where Claude Code keeps its transcripts. */
-export function claudeProjectsDir(env: Env, home: string = homedir()): string {
-  return join(env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"), "projects");
-}
-
 /**
  * Every recorded triage run with what it did and spent. A friction line the
  * triage session wrote belongs to the latest run that started before it; a
@@ -70,7 +65,8 @@ export function claudeProjectsDir(env: Env, home: string = homedir()): string {
 export async function readTriageRuns(deps: {
   readonly stateDir: string;
   readonly friction: readonly FrictionEntry[];
-  readonly projectsDir: string;
+  /** The triage role's runtime's transcripts; without it every run's spend is unknown. */
+  readonly transcripts?: TranscriptSource;
   /** Read what each run spent; off where only the stop rule is needed, since transcripts can be large. */
   readonly usage?: boolean;
   /** Read only transcripts changed since this time. */
@@ -91,7 +87,8 @@ export async function readTriageRuns(deps: {
     if (run !== undefined && (OUTCOMES as readonly string[]).includes(outcome)) run[outcome] += 1;
   }
   const usage = new Map<number, TriageUsage>();
-  const transcripts = deps.usage === false ? [] : await readTranscripts(deps.projectsDir, join(deps.stateDir, "triage"), deps.usageSince ?? 0);
+  const source = deps.transcripts;
+  const transcripts = deps.usage === false || source === undefined ? [] : await readTranscripts(source, join(deps.stateDir, "triage"), deps.usageSince ?? 0);
   for (const transcript of transcripts) {
     const index = owner(transcript.firstAt);
     if (index === -1) continue;
@@ -111,6 +108,7 @@ export async function readTriageRuns(deps: {
       handled: counts,
       acted: OUTCOMES.filter((o) => ACTED.has(o)).reduce((sum, o) => sum + counts[o], 0),
       ...(spent !== undefined ? { usage: spent } : {}),
+      ...(source === undefined && deps.usage !== false ? { noUsage: true as const } : {}),
     };
   });
 }
@@ -153,7 +151,9 @@ export function describeRun(run: TriageRun, timeZoneDate: (ms: number) => string
   const handled = OUTCOMES.filter((o) => run.handled[o] > 0).map((o) => `${run.handled[o]} ${o}`);
   const spent =
     run.usage === undefined
-      ? "spend unknown (no transcript found)"
+      ? run.noUsage === true
+        ? "spend unknown (runtime reports no token usage)"
+        : "spend unknown (no transcript found)"
       : `${run.usage.requests} model requests, ${thousands(run.usage.inputTokens)} input and ${thousands(run.usage.outputTokens)} output tokens`;
   return `- ${timeZoneDate(run.startedAt)}: ${run.pending} waited; handled ${handled.length === 0 ? "none" : handled.join(", ")}; ${spent}.`;
 }
@@ -190,7 +190,7 @@ interface TranscriptUsage extends TriageUsage {
 /** What each transcript summed to, kept until the file changes: the Improve page asks on every load, and a transcript can be large. */
 const summed = new Map<string, { readonly mtimeMs: number; readonly size: number; readonly usage: TranscriptUsage | undefined }>();
 
-async function transcriptUsage(file: string, since: number): Promise<TranscriptUsage | undefined> {
+async function transcriptUsage(source: TranscriptSource, file: string, since: number): Promise<TranscriptUsage | undefined> {
   const info = await stat(file).catch(() => undefined);
   if (info === undefined || info.mtimeMs < since) {
     summed.delete(file);
@@ -200,47 +200,44 @@ async function transcriptUsage(file: string, since: number): Promise<TranscriptU
   if (kept !== undefined && kept.mtimeMs === info.mtimeMs && kept.size === info.size) return kept.usage;
   const text = await readFile(file, "utf8").catch(() => undefined);
   if (text === undefined) return undefined;
-  const usage = summarise(text);
+  const usage = summarise(source, text);
   summed.set(file, { mtimeMs: info.mtimeMs, size: info.size, usage });
   return usage;
 }
 
 /**
- * Sums the usage in Claude Code's transcripts for the triage folder. One
- * response can span several lines with the same request id; each request
+ * Sums the usage in the triage runtime's transcripts for the triage folder.
+ * One response can span several lines with the same request id; each request
  * counts once.
  */
-async function readTranscripts(projectsDir: string, cwd: string, since: number): Promise<TranscriptUsage[]> {
-  const names = new Set([cwd, await realpath(cwd).catch(() => cwd)].map(projectFolderName));
+async function readTranscripts(source: TranscriptSource, cwd: string, since: number): Promise<TranscriptUsage[]> {
+  const names = new Set([cwd, await realpath(cwd).catch(() => cwd)].map((path) => source.folderOf(path)));
   const found: TranscriptUsage[] = [];
   for (const name of names) {
-    for (const { file } of await listTranscripts(join(projectsDir, name))) {
-      const usage = await transcriptUsage(file, since);
+    for (const { file } of await source.list(name)) {
+      const usage = await transcriptUsage(source, file, since);
       if (usage !== undefined) found.push(usage);
     }
   }
   return found;
 }
 
-function summarise(text: string): TranscriptUsage | undefined {
+function summarise(source: TranscriptSource, text: string): TranscriptUsage | undefined {
   const seen = new Set<string>();
   let firstAt = Number.POSITIVE_INFINITY;
   let requests = 0;
   let inputTokens = 0;
   let outputTokens = 0;
-  for (const line of text.split("\n")) {
-    const record = parseTranscriptLine(line);
-    if (record === undefined) continue;
-    const at = Date.parse(record.timestamp ?? "");
-    if (Number.isFinite(at)) firstAt = Math.min(firstAt, at);
-    const usage = record.message?.usage;
-    if (record.type !== "assistant" || usage === undefined) continue;
-    const id = record.requestId ?? record.message?.id ?? `${line.length}:${at}`;
+  for (const line of source.usageLines(text)) {
+    if (line.at !== undefined) firstAt = Math.min(firstAt, line.at);
+    const usage = line.usage;
+    if (usage === undefined) continue;
+    const id = line.requestId ?? line.messageId ?? `${line.length}:${line.at}`;
     if (seen.has(id)) continue;
     seen.add(id);
     requests += 1;
-    inputTokens += (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
-    outputTokens += usage.output_tokens ?? 0;
+    inputTokens += usage.input + usage.cacheCreation + usage.cacheRead;
+    outputTokens += usage.output;
   }
   return Number.isFinite(firstAt) ? { firstAt, requests, inputTokens, outputTokens } : undefined;
 }

@@ -36,7 +36,7 @@ import { readRestoreFile } from "./sessions/restore.js";
 import { safeText } from "./text.js";
 import { ClerkStateStore, healthStalls } from "./pipeline/state.js";
 import { stallLine } from "./pipeline/watchdog.js";
-import { claudeProjectsDir, readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
+import { readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
 import { backendUrl, checkServe, type ServeRecord, ServeRecordStore } from "./remote/serve.js";
 import { Tailscale, type TailscaleSelf } from "./remote/tailscale.js";
 import { judgeKeyExchange, type KeyExchange, probeKeyExchange } from "./remote/key-exchange.js";
@@ -415,7 +415,6 @@ async function checkTriage(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
   const runs = await readTriageRuns({
     stateDir: deps.paths.stateDir,
     friction: await new FrictionLog({ stateDir: deps.paths.stateDir, clock: systemClock }).read(),
-    projectsDir: claudeProjectsDir(deps.env, deps.home),
     usage: false,
   });
   const inFlight = (await deps.run("tmux", ["has-session", "-t", `=${TRIAGE_SESSION}`], { timeoutMs: 10_000 })).code === 0;

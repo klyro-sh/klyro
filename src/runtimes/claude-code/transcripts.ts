@@ -1,6 +1,19 @@
-import { constants } from "node:fs";
-import { open, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { constants, createReadStream } from "node:fs";
+import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { isNotFound } from "../../fsutil.js";
+import type { Env } from "../../paths.js";
+import { safeText } from "../../text.js";
+import type { TranscriptFile, TranscriptSource, UsageLine } from "../types.js";
+
+/**
+ * Claude Code's transcripts (klyro-sh/klyro#259): its projects folder, its
+ * folder names, its JSONL lines and its helpers' `subagents` layout. Only
+ * numbers, timestamps, request and message ids, the working folder, a
+ * helper's type (cut and escaped) and a conversation id leave this file.
+ */
 
 /** What Klyro reads from a transcript line; everything else in it stays unread. Claude Code writes it, so no type here is checked. */
 export interface TranscriptLine {
@@ -29,13 +42,7 @@ export interface TranscriptLine {
   };
 }
 
-export interface TranscriptFile {
-  readonly file: string;
-  /** The id of the session that wrote it, or that started the helper that did. */
-  readonly session: string;
-  /** Written by a helper agent the session started. */
-  readonly helper: boolean;
-}
+export type { TranscriptFile };
 
 /** Claude Code names a project's folder after its path, with every character other than a letter or digit turned into `-`. */
 export function projectFolderName(path: string): string {
@@ -205,4 +212,166 @@ async function scanBack(handle: TranscriptFileHandle, size: number): Promise<num
     }
   }
   return undefined;
+}
+
+/** Where Claude Code keeps its transcripts: `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`. */
+export function claudeProjectsDir(env: Env, home: string = homedir()): string {
+  return join(env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"), "projects");
+}
+
+/**
+ * When the session last did work in a transcript: its own, or one of its
+ * subagents' (`<project>/<session id>/subagents/*.jsonl`, written while a Task
+ * runs), each from `lastEntryAt`. Undefined when none can be read.
+ */
+export async function transcriptWrittenAt(path: string | undefined, fs?: TranscriptFileSystem): Promise<number | undefined> {
+  if (path === undefined) return undefined;
+  let best = await lastEntryAt(path, fs);
+  const subagents = join(dirname(path), basename(path, ".jsonl"), "subagents");
+  const files = await readdir(subagents).catch((): string[] => []);
+  for (const file of files) {
+    if (!file.endsWith(".jsonl")) continue;
+    const full = join(subagents, file);
+    if (best !== undefined) {
+      // lastEntryAt is never later than the file's mtime, so a file not modified since cannot win.
+      const info = await stat(full).catch(() => undefined);
+      if (info === undefined || info.mtimeMs <= best) continue;
+    }
+    const at = await lastEntryAt(full, fs);
+    if (at !== undefined && (best === undefined || at > best)) best = at;
+  }
+  return best;
+}
+
+/** A helper's type from the `agent-<id>.meta.json` beside its transcript, cut and escaped for a Markdown table. */
+export async function helperType(transcript: string): Promise<string> {
+  let type: unknown;
+  try {
+    type = (JSON.parse(await readFile(transcript.replace(/\.jsonl$/, ".meta.json"), "utf8")) as { agentType?: unknown } | null)?.agentType;
+  } catch {
+    // Missing or broken: its tokens still count.
+  }
+  if (typeof type !== "string" || type.trim() === "") return "unknown";
+  return safeText([...type.slice(0, 120)].slice(0, 60).join("").replaceAll("\\", "\\\\").replaceAll("|", "\\|"));
+}
+
+function tokens(value: unknown): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
+/** Every line of `text` that parses as a JSON object, reduced to the fields a consumer may use. */
+export function usageLines(text: string): UsageLine[] {
+  const lines: UsageLine[] = [];
+  for (const raw of text.split("\n")) {
+    const record = parseTranscriptLine(raw);
+    // An array parses too, but is no line Claude Code writes.
+    if (record === undefined || Array.isArray(record)) continue;
+    const at = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : Number.NaN;
+    const message: unknown = record.message;
+    const fields = typeof message === "object" && message !== null ? (message as { id?: unknown; usage?: unknown }) : {};
+    const usage = fields.usage;
+    const counted =
+      record.type === "assistant" && typeof usage === "object" && usage !== null
+        ? (usage as Record<string, unknown>)
+        : undefined;
+    lines.push({
+      length: raw.length,
+      ...(Number.isFinite(at) ? { at } : {}),
+      ...(typeof record.cwd === "string" ? { cwd: record.cwd } : {}),
+      ...(typeof record.requestId === "string" ? { requestId: record.requestId } : {}),
+      ...(typeof fields.id === "string" ? { messageId: fields.id } : {}),
+      ...(counted !== undefined
+        ? {
+            usage: {
+              input: tokens(counted.input_tokens),
+              cacheCreation: tokens(counted.cache_creation_input_tokens),
+              cacheRead: tokens(counted.cache_read_input_tokens),
+              output: tokens(counted.output_tokens),
+            },
+          }
+        : {}),
+    });
+  }
+  return lines;
+}
+
+const NOT_A_CONVERSATION = "its transcript is not a Claude Code conversation";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * The id of the conversation to resume: a regular file
+ * `<projects>/<folder>/<uuid>.jsonl` whose folder is `cwd`'s, or whose first
+ * line with a `cwd` names `cwd` and that id. Only the id leaves it.
+ */
+export async function conversationIn(projectsDir: string, path: string, cwd: string): Promise<{ readonly fail: string } | { readonly id: string }> {
+  if (resolve(path) !== path) return { fail: NOT_A_CONVERSATION };
+  const projects = resolve(projectsDir);
+  const folderDir = dirname(path);
+  const folder = basename(folderDir);
+  const file = basename(path);
+  if (dirname(folderDir) !== projects || folder === "" || !file.endsWith(".jsonl")) return { fail: NOT_A_CONVERSATION };
+  const id = file.slice(0, -".jsonl".length);
+  if (!UUID.test(id)) return { fail: NOT_A_CONVERSATION };
+  let info;
+  try {
+    info = await lstat(path);
+  } catch (error) {
+    return { fail: isNotFound(error) ? "its transcript is gone" : NOT_A_CONVERSATION };
+  }
+  if (!info.isFile()) return { fail: NOT_A_CONVERSATION };
+  const real = await realpath(cwd).catch(() => undefined);
+  const names = new Set([cwd, ...(real !== undefined ? [real] : [])].map(projectFolderName));
+  if (names.has(folder)) return { id };
+  // Claude Code, not Klyro, names the folder: the transcript's own first `cwd` line decides then.
+  const first = await firstCwdLine(path).catch(() => undefined);
+  if (first !== undefined && first.cwd === cwd && first.sessionId === id) return { id };
+  return { fail: "its transcript belongs to another folder" };
+}
+
+/** The transcript's first line that has a string `cwd`; reading stops there. */
+async function firstCwdLine(file: string): Promise<{ cwd: string; sessionId: string | undefined } | undefined> {
+  const stream = createReadStream(file, { encoding: "utf8" });
+  const lines = createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    for await (const line of lines) {
+      const parsed = parseTranscriptLine(line);
+      if (typeof parsed?.cwd === "string") return { cwd: parsed.cwd, sessionId: typeof parsed.sessionId === "string" ? parsed.sessionId : undefined };
+    }
+    return undefined;
+  } finally {
+    lines.close();
+    stream.destroy();
+  }
+}
+
+/** Claude Code's transcripts under `$CLAUDE_CONFIG_DIR` or `home`, as a TranscriptSource. */
+export function claudeTranscripts(env: Env, home: string): TranscriptSource {
+  const location = claudeProjectsDir(env, home);
+  return {
+    location,
+    async folders() {
+      try {
+        return { names: (await readdir(location, { withFileTypes: true })).filter((e) => !e.isFile()).map((e) => e.name) };
+      } catch (error) {
+        const folder = safeText(location);
+        if (isNotFound(error)) return { unavailable: `there is no Claude Code transcripts folder at ${folder} (ENOENT); check CLAUDE_CONFIG_DIR if Claude Code keeps its files elsewhere` };
+        return { unavailable: `Claude Code's transcripts folder ${folder} cannot be read (${(error as NodeJS.ErrnoException).code ?? "unknown error"}); check its permissions` };
+      }
+    },
+    folderOf: projectFolderName,
+    list: (folder, onError) => listTranscripts(join(location, folder), onError),
+    usageLines,
+    helperType,
+    lastWorkAt: (path) => transcriptWrittenAt(path),
+    async writtenAfter(paths, since) {
+      for (const folder of new Set(paths.map(projectFolderName))) {
+        for (const transcript of await listTranscripts(join(location, folder))) {
+          const mtime = await stat(transcript.file).then((s) => s.mtimeMs, () => undefined);
+          if (mtime !== undefined && mtime > since) return true;
+        }
+      }
+      return false;
+    },
+    conversation: (path, cwd) => conversationIn(location, path, cwd),
+  };
 }
