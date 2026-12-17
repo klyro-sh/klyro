@@ -24,7 +24,7 @@ import {
   transcriptWrittenAt,
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
-import { DEFAULT_RUNTIME_ID, resolveRuntime, roleRuntime } from "../runtimes/index.js";
+import { DEFAULT_RUNTIME_ID, type KnownRuntime, resolveRuntime, roleRuntime } from "../runtimes/index.js";
 import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { buildBaseSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
@@ -160,7 +160,9 @@ export interface ListOptions {
 
 /** What `resume` starts: the recorded command with its resume flags, its folder and variables, and the prompt. */
 export interface ResumeStart {
-  /** The command before `--` and the prompt. */
+  /** The runtime id the session runs on, which passes the prompt (`promptArgs`). */
+  readonly runtime: string;
+  /** The command before the prompt. */
   readonly argv: readonly string[];
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
@@ -650,8 +652,9 @@ export class SessionService {
     const small = role === "worker" ? sessionParams(config, "worker", "small") : undefined;
     return {
       runtime: runtimeId,
+      parser: runtime,
       command: runtime.command,
-      permissionMode: runtime.permissionMode,
+      options: runtime.launchOptions(),
       sandbox: (settings.sandbox as { enabled?: boolean } | undefined)?.enabled === true,
       settingsSha256: sha256(settingsBytes(settings)),
       settingsFileSha256: file === undefined ? null : sha256(file),
@@ -728,8 +731,14 @@ export class SessionService {
 
   /** The start steps `resume` and `restart` share, under the sessions lock, once tmux no longer lists the session. */
   private async startAgain(name: string, record: SessionRecord, start: ResumeStart): Promise<ResumeOutcome> {
+    let runtime: KnownRuntime;
+    try {
+      runtime = this.runtimeOf(start.runtime);
+    } catch (error) {
+      return { kind: "tmux-failed", message: (error as Error).message };
+    }
     const now = new Date(this.deps.clock.now()).toISOString();
-    const argv = [...start.argv, "--", start.prompt];
+    const argv = [...start.argv, ...runtime.promptArgs(start.prompt)];
     const command = this.deps.keepAwake !== undefined ? await this.deps.keepAwake(argv) : argv;
     // Klyro's prompt, not the owner's: it must not end away mode.
     await recordSent(this.deps.stateDir, name, start.prompt);
@@ -746,6 +755,11 @@ export class SessionService {
       return { kind: "record-failed", message: (error as Error).message };
     }
     return { kind: "started", startedAt: now };
+  }
+
+  /** The runtime configured under `id`, from the service's config. Throws for an id the config does not name. */
+  runtimeOf(id: string): KnownRuntime {
+    return resolveRuntime(this.deps.config, id);
   }
 
   /** Whether the Bash sandbox can run here, or undefined when the service has no sandbox host. */
@@ -817,20 +831,16 @@ export class SessionService {
     const settings = input.settings ?? await writeSessionSettings(this.deps, input.name, input.role);
     const additions = await this.additions(input.role);
     const plugin = runtime.plugin ? await this.plugin() : undefined;
-    const claude = [
-      runtime.command,
-      "--name",
-      input.name,
-      ...(role.model !== null ? ["--model", role.model] : []),
-      ...(role.effort !== null ? ["--effort", role.effort] : []),
-      ...(runtime.permissionMode !== null ? ["--permission-mode", runtime.permissionMode] : []),
-      ...(plugin !== undefined ? ["--plugin-dir", plugin] : []),
-      "--settings",
-      settings.file,
-      ...(additions !== "" ? ["--append-system-prompt", additionsBlock(input.role, additions)] : []),
-    ];
-    // `--` ends the options, so a prompt that starts with `-` stays a prompt.
-    const argv = [...claude, "--", input.prompt];
+    const launchArgv = runtime.launchArgs({
+      name: input.name,
+      model: role.model,
+      effort: role.effort,
+      settingsFile: settings.file,
+      pluginDir: plugin ?? null,
+      appendSystemPrompt: additions !== "" ? additionsBlock(input.role, additions) : null,
+    });
+    // The runtime ends the options first, so a prompt that starts with `-` stays a prompt.
+    const argv = [...launchArgv, ...runtime.promptArgs(input.prompt)];
     const command = this.deps.keepAwake !== undefined ? await this.deps.keepAwake(argv) : argv;
     const ref = input.ref;
     const env: Record<string, string> = {
@@ -856,7 +866,7 @@ export class SessionService {
     };
     // How it starts, kept for a later restore to check (src/sessions/launch-record.ts). A failed write starts nothing.
     // The runtime id only off the default, so a default setup's record stays readable by an older Klyro.
-    const launchRecord: LaunchRecord = { version: 1, ...(runtimeId !== DEFAULT_RUNTIME_ID ? { runtime: runtimeId } : {}), argv: claude, env, cwd: input.cwd, sandbox: settings.sandbox, settingsSha256: settings.sha256 };
+    const launchRecord: LaunchRecord = { version: 1, ...(runtimeId !== DEFAULT_RUNTIME_ID ? { runtime: runtimeId } : {}), argv: launchArgv, env, cwd: input.cwd, sandbox: settings.sandbox, settingsSha256: settings.sha256 };
     await writeFileAtomic(launchRecordFile(this.deps.stateDir, input.name), `${JSON.stringify(launchRecord, null, 2)}\n`);
     // Recorded first: a session that starts is never left untracked.
     await this.deps.registry.put(record);

@@ -1,8 +1,19 @@
 import { type KlyroConfig, runtimeEntries } from "../config.js";
-import { type ClaudeCodeRuntime, type ClaudeCodeSettings, claudeCodeRuntime } from "./claude-code/index.js";
+import { CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeRuntime, type ClaudeCodeSettings, claudeCodeRuntime } from "./claude-code/index.js";
 import type { RuntimeKind } from "./types.js";
 
-export { DEFAULT_RUNTIME_ID, RUNTIME_CAPABILITIES, RUNTIME_KINDS, type AgentRuntime, type RuntimeCapability, type RuntimeKind } from "./types.js";
+export {
+  DEFAULT_RUNTIME_ID,
+  RUNTIME_CAPABILITIES,
+  RUNTIME_KINDS,
+  type AgentRuntime,
+  type AskInput,
+  type AskResult,
+  type LaunchInput,
+  type ParsedLaunch,
+  type RuntimeCapability,
+  type RuntimeKind,
+} from "./types.js";
 
 /** A runtime of any kind Klyro has. Each kind's own fields stay on its type. */
 export type KnownRuntime = ClaudeCodeRuntime;
@@ -11,6 +22,16 @@ export type KnownRuntime = ClaudeCodeRuntime;
 export const RUNTIMES: Readonly<Record<RuntimeKind, (id: string, settings: ClaudeCodeSettings) => KnownRuntime>> = {
   "claude-code": claudeCodeRuntime,
 };
+
+/** Each runtime kind's variable-name prefixes a session must not inherit, keyed as `RUNTIMES` is. */
+const INHERITED_ENV_BY_KIND: Readonly<Record<RuntimeKind, readonly string[]>> = {
+  "claude-code": CLAUDE_CODE_INHERITED_ENV_PREFIXES,
+};
+
+/** The prefixes no session inherits: the union over every kind Klyro has, whatever the config names. */
+export const INHERITED_ENV_PREFIXES: readonly string[] = [
+  ...new Set((Object.keys(RUNTIMES) as RuntimeKind[]).flatMap((kind) => INHERITED_ENV_BY_KIND[kind])),
+];
 
 /**
  * The runtime configured under `id`. A config that loaded names only ids

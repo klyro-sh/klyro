@@ -35,6 +35,15 @@ function seamHits(path: string, text: string): string[] {
   return text.split("\n").flatMap((line, i) => (!isComment(line) && (LITERAL.test(line) || COMMAND.test(line)) ? [`${path}:${i + 1}`] : []));
 }
 
+/** Claude Code's own session and one-shot flags, as quoted literals; only src/runtimes/claude-code/ names them. */
+const FLAG = /(["'])--(append-system-prompt|plugin-dir|permission-mode|strict-mcp-config|disable-slash-commands|no-session-persistence)\1/;
+
+/** The non-comment lines of `text` that quote one of Claude Code's flags, as `<path>:<line>`, outside its own folder. */
+function flagHits(path: string, text: string): string[] {
+  if (path.startsWith(OWN_FOLDER)) return [];
+  return text.split("\n").flatMap((line, i) => (!isComment(line) && FLAG.test(line) ? [`${path}:${i + 1}`] : []));
+}
+
 const ROOT = join(import.meta.dirname, "..");
 
 async function sources(dir: string): Promise<string[]> {
@@ -82,5 +91,29 @@ describe("the claude command stays behind the runtime seam", () => {
     expect(seamHits("src/runtimes/claude-code/index.ts", 'command: "claude",')).toEqual([]);
     expect(seamHits("src/doctor.ts", 'const cli = "claude";')).toEqual([]);
     expect(seamHits("src/elsewhere.ts", 'const id = "claude-code"; const s = "the claude app";')).toEqual([]);
+  });
+});
+
+describe("Claude Code's flags stay behind the runtime seam", () => {
+  it("are quoted in src/ only under src/runtimes/claude-code/", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) {
+      hits.push(...flagHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("fails on each flag in single or double quotes outside the runtime's folder", () => {
+    for (const flag of ["append-system-prompt", "plugin-dir", "permission-mode", "strict-mcp-config", "disable-slash-commands", "no-session-persistence"]) {
+      expect(flagHits("src/sessions/elsewhere.ts", `argv.indexOf("--${flag}")`), flag).toEqual(["src/sessions/elsewhere.ts:1"]);
+      expect(flagHits("src/sessions/elsewhere.ts", `a\nconst f = '--${flag}';`), flag).toEqual(["src/sessions/elsewhere.ts:2"]);
+    }
+  });
+
+  it("passes a comment line, the runtime's own folder, an unquoted mention and other flags", () => {
+    expect(flagHits("src/elsewhere.ts", "// passes \"--plugin-dir\"\n * '--permission-mode' is Claude Code's")).toEqual([]);
+    expect(flagHits("src/runtimes/claude-code/argv.ts", 'const f = "--plugin-dir";')).toEqual([]);
+    expect(flagHits("src/elsewhere.ts", "const doc = `the --plugin-dir folder`;")).toEqual([]);
+    expect(flagHits("src/elsewhere.ts", 'const f = ["--name", "--force-with-lease", "--plugin-dirs"];')).toEqual([]);
   });
 });

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import type { Runner } from "../src/exec.js";
 import { pluginDir } from "../src/plugin/hooks.js";
+import { resolveRuntime } from "../src/runtimes/index.js";
 import { sessionParams, writeAdditions } from "../src/roles.js";
 import { Workspaces } from "../src/sessions/git.js";
 import {
@@ -244,6 +245,32 @@ describe("checkLaunchRecord on real starts", () => {
     expect(checkLaunchRecord(record, started.record, await after.launchCurrent(started.record))).toEqual({ ok: false, reason: LAUNCH_MISMATCH });
   });
 
+  it("accepts a default-config session, which passes no --permission-mode", async () => {
+    const { svc, stateDir } = await service();
+    const started = await svc.startManager(track);
+    const record = await readRecord(stateDir, M1);
+    expect(record.argv).not.toContain("--permission-mode");
+    expect(checkLaunchRecord(record, started.record, await svc.launchCurrent(started.record))).toEqual({ ok: true });
+  });
+
+  it("accepts a record in the format written before the runtime built the argv", async () => {
+    const { svc, stateDir } = await service({ sessions: { permissionMode: "acceptEdits", worker: { model: "opus" } } });
+    const started = await svc.startWorker(ticket, { track });
+    const written = await readRecord(stateDir, W);
+    const cwd = new Workspaces(noRun, stateDir).worktreePath(ticket);
+    // Spelt out as launch wrote it: version 1, no runtime key, the claude array without `--` and the prompt.
+    const old = launchRecordSchema.parse(JSON.parse(JSON.stringify({
+      version: 1,
+      argv: ["claude", "--name", W, "--model", "opus", "--permission-mode", "acceptEdits", "--settings", settingsFile(stateDir, W)],
+      env: { KLYRO_SESSION: W, KLYRO_ROLE: "worker", KLYRO_REF: "Octo/App#12", KLYRO_ROOT: cwd, KLYRO_TRACK: "o/r#1", COMPOSE_PROJECT_NAME: W },
+      cwd,
+      sandbox: written.sandbox,
+      settingsSha256: written.settingsSha256,
+    })));
+    expect(old).toEqual(written);
+    expect(checkLaunchRecord(old, started.record, await svc.launchCurrent(started.record))).toEqual({ ok: true });
+  });
+
   it("gives launchCurrent the small pair for a worker only", async () => {
     const config = { sessions: { worker: { model: "opus", effort: "high", small: { model: "haiku" } } } };
     const { svc } = await service(config);
@@ -274,6 +301,8 @@ describe("checkLaunchRecord on real starts", () => {
 
 describe("checkLaunchRecord", () => {
   const stateDir = "/nonexistent/klyro-state";
+  /** The role's runtime now, which reads the record's argv. */
+  const parser = resolveRuntime(parseConfig({}), "claude-code");
   const settingsSha = "a".repeat(64);
   const worktree = join(stateDir, "worktrees", "octo", "app", "12");
   const generated = join(stateDir, "role-plugin", "0123456789abcdef0123");
@@ -301,8 +330,9 @@ describe("checkLaunchRecord", () => {
     };
     const current: Mutable<LaunchCurrent> = {
       runtime: "claude-code",
+      parser,
       command: "claude",
-      permissionMode: "acceptEdits",
+      options: { permissionMode: "acceptEdits" },
       sandbox: true,
       settingsSha256: settingsSha,
       settingsFileSha256: settingsSha,
@@ -329,7 +359,7 @@ describe("checkLaunchRecord", () => {
       settingsSha256: settingsSha,
     };
     const current: Mutable<LaunchCurrent> = {
-      runtime: "claude-code", command: "claude", permissionMode: null, sandbox: false, settingsSha256: settingsSha, settingsFileSha256: settingsSha,
+      runtime: "claude-code", parser, command: "claude", options: { permissionMode: null }, sandbox: false, settingsSha256: settingsSha, settingsFileSha256: settingsSha,
       shippedPluginDir: null, pluginDir: null, node: null, model: null, effort: null, appendSystemPrompt: null, stateDir,
     };
     return { record, registryRecord, current };
@@ -407,6 +437,7 @@ describe("checkLaunchRecord", () => {
     ["two flags out of order", (c) => {
       c.record.argv = ["claude", "--model", "opus", "--name", W, ...c.record.argv.slice(5)];
     }],
+    ["no --name", (c) => { setFlag(c.record.argv, "--name", undefined); }],
     ["--name naming another session", (c) => { setFlag(c.record.argv, "--name", M1); }],
     ["--plugin-dir set to another folder", (c) => { setFlag(c.record.argv, "--plugin-dir", "/tmp/plugin"); }],
     ["--plugin-dir escaping role-plugin", (c) => {
@@ -496,7 +527,7 @@ describe("checkLaunchRecord", () => {
   });
 
   const looser: Array<[string, (c: Case) => void]> = [
-    ["another permission mode", (c) => { c.current.permissionMode = "default"; }],
+    ["another permission mode", (c) => { c.current.options = { permissionMode: "default" }; }],
     ["a sandbox the record lacks", (c) => { c.record.sandbox = false; }],
     ["other settings now", (c) => { c.current.settingsSha256 = "c".repeat(64); }],
     ["a role-plugin folder other than the current one", (c) => {

@@ -5,6 +5,8 @@
  * a time, so this file names only what every runtime is today.
  */
 
+import type { Runner } from "../exec.js";
+
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
 export const RUNTIME_KINDS = ["claude-code"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
@@ -27,11 +29,63 @@ export const RUNTIME_CAPABILITIES = [
 export type RuntimeCapability = (typeof RUNTIME_CAPABILITIES)[number];
 
 /** One configured runtime: a kind under an id, with its settings resolved. */
-export interface AgentRuntime {
+export interface AgentRuntime extends RuntimeCommandLines {
   /** The id config names it by, such as `claude-code`. */
   readonly id: string;
   readonly kind: RuntimeKind;
   readonly capabilities: ReadonlySet<RuntimeCapability>;
   /** The CLI it runs: a name on PATH or an absolute path. */
   readonly command: string;
+}
+
+// Command lines (klyro-sh/klyro#256): a session's start and resume, and the one-shot ask.
+
+/** What a session start passes its runtime; the runtime adds its own settings (its command, and its own options). */
+export interface LaunchInput {
+  readonly name: string;
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly settingsFile: string;
+  readonly pluginDir: string | null;
+  readonly appendSystemPrompt: string | null;
+}
+
+/** A session's argv read back (`parseLaunchArgs`): `LaunchInput`'s fields, its program and the runtime's own options. */
+export interface ParsedLaunch {
+  readonly program: string;
+  readonly name: string;
+  readonly model: string | null;
+  readonly effort: string | null;
+  /** Null when the argv names none; a launch record check refuses that. */
+  readonly settingsFile: string | null;
+  readonly pluginDir: string | null;
+  readonly appendSystemPrompt: string | null;
+  /** Every key of the runtime's `launchOptions()`, null when the argv leaves it out. */
+  readonly options: Readonly<Record<string, string | null>>;
+}
+
+/** A one-shot ask: one prompt, no tools, no saved session. */
+export interface AskInput {
+  readonly prompt: string;
+  readonly model: string | null;
+  readonly env: Readonly<Record<string, string>>;
+  readonly timeoutMs: number;
+}
+
+export type AskResult = { readonly ok: true; readonly reply: string } | { readonly ok: false; readonly error: string };
+
+/** The command-line members every runtime has (klyro-sh/klyro#256). */
+export interface RuntimeCommandLines {
+  /** The command and its options, without the prompt: what the launch record stores as `argv`. */
+  launchArgs(input: LaunchInput): string[];
+  /** What follows the argv to pass the first prompt. */
+  promptArgs(prompt: string): string[];
+  /** The inverse of `launchArgs`; undefined for any argv it would not build. */
+  parseLaunchArgs(argv: readonly string[]): ParsedLaunch | undefined;
+  /** Only on a runtime with the `resume` capability: the argv that resumes a conversation. */
+  resumeArgs?(argv: readonly string[], conversationId: string): string[];
+  /** Runs one prompt to a reply. Its error names the command, the exit code and stderr's last line, never an env value. */
+  ask(run: Runner, input: AskInput): Promise<AskResult>;
+  /** The runtime's own settings its argv carries, as `parseLaunchArgs` returns them in `options`. */
+  launchOptions(): Readonly<Record<string, string | null>>;
 }

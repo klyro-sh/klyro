@@ -230,7 +230,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
   const restartWith: { outcome: ResumeOutcome | Error } = { outcome: { kind: "started", startedAt: "2026-12-10T12:00:00.000Z" } };
   const resumeStarts: string[] = [];
   const resumeStartWith: { result: { fail: string } | { start: ResumeStart } } = {
-    result: { start: { argv: ["claude", "--resume", "11111111-1111-4111-8111-111111111111"], cwd: "/w", env: { A: "1" }, prompt: "restore prompt" } },
+    result: { start: { runtime: "claude-code", argv: ["claude", "--resume", "11111111-1111-4111-8111-111111111111"], cwd: "/w", env: { A: "1" }, prompt: "restore prompt" } },
   };
   const deps = (dryRun = false): ClerkDeps => ({
       tracks: {
@@ -1267,7 +1267,7 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
         name: WORKER,
         startedAt: new Date(w.t0 - 60 * MIN).toISOString(),
         expectRunAt: RUN_AT,
-        start: { argv: ["claude", "--resume", "11111111-1111-4111-8111-111111111111"], cwd: "/w", env: { A: "1" }, prompt: restartPrompt("overloaded") },
+        start: { runtime: "claude-code", argv: ["claude", "--resume", "11111111-1111-4111-8111-111111111111"], cwd: "/w", env: { A: "1" }, prompt: restartPrompt("overloaded") },
       },
     ]);
     const s = await w.state();

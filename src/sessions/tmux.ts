@@ -2,17 +2,24 @@ import { randomBytes } from "node:crypto";
 import type { Clock } from "../clock.js";
 import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
+import { INHERITED_ENV_PREFIXES } from "../runtimes/index.js";
+
+/** The owner's tmux pointers, by exact name: `TMUX_TMPDIR` and the like stay. */
+const TMUX_POINTERS: ReadonlySet<string> = new Set(["TMUX", "TMUX_PANE"]);
 
 /**
- * Variables a Klyro session must not inherit: Claude Code's own (a session
- * started from inside Claude Code would otherwise take it for its parent,
- * share its session id or messaging socket, or refuse to start as nested)
- * and the owner's tmux pointers.
+ * Variables a Klyro session must not inherit: each runtime's own (for Claude
+ * Code, a session started from inside Claude Code would otherwise take it
+ * for its parent, share its session id or messaging socket, or refuse to
+ * start as nested; src/runtimes/index.ts `INHERITED_ENV_PREFIXES`) and the
+ * owner's tmux pointers.
  */
-const INHERITED = /^(CLAUDE|TMUX$|TMUX_PANE$)/;
+function inherited(name: string): boolean {
+  return TMUX_POINTERS.has(name) || INHERITED_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
 
 export function sessionEnv(env: Env): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined && !INHERITED.test(key)));
+  return Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined && !inherited(key)));
 }
 
 /**
@@ -79,7 +86,7 @@ export class Tmux {
     if (shown.code !== 0) return; // no server yet: it starts with the clean environment
     for (const line of shown.stdout.split("\n")) {
       const name = line.replace(/^-/, "").split("=")[0] ?? "";
-      if (name !== "" && INHERITED.test(name)) await this.tmux(["set-environment", "-g", "-u", name]);
+      if (name !== "" && inherited(name)) await this.tmux(["set-environment", "-g", "-u", name]);
     }
   }
 

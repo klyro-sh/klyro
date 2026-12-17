@@ -2,7 +2,7 @@ import { join, sep } from "node:path";
 import { z } from "zod";
 import type { Runner } from "../exec.js";
 import { parseTicketRef, ticketPathSegments } from "../refs.js";
-import { DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
+import { type AgentRuntime, DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
 import { TRIAGE_SESSION } from "../triage-cost.js";
 import { Workspaces } from "./git.js";
 import { ROLES, type SessionRecord } from "./registry.js";
@@ -37,10 +37,15 @@ export type LaunchRecord = z.infer<typeof launchRecordSchema>;
 export interface LaunchCurrent {
   /** The runtime id the record's role uses now (`roleRuntime`). */
   readonly runtime: string;
+  /**
+   * That runtime, which reads the record's argv. Never one resolved from the
+   * record's own `runtime`: that is the untrusted input being checked.
+   */
+  readonly parser: Pick<AgentRuntime, "parseLaunchArgs">;
   /** That runtime's command (`runtimes.<id>.command`). */
   readonly command: string;
-  /** That runtime's `runtimes.<id>.permissionMode`. */
-  readonly permissionMode: string | null;
+  /** That runtime's own settings its argv carries (`launchOptions()`), such as Claude Code's permission mode. */
+  readonly options: Readonly<Record<string, string | null>>;
   /** Whether a start of this role now would turn the Bash sandbox on. */
   readonly sandbox: boolean;
   /** The sha256 of `settingsBytes(sessionSettingsJson(…))` now. */
@@ -69,10 +74,6 @@ export const LAUNCH_MISMATCH = "its launch record does not match how Klyro start
 export const SETTINGS_CHANGED = "its settings file is missing or changed since it started";
 export const LOOSER = "its permissions are looser than the current config; start it again";
 
-/** The flags `launch` passes, in its order. */
-const FLAGS = ["--name", "--model", "--effort", "--permission-mode", "--plugin-dir", "--settings", "--append-system-prompt"] as const;
-type Flag = (typeof FLAGS)[number];
-
 /** `Workspaces.worktreePath` runs no program; this runner is never called. */
 const noRun: Runner = () => Promise.reject(new Error("no program runs while a launch record is checked"));
 
@@ -93,29 +94,18 @@ export function checkLaunchRecord(record: LaunchRecord, registryRecord: SessionR
 
 function check(record: LaunchRecord, registryRecord: SessionRecord, current: LaunchCurrent): LaunchCheck {
   const mismatch = refuse(LAUNCH_MISMATCH);
-  // 1. The runtime, even when the record's id still resolves, and its program.
+  // 1. The runtime, even when the record's id still resolves.
   if ((record.runtime ?? DEFAULT_RUNTIME_ID) !== current.runtime) return mismatch;
-  const [program, ...rest] = record.argv;
-  if (program !== current.command) return mismatch;
-  // 2. Known flags as pairs, each once, in launch's order, with --name.
-  if (rest.length % 2 !== 0) return mismatch;
-  const flags = new Map<Flag, string>();
-  let last = -1;
-  for (let i = 0; i < rest.length; i += 2) {
-    const flag = rest[i] as Flag;
-    const value = rest[i + 1];
-    const at = FLAGS.indexOf(flag);
-    if (at <= last || value === undefined) return mismatch;
-    if (value.startsWith("-") && flag !== "--append-system-prompt") return mismatch;
-    flags.set(flag, value);
-    last = at;
-  }
-  const name = flags.get("--name");
-  if (name === undefined) return mismatch;
-  // 3. The role.
+  // 2. The argv as that runtime builds it: its known options, each once, in its order, with a name.
+  const parsed = current.parser.parseLaunchArgs(record.argv);
+  if (parsed === undefined) return mismatch;
+  // 3. Its program.
+  if (parsed.program !== current.command) return mismatch;
+  const { name } = parsed;
+  // 4. The role.
   const { role } = registryRecord;
   if (!(ROLES as readonly string[]).includes(role)) return mismatch;
-  // 4. The name Klyro derives for the role and ref, and 5. the folder.
+  // 5. The name Klyro derives for the role and ref, and 6. the folder.
   let cwd: string;
   if (role === "triage") {
     if (registryRecord.name !== TRIAGE_SESSION || registryRecord.ref !== "friction") return mismatch;
@@ -130,16 +120,16 @@ function check(record: LaunchRecord, registryRecord: SessionRecord, current: Lau
   }
   if (record.cwd !== cwd || registryRecord.cwd !== cwd) return mismatch;
   if (role === "worker" ? registryRecord.worktree?.path !== cwd : registryRecord.worktree !== undefined) return mismatch;
-  // 6. --name.
+  // 7. Its name.
   if (name !== registryRecord.name) return mismatch;
-  // 7. --plugin-dir: the shipped folder or one generated copy.
-  const plugin = flags.get("--plugin-dir");
-  const generated = plugin !== undefined && isGeneratedPlugin(plugin, current.stateDir);
-  if (plugin !== undefined && plugin !== current.shippedPluginDir && !generated) return mismatch;
+  // 8. Its plugin folder: the shipped folder or one generated copy.
+  const plugin = parsed.pluginDir;
+  const generated = plugin !== null && isGeneratedPlugin(plugin, current.stateDir);
+  if (plugin !== null && plugin !== current.shippedPluginDir && !generated) return mismatch;
   if (registryRecord.plugin !== (generated ? plugin : undefined)) return mismatch;
-  // 8. --settings.
-  if (flags.get("--settings") !== settingsFile(current.stateDir, name)) return mismatch;
-  // 9. Exactly the variables launch sets.
+  // 9. Its settings file.
+  if (parsed.settingsFile !== settingsFile(current.stateDir, name)) return mismatch;
+  // 10. Exactly the variables launch sets.
   const env: Record<string, string> = {
     KLYRO_SESSION: registryRecord.name,
     KLYRO_ROLE: role,
@@ -155,18 +145,24 @@ function check(record: LaunchRecord, registryRecord: SessionRecord, current: Lau
   if (current.settingsFileSha256 !== record.settingsSha256) return refuse(SETTINGS_CHANGED);
 
   // The owner's stricter config wins.
-  const value = (flag: Flag) => flags.get(flag) ?? null;
   if (
-    value("--permission-mode") !== current.permissionMode ||
+    !sameOptions(parsed.options, current.options) ||
     (current.sandbox && !record.sandbox) ||
     current.settingsSha256 !== record.settingsSha256 ||
-    value("--plugin-dir") !== current.pluginDir ||
-    !ownerPair(value("--model"), value("--effort"), current) ||
-    value("--append-system-prompt") !== current.appendSystemPrompt
+    parsed.pluginDir !== current.pluginDir ||
+    !ownerPair(parsed.model, parsed.effort, current) ||
+    parsed.appendSystemPrompt !== current.appendSystemPrompt
   ) {
     return refuse(LOOSER);
   }
   return { ok: true };
+}
+
+/** Whether two option sets agree in every key either has, a missing key counted as null. */
+function sameOptions(a: Readonly<Record<string, string | null>>, b: Readonly<Record<string, string | null>>): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  const at = (options: Readonly<Record<string, string | null>>, key: string) => (Object.hasOwn(options, key) ? (options[key] ?? null) : null);
+  return [...keys].every((key) => at(a, key) === at(b, key));
 }
 
 /** Whether a launch's model and effort are the role's pair now, or a worker's small pair now. */

@@ -1,5 +1,6 @@
 import type { Env } from "../paths.js";
 import type { Runner } from "../exec.js";
+import type { AgentRuntime } from "../runtimes/types.js";
 import type { BlindPick, Decision } from "./model.js";
 
 /** How long the second agent may think. */
@@ -45,35 +46,22 @@ export function parseBlindReply(reply: string, decision: Decision): BlindPick {
 export interface BlindPickDeps {
   readonly run: Runner;
   readonly env: Env;
-  /** The Claude Code CLI: the command of the blind pick's runtime (`runtimes.<id>.command`, src/runtimes/index.ts). */
-  readonly claude: string;
+  /** The blind pick's runtime (`inbox.blindPickRuntime`, src/runtimes/index.ts), which runs the one-shot ask. */
+  readonly runtime: Pick<AgentRuntime, "ask">;
   readonly model: string | null;
 }
 
 /**
- * Asks a fresh Claude, with no tools, no MCP servers, no skills and no saved
- * session, to pick. It runs outside any Klyro session's environment so
- * Klyro's plugin hooks stay out of it.
+ * Asks a fresh agent, through its runtime's one-shot ask (no tools, no MCP
+ * servers, no skills and no saved session), to pick. It runs outside any
+ * Klyro session's environment so Klyro's plugin hooks stay out of it.
  */
 export async function runBlindPick(decision: Decision, deps: BlindPickDeps): Promise<BlindPick> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(deps.env)) {
     if (value !== undefined && !name.startsWith("KLYRO_SESSION") && name !== "KLYRO_ROLE" && name !== "KLYRO_REF") env[name] = value;
   }
-  const args = [
-    "-p",
-    "--tools",
-    "",
-    "--strict-mcp-config",
-    "--disable-slash-commands",
-    "--no-session-persistence",
-    ...(deps.model !== null ? ["--model", deps.model] : []),
-    "--",
-    blindPrompt(decision),
-  ];
-  const result = await deps.run(deps.claude, args, { timeoutMs: BLIND_TIMEOUT_MS, env, input: "" });
-  if (result.code !== 0) {
-    return { state: "failed", error: `${deps.claude} exited ${result.code}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`.slice(0, 500) };
-  }
-  return parseBlindReply(result.stdout, decision);
+  const result = await deps.runtime.ask(deps.run, { prompt: blindPrompt(decision), model: deps.model, env, timeoutMs: BLIND_TIMEOUT_MS });
+  if (!result.ok) return { state: "failed", error: result.error };
+  return parseBlindReply(result.reply, decision);
 }

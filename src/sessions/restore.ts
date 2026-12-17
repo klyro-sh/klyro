@@ -8,10 +8,11 @@ import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError } from "../lock.js";
 import { safeText } from "../text.js";
 import { parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
+import { DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
 import type { TrackService } from "../tracks/service.js";
 import { parseTranscriptLine, projectFolderName } from "../transcripts.js";
 import { type ActivityRecord, readActivity } from "./activity.js";
-import { checkLaunchRecord, type LaunchRecord, launchRecordSchema } from "./launch-record.js";
+import { checkLaunchRecord, LAUNCH_MISMATCH, type LaunchRecord, launchRecordSchema } from "./launch-record.js";
 import type { SessionRecord } from "./registry.js";
 import { exitedFile, launchRecordFile, readExited, type ResumeStart, type SessionService, type SessionView } from "./service.js";
 
@@ -50,7 +51,7 @@ export type TrackReader = Pick<TrackService, "readAll">;
 type TrackResults = Awaited<ReturnType<TrackReader["readAll"]>>;
 
 export interface RestoreDeps {
-  readonly sessions: Pick<SessionService, "list" | "resume" | "launchCurrent" | "sandboxSupport" | "projectsDir" | "stateDir">;
+  readonly sessions: Pick<SessionService, "list" | "resume" | "launchCurrent" | "runtimeOf" | "sandboxSupport" | "projectsDir" | "stateDir">;
   /** Created only when a candidate is left after the local skips. */
   readonly tracks: () => Promise<TrackReader>;
   readonly clock: Clock;
@@ -313,16 +314,21 @@ export class SessionRestore {
       return fail((error as Error).message);
     }
     if (!check.ok) return fail(check.reason);
+    // The check passed, so the record's runtime id is the role's runtime now, and it resolves.
+    const runtimeId = launch.runtime ?? DEFAULT_RUNTIME_ID;
+    const runtime = sessions.runtimeOf(runtimeId);
     // 5. Its plugin folder.
-    const pluginAt = launch.argv.indexOf("--plugin-dir");
-    const plugin = pluginAt === -1 ? undefined : launch.argv[pluginAt + 1];
-    if (plugin !== undefined && !(await isDirectory(plugin))) return fail("its plugin folder is gone");
-    // 6. Its own conversation.
+    const parsed = runtime.parseLaunchArgs(launch.argv);
+    if (parsed === undefined) return fail(LAUNCH_MISMATCH);
+    if (parsed.pluginDir !== null && !(await isDirectory(parsed.pluginDir))) return fail("its plugin folder is gone");
+    // 6. Its runtime can resume a conversation.
+    if (runtime.resumeArgs === undefined) return fail(`its runtime ${runtimeId} cannot resume a session`);
+    // 7. Its own conversation.
     const conversation = await this.conversation(record);
     if ("fail" in conversation) return conversation;
     const role = record.role === "worker" ? "worker" : "manager";
     return {
-      start: { argv: [...launch.argv, "--resume", conversation.id], cwd: launch.cwd, env: { ...launch.env }, prompt: RESTORE_PROMPT[role] },
+      start: { runtime: runtimeId, argv: runtime.resumeArgs(launch.argv, conversation.id), cwd: launch.cwd, env: { ...launch.env }, prompt: RESTORE_PROMPT[role] },
     };
   }
 

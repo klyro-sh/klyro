@@ -1,0 +1,97 @@
+import type { Runner } from "../../exec.js";
+import type { AskInput, AskResult, LaunchInput, ParsedLaunch } from "../types.js";
+
+/**
+ * Claude Code's command lines: a session's start and resume, and the one-shot
+ * ask. The only place outside this folder's index that knows Claude Code's
+ * flags; the session service, restore, the launch-record check and the blind
+ * pick ask the runtime for them.
+ */
+
+/** The flags `launchArgs` passes, in its order. */
+const LAUNCH_FLAGS = ["--name", "--model", "--effort", "--permission-mode", "--plugin-dir", "--settings", "--append-system-prompt"] as const;
+type LaunchFlag = (typeof LAUNCH_FLAGS)[number];
+
+/** Variable-name prefixes a session must not inherit from Klyro's own environment: Claude Code's own markers. */
+export const CLAUDE_CODE_INHERITED_ENV_PREFIXES: readonly string[] = ["CLAUDE"];
+
+/** A session's command and options, without the prompt: what the launch record stores as `argv`. */
+export function claudeLaunchArgs(command: string, permissionMode: string | null, input: LaunchInput): string[] {
+  return [
+    command,
+    "--name",
+    input.name,
+    ...(input.model !== null ? ["--model", input.model] : []),
+    ...(input.effort !== null ? ["--effort", input.effort] : []),
+    ...(permissionMode !== null ? ["--permission-mode", permissionMode] : []),
+    ...(input.pluginDir !== null ? ["--plugin-dir", input.pluginDir] : []),
+    "--settings",
+    input.settingsFile,
+    ...(input.appendSystemPrompt !== null ? ["--append-system-prompt", input.appendSystemPrompt] : []),
+  ];
+}
+
+/** `--` ends the options, so a prompt that starts with `-` stays a prompt. */
+export function claudePromptArgs(prompt: string): string[] {
+  return ["--", prompt];
+}
+
+/**
+ * The inverse of `claudeLaunchArgs`: undefined for an argv it would not
+ * build. Known flags as pairs, each once, in its order, with `--name`; no
+ * value but `--append-system-prompt`'s may start with `-`.
+ */
+export function claudeParseLaunchArgs(argv: readonly string[]): ParsedLaunch | undefined {
+  const [program, ...rest] = argv;
+  if (program === undefined || rest.length % 2 !== 0) return undefined;
+  const flags = new Map<LaunchFlag, string>();
+  let last = -1;
+  for (let i = 0; i < rest.length; i += 2) {
+    const flag = rest[i] as LaunchFlag;
+    const value = rest[i + 1];
+    const at = LAUNCH_FLAGS.indexOf(flag);
+    if (at <= last || value === undefined) return undefined;
+    if (value.startsWith("-") && flag !== "--append-system-prompt") return undefined;
+    flags.set(flag, value);
+    last = at;
+  }
+  const name = flags.get("--name");
+  const settingsFile = flags.get("--settings");
+  if (name === undefined) return undefined;
+  const value = (flag: LaunchFlag) => flags.get(flag) ?? null;
+  return {
+    program,
+    name,
+    model: value("--model"),
+    effort: value("--effort"),
+    // A record without --settings parses; the check refuses it, as the settings file it names is Klyro's.
+    settingsFile: settingsFile ?? null,
+    pluginDir: value("--plugin-dir"),
+    appendSystemPrompt: value("--append-system-prompt"),
+    options: { permissionMode: value("--permission-mode") },
+  };
+}
+
+/** A session's argv with its own conversation resumed. */
+export function claudeResumeArgs(argv: readonly string[], conversationId: string): string[] {
+  return [...argv, "--resume", conversationId];
+}
+
+/** A fresh Claude Code run with no tools, no MCP servers, no skills and no saved session, answering one prompt. */
+export async function claudeAsk(command: string, run: Runner, input: AskInput): Promise<AskResult> {
+  const args = [
+    "-p",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--no-session-persistence",
+    ...(input.model !== null ? ["--model", input.model] : []),
+    ...claudePromptArgs(input.prompt),
+  ];
+  const result = await run(command, args, { timeoutMs: input.timeoutMs, env: { ...input.env }, input: "" });
+  if (result.code !== 0) {
+    return { ok: false, error: `${command} exited ${result.code}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`.slice(0, 500) };
+  }
+  return { ok: true, reply: result.stdout };
+}

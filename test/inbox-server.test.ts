@@ -14,7 +14,8 @@ import type { RunOptions } from "../src/exec.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
-import { loadConfig } from "../src/config.js";
+import { loadConfig, parseConfig } from "../src/config.js";
+import { resolveRuntime } from "../src/runtimes/index.js";
 import { SettingsService } from "../src/settings.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { rolesView } from "../src/roles.js";
@@ -407,13 +408,24 @@ describe("blind pick", () => {
         return { code: 0, stdout: "PICK: disk\nREASON: Offline use matters.\n", stderr: "" };
       },
       env: { PATH: "/bin", KLYRO_SESSION: "s", KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1", HOME: "/h" },
-      claude: "claude",
+      runtime: resolveRuntime(parseConfig({}), "claude-code"),
       model: "sonnet",
     });
     expect(pick).toEqual({ state: "done", picked: "disk", reason: "Offline use matters." });
     expect(seen?.args.slice(0, 9)).toEqual(["-p", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--model", "sonnet", "--"]);
     expect(seen?.options?.env).toEqual({ PATH: "/bin", HOME: "/h" });
     expect(seen?.options?.input).toBe("");
+  });
+
+  it("fails with the command, its exit code and stderr's last line when the runtime's ask exits non-zero", async () => {
+    const d = await decision();
+    const pick = await runBlindPick(d, {
+      run: async () => ({ code: 2, stdout: "", stderr: "starting\nnot signed in\n" }),
+      env: { PATH: "/bin", SECRET_TOKEN: "abc123" },
+      runtime: resolveRuntime(parseConfig({}), "claude-code"),
+      model: null,
+    });
+    expect(pick).toEqual({ state: "failed", error: "claude exited 2: not signed in" });
   });
 });
 

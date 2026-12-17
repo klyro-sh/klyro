@@ -1,4 +1,7 @@
 import { type AgentRuntime, RUNTIME_CAPABILITIES } from "../types.js";
+import { claudeAsk, claudeLaunchArgs, claudeParseLaunchArgs, claudePromptArgs, claudeResumeArgs } from "./argv.js";
+
+export { CLAUDE_CODE_INHERITED_ENV_PREFIXES } from "./argv.js";
 
 /** Claude Code's `--permission-mode` choices. */
 export const PERMISSION_MODES = ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"] as const;
@@ -32,5 +35,20 @@ const CAPABILITIES: ReadonlySet<(typeof RUNTIME_CAPABILITIES)[number]> = new Set
 
 /** The `claude-code` runtime under `id`, with its resolved settings. */
 export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): ClaudeCodeRuntime {
-  return { id, kind: "claude-code", capabilities: CAPABILITIES, command: settings.command, permissionMode: settings.permissionMode, plugin: settings.plugin };
+  const { command, permissionMode } = settings;
+  return {
+    id,
+    kind: "claude-code",
+    capabilities: CAPABILITIES,
+    command,
+    permissionMode,
+    plugin: settings.plugin,
+    // Command lines (klyro-sh/klyro#256), in src/runtimes/claude-code/argv.ts.
+    launchArgs: (input) => claudeLaunchArgs(command, permissionMode, input),
+    promptArgs: claudePromptArgs,
+    parseLaunchArgs: claudeParseLaunchArgs,
+    resumeArgs: claudeResumeArgs,
+    ask: (run, input) => claudeAsk(command, run, input),
+    launchOptions: () => ({ permissionMode }),
+  };
 }

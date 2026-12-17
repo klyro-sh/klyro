@@ -11,7 +11,7 @@ import { SessionService, type SessionServiceDeps, TRIAGE_SESSION, type TmuxHost,
 import { workerFetch, workerPush } from "../src/commands/sessions.js";
 import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
 import { wasSentByKlyro } from "../src/away.js";
-import { Tmux, type NewSessionOptions, type TmuxSession } from "../src/sessions/tmux.js";
+import { sessionEnv, Tmux, type NewSessionOptions, type TmuxSession } from "../src/sessions/tmux.js";
 import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -82,6 +82,17 @@ describe("Tmux", () => {
     ]);
     const created = calls.find((c) => c.args[2] === "new-session")?.args ?? [];
     expect(created.slice(created.indexOf("-e"), created.indexOf("--"))).toEqual(["-e", "PATH=/opt/bin:/bin"]);
+  });
+
+  it("drops the runtimes' and tmux's own variables by prefix and exact name, and keeps TMUX_TMPDIR and PATH", () => {
+    const env = { PATH: "/bin", TMUX_TMPDIR: "/tmp/t", CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", TMUX: "/tmp/x,1,0", TMUX_PANE: "%1", HOME: "/h" };
+    expect(Object.keys(sessionEnv(env)).sort()).toEqual(["HOME", "PATH", "TMUX_TMPDIR"]);
+  });
+
+  it("unsets a CLAUDECODE server variable and leaves PATH and TMUX_TMPDIR", async () => {
+    const { run, calls } = fakeRunner((_p, args) => (args[2] === "show-environment" ? { code: 0, stdout: "PATH=/bin\nCLAUDECODE=1\nTMUX_TMPDIR=/tmp/t\n" } : { code: 0 }));
+    await new Tmux(run, new FakeClock(), {}).newSession({ name: "s", cwd: "/", command: ["true"] });
+    expect(calls.filter((c) => c.args[2] === "set-environment").map((c) => c.args.slice(2))).toEqual([["set-environment", "-g", "-u", "CLAUDECODE"]]);
   });
 
   it("ends the session again when it cannot be set up", async () => {
