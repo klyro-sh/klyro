@@ -40,6 +40,7 @@ interface ScreenshotsModule {
   pickShots(dir: string, names: readonly string[], maxBytes?: number): Promise<{ picked: string[]; refused: string[] }>;
   stableShot(take: () => Promise<Uint8Array>): Promise<{ shot: Uint8Array; stable: boolean }>;
   shotProblem(entry: string, bytes: Uint8Array): string | undefined;
+  baselineError(rel: string, bytes: Uint8Array): string | undefined;
   staleShots(entries: readonly string[] | undefined, names: readonly string[]): string[];
   outFiles(name: string, outcome: Outcome): string[];
   unshotPaths(shotPaths: readonly string[], checked: readonly string[]): string[];
@@ -255,6 +256,14 @@ describe("shot names and where shots run", () => {
     expect(shots.screenshotsCompared("darwin", { GITHUB_ACTIONS: "true" })).toBe(false);
     expect(shots.screenshotsCompared("linux", {})).toBe(false);
     expect(shots.screenshotsCompared("linux", { GITHUB_ACTIONS: "false" })).toBe(false);
+  });
+
+  it("names a baseline that does not decode", () => {
+    const rel = "web/e2e/screenshots/now-dark-768.png";
+    expect(shots.baselineError(rel, png.encodePng(image(2, 2)))).toBeUndefined();
+    expect(shots.baselineError(rel, Buffer.from("not a png"))).toBe(
+      "webcheck: web/e2e/screenshots/now-dark-768.png is not a usable PNG (not a PNG); delete it or replace it with ./zuke webshots",
+    );
   });
 
   it("lists a shot path the run does not check", () => {

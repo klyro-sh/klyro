@@ -123,6 +123,16 @@ export function summaryMarkdown(results: readonly ShotResult[], chrome: string):
   ].join("\n");
 }
 
+/** The error that names a baseline which does not decode, so the run says which file to fix; undefined when it decodes. */
+export function baselineError(rel: string, bytes: Uint8Array): string | undefined {
+  try {
+    decodePng(bytes);
+    return undefined;
+  } catch (error) {
+    return `webcheck: ${rel} is not a usable PNG (${error instanceof Error ? error.message : String(error)}); delete it or replace it with ./zuke webshots`;
+  }
+}
+
 /** The width a shot name ends in, such as 768 for `now-dark-768`. */
 function nameWidth(name: string): number {
   return Number(/-(\d+)$/.exec(name)?.[1] ?? Number.NaN);

@@ -28,6 +28,7 @@ import { CLOCK, FIXTURES } from "./fixtures.ts";
 import { axeCheck, clipped, escapes, headerWraps, overlap, pageScroll, type Problem } from "./page-checks.ts";
 import {
   appendSummary,
+  baselineError,
   comparePng,
   expectedShots,
   OUT_DIR,
@@ -343,6 +344,8 @@ async function recordShot(path: string, theme: Theme, width: number, taken: { sh
       detail = "no baseline";
       problem = `no baseline ${rel}`;
     } else {
+      const unusable = baselineError(rel, baseline);
+      if (unusable !== undefined) throw new Error(unusable);
       const result = comparePng(taken.shot, baseline);
       if (result.kind === "same") {
         outcome = "same";
