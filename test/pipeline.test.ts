@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
-import { createClerk } from "../src/context.js";
+import { clerkScreens, createClerk } from "../src/context.js";
 import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue } from "../src/github/issues.js";
@@ -4407,13 +4407,12 @@ describe("check runs from the owner's Klyro GitHub App", () => {
     });
 
     it("gives the clerk each role's runtime's screen reader and name when createClerk builds it", async () => {
-      const paths = await tempPaths();
-      await mkdir(paths.configDir, { recursive: true });
-      await writeFile(paths.configFile, JSON.stringify({}));
-      const gh = new FakeGitHub();
-      const clerk = await createClerk({ env: { GITHUB_TOKEN: "t" }, paths, run: fakeRunner(() => undefined).run, github: { fetch: gh.fetch, throttle: false }, clock: new FakeClock() });
-      const screens = (clerk as unknown as { deps: ClerkDeps }).deps.screens;
-      for (const role of ["worker", "manager"] as const) expect(screens?.(role)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code" });
+      // createClerk passes clerkScreens(config) as its screens (src/context.ts).
+      const screens = clerkScreens(parseConfig({}));
+      for (const role of ["worker", "manager", "triage"] as const) expect(screens(role)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code" });
+      const source = await readFile(join(import.meta.dirname, "..", "src", "context.ts"), "utf8");
+      const built = source.slice(source.indexOf("export async function createClerk("), source.indexOf("export function clerkScreens("));
+      expect(built).toContain("screens: clerkScreens(config),");
     });
 
     it("reads the App's runs from github.checksApp.id when createClerk builds it", async () => {

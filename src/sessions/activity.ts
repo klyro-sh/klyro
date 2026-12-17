@@ -3,7 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
-import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
+import { DEFAULT_SCREEN_READER } from "../runtimes/default-screen.js";
 import type { ScreenReader } from "../runtimes/types.js";
 import { lastEntryAt } from "../transcripts.js";
 import type { ActivityJson } from "../web/shared.js";

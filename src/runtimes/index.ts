@@ -1,7 +1,6 @@
 import { type KlyroConfig, runtimeEntries } from "../config.js";
 import { CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeRuntime, type ClaudeCodeSettings, claudeCodeRuntime } from "./claude-code/index.js";
 import { inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
-import { CLAUDE_CODE_SCREEN } from "./claude-code/screen.js";
 import type { RuntimeKind, ScreenReader } from "./types.js";
 
 export {
@@ -74,5 +73,4 @@ export function screenReaderFor(config: KlyroConfig, role: "manager" | "worker" 
   return resolveRuntime(config, roleRuntime(config, role)).screen;
 }
 
-/** The `claude-code` kind's screen reader, for a caller that passes no reader of its own. */
-export const DEFAULT_SCREEN_READER: ScreenReader = CLAUDE_CODE_SCREEN;
+export { DEFAULT_SCREEN_READER } from "./default-screen.js";

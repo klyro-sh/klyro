@@ -17,7 +17,7 @@ import { budgetTarget } from "./github/budget.js";
 import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
 import { putLinked } from "./github/linked-cache.js";
 import { fetchReviewDetail } from "./github/review-panel.js";
-import { Clerk } from "./pipeline/clerk.js";
+import { Clerk, type ClerkDeps } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
 import { ClerkStateStore, healthStalls } from "./pipeline/state.js";
@@ -524,12 +524,17 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     clock,
     watchdog: config.watchdog,
     // Each role's runtime reads its sessions' screens and names itself in owner texts.
-    screens: (role) => ({ reader: screenReaderFor(config, role), runtimeName: resolveRuntime(config, roleRuntime(config, role)).displayName }),
+    screens: clerkScreens(config),
     checksApp: config.github.checksApp.id,
     sensitivePaths: config.sensitivePaths,
     budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),
   });
+}
+
+/** Each role's runtime's screen reader and display name, as the clerk and its stall watchdog read sessions with them. */
+export function clerkScreens(config: KlyroConfig): NonNullable<ClerkDeps["screens"]> {
+  return (role) => ({ reader: screenReaderFor(config, role), runtimeName: resolveRuntime(config, roleRuntime(config, role)).displayName });
 }
 
 /** The janitor, with the sessions and the clerk's last read of the tickets; it needs no GitHub sign-in. */

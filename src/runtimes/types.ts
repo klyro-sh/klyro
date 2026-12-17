@@ -126,9 +126,11 @@ export interface ScreenReader {
   menuOptions(screen: string): number[];
   /**
    * The text typed and not sent in the input box (styled screen); never stored, shown or sent.
-   * Returns undefined only when the reader found the input box and it holds nothing typed.
-   * A reader that cannot tell returns a non-empty string, so every guarded path holds back.
-   * (The claude-code reader keeps today's undefined when it finds no box; see Accepted edge cases.)
+   * Returns undefined when the input box holds nothing typed, and when the reader is sure
+   * no input box can hold typed text on this screen. A reader that cannot tell returns a
+   * non-empty string, so every guarded path holds back. The claude-code reader returns
+   * undefined when it finds no box: Claude Code always draws the box on a running session
+   * (see `typedPromptText` in src/runtimes/claude-code/screen.ts).
    */
   typedText(screen: string): string | undefined;
   /** Whether the input box shows a menu, not typed text. */

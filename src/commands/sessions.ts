@@ -12,7 +12,6 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
 import { type Role, SessionRegistry } from "../sessions/registry.js";
 import { SessionError, type SessionView } from "../sessions/service.js";
-import { screenReaderFor } from "../runtimes/index.js";
 import { activityText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import { COMPACT_DONE_LINE, compactWaitPending, readWait, recordWait, sendOnce, WAIT_KINDS, waitLock, type Wait, type WaitKind } from "../sessions/wait.js";
@@ -208,9 +207,7 @@ async function resumeWait(deps: ContextDeps, name: string, at: number): Promise<
   if (activity?.event === "prompt" && Date.parse(activity.at) > wait.compactedAt) return;
   const service = await createSessionService(deps);
   const screen = await service.readScreen(name, { styles: true });
-  if (screen === undefined) return;
-  const { config } = await loadConfig(deps.paths.configFile);
-  if (screenReaderFor(config, "worker").typedText(screen) !== undefined) return;
+  if (screen === undefined || (await service.screenReaderOf(name)).typedText(screen) !== undefined) return;
   try {
     await sendOnce(deps.paths.stateDir, name, at, clock.now(), due, () => service.send(name, COMPACT_DONE_LINE), waitLock(clock));
   } catch (error) {

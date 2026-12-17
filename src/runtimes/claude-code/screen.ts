@@ -128,7 +128,9 @@ function boxText(screen: string, box: { readonly top: number; readonly bottom: n
 /**
  * The text typed and not sent in the input box, or undefined for an empty
  * box, Claude Code's placeholder, dim suggestion text or a menu option. Used
- * only to decide: it is never stored, shown or sent.
+ * only to decide: it is never stored, shown or sent. Undefined also when no
+ * box is found: Claude Code always draws the box on a running session, and
+ * every guarded caller already refuses when the screen cannot be read.
  */
 export function typedPromptText(screen: string): string | undefined {
   const box = promptBox(screen);
