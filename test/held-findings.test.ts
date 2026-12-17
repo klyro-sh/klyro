@@ -17,11 +17,14 @@ import {
   findingQuestionId,
   findingStuckPull,
   findingStuckText,
+  findingLookup,
+  findingStateFor,
   findingThreadFor,
   type HeldFinding,
   heldFindings,
   parseFindingQuestionId,
   recordAcceptedFinding,
+  reviewerStates,
   signedMention,
 } from "../src/pipeline/held-findings.js";
 import { ClerkStateStore, SENT_RETENTION_MS } from "../src/pipeline/state.js";
@@ -78,6 +81,7 @@ const read = (comments: FindingComment[] = [root(), contest(1), outcome("upheld"
   headSha: HEAD,
   changesReviews: [{ author: BOT, bot: true, commit: HEAD, at: at(2) }],
   threads: [thread(comments, threadExtra)],
+  comments: [],
   ...extra,
 });
 
@@ -135,7 +139,208 @@ describe("findingThreadFor", () => {
   });
 });
 
+/*
+ * A finding with no thread: the AI reviewer's own PR comment, with its hidden
+ * state block as `@zuke/ai` 2.19.0 writes it (state.js:111-114:
+ * `<!-- zuke-ai-state[@<base64 name>]:<base64 JSON> -->`), its marker as the
+ * whole first line (hosts/types.js:64-80) and its Commands panel
+ * (report.js:254-271). The format is internal to that package; these fixtures
+ * pin it by hand, so an upgrade that changes it fails here.
+ */
+const SID = "9k2m";
+const GENERAL = "General review";
+const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+const STORED = { id: SID, title: "T", severity: "high", status: "upheld", file: "src/a.ts", rationale: "R" };
+const block = (findings: unknown, tag?: string) => `<!-- zuke-ai-state${tag === undefined ? "" : `@${b64(tag)}`}:${b64(JSON.stringify({ findings }))} -->`;
+const COMMANDS = [
+  "<details><summary>Commands</summary>",
+  "",
+  "| Say | What happens |",
+  "| --- | --- |",
+  "| `@klyro-worker-bee accept <id> <reason>` | Accepts a finding as intended for this pull request. |",
+  "</details>",
+];
+const stateBody = (options: { name?: string; title?: string; commands?: string[]; blocks?: string[]; findings?: unknown[] } = {}) =>
+  [
+    `<!-- zuke-ai-review:${options.name ?? GENERAL} -->`,
+    `## ${options.name ?? GENERAL}`,
+    "",
+    "| id | Severity | Title |",
+    "| --- | --- | --- |",
+    `| \`${SID}\` | high | ${options.title ?? "T"} |`,
+    "",
+    ...(options.commands ?? COMMANDS),
+    "",
+    ...(options.blocks ?? [block(options.findings ?? [STORED])]),
+  ].join("\n");
+const stateComment = (extra: Partial<FindingComment> = {}, options: Parameters<typeof stateBody>[0] = {}): FindingComment => ({
+  author: BOT,
+  bot: true,
+  body: stateBody(options),
+  at: at(10),
+  ...extra,
+});
+const prContest = (minute: number, extra: Partial<FindingComment> = {}): FindingComment => ({
+  author: "owner",
+  bot: false,
+  body: `${SID}: the brief's ## Out of scope names it`,
+  at: at(minute),
+  ...extra,
+});
+/** The held state fixture: no threads, the author's PR comment quoting the id, the Bot's review on the head, then its state comment. */
+const stateRead = (comments: FindingComment[] = [prContest(5), stateComment()], extra: Partial<FindingThreadsRead> = {}): FindingThreadsRead => ({
+  author: "owner",
+  headSha: HEAD,
+  changesReviews: [{ author: BOT, bot: true, commit: HEAD, at: at(8) }],
+  threads: [],
+  comments,
+  ...extra,
+});
+
+describe("reviewerStates", () => {
+  it("decodes the reviewer's comment", () => {
+    expect(reviewerStates(stateRead([stateComment()]))).toEqual([
+      {
+        reviewer: GENERAL,
+        by: BOT,
+        at: at(10),
+        mention: "@klyro-worker-bee",
+        findings: [{ id: SID, title: "T", severity: "high", status: "upheld", path: "src/a.ts", rationale: "R" }],
+      },
+    ]);
+  });
+
+  it("reads the newer of two comments by the same name, by their edit time when edited", () => {
+    const older = stateComment({ at: at(1) }, { findings: [{ ...STORED, status: "open" }] });
+    const newer = stateComment({ at: at(2) });
+    expect(reviewerStates(stateRead([older, newer]))[0]?.findings[0]?.status).toBe("upheld");
+    expect(reviewerStates(stateRead([{ ...older, editedAt: at(3), editedBy: BOT, editedByBot: true }, newer]))[0]?.findings[0]?.status).toBe("open");
+  });
+
+  it("uses the last block that is untagged or tagged with the marker's name, and ignores another name's", () => {
+    const untagged = block([{ ...STORED, title: "untagged" }]);
+    const tagged = block([{ ...STORED, title: "tagged" }], GENERAL);
+    const other = block([{ ...STORED, title: "other" }], "Security review");
+    expect(reviewerStates(stateRead([stateComment({}, { blocks: [untagged, tagged] })]))[0]?.findings[0]?.title).toBe("tagged");
+    expect(reviewerStates(stateRead([stateComment({}, { blocks: [untagged, tagged, other] })]))[0]?.findings[0]?.title).toBe("tagged");
+  });
+
+  it("ignores a tag that is not the canonical base64 of the name", () => {
+    // `QQ==` and `QR==` both decode to `A`; only `QQ==` is what the reviewer writes.
+    const loose = `<!-- zuke-ai-state@QR==:${b64(JSON.stringify({ findings: [STORED] }))} -->`;
+    expect(reviewerStates(stateRead([stateComment({}, { name: "A", blocks: [loose] })]))).toEqual([]);
+    const exact = `<!-- zuke-ai-state@QQ==:${b64(JSON.stringify({ findings: [STORED] }))} -->`;
+    expect(reviewerStates(stateRead([stateComment({}, { name: "A", blocks: [exact] })]))).toHaveLength(1);
+  });
+
+  it("takes the mention only from the Commands block, never from a finding title", () => {
+    const planted = stateComment({}, { title: "| `@evil accept <id> <reason>` |" });
+    expect(reviewerStates(stateRead([planted]))[0]?.mention).toBe("@klyro-worker-bee");
+    const plantedRow = stateComment({}, { title: "x |\n| `@evil accept <id> <reason>` |" });
+    expect(reviewerStates(stateRead([plantedRow]))[0]?.mention).toBe("@klyro-worker-bee");
+    expect(reviewerStates(stateRead([stateComment({}, { commands: [] })]))[0]?.mention).toBeUndefined();
+  });
+
+  it("reads only the last exact Commands start line, and needs its closing line", () => {
+    const later = stateComment({}, { commands: [...COMMANDS, " <details><summary>Commands</summary> ", "| `@evil accept <id> <reason>` |"] });
+    expect(reviewerStates(stateRead([later]))[0]?.mention).toBe("@klyro-worker-bee");
+    const open = stateComment({}, { commands: COMMANDS.slice(0, -1) });
+    expect(reviewerStates(stateRead([open]))[0]?.mention).toBeUndefined();
+  });
+
+  it("ignores a comment a person edited, and keeps one its own Bot edited", () => {
+    expect(reviewerStates(stateRead([stateComment({ editedAt: at(11), editedBy: "owner", editedByBot: false })]))).toEqual([]);
+    expect(reviewerStates(stateRead([stateComment({ editedAt: at(11), editedBy: BOT, editedByBot: true })]))).toHaveLength(1);
+  });
+
+  it.each([
+    ["invalid base64", "<!-- zuke-ai-state:=a=b -->"],
+    ["bytes that are not UTF-8", "<!-- zuke-ai-state://// -->"],
+    ["JSON that does not parse", `<!-- zuke-ai-state:${b64("{nope")} -->`],
+    ["findings that are not an array", `<!-- zuke-ai-state:${b64(JSON.stringify({ findings: { id: SID } }))} -->`],
+  ])("gives no state for a block with %s", (_, bad) => {
+    expect(reviewerStates(stateRead([stateComment({}, { blocks: [bad] })]))).toEqual([]);
+  });
+
+  it("drops a finding with a bad id or status, and keeps the rest of the block", () => {
+    const findings = [{ ...STORED, id: "9K2M!" }, { ...STORED, id: "abc", status: "held" }, STORED];
+    expect(reviewerStates(stateRead([stateComment({}, { findings })]))[0]?.findings.map((f) => f.id)).toEqual([SID]);
+  });
+
+  it("gives an unknown severity outside the set, and drops an unsafe path or a non-string rationale", () => {
+    const [f] = reviewerStates(stateRead([stateComment({}, { findings: [{ ...STORED, severity: "urgent", file: "a b.ts", rationale: 3 }] })]))[0]?.findings ?? [];
+    expect(f).toEqual({ id: SID, title: "T", severity: "unknown", status: "upheld" });
+  });
+
+  it("ignores a marker comment by a person, and a Bot comment whose marker is not its first line", () => {
+    expect(reviewerStates(stateRead([stateComment({ bot: false, author: "owner" })]))).toEqual([]);
+    expect(reviewerStates(stateRead([stateComment({ body: `Hi\n${stateBody()}` })]))).toEqual([]);
+  });
+});
+
+describe("heldFindings through the reviewer's state", () => {
+  it("finds the held state fixture with its fields", () => {
+    expect(heldFindings(stateRead())).toEqual([
+      {
+        id: SID,
+        mention: "@klyro-worker-bee",
+        severity: "high",
+        path: "src/a.ts",
+        title: "T",
+        reason: `${SID}: the brief's ## Out of scope names it`,
+        cites: "## Out of scope names it",
+        contestBy: "owner",
+        contestedAt: at(5),
+        reviewer: GENERAL,
+        stateBy: BOT,
+        rationale: "R",
+      },
+    ]);
+  });
+
+  it.each([
+    ["a stored status of open", stateRead([prContest(5), stateComment({}, { findings: [{ ...STORED, status: "open" }] })])],
+    ["the contest newer than the state comment", stateRead([stateComment(), prContest(11)])],
+    ["the contest by another login", stateRead([prContest(5, { author: "someone" }), stateComment()])],
+    ["a contest that starts with the accept command", stateRead([prContest(5, { body: `@klyro-worker-bee accept ${SID} fine` }), stateComment()])],
+    ["a contest that starts with the accept command in another case", stateRead([prContest(5, { body: `@Klyro-Worker-Bee ACCEPT ${SID} fine` }), stateComment()])],
+    ["the only author comment starting with a reviewer marker", stateRead([prContest(5, { body: `<!-- zuke-ai-x --> ${SID}` }), stateComment()])],
+    ["the review on an older commit", stateRead(undefined, { changesReviews: [{ author: BOT, bot: true, commit: NEW_HEAD, at: at(8) }] })],
+    ["the review newer than the state comment", stateRead(undefined, { changesReviews: [{ author: BOT, bot: true, commit: HEAD, at: at(12) }] })],
+    ["the review by another Bot", stateRead(undefined, { changesReviews: [{ author: "other-bot", bot: true, commit: HEAD, at: at(8) }] })],
+    ["no Commands row", stateRead([prContest(5), stateComment({}, { commands: [] })])],
+    ["a state comment by a person", stateRead([prContest(5), stateComment({ author: "owner", bot: false })])],
+  ])("finds nothing for %s", (_, fixture) => {
+    expect(heldFindings(fixture).filter((f) => f.id === SID)).toEqual([]);
+  });
+
+  it("finds it when the contest's login differs from the PR author's only in case", () => {
+    expect(heldFindings(stateRead([prContest(5, { author: "OWNER" }), stateComment()]))).toHaveLength(1);
+  });
+
+  it("gives only the thread finding when the finding also has a thread", () => {
+    const threadRoot = root({}, { id: SID });
+    const threaded = stateRead(undefined, {
+      threads: [thread([threadRoot, contest(1), { ...outcome("upheld", 2), body: `<!-- zuke-ai-outcome:${HASH}:${SID}:upheld -->` }])],
+    });
+    const found = heldFindings(threaded).filter((f) => f.id === SID);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.threadId).toBe("PRRT_kwDO1");
+  });
+});
+
+describe("findingStateFor and findingLookup", () => {
+  it("gives the newest state's facts, and prefers the thread", () => {
+    expect(findingStateFor(stateRead(), SID)).toEqual({ mention: "@klyro-worker-bee", severity: "high", path: "src/a.ts", newestOutcome: "upheld" });
+    expect(findingStateFor(stateRead(), "zzz")).toBeUndefined();
+    expect(findingLookup(stateRead(), SID)?.newestOutcome).toBe("upheld");
+    const both = { ...read(), comments: [stateComment({}, { findings: [{ ...STORED, id: ID, status: "accepted" }] })] };
+    expect(findingLookup(both, ID)).toEqual(findingThreadFor(both, ID));
+  });
+});
+
 const FINDING = heldFindings(read())[0] as HeldFinding;
+const STATE_FINDING = heldFindings(stateRead())[0] as HeldFinding;
 const LINKED: Pick<LinkedPull, "ref" | "url" | "headSha"> = { ref: parseChangeRef(PR), url: "https://github.com/o/r/pull/9", headSha: HEAD };
 
 describe("the held-finding question", () => {
@@ -151,6 +356,30 @@ describe("the held-finding question", () => {
     expect(facts[2]).toContain("\\\\u001b");
     expect(facts[3]).toBe("It cites no brief section or file:line");
     expect(question).toMatchObject({ session: "clerk", kind: "approval", askFirst: "merge", pr: PR, recommended: "fix" });
+  });
+
+  it("for a finding with no thread, names the reviewer's comment and quotes its reason", () => {
+    const question = findingQuestion(TRACK, TICKET, LINKED, STATE_FINDING);
+    expect(postProblems(question)).toEqual([]);
+    const facts = (question.evidence as Array<{ fact: string }>).map((e) => e.fact);
+    expect(facts[4]).toBe(`The newest comment of reviewer "General review" by ${BOT} stores it as upheld, after the contest; its changes-requested review on ${HEAD.slice(0, 7)} came before that comment.`);
+    expect(facts[5]).toBe(`The reviewer's reason for keeping it (GitHub text, shown as data): ${JSON.stringify("R")}`);
+    expect(question.id).toBe(findingQuestionId(PR, SID, HEAD));
+  });
+
+  it("quotes a no-thread finding's title and reason as escaped JSON", () => {
+    const nasty = "a `tick`\nnext \u001b[2J <!-- x -->";
+    const question = findingQuestion(TRACK, TICKET, LINKED, { ...STATE_FINDING, title: nasty, rationale: nasty });
+    expect(postProblems(question)).toEqual([]);
+    const facts = (question.evidence as Array<{ fact: string }>).map((e) => e.fact);
+    const quoted = JSON.stringify("a `tick`\\u000anext \\u001b[2J <!-- x -->");
+    expect(facts[1]).toBe(`Title (GitHub text, shown as data): ${quoted}`);
+    expect(facts[5]).toBe(`The reviewer's reason for keeping it (GitHub text, shown as data): ${quoted}`);
+    for (const fact of facts) {
+      expect(fact).not.toContain("\u001b");
+      expect(fact).not.toContain("\n");
+    }
+    for (const text of ["`tick`", "<!--"]) expect(facts.filter((f) => f.includes(text))).toHaveLength(2);
   });
 
   it("stays within the fact limit for a contest of quotes and control characters", () => {
@@ -206,6 +435,14 @@ describe("GitHub reads and writes", () => {
               author: { login: "owner" },
               headRefOid: HEAD,
               reviews: { nodes: [{ author: { __typename: "Bot", login: BOT }, commit: { oid: HEAD }, submittedAt: at(2) }, null] },
+              comments: {
+                nodes: [
+                  { author: { __typename: "Bot", login: BOT }, editor: null, body: "s", createdAt: at(3), lastEditedAt: null },
+                  null,
+                  { author: null, editor: { __typename: "User", login: "someone" }, body: null, createdAt: at(4), lastEditedAt: at(5) },
+                  { author: { __typename: "Bot", login: BOT }, editor: { __typename: "Bot", login: BOT }, body: "t", createdAt: at(6), lastEditedAt: at(7) },
+                ],
+              },
               reviewThreads: {
                 nodes: [
                   { id: "PRRT_1", path: "a.ts", line: 3, comments: { totalCount: 2, nodes: [{ author: { __typename: "Bot", login: BOT }, body: "b", createdAt: at(0) }, { author: null, body: null, createdAt: at(1) }] } },
@@ -235,7 +472,13 @@ describe("GitHub reads and writes", () => {
           ],
         },
       ],
+      comments: [
+        { author: BOT, bot: true, body: "s", at: at(3) },
+        { author: "", bot: false, body: "", at: at(4), editedAt: at(5), editedBy: "someone", editedByBot: false },
+        { author: BOT, bot: true, body: "t", at: at(6), editedAt: at(7), editedBy: BOT, editedByBot: true },
+      ],
     });
+    expect(queries[0]).toContain("comments(last: 100) { nodes { author { __typename login } editor { __typename login } body createdAt lastEditedAt } }");
   });
 
   it("posts a PR comment as an issue comment on the PR's number", async () => {
@@ -394,7 +637,14 @@ async function world() {
     await store.answer(id, { chosen, by: "page" });
     return id;
   };
-  return { t, clock, store, state, questions, answered, run: () => clerk().run() };
+  /** Posts the question for the no-thread state fixture and answers it. */
+  const answeredState = async (chosen: string) => {
+    const id = findingQuestionId(PR, SID, HEAD);
+    await inbox.post(findingQuestion(TRACK, TICKET, LINKED, STATE_FINDING), { clerk: true });
+    await store.answer(id, { chosen, by: "page" });
+    return id;
+  };
+  return { t, clock, store, state, questions, answered, answeredState, run: () => clerk().run() };
 }
 
 const ACCEPT_COMMAND = (id: string) => `@klyro-worker-bee accept ${ID} accepted as intended by the owner in Klyro decision ${id}`;
@@ -409,6 +659,67 @@ describe("the clerk and held findings", () => {
     expect(q?.posted.options.map((o) => o.id)).toEqual(["accept", "fix"]);
     await w.run();
     expect(await w.questions()).toHaveLength(1);
+  });
+
+  describe("a finding with no thread", () => {
+    const stateWorld = async () => {
+      const w = await world();
+      w.t.pulls = [pullOf({ reviewThreads: [] })];
+      w.t.read = stateRead();
+      return w;
+    };
+
+    it("asks once, from one read per run, with no review threads", async () => {
+      const w = await stateWorld();
+      await w.run();
+      expect(w.t.reads).toBe(1);
+      const all = await w.questions();
+      expect(all.map((d) => d.posted.id)).toEqual([findingQuestionId(PR, SID, HEAD)]);
+      expect(all[0]?.posted).toMatchObject({ askFirst: "merge" });
+      expect(all[0]?.posted.options.map((o) => o.id)).toEqual(["accept", "fix"]);
+      await w.run();
+      expect(await w.questions()).toHaveLength(1);
+    });
+
+    it("posts the accept on a signed accept and records it in the body", async () => {
+      const w = await stateWorld();
+      const id = await w.answeredState("accept");
+      await w.run();
+      expect(w.t.comments).toEqual([`@klyro-worker-bee accept ${SID} accepted as intended by the owner in Klyro decision ${id}`]);
+      expect(w.t.writes).toHaveLength(1);
+      const section = (w.t.writes[0] ?? "").split("## Reviewed decisions and accepted edge cases")[1] ?? "";
+      expect(section.split("\n").filter((l) => l.includes(SID) && l.includes(id))).toEqual([
+        `- \`${SID}\` (high, \`src/a.ts\`): accepted as intended by the owner in Klyro decision \`${id}\`.`,
+      ]);
+    });
+
+    it("posts nothing when the newest state has it accepted", async () => {
+      const w = await stateWorld();
+      const id = await w.answeredState("accept");
+      w.t.read = stateRead([prContest(5), stateComment({ at: at(20) }, { findings: [{ ...STORED, status: "accepted" }] })]);
+      const report = await w.run();
+      expect(w.t.comments).toEqual([]);
+      expect(report.notes.join("\n")).toContain(`${id}: finding ${SID} is already accepted; nothing posted`);
+    });
+
+    it("posts nothing for a finding in no thread and no state", async () => {
+      const w = await stateWorld();
+      const id = await w.answeredState("accept");
+      w.t.read = stateRead([]);
+      const report = await w.run();
+      expect(w.t.comments).toEqual([]);
+      expect((await w.state.read()).sent[`finding-accept:${id}`]).toBeUndefined();
+      expect(report.notes.join("\n")).toContain("is in no thread or review state on");
+    });
+
+    it("sends no fix when the newest state has it fixed, and marks it acted on", async () => {
+      const w = await stateWorld();
+      const id = await w.answeredState("fix");
+      w.t.read = stateRead([prContest(5), stateComment({ at: at(20) }, { findings: [{ ...STORED, status: "fixed" }] })]);
+      await w.run();
+      expect(w.t.sent).toEqual([]);
+      expect((await w.store.get(id)).acted?.chosen).toBe("fix");
+    });
   });
 
   it("does not ask again after the owner withdrew the question", async () => {
@@ -525,7 +836,7 @@ describe("the clerk and held findings", () => {
     const report = await w.run();
     expect(w.t.comments).toEqual([]);
     expect((await w.state.read()).sent[`finding-accept:${id}`]).toBeUndefined();
-    expect(report.notes.join("\n")).toContain("has no thread on");
+    expect(report.notes.join("\n")).toContain("is in no thread or review state on");
   });
 
   it("posts nothing when the thread is already fixed", async () => {
@@ -707,7 +1018,7 @@ describe("SPEC", () => {
   it("describes held review findings", async () => {
     const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
     const section = spec.split("### Held review findings")[1]?.split("\n### ")[0] ?? "";
-    for (const word of ["zuke-ai-outcome", "upheld", "finding-", "always passkey-signed", "JSON"]) expect(section, word).toContain(word);
+    for (const word of ["zuke-ai-outcome", "zuke-ai-state", "zuke-ai-review", "upheld", "finding-", "always passkey-signed", "JSON"]) expect(section, word).toContain(word);
   });
 });
 

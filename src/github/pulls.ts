@@ -325,6 +325,8 @@ export async function postPullComment(client: GitHubClient, pull: ChangeRef, bod
 /** How many review threads, and comments per thread, one held-finding read takes. */
 const FINDING_THREADS = 100;
 const FINDING_COMMENTS = 100;
+/** How many of the PR's conversation comments one held-finding read takes: the newest ones. */
+const FINDING_PR_COMMENTS = 100;
 
 const FINDING_THREADS_QUERY = `
 query KlyroFindingThreads($owner: String!, $repo: String!, $number: Int!) {
@@ -334,6 +336,7 @@ query KlyroFindingThreads($owner: String!, $repo: String!, $number: Int!) {
       headRefOid
       reviews(last: 50, states: [CHANGES_REQUESTED]) { nodes { author { __typename login } commit { oid } submittedAt } }
       reviewThreads(first: ${FINDING_THREADS}) { nodes { id path line comments(first: ${FINDING_COMMENTS}) { totalCount nodes { author { __typename login } body createdAt } } } }
+      comments(last: ${FINDING_PR_COMMENTS}) { nodes { author { __typename login } editor { __typename login } body createdAt lastEditedAt } }
     }
   }
 }`;
@@ -354,13 +357,18 @@ interface GqlFindingThreads {
           comments: { totalCount: number; nodes: Array<{ author: GqlAuthor; body: string | null; createdAt: string } | null> | null } | null;
         } | null> | null;
       } | null;
+      comments: {
+        nodes: Array<{ author: GqlAuthor; editor: GqlAuthor; body: string | null; createdAt: string; lastEditedAt: string | null } | null> | null;
+      } | null;
     } | null;
   } | null;
 }
 
 /**
- * A PR's review threads with their comments, its head and its
- * CHANGES_REQUESTED reviews, in one GraphQL read. The comment text is data
+ * A PR's review threads with their comments, its head, its
+ * CHANGES_REQUESTED reviews and its newest conversation comments (with
+ * their editor, so a Bot comment a person edited can be told apart), in one
+ * GraphQL read. The comment text is data
  * for the held-finding check only. A thread with an unsafe id, or more
  * comments than one read takes (a later one could change its outcome), is
  * dropped.
@@ -389,6 +397,15 @@ export async function fetchFindingThreads(client: GitHubClient, pr: ChangeRef): 
       .filter((r) => r !== null)
       .map((r) => ({ ...who(r.author), commit: r.commit?.oid ?? "", at: r.submittedAt ?? "" })),
     threads,
+    comments: (pull.comments?.nodes ?? [])
+      .filter((c) => c !== null)
+      .map((c) => ({
+        ...who(c.author),
+        body: c.body ?? "",
+        at: c.createdAt,
+        ...(typeof c.lastEditedAt === "string" ? { editedAt: c.lastEditedAt } : {}),
+        ...(c.editor !== null && c.editor !== undefined ? { editedBy: c.editor.login, editedByBot: c.editor.__typename === "Bot" } : {}),
+      })),
   };
 }
 

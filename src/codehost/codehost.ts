@@ -138,6 +138,12 @@ export interface FindingComment {
   readonly body: string;
   /** When it was posted, as GitHub gives it (ISO 8601). */
   readonly at: string;
+  /** When it was last edited (ISO 8601). Only PR conversation comments set it. */
+  readonly editedAt?: string;
+  /** The login of its last editor. Only PR conversation comments set it. */
+  readonly editedBy?: string;
+  /** Its last editor is a GitHub App (a Bot). Only PR conversation comments set it. */
+  readonly editedByBot?: boolean;
 }
 
 /** A review thread with its comments, oldest first. */
@@ -156,6 +162,8 @@ export interface FindingThreadsRead {
   /** CHANGES_REQUESTED reviews, newest last: login, Bot or not, the commit, submittedAt. */
   readonly changesReviews: readonly { readonly author: string; readonly bot: boolean; readonly commit: string; readonly at: string }[];
   readonly threads: readonly FindingThread[];
+  /** The PR's conversation comments (its last 100), oldest first. */
+  readonly comments: readonly FindingComment[];
 }
 
 export type HeadChecks = "success" | "failure" | "pending" | "none";
