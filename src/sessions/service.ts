@@ -173,7 +173,7 @@ export type ResumeOutcome =
   | { readonly kind: "started"; readonly startedAt: string }
   /** The record is gone or another run, or tmux has a session of that name: nothing started. */
   | { readonly kind: "not-gone" }
-  /** tmux refused; the record is as it was. */
+  /** tmux refused, or the session's runtime no longer resolves; nothing started and the record is as it was. */
   | { readonly kind: "tmux-failed"; readonly message: string }
   /** It started, but its record still names the old run. */
   | { readonly kind: "record-failed"; readonly message: string }
@@ -734,8 +734,9 @@ export class SessionService {
     let runtime: KnownRuntime;
     try {
       runtime = this.runtimeOf(start.runtime);
-    } catch (error) {
-      return { kind: "tmux-failed", message: (error as Error).message };
+    } catch {
+      // Nothing started: a config problem, so the message names the runtime and what to do.
+      return { kind: "tmux-failed", message: `its runtime ${start.runtime} is no longer in the config; add runtimes.${start.runtime} back, or start the session again` };
     }
     const now = new Date(this.deps.clock.now()).toISOString();
     const argv = [...start.argv, ...runtime.promptArgs(start.prompt)];

@@ -579,6 +579,20 @@ describe("restore: reported reasons", () => {
   });
 });
 
+describe("resume of a runtime the config no longer has", () => {
+  it("returns tmux-failed naming the runtime and what to do, and starts nothing", async () => {
+    const w = await world();
+    const { name, record } = await w.gone("worker");
+    const start = { runtime: "gone", argv: ["claude", "--resume", "1"], cwd: record.cwd, env: {}, prompt: "Klyro: restarted" };
+    expect(await w.svc.resume(name, record.startedAt, start)).toEqual({
+      kind: "tmux-failed",
+      message: "its runtime gone is no longer in the config; add runtimes.gone back, or start the session again",
+    });
+    expect(w.tmux.started).toEqual([]);
+    expect(await w.registry.get(name)).toEqual(record);
+  });
+});
+
 describe("resume: never two copies", () => {
   it("starts a session once when two runs start together", async () => {
     const w = await world();
