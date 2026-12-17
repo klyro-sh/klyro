@@ -273,6 +273,13 @@ describe("reviewerStates", () => {
     expect(held).toMatchObject({ id: SID, reviewer: "security review", stateBy: BOT, title: "security" });
   });
 
+  it("reads no older single-reviewer state for a member a newer panel comment holds no block for", () => {
+    const single = stateComment({ at: at(9) }, { name: "security review" });
+    const panel = stateComment({ at: at(10) }, { name: "panel:security review + generic review", blocks: [block([{ ...STORED, id: "abc" }], "generic review")] });
+    expect(reviewerStates(stateRead([single, panel])).map((st) => st.reviewer)).toEqual(["generic review"]);
+    expect(heldFindings(stateRead([prContest(5), single, panel]))).toEqual([]);
+  });
+
   it("gives no state for a panel comment with only untagged or non-member blocks", () => {
     const panel = stateComment({}, { name: "panel:security review + generic review", blocks: [block([STORED]), block([STORED], "panel:security review + generic review")] });
     expect(reviewerStates(stateRead([panel]))).toEqual([]);

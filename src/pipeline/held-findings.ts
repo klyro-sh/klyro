@@ -353,29 +353,30 @@ function editedOnlyByAuthor(comment: FindingComment): boolean {
  * is left out. Pure.
  */
 export function reviewerStates(read: FindingThreadsRead): ReviewerState[] {
-  const newestByName = new Map<string, { comment: FindingComment; at: string }>();
+  // One newest comment per reviewer name, across its own marker and any panel it sits on: a newer panel
+  // comment without a member's block means that member has no state, not a reason to look further back.
+  const newestByReviewer = new Map<string, { comment: FindingComment; at: string; panel: boolean }>();
   for (const comment of read.comments) {
     if (!comment.bot) continue;
     const name = REVIEW_MARKER.exec(rawLines(comment.body)[0] ?? "")?.[1];
     if (name === undefined) continue;
+    const panel = name.startsWith(PANEL_PREFIX);
     const at = comment.editedAt ?? comment.at;
-    const seen = newestByName.get(name);
-    if (seen === undefined || time(at) >= time(seen.at)) newestByName.set(name, { comment, at });
+    for (const reviewer of panel ? name.slice(PANEL_PREFIX.length).split(PANEL_SEPARATOR) : [name]) {
+      if (reviewer === "") continue;
+      const seen = newestByReviewer.get(reviewer);
+      if (seen === undefined || time(at) >= time(seen.at)) newestByReviewer.set(reviewer, { comment, at, panel });
+    }
   }
   const states: ReviewerState[] = [];
-  for (const [name, { comment, at }] of newestByName) {
+  for (const [reviewer, { comment, at, panel }] of newestByReviewer) {
     // A newest comment someone else edited gives no state: falling back to an older one could revive a stale ruling.
     if (!editedOnlyByAuthor(comment)) continue;
-    const blocks = [...comment.body.matchAll(STATE_BLOCK)];
+    const block = [...comment.body.matchAll(STATE_BLOCK)].filter((m) => (m[1] === undefined ? !panel : tagName(m[1]) === reviewer)).at(-1);
+    const findings = block === undefined ? undefined : stateFindings(block[2] ?? "");
+    if (findings === undefined) continue;
     const mention = commandsMention(rawLines(comment.body));
-    const members = name.startsWith(PANEL_PREFIX) ? name.slice(PANEL_PREFIX.length).split(PANEL_SEPARATOR) : undefined;
-    for (const reviewer of members ?? [name]) {
-      if (reviewer === "") continue;
-      const block = blocks.filter((m) => (m[1] === undefined ? members === undefined : tagName(m[1]) === reviewer)).at(-1);
-      const findings = block === undefined ? undefined : stateFindings(block[2] ?? "");
-      if (findings === undefined) continue;
-      states.push({ reviewer, by: comment.author, at, ...(mention !== undefined ? { mention } : {}), findings });
-    }
+    states.push({ reviewer, by: comment.author, at, ...(mention !== undefined ? { mention } : {}), findings });
   }
   return states;
 }
