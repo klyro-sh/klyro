@@ -50,6 +50,14 @@ describe("relatedTarget", () => {
     expect(relatedTarget({ kind: "manager-session", label: "m", href: "https://github.com/o/r" })).toEqual({ open: "none", reason: "link is not safe" });
     expect(relatedTarget({ kind: "worker-session", label: "w", href: "/now" })).toEqual({ open: "none", reason: "link is not safe" });
   });
+
+  it("decides a CI run and a finding by their href alone", () => {
+    expect(relatedTarget({ kind: "ci-run", label: "CI run", href: "https://github.com/o/r/actions/runs/5" })).toEqual({ open: "tab", href: "https://github.com/o/r/actions/runs/5" });
+    expect(relatedTarget({ kind: "ci-run", label: "CI run", missing: "not a GitHub Actions run" })).toEqual({ open: "none", reason: "not a GitHub Actions run" });
+    expect(relatedTarget({ kind: "ci-run", label: "CI run", href: "http://github.com/o/r/actions/runs/5" })).toEqual({ open: "none", reason: "link is not safe" });
+    expect(relatedTarget({ kind: "ci-run", label: "CI run", href: "javascript:alert(1)" })).toEqual({ open: "none", reason: "link is not safe" });
+    expect(relatedTarget({ kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" })).toEqual({ open: "app", href: "/improve?finding=N-aaaaaa" });
+  });
 });
 
 describe("RelatedBar", () => {
@@ -117,5 +125,27 @@ describe("RelatedBar", () => {
     expect(render(<RelatedBar label="Related" links={[]} />).container.innerHTML).toBe("");
     cleanup();
     expect(render(<RelatedBar label="Related" links={undefined} />).container.innerHTML).toBe("");
+  });
+
+  it("shows a CI run in a new tab, or why it has none", () => {
+    const { container } = render(
+      <RelatedBar
+        label="Related to o/r#2"
+        links={[
+          { kind: "ci-run", label: "CI run", href: "https://github.com/o/r/actions/runs/5" },
+          { kind: "ci-run", label: "CI run", missing: "not a GitHub Actions run" },
+        ]}
+      />,
+    );
+    const links = screen.getAllByRole("link");
+    expect(links).toHaveLength(1);
+    const link = screen.getByRole("link", { name: "CI run" });
+    expect(link.getAttribute("href")).toBe("https://github.com/o/r/actions/runs/5");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    const spans = container.querySelectorAll("span.related-missing");
+    expect(spans).toHaveLength(1);
+    expect(spans[0]?.textContent).toBe("CI run (not a GitHub Actions run)");
+    expect(spans[0]?.getAttribute("title")).toBe("not a GitHub Actions run");
   });
 });

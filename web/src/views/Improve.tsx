@@ -2,9 +2,11 @@ import { type ReactNode, useState } from "react";
 import type { ActionResult, FindingRow, FrictionRow, ImproveView, MemoryDigestView, TriageRunRow } from "../../../src/web/shared-admin";
 import { FINDINGS_SHOWN, HEALTH_COMMANDS } from "../../../src/web/shared-admin";
 import { actionCommand } from "../../../src/web/shared-actions";
+import type { RelatedLink } from "../../../src/web/shared";
 import { useActions } from "../action-dialog";
 import { api } from "../api";
 import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, LoadingState, Table, type TableColumn } from "../components";
+import { RelatedBar } from "../related";
 import { usePoll } from "../usePoll";
 
 /**
@@ -247,6 +249,11 @@ const FRICTION_COLUMNS: readonly TableColumn<FrictionRow>[] = [
   },
 ];
 
+/** A finding's links that lead off this page: its own row (kind `finding`) and links that are missing are left out, since the row already says what they would. */
+function findingLinks(links: readonly RelatedLink[] | undefined): RelatedLink[] {
+  return (links ?? []).filter((l) => l.kind !== "finding" && l.href !== undefined);
+}
+
 /**
  * The open findings, with Promote and Dismiss, each through the action dialog
  * and the same code as `klyro finding promote` and `dismiss`. Their text was
@@ -281,6 +288,7 @@ function Findings({ rows, error }: { rows: readonly FindingRow[]; error: string 
               <code>{actionCommand({ kind: "finding-promote", id: row.id, track: row.promotion.track })}</code>
             </div>
           )}
+          <RelatedBar links={findingLinks(row.related)} label={`Related to ${row.id}`} />
         </>
       ),
     },

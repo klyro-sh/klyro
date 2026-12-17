@@ -141,6 +141,102 @@ describe("findings on the Improve page", () => {
     fireEvent.click(within(r).getByRole("button", { name: "Dismiss" }));
     expect(within(screen.getByRole("dialog", { name: "Dismiss N-aaaaaa" })).getByText("o/r#9 stays open on GitHub.")).toBeTruthy();
   });
+
+  it("links an unfinished promotion's track and issue, and never the row itself", async () => {
+    const section = await show(
+      improve([
+        row("N-aaaaaa", {
+          promotion: { track: "o/r#1", issue: "o/r#9" },
+          tracks: ["o/r#1"],
+          related: [
+            { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+            { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+            { kind: "ticket", label: "o/r#9", href: "https://github.com/o/r/issues/9" },
+          ],
+        }),
+      ]),
+    );
+    const r = rowOf(section, "N-aaaaaa");
+    const links = within(within(r).getByRole("list", { name: "Related to N-aaaaaa" })).getAllByRole("link");
+    expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["o/r#1", "https://github.com/o/r/issues/1"],
+      ["o/r#9", "https://github.com/o/r/issues/9"],
+    ]);
+    for (const a of links) {
+      expect(a.getAttribute("target")).toBe("_blank");
+      expect(a.getAttribute("rel")).toBe("noopener noreferrer");
+    }
+    expect(r.querySelector('a[href^="/improve"]')).toBeNull();
+    expect(r.textContent).toContain("o/r#9 on o/r#1");
+  });
+
+  it("shows no Related bar for a finding that was never promoted", async () => {
+    const section = await show(
+      improve([
+        row("N-aaaaaa", {
+          related: [
+            { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+            { kind: "ticket", label: "Ticket", missing: "not promoted" },
+          ],
+        }),
+        row("N-bbbbbb"),
+      ]),
+    );
+    expect(screen.queryByRole("list", { name: "Related to N-aaaaaa" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Related to N-bbbbbb" })).toBeNull();
+    expect(rowOf(section, "N-aaaaaa").querySelector("a")).toBeNull();
+    expect(rowOf(section, "N-bbbbbb").querySelector("a")).toBeNull();
+    expect(rowOf(section, "N-aaaaaa").textContent).not.toContain("not promoted");
+  });
+
+  it("leaves out a missing issue", async () => {
+    const section = await show(
+      improve([
+        row("N-aaaaaa", {
+          promotion: { track: "o/r#1" },
+          tracks: ["o/r#1"],
+          related: [
+            { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+            { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+            { kind: "ticket", label: "Ticket", missing: "promoted; no issue made yet" },
+          ],
+        }),
+      ]),
+    );
+    const r = rowOf(section, "N-aaaaaa");
+    const list = within(r).getByRole("list", { name: "Related to N-aaaaaa" });
+    expect(list.querySelectorAll("li")).toHaveLength(1);
+    const links = within(list).getAllByRole("link");
+    expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["o/r#1", "https://github.com/o/r/issues/1"]]);
+    expect(r.textContent).not.toContain("promoted; no issue made yet");
+    expect(r.textContent).toContain("no issue yet on o/r#1");
+  });
+
+  it("never links a hostile href", async () => {
+    const section = await show(
+      improve([
+        row("N-aaaaaa", {
+          promotion: { track: "o/r#1", issue: "o/r#9" },
+          tracks: ["o/r#1"],
+          related: [
+            { kind: "track", label: "o/r#1", href: "javascript:alert(1)" },
+            { kind: "ticket", label: "o/r#9", href: "//evil.example/x" },
+            { kind: "track", label: "o/r#2", href: "/api/now" },
+            { kind: "finding", label: "N-aaaaaa", href: "https://evil.example/x" },
+            { kind: "ticket", label: "Ticket", missing: "not a ticket ref" },
+          ],
+        }),
+      ]),
+    );
+    const r = rowOf(section, "N-aaaaaa");
+    expect(r.querySelectorAll("a")).toHaveLength(0);
+    expect(r.querySelector('[href^="javascript:"]')).toBeNull();
+    const items = [...within(r).getByRole("list", { name: "Related to N-aaaaaa" }).querySelectorAll("li")];
+    expect(items.map((li) => li.textContent)).toEqual(["o/r#1 (link is not safe)", "o/r#9 (link is not safe)", "o/r#2 (link is not safe)"]);
+    expect(r.textContent).not.toContain("evil.example");
+    expect(r.textContent).not.toContain("not a ticket ref");
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  });
 });
 
 describe("the action dialog", () => {
