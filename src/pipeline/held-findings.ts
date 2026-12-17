@@ -335,15 +335,14 @@ function stateFindings(block: string): StateFinding[] | undefined {
 
 /**
  * The newest stored state of each AI reviewer on the PR: from its newest Bot
- * comment that opens with its marker and that no one but its author edited,
- * the last state block that is untagged or tagged with the marker's name.
+ * comment that opens with its marker, when no one but its author edited it
+ * (else that reviewer gives no state), the last state block that is untagged or tagged with the marker's name.
  * Anything that does not validate is left out. Pure.
  */
 export function reviewerStates(read: FindingThreadsRead): ReviewerState[] {
   const newestByName = new Map<string, { comment: FindingComment; at: string }>();
   for (const comment of read.comments) {
     if (!comment.bot) continue;
-    if (comment.editedBy !== undefined && !sameLogin(comment.editedBy, comment.author)) continue;
     const name = REVIEW_MARKER.exec(rawLines(comment.body)[0] ?? "")?.[1];
     if (name === undefined) continue;
     const at = comment.editedAt ?? comment.at;
@@ -352,6 +351,8 @@ export function reviewerStates(read: FindingThreadsRead): ReviewerState[] {
   }
   const states: ReviewerState[] = [];
   for (const [reviewer, { comment, at }] of newestByName) {
+    // A newest comment someone else edited gives no state: falling back to an older one could revive a stale ruling.
+    if (comment.editedBy !== undefined && !sameLogin(comment.editedBy, comment.author)) continue;
     const block = [...comment.body.matchAll(STATE_BLOCK)].filter((m) => m[1] === undefined || tagName(m[1]) === reviewer).at(-1);
     const findings = block === undefined ? undefined : stateFindings(block[2] ?? "");
     if (findings === undefined) continue;

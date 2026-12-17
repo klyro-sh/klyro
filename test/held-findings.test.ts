@@ -253,6 +253,13 @@ describe("reviewerStates", () => {
     expect(reviewerStates(stateRead([stateComment({ editedAt: at(11), editedBy: BOT, editedByBot: true })]))).toHaveLength(1);
   });
 
+  it("gives no state for a reviewer whose newest comment a person edited, rather than an older one", () => {
+    const older = stateComment({ at: at(1) });
+    const edited = stateComment({ at: at(2), editedAt: at(3), editedBy: "owner", editedByBot: false }, { findings: [{ ...STORED, status: "dismissed" }] });
+    expect(reviewerStates(stateRead([older, edited]))).toEqual([]);
+    expect(heldFindings(stateRead([prContest(0), older, edited], { changesReviews: [{ author: BOT, bot: true, commit: HEAD, at: at(0) }] }))).toEqual([]);
+  });
+
   it.each([
     ["invalid base64", "<!-- zuke-ai-state:=a=b -->"],
     ["bytes that are not UTF-8", "<!-- zuke-ai-state://// -->"],
