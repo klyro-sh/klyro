@@ -22,6 +22,7 @@ import {
   heldFindings,
   parseFindingQuestionId,
   recordAcceptedFinding,
+  signedMention,
 } from "../src/pipeline/held-findings.js";
 import { ClerkStateStore, SENT_RETENTION_MS } from "../src/pipeline/state.js";
 import { formatChangeRef, parseChangeRef, parseTicketRef } from "../src/refs.js";
@@ -431,13 +432,11 @@ describe("the clerk and held findings", () => {
     await w.run();
     const id = findingQuestionId(PR, ID, HEAD);
     w.t.pulls = [pullOf({ headSha: NEW_HEAD, reviewDecision: "approved" })];
-    // The owner's answer lands right after the clerk lists the questions and before it withdraws the old-head one.
-    const list = w.store.list.bind(w.store);
-    w.store.list = async (filter) => {
-      const listed = await list(filter);
-      // Only the listing behind the head check (HeldFindings.check): the act step ran before it.
-      if (new Error().stack?.includes("HeldFindings.check") === true && (await w.store.get(id)).status === "open") await w.store.answer(id, { chosen: "accept", by: "page" });
-      return listed;
+    // The owner's answer lands after the clerk listed the question open, just before its withdraw reaches the store.
+    const withdraw = w.store.withdraw.bind(w.store);
+    w.store.withdraw = async (...args) => {
+      if (args[0] === id && (await w.store.get(id)).status === "open") await w.store.answer(id, { chosen: "accept", by: "page" });
+      return withdraw(...args);
     };
     const report = await w.run();
     expect((await w.store.get(id)).status).toBe("answered");
@@ -484,6 +483,16 @@ describe("the clerk and held findings", () => {
     await w.run();
     expect(w.t.comments).toHaveLength(1);
     expect(w.t.writes).toHaveLength(1);
+  });
+
+  it("posts nothing when the thread names another reviewer than the one the owner signed for", async () => {
+    const w = await world();
+    const id = await w.answered("accept");
+    w.t.read = read([root({ body: rootBody().replace("@klyro-worker-bee", "@someone-else") }), contest(1), outcome("upheld", 2)]);
+    const report = await w.run();
+    expect(w.t.comments).toEqual([]);
+    expect(report.notes.join("\n")).toContain(`${id}: finding ${ID}'s thread names @someone-else, not the @klyro-worker-bee you signed for`);
+    expect(signedMention((await w.store.get(id)).posted)).toBe("@klyro-worker-bee");
   });
 
   it("posts an accept answered on an older head once the PR has a new head", async () => {

@@ -93,6 +93,14 @@ interface Root {
   readonly title: string;
 }
 
+/** The mention the accept option of a signed question names: the reviewer the owner signed the accept for. */
+export function signedMention(posted: { readonly options: readonly { readonly id: string; readonly effect?: string | undefined }[] }): string | undefined {
+  const effect = posted.options.find((o) => o.id === "accept")?.effect;
+  return effect === undefined ? undefined : SIGNED_MENTION.exec(effect)?.[1];
+}
+
+const SIGNED_MENTION = /posts `(@[A-Za-z0-9][A-Za-z0-9-]{0,38}) accept /;
+
 /** Rules 1 and 2: a Bot root with the finding marker, and the accept line that names the mention. */
 function rootOf(first: FindingComment | undefined): Root | undefined {
   if (first === undefined || !first.bot) return undefined;
@@ -377,7 +385,7 @@ export class HeldFindings {
       if (parsed === undefined) continue;
       if (decision.acted !== undefined) {
         const actedAt = Date.parse(decision.acted.at);
-        if (decision.acted.chosen === "accept") await this.accept(ticket, pull, id, parsed.findingId, actedAt);
+        if (decision.acted.chosen === "accept") await this.accept(ticket, pull, id, parsed.findingId, actedAt, signedMention(decision.posted));
         else if (decision.acted.chosen === "fix") await this.retryFix(ticket, pull, id, parsed.findingId, actedAt, workerName);
         continue;
       }
@@ -392,7 +400,7 @@ export class HeldFindings {
         this.run.act(`accept finding ${parsed.findingId} on ${formatChangeRef(pull.ref)}: you answered ${id} with "accept"`);
         if (this.dry) continue;
         await inbox.store.acted(id, "accept");
-        await this.accept(ticket, pull, id, parsed.findingId, this.run.now());
+        await this.accept(ticket, pull, id, parsed.findingId, this.run.now(), signedMention(decision.posted));
       } else if (chosen === "fix") {
         await this.firstFix(ticket, pull, id, parsed.findingId, workerName);
       } else {
@@ -402,7 +410,7 @@ export class HeldFindings {
   }
 
   /** The accept's two steps, each once: post the accept command, then record it in the PR body. */
-  private async accept(ticket: string, pull: LinkedPull, id: string, findingId: string, actedAt: number): Promise<void> {
+  private async accept(ticket: string, pull: LinkedPull, id: string, findingId: string, actedAt: number, signed: string | undefined): Promise<void> {
     const state = this.run.state;
     const acceptKey = `finding-accept:${id}`;
     const recordKey = `finding-record:${id}`;
@@ -423,6 +431,11 @@ export class HeldFindings {
     if (state.sent[acceptKey] === undefined) {
       if (thread === undefined) {
         this.run.note(`${id}: finding ${findingId} has no thread on ${pr}; the accept is tried next run`);
+        return;
+      }
+      if (thread.mention !== signed) {
+        // The command goes only to the reviewer the owner signed for, never to one the thread names since.
+        this.run.note(`${id}: finding ${findingId}'s thread names ${thread.mention}, not the ${signed ?? "reviewer"} you signed for; nothing posted`);
         return;
       }
       if (thread.newestOutcome !== undefined && SETTLED_OUTCOMES.has(thread.newestOutcome)) {
