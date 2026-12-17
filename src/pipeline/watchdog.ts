@@ -66,11 +66,9 @@ export interface StallInput {
 const GH_LOGIN = /gh auth login|HTTP 401: Bad credentials|No GitHub token: set GITHUB_TOKEN/;
 /** Klyro's own refusal of an answer that must be signed (src/web/server.ts). */
 const PASSKEY = /needs your passkey/;
-/** What a session's runtime gives the watchdog: its screen reader and the name owner texts use. */
-export type StallScreen = RuntimeScreen;
 
 /** Claude Code's, for a session whose runtime the caller does not name. */
-const DEFAULT_STALL_SCREEN: StallScreen = { reader: DEFAULT_SCREEN_READER, runtimeName: "Claude Code" };
+const DEFAULT_STALL_SCREEN: RuntimeScreen = { reader: DEFAULT_SCREEN_READER, runtimeName: "Claude Code" };
 
 /**
  * How long an event past a manager's cursor stands before the manager counts
@@ -207,7 +205,7 @@ export interface WatchdogDeps {
   readonly dryRun?: boolean;
   readonly watchdog?: KlyroConfig["watchdog"];
   /** A role's runtime's screen reader and display name; unset, Claude Code's. */
-  readonly screens?: (role: Role) => StallScreen;
+  readonly screens?: (role: Role) => RuntimeScreen;
 }
 
 export interface WatchdogReport {
@@ -283,7 +281,7 @@ class Watchdog {
   }
 
   /** A role's runtime's screen reader and display name. */
-  private screenFor(role: Role): StallScreen {
+  private screenFor(role: Role): RuntimeScreen {
     return this.deps.screens?.(role) ?? DEFAULT_STALL_SCREEN;
   }
 
