@@ -1076,7 +1076,7 @@ describe("Settings", () => {
     expect(texts(screen.getByLabelText("Worker effort"))).toEqual(["Claude Code's default", "fast"]);
     expect(texts(screen.getByLabelText("Small-ticket worker model"))).toEqual(["The worker's", "m1"]);
     expect(texts(screen.getByLabelText("Small-ticket worker effort"))).toEqual(["The worker's", "fast"]);
-    expect(screen.queryByLabelText("Worker auto-compact at (%)")).toBeNull();
+    expect(screen.queryByLabelText("Worker auto-compact point")).toBeNull();
     expect(screen.queryByLabelText("Worker Remote Control")).toBeNull();
     // The manager's runtime still has both.
     expect(screen.getByLabelText("Manager auto-compact point")).toBeTruthy();

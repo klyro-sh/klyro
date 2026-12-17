@@ -114,7 +114,8 @@ export function invalid(setting: string, value: string): string | undefined {
   const help = helpOf(setting);
   if (help.range !== undefined) {
     if (value === "null") return undefined;
-    const n = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+    // No leading zero: the server reads the value as JSON, where "05" is not a number.
+    const n = /^(0|[1-9]\d*)$/.test(value) ? Number(value) : Number.NaN;
     const { min = 0, max = Number.MAX_SAFE_INTEGER } = help.range;
     return Number.isInteger(n) && n >= min && n <= max ? undefined : `Must be a whole number from ${min} to ${max}.`;
   }

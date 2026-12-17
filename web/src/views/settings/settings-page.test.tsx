@@ -170,6 +170,7 @@ describe("Settings rows", () => {
     for (const [label, value, message] of [
       ["Most workers at once", "21", "Must be a whole number from 1 to 20."],
       ["Most workers at once", "0", "Must be a whole number from 1 to 20."],
+      ["Most workers at once", "05", "Must be a whole number from 1 to 20."],
       ["Time zone", "Mars/Base", "Must be an IANA time zone such as Europe/Sofia."],
       ["Manager auto-compact point", "0", "Must be a whole number from 1 to 100."],
       ["o/r#1 Ready floor", "51", "Must be a whole number from 0 to 50."],
