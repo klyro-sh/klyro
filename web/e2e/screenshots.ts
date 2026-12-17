@@ -16,8 +16,32 @@ export const THEMES = ["light", "dark"] as const;
 export const WIDTHS = [360, 768, 1280] as const;
 export type Theme = (typeof THEMES)[number];
 
-/** The views shot and compared; part b of #205 widens this to every checked view. */
-export const SHOT_PATHS = ["/now"] as const;
+/**
+ * The views shot and compared: every view webcheck checks, the header's in nav
+ * order and then /design. check.ts fails a run in which a checked view is not here.
+ */
+export const SHOT_PATHS = ["/now", "/decisions", "/sessions", "/shipped", "/settings", "/updates", "/health", "/improve", "/memory", "/design"] as const;
+
+/** The viewport height of every webcheck page, and the height of every shot not in FULL_PAGE_SHOTS. */
+export const VIEWPORT_HEIGHT = 900;
+
+/**
+ * Views shot full page; every other view in SHOT_PATHS is shot as its first
+ * screen, VIEWPORT_HEIGHT tall: the owner's choice to keep baselines small
+ * (decision screenshot-baselines-repo-size).
+ */
+export const FULL_PAGE_SHOTS = ["/now"] as const;
+
+/** Whether the view at `path` is shot full page. */
+export function fullPageShot(path: string): boolean {
+  return (FULL_PAGE_SHOTS as readonly string[]).includes(path);
+}
+
+/** The height a shot named `name` must have: undefined for a full-page view, else VIEWPORT_HEIGHT. */
+export function shotHeight(name: string): number | undefined {
+  const view = name.replace(/-[a-z]+-\d+$/, "");
+  return fullPageShot(`/${view}`) ? undefined : VIEWPORT_HEIGHT;
+}
 
 const ROOT = new URL("../../", import.meta.url);
 /** The committed baselines. */
@@ -138,12 +162,19 @@ function nameWidth(name: string): number {
   return Number(/-(\d+)$/.exec(name)?.[1] ?? Number.NaN);
 }
 
-/** Why `bytes` is not a usable `entry` (`<name>.png`): not a PNG, or not as wide as its name says; undefined when it is usable. */
+/**
+ * Why `bytes` is not a usable `entry` (`<name>.png`): not a PNG, or not as wide
+ * as its name says and, for a view not in FULL_PAGE_SHOTS, VIEWPORT_HEIGHT
+ * tall; undefined when it is usable.
+ */
 export function shotProblem(entry: string, bytes: Uint8Array): string | undefined {
   try {
     const image = decodePng(bytes);
-    const width = nameWidth(entry.slice(0, -".png".length));
-    return image.width === width ? undefined : `${image.width}px wide, not ${width}px`;
+    const name = entry.slice(0, -".png".length);
+    const width = nameWidth(name);
+    if (image.width !== width) return `${image.width}px wide, not ${width}px`;
+    const height = shotHeight(name);
+    return height === undefined || image.height === height ? undefined : `${image.height}px tall, not ${height}px`;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -178,7 +209,8 @@ export function printableName(entry: string): string {
 /**
  * Picks the usable screenshots in `dir` (not recursively): `<name>.png` for a
  * name in `names`, a regular file (no symlink, no directory) of at most
- * `maxBytes`, a PNG that decodes, as wide as its name says. Every other entry
+ * `maxBytes`, a PNG that decodes, as wide as its name says and, for a view not
+ * in FULL_PAGE_SHOTS, VIEWPORT_HEIGHT tall. Every other entry
  * is refused with its reason; `.expected.png` and `.diff.png` files are
  * passed over quietly.
  */
@@ -258,6 +290,11 @@ export function outFiles(name: string, outcome: Outcome): string[] {
 /** One problem line per shot path the run does not check. */
 export function unshotPaths(shotPaths: readonly string[], checked: readonly string[]): string[] {
   return shotPaths.filter((p) => !checked.includes(p)).map((p) => `webcheck screenshots: ${p} is not a checked view`);
+}
+
+/** One problem line per checked view that is not shot, in `checked` order. */
+export function unshotViews(shotPaths: readonly string[], checked: readonly string[]): string[] {
+  return checked.filter((p) => !shotPaths.includes(p)).map((p) => `webcheck screenshots: ${p} is checked but not shot; add it to SHOT_PATHS`);
 }
 
 /** Appends `markdown` to GitHub's job summary file, when there is one and something to say. */

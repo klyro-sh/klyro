@@ -30,6 +30,11 @@ type Comparison =
   | { kind: "differs"; pixels: number; maxDelta: number; diff: Buffer };
 interface ScreenshotsModule {
   readonly SHOT_PATHS: readonly string[];
+  readonly SHOT_MASK: readonly string[];
+  readonly FULL_PAGE_SHOTS: readonly string[];
+  readonly VIEWPORT_HEIGHT: number;
+  fullPageShot(path: string): boolean;
+  shotHeight(name: string): number | undefined;
   readonly MAX_SHOT_BYTES: number;
   readonly SHOTS_DIR: string;
   shotName(path: string, theme: "light" | "dark", width: number): string;
@@ -44,6 +49,7 @@ interface ScreenshotsModule {
   staleShots(entries: readonly string[] | undefined, names: readonly string[]): string[];
   outFiles(name: string, outcome: Outcome): string[];
   unshotPaths(shotPaths: readonly string[], checked: readonly string[]): string[];
+  unshotViews(shotPaths: readonly string[], checked: readonly string[]): string[];
   appendSummary(env: Record<string, string | undefined>, markdown: string): Promise<boolean>;
 }
 interface FetchModule {
@@ -248,7 +254,47 @@ describe("shot names and where shots run", () => {
   it("names each shot by view, theme and width", () => {
     expect(shots.shotName("/now", "dark", 768)).toBe("now-dark-768");
     expect(shots.expectedShots(["/now"])).toEqual(["now-dark-1280", "now-dark-360", "now-dark-768", "now-light-1280", "now-light-360", "now-light-768"]);
-    expect(shots.SHOT_PATHS).toEqual(["/now"]);
+    expect(shots.SHOT_PATHS).toEqual(["/now", "/decisions", "/sessions", "/shipped", "/settings", "/updates", "/health", "/improve", "/memory", "/design"]);
+    const all = shots.expectedShots(shots.SHOT_PATHS);
+    expect(all).toHaveLength(60);
+    expect(all).toContain("design-dark-1280");
+    expect(all).toContain("settings-light-360");
+  });
+
+  it("shoots /now full page and every other view as its first screen", () => {
+    expect(shots.FULL_PAGE_SHOTS).toEqual(["/now"]);
+    expect(shots.VIEWPORT_HEIGHT).toBe(900);
+    expect(shots.fullPageShot("/now")).toBe(true);
+    for (const p of shots.SHOT_PATHS.filter((p) => p !== "/now")) expect(shots.fullPageShot(p), p).toBe(false);
+    expect(shots.shotHeight("now-dark-768")).toBeUndefined();
+    expect(shots.shotHeight("design-light-360")).toBe(900);
+  });
+
+  it("masks only the live indicator and single-class or single-attribute regions", () => {
+    expect(shots.SHOT_MASK[0]).toBe(".live");
+    const banned = ["main", "body", "html", "header", "nav", "section", "*", ".view"];
+    for (const selector of shots.SHOT_MASK.slice(1)) {
+      expect(/^\.[a-z][a-z0-9-]*$/.test(selector) || /^\[[a-z-]+="[^"]+"\]$/.test(selector), selector).toBe(true);
+      expect(banned, selector).not.toContain(selector);
+    }
+  });
+
+  it("lists a checked view that is not shot", () => {
+    expect(shots.unshotViews(["/now"], ["/now", "/decisions", "/design"])).toEqual([
+      "webcheck screenshots: /decisions is checked but not shot; add it to SHOT_PATHS",
+      "webcheck screenshots: /design is checked but not shot; add it to SHOT_PATHS",
+    ]);
+    expect(shots.unshotViews(shots.SHOT_PATHS, shots.SHOT_PATHS)).toEqual([]);
+  });
+
+  it("wires the view checks, the viewport height and the full-page choice into check.ts", () => {
+    const lines = readFileSync(new URL("../web/e2e/check.ts", import.meta.url), "utf8").split("\n");
+    const both = lines.filter((l) => l.includes("unshotPaths(") && l.includes("unshotViews("));
+    expect(both).toEqual(["    if (compared) problems.push(...unshotPaths(SHOT_PATHS, paths), ...unshotViews(SHOT_PATHS, paths));"]);
+    const fullPage = lines.filter((l) => l.includes("fullPage:"));
+    expect(fullPage).toHaveLength(1);
+    expect(fullPage[0]).toContain("fullPage: fullPageShot(path)");
+    expect(lines).toContain("const HEIGHT = VIEWPORT_HEIGHT;");
   });
 
   it("compares only on Linux in GitHub Actions", () => {
@@ -392,6 +438,18 @@ describe("picking screenshots from an artifact", () => {
     }
     expect(refused).toHaveLength(6);
     expect(refused.some((r) => r.includes(".expected.png") || r.includes(".diff.png"))).toBe(false);
+  });
+
+  it("refuses a shot of a view other than /now that is not 900px tall", async () => {
+    expect(shots.shotProblem("decisions-dark-768.png", png.encodePng(image(768, 901)))).toBe("901px tall, not 900px");
+    expect(shots.shotProblem("decisions-dark-768.png", png.encodePng(image(768, 900)))).toBeUndefined();
+    expect(shots.shotProblem("now-dark-768.png", png.encodePng(image(768, 5000)))).toBeUndefined();
+    const dir = await tempDir();
+    await writeFile(join(dir, "decisions-dark-768.png"), png.encodePng(image(768, 1200)));
+    expect(await shots.pickShots(dir, shots.expectedShots(shots.SHOT_PATHS))).toEqual({
+      picked: [],
+      refused: ["decisions-dark-768.png: 1200px tall, not 900px"],
+    });
   });
 
   it("checks the bytes it copies as it checks a picked file", () => {
@@ -548,16 +606,21 @@ describe("./zuke webshots", () => {
 // ---------------------------------------------------------------------------
 
 describe("the committed baselines", () => {
-  it("holds exactly the shots of SHOT_PATHS, each a valid PNG of its width", () => {
+  it("holds exactly the shots of SHOT_PATHS, each a valid PNG of its width and height, 20 MiB at most in all", () => {
     const dir = shots.SHOTS_DIR;
-    const names = shots.expectedShots(["/now"]).map((n) => `${n}.png`);
+    const names = shots.expectedShots(shots.SHOT_PATHS).map((n) => `${n}.png`);
     expect(readdirSync(dir).sort()).toEqual(names);
+    let total = 0;
     for (const file of names) {
       const path = join(dir, file);
-      expect(statSync(path).size, file).toBeLessThanOrEqual(shots.MAX_SHOT_BYTES);
+      const size = statSync(path).size;
+      total += size;
+      expect(size, file).toBeLessThanOrEqual(shots.MAX_SHOT_BYTES);
       const decoded = png.decodePng(readFileSync(path));
       expect(decoded.width, file).toBe(Number(/-(\d+)\.png$/.exec(file)?.[1]));
-      expect(decoded.height, file).toBeGreaterThanOrEqual(900);
+      if (file.startsWith("now-")) expect(decoded.height, file).toBeGreaterThanOrEqual(900);
+      else expect(decoded.height, file).toBe(900);
     }
+    expect(total).toBeLessThanOrEqual(20971520);
   });
 });
