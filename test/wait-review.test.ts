@@ -406,6 +406,15 @@ describe("waitForReview under the budget guard", () => {
     expect(readFileSync(join(stateDir, BUDGET_DIR, GUARD_LOG), "utf8").split("\n").filter((l) => l !== "")).toHaveLength(1);
   });
 
+  it("is off at 0: never low, no line and no mark", async () => {
+    const clock = new FakeClock();
+    const stateDir = await lowRecord(clock.now(), Math.floor(clock.now() / 1000) + 600);
+    const lines: string[] = [];
+    expect(await waitBudget(stateDir, clock, 0, (line) => lines.push(line))()).toBeUndefined();
+    expect(lines).toEqual([]);
+    expect(readdirSync(join(stateDir, BUDGET_DIR)).filter((n) => n.startsWith("guard-"))).toEqual([]);
+  });
+
   it("writes the wait-review mark once across two waits in one window", async () => {
     const clock = new FakeClock();
     const reset = Math.floor(clock.now() / 1000) + 600;

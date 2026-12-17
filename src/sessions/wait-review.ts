@@ -70,6 +70,8 @@ export const BUDGET_RESET_SLACK_MS = 10_000;
 export function waitBudget(stateDir: string, clock: Clock, percent: number, write: (line: string) => void): () => Promise<BudgetAnswer> {
   const told = new Set<string>();
   return async () => {
+    // At 0 the guard is off and reads no budget record.
+    if (percent === 0) return undefined;
     const now = clock.now();
     const low = budgetLow(await readBudget(stateDir, now), now, percent);
     if (low === undefined) return undefined;

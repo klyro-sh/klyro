@@ -289,7 +289,7 @@ export class Clerk {
     // The budget guard: below its share, a run reads only tickets that had an open PR; merges and the watches go on.
     const budgetNow = this.deps.clock.now();
     const percent = this.deps.budgetGuardPercent;
-    const low = viewer === undefined ? undefined : budgetLow(await readBudget(this.deps.stateDir, budgetNow), budgetNow, percent);
+    const low = viewer === undefined || percent === 0 ? undefined : budgetLow(await readBudget(this.deps.stateDir, budgetNow), budgetNow, percent);
     if (low !== undefined) {
       report.notes.push(`GitHub's ${low.resource} budget is below ${percent}% until ${resetTime(low.reset)} UTC: read only tickets with an open PR`);
       if (this.deps.dryRun !== true) noteOnce(this.deps.stateDir, "clerk", low.resource, low.reset, guardLogLine(budgetNow, "clerk", low, percent, "the clerk reads only tickets with an open PR"));
@@ -340,10 +340,10 @@ export class Clerk {
         } catch (error) {
           report.notes.push(`${formatTicketRef(ticket.ref)}: ${(error as Error).message}`);
           readAll = false;
-          keepPull(state, ticket, withPull);
         }
-        // An owner's hold returns before the PR is read: under the guard, keep its PR on record so the ticket is read again once released.
-        if (ticket.status === "held") keepPull(state, ticket, withPull);
+        // Under the guard, a ticket whose linked PRs this run did not read (the read failed, or the owner holds it) keeps its PR on record,
+        // so a later low run still reads it. A ticket read in full keeps only what that read found.
+        if (!run.pullsRead.has(formatTicketRef(ticket.ref).toLowerCase())) keepPull(state, ticket, withPull);
       }
       for (const key of run.reviewWaits) reviewWaits.add(key);
       for (const worker of workers) {
@@ -599,8 +599,13 @@ export function isFinished(ticket: Ticket): boolean {
  * one of those statuses: GitHub closes a ticket when its PR merges, and the
  * clerk then moves it to done. Exported for tests.
  */
+export function needsClerk(ticket: Ticket): boolean {
+  if (ticket.closed) return marksFor(ticket.ref.provider).marked(ticket).some((status) => ACTIVE.includes(status));
+  return ticket.statusProblem === undefined && ["working", "review", "held"].includes(ticket.status);
+}
+
 /**
- * Under the budget guard, puts back the open PR a ticket's last read found when this run did not read it again
+ * Under the budget guard, puts back the open PR a ticket's last read found when this run did not read its linked PRs
  * (the read failed, or the owner holds it), so the next low run still reads the ticket. A no-op without the guard.
  */
 function keepPull(state: ClerkState, ticket: Ticket, withPull: ReadonlyMap<string, NonNullable<ClerkState["tickets"][string]["pull"]>>): void {
@@ -608,11 +613,6 @@ function keepPull(state: ClerkState, ticket: Ticket, withPull: ReadonlyMap<strin
   const pull = withPull.get(key);
   const entry = state.tickets[key];
   if (pull !== undefined && entry !== undefined && entry.pull === undefined) entry.pull = pull;
-}
-
-export function needsClerk(ticket: Ticket): boolean {
-  if (ticket.closed) return marksFor(ticket.ref.provider).marked(ticket).some((status) => ACTIVE.includes(status));
-  return ticket.statusProblem === undefined && ["working", "review", "held"].includes(ticket.status);
 }
 
 /**
@@ -624,6 +624,8 @@ export class TrackRun {
   readonly finished = new Set<string>();
   /** The `<pr>#review` waits this run kept; the clerk drops every other one after a run that read everything. */
   readonly reviewWaits = new Set<string>();
+  /** The tickets, lowercased, whose linked PRs this run read. */
+  readonly pullsRead = new Set<string>();
   private readonly pending: Array<{ key: string; event: NewEvent }> = [];
   /** Each ticket's brief, read at most once per run and shared by the ships, scenario, risk and acceptance checks; a failed read fails them all. */
   private readonly briefs = new Map<string, ReturnType<TrackService["readBrief"]>>();
@@ -720,6 +722,7 @@ export class TrackRun {
     if (ticket.status === "held" && !clerkHeld) return;
 
     const linked = await this.deps.pulls.linked(ticket.ref);
+    this.pullsRead.add(t.toLowerCase());
     // Anyone can write "Closes owner/repo#n" in a PR, even in another repo.
     // Only the owner's own PRs speak for a ticket; the rest are ignored.
     const pulls = linked.filter((p) => p.author.toLowerCase() === this.viewer.toLowerCase());

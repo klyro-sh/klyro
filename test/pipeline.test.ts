@@ -5052,6 +5052,23 @@ describe("the budget guard", () => {
       expect(w.gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").map((r) => r.variables?.number)).toEqual([2]);
     });
 
+    it("drops the PR of a ticket it read in full, a clerk hold included, once that PR is closed", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" });
+      const pull = w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "PENDING" });
+      await w.clerk().run();
+      expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+      const held = await w.state.read();
+      held.heldForMerge["o/r#2"] = w.clock.now();
+      await w.state.write(held, w.clock.now());
+      w.gh.issue("o/r#2").labels = ["klyro:held"];
+      pull.state = "CLOSED";
+      lowBudget(w);
+      w.gh.requests.length = 0;
+      await w.clerk().run();
+      expect(w.gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").map((r) => r.variables?.number)).toEqual([2]);
+      expect((await w.state.read()).tickets["o/r#2"]?.pull).toBeUndefined();
+    });
+
     it("reads every ticket when the budget record cannot be read", async () => {
       const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
       await writeFile(join(w.dir, BUDGET_DIR), "not a folder");

@@ -374,9 +374,10 @@ export class PipelineRunner {
 
   private async runLocked(): Promise<RunnerOutcome> {
     // The budget guard: below its share, a run reads nothing until the reset. The owner's own start and --peek are not guarded.
+    // At 0 the guard is off and reads no budget record.
     const now = this.deps.clock.now();
     const percent = this.deps.config.budgetGuardPercent;
-    const low = budgetLow(await readBudget(this.deps.stateDir, now), now, percent);
+    const low = percent === 0 ? undefined : budgetLow(await readBudget(this.deps.stateDir, now), now, percent);
     if (low !== undefined) {
       noteOnce(this.deps.stateDir, "runner", low.resource, low.reset, guardLogLine(now, "runner", low, percent, "the runner reads nothing"));
       return { kind: "budget", resource: low.resource, reset: low.reset, percent };
