@@ -162,6 +162,22 @@ describe("setup wizard", () => {
     expect(results[0]).toMatchObject({ outcome: "done" });
   });
 
+  it("still flags a Claude Code that is too old after the owner signs in", async () => {
+    const h = harness({ claudeAuth: ['{"loggedIn":false}', '{"loggedIn":true}'], asks: KEEP_ALL, confirms: [true, undefined] });
+    const run = h.deps.run;
+    const deps = { ...h.deps, run: async (program: string, args: readonly string[]) => (program === "claude" && args[0] === "--version" ? { code: 0, stdout: "2.1.200 (Claude Code)", stderr: "" } : run(program, args)) };
+    const results = await runWizard(deps);
+    expect(h.interactive).toContain("claude auth login");
+    expect(results[0]).toMatchObject({ outcome: "attention", detail: "Claude Code 2.1.200 is older than 2.1.314 or newer" });
+  });
+
+  it("notes a Claude Code that cannot say whether it is signed in after the sign-in", async () => {
+    const h = harness({ claudeAuth: ['{"loggedIn":false}', "error: unknown command 'auth'"], asks: KEEP_ALL, confirms: [true, undefined] });
+    const results = await h.go();
+    expect(results[0]).toMatchObject({ outcome: "done" });
+    expect(h.said).toContain("Claude Code 2.1.350: could not tell whether it is signed in");
+  });
+
   it("does not run claude auth login when the owner says no", async () => {
     const h = harness({ claudeAuth: ['{"loggedIn":false}'], asks: KEEP_ALL, confirms: [false, undefined] });
     const results = await h.go();

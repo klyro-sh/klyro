@@ -202,16 +202,19 @@ async function runtimeProblems(deps: WizardDeps, runtime: KnownRuntime): Promise
     io.say(`missing: ${command} (${runtime.installHint})`);
     return [command];
   }
-  const version = probe.version ?? "(version unknown)";
   if (probe.signedIn === false) {
     const signIn = [command, ...runtime.signInArgs].map(shellQuote).join(" ");
-    if (await io.confirm(`${displayName} (${command}) is not signed in. Run \`${signIn}\` now?`, true)) {
-      await deps.interactive(command, runtime.signInArgs);
-      probe = await runtime.probe(deps.run);
-      if (probe.signedIn !== false) return [];
+    if (!(await io.confirm(`${displayName} (${command}) is not signed in. Run \`${signIn}\` now?`, true))) return [`${command} is not signed in`];
+    await deps.interactive(command, runtime.signInArgs);
+    probe = await runtime.probe(deps.run);
+    if (!probe.installed) {
+      io.say(`missing: ${command} (${runtime.installHint})`);
+      return [command];
     }
-    return [`${command} is not signed in`];
+    if (probe.signedIn === false) return [`${command} is not signed in`];
   }
+  // After a sign-in too, the version and the cannot-say note still apply.
+  const version = probe.version ?? "(version unknown)";
   if (probe.versionOk === false) {
     const problem = `${displayName} ${version} is older than ${probe.requirement ?? "Klyro needs"}`;
     io.say(problem);

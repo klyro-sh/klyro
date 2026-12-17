@@ -119,7 +119,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
         return { status: "ok", detail };
       }),
     ),
-    ...runtimesInUse(runtimeConfig).map((id) => guard(`runtime ${id}`, () => checkRuntime(deps, resolveRuntime(runtimeConfig, id)))),
+    ...runtimeChecks(deps, runtimeConfig),
     guard("config", async () => {
       try {
         const loaded = await loadConfig(deps.paths.configFile);
@@ -658,11 +658,29 @@ const KeptProbe = z.object({
 });
 
 /**
+ * One `runtime <id>` check per runtime in use, in `runtimesInUse` order. The
+ * probes run at once and share one read and one write of the cache, so two
+ * runtimes never drop each other's entry.
+ */
+function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<CheckResult>> {
+  const ids = runtimesInUse(config);
+  const probes = probeRuntimes(deps, config, ids);
+  return ids.map((id) =>
+    guard(`runtime ${id}`, async () => {
+      const runtime = resolveRuntime(config, id);
+      const probe = (await probes).get(id);
+      if (probe === undefined) throw new Error("the probe did not run");
+      if (probe.status === "rejected") throw probe.reason;
+      return runtimeResult(runtime, probe.value);
+    }),
+  );
+}
+
+/**
  * One runtime a role uses: installed, signed in and new enough (SPEC "AI
  * runtime", Probe). The first matching row wins; signed out outranks too old.
  */
-async function checkRuntime(deps: DoctorDeps, runtime: KnownRuntime): Promise<Omit<CheckResult, "name">> {
-  const probe = await cachedRuntimeProbe(deps, runtime);
+function runtimeResult(runtime: KnownRuntime, probe: RuntimeProbe): Omit<CheckResult, "name"> {
   const command = safeText(runtime.command);
   const name = runtime.displayName;
   const version = probe.version ?? "(version unknown)";
@@ -683,30 +701,49 @@ async function checkRuntime(deps: DoctorDeps, runtime: KnownRuntime): Promise<Om
 /** True for a probe with no problem: only such a probe is kept, so a fix shows on the next run. */
 const probeOk = (p: RuntimeProbe) => p.installed && p.signedIn === true && p.versionOk === true;
 
-/** The runtime's probe, from `runtime-probe.json` when an `ok` one for this id and command is under 10 minutes old. */
-async function cachedRuntimeProbe(deps: DoctorDeps, runtime: KnownRuntime): Promise<RuntimeProbe> {
+/**
+ * Each runtime's probe, from `runtime-probe.json` when an `ok` one for its id
+ * and command is under 10 minutes old. The file is read once and written once;
+ * a write that fails leaves the results as they are.
+ */
+async function probeRuntimes(deps: DoctorDeps, config: KlyroConfig, ids: readonly string[]): Promise<Map<string, PromiseSettledResult<RuntimeProbe>>> {
   const file = join(deps.paths.cacheDir, "runtime-probe.json");
   const now = deps.now ?? Date.now();
   // A file that does not parse, or an entry of the wrong shape, counts as no entry; its text is never shown.
-  const kept: Record<string, unknown> = await readFile(file, "utf8").then(
-    (text) => {
+  const kept: Record<string, unknown> = await readFile(file, "utf8")
+    .then((text) => {
       const value: unknown = JSON.parse(text);
       return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-    },
-    () => ({}),
-  ).catch(() => ({}));
-  const entry = KeptProbe.safeParse(Object.hasOwn(kept, runtime.id) ? kept[runtime.id] : undefined);
-  if (entry.success && entry.data.command === runtime.command && now - entry.data.at <= RUNTIME_PROBE_CACHE_MS && probeOk(entry.data.probe)) {
-    return entry.data.probe;
+    })
+    .catch(() => ({}));
+  const settled = await Promise.allSettled(
+    ids.map(async (id): Promise<RuntimeProbe> => {
+      const runtime = resolveRuntime(config, id);
+      const entry = KeptProbe.safeParse(Object.hasOwn(kept, id) ? kept[id] : undefined);
+      if (entry.success && entry.data.command === runtime.command && now - entry.data.at <= RUNTIME_PROBE_CACHE_MS && probeOk(entry.data.probe)) {
+        return entry.data.probe;
+      }
+      const { installed, version, requirement, versionOk, signedIn } = await runtime.probe(deps.run);
+      return { installed, version, requirement, versionOk, signedIn };
+    }),
+  );
+  const results = new Map(ids.map((id, i) => [id, settled[i] as PromiseSettledResult<RuntimeProbe>]));
+  // Entries of runtimes not probed this run stay; each probed one is kept only while it is ok.
+  const next: Record<string, unknown> = Object.fromEntries(Object.entries(kept).filter(([id, value]) => !results.has(id) && KeptProbe.safeParse(value).success));
+  for (const [id, result] of results) {
+    if (result.status !== "fulfilled" || !probeOk(result.value)) continue;
+    const command = resolveRuntime(config, id).command;
+    const was = KeptProbe.safeParse(Object.hasOwn(kept, id) ? kept[id] : undefined);
+    const fresh = was.success && was.data.command === command && now - was.data.at <= RUNTIME_PROBE_CACHE_MS && probeOk(was.data.probe);
+    next[id] = fresh ? was.data : { at: now, command, probe: result.value };
   }
-  const probe = await runtime.probe(deps.run);
-  const { installed, version, requirement, versionOk, signedIn } = probe;
-  const fields: RuntimeProbe = { installed, version, requirement, versionOk, signedIn };
-  const others = Object.fromEntries(Object.entries(kept).filter(([id, value]) => id !== runtime.id && KeptProbe.safeParse(value).success));
-  const next = probeOk(fields) ? { ...others, [runtime.id]: { at: now, command: runtime.command, probe: fields } } : others;
-  await ensurePrivateDir(deps.paths.cacheDir);
-  await writeFileAtomic(file, JSON.stringify(next));
-  return fields;
+  try {
+    await ensurePrivateDir(deps.paths.cacheDir);
+    await writeFileAtomic(file, JSON.stringify(next));
+  } catch {
+    // The cache only saves a probe; a folder it cannot write never changes a check's result.
+  }
+  return results;
 }
 
 /** Branch protection results are read again after this long; rules change rarely and doctor runs often. */
