@@ -2,20 +2,26 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { Refusal } from "../refusal.js";
+import { RUNTIME_CREDENTIAL_PATHS } from "../runtimes/credentials.js";
 import { safeText } from "../text.js";
 import { codeOf, nodeSafeFileSystem, readVerified, type SafeFileHandle, type SafeFileSystem } from "./safe-read.js";
 
 /**
  * The one list of paths no session may read: the credentials under the home
- * folder and Klyro's own secrets. `buildSessionSettings` turns it into the
- * sessions' `Read(...)` deny rules, and `klyro check report`, which runs
+ * folder and Klyro's own secrets. `buildSecurityPolicy` turns it into the
+ * sessions' read deny rules, and `klyro check report`, which runs
  * outside a worker's sandbox as the owner, refuses a `--file` under it, so a
  * worker cannot make Klyro read for it what its own sandbox keeps from it.
  * Edit-only protections (files a worker may read but not change) are not in
  * it.
  */
 
-/** Credential locations under the home directory, kept from every session's file tools and from sandboxed commands. */
+/**
+ * Credential locations under the home directory, kept from every session's
+ * file tools and from sandboxed commands. Each is `~/` and a path with no
+ * `*` and no trailing `/`. Every known runtime's own credential files come
+ * last (src/runtimes/credentials.ts).
+ */
 export const CREDENTIAL_PATHS: readonly string[] = [
   "~/.ssh",
   "~/.aws",
@@ -31,7 +37,7 @@ export const CREDENTIAL_PATHS: readonly string[] = [
   "~/.pypirc",
   "~/.vault-token",
   "~/.terraform.d/credentials.tfrc.json",
-  "~/.claude/.credentials.json",
+  ...RUNTIME_CREDENTIAL_PATHS,
 ];
 
 /** One of Klyro's read-protected secrets: an absolute path, and whether everything under it is protected too. */

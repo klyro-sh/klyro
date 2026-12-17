@@ -3,14 +3,14 @@ import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises
 import { join } from "node:path";
 import { ConfigError, type KlyroConfig, loadConfig, parseConfig, providersInUse } from "./config.js";
 import type { ProviderId } from "./refs.js";
-import { resolveRuntime, roleRuntime } from "./runtimes/index.js";
+import { type KnownRuntime, resolveRuntime, roleRuntime } from "./runtimes/index.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { repoAccess } from "./codehost/access.js";
 import { type BranchProtection, SignInTimeoutError } from "./codehost/codehost.js";
 import { createCodeHosts } from "./codehost/registry.js";
 import { createReadCache } from "./tracker/registry.js";
-import { type SandboxSupport, sandboxReadiness } from "./sessions/sandbox.js";
+import type { SandboxSupport } from "./sessions/sandbox.js";
 import type { TrackJson } from "./github/ref-json.js";
 import { githubParts } from "./github/refs.js";
 import { TrackRegistry } from "./tracks/registry.js";
@@ -513,7 +513,7 @@ async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
   }
   const options = config.sessions.sandbox;
   if (!options.enabled) return { status: "warn", detail: "off (sessions.sandbox.enabled): workers run without deny rules or the Bash sandbox" };
-  const support = await cachedReadiness(deps, resolveRuntime(config, roleRuntime(config, "worker")).command);
+  const support = await cachedReadiness(deps, resolveRuntime(config, roleRuntime(config, "worker")));
   if (!support.ok) {
     return options.whenUnavailable === "refuse"
       ? { status: "fail", detail: `${support.detail}; no worker starts until it is fixed (or set sessions.sandbox.whenUnavailable to "guard-only")` }
@@ -626,7 +626,9 @@ async function checkStalls(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
 /** The sandbox probe and `claude --version` are kept this long: doctor runs on every Now page load. */
 export const SANDBOX_CACHE_MS = 60 * 60_000;
 
-async function cachedReadiness(deps: DoctorDeps, claude: string): Promise<SandboxSupport> {
+async function cachedReadiness(deps: DoctorDeps, runtime: KnownRuntime): Promise<SandboxSupport> {
+  // The cache keeps its shape: the runtime's command under `claude`.
+  const claude = runtime.command;
   const file = join(deps.paths.cacheDir, "sandbox.json");
   const now = deps.now ?? Date.now();
   const kept = await readFile(file, "utf8").then(
@@ -634,7 +636,7 @@ async function cachedReadiness(deps: DoctorDeps, claude: string): Promise<Sandbo
     () => undefined,
   );
   if (kept !== undefined && kept.platform === deps.platform && kept.claude === claude && now - kept.at <= SANDBOX_CACHE_MS) return kept.support;
-  const support = await sandboxReadiness(deps.platform, deps.run, claude);
+  const support = await runtime.security.sandboxReadiness(deps.platform, deps.run);
   await ensurePrivateDir(deps.paths.cacheDir);
   await writeFileAtomic(file, JSON.stringify({ at: now, platform: deps.platform, claude, support }));
   return support;

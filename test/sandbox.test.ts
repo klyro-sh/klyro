@@ -3,20 +3,27 @@ import { open, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  buildBaseSettings,
-  buildSessionSettings,
+  buildSecurityPolicy,
   DEFAULT_ALLOWED_DOMAINS,
   EXCLUDED_COMMANDS,
   parseClaudeVersion,
-  sandboxReadiness,
+  type SessionSettingsInput,
+  type BaseSettingsInput,
   sandboxSupport,
   versionAtLeast,
   WORKER_DENY,
 } from "../src/sessions/sandbox.js";
+import { claudeSandboxReadiness } from "../src/runtimes/claude-code/sandbox.js";
+import { renderClaudeSettings } from "../src/runtimes/claude-code/settings.js";
 import { type CheckFileHandle, type CheckFileSystem, isProtectedPath, protectedReadPaths, readCheckFile } from "../src/sessions/protected-paths.js";
 import { runProcess } from "../src/exec.js";
 import { openedPathOf } from "../src/platform/open-path.js";
 import { fakeRunner, rejectionWithin, tempDir } from "./helpers.js";
+
+/** Claude Code's settings for one session, as Klyro renders its policy. */
+const buildSessionSettings = (input: SessionSettingsInput) => renderClaudeSettings(buildSecurityPolicy(input));
+/** Claude Code's settings for a policy without rules: the sandbox and deny rules off. */
+const buildBaseSettings = (input: BaseSettingsInput) => renderClaudeSettings({ role: "worker", ...input, rules: null, sandbox: null });
 
 const base = { stateDir: "/Users/me/.local/state/klyro", configDir: "/Users/me/.config/klyro", allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "owner" } as const;
 
@@ -90,7 +97,7 @@ describe("buildSessionSettings", () => {
       expect(deny).toContain(`Read(//${state}/identity/**)`);
       expect(deny).toContain(`Edit(//${state}/identity/**)`);
     }
-    expect(WORKER_DENY).toEqual(expect.arrayContaining(["Bash(klyro identity*)", "Bash(*dist/bin.js identity*)", "Bash(env * klyro identity*)"]));
+    expect(WORKER_DENY).toEqual(expect.arrayContaining(["klyro identity*", "*dist/bin.js identity*", "env * klyro identity*"]));
   });
 
   it("runs klyro remember outside a worker's sandbox and keeps klyro recall inside it", () => {
@@ -227,20 +234,20 @@ describe("buildSessionSettings", () => {
     expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro track"))).toEqual(["klyro track list"]);
     // A worker records findings and never dismisses one.
     expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro finding"))).toEqual(["klyro finding add *"]);
-    expect(WORKER_DENY).toContain("Bash(klyro finding dismiss*)");
+    expect(WORKER_DENY).toContain("klyro finding dismiss*");
     // Nor promotes one: that writes the finding's text to GitHub.
-    expect(WORKER_DENY).toContain("Bash(klyro finding promote*)");
+    expect(WORKER_DENY).toContain("klyro finding promote*");
     expect(EXCLUDED_COMMANDS.some((c) => c.includes("finding promote"))).toBe(false);
     // The whole overlaps command: options before `accept` would slip past a narrower rule.
-    expect(WORKER_DENY).toContain("Bash(klyro overlaps*)");
+    expect(WORKER_DENY).toContain("klyro overlaps*");
     // Asking for or revoking a standing folder-trust approval is the owner's and the manager's.
-    expect(WORKER_DENY).toContain("Bash(klyro repo-trust *)");
+    expect(WORKER_DENY).toContain("klyro repo-trust *");
     expect(EXCLUDED_COMMANDS.filter((c) => c.includes("repo-trust"))).toEqual([]);
     expect(EXCLUDED_COMMANDS.filter((c) => c.includes("overlaps"))).toEqual([]);
     // Excluded commands name a subcommand, never a whole program, and none of them is denied.
     for (const pattern of EXCLUDED_COMMANDS) {
       expect(pattern.split(" ").length).toBeGreaterThanOrEqual(3);
-      expect(WORKER_DENY).not.toContain(`Bash(${pattern})`);
+      expect(WORKER_DENY).not.toContain(pattern);
     }
   });
 
@@ -311,9 +318,9 @@ describe("prompt suggestions", () => {
   });
 });
 
-describe("sandboxReadiness", () => {
+describe("claudeSandboxReadiness", () => {
   it("refuses the sandbox when Claude Code is too old or its version cannot be read", async () => {
-    const at = (stdout: string) => sandboxReadiness("darwin", fakeRunner(() => ({ code: 0, stdout })).run, "claude");
+    const at = (stdout: string) => claudeSandboxReadiness("darwin", fakeRunner(() => ({ code: 0, stdout })).run, "claude");
     expect(await at("2.1.336 (Claude Code)")).toMatchObject({ ok: true });
     expect(await at("2.1.200 (Claude Code)")).toEqual({ ok: false, detail: "Claude Code 2.1.200 is older than 2.1.314, which Klyro's sandbox settings need; update it" });
     expect(await at("")).toMatchObject({ ok: false, detail: expect.stringContaining("could not read Claude Code's version") });
