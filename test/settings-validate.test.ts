@@ -23,7 +23,7 @@ const HOURS = [
   { start: "7:00", end: "08:00" },
   { start: "23:60", end: "07:00" },
 ].map((h) => JSON.stringify(h));
-const MODELS = ["opus", "claude-opus-5-5", "x".repeat(200), "x".repeat(201)];
+const MODELS = ["opus", "claude-opus-5-5", "x".repeat(200), "x".repeat(201), "123", "true", "[1]", '"opus"', "null"];
 
 function samples(key: string): string[] {
   if (SETTINGS_HELP[key]?.range !== undefined) return SETTINGS_HELP[key].default === "none" || key.endsWith(".autoCompactPercent") ? [...NUMBERS, "null"] : NUMBERS;

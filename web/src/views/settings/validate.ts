@@ -28,7 +28,20 @@ export function invalid(setting: string, value: string): string | undefined {
     const hours = JSON.parse(value) as { start: string; end: string };
     return TIME.test(hours.start) && TIME.test(hours.end) ? undefined : "Must be a 24-hour time such as 23:00.";
   }
+  // The server reads the value as JSON first, so 123 or true would be stored as a number or a boolean, not a name.
+  if (setting.endsWith(".model") && value !== "null" && typeof jsonValue(value) !== "string" && jsonValue(value) !== undefined) {
+    return "Must be a model name, such as opus.";
+  }
   return undefined;
+}
+
+/** The value as JSON, or undefined when it is not JSON (the server then takes it as text). */
+function jsonValue(value: string): unknown {
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 function jsonNumber(value: string): number {
