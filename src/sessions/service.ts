@@ -22,7 +22,7 @@ import {
   transcriptWrittenAt,
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
-import { DEFAULT_RUNTIME_ID, type KnownRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "../runtimes/index.js";
+import { DEFAULT_RUNTIME_ID, type DeliveryInput, type KnownRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "../runtimes/index.js";
 import type { RuntimeScreen, ScreenReader, ScreenState, TrustProblem } from "../runtimes/types.js";
 import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
@@ -656,9 +656,7 @@ export class SessionService {
     if (runtime.plugin && deps.pluginDir !== undefined) {
       if (deps.roles === undefined) plugin = deps.pluginDir;
       else {
-        const agents = await readAgents(deps.pluginDir);
-        const overrides = await agentOverrides(config, deps.roles.configDir, agents);
-        plugin = (await runtime.delivery.plan({ pluginDir: deps.pluginDir, stateDir, bin: deps.roles.bin, agents, overrides })).pluginDir;
+        plugin = (await runtime.delivery.plan(await this.deliveryInput(deps.pluginDir, deps.roles))).pluginDir;
       }
     }
     const additions = deps.roles === undefined ? "" : checkAdditions(await readAdditions(deps.roles.configDir, role));
@@ -807,6 +805,12 @@ export class SessionService {
     }
   }
 
+  /** What a runtime's delivery reads, for the launch and the launch-record check alike: the shipped helper agents and the owner's change to each. */
+  private async deliveryInput(pluginDir: string, roles: NonNullable<SessionServiceDeps["roles"]>): Promise<DeliveryInput> {
+    const agents = await readAgents(pluginDir);
+    return { pluginDir, stateDir: this.deps.stateDir, bin: roles.bin, agents, overrides: await agentOverrides(this.deps.config, roles.configDir, agents) };
+  }
+
   /** The plugin folder to load, as the runtime's delivery builds it: for Claude Code, the shipped one or a generated copy with the owner's agent settings. */
   private async plugin(runtime: KnownRuntime): Promise<string | null> {
     const { pluginDir, roles } = this.deps;
@@ -815,9 +819,7 @@ export class SessionService {
     if (roles === undefined) return pluginDir;
     const inUse = (await this.deps.registry.list()).flatMap((r) => (r.plugin !== undefined ? [r.plugin] : []));
     try {
-      const agents = await readAgents(pluginDir);
-      const overrides = await agentOverrides(this.deps.config, roles.configDir, agents);
-      return (await runtime.delivery.prepare({ pluginDir, stateDir: this.deps.stateDir, bin: roles.bin, agents, overrides, inUse, now: this.deps.clock.now() })).pluginDir;
+      return (await runtime.delivery.prepare({ ...(await this.deliveryInput(pluginDir, roles)), inUse, now: this.deps.clock.now() })).pluginDir;
     } catch (error) {
       if (error instanceof RoleError) throw new SessionError(error.message);
       throw error;
