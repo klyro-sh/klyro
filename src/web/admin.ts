@@ -635,7 +635,8 @@ function field(key: string, path: readonly string[], schema: JsonSchema, config:
     type = "list";
     if (main.items?.enum !== undefined) choices = main.items.enum.map(String);
   } else type = "object";
-  const readOnly = ELSEWHERE[key];
+  // A runtime with no effort setting has nothing to pick: the Settings and Roles pages hide that row, so here it is read-only.
+  const readOnly = ELSEWHERE[key] ?? (catalog?.length === 0 && key.endsWith(".effort") ? "This role's runtime has no effort setting." : undefined);
   return {
     key,
     group: path.length === 1 ? "general" : (path[0] ?? "general"),

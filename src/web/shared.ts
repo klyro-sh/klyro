@@ -7,6 +7,8 @@
 import type { RoleChoices } from "../runtimes/choices.js";
 import type { OwnerAction } from "./shared-actions.js";
 
+export type { RoleChoices };
+
 export type CheckStatus = "ok" | "warn" | "fail";
 export const TICKET_STATUSES = ["new", "ready", "working", "review", "held", "done"] as const;
 export type TicketStatusName = (typeof TICKET_STATUSES)[number];
@@ -189,9 +191,6 @@ export interface SwitchValues {
   readonly qualityGate: boolean;
   readonly holdNewDependencies: boolean;
 }
-
-export type { RoleChoices };
-
 
 export interface RoleValues {
   readonly model: string | null;

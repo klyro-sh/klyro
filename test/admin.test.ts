@@ -446,7 +446,8 @@ describe("All settings", () => {
     );
     const fakeKey = new Map(fake.map((f) => [f.key, f]));
     for (const key of ["sessions.manager.model", "sessions.worker.small.model", "inbox.blindPickModel"]) expect(fakeKey.get(key), key).toMatchObject({ type: "enum", choices: ["m1"] });
-    expect(fakeKey.get("sessions.worker.effort")).toMatchObject({ type: "enum", choices: [] });
+    expect(fakeKey.get("sessions.worker.effort")).toMatchObject({ type: "enum", choices: [], readOnly: "This role's runtime has no effort setting." });
+    expect(byKey.get("sessions.worker.effort")?.readOnly).toBeUndefined();
     // claude-code takes any model id, so each model stays free text.
     for (const key of ["sessions.manager.model", "sessions.worker.model", "sessions.worker.small.model", "sessions.triage.model", "inbox.blindPickModel"]) {
       expect(byKey.get(key), key).toMatchObject({ type: "string", nullable: true });
