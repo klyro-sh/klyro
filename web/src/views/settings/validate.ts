@@ -7,6 +7,8 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
  * No JSX and no browser API, so test/settings-validate.test.ts checks it against the server's own setConfigValue.
  */
 export function invalid(setting: string, value: string): string | undefined {
+  // POST /api/settings takes a value of at most 200 characters (settingsChange in src/web/schemas.ts).
+  if (value.length > 200) return "At most 200 characters.";
   const help = SETTINGS_HELP[setting];
   if (help?.range !== undefined) {
     if (value === "null") return undefined;
@@ -29,7 +31,8 @@ export function invalid(setting: string, value: string): string | undefined {
     return invalidTime(hours.start) ?? invalidTime(hours.end);
   }
   // The server reads the value as JSON first, so 123 or true would be stored as a number or a boolean, not a name.
-  if (setting.endsWith(".model") && value !== "null" && typeof jsonValue(value) !== "string" && jsonValue(value) !== undefined) {
+  // A model is a name of at least one character: "" would be stored as an empty name, which the server refuses.
+  if (setting.endsWith(".model") && value !== "null" && jsonValue(value) !== undefined && (typeof jsonValue(value) !== "string" || jsonValue(value) === "")) {
     return "Must be a model name, such as opus.";
   }
   return undefined;

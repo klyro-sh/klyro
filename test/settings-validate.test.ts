@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { setConfigValue } from "../src/config.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
+import { settingsChange } from "../src/web/schemas.js";
 import { WEB_CONFIG_KEYS } from "../src/web/shared.js";
 import { invalid } from "../web/src/views/settings/validate.js";
 
-/** Whether the server stores the value: setConfigValue is what the settings service runs. */
+/** Whether the server stores the value: POST /api/settings checks the request, then the settings service runs setConfigValue. */
 function serverAccepts(key: string, value: string): boolean {
+  if (!settingsChange.safeParse({ kind: "config", key, value }).success) return false;
   try {
     setConfigValue({}, key, value);
     return true;
@@ -24,7 +26,7 @@ const HOURS = [
     { start: "23:00", end: t },
   ]),
 ].map((h) => JSON.stringify(h));
-const MODELS = ["opus", "claude-opus-5-5", "x".repeat(200), "x".repeat(201), "123", "true", "[1]", '"opus"', "null"];
+const MODELS = ["opus", "claude-opus-5-5", "x".repeat(200), "x".repeat(201), "123", "true", "[1]", '"opus"', '""', "null"];
 
 function samples(key: string): string[] {
   if (SETTINGS_HELP[key]?.range !== undefined) return SETTINGS_HELP[key].default === "none" || key.endsWith(".autoCompactPercent") ? [...NUMBERS, "null"] : NUMBERS;
