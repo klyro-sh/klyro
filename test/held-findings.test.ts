@@ -668,6 +668,20 @@ describe("the clerk and held findings", () => {
     await w.run();
     expect((await w.questions()).map((d) => d.status)).toEqual(["withdrawn"]);
   });
+
+  it("notes a failed withdraw on merge and still finishes the merge handling", async () => {
+    const w = await world();
+    await w.run();
+    const id = findingQuestionId(PR, ID, HEAD);
+    w.store.withdraw = async () => {
+      throw new Error("disk full");
+    };
+    w.t.pulls = [pullOf({ state: "merged", mergedAt: at(5) })];
+    w.t.ticket = ticketOf(2, "review", true);
+    const report = await w.run();
+    const failures = report.notes.filter((n) => n.includes("disk full"));
+    expect(failures).toEqual([`${id}: not withdrawn (disk full); tried next run`]);
+  });
 });
 
 describe("SPEC", () => {

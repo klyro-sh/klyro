@@ -5,7 +5,7 @@ import { type Decision, isClerkFindingQuestion, MAX_FACT } from "../decisions/mo
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, type TicketRef } from "../refs.js";
 import type { SessionService } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
-import type { PullHost } from "./clerk.js";
+import { errorReason, type PullHost } from "./clerk.js";
 import { type ClerkState, SENT_RETENTION_MS } from "./state.js";
 
 /**
@@ -92,6 +92,9 @@ interface Root {
   readonly severity: FindingSeverity;
   readonly title: string;
 }
+
+/** The clerk escalation state of an accept the clerk could not finish; the Now page shows it. */
+export const FINDING_ACTION_FAILED = "finding-action-failed";
 
 /** The mention the accept option of a signed question names: the reviewer the owner signed the accept for. */
 export function signedMention(posted: { readonly options: readonly { readonly id: string; readonly effect?: string | undefined }[] }): string | undefined {
@@ -349,7 +352,6 @@ export interface HeldFindingsRun {
   readonly clerkSession: string;
 }
 
-const errorText = (error: unknown): string => safeText((error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim().slice(0, 300));
 
 /**
  * The clerk's held-finding flow for one run of one track: asks the owner,
@@ -425,7 +427,7 @@ export class HeldFindings {
     try {
       thread = findingThreadFor(await findingThreads(pull.ref), findingId);
     } catch (error) {
-      this.run.note(`${pr}: review threads could not be read (${errorText(error)}); the accept for ${id} is tried next run`);
+      this.run.note(`${pr}: review threads could not be read (${errorReason(error)}); the accept for ${id} is tried next run`);
       return;
     }
     if (state.sent[acceptKey] === undefined) {
@@ -444,7 +446,7 @@ export class HeldFindings {
         try {
           await comment(pull.ref, `${thread.mention} accept ${findingId} accepted as intended by the owner in Klyro decision ${id}`);
         } catch (error) {
-          this.run.note(`${pr}: the accept for ${id} could not be posted (${errorText(error)}); tried next run`);
+          this.run.note(`${pr}: the accept for ${id} could not be posted (${errorReason(error)}); tried next run`);
           return;
         }
       }
@@ -461,7 +463,7 @@ export class HeldFindings {
           await writeBody(pull.ref, next);
         }
       } catch (error) {
-        this.run.note(`${pr}: the accept for ${id} could not be recorded in its body (${errorText(error)}); tried next run`);
+        this.run.note(`${pr}: the accept for ${id} could not be recorded in its body (${errorReason(error)}); tried next run`);
         return;
       }
       state.sent[recordKey] = this.run.now();
@@ -484,7 +486,7 @@ export class HeldFindings {
       current = await body(pull.ref);
       thread = findingThreadFor(await findingThreads(pull.ref), findingId);
     } catch (error) {
-      this.run.note(`${pr}: could not check the accept for ${id} (${errorText(error)}); checked next run`);
+      this.run.note(`${pr}: could not check the accept for ${id} (${errorReason(error)}); checked next run`);
       return;
     }
     const recorded = current.includes(`\`${id}\``);
@@ -495,7 +497,7 @@ export class HeldFindings {
       track: formatTicketRef(this.run.track),
       ticket,
       session: this.run.clerkSession,
-      state: "finding-action-failed",
+      state: FINDING_ACTION_FAILED,
       since: actedAt,
       at: now,
       text: findingStuckText(pr, id, findingId),
@@ -512,7 +514,7 @@ export class HeldFindings {
     try {
       thread = findingThreadFor(await findingThreads(pull.ref), findingId);
     } catch (error) {
-      this.run.note(`${pr}: review threads could not be read (${errorText(error)}); the fix for ${id} is tried next run`);
+      this.run.note(`${pr}: review threads could not be read (${errorReason(error)}); the fix for ${id} is tried next run`);
       return;
     }
     const fixKey = `finding-fix:${id}`;
@@ -550,7 +552,7 @@ export class HeldFindings {
     try {
       await this.deps.sessions.send(workerName, findingFixText(findingId, pr, id));
     } catch (error) {
-      this.run.note(`${workerName}: the fix message for ${id} was not sent (${errorText(error)}); tried next run`);
+      this.run.note(`${workerName}: the fix message for ${id} was not sent (${errorReason(error)}); tried next run`);
       return;
     }
     this.run.state.sent[`finding-fix:${id}`] = this.run.now();
@@ -577,7 +579,7 @@ export class HeldFindings {
         // Only while it is still unanswered: a signed answer given since the list is acted on next run.
         await inbox.store.withdraw(decision.posted.id, `${pr} has a new head, ${sha7}`, { answerAt: undefined });
       } catch (error) {
-        this.run.note(`${decision.posted.id}: not withdrawn (${errorText(error)}); its answer is acted on next run`);
+        this.run.note(`${decision.posted.id}: not withdrawn (${errorReason(error)}); its answer is acted on next run`);
       }
     }
     const findingThreads = this.deps.pulls.findingThreads;
@@ -587,7 +589,7 @@ export class HeldFindings {
     try {
       read = await findingThreads(pull.ref);
     } catch (error) {
-      this.run.note(`${pr}: review threads could not be read (${errorText(error)}); held findings are checked next run`);
+      this.run.note(`${pr}: review threads could not be read (${errorReason(error)}); held findings are checked next run`);
       return;
     }
     // A push between the two reads: the next run reads the new head.
@@ -600,7 +602,7 @@ export class HeldFindings {
       try {
         await inbox.post(findingQuestion(formatTicketRef(this.run.track), ticket, pull, finding), { clerk: true });
       } catch (error) {
-        this.run.note(`${pr}: the question about finding ${finding.id} could not be posted (${errorText(error)}); asked again next run`);
+        this.run.note(`${pr}: the question about finding ${finding.id} could not be posted (${errorReason(error)}); asked again next run`);
       }
     }
   }
@@ -612,7 +614,13 @@ export class HeldFindings {
     for (const decision of await this.questions(pull)) {
       if (decision.status === "withdrawn" || decision.acted !== undefined) continue;
       this.run.act(`withdraw ${decision.posted.id}: ${reason}`);
-      if (!this.dry) await inbox.store.withdraw(decision.posted.id, reason);
+      if (this.dry) continue;
+      try {
+        await inbox.store.withdraw(decision.posted.id, reason);
+      } catch (error) {
+        // A failed withdraw never keeps the merge or close handling from running.
+        this.run.note(`${decision.posted.id}: not withdrawn (${errorReason(error)}); tried next run`);
+      }
     }
   }
 }

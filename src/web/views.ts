@@ -4,7 +4,7 @@ import type { KlyroConfig } from "../config.js";
 import { optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, errorReason, failedQuestionPull, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
-import { findingStuckPull } from "../pipeline/held-findings.js";
+import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import type { EventBus } from "../events/bus.js";
 import type { Escalation, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
@@ -360,7 +360,7 @@ export class WebViews {
     // A clerk item may wait on a GitHub read: start them all, then keep the escalations' order.
     const items: Array<NeedItem | Promise<NeedItem>> = [];
     for (const e of raised) {
-      if (e.session === CLERK_SESSION && e.state === "finding-action-failed") {
+      if (e.session === CLERK_SESSION && e.state === FINDING_ACTION_FAILED) {
         // An accept of a held finding the clerk could not finish: its text says what to do.
         const pull = findingStuckPull(e.text);
         const link = pull === undefined ? undefined : changeUrl(pull);
