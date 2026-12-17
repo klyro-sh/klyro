@@ -448,6 +448,14 @@ describe("doctor: the AI runtime check", () => {
     expect(both.result?.detail).toContain("is not signed in");
   });
 
+  it("warns on a version it cannot read, rather than showing ok", async () => {
+    const { result } = await check(await deps({ run: runtimeRun({ stdout: "Claude Code" }, { stdout: '{"loggedIn":true}' }).run }));
+    expect(result).toMatchObject({
+      status: "warn",
+      detail: "Claude Code (version unknown); could not read its version, so could not tell whether it is 2.1.314 or newer",
+    });
+  });
+
   it("runs the configured command, never a bare claude", async () => {
     const { run, calls } = runtimeRun({ stdout: "2.1.350" }, { stdout: '{"loggedIn":true}' }, "/opt/cc/bin/claude");
     const d = await deps({ run });

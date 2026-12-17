@@ -178,6 +178,15 @@ describe("setup wizard", () => {
     expect(h.said).toContain("Claude Code 2.1.350: could not tell whether it is signed in");
   });
 
+  it("notes a Claude Code whose version it cannot read, without a problem", async () => {
+    const h = harness({ asks: KEEP_ALL, confirms: [undefined] });
+    const run = h.deps.run;
+    const deps = { ...h.deps, run: async (program: string, args: readonly string[]) => (program === "claude" && args[0] === "--version" ? { code: 0, stdout: "Claude Code", stderr: "" } : run(program, args)) };
+    const results = await runWizard(deps);
+    expect(results[0]).toMatchObject({ outcome: "done" });
+    expect(h.said).toContain("Claude Code (version unknown): could not read its version, so could not tell whether it is 2.1.314 or newer");
+  });
+
   it("does not run claude auth login when the owner says no", async () => {
     const h = harness({ claudeAuth: ['{"loggedIn":false}'], asks: KEEP_ALL, confirms: [false, undefined] });
     const results = await h.go();

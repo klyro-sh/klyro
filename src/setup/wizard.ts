@@ -220,6 +220,7 @@ async function runtimeProblems(deps: WizardDeps, runtime: KnownRuntime): Promise
     io.say(problem);
     return [problem];
   }
+  if (probe.versionOk === null) io.say(`${displayName} ${version}: could not read its version, so could not tell whether it is ${probe.requirement ?? "new enough"}`);
   if (probe.signedIn === null) io.say(`${displayName} ${version}: could not tell whether it is signed in`);
   return [];
 }

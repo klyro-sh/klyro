@@ -694,6 +694,7 @@ function runtimeResult(runtime: KnownRuntime, probe: RuntimeProbe): Omit<CheckRe
     };
   }
   if (probe.versionOk === false) return { status: "warn", detail: `${name} ${version} is older than ${probe.requirement ?? "Klyro needs"}` };
+  if (probe.versionOk === null) return { status: "warn", detail: `${name} ${version}; could not read its version, so could not tell whether it is ${probe.requirement ?? "new enough"}` };
   if (probe.signedIn === null) return { status: "warn", detail: `${name} ${version}; could not tell whether it is signed in` };
   return { status: "ok", detail: `${name} ${version}, signed in` };
 }
