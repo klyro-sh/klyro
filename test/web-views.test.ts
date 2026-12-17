@@ -17,6 +17,7 @@ import type { ReviewDetail, ReviewFinding } from "../src/github/review-panel.js"
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackView } from "../src/tracks/service.js";
+import { buildOpenApi } from "../src/web/api.js";
 import { nowSchema, sessionsSchema, shippedSchema } from "../src/web/schemas.js";
 import { HEALTH_TTL_MS, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, safeHref } from "../src/web/views.js";
 import { activityText, changeCommand, shellQuote, type NeedParts, type TicketCard } from "../src/web/shared.js";
@@ -1494,5 +1495,15 @@ describe("Decisions: related links", () => {
     expect(hrefs).toContain("/decisions?id=merge-4");
     for (const href of hrefs) expect(href).toMatch(/^(https:\/\/github\.com\/|\/sessions\?session=|\/decisions\?id=)/);
     nowSchema.parse(now);
+  });
+});
+
+describe("Now view: the API document's NeedParts", () => {
+  it("describes parts as its own closed schema, every field required", () => {
+    const doc = buildOpenApi() as { components: { schemas: Record<string, { required?: string[]; additionalProperties?: unknown; properties?: Record<string, unknown> }> } };
+    const parts = doc.components.schemas.NeedParts;
+    expect(parts?.required).toEqual(["before", "ref", "after", "reason"]);
+    expect(parts?.additionalProperties).toBe(false);
+    expect(doc.components.schemas.NeedItem?.properties?.parts).toEqual({ $ref: "#/components/schemas/NeedParts" });
   });
 });
