@@ -505,6 +505,9 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
       closeIssue: (ref) => trackerFor(trackers, ref).closeTicket(ref),
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
       body: (pull) => codeHostFor(hosts, pull).readChange(pull).then((p) => p.body),
+      findingThreads: (pull) => codeHostFor(hosts, pull).findingThreads(pull),
+      comment: (pull, body) => codeHostFor(hosts, pull).commentOnChange(pull, body),
+      writeBody: (pull, body) => codeHostFor(hosts, pull).writeChangeBody(pull, body),
       // A host that cannot both read CI jobs and re-run them has no runs to act on, so the macOS re-run skips it quietly.
       ciJobs: async (pull, sha) => {
         const host = codeHostFor(hosts, pull);

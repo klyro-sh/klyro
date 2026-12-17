@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import { configSchema, type KlyroConfig } from "../config.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { MAX_FACT, type postSchema } from "../decisions/model.js";
+import { isClerkFindingQuestion, MAX_FACT, type postSchema } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { LockTimeoutError } from "../lock.js";
@@ -18,6 +18,7 @@ import { plainScreen, screenRows } from "../sessions/screen-redact.js";
 import type { ResumeOutcome, SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
 import { parseTicketRef } from "../refs.js";
+import { findingHeadTag, parseFindingQuestionId } from "./held-findings.js";
 import type { ClerkState, StallCause, StallEntry, StallFix } from "./state.js";
 
 /**
@@ -200,7 +201,7 @@ export interface WatchdogDeps {
   /** Builds a worker's restart command; without it, no worker is restarted. */
   readonly restorer?: Pick<SessionRestore, "resumeStart">;
   readonly events: Pick<EventBus, "read" | "cursor" | "append">;
-  readonly inbox?: Pick<Inbox, "post" | "store">;
+  readonly inbox?: Pick<Inbox, "post" | "store" | "viewOf">;
   readonly clock: Clock;
   readonly dryRun?: boolean;
   readonly watchdog?: KlyroConfig["watchdog"];
@@ -306,6 +307,29 @@ class Watchdog {
     }
   }
 
+  /**
+   * Whether a held-finding question for the PR's current head waits: open, or
+   * answered with a signature and not yet acted on. An unsigned answer does
+   * not count. A failed read counts as none.
+   */
+  private async heldFindingWaits(session: string, pull: StallPull): Promise<boolean> {
+    const inbox = this.deps.inbox;
+    if (inbox === undefined) return false;
+    const tag = findingHeadTag(pull.pr, pull.head);
+    try {
+      for (const decision of await inbox.store.list({ pr: pull.pr })) {
+        if (!isClerkFindingQuestion(decision) || parseFindingQuestionId(decision.posted.id)?.headTag !== tag) continue;
+        if (decision.status === "open") return true;
+        if (decision.status !== "answered" || decision.acted !== undefined) continue;
+        const view = await inbox.viewOf(decision);
+        if (view.settled && view.signature.state === "signed") return true;
+      }
+    } catch (error) {
+      this.report.notes.push(`${session}: held-finding questions could not be read (${(error as Error).message})`);
+    }
+    return false;
+  }
+
   /** Classifies one session, keeps its entry and acts once the threshold passed. Adds its key to `kept` while it has one. */
   private async watchSession(session: SessionView, kept: Set<string>): Promise<void> {
     const { record, activity } = session;
@@ -335,6 +359,8 @@ class Watchdog {
     const { reader, runtimeName } = this.screenFor(role);
     const stall = classifyStall({ ...input, screen, reader });
     if (stall === undefined) return;
+    // The owner is asked about a held finding on this head: the worker waits on that answer, not on a message.
+    if (stall.cause === "review-finding" && ticket?.pull !== undefined && (await this.heldFindingWaits(record.name, ticket.pull))) return;
     kept.add(key);
     const head = stall.cause === "api-error" ? (activity.failure !== undefined ? String(activity.failure.runAt) : undefined) : ticket?.pull?.head;
     let entry = this.state.watchdog[key];

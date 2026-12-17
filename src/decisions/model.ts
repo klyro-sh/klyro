@@ -257,7 +257,19 @@ export function needsSignature(decision: Pick<Decision, "posted">, requireSignat
   if (decision.posted.askFirst === "trust-folder") return true;
   // A standing folder-trust approval lets the clerk trust folders unseen: always signed too.
   if (isRepoTrustDecision(decision)) return true;
+  // The clerk's held-finding question posts an accept on GitHub from the owner's login: always signed too.
+  if (isClerkFindingQuestion(decision)) return true;
   return decision.posted.askFirst !== undefined && requireSignature;
+}
+
+/**
+ * Whether the clerk asked this decision: accept a held AI review finding, or
+ * have the worker fix it (SPEC "Held review findings")? `Inbox.post` refuses
+ * the `finding-` prefix from anyone but the clerk; the session and kind are
+ * checked too, for a decision put in the store by hand.
+ */
+export function isClerkFindingQuestion(decision: Pick<Decision, "posted">): boolean {
+  return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.toLowerCase().startsWith("finding-");
 }
 
 /** A decision that asks the owner to trust a folder: only Klyro's clerk posts, acts on or withdraws it. */

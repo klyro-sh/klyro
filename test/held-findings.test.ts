@@ -1,0 +1,637 @@
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { parseConfig } from "../src/config.js";
+import type { FindingComment, FindingThread, FindingThreadsRead, LinkedPull } from "../src/codehost/codehost.js";
+import { Inbox } from "../src/decisions/inbox.js";
+import { type Decision, postProblems } from "../src/decisions/model.js";
+import { PasskeyStore } from "../src/decisions/passkey.js";
+import { DecisionStore } from "../src/decisions/store.js";
+import { EventBus } from "../src/events/bus.js";
+import { fetchFindingThreads, postPullComment } from "../src/github/pulls.js";
+import { Clerk } from "../src/pipeline/clerk.js";
+import {
+  acceptedFindingLine,
+  findingHeadTag,
+  findingQuestion,
+  findingQuestionId,
+  findingStuckPull,
+  findingStuckText,
+  findingThreadFor,
+  type HeldFinding,
+  heldFindings,
+  parseFindingQuestionId,
+  recordAcceptedFinding,
+} from "../src/pipeline/held-findings.js";
+import { ClerkStateStore, SENT_RETENTION_MS } from "../src/pipeline/state.js";
+import { formatChangeRef, parseChangeRef, parseTicketRef } from "../src/refs.js";
+import type { SessionView } from "../src/sessions/service.js";
+import type { Ticket } from "../src/tickets/model.js";
+import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
+import type { GitHubClient } from "../src/github/client.js";
+import { FakeClock, tempDir } from "./helpers.js";
+
+const TRACK = "o/r#1";
+const TICKET = "o/r#2";
+const PR = "o/r#9";
+const HEAD = "c".repeat(40);
+const NEW_HEAD = "d".repeat(40);
+const BOT = "klyro-worker-bee";
+const ID = "2t2aze85fi6kj";
+const HASH = "a1b2c3";
+const WORKER = "klyro-worker-o-r-2";
+const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
+
+const at = (minute: number) => new Date(Date.UTC(2026, 11, 10, 12, minute)).toISOString();
+const rootBody = (options: { severity?: string; accept?: boolean; id?: string } = {}) =>
+  [
+    `<!-- zuke-ai-finding:${HASH}:${options.id ?? ID} -->`,
+    `Finding \`${options.id ?? ID}\` · **${options.severity ?? "medium"}**`,
+    "",
+    "The cache key ignores the head",
+    "",
+    "A later push reads a stale entry.",
+    "",
+    ...(options.accept === false ? ["Reply to discuss."] : [`To accept it as intended, reply \`@klyro-worker-bee accept <reason>\`.`]),
+  ].join("\n");
+const root = (extra: Partial<FindingComment> = {}, options: Parameters<typeof rootBody>[0] = {}): FindingComment => ({ author: BOT, bot: true, body: rootBody(options), at: at(0), ...extra });
+const outcome = (kind: string, minute: number, extra: Partial<FindingComment> = {}, hash = HASH): FindingComment => ({
+  author: BOT,
+  bot: true,
+  body: `<!-- zuke-ai-outcome:${hash}:${ID}:${kind} -->\nThe finding stands.`,
+  at: at(minute),
+  ...extra,
+});
+const contest = (minute: number, extra: Partial<FindingComment> = {}): FindingComment => ({
+  author: "owner",
+  bot: false,
+  body: "  Out of scope: the brief's ## Out of scope names it, see src/cache.ts:12  ",
+  at: at(minute),
+  ...extra,
+});
+const thread = (comments: FindingComment[], extra: Partial<FindingThread> = {}): FindingThread => ({ id: "PRRT_kwDO1", path: "src/cache.ts", line: 12, comments, ...extra });
+/** The held fixture: a Bot root, the author's contest, then the root login's `upheld`, and its changes-requested review on the head. */
+const read = (comments: FindingComment[] = [root(), contest(1), outcome("upheld", 2)], extra: Partial<FindingThreadsRead> = {}, threadExtra: Partial<FindingThread> = {}): FindingThreadsRead => ({
+  author: "owner",
+  headSha: HEAD,
+  changesReviews: [{ author: BOT, bot: true, commit: HEAD, at: at(2) }],
+  threads: [thread(comments, threadExtra)],
+  ...extra,
+});
+
+describe("heldFindings", () => {
+  it("finds the held fixture with its fields", () => {
+    expect(heldFindings(read())).toEqual([
+      {
+        id: ID,
+        threadId: "PRRT_kwDO1",
+        mention: "@klyro-worker-bee",
+        severity: "medium",
+        path: "src/cache.ts",
+        line: 12,
+        title: "The cache key ignores the head",
+        reason: "Out of scope: the brief's ## Out of scope names it, see src/cache.ts:12",
+        cites: "## Out of scope names it",
+        contestBy: "owner",
+        contestedAt: at(1),
+      },
+    ]);
+  });
+
+  it.each([
+    ["a fixed outcome newer than the upheld one", read([root(), contest(1), outcome("upheld", 2), outcome("fixed", 3)])],
+    ["the outcome by another login", read([root(), contest(1), outcome("upheld", 2, { author: "other-bot" })])],
+    ["an outcome hash that differs from the root's", read([root(), contest(1), outcome("upheld", 2, {}, "ffff")])],
+    ["a root that is not a Bot", read([root({ bot: false }), contest(1), outcome("upheld", 2)])],
+    ["the only reply by another login", read([root(), contest(1, { author: "someone" }), outcome("upheld", 2)])],
+    ["the reply newer than the upheld outcome", read([root(), outcome("upheld", 2), contest(3)])],
+    ["a reply that starts with the accept command", read([root(), contest(1, { body: "@klyro-worker-bee accept 2t2aze85fi6kj fine" }), outcome("upheld", 2)])],
+    ["the changes-requested review on an older commit", read(undefined, { changesReviews: [{ author: BOT, bot: true, commit: NEW_HEAD, at: at(2) }] })],
+    ["no accept line in the root", read([root({}, { accept: false }), contest(1), outcome("upheld", 2)])],
+  ])("finds nothing for %s", (_, fixture) => {
+    expect(heldFindings(fixture)).toEqual([]);
+  });
+
+  it("gives an unknown severity for a word outside the set, and drops a path with a space or a backtick", () => {
+    const [urgent] = heldFindings(read([root({}, { severity: "urgent" }), contest(1), outcome("upheld", 2)]));
+    expect(urgent?.severity).toBe("unknown");
+    expect(heldFindings(read(undefined, {}, { path: "src/a b.ts" }))[0]?.path).toBeUndefined();
+    expect(heldFindings(read(undefined, {}, { path: "src/a`b.ts" }))[0]?.path).toBeUndefined();
+  });
+});
+
+describe("findingThreadFor", () => {
+  it("gives the thread's mention and newest outcome, and undefined for an id with no thread", () => {
+    expect(findingThreadFor(read([root(), contest(1), outcome("upheld", 2), outcome("accepted", 4)]), ID)).toEqual({
+      mention: "@klyro-worker-bee",
+      severity: "medium",
+      path: "src/cache.ts",
+      line: 12,
+      newestOutcome: "accepted",
+    });
+    expect(findingThreadFor(read(), "zzz")).toBeUndefined();
+  });
+});
+
+const FINDING = heldFindings(read())[0] as HeldFinding;
+const LINKED: Pick<LinkedPull, "ref" | "url" | "headSha"> = { ref: parseChangeRef(PR), url: "https://github.com/o/r/pull/9", headSha: HEAD };
+
+describe("the held-finding question", () => {
+  it("quotes GitHub text as escaped JSON and passes the post schema", () => {
+    const nasty = "a `tick`\nnext \u001b[2J <!-- x -->";
+    const question = findingQuestion(TRACK, TICKET, LINKED, (({ cites: _cites, ...rest }) => ({ ...rest, title: nasty, reason: nasty }))(FINDING));
+    expect(postProblems(question)).toEqual([]);
+    const facts = (question.evidence as Array<{ fact: string }>).map((e) => e.fact);
+    expect(facts[1]).toBe(`Title (GitHub text, shown as data): ${JSON.stringify("a `tick`\\u000anext \\u001b[2J <!-- x -->")}`);
+    expect(facts[1]).not.toContain("\u001b");
+    expect(facts[1]).not.toContain("\n");
+    expect(facts[2]).toMatch(/^The contest by owner \(GitHub text, shown as data\): "/);
+    expect(facts[2]).toContain("\\\\u001b");
+    expect(facts[3]).toBe("It cites no brief section or file:line");
+    expect(question).toMatchObject({ session: "clerk", kind: "approval", askFirst: "merge", pr: PR, recommended: "fix" });
+  });
+
+  it("stays within the fact limit for a contest of quotes and control characters", () => {
+    const question = findingQuestion(TRACK, TICKET, LINKED, { ...FINDING, reason: "\u0001\"".repeat(600) });
+    expect(postProblems(question)).toEqual([]);
+  });
+
+  it("has an id that parses back to the finding and head tag, and differs per head", () => {
+    const id = findingQuestionId("o/r#5", "abc", "f".repeat(40));
+    expect(parseFindingQuestionId(id)).toEqual({ findingId: "abc", headTag: findingHeadTag("o/r#5", "f".repeat(40)) });
+    expect(parseFindingQuestionId(`${id}-2`)?.findingId).toBe("abc");
+    expect(findingQuestionId("o/r#5", "abc", "e".repeat(40))).not.toBe(id);
+    expect(parseFindingQuestionId("accept-x")).toBeUndefined();
+  });
+
+  it("names the PR in the stuck text, and reads it back", () => {
+    const text = findingStuckText("o/r#5", "finding-abc-0123456789", "abc");
+    expect(text.startsWith("o/r#5: Klyro could not finish acting")).toBe(true);
+    expect(text).toContain("`finding-abc-0123456789`");
+    expect(formatChangeRef(findingStuckPull(text) ?? parseChangeRef("x/y#1"))).toBe("o/r#5");
+    expect(findingStuckPull("o/r#5: something else")).toBeUndefined();
+  });
+});
+
+describe("recordAcceptedFinding", () => {
+  const line = acceptedFindingLine(ID, "medium", { path: "src/cache.ts", line: 12 }, "finding-x-0123456789");
+  it("adds the section when it is missing", () => {
+    expect(recordAcceptedFinding("Body.\n", line, "finding-x-0123456789")).toBe(`Body.\n\n## Reviewed decisions and accepted edge cases\n\n${line}\n`);
+  });
+  it("inserts at the end of the section, before a following heading", () => {
+    const body = "Top\n\n## Reviewed decisions and accepted edge cases\n\n- earlier\n\n## Rollback\n\nRevert.";
+    expect(recordAcceptedFinding(body, line, "finding-x-0123456789")).toBe(`Top\n\n## Reviewed decisions and accepted edge cases\n\n- earlier\n${line}\n\n## Rollback\n\nRevert.`);
+  });
+  it("leaves a body that already names the decision", () => {
+    const body = "x `finding-x-0123456789` y";
+    expect(recordAcceptedFinding(body, line, "finding-x-0123456789")).toBe(body);
+  });
+  it("writes the line with the place, or without one", () => {
+    expect(line).toBe("- `2t2aze85fi6kj` (medium, `src/cache.ts:12`): accepted as intended by the owner in Klyro decision `finding-x-0123456789`.");
+    expect(acceptedFindingLine(ID, "low", {}, "d")).toBe("- `2t2aze85fi6kj` (low): accepted as intended by the owner in Klyro decision `d`.");
+  });
+});
+
+describe("GitHub reads and writes", () => {
+  it("reads threads in one query, dropping unsafe ids and threads with more comments than read", async () => {
+    const queries: string[] = [];
+    const client = {
+      graphql: async (query: string) => {
+        queries.push(query);
+        return {
+          repository: {
+            pullRequest: {
+              author: { login: "owner" },
+              headRefOid: HEAD,
+              reviews: { nodes: [{ author: { __typename: "Bot", login: BOT }, commit: { oid: HEAD }, submittedAt: at(2) }, null] },
+              reviewThreads: {
+                nodes: [
+                  { id: "PRRT_1", path: "a.ts", line: 3, comments: { totalCount: 2, nodes: [{ author: { __typename: "Bot", login: BOT }, body: "b", createdAt: at(0) }, { author: null, body: null, createdAt: at(1) }] } },
+                  { id: "bad id", path: null, line: null, comments: { totalCount: 0, nodes: [] } },
+                  { id: "PRRT_2", path: null, line: null, comments: { totalCount: 101, nodes: [] } },
+                ],
+              },
+            },
+          },
+        };
+      },
+    } as unknown as GitHubClient;
+    const got = await fetchFindingThreads(client, parseChangeRef(PR));
+    expect(queries).toHaveLength(1);
+    expect(got).toEqual({
+      author: "owner",
+      headSha: HEAD,
+      changesReviews: [{ author: BOT, bot: true, commit: HEAD, at: at(2) }],
+      threads: [
+        {
+          id: "PRRT_1",
+          path: "a.ts",
+          line: 3,
+          comments: [
+            { author: BOT, bot: true, body: "b", at: at(0) },
+            { author: "", bot: false, body: "", at: at(1) },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("posts a PR comment as an issue comment on the PR's number", async () => {
+    const calls: unknown[] = [];
+    const client = { rest: { issues: { createComment: async (params: unknown) => calls.push(params) } } } as unknown as GitHubClient;
+    await postPullComment(client, parseChangeRef(PR), "hi");
+    expect(calls).toEqual([{ owner: "o", repo: "r", issue_number: 9, body: "hi" }]);
+  });
+});
+
+const ticketOf = (n: number, status: Ticket["status"], closed = false): Ticket => ({
+  ref: parseTicketRef(`o/r#${n}`),
+  title: `Ticket ${n}`,
+  url: `https://github.com/o/r/issues/${n}`,
+  closed,
+  status,
+  labels: [`klyro:${status}`],
+  blockedBy: [],
+  blockersUnread: 0,
+  askBeforeMerge: false,
+});
+
+const pullOf = (extra: Partial<LinkedPull> = {}): LinkedPull => ({
+  ref: parseChangeRef(PR),
+  url: "https://github.com/o/r/pull/9",
+  state: "open",
+  draft: false,
+  headSha: HEAD,
+  headRef: "klyro/2",
+  checks: "success",
+  mergeState: "blocked",
+  reviewDecision: "changes_requested",
+  approvedAtHead: false,
+  closesCount: 1,
+  author: "owner",
+  baseRef: "main",
+  defaultBranch: "main",
+  conflicting: false,
+  statuses: [],
+  checkRuns: [],
+  checkRunsTruncated: false,
+  reviewThreads: [{ id: "PRRT_kwDO1", resolved: false, author: BOT, trusted: true }],
+  ...extra,
+});
+
+/** A clerk over one ticket in review with one PR, fake thread reads and writes, and a real decision store. */
+async function world() {
+  const dir = await tempDir();
+  const clock = new FakeClock();
+  const store = new DecisionStore({ dir: join(dir, "decisions"), clock });
+  const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
+  const inbox = new Inbox({
+    store,
+    passkeys: new PasskeyStore(join(dir, "passkey.json")),
+    registry: { list: async () => [] },
+    events,
+    blindPick: async () => ({ state: "failed", error: "not in tests" }),
+    url: "http://localhost:6767/inbox",
+    now: () => clock.now(),
+  });
+  const t = {
+    ticket: ticketOf(2, "review"),
+    pulls: [pullOf()],
+    read: read(),
+    body: "PR body.\n\n## Rollback\n\nRevert.",
+    signed: true,
+    worker: true,
+    reads: 0,
+    comments: [] as string[],
+    writes: [] as string[],
+    sent: [] as Array<{ name: string; text: string }>,
+    fail: { threads: 0, comment: 0 },
+  };
+  const inboxView = {
+    post: (input: unknown, options: { fresh?: boolean; clerk?: boolean } = {}) => inbox.post(input, options),
+    viewOf: async (d: Decision) => {
+      const view = await inbox.viewOf(d);
+      return { ...view, settled: d.status === "answered" && t.signed, signature: t.signed ? ({ state: "signed" } as const) : ({ state: "invalid", why: "the signature does not verify" } as const) };
+    },
+    url: inbox.url,
+    store,
+  };
+  const state = new ClerkStateStore(join(dir, "clerk.json"));
+  const clerk = () =>
+    new Clerk({
+      budgetGuardPercent: 20,
+      tracks: {
+        read: async (ref) => ({
+          fresh: true,
+          track: { ref, title: "Track", url: "", closed: false, labelled: true, tickets: [t.ticket], ticketsTruncated: false, fetchedAt: new Date(clock.now()).toISOString() },
+        }),
+        setStatus: async () => ({}) as never,
+        readBrief: async () => {
+          throw new Error("not in tests");
+        },
+        readResult: async () => {
+          throw new Error("not in tests");
+        },
+      },
+      registry: { list: async () => [{ ref: parseTicketRef(TRACK), addedAt: new Date(clock.now()).toISOString(), switches: { ...DEFAULT_SWITCHES } }] },
+      sessions: {
+        list: async (): Promise<SessionView[]> =>
+          t.worker ? [{ record: { name: WORKER, role: "worker", ref: TICKET, track: TRACK, cwd: "/w", startedAt: new Date(clock.now()).toISOString() }, state: "running" }] : [],
+        stop: async () => ({}) as never,
+        trustProblems: async () => [{ check: "c" as const, text: "(c) no prompt" }],
+        answerTrust: async () => {},
+        readScreen: async () => undefined,
+        send: async (name: string, text: string) => {
+          t.sent.push({ name, text });
+          return {} as never;
+        },
+        restart: async () => ({ kind: "not-gone" }) as const,
+        compact: async () => ({}) as never,
+      },
+      events: { append: (ref, list) => events.append(ref, list), read: (ref, after) => events.read(ref, after), cursor: (ref) => events.cursor(ref) },
+      pulls: {
+        linked: async () => t.pulls,
+        merge: async () => {},
+        closeIssue: async () => {},
+        body: async () => t.body,
+        viewer: async () => "owner",
+        findingThreads: async () => {
+          t.reads += 1;
+          if (t.fail.threads > 0) {
+            t.fail.threads -= 1;
+            throw new Error("GraphQL timed out");
+          }
+          return t.read;
+        },
+        comment: async (_pull, body) => {
+          if (t.fail.comment > 0) {
+            t.fail.comment -= 1;
+            throw new Error("HTTP 502");
+          }
+          t.comments.push(body);
+        },
+        writeBody: async (_pull, body) => {
+          t.writes.push(body);
+          t.body = body;
+        },
+      },
+      state,
+      stateDir: dir,
+      clock,
+      inbox: inboxView,
+      watchdog: parseConfig({ watchdog: { thresholdMinutes: 240 } }).watchdog,
+    });
+  const questions = async () => (await store.list({ pr: PR })).filter((d) => d.posted.id.startsWith("finding-"));
+  /** Posts the question for the current head and answers it (signed or not by `t.signed`, through the fake viewOf). */
+  const answered = async (chosen: string, head = HEAD) => {
+    const id = findingQuestionId(PR, ID, head);
+    await inbox.post(findingQuestion(TRACK, TICKET, { ...LINKED, headSha: head }, FINDING), { clerk: true });
+    await store.answer(id, { chosen, by: "page" });
+    return id;
+  };
+  return { t, clock, store, state, questions, answered, run: () => clerk().run() };
+}
+
+const ACCEPT_COMMAND = (id: string) => `@klyro-worker-bee accept ${ID} accepted as intended by the owner in Klyro decision ${id}`;
+
+describe("the clerk and held findings", () => {
+  it("asks once per finding and head, with the question's shape", async () => {
+    const w = await world();
+    await w.run();
+    const [q] = await w.questions();
+    expect(await w.questions()).toHaveLength(1);
+    expect(q?.posted).toMatchObject({ id: findingQuestionId(PR, ID, HEAD), askFirst: "merge", pr: PR, ticket: TICKET });
+    expect(q?.posted.options.map((o) => o.id)).toEqual(["accept", "fix"]);
+    await w.run();
+    expect(await w.questions()).toHaveLength(1);
+  });
+
+  it("does not ask again after the owner withdrew the question", async () => {
+    const w = await world();
+    await w.run();
+    await w.store.withdraw(findingQuestionId(PR, ID, HEAD), "not now");
+    await w.run();
+    expect((await w.questions()).map((d) => d.status)).toEqual(["withdrawn"]);
+  });
+
+  it("withdraws the open question on a new head and asks under the new tag", async () => {
+    const w = await world();
+    await w.run();
+    w.t.pulls = [pullOf({ headSha: NEW_HEAD })];
+    w.t.read = read(undefined, { headSha: NEW_HEAD, changesReviews: [{ author: BOT, bot: true, commit: NEW_HEAD, at: at(2) }] });
+    await w.run();
+    const all = await w.questions();
+    expect(all.find((d) => d.posted.id === findingQuestionId(PR, ID, HEAD))?.withdrawn?.reason).toMatch(/has a new head/);
+    expect(all.find((d) => d.posted.id === findingQuestionId(PR, ID, NEW_HEAD))?.status).toBe("open");
+  });
+
+  it("withdraws on a new approved head without reading threads, and an approved PR reads none", async () => {
+    const w = await world();
+    await w.run();
+    const before = w.t.reads;
+    w.t.pulls = [pullOf({ headSha: NEW_HEAD, reviewDecision: "approved" })];
+    await w.run();
+    expect(w.t.reads).toBe(before);
+    expect((await w.questions())[0]?.withdrawn?.reason).toMatch(/has a new head/);
+
+    const quiet = await world();
+    quiet.t.pulls = [pullOf({ reviewDecision: "approved" })];
+    await quiet.run();
+    expect(quiet.t.reads).toBe(0);
+  });
+
+  it("posts nothing when the thread read fails, with a note", async () => {
+    const w = await world();
+    w.t.fail.threads = 1;
+    const report = await w.run();
+    expect(await w.questions()).toEqual([]);
+    expect(report.notes.join("\n")).toContain("review threads could not be read");
+  });
+
+  it("posts the accept on a signed accept, records it in the body, and does it once", async () => {
+    const w = await world();
+    const id = await w.answered("accept");
+    await w.run();
+    expect(w.t.comments).toEqual([ACCEPT_COMMAND(id)]);
+    // The reviewer's command pattern, as build.ts:515-517 configures it (`@klyro-worker-bee accept <id> <reason>`).
+    const parsed = /^@klyro-worker-bee accept ([0-9a-z]{1,16}) \S/.exec(w.t.comments[0] ?? "");
+    expect(parsed?.[1]).toBe(ID);
+    expect((await w.store.get(id)).acted?.chosen).toBe("accept");
+    expect(w.t.writes).toHaveLength(1);
+    const section = (w.t.writes[0] ?? "").split("## Reviewed decisions and accepted edge cases")[1] ?? "";
+    expect(section.split("\n").filter((l) => l.includes(ID) && l.includes(id))).toHaveLength(1);
+    await w.run();
+    expect(w.t.comments).toHaveLength(1);
+    expect(w.t.writes).toHaveLength(1);
+  });
+
+  it("posts an accept answered on an older head once the PR has a new head", async () => {
+    const w = await world();
+    const id = await w.answered("accept");
+    w.t.pulls = [pullOf({ headSha: NEW_HEAD })];
+    w.t.read = read([root(), contest(1), outcome("upheld", 2)], { headSha: NEW_HEAD, changesReviews: [] });
+    await w.run();
+    await w.run();
+    expect(w.t.comments).toEqual([ACCEPT_COMMAND(id)]);
+  });
+
+  it("posts nothing for a finding with no thread on the new read, and tries next run", async () => {
+    const w = await world();
+    const id = await w.answered("accept");
+    w.t.read = read([], { threads: [] });
+    const report = await w.run();
+    expect(w.t.comments).toEqual([]);
+    expect((await w.state.read()).sent[`finding-accept:${id}`]).toBeUndefined();
+    expect(report.notes.join("\n")).toContain("has no thread on");
+  });
+
+  it("posts nothing when the thread is already fixed", async () => {
+    const w = await world();
+    const id = await w.answered("accept");
+    w.t.read = read([root(), contest(1), outcome("upheld", 2), outcome("fixed", 3)]);
+    const report = await w.run();
+    expect(w.t.comments).toEqual([]);
+    expect((await w.state.read()).sent[`finding-accept:${id}`]).toBeDefined();
+    expect(report.notes.join("\n")).toContain("is already fixed; nothing posted");
+  });
+
+  it("does nothing on an answer that is not signed", async () => {
+    const w = await world();
+    const id = await w.answered("accept");
+    w.t.signed = false;
+    const report = await w.run();
+    expect(w.t.comments).toEqual([]);
+    expect(w.t.writes).toEqual([]);
+    expect((await w.store.get(id)).acted).toBeUndefined();
+    expect(report.notes.join("\n")).toContain("is not signed");
+  });
+
+  it("posts the comment on the next run after it failed once, then writes the body", async () => {
+    const w = await world();
+    const id = await w.answered("accept");
+    w.t.fail.comment = 1;
+    await w.run();
+    expect(w.t.comments).toEqual([]);
+    expect(w.t.writes).toEqual([]);
+    expect((await w.store.get(id)).acted?.chosen).toBe("accept");
+    await w.run();
+    expect(w.t.comments).toEqual([ACCEPT_COMMAND(id)]);
+    expect(w.t.writes).toHaveLength(1);
+    expect((await w.store.get(id)).acted?.chosen).toBe("accept");
+  });
+
+  describe("past the sent keys' retention", () => {
+    /** An accept or fix acted on 31 days ago, with no sent key left. */
+    const old = async (chosen: string) => {
+      const w = await world();
+      const id = await w.answered(chosen);
+      await w.store.acted(id, chosen);
+      w.clock.time += 31 * DAY;
+      return { w, id };
+    };
+    const stuck = async (w: Awaited<ReturnType<typeof world>>, id: string) => (await w.state.read()).escalated[`finding-stuck:${id}`];
+
+    it("raises nothing when the body names the decision and the thread is accepted", async () => {
+      const { w, id } = await old("accept");
+      w.t.body = `x \`${id}\``;
+      w.t.read = read([root(), contest(1), outcome("upheld", 2), outcome("accepted", 3)]);
+      await w.run();
+      expect(await stuck(w, id)).toBeUndefined();
+      expect(w.t.comments).toEqual([]);
+    });
+
+    it("raises the accept when the body lacks the decision", async () => {
+      const { w, id } = await old("accept");
+      w.t.read = read([root(), contest(1), outcome("upheld", 2), outcome("accepted", 3)]);
+      await w.run();
+      const entry = await stuck(w, id);
+      expect(entry?.state).toBe("finding-action-failed");
+      expect(entry?.text.startsWith(`${PR}: Klyro could not finish acting`)).toBe(true);
+    });
+
+    it("raises the accept when the thread is still upheld", async () => {
+      const { w, id } = await old("accept");
+      w.t.body = `x \`${id}\``;
+      await w.run();
+      expect(await stuck(w, id)).toBeDefined();
+    });
+
+    it("raises nothing, with a note, when the threads cannot be read", async () => {
+      const { w, id } = await old("accept");
+      w.t.fail.threads = 5;
+      const report = await w.run();
+      expect(await stuck(w, id)).toBeUndefined();
+      expect(report.notes.join("\n")).toContain(`could not check the accept for ${id}`);
+    });
+
+    it("never raises a fix, nor sends it again", async () => {
+      const { w, id } = await old("fix");
+      await w.run();
+      expect(await stuck(w, id)).toBeUndefined();
+      expect(w.t.sent).toEqual([]);
+    });
+  });
+
+  describe("a fix answer", () => {
+    const FIX = (id: string) => `Klyro: the owner wants AI review finding ${ID} on ${PR} fixed, not accepted (decision ${id}). Fix it and push; do not contest it again.`;
+
+    it("sends the worker the fixed message and marks it acted on", async () => {
+      const w = await world();
+      const id = await w.answered("fix");
+      await w.run();
+      expect(w.t.sent).toEqual([{ name: WORKER, text: FIX(id) }]);
+      expect((await w.store.get(id)).acted?.chosen).toBe("fix");
+      await w.run();
+      expect(w.t.sent).toHaveLength(1);
+    });
+
+    it.each(["fixed", "accepted"])("sends nothing when the thread is already %s", async (kind) => {
+      const w = await world();
+      const id = await w.answered("fix");
+      w.t.read = read([root(), contest(1), outcome("upheld", 2), outcome(kind, 3)]);
+      const report = await w.run();
+      expect(w.t.sent).toEqual([]);
+      expect((await w.store.get(id)).acted?.chosen).toBe("fix");
+      expect(report.notes.join("\n")).toContain(`is already ${kind}; no message sent`);
+    });
+
+    it("waits on a failed read, unmarked, and sends on the next run", async () => {
+      const w = await world();
+      const id = await w.answered("fix");
+      w.t.fail.threads = 1;
+      const report = await w.run();
+      expect(w.t.sent).toEqual([]);
+      expect((await w.store.get(id)).acted).toBeUndefined();
+      expect(report.notes.join("\n")).toContain("review threads could not be read");
+      await w.run();
+      expect(w.t.sent).toEqual([{ name: WORKER, text: FIX(id) }]);
+    });
+
+    it("sends nothing and stays unmarked with no live worker", async () => {
+      const w = await world();
+      const id = await w.answered("fix");
+      w.t.worker = false;
+      await w.run();
+      expect(w.t.sent).toEqual([]);
+      expect((await w.store.get(id)).acted).toBeUndefined();
+    });
+  });
+
+  it.each([
+    ["merged", { state: "merged" as const, mergedAt: at(5) }, true],
+    ["closed without merging", { state: "closed" as const }, false],
+  ])("withdraws the open question when the PR %s", async (_, extra, closed) => {
+    const w = await world();
+    await w.run();
+    w.t.pulls = [pullOf(extra)];
+    w.t.ticket = ticketOf(2, "review", closed);
+    await w.run();
+    expect((await w.questions()).map((d) => d.status)).toEqual(["withdrawn"]);
+  });
+});
+
+describe("retention constant", () => {
+  it("is the clerk state's 30 days", () => {
+    expect(SENT_RETENTION_MS).toBe(30 * DAY);
+  });
+});

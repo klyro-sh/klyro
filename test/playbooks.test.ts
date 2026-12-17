@@ -2265,6 +2265,13 @@ describe("the playbooks on a PR that waits on review", () => {
       expect(review, phrase).toContain(phrase);
     }
     expect(review).not.toContain("Push fixes only for findings where");
+    // A held finding with a thread goes to the owner through the clerk; one with no thread to the manager.
+    expect(review).toContain("asks the owner in the decision inbox whether to accept it or have you fix it");
+    expect(review).toContain("For a finding with no thread, run `klyro worker ask`");
+    expect(review).not.toContain("the manager settles it");
+    const manager = await read("skills", "manager", "SKILL.md");
+    const answeredRow = manager.split("\n").find((line) => line.startsWith("| `decision-answered` |")) ?? "";
+    for (const phrase of ["finding-", "Never post `@klyro-worker-bee accept`", "For a held finding with no thread"]) expect(answeredRow, phrase).toContain(phrase);
     const ready = section(worker, "## 7. Ready", "## Asking");
     for (const phrase of [
       "gh api --paginate repos/<owner>/<repo>/pulls/<n>/reviews",

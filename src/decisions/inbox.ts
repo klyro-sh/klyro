@@ -3,7 +3,7 @@ import type { EventBus } from "../events/bus.js";
 import { parseTicketRef, sameTicket } from "../refs.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
-import { type BlindPick, type Decision, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
+import { type BlindPick, type Decision, isClerkFindingQuestion, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
 import { batchKindProblem, batchShapeProblem, checkSignedAnswer, type PasskeyStore, type SignatureCheck, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
 import { DecisionError, type DecisionStore } from "./store.js";
@@ -75,7 +75,7 @@ export class Inbox {
   /**
    * Posts a decision; an important one then gets its blind pick, which can take a few minutes.
    * A "trust-folder" decision, and one whose id starts with `accept-` (a
-   * result acceptance), are posted only by Klyro's clerk (`clerk: true`),
+   * result acceptance) or `finding-` (a held review finding), are posted only by Klyro's clerk (`clerk: true`),
    * never by a session.
    */
   async post(input: unknown, options: { fresh?: boolean; clerk?: boolean } = {}): Promise<{ decision: Decision; created: boolean }> {
@@ -87,6 +87,9 @@ export class Inbox {
     }
     if (options.clerk !== true && claimsReservedPrefix(input, "accept-")) {
       throw new DecisionError(`only Klyro's clerk asks the owner to accept a result; a session cannot post a decision whose id starts with "accept-"`);
+    }
+    if (options.clerk !== true && claimsReservedPrefix(input, "finding-")) {
+      throw new DecisionError(`only Klyro's clerk asks the owner about a held review finding; a session cannot post a decision whose id starts with "finding-"`);
     }
     if (options.clerk !== true && claimsReservedPrefix(input, "stall-ready-")) {
       throw new DecisionError(`only Klyro's clerk asks whether to brief a short track; a session cannot post a decision whose id starts with "stall-ready-"`);
@@ -159,7 +162,9 @@ export class Inbox {
             ? trustAnsweredDetail(id, answered, request.chosen)
             : isRepoTrustDecision(answered)
               ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}) for the standing folder-trust approval of ${answered.posted.repoTrust?.repo ?? ""}. Klyro's clerk uses it; nothing to do.`
-              : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature !== undefined ? "; signed with the owner's passkey" : ""}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
+              : isClerkFindingQuestion(answered)
+                ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}). Klyro's clerk acts on it; nothing to do.`
+                : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature !== undefined ? "; signed with the owner's passkey" : ""}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
         },
       ]);
     } catch {

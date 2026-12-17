@@ -60,6 +60,7 @@ export const CRYPTO_INVENTORY = [
       "src/identity/store.ts",
       "src/pipeline/acceptance.ts",
       "src/pipeline/clerk.ts",
+      "src/pipeline/held-findings.ts",
       "src/pipeline/overlaps.ts",
       "src/pipeline/repo-trust.ts",
       "src/pipeline/runner.ts",

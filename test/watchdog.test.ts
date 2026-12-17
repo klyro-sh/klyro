@@ -5,7 +5,8 @@ import { parseConfig } from "../src/config.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { githubParts } from "../src/github/refs.js";
 import { Inbox } from "../src/decisions/inbox.js";
-import { postSchema } from "../src/decisions/model.js";
+import { type Decision, postSchema } from "../src/decisions/model.js";
+import { findingQuestion, type HeldFinding } from "../src/pipeline/held-findings.js";
 import { PasskeyStore } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { runDoctor } from "../src/doctor.js";
@@ -208,17 +209,26 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
     url: "http://localhost:6767/inbox",
     now: () => clock.now(),
   });
-  const fail: { withdraw?: Error; post?: Error; cursor?: Error; send?: Error; append?: Error; compact?: Error } = {};
+  const fail: { withdraw?: Error; post?: Error; cursor?: Error; send?: Error; append?: Error; compact?: Error; listCall?: number } = {};
+  /** How many times the store was listed; the call `fail.listCall` names fails. */
+  const lists = { count: 0 };
+  /** When set, what viewOf says of an answered decision's signature, in place of the real passkey check. */
+  const views: { signed?: boolean } = {};
   const compacts: string[] = [];
   const inboxView = {
     post: (input: unknown, opts: { fresh?: boolean; clerk?: boolean } = {}) => {
       if (fail.post !== undefined) return Promise.reject(fail.post);
       return inbox.post(input, opts);
     },
-    viewOf: inbox.viewOf.bind(inbox),
+    viewOf: async (d: Decision) => {
+      const view = await inbox.viewOf(d);
+      if (views.signed === undefined) return view;
+      return { ...view, settled: d.status === "answered" && views.signed, signature: views.signed ? ({ state: "signed" } as const) : ({ state: "unsigned" } as const) };
+    },
     url: inbox.url,
     store: Object.assign(Object.create(store) as DecisionStore, {
       withdraw: (id: string, reason: string) => (fail.withdraw !== undefined ? Promise.reject(fail.withdraw) : store.withdraw(id, reason)),
+      list: (filter?: Parameters<DecisionStore["list"]>[0]) => (++lists.count === fail.listCall ? Promise.reject(new Error("disk gone")) : store.list(filter)),
     }),
   };
   const appended: string[] = [];
@@ -334,6 +344,8 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
     screens,
     linked,
     fail,
+    views,
+    lists,
     store,
     inbox,
     events,
@@ -2290,5 +2302,90 @@ describe("stall watchdog with the role's runtime's screen reader", () => {
     w.at(M);
     await withScreens(w, reader).run();
     expect(w.compacts).toEqual([]);
+  });
+});
+
+describe("stall watchdog and held-finding questions (#247)", () => {
+  const FINDING: HeldFinding = {
+    id: "2t2aze85fi6kj",
+    threadId: "PRRT_1",
+    mention: "@klyro-worker-bee",
+    severity: "medium",
+    path: "src/a.ts",
+    line: 3,
+    title: "A title",
+    reason: "Out of scope: see ## Out of scope",
+    contestBy: "owner",
+    contestedAt: "2026-12-10T12:00:00Z",
+  };
+  /** Posts the clerk's held-finding question for the PR at `head`, straight to the store. */
+  const ask = async (w: World, head = HEAD) => {
+    const posted = await w.store.post(findingQuestion(TRACK, "o/r#2", { ref: parseChangeRef("o/r#9"), url: "https://github.com/o/r/pull/9", headSha: head }, FINDING));
+    return posted.decision.posted.id;
+  };
+
+  it("sends no review-finding message and no stall event while a question for the PR's head is open", async () => {
+    const w = await reviewWorld();
+    await ask(w);
+    w.at(M);
+    await w.run();
+    expect(w.sent).toEqual([]);
+    expect(await stallEvents(w)).toEqual([]);
+    expect((await w.state()).watchdog[`session:${WORKER}`]).toBeUndefined();
+  });
+
+  it("sends today's message when the question was acted on, or is tagged for an older head", async () => {
+    const acted = await reviewWorld();
+    const id = await ask(acted);
+    await acted.store.answer(id, { chosen: "fix", by: "page" });
+    await acted.store.acted(id, "fix");
+    acted.views.signed = true;
+    acted.at(M);
+    await acted.run();
+    expect(acted.sent).toEqual([{ name: WORKER, text: fixMessage(15) }]);
+    expect(await stallEvents(acted)).toHaveLength(1);
+
+    const old = await reviewWorld();
+    await ask(old, "d".repeat(40));
+    old.at(M);
+    await old.run();
+    expect(old.sent).toEqual([{ name: WORKER, text: fixMessage(15) }]);
+    expect(await stallEvents(old)).toHaveLength(1);
+  });
+
+  it("stays quiet on an answer signed and not acted on, and not on one that is not signed", async () => {
+    const signed = await reviewWorld();
+    const id = await ask(signed);
+    await signed.store.answer(id, { chosen: "accept", by: "page" });
+    signed.views.signed = true;
+    signed.at(M);
+    await signed.run();
+    expect(signed.sent).toEqual([]);
+    expect(await stallEvents(signed)).toEqual([]);
+    expect((await signed.state()).watchdog[`session:${WORKER}`]).toBeUndefined();
+
+    const unsigned = await reviewWorld();
+    const other = await ask(unsigned);
+    await unsigned.store.answer(other, { chosen: "accept", by: "page" });
+    unsigned.views.signed = false;
+    unsigned.at(M);
+    await unsigned.run();
+    expect(unsigned.sent).toEqual([{ name: WORKER, text: fixMessage(15) }]);
+    expect(await stallEvents(unsigned)).toHaveLength(1);
+  });
+
+  it("goes on as today, with a note, when the questions cannot be read", async () => {
+    const w = await reviewWorld();
+    // The watchdog lists the store last in a run: count one run's calls, then fail only the next run's last one.
+    w.at(M - MIN);
+    const before = w.lists.count;
+    await w.run();
+    w.fail.listCall = w.lists.count + (w.lists.count - before);
+    await ask(w);
+    w.at(M);
+    const report = await w.run();
+    expect(w.sent).toEqual([{ name: WORKER, text: fixMessage(15) }]);
+    expect(await stallEvents(w)).toHaveLength(1);
+    expect(report.notes).toContain(`${WORKER}: held-finding questions could not be read (disk gone)`);
   });
 });

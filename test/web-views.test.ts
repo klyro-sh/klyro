@@ -7,6 +7,7 @@ import { parseConfig } from "../src/config.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { failedQuestionText } from "../src/pipeline/clerk.js";
+import { findingStuckText } from "../src/pipeline/held-findings.js";
 import type { Escalation, StallEntry } from "../src/pipeline/state.js";
 import { liveWaits, type RunnerWait } from "../src/pipeline/waits.js";
 import type { SessionView } from "../src/sessions/service.js";
@@ -448,6 +449,17 @@ describe("Now view", () => {
     expect(raised[0]?.text).toBe(joined(raised[0]!.parts!));
     expect(() => nowSchema.parse(now)).not.toThrow();
     expect(needs.some((n) => n.text.startsWith("o/r#7: worker quiet"))).toBe(false);
+  });
+
+  it("shows an accept of a held finding the clerk could not finish, with its own text, linked to the PR", async () => {
+    const w = await world();
+    const text = findingStuckText("o/r#10", "finding-abc-0123456789", "abc");
+    w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "finding-action-failed", since: 0, at: w.clock.now() - 25 * 60_000, text }]);
+    const now = await w.views.now();
+    const raised = now.needsYou.filter((n) => n.link === "https://github.com/o/r/pull/10");
+    expect(raised).toHaveLength(1);
+    expect(raised[0]?.text).toBe(`${text} (raised 25 min ago).`);
+    expect(raised[0]?.text).not.toContain("asks again");
   });
 
   it("shows the clerk's review-stuck escalation with what to do, linked to the PR", async () => {

@@ -12,7 +12,8 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import type { RunOptions } from "../src/exec.js";
 import { guardBash } from "../src/plugin/hooks.js";
-import { parseTicketRef } from "../src/refs.js";
+import { parseChangeRef, parseTicketRef } from "../src/refs.js";
+import { findingQuestion, findingQuestionId, type HeldFinding } from "../src/pipeline/held-findings.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { loadConfig, parseConfig } from "../src/config.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
@@ -23,7 +24,7 @@ import { WebViews } from "../src/web/views.js";
 import { LiveFeed } from "../src/web/feed.js";
 import { decisionsSchema, settingsHelpSchema, settingsSchema, shippedSchema } from "../src/web/schemas.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
-import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
+import { type RunningInboxServer, startInboxServer, withdraw } from "../src/web/server.js";
 import { UpdateRefused, type UpdatesService } from "../src/updates.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
@@ -297,6 +298,42 @@ describe("trust-folder decisions on the page", () => {
   });
 });
 
+/** The clerk's held-finding question on o/r#9 (src/pipeline/held-findings.ts), as the clerk posts it. */
+function heldFindingQuestion(): Record<string, unknown> {
+  const finding: HeldFinding = { id: "abc", threadId: "PRRT_1", mention: "@klyro-worker-bee", severity: "low", title: "T", reason: "R", contestBy: "owner", contestedAt: "2026-12-10T12:00:00Z" };
+  return findingQuestion("o/r#1", "o/r#2", { ref: parseChangeRef("o/r#9"), url: "https://github.com/o/r/pull/9", headSha: "c".repeat(40) }, finding);
+}
+const HELD_ID = findingQuestionId("o/r#9", "abc", "c".repeat(40));
+
+describe("held-finding questions on the page", () => {
+  it("tells the manager the clerk acts on a signed answer, and the page withdraws one with no CLI command", async () => {
+    const { api, inbox, origin, events } = await serve();
+    const key = new SoftAuthenticator(origin);
+    const options = await api("/api/passkey/options", {});
+    await api("/api/passkey/register", { response: key.register(options.body as { challenge: string }) });
+    const { decision } = await inbox.post(heldFindingQuestion(), { clerk: true });
+    const challenge = await api(`/api/v1/decisions/${HELD_ID}/challenge`, { chosen: "fix", note: "" });
+    const answered = await api(`/api/v1/decisions/${HELD_ID}/answer`, { chosen: "fix", note: "", digest: decision.digest, assertion: key.sign(challenge.body as { challenge: string }) });
+    expect(answered.body).toMatchObject({ settled: true, signature: { state: "signed" } });
+    const [event] = await events.read(parseTicketRef("o/r#1"));
+    expect(event?.detail).toContain("Klyro's clerk acts on it; nothing to do");
+
+    await inbox.post({ ...heldFindingQuestion(), id: `${HELD_ID.slice(0, -10)}0123456789` }, { clerk: true });
+    const withdrawn = await api(`/api/v1/decisions/${HELD_ID.slice(0, -10)}0123456789/withdraw`, { reason: "x" });
+    expect(withdrawn.status).toBe(200);
+    expect((await inbox.store.get(`${HELD_ID.slice(0, -10)}0123456789`)).status).toBe("withdrawn");
+  });
+
+  it("names no CLI command in the shared withdraw for one, and still withdraws it", async () => {
+    const dir = await tempDir();
+    const store = new DecisionStore({ dir, clock: new FakeClock() });
+    await store.post(heldFindingQuestion());
+    const result = await withdraw({ store }, HELD_ID, "x");
+    expect(result.command).not.toContain("klyro decision withdraw");
+    expect((await store.get(HELD_ID)).status).toBe("withdrawn");
+  });
+});
+
 describe("web app API", () => {
   it("says how to build the app when it is missing", async () => {
     const { origin } = await serve({ ui: false });
@@ -553,6 +590,17 @@ describe("trust-folder decisions from the terminal", () => {
     await expect(klyro("decision", "acted", "trust-w-1", "trust")).rejects.toThrow(/only Klyro's clerk/);
     await expect(klyro("decision", "withdraw", "trust-w-1", "--reason", "x")).rejects.toThrow(/only Klyro's clerk/);
     const after = await store.get("trust-w-1");
+    expect(after.acted).toBeUndefined();
+    expect(after.status).toBe("answered");
+  });
+
+  it("refuses to mark a held-finding question acted on or withdraw it", async () => {
+    const { klyro, store } = await cli();
+    await store.post({ ...heldFindingQuestion(), id: "finding-x-0123456789" });
+    await store.answer("finding-x-0123456789", { chosen: "accept", by: "page" });
+    await expect(klyro("decision", "acted", "finding-x-0123456789", "accept")).rejects.toThrow("only Klyro's clerk acts on it");
+    await expect(klyro("decision", "withdraw", "finding-x-0123456789", "--reason", "x")).rejects.toThrow("only the owner on the Decisions page, or Klyro's clerk, withdraws it");
+    const after = await store.get("finding-x-0123456789");
     expect(after.acted).toBeUndefined();
     expect(after.status).toBe("answered");
   });

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { isTrustDecision, type PublicDecision } from "../decisions/model.js";
+import { isClerkFindingQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { type PasskeyStore, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import type { IdentityStore } from "../identity/store.js";
 import { DecisionError } from "../decisions/store.js";
@@ -560,8 +560,12 @@ export const TRUST_ONLY_CLERK = (id: string): string =>
 export async function withdraw(inbox: Pick<Inbox, "store">, id: string, reason: string): Promise<{ command: string; text: string }> {
   if (isTrustDecision(await inbox.store.get(id))) throw new Refusal(TRUST_ONLY_CLERK(id));
   // The store checks under its lock that the owner did not answer "ask-each-time", so a late answer cannot slip past.
-  await inbox.store.withdraw(id, reason, { keepDeclined: true });
-  return { command: actionCommand({ kind: "decision-withdraw", id, reason }), text: `Withdrew ${id}.` };
+  const decision = await inbox.store.withdraw(id, reason, { keepDeclined: true });
+  // The CLI refuses to withdraw a held-finding question, so the page names no command line for it.
+  const command = isClerkFindingQuestion(decision)
+    ? "the Decisions page withdraw (no CLI command: klyro refuses to withdraw a held-finding question)"
+    : actionCommand({ kind: "decision-withdraw", id, reason });
+  return { command, text: `Withdrew ${id}.` };
 }
 
 /** Checks, once a passkey is registered, that `assertion` signs exactly `action`; with none registered, nothing is needed. */

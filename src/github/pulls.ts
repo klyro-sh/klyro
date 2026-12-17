@@ -2,7 +2,7 @@ import { type ChangeRef, formatChangeRef, type TicketRef } from "../refs.js";
 import type { GitHubClient } from "./client.js";
 import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
-import type { ChangeRead, CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeRead, CheckRunSummary, ChecksState, CommitStatus, FindingThread, FindingThreadsRead, LinkedPull, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
 
@@ -314,6 +314,82 @@ export async function readPull(client: GitHubClient, pull: ChangeRef): Promise<C
 
 export async function setPullBody(client: GitHubClient, pull: ChangeRef, body: string): Promise<void> {
   await client.rest.pulls.update({ ...pullParams(pull), body });
+}
+
+/** Posts a top-level comment on a pull request (GitHub keeps them as issue comments). */
+export async function postPullComment(client: GitHubClient, pull: ChangeRef, body: string): Promise<void> {
+  const { owner, repo, number } = githubParts(pull);
+  await client.rest.issues.createComment({ owner, repo, issue_number: number, body });
+}
+
+/** How many review threads, and comments per thread, one held-finding read takes. */
+const FINDING_THREADS = 100;
+const FINDING_COMMENTS = 100;
+
+const FINDING_THREADS_QUERY = `
+query KlyroFindingThreads($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      author { login }
+      headRefOid
+      reviews(last: 50, states: [CHANGES_REQUESTED]) { nodes { author { __typename login } commit { oid } submittedAt } }
+      reviewThreads(first: ${FINDING_THREADS}) { nodes { id path line comments(first: ${FINDING_COMMENTS}) { totalCount nodes { author { __typename login } body createdAt } } } }
+    }
+  }
+}`;
+
+type GqlAuthor = { __typename?: string; login: string } | null;
+
+interface GqlFindingThreads {
+  repository: {
+    pullRequest: {
+      author: { login: string } | null;
+      headRefOid: string;
+      reviews: { nodes: Array<{ author: GqlAuthor; commit: { oid: string } | null; submittedAt: string | null } | null> | null } | null;
+      reviewThreads: {
+        nodes: Array<{
+          id: string;
+          path: string | null;
+          line: number | null;
+          comments: { totalCount: number; nodes: Array<{ author: GqlAuthor; body: string | null; createdAt: string } | null> | null } | null;
+        } | null> | null;
+      } | null;
+    } | null;
+  } | null;
+}
+
+/**
+ * A PR's review threads with their comments, its head and its
+ * CHANGES_REQUESTED reviews, in one GraphQL read. The comment text is data
+ * for the held-finding check only. A thread with an unsafe id, or more
+ * comments than one read takes (a later one could change its outcome), is
+ * dropped.
+ */
+export async function fetchFindingThreads(client: GitHubClient, pr: ChangeRef): Promise<FindingThreadsRead> {
+  const data = await client.graphql<GqlFindingThreads>(FINDING_THREADS_QUERY, { ...githubParts(pr) });
+  const pull = data.repository?.pullRequest;
+  if (pull === null || pull === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pr)}`);
+  const who = (author: GqlAuthor) => ({ author: author?.login ?? "", bot: author !== null && author.__typename === "Bot" });
+  const threads: FindingThread[] = [];
+  for (const t of pull.reviewThreads?.nodes ?? []) {
+    if (t === null || typeof t.id !== "string" || !SAFE_ID.test(t.id)) continue;
+    const comments = t.comments;
+    if (comments === null || comments.totalCount > FINDING_COMMENTS) continue;
+    threads.push({
+      id: t.id,
+      ...(typeof t.path === "string" ? { path: t.path } : {}),
+      ...(typeof t.line === "number" ? { line: t.line } : {}),
+      comments: (comments.nodes ?? []).filter((c) => c !== null).map((c) => ({ ...who(c.author), body: c.body ?? "", at: c.createdAt })),
+    });
+  }
+  return {
+    author: pull.author?.login ?? "",
+    headSha: pull.headRefOid,
+    changesReviews: (pull.reviews?.nodes ?? [])
+      .filter((r) => r !== null)
+      .map((r) => ({ ...who(r.author), commit: r.commit?.oid ?? "", at: r.submittedAt ?? "" })),
+    threads,
+  };
 }
 
 /** The REST parameters that name a pull request. */

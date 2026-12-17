@@ -1,4 +1,4 @@
-import type { BranchProtection, ChangeRead, CiRun, CodeHost, LinkedPull, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeRead, CiRun, CodeHost, FindingThreadsRead, LinkedPull, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
 import type { PullFile } from "../pipeline/dependencies.js";
@@ -7,8 +7,10 @@ import { latestCiRun, rerunFailedJobs, runJobs } from "./actions.js";
 import { createGitHubClient, fetchTokenAccess, fetchViewer, type GitHubClient, type GitHubClientOptions, type TokenAccess, type ViewerInfo } from "./client.js";
 import { readBranchProtection } from "./protection.js";
 import {
+  fetchFindingThreads,
   fetchLinkedPulls,
   fetchPullFiles,
+  postPullComment,
   readPull,
   readReviewSnapshot,
   setCommitStatus,
@@ -71,6 +73,14 @@ export class GitHubCodeHost implements CodeHost {
 
   writeChangeBody(change: ChangeRef, body: string): Promise<void> {
     return setPullBody(this.client, change, body);
+  }
+
+  findingThreads(change: ChangeRef): Promise<FindingThreadsRead> {
+    return fetchFindingThreads(this.client, change);
+  }
+
+  commentOnChange(change: ChangeRef, body: string): Promise<void> {
+    return postPullComment(this.client, change, body);
   }
 
   setStatus(change: ChangeRef, sha: string, status: StatusWrite): Promise<void> {
