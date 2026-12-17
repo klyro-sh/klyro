@@ -8,6 +8,7 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
  */
 
 import type { Runner } from "../exec.js";
+import type { AgentFile, AgentOverride } from "../roles.js";
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
 export const RUNTIME_KINDS = ["claude-code"] as const;
@@ -57,6 +58,8 @@ export interface AgentRuntime extends RuntimeCommandLines {
   readonly displayName: string;
   /** Reads a session's state off its terminal screen, and the folder-trust prompt. */
   readonly screen: ScreenReader;
+  /** How a session gets the role's rules, skill, the owner's additions and the helper agents (klyro-sh/klyro#261). */
+  readonly delivery: RuntimeDelivery;
 }
 
 // Hook events (klyro-sh/klyro#258): what a runtime's hooks tell Klyro, and what Klyro answers, in Klyro's own words.
@@ -210,4 +213,31 @@ export interface RuntimeCommandLines {
   ask(run: Runner, input: AskInput): Promise<AskResult>;
   /** The runtime's own settings its argv carries, as `parseLaunchArgs` returns them in `options`. */
   launchOptions(): Readonly<Record<string, string | null>>;
+}
+
+// Delivery (klyro-sh/klyro#261): the role's rules, skill, additions and helper agents.
+
+/** What a delivery reads: the shipped plugin, where generated copies go, the CLI they run, and each helper agent's change. */
+export interface DeliveryInput {
+  /** The shipped plugin in the clone. */
+  readonly pluginDir: string;
+  readonly stateDir: string;
+  /** The CLI the plugin's hooks and `klyro` shim run: the clone's dist/bin.js. */
+  readonly bin: string;
+  /** The shipped helper agents (`readAgents`). */
+  readonly agents: readonly AgentFile[];
+  /** Each helper agent's model and additions (`agentOverrides`), by name. */
+  readonly overrides: ReadonlyMap<string, AgentOverride>;
+}
+
+/** How a runtime delivers a role's rules and helpers to a session (SPEC "AI runtime": deliver the role's rules). */
+export interface RuntimeDelivery {
+  /** The most characters the runtime takes as a session's start context. */
+  readonly contextLimit: number;
+  /** The file under `plugin/rules/` appended to the shared rules for this runtime, or null. */
+  readonly rulesAppendix: string | null;
+  /** What a session would load, writing nothing; `generated` when that is a copy Klyro builds. */
+  plan(input: DeliveryInput): Promise<{ pluginDir: string | null; generated: boolean }>;
+  /** Builds what a new session loads. `inUse` lists generated folders a running session still uses; `now` is in ms. */
+  prepare(input: DeliveryInput & { readonly inUse: readonly string[]; readonly now: number }): Promise<{ pluginDir: string | null }>;
 }

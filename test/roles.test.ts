@@ -6,7 +6,8 @@ import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { pluginDir } from "../src/plugin/hooks.js";
-import { buildRolePlugin, changeSize, checkAdditions, MAX_ADDITIONS, readAgents, RoleError, rolePluginRoot, rolesView, sessionParams } from "../src/roles.js";
+import { changeSize, checkAdditions, MAX_ADDITIONS, readAgents, RoleError, rolesView, sessionParams } from "../src/roles.js";
+import { buildRolePlugin, rolePluginRoot } from "./role-plugin.js";
 import { MAX_ISSUED, PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { buildSessionSettings, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
@@ -275,6 +276,11 @@ describe("sessions with role settings", () => {
   it("refuses to start a session whose additions file was edited by hand into something invalid", async () => {
     const { svc } = await start({}, { worker: "bad\u0007bell" });
     await expect(svc.startWorker(parseTicketRef("o/r#2"), { prompt: "go" })).rejects.toThrow("additions for worker are not valid");
+  });
+
+  it("refuses to start a session when a helper agent's additions are invalid, with the delivery's RoleError text", async () => {
+    const { svc } = await start({}, { "klyro-lookup": "bad\u0007bell" });
+    await expect(svc.startWorker(parseTicketRef("o/r#2"), { prompt: "go" })).rejects.toThrow("the owner's additions for klyro-lookup are not valid (additions may not hold control or hidden characters (U+0007)); fix them with `klyro role prompt klyro-lookup`");
   });
 });
 

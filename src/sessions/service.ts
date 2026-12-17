@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
-import { additionsBlock, buildRolePlugin, checkAdditions, readAdditions, RoleError, rolePluginTarget, sessionParams } from "../roles.js";
+import { additionsBlock, agentOverrides, checkAdditions, readAdditions, readAgents, RoleError, sessionParams } from "../roles.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { listTranscripts, projectFolderName } from "../transcripts.js";
@@ -652,10 +652,13 @@ export class SessionService {
     const runtimeId = roleRuntime(config, role);
     const runtime = resolveRuntime(config, runtimeId);
     let plugin: string | null = null;
-    if (runtime.plugin && deps.pluginDir !== undefined) {
-      plugin = deps.roles === undefined
-        ? deps.pluginDir
-        : (await rolePluginTarget({ pluginDir: deps.pluginDir, stateDir, configDir: deps.roles.configDir, config, bin: deps.roles.bin })).dir;
+    if (deps.pluginDir !== undefined) {
+      if (deps.roles === undefined) plugin = runtime.plugin ? deps.pluginDir : null;
+      else {
+        const agents = await readAgents(deps.pluginDir);
+        const overrides = await agentOverrides(config, deps.roles.configDir, agents);
+        plugin = (await runtime.delivery.plan({ pluginDir: deps.pluginDir, stateDir, bin: deps.roles.bin, agents, overrides })).pluginDir;
+      }
     }
     const additions = deps.roles === undefined ? "" : checkAdditions(await readAdditions(deps.roles.configDir, role));
     const params = sessionParams(config, role);
@@ -803,13 +806,16 @@ export class SessionService {
     }
   }
 
-  /** The plugin folder to load: the shipped one, or a generated copy with the owner's agent settings. */
-  private async plugin(): Promise<string | undefined> {
+  /** The plugin folder to load, as the runtime's delivery builds it: for Claude Code, the shipped one or a generated copy with the owner's agent settings. */
+  private async plugin(runtime: KnownRuntime): Promise<string | null> {
     const { pluginDir, roles } = this.deps;
-    if (pluginDir === undefined || roles === undefined) return pluginDir;
+    if (pluginDir === undefined) return null;
+    if (roles === undefined) return runtime.plugin ? pluginDir : null;
     const inUse = (await this.deps.registry.list()).flatMap((r) => (r.plugin !== undefined ? [r.plugin] : []));
     try {
-      return await buildRolePlugin({ pluginDir, stateDir: this.deps.stateDir, configDir: roles.configDir, config: this.deps.config, bin: roles.bin, inUse, now: this.deps.clock.now() });
+      const agents = await readAgents(pluginDir);
+      const overrides = await agentOverrides(this.deps.config, roles.configDir, agents);
+      return (await runtime.delivery.prepare({ pluginDir, stateDir: this.deps.stateDir, bin: roles.bin, agents, overrides, inUse, now: this.deps.clock.now() })).pluginDir;
     } catch (error) {
       if (error instanceof RoleError) throw new SessionError(error.message);
       throw error;
@@ -842,13 +848,13 @@ export class SessionService {
     const role = sessionParams(this.deps.config, input.role, input.size);
     const settings = input.settings ?? await writeSessionSettings(this.deps, input.name, input.role);
     const additions = await this.additions(input.role);
-    const plugin = runtime.plugin ? await this.plugin() : undefined;
+    const plugin = await this.plugin(runtime);
     const launchArgv = runtime.launchArgs({
       name: input.name,
       model: role.model,
       effort: role.effort,
       settingsFile: settings.file,
-      pluginDir: plugin ?? null,
+      pluginDir: plugin,
       appendSystemPrompt: additions !== "" ? additionsBlock(input.role, additions) : null,
     });
     // The runtime ends the options first, so a prompt that starts with `-` stays a prompt.
@@ -873,7 +879,7 @@ export class SessionService {
       cwd: input.cwd,
       ...(input.worktree !== undefined ? { worktree: input.worktree } : {}),
       ...(input.track !== undefined ? { track: input.track } : {}),
-      ...(plugin !== undefined && plugin !== this.deps.pluginDir ? { plugin } : {}),
+      ...(plugin !== null && plugin !== this.deps.pluginDir ? { plugin } : {}),
       startedAt: new Date(this.deps.clock.now()).toISOString(),
     };
     // How it starts, kept for a later restore to check (src/sessions/launch-record.ts). A failed write starts nothing.

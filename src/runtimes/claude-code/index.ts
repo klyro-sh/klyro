@@ -2,6 +2,7 @@ import { type AgentRuntime, RUNTIME_CAPABILITIES, type RuntimeCatalog } from "..
 import { claudeAsk, claudeLaunchArgs, claudeParseLaunchArgs, claudePromptArgs, claudeResumeArgs } from "./argv.js";
 import { CLAUDE_CODE_HOOKS } from "./hooks.js";
 import { CLAUDE_CODE_SCREEN } from "./screen.js";
+import { CLAUDE_CODE_DELIVERY, CLAUDE_CODE_NO_PLUGIN_DELIVERY } from "./plugin.js";
 
 export { CLAUDE_CODE_INHERITED_ENV_PREFIXES } from "./argv.js";
 
@@ -65,5 +66,7 @@ export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): Cla
     // klyro-sh/klyro#257: the screen reader and the name owner texts use.
     displayName: "Claude Code",
     screen: CLAUDE_CODE_SCREEN,
+    // Delivery (klyro-sh/klyro#261), in src/runtimes/claude-code/plugin.ts: with `plugin: false` a session loads no plugin.
+    delivery: settings.plugin ? CLAUDE_CODE_DELIVERY : CLAUDE_CODE_NO_PLUGIN_DELIVERY,
   };
 }

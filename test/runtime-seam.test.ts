@@ -237,3 +237,48 @@ describe("Claude Code's hook fields stay behind the runtime seam", () => {
     expect(hookFieldHits("src/runtimes/claude-code/hooks.ts", "const c = input.tool_input.command;")).toEqual([]);
   });
 });
+
+// Delivery (klyro-sh/klyro#261): the plugin copy's hook-path and agent-model rewrites stay in src/runtimes/claude-code/.
+
+/** Claude Code's plugin root variable, or a `model:` frontmatter rewrite. */
+const DELIVERY = /\bCLAUDE_PLUGIN_ROOT\b|replace\(\/\^model:/;
+
+/** The non-comment lines of `text` that rewrite Claude Code's plugin, as `<path>:<line>`, outside its own folder. */
+function deliveryHits(path: string, text: string): string[] {
+  if (path.startsWith(OWN_FOLDER)) return [];
+  return text.split("\n").flatMap((line, i) => (!isComment(line) && DELIVERY.test(line) ? [`${path}:${i + 1}`] : []));
+}
+
+describe("Claude Code's plugin delivery stays behind the runtime seam", () => {
+  it("names CLAUDE_PLUGIN_ROOT or rewrites a model: line in src/ only under src/runtimes/claude-code/", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) {
+      hits.push(...deliveryHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("fails on the plugin root variable or a model: rewrite outside the runtime's folder", () => {
+    expect(deliveryHits("src/elsewhere.ts", "const bin = \"${CLAUDE_PLUGIN_ROOT}/../dist/bin.js\";")).toEqual(["src/elsewhere.ts:1"]);
+    expect(deliveryHits("src/elsewhere.ts", "a\ntext = front.replace(/^model:.*$/m, next);")).toEqual(["src/elsewhere.ts:2"]);
+  });
+
+  it("passes a comment line, the runtime's own folder and other words", () => {
+    expect(deliveryHits("src/elsewhere.ts", "// const bin = \"${CLAUDE_PLUGIN_ROOT}/../dist/bin.js\";")).toEqual([]);
+    expect(deliveryHits("src/runtimes/claude-code/plugin.ts", "const bin = \"${CLAUDE_PLUGIN_ROOT}/../dist/bin.js\";")).toEqual([]);
+    expect(deliveryHits("src/elsewhere.ts", "const model = /^model:\\s*(\\S+)/m.exec(front);")).toEqual([]);
+  });
+});
+
+describe("the shared rules", () => {
+  it("name no Claude Code tool, sandbox, command or model; its appendix does", async () => {
+    const rules = await readFile(join(ROOT, "plugin", "rules", "KLYRO-RULES.md"), "utf8");
+    for (const word of ["Bash sandbox", "AskUserQuestion", "Claude Code", "`claude`", "opus", "Haiku", "Sonnet"]) expect(rules, word).not.toContain(word);
+    const appendix = await readFile(join(ROOT, "plugin", "rules", "claude-code.md"), "utf8");
+    expect(appendix.startsWith("## Claude Code\n")).toBe(true);
+    for (const word of ["AskUserQuestion", "Bash sandbox", "`claude`", 'model: "opus"']) expect(appendix, word).toContain(word);
+    const line = (name: string) => appendix.split("\n").find((l) => l.includes(name)) ?? "";
+    expect(line("`klyro-lookup`")).toMatch(/`klyro-lookup` runs on Haiku/);
+    expect(line("`klyro-gatherer`")).toMatch(/`klyro-gatherer` and `klyro-editor` on Sonnet/);
+  });
+});
