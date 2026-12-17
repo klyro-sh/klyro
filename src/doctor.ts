@@ -3,7 +3,7 @@ import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises
 import { join } from "node:path";
 import { ConfigError, type KlyroConfig, loadConfig, parseConfig, providersInUse } from "./config.js";
 import type { ProviderId } from "./refs.js";
-import { type KnownRuntime, type RuntimeProbe, resolveRuntime, roleRuntime, runtimesInUse } from "./runtimes/index.js";
+import { type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { repoAccess } from "./codehost/access.js";
@@ -683,20 +683,26 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
 function runtimeResult(runtime: KnownRuntime, probe: RuntimeProbe): Omit<CheckResult, "name"> {
   const command = safeText(runtime.command);
   const name = runtime.displayName;
-  const version = probe.version ?? "(version unknown)";
-  if (!probe.installed) return { status: "fail", detail: `${command} not found or not working (${name}); ${runtime.installHint}` };
-  if (probe.signedIn === false) {
-    const signIn = [runtime.command, ...runtime.signInArgs].map(shellQuote).join(" ");
-    return {
-      status: "fail",
-      detail: `${name} (${command}) ${version} is not signed in`,
-      fixes: [{ kind: "command", command: signIn, why: `signs you in to ${name} in a browser; only you can do that` }],
-    };
+  const version = versionText(probe);
+  const verdict = runtimeVerdict(runtime, probe);
+  switch (verdict.kind) {
+    case "missing":
+      return { status: "fail", detail: `${command} not found or not working (${name}); ${runtime.installHint}` };
+    case "signed-out":
+      return {
+        status: "fail",
+        detail: `${name} (${command}) ${version} is not signed in`,
+        fixes: [{ kind: "command", command: verdict.signIn.map(shellQuote).join(" "), why: `signs you in to ${name} in a browser; only you can do that` }],
+      };
+    case "too-old":
+      return { status: "warn", detail: `${name} ${version} is older than ${requirementText(probe)}` };
+    case "version-unknown":
+      return { status: "warn", detail: `${name} ${version}; could not read its version, so could not tell whether it is ${requirementText(probe)}` };
+    case "cannot-say":
+      return { status: "warn", detail: `${name} ${version}; could not tell whether it is signed in` };
+    case "ok":
+      return { status: "ok", detail: `${name} ${version}, signed in` };
   }
-  if (probe.versionOk === false) return { status: "warn", detail: `${name} ${version} is older than ${probe.requirement ?? "Klyro needs"}` };
-  if (probe.versionOk === null) return { status: "warn", detail: `${name} ${version}; could not read its version, so could not tell whether it is ${probe.requirement ?? "new enough"}` };
-  if (probe.signedIn === null) return { status: "warn", detail: `${name} ${version}; could not tell whether it is signed in` };
-  return { status: "ok", detail: `${name} ${version}, signed in` };
 }
 
 /** True for a probe with no problem: only such a probe is kept, so a fix shows on the next run. */

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Child, findOnPath, ownerPath, type Prompt, StoppedError, Terminal } from "../src/setup/terminal.js";
 import { parseConfig } from "../src/config.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
-import { type Captured, runWizard, type StepResult, summary, type WizardDeps, type WizardState } from "../src/setup/wizard.js";
+import { type Captured, runWizard, TOOLS, type StepResult, summary, type WizardDeps, type WizardState } from "../src/setup/wizard.js";
 
 const BIN = "/clone/dist/bin.js";
 
@@ -185,6 +185,11 @@ describe("setup wizard", () => {
     const results = await runWizard(deps);
     expect(results[0]).toMatchObject({ outcome: "done" });
     expect(h.said).toContain("Claude Code (version unknown): could not read its version, so could not tell whether it is 2.1.314 or newer");
+  });
+
+  it("marks exactly one tool as the place the AI runtimes are checked, gitleaks, after tmux", () => {
+    expect(TOOLS.filter((tool) => tool.runtimesBefore === true).map((tool) => tool.name)).toEqual(["gitleaks"]);
+    expect(TOOLS.findIndex((tool) => tool.name === "tmux")).toBeLessThan(TOOLS.findIndex((tool) => tool.runtimesBefore === true));
   });
 
   it("does not run claude auth login when the owner says no", async () => {

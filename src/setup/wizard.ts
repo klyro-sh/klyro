@@ -1,6 +1,6 @@
 import { repoAccess } from "../codehost/access.js";
 import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
-import type { KnownRuntime } from "../runtimes/index.js";
+import { type KnownRuntime, requirementText, runtimeVerdict, versionText } from "../runtimes/index.js";
 import { shellQuote } from "../web/shared.js";
 
 /**
@@ -83,6 +83,8 @@ interface Tool {
   readonly brew?: string;
   /** Where to get it when no package manager step installs it. */
   readonly hint: string;
+  /** The AI runtimes are checked just before this tool, where the claude row was. */
+  readonly runtimesBefore?: true;
 }
 
 const github = repoAccess.github;
@@ -91,7 +93,7 @@ export const TOOLS: readonly Tool[] = [
   { name: "git", probe: ["--version"], brew: "git", hint: "install git with your package manager" },
   { name: github.cli.program, probe: [github.cli.versionArg], brew: github.cli.brew, hint: github.cli.installHint },
   { name: "tmux", probe: ["-V"], brew: "tmux", hint: "install tmux with your package manager" },
-  { name: "gitleaks", probe: ["version"], brew: "gitleaks", hint: "install gitleaks, which the quality gate runs: https://github.com/gitleaks/gitleaks" },
+  { name: "gitleaks", runtimesBefore: true, probe: ["version"], brew: "gitleaks", hint: "install gitleaks, which the quality gate runs: https://github.com/gitleaks/gitleaks" },
 ];
 
 /** What one step tells the steps after it. */
@@ -161,8 +163,9 @@ async function toolsStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
     }
   }
   const problems: string[] = [];
-  // The AI runtimes are checked where the claude row was: after tmux, before gitleaks.
-  const split = TOOLS.findIndex((tool) => tool.name === "gitleaks");
+  // The AI runtimes are checked at the tool marked runtimesBefore, or after every tool when none is.
+  const marked = TOOLS.findIndex((tool) => tool.runtimesBefore === true);
+  const split = marked === -1 ? TOOLS.length : marked;
   for (const tool of missing.filter((t) => TOOLS.indexOf(t) < split)) {
     io.say(`missing: ${tool.name} (${tool.hint})`);
     problems.push(tool.name);
@@ -198,31 +201,37 @@ async function runtimeProblems(deps: WizardDeps, runtime: KnownRuntime): Promise
   const { io } = deps;
   const { command, displayName } = runtime;
   let probe = await runtime.probe(deps.run);
-  if (!probe.installed) {
-    io.say(`missing: ${command} (${runtime.installHint})`);
-    return [command];
-  }
-  if (probe.signedIn === false) {
-    const signIn = [command, ...runtime.signInArgs].map(shellQuote).join(" ");
-    if (!(await io.confirm(`${displayName} (${command}) is not signed in. Run \`${signIn}\` now?`, true))) return [`${command} is not signed in`];
-    await deps.interactive(command, runtime.signInArgs);
+  let verdict = runtimeVerdict(runtime, probe);
+  if (verdict.kind === "signed-out") {
+    const [program = command, ...args] = verdict.signIn;
+    if (!(await io.confirm(`${displayName} (${command}) is not signed in. Run \`${verdict.signIn.map(shellQuote).join(" ")}\` now?`, true))) return [`${command} is not signed in`];
+    await deps.interactive(program, args);
     probe = await runtime.probe(deps.run);
-    if (!probe.installed) {
+    verdict = runtimeVerdict(runtime, probe);
+  }
+  // After a sign-in too, every other verdict still applies.
+  const version = versionText(probe);
+  switch (verdict.kind) {
+    case "missing":
       io.say(`missing: ${command} (${runtime.installHint})`);
       return [command];
+    case "signed-out":
+      return [`${command} is not signed in`];
+    case "too-old": {
+      const problem = `${displayName} ${version} is older than ${requirementText(probe)}`;
+      io.say(problem);
+      return [problem];
     }
-    if (probe.signedIn === false) return [`${command} is not signed in`];
+    case "version-unknown":
+      io.say(`${displayName} ${version}: could not read its version, so could not tell whether it is ${requirementText(probe)}`);
+      if (probe.signedIn === null) io.say(`${displayName} ${version}: could not tell whether it is signed in`);
+      return [];
+    case "cannot-say":
+      io.say(`${displayName} ${version}: could not tell whether it is signed in`);
+      return [];
+    case "ok":
+      return [];
   }
-  // After a sign-in too, the version and the cannot-say note still apply.
-  const version = probe.version ?? "(version unknown)";
-  if (probe.versionOk === false) {
-    const problem = `${displayName} ${version} is older than ${probe.requirement ?? "Klyro needs"}`;
-    io.say(problem);
-    return [problem];
-  }
-  if (probe.versionOk === null) io.say(`${displayName} ${version}: could not read its version, so could not tell whether it is ${probe.requirement ?? "new enough"}`);
-  if (probe.signedIn === null) io.say(`${displayName} ${version}: could not tell whether it is signed in`);
-  return [];
 }
 
 async function cloneStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {

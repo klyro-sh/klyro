@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { ConfigError, loadConfig, parseConfig, runtimeEntries, setConfigValue } from "../src/config.js";
 import { CLAUDE_CODE_DEFAULTS } from "../src/runtimes/claude-code/index.js";
-import { blindPickRuntime, type ProbeRun, resolveRuntime, RUNTIME_CAPABILITIES, RUNTIMES, roleRuntime, runtimesInUse } from "../src/runtimes/index.js";
+import { blindPickRuntime, type ProbeRun, runtimeVerdict, resolveRuntime, RUNTIME_CAPABILITIES, RUNTIMES, roleRuntime, runtimesInUse } from "../src/runtimes/index.js";
 import { configFields } from "../src/web/admin.js";
 import { configChangeSigned } from "../src/web/shared-admin.js";
 import { FakeClock, tempPaths } from "./helpers.js";
@@ -279,5 +279,18 @@ describe("runtimesInUse", () => {
     expect(runtimesInUse(load({ runtimes: { cc2: { kind: "claude-code" } }, sessions: { worker: { runtime: "cc2" } } }))).toEqual(["cc2", "claude-code"]);
     expect(runtimesInUse(load({ runtimes: { cc2: { kind: "claude-code" }, cc3: { kind: "claude-code" } } }))).toEqual(["claude-code"]);
     expect(runtimesInUse(load({ runtimes: { cc2: { kind: "claude-code" } }, inbox: { blindPickRuntime: "cc2" } }))).toEqual(["cc2", "claude-code"]);
+  });
+});
+
+describe("runtimeVerdict", () => {
+  const runtime = { command: "/opt/my cc/claude", signInArgs: ["auth", "login"] as const };
+  const probe = (over: Record<string, unknown>) => ({ installed: true, version: "2.1.350", requirement: "2.1.314 or newer", versionOk: true, signedIn: true, ...over });
+  it("takes the first row that applies: missing, signed out, too old, version unknown, cannot say, ok", () => {
+    expect(runtimeVerdict(runtime, probe({ installed: false, signedIn: false }))).toEqual({ kind: "missing" });
+    expect(runtimeVerdict(runtime, probe({ signedIn: false, versionOk: false }))).toEqual({ kind: "signed-out", signIn: ["/opt/my cc/claude", "auth", "login"] });
+    expect(runtimeVerdict(runtime, probe({ versionOk: false, signedIn: null }))).toEqual({ kind: "too-old" });
+    expect(runtimeVerdict(runtime, probe({ versionOk: null, signedIn: null }))).toEqual({ kind: "version-unknown" });
+    expect(runtimeVerdict(runtime, probe({ signedIn: null }))).toEqual({ kind: "cannot-say" });
+    expect(runtimeVerdict(runtime, probe({}))).toEqual({ kind: "ok" });
   });
 });

@@ -3,6 +3,7 @@ import { CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeRuntime, type Claude
 import { inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
 import type { Env } from "../paths.js";
 import type { AgentRuntime, RuntimeKind, RuntimeScreen, ScreenReader, TranscriptSource } from "./types.js";
+export { requirementText, type RuntimeVerdict, runtimeVerdict, versionText } from "./verdict.js";
 
 export {
   DEFAULT_RUNTIME_ID,
