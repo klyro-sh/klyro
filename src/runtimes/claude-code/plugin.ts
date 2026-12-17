@@ -107,9 +107,13 @@ export const CLAUDE_CODE_DELIVERY: RuntimeDelivery = {
   prepare: async (input, options) => ({ pluginDir: await buildRolePlugin({ ...(await input()), ...options }) }),
 };
 
-/** A runtime with `plugin: false` loads no plugin, so its sessions get none and it never calls `input`: no helper agent or additions file is read. The start context and rules still come from the runtime's appendix. */
+/**
+ * A runtime with `plugin: false` loads no plugin, so it never calls `input`: no
+ * helper agent or additions file is read. The SessionStart hook that adds the
+ * rules ships in the plugin, so its sessions get no Klyro rules and no appendix.
+ */
 export const CLAUDE_CODE_NO_PLUGIN_DELIVERY: RuntimeDelivery = {
-  rulesAppendix: CLAUDE_CODE_RULES_APPENDIX,
+  rulesAppendix: null,
   plan: async () => ({ pluginDir: null, generated: false }),
   prepare: async () => ({ pluginDir: null }),
 };
@@ -188,7 +192,6 @@ async function rewriteAgent(path: string, name: string, override: DeliveryOverri
   if (override.additions !== undefined) text = `${text.trimEnd()}\n\n${additionsBlock(name, override.additions)}\n`;
   await writeFile(path, text);
 }
-
 
 async function prune(root: string, keep: ReadonlySet<string>, now: number): Promise<void> {
   for (const entry of await readdir(root)) {

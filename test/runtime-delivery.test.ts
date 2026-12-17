@@ -73,6 +73,8 @@ describe("Claude Code's delivery", () => {
     };
     expect(await off.delivery.plan(never)).toEqual({ pluginDir: null, generated: false });
     expect(await off.delivery.prepare(never, { inUse: [], now: 0 })).toEqual({ pluginDir: null });
+    // Its sessions load no plugin, so no SessionStart hook adds the rules or an appendix.
+    expect(off.delivery.rulesAppendix).toBeNull();
     // The shipped plugin, unchanged, when no helper agent has an override.
     expect(await runtime.delivery.plan(async () => input)).toEqual({ pluginDir: PLUGIN, generated: false });
   });
