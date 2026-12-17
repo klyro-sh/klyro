@@ -13,7 +13,7 @@ import { restartPrompt, RETRY_WAITS_MS } from "../sessions/failures.js";
 import type { Role } from "../sessions/registry.js";
 import type { SessionRestore } from "../sessions/restore.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
-import type { ScreenReader } from "../runtimes/types.js";
+import type { RuntimeScreen, ScreenReader } from "../runtimes/types.js";
 import { plainScreen, screenRows } from "../sessions/screen-redact.js";
 import type { ResumeOutcome, SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
@@ -67,10 +67,7 @@ const GH_LOGIN = /gh auth login|HTTP 401: Bad credentials|No GitHub token: set G
 /** Klyro's own refusal of an answer that must be signed (src/web/server.ts). */
 const PASSKEY = /needs your passkey/;
 /** What a session's runtime gives the watchdog: its screen reader and the name owner texts use. */
-export interface StallScreen {
-  readonly reader: ScreenReader;
-  readonly runtimeName: string;
-}
+export type StallScreen = RuntimeScreen;
 
 /** Claude Code's, for a session whose runtime the caller does not name. */
 const DEFAULT_STALL_SCREEN: StallScreen = { reader: DEFAULT_SCREEN_READER, runtimeName: "Claude Code" };

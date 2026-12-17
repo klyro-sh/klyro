@@ -22,8 +22,8 @@ import {
   transcriptWrittenAt,
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
-import { DEFAULT_RUNTIME_ID, DEFAULT_SCREEN_READER, type KnownRuntime, resolveRuntime, roleRuntime, screenReaderFor } from "../runtimes/index.js";
-import type { ScreenReader, ScreenState, TrustProblem } from "../runtimes/types.js";
+import { DEFAULT_RUNTIME_ID, type KnownRuntime, resolveRuntime, roleRuntime, screenReaderFor } from "../runtimes/index.js";
+import type { RuntimeScreen, ScreenReader, ScreenState, TrustProblem } from "../runtimes/types.js";
 import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { buildBaseSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
@@ -111,8 +111,8 @@ export interface SessionServiceDeps {
   readonly claudeProjectsDir?: string;
   /** The owner's home folder, for a `~/` path on a session's screen. */
   readonly home?: string;
-  /** The screen reader for a role's sessions; unset, each role's runtime's own (`screenReaderFor`). Tests pass stubs. */
-  readonly screens?: (role: Role) => ScreenReader;
+  /** A role's runtime's screen reader and display name, as one pair; unset, each role's runtime's own (`screenReaderFor`, `displayName`). Tests pass stubs. */
+  readonly screens?: (role: Role) => RuntimeScreen;
 }
 
 /** What a trust answer was given for: one session instance and its folder. */
@@ -211,14 +211,22 @@ export interface StopOptions {
 export class SessionService {
   constructor(private readonly deps: SessionServiceDeps) {}
 
+  /** A role's runtime's screen reader and name, from one source so the two never disagree. */
+  private runtimeScreenOf(role: Role): RuntimeScreen {
+    const injected = this.deps.screens?.(role);
+    if (injected !== undefined) return injected;
+    const { config } = this.deps;
+    return { reader: screenReaderFor(config, role), runtimeName: resolveRuntime(config, roleRuntime(config, role)).displayName };
+  }
+
   /** The screen reader for a role's sessions. */
   private screenOf(role: Role): ScreenReader {
-    return this.deps.screens?.(role) ?? screenReaderFor(this.deps.config, role);
+    return this.runtimeScreenOf(role).reader;
   }
 
   /** The name owner texts give a role's runtime, such as `Claude Code`. */
   private displayNameOf(role: Role): string {
-    return resolveRuntime(this.deps.config, roleRuntime(this.deps.config, role)).displayName;
+    return this.runtimeScreenOf(role).runtimeName;
   }
 
   /**
@@ -385,42 +393,17 @@ export class SessionService {
 
   /**
    * The screen reader for the session named `nameOrRef`, or running that
-   * ticket or track, from the registry alone (no tmux): the role's runtime's
-   * reader, or Claude Code's when the registry names no single such session.
+   * ticket or track, from the registry alone (no tmux): its role's runtime's
+   * reader. Matched as `find` matches, and refused where `find` refuses.
    */
   async screenReaderOf(nameOrRef: string): Promise<ScreenReader> {
-    const records = await this.deps.registry.list();
-    let record = records.find((r) => r.name === nameOrRef);
-    if (record === undefined) {
-      let ref: TicketRef | undefined;
-      try {
-        ref = parseTicketRef(nameOrRef);
-      } catch {
-        ref = undefined;
-      }
-      const matches = ref === undefined ? [] : records.filter((r) => r.role !== "triage" && sameTicket(parseTicketRef(r.ref), ref));
-      record = matches.length === 1 ? matches[0] : undefined;
-    }
-    return record === undefined ? DEFAULT_SCREEN_READER : this.screenOf(record.role);
+    const record = matchSession(await this.deps.registry.list(), (r) => r, nameOrRef);
+    return this.screenOf(record.role);
   }
 
   /** Finds a session by its name, or by the ticket or track it runs. */
   async find(nameOrRef: string): Promise<SessionView> {
-    const all = await this.list();
-    const byName = all.find((v) => v.record.name === nameOrRef);
-    if (byName !== undefined) return byName;
-    let ref: TicketRef | undefined;
-    try {
-      ref = parseTicketRef(nameOrRef);
-    } catch {
-      ref = undefined;
-    }
-    const matches = ref === undefined ? [] : all.filter((v) => v.record.role !== "triage" && sameTicket(parseTicketRef(v.record.ref), ref));
-    if (matches.length === 1 && matches[0] !== undefined) return matches[0];
-    if (matches.length > 1) {
-      throw new SessionError(`${nameOrRef} has several sessions: ${matches.map((m) => m.record.name).join(", ")}; name one`);
-    }
-    throw new SessionError(`no Klyro session is named or runs ${nameOrRef}; \`klyro session list\` shows them`);
+    return matchSession(await this.list(), (v) => v.record, nameOrRef);
   }
 
   async send(nameOrRef: string, text: string): Promise<SessionView> {
@@ -1009,6 +992,27 @@ async function writeSessionSettings(deps: SessionServiceDeps, name: string, role
   await writeFileAtomic(file, bytes);
   const sandbox = (settings.sandbox as { enabled?: unknown } | undefined)?.enabled === true;
   return { file, sha256: createHash("sha256").update(bytes).digest("hex"), sandbox };
+}
+
+/**
+ * The one item whose session is named `nameOrRef`, or runs that ticket or
+ * track (triage aside); `find` and `screenReaderOf` both match through it.
+ */
+function matchSession<T>(items: readonly T[], recordOf: (item: T) => SessionRecord, nameOrRef: string): T {
+  const byName = items.find((item) => recordOf(item).name === nameOrRef);
+  if (byName !== undefined) return byName;
+  let ref: TicketRef | undefined;
+  try {
+    ref = parseTicketRef(nameOrRef);
+  } catch {
+    ref = undefined;
+  }
+  const matches = ref === undefined ? [] : items.filter((item) => recordOf(item).role !== "triage" && sameTicket(parseTicketRef(recordOf(item).ref), ref));
+  if (matches.length === 1 && matches[0] !== undefined) return matches[0];
+  if (matches.length > 1) {
+    throw new SessionError(`${nameOrRef} has several sessions: ${matches.map((m) => recordOf(m).name).join(", ")}; name one`);
+  }
+  throw new SessionError(`no Klyro session is named or runs ${nameOrRef}; \`klyro session list\` shows them`);
 }
 
 function view(record: SessionRecord, live: TmuxSession | undefined): SessionView {

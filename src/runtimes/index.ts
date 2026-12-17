@@ -14,6 +14,7 @@ export {
   type ParsedLaunch,
   type RuntimeCapability,
   type RuntimeKind,
+  type RuntimeScreen,
   type ScreenReader,
   type ScreenState,
   type TrustProblem,

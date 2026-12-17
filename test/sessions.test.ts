@@ -16,7 +16,8 @@ import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import type { KlyroPaths } from "../src/paths.js";
-import { peekText } from "../src/runtimes/claude-code/screen.js";
+import { CLAUDE_CODE_SCREEN, peekText } from "../src/runtimes/claude-code/screen.js";
+import type { ScreenReader } from "../src/runtimes/types.js";
 import { DIM_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
 describe("Tmux", () => {
@@ -162,7 +163,7 @@ class FakeWorkspaces implements WorkspaceHost {
   }
 }
 
-async function service(config: Record<string, unknown> = {}, extra: Pick<SessionServiceDeps, "keepAwake" | "sandbox" | "ended"> = {}) {
+async function service(config: Record<string, unknown> = {}, extra: Pick<SessionServiceDeps, "keepAwake" | "sandbox" | "ended" | "screens"> = {}) {
   const stateDir = await tempDir();
   const tmux = new FakeTmux();
   const workspaces = new FakeWorkspaces();
@@ -453,6 +454,27 @@ describe("SessionService", () => {
     expect(tmux.sent).toEqual([]);
   });
 
+  it("names a menu's runtime from the same injected pair its reader comes from", async () => {
+    const { svc, tmux } = await service({}, { screens: () => ({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Other AI" }) });
+    await svc.startWorker(ticket);
+    tmux.screens.set(W, " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n");
+    await expect(svc.send(W, "hi")).rejects.toThrow(`${W} shows a Other AI menu waiting for a choice`);
+  });
+
+  it("looks up a session's screen reader as find looks up the session, and refuses where find refuses", async () => {
+    const other: ScreenReader = { ...CLAUDE_CODE_SCREEN };
+    const { svc } = await service({}, { screens: (role) => ({ reader: role === "worker" ? other : CLAUDE_CODE_SCREEN, runtimeName: "Other AI" }) });
+    await svc.startWorker(ticket);
+    await svc.startManager(parseTicketRef("o/r#1"));
+    expect(await svc.screenReaderOf(W)).toBe(other);
+    expect(await svc.screenReaderOf("octo/app#12")).toBe(other);
+    expect(await svc.screenReaderOf(M1)).toBe(CLAUDE_CODE_SCREEN);
+    for (const unknown of ["o/r#99", "no-such-session"]) {
+      const found = await svc.find(unknown).then(() => "found", (error: Error) => error.message);
+      await expect(svc.screenReaderOf(unknown)).rejects.toThrow(found);
+    }
+  });
+
   it("counts workers waiting on a prompt toward maxWorkingSessions", async () => {
     const { svc, tmux } = await service({ maxWorkingSessions: 1 });
     await svc.startWorker(ticket);
@@ -666,9 +688,12 @@ describe("klyro session peek", () => {
     });
     try {
       let output = "";
+      const paths = await tempPaths();
+      // The reader comes from the session's registry record, as capture's own lookup needs one.
+      await new SessionRegistry(join(paths.stateDir, "sessions.json")).put({ name: "s1", role: "worker", ref: "o/r#2", cwd: "/w", startedAt: new Date(0).toISOString() });
       const program = buildProgram({
         env: {},
-        paths: await tempPaths(),
+        paths,
         run: fakeRunner(() => undefined).run,
         out: (text) => {
           output += text;

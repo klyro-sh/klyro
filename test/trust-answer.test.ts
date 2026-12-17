@@ -6,7 +6,7 @@ import { createSessionService } from "../src/context.js";
 import { resolvePaths } from "../src/paths.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
-import type { ScreenReader } from "../src/runtimes/types.js";
+import type { RuntimeScreen, ScreenReader } from "../src/runtimes/types.js";
 import { type Role, SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { CURSOR_MOVED, SessionError, SessionService, type TmuxHost, type TrustPromptTarget } from "../src/sessions/service.js";
 import { type NamedKey, Tmux, type NewSessionOptions, type TmuxSession } from "../src/sessions/tmux.js";
@@ -61,7 +61,7 @@ class FakeTmux implements TmuxHost {
 
 const NAME = "klyro-worker-o-r-2-abcdef";
 
-async function setup(options: { fixture?: string; record?: Partial<SessionRecord>; screens?: (role: Role) => ScreenReader } = {}) {
+async function setup(options: { fixture?: string; record?: Partial<SessionRecord>; screens?: (role: Role) => RuntimeScreen } = {}) {
   const stateDir = await tempDir();
   const cwd = await tempDir();
   const projects = await tempDir();
@@ -266,7 +266,7 @@ describe("answerTrust", () => {
 
 /** Claude Code's reader with other trust keys, as a runtime with its own prompt would press; the fake tmux records any key name. */
 const OTHER_KEYS: ScreenReader = { ...CLAUDE_CODE_SCREEN, trust: { ...CLAUDE_CODE_SCREEN.trust, keys: { toTrust: "Up" as NamedKey, confirm: "Space" as NamedKey } } };
-const workerOnly = (role: Role): ScreenReader => (role === "worker" ? OTHER_KEYS : CLAUDE_CODE_SCREEN);
+const workerOnly = (role: Role): RuntimeScreen => (role === "worker" ? { reader: OTHER_KEYS, runtimeName: "Other AI" } : { reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code" });
 
 describe("answerTrust with the role's runtime's reader", () => {
   it("presses a worker's runtime's own keys", async () => {

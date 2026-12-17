@@ -120,6 +120,13 @@ export interface TrustPromptReader {
   readonly keys: { readonly toTrust: NamedKey; readonly confirm: NamedKey };
 }
 
+/** A runtime's screen reader with the name owner texts give it, as one pair so both come from one runtime. */
+export interface RuntimeScreen {
+  readonly reader: ScreenReader;
+  /** Such as `Claude Code`: the runtime's `displayName`. */
+  readonly runtimeName: string;
+}
+
 /** Reads a runtime's terminal screen: pure text checks, no tmux and no files. */
 export interface ScreenReader {
   /** What the bottom of a plain or styled screen shows. */
