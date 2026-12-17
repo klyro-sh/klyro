@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { configSchema, getConfigValue, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, type RawConfig } from "../config.js";
+import { configRuntimeOf, sessionRoleRuntime } from "../runtimes/catalog.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.js";
 import type { FindingStore, LoggedFinding } from "../findings.js";
@@ -572,6 +573,7 @@ const ELSEWHERE: Readonly<Record<string, string>> = { "sessions.agents": "Set ea
  */
 export function configFields(config: KlyroConfig, raw: RawConfig): ConfigField[] {
   const root = z.toJSONSchema(configSchema, { io: "input", unrepresentable: "any" }) as JsonSchema;
+  const catalog = catalogChoices(config);
   const fields: ConfigField[] = [];
   const walk = (schema: JsonSchema, path: readonly string[]) => {
     for (const [name, child] of Object.entries(schema.properties ?? {})) {
@@ -584,20 +586,38 @@ export function configFields(config: KlyroConfig, raw: RawConfig): ConfigField[]
         walk(child, keyPath);
         continue;
       }
-      fields.push(field(key, keyPath, child, config, raw));
+      fields.push(field(key, keyPath, child, config, raw, catalog[key]));
     }
   };
   walk(root, []);
   return fields;
 }
 
-function field(key: string, path: readonly string[], schema: JsonSchema, config: KlyroConfig, raw: RawConfig): ConfigField {
+/**
+ * The choices of the keys the schema holds as plain strings because the
+ * role's runtime decides them: each effort, from that runtime's catalog.
+ */
+function catalogChoices(config: KlyroConfig): Readonly<Record<string, readonly string[]>> {
+  const runtimeOf = configRuntimeOf(config);
+  const levels = (role: "manager" | "worker" | "triage") => runtimeOf(sessionRoleRuntime(config, role)).catalog.effortLevels;
+  return {
+    "sessions.manager.effort": levels("manager"),
+    "sessions.worker.effort": levels("worker"),
+    "sessions.worker.small.effort": levels("worker"),
+    "sessions.triage.effort": levels("triage"),
+  };
+}
+
+function field(key: string, path: readonly string[], schema: JsonSchema, config: KlyroConfig, raw: RawConfig, catalog?: readonly string[]): ConfigField {
   const options = schema.anyOf ?? [schema];
   const nullable = options.some((o) => o.type === "null");
   const main = options.find((o) => o.type !== "null") ?? schema;
   let type: ConfigFieldType;
   let choices: readonly string[] | undefined;
-  if (main.enum !== undefined) {
+  if (catalog !== undefined) {
+    type = "enum";
+    choices = catalog;
+  } else if (main.enum !== undefined) {
     type = "enum";
     choices = main.enum.map(String);
   } else if (main.type === "boolean") type = "boolean";
