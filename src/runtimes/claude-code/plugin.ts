@@ -3,9 +3,8 @@ import { chmod, cp, readdir, readFile, rename, rm, stat, writeFile } from "node:
 import { join, relative } from "node:path";
 import { ensurePrivateDir, isNotFound } from "../../fsutil.js";
 import { RoleError } from "../../role-error.js";
-import type { AgentFile, AgentOverride } from "../../roles.js";
 import { additionsBlock } from "../../web/shared.js";
-import type { DeliveryInput, RuntimeDelivery } from "../types.js";
+import type { DeliveryAgent, DeliveryInput, DeliveryOverride, RuntimeDelivery } from "../types.js";
 import { CLAUDE_CODE_CONTEXT_LIMIT, CLAUDE_CODE_RULES_APPENDIX } from "./rules.js";
 
 /**
@@ -30,8 +29,8 @@ export interface RolePluginTarget {
   /** Set for a generated copy: the full hash and each agent's change. */
   readonly generated?: {
     readonly digest: string;
-    readonly agents: readonly AgentFile[];
-    readonly overrides: ReadonlyMap<string, AgentOverride>;
+    readonly agents: readonly DeliveryAgent[];
+    readonly overrides: ReadonlyMap<string, DeliveryOverride>;
   };
 }
 
@@ -179,7 +178,7 @@ async function rewriteForCopy(dir: string, bin: string): Promise<void> {
   await chmod(shim, 0o755);
 }
 
-async function rewriteAgent(path: string, name: string, override: AgentOverride): Promise<void> {
+async function rewriteAgent(path: string, name: string, override: DeliveryOverride): Promise<void> {
   let text = await readFile(path, "utf8");
   if (override.model !== undefined) {
     const front = frontmatter(text);

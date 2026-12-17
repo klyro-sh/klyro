@@ -128,10 +128,10 @@ describe("the rules a session role sees", () => {
 });
 
 describe("the start-context and guard hooks", () => {
-  /** The relative static imports of a source file, as absolute .ts paths; `import type` loads nothing and is skipped. */
+  /** The relative static imports of a source file, `import type` included (a type-only edge still ties the modules together), as absolute .ts paths. */
   async function importsOf(file: string): Promise<string[]> {
     const text = await readFile(file, "utf8");
-    const specs = [...text.matchAll(/^(?:import|export)\s+(?!type\s)(?:[^"';]*?\sfrom\s+)?["'](\.{1,2}\/[^"']+)["']/gm)].map((m) => m[1] ?? "");
+    const specs = [...text.matchAll(/^(?:import|export)\s+(?:[^"';]*?\sfrom\s+)?["'](\.{1,2}\/[^"']+)["']/gm)].map((m) => m[1] ?? "");
     return specs.map((spec) => resolve(dirname(file), spec.replace(/\.js$/, ".ts")));
   }
 
@@ -152,7 +152,7 @@ describe("the start-context and guard hooks", () => {
   it("finds an import through the walk, so the check above can fail", async () => {
     const file = join(await tempDir(), "a.ts");
     await writeFile(file, 'import { x } from "./config.js";\nimport type { Y } from "./roles.js";\nexport { z } from "./runtimes/index.js";\n');
-    expect((await importsOf(file)).map((f) => f.split("/").at(-1))).toEqual(["config.ts", "index.ts"]);
+    expect((await importsOf(file)).map((f) => f.split("/").at(-1))).toEqual(["config.ts", "roles.ts", "index.ts"]);
   });
 
   it("still answer with a config file that does not parse", async () => {

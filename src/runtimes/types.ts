@@ -8,7 +8,6 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
  */
 
 import type { Runner } from "../exec.js";
-import type { AgentFile, AgentOverride } from "../roles.js";
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
 export const RUNTIME_KINDS = ["claude-code"] as const;
@@ -217,6 +216,27 @@ export interface RuntimeCommandLines {
 
 // Delivery (klyro-sh/klyro#261): the role's rules, skill, additions and helper agents.
 
+/**
+ * One shipped helper agent as a delivery reads it: `AgentFile` in src/roles.ts
+ * has this shape. Declared here so no runtime module imports roles.ts, which
+ * loads the config: the guard path reaches this file through
+ * src/runtimes/claude-code/hooks.ts.
+ */
+export interface DeliveryAgent {
+  readonly name: string;
+  /** Its file name in `agents/`. */
+  readonly file: string;
+  readonly model?: string;
+  readonly tools?: string;
+  readonly text: string;
+}
+
+/** What the owner changes for one helper agent: `AgentOverride` in src/roles.ts has this shape. */
+export interface DeliveryOverride {
+  readonly model?: string;
+  readonly additions?: string;
+}
+
 /** What a delivery reads: the shipped plugin, where generated copies go, the CLI they run, and each helper agent's change. */
 export interface DeliveryInput {
   /** The shipped plugin in the clone. */
@@ -225,9 +245,9 @@ export interface DeliveryInput {
   /** The CLI the plugin's hooks and `klyro` shim run: the clone's dist/bin.js. */
   readonly bin: string;
   /** The shipped helper agents (`readAgents`). */
-  readonly agents: readonly AgentFile[];
+  readonly agents: readonly DeliveryAgent[];
   /** Each helper agent's model and additions (`agentOverrides`), by name. */
-  readonly overrides: ReadonlyMap<string, AgentOverride>;
+  readonly overrides: ReadonlyMap<string, DeliveryOverride>;
 }
 
 /** How a runtime delivers a role's rules and helpers to a session (SPEC "AI runtime": deliver the role's rules). */
