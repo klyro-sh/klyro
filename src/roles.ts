@@ -3,6 +3,7 @@ import { chmod, cp, readdir, readFile, rename, rm, stat, writeFile } from "node:
 import { join, relative } from "node:path";
 import { AGENT_MODELS, type KlyroConfig } from "./config.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
+import { configRuntimeOf, helperAgentModels, runtimeChoices, sessionRoleRuntime } from "./runtimes/catalog.js";
 import { additionsBlock, effectivePrompt, type RoleView, type RolesView } from "./web/shared.js";
 
 export { additionsBlock, effectivePrompt };
@@ -157,7 +158,8 @@ export function sessionParams(config: KlyroConfig, role: SessionRole, size?: "sm
 
 /** What one agent changes in the generated plugin. */
 export interface AgentOverride {
-  readonly model?: AgentModel;
+  /** A model the config's schema and catalog check passed (src/config.ts, src/runtimes/catalog.ts): no newline, no frontmatter. */
+  readonly model?: string;
   readonly additions?: string;
 }
 
@@ -377,6 +379,8 @@ export async function writeAdditions(configDir: string, role: string, additions:
 /** Every role with its parameters, its shipped prompt and the owner's additions, for the Settings page and `klyro role list`. */
 export async function rolesView(input: { pluginDir: string; configDir: string; config: KlyroConfig; passkey: boolean }): Promise<RolesView> {
   const roles: RoleView[] = [];
+  const { config } = input;
+  const runtimeOf = configRuntimeOf(config);
   for (const role of SESSION_ROLES) {
     const own = input.config.sessions[role];
     roles.push({
@@ -386,10 +390,13 @@ export async function rolesView(input: { pluginDir: string; configDir: string; c
       effort: own.effort,
       autoCompactPercent: own.autoCompactPercent,
       remoteControl: own.remoteControl,
+      choices: runtimeChoices(sessionRoleRuntime(config, role), runtimeOf),
       shipped: await shippedPrompt(input.pluginDir, role),
       additions: await readAdditions(input.configDir, role),
     });
   }
+  // A helper agent runs inside its session's runtime: offer only the models every such runtime lists, as saving checks (src/settings.ts).
+  const agentChoices = { ...runtimeChoices(config.defaultRuntime, runtimeOf), models: helperAgentModels({ ...config, runtimeOf }), effortLevels: [], autoCompact: false, remoteControl: false };
   for (const agent of await readAgents(input.pluginDir)) {
     roles.push({
       name: agent.name,
@@ -397,6 +404,7 @@ export async function rolesView(input: { pluginDir: string; configDir: string; c
       model: input.config.sessions.agents[agent.name] ?? null,
       ...(agent.model !== undefined ? { shippedModel: agent.model } : {}),
       ...(agent.tools !== undefined ? { tools: agent.tools } : {}),
+      choices: agentChoices,
       shipped: agent.text.trim(),
       additions: await readAdditions(input.configDir, agent.name),
     });

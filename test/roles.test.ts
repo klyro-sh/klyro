@@ -6,7 +6,7 @@ import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { pluginDir } from "../src/plugin/hooks.js";
-import { buildRolePlugin, changeSize, checkAdditions, MAX_ADDITIONS, readAgents, RoleError, rolePluginRoot, sessionParams } from "../src/roles.js";
+import { buildRolePlugin, changeSize, checkAdditions, MAX_ADDITIONS, readAgents, RoleError, rolePluginRoot, rolesView, sessionParams } from "../src/roles.js";
 import { MAX_ISSUED, PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { buildSessionSettings, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
@@ -305,6 +305,7 @@ describe("SettingsService role changes", () => {
     await expect(svc.setRole("klyro-editor", "effort", "high", "cli")).rejects.toThrow("only its model");
     await expect(svc.setRole("triage", "effort", "huge", "cli")).rejects.toThrow();
     await expect(svc.setRole("janitor", "model", "opus", "cli")).rejects.toThrow("is not a role");
+    await expect(svc.setRole("klyro-lookup", "model", "gpt", "cli")).rejects.toThrow("a helper agent's model is one of haiku, sonnet, opus, fable or default");
     expect((await svc.recent()).map((e) => e.command)).toEqual([
       "klyro role set klyro-editor model default",
       "klyro role set klyro-editor model opus",
@@ -456,6 +457,23 @@ describe("worker.small", () => {
     expect(config.sessions.worker).toEqual({ model: "opus", effort: "high", small: { model: "haiku" } });
     const lines = (await readFile(join(paths.stateDir, "settings.log"), "utf8")).trim().split("\n");
     expect((JSON.parse(lines.at(-1) ?? "{}") as { command: string }).command).toBe("klyro role set worker.small model haiku");
+  });
+
+  it("gives each role on the Roles page the choices of its runtime, and a helper agent only the models saving accepts", async () => {
+    const view = await rolesView({ pluginDir: PLUGIN, configDir: (await tempPaths()).configDir, config: parseConfig({ timeZone: "UTC" }), passkey: false });
+    const claude = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"] };
+    expect(view.roles.find((r) => r.name === "worker")?.choices).toEqual({ ...claude, autoCompact: true, remoteControl: true });
+    expect(view.roles.find((r) => r.name === "klyro-lookup")?.choices).toMatchObject({ models: claude.models, effortLevels: [] });
+  });
+
+  it("refuses `klyro role set worker effort turbo` with the catalog's message, leaving the config as it was", async () => {
+    const paths = await tempPaths();
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify({ sessions: { worker: { effort: "high" } } }));
+    const before = await readFile(paths.configFile);
+    const { run } = cli(paths);
+    await expect(run(["role", "set", "worker", "effort", "turbo"])).rejects.toThrow('sessions.worker.effort: "turbo" is not an effort level of runtime claude-code (low, medium, high, xhigh, max)');
+    expect(await readFile(paths.configFile)).toEqual(before);
   });
 
   it("stores null for default or an empty value, and a valid effort", async () => {

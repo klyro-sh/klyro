@@ -139,8 +139,18 @@ const switches = z
 /** The same bounds as the config schema (src/config.ts). */
 const autoCompactPercent = z.number().int().min(1).max(100).nullable();
 const remoteControl = z.enum(REMOTE_CONTROL);
+const roleChoices = z
+  .strictObject({
+    runtime: z.string(),
+    models: z.array(z.string()).readonly(),
+    acceptsOtherModels: z.boolean(),
+    effortLevels: z.array(z.string()).readonly(),
+    autoCompact: z.boolean(),
+    remoteControl: z.boolean(),
+  })
+  .meta({ id: "RoleChoices" });
 const role = z
-  .strictObject({ model: z.string().nullable(), effort: z.string().nullable(), autoCompactPercent, remoteControl })
+  .strictObject({ model: z.string().nullable(), effort: z.string().nullable(), autoCompactPercent, remoteControl, choices: roleChoices })
   .meta({ id: "RoleValues" });
 /** The worker's settings, and the model and effort of a worker on a `size: small` brief (null uses the worker's). */
 const workerRole = z
@@ -149,6 +159,7 @@ const workerRole = z
     effort: z.string().nullable(),
     autoCompactPercent,
     remoteControl,
+    choices: roleChoices,
     small: z.strictObject({ model: z.string().nullable(), effort: z.string().nullable() }).meta({ id: "SmallWorkerValues" }),
   })
   .meta({ id: "WorkerValues" });
@@ -177,6 +188,7 @@ const roleView = z
     remoteControl: remoteControl.optional(),
     shippedModel: z.string().optional(),
     tools: z.string().optional(),
+    choices: roleChoices,
     shipped: z.string(),
     additions: z.string(),
   })

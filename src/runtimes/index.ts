@@ -1,5 +1,6 @@
 import { type KlyroConfig, runtimeEntries } from "../config.js";
 import { CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeRuntime, type ClaudeCodeSettings, claudeCodeRuntime } from "./claude-code/index.js";
+import { inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
 import type { RuntimeKind } from "./types.js";
 
 export {
@@ -55,12 +56,10 @@ export function resolveRuntime(config: KlyroConfig, id: string): KnownRuntime {
  *   runtime of its own and runs on the worker's.
  */
 export function roleRuntime(config: KlyroConfig, role: "manager" | "worker" | "triage", _size?: "small"): string {
-  const { sessions } = config;
-  if (role === "triage") return sessions.triage.runtime ?? sessions.manager.runtime ?? config.defaultRuntime;
-  return sessions[role].runtime ?? config.defaultRuntime;
+  return sessionRoleRuntime(config, role);
 }
 
 /** The runtime id the decision inbox's blind pick runs on: `inbox.blindPickRuntime`, else `defaultRuntime`. */
 export function blindPickRuntime(config: KlyroConfig): string {
-  return config.inbox.blindPickRuntime ?? config.defaultRuntime;
+  return inboxBlindPickRuntime(config);
 }

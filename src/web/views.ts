@@ -9,6 +9,7 @@ import type { Escalation, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
 import { loginOf, severityOf, shown, type ReviewDetail } from "../github/review-panel.js";
+import { configRuntimeOf, runtimeChoices, sessionRoleRuntime } from "../runtimes/catalog.js";
 import { cut, safeText } from "../text.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
@@ -265,10 +266,12 @@ export class WebViews {
 
   async settings(): Promise<SettingsView> {
     const [config, entries, log] = await Promise.all([this.deps.config(), this.deps.registry.list(), this.deps.settings.recent()]);
-    // A role's runtime is not part of this view yet: the Roles page's runtime picker (klyro-sh/klyro#262) adds it.
-    const { runtime: _manager, ...manager } = config.sessions.manager;
-    const { runtime: _worker, ...worker } = config.sessions.worker;
-    const { runtime: _triage, ...triage } = config.sessions.triage;
+    // A role's runtime id is in its choices only: the Roles page's runtime picker (klyro-sh/klyro#384) shows and changes it.
+    const runtimeOf = configRuntimeOf(config);
+    const choices = (role: "manager" | "worker" | "triage") => runtimeChoices(sessionRoleRuntime(config, role), runtimeOf);
+    const { runtime: _manager, ...manager } = { ...config.sessions.manager, choices: choices("manager") };
+    const { runtime: _worker, ...worker } = { ...config.sessions.worker, choices: choices("worker") };
+    const { runtime: _triage, ...triage } = { ...config.sessions.triage, choices: choices("triage") };
     return {
       settings: {
         maxWorkingSessions: config.maxWorkingSessions,

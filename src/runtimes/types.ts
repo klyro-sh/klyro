@@ -30,6 +30,16 @@ export const RUNTIME_CAPABILITIES = [
 ] as const;
 export type RuntimeCapability = (typeof RUNTIME_CAPABILITIES)[number];
 
+/** The models and effort levels a runtime offers (SPEC "AI runtime": list its models and effort levels). */
+export interface RuntimeCatalog {
+  /** The model names a helper agent may use, and the ones the pages offer. */
+  readonly models: readonly string[];
+  /** True when a session role or one-shot call may also name a model outside `models`, such as a full model id. */
+  readonly acceptsOtherModels: boolean;
+  /** The effort levels it takes; empty when it has no effort setting. */
+  readonly effortLevels: readonly string[];
+}
+
 /** One configured runtime: a kind under an id, with its settings resolved. */
 export interface AgentRuntime extends RuntimeCommandLines {
   /** The id config names it by, such as `claude-code`. */
@@ -40,6 +50,8 @@ export interface AgentRuntime extends RuntimeCommandLines {
   readonly command: string;
   /** Reads its hook calls as Klyro's events and writes Klyro's replies in its own shape. */
   readonly hooks: HookAdapter;
+  /** Its models and effort levels (src/runtimes/catalog.ts). */
+  readonly catalog: RuntimeCatalog;
 }
 
 // Hook events (klyro-sh/klyro#258): what a runtime's hooks tell Klyro, and what Klyro answers, in Klyro's own words.

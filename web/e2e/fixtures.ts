@@ -244,7 +244,9 @@ export const shipped = {
   unread: [LONG_REF, TRACK],
 } satisfies ShippedView;
 
-const role = { model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off" } as const;
+/** A `claude-code` role's choices, as the server sends them with the default config. */
+const choices = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
+const role = { model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off", choices } as const;
 const switches = {
   autoMerge: false,
   requireSignature: true,
@@ -277,13 +279,14 @@ export const settings = {
 
 export const roles = {
   roles: [
-    { name: "manager", kind: "session", model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off", shipped: LONG_TITLE, additions: "" },
+    { name: "manager", kind: "session", model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off", choices, shipped: LONG_TITLE, additions: "" },
     {
       name: "klyro-code-reviewer",
       kind: "agent",
       model: null,
       shippedModel: "opus",
       tools: "Read, Grep, Glob",
+      choices: { ...choices, effortLevels: [], autoCompact: false, remoteControl: false },
       shipped: "Reviews one diff.",
       additions: `Name the file and line, such as ${LONG_BRANCH}.`,
     },

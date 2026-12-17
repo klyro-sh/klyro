@@ -16,7 +16,8 @@ let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
 let hidden = false;
 let nextId = 1;
 
-const ROLE = { model: null, effort: null, autoCompactPercent: null, remoteControl: "off" } as const;
+const CHOICES = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
+const ROLE = { model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES } as const;
 const settingsView: SettingsView = {
   settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE },
   tracks: [],

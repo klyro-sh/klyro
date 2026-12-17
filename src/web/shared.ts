@@ -8,9 +8,6 @@ import type { OwnerAction } from "./shared-actions.js";
 export type CheckStatus = "ok" | "warn" | "fail";
 export const TICKET_STATUSES = ["new", "ready", "working", "review", "held", "done"] as const;
 export type TicketStatusName = (typeof TICKET_STATUSES)[number];
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
-/** Models a helper agent can be switched to; "default" keeps its file's. */
-export const AGENT_MODEL_CHOICES = ["haiku", "sonnet", "opus", "fable"] as const;
 /** A session role's `remoteControl`: "owner" leaves Claude Code's Remote Control to the owner's own setting. */
 export const REMOTE_CONTROL = ["off", "owner"] as const;
 export type RemoteControl = (typeof REMOTE_CONTROL)[number];
@@ -191,6 +188,22 @@ export interface SwitchValues {
   readonly holdNewDependencies: boolean;
 }
 
+/** What the pages offer a role, from the runtime it runs on (src/runtimes/catalog.ts). */
+export interface RoleChoices {
+  /** The runtime id. */
+  readonly runtime: string;
+  /** The models offered; a helper agent's are those every runtime that runs helpers lists. */
+  readonly models: readonly string[];
+  /** True when a model outside `models`, such as a full model id, may also be typed. */
+  readonly acceptsOtherModels: boolean;
+  /** Empty when the runtime has no effort setting. */
+  readonly effortLevels: readonly string[];
+  /** Whether the runtime has `auto-compact`. */
+  readonly autoCompact: boolean;
+  /** Whether the runtime has `remote-control`. */
+  readonly remoteControl: boolean;
+}
+
 export interface RoleValues {
   readonly model: string | null;
   readonly effort: string | null;
@@ -198,6 +211,8 @@ export interface RoleValues {
   readonly autoCompactPercent: number | null;
   /** Claude Code's Remote Control at start; "owner" follows the owner's own setting. */
   readonly remoteControl: RemoteControl;
+  /** What the page offers this role, from its runtime; `worker.small` uses the worker's. */
+  readonly choices: RoleChoices;
 }
 
 /** The model and effort of a worker started on a `size: small` brief; null uses the worker's. */
@@ -240,6 +255,8 @@ export interface RoleView {
   readonly shippedModel?: string;
   /** Agents: the tools its file allows, shown and never editable. */
   readonly tools?: string;
+  /** What the page offers this role, from its runtime. */
+  readonly choices: RoleChoices;
   readonly shipped: string;
   readonly additions: string;
 }

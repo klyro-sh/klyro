@@ -343,6 +343,35 @@ describe("config", () => {
   });
 });
 
+describe("config against the runtime catalog", () => {
+  const load = (sessions: Record<string, unknown>) => parseConfig({ timeZone: "UTC", sessions });
+
+  it("refuses an effort or a helper agent's model claude-code does not list", () => {
+    expect(configError(() => load({ worker: { effort: "turbo" } })).message).toContain('sessions.worker.effort: "turbo" is not an effort level of runtime claude-code (low, medium, high, xhigh, max)');
+    expect(configError(() => load({ agents: { "klyro-lookup": "gpt" } })).message).toContain('sessions.agents.klyro-lookup: "gpt" is not a model of runtime claude-code (haiku, sonnet, opus, fable)');
+  });
+
+  it("loads what it loaded before: a full model id, and a triage on the manager's effort", () => {
+    expect(load({ manager: { model: "claude-opus-5-5" } }).sessions.manager.model).toBe("claude-opus-5-5");
+    expect(load({ triage: { effort: null }, manager: { effort: "max" } }).sessions.manager.effort).toBe("max");
+    expect(load({ worker: { effort: "xhigh", small: { effort: "low" } }, agents: { "klyro-lookup": "fable" } }).sessions.agents).toEqual({ "klyro-lookup": "fable" });
+  });
+
+  it("refuses in the schema a model or effort that could add frontmatter keys", () => {
+    for (const sessions of [{ agents: { "klyro-lookup": "opus\ntools: Bash" } }, { worker: { effort: "high\nx" } }, { worker: { small: { effort: "high x" } } }]) {
+      expect(configError(() => load(sessions)).message).toContain("must be letters, digits, ., _ or - only");
+    }
+  });
+
+  it("keeps the file byte for byte when a save names a value the catalog refuses", async () => {
+    const paths = await tempPaths();
+    await saveConfig(paths.configFile, { sessions: { worker: { effort: "high" } } });
+    const before = await readFile(paths.configFile);
+    await expect(saveConfig(paths.configFile, { sessions: { worker: { effort: "turbo" } } })).rejects.toThrow("is not an effort level of runtime claude-code");
+    expect(await readFile(paths.configFile)).toEqual(before);
+  });
+});
+
 /** The ConfigError `fn` throws; fails the test when it throws nothing or something else. */
 function configError(fn: () => unknown): ConfigError {
   try {

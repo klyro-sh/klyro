@@ -1,11 +1,12 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Clock } from "./clock.js";
-import { EFFORT_LEVELS, getConfigValue, loadConfig, parseConfig, type RawConfig, saveConfig, setConfigValue } from "./config.js";
+import { getConfigValue, loadConfig, parseConfig, type RawConfig, saveConfig, setConfigValue } from "./config.js";
 import { ensurePrivateDir, isNotFound } from "./fsutil.js";
 import { withLock } from "./lock.js";
 import { formatTicketRef, parseTicketRef } from "./refs.js";
-import { AGENT_MODELS, changeSize, checkAdditions, checkRole, isSessionRole, readAdditions, RoleError, SMALL_WORKER, writeAdditions } from "./roles.js";
+import { changeSize, checkAdditions, checkRole, isSessionRole, readAdditions, RoleError, SMALL_WORKER, writeAdditions } from "./roles.js";
+import { configRuntimeOf, helperAgentModels, sessionRoleRuntime } from "./runtimes/catalog.js";
 import type { TrackRegistry, TrackSwitches } from "./tracks/registry.js";
 import { changeCommand, REMOTE_CONTROL, type RemoteControl, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
 
@@ -71,13 +72,14 @@ export class SettingsService {
     if (key === "autoCompactPercent" || key === "remoteControl") return this.setSessionKey(role, key, value, by);
     const unset = value === "default" || value === "null" || value === "";
     await this.withConfigLock(async () => {
-      const { raw } = await loadConfig(this.deps.configFile);
+      const { raw, config } = await loadConfig(this.deps.configFile);
       let changed: RawConfig;
       if (isSessionRole(role)) {
         changed = setConfigValue(raw, `sessions.${role}.${key}`, unset ? "null" : value);
       } else {
         if (key !== "model") throw new RoleError("a helper agent's effort is not a setting; only its model is");
-        if (!unset && !(AGENT_MODELS as readonly string[]).includes(value)) throw new RoleError(`a helper agent's model is one of ${AGENT_MODELS.join(", ")} or default`);
+        const models = helperAgentModels({ ...config, runtimeOf: configRuntimeOf(config) });
+        if (!unset && !models.includes(value)) throw new RoleError(`a helper agent's model is one of ${models.join(", ")} or default`);
         changed = structuredClone(raw);
         const sessions = (isRecord(changed.sessions) ? changed.sessions : (changed.sessions = {})) as RawConfig;
         const agents = (isRecord(sessions.agents) ? sessions.agents : (sessions.agents = {})) as RawConfig;
@@ -101,11 +103,12 @@ export class SettingsService {
     if (key !== "model" && key !== "effort") throw new RoleError(`${SMALL_WORKER} has only a model and an effort; its other settings are the worker's`);
     const value = given.trim();
     const unset = value === "default" || value === "null" || value === "";
-    if (key === "effort" && !unset && !(EFFORT_LEVELS as readonly string[]).includes(value)) {
-      throw new RoleError(`${SMALL_WORKER}'s effort is one of ${EFFORT_LEVELS.join(", ")} or default`);
-    }
     await this.withConfigLock(async () => {
-      const { raw } = await loadConfig(this.deps.configFile);
+      const { raw, config } = await loadConfig(this.deps.configFile);
+      const levels = configRuntimeOf(config)(sessionRoleRuntime(config, "worker")).catalog.effortLevels;
+      if (key === "effort" && !unset && !levels.includes(value)) {
+        throw new RoleError(`${SMALL_WORKER}'s effort is one of ${levels.join(", ")} or default`);
+      }
       await saveConfig(this.deps.configFile, setConfigValue(raw, `sessions.worker.small.${key}`, unset ? "null" : value));
     });
     const command = roleCommand({ kind: "set", role: SMALL_WORKER, key, value: unset ? "default" : value });

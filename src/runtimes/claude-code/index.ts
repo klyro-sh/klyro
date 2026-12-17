@@ -1,4 +1,4 @@
-import { type AgentRuntime, RUNTIME_CAPABILITIES } from "../types.js";
+import { type AgentRuntime, RUNTIME_CAPABILITIES, type RuntimeCatalog } from "../types.js";
 import { claudeAsk, claudeLaunchArgs, claudeParseLaunchArgs, claudePromptArgs, claudeResumeArgs } from "./argv.js";
 import { CLAUDE_CODE_HOOKS } from "./hooks.js";
 
@@ -31,8 +31,15 @@ export interface ClaudeCodeRuntime extends AgentRuntime, ClaudeCodeSettings {
   readonly kind: "claude-code";
 }
 
+/** Claude Code's models and effort levels; any other model id also passes to `--model`. */
+export const CLAUDE_CODE_CATALOG = {
+  models: ["haiku", "sonnet", "opus", "fable"],
+  acceptsOtherModels: true,
+  effortLevels: ["low", "medium", "high", "xhigh", "max"],
+} as const satisfies RuntimeCatalog;
+
 /** Claude Code declares every capability. */
-const CAPABILITIES: ReadonlySet<(typeof RUNTIME_CAPABILITIES)[number]> = new Set(RUNTIME_CAPABILITIES);
+export const CLAUDE_CODE_CAPABILITIES: ReadonlySet<(typeof RUNTIME_CAPABILITIES)[number]> = new Set(RUNTIME_CAPABILITIES);
 
 /** The `claude-code` runtime under `id`, with its resolved settings. */
 export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): ClaudeCodeRuntime {
@@ -40,7 +47,8 @@ export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): Cla
   return {
     id,
     kind: "claude-code",
-    capabilities: CAPABILITIES,
+    capabilities: CLAUDE_CODE_CAPABILITIES,
+    catalog: CLAUDE_CODE_CATALOG,
     command,
     permissionMode,
     plugin: settings.plugin,

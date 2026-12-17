@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DecisionViewJson, NowView, RolesView, SettingsView, UpdatesView } from "../../src/web/shared";
+import type { DecisionViewJson, NowView, RoleChoices, RolesView, SettingsView, UpdatesView } from "../../src/web/shared";
 import type { ConfigView, HealthView, RemoteView } from "../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../src/web/shared-settings-help";
 import { ActionHost } from "./action-dialog";
@@ -887,8 +887,17 @@ describe("Shipped", () => {
   });
 });
 
+/** A `claude-code` role's choices, as the server sends them with the default config. */
+const CHOICES: RoleChoices = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
 const settingsView: SettingsView = {
-  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: { model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner" }, worker: { model: null, effort: "high", autoCompactPercent: null, remoteControl: "off", small: { model: null, effort: null } }, triage: { model: null, effort: null, autoCompactPercent: null, remoteControl: "off" } },
+  settings: {
+    maxWorkingSessions: 3,
+    timeZone: "UTC",
+    awayHours: null,
+    manager: { model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
+    worker: { model: null, effort: "high", autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
+    triage: { model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
+  },
   tracks: [{ ref: "o/r#1", switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true } }],
   log: [],
 };
@@ -1025,6 +1034,56 @@ describe("Settings", () => {
     expect(calls.find((c) => c.path === "/api/settings" && c.body !== undefined)?.body).toEqual({ kind: "config", key: "sessions.manager.autoCompactPercent", value: "null" });
   });
 
+  it("offers each role the effort levels and helper-agent models its runtime lists, after the fallback option", async () => {
+    at("/settings?section=roles");
+    routes["GET /api/settings"] = settingsView;
+    routes["GET /api/roles"] = rolesView;
+    render(<App />);
+    const texts = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.textContent);
+    await screen.findByLabelText("Manager effort");
+    for (const [label, fallback] of [
+      ["Manager", "Claude Code's default"],
+      ["Worker", "Claude Code's default"],
+      ["Triage", "The manager's"],
+      ["Small tickets", "The worker's"],
+    ] as const) {
+      expect(texts(screen.getByLabelText(`${label} effort`))).toEqual([fallback, "low", "medium", "high", "xhigh", "max"]);
+      expect((screen.getByLabelText(`${label} model`) as HTMLInputElement).placeholder).toBe(fallback);
+    }
+    expect(texts(await screen.findByLabelText("klyro-lookup model"))).toEqual(["As shipped (haiku)", "haiku", "sonnet", "opus", "fable"]);
+  });
+
+  it("follows the worker's runtime choices: a model select, its own effort levels, no auto-compact or Remote Control", async () => {
+    at("/settings?section=roles");
+    const choices = { runtime: "fake", models: ["m1"], acceptsOtherModels: false, effortLevels: ["fast"], autoCompact: false, remoteControl: false };
+    const worker = { ...settingsView.settings.worker, effort: null, choices };
+    routes["GET /api/settings"] = { ...settingsView, settings: { ...settingsView.settings, worker } };
+    render(<App />);
+    const texts = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.textContent);
+    const model = await screen.findByLabelText("Worker model");
+    expect(model.tagName).toBe("SELECT");
+    expect(texts(model)).toEqual(["Claude Code's default", "m1"]);
+    expect(texts(screen.getByLabelText("Worker effort"))).toEqual(["Claude Code's default", "fast"]);
+    expect(texts(screen.getByLabelText("Small tickets model"))).toEqual(["The worker's", "m1"]);
+    expect(texts(screen.getByLabelText("Small tickets effort"))).toEqual(["The worker's", "fast"]);
+    expect(screen.queryByLabelText("Worker auto-compact at (%)")).toBeNull();
+    expect(screen.queryByLabelText("Worker Remote Control")).toBeNull();
+    // The manager's runtime still has both.
+    expect(screen.getByLabelText("Manager auto-compact at (%)")).toBeTruthy();
+    expect(screen.getByLabelText("Manager Remote Control")).toBeTruthy();
+  });
+
+  it("shows no effort row for a runtime without effort levels", async () => {
+    at("/settings?section=roles");
+    const worker = { ...settingsView.settings.worker, effort: null, choices: { ...settingsView.settings.worker.choices, effortLevels: [] } };
+    routes["GET /api/settings"] = { ...settingsView, settings: { ...settingsView.settings, worker } };
+    render(<App />);
+    await screen.findByLabelText("Worker model");
+    expect(screen.queryByLabelText("Worker effort")).toBeNull();
+    expect(screen.queryByLabelText("Small tickets effort")).toBeNull();
+    expect(screen.getByLabelText("Manager effort")).toBeTruthy();
+  });
+
   it("asks before letting a track merge without asking, and runs it once the owner agrees", async () => {
     at("/settings?section=tracks");
     routes["GET /api/settings"] = settingsView;
@@ -1072,10 +1131,10 @@ describe("Settings", () => {
 
 const rolesView: RolesView = {
   roles: [
-    { name: "manager", kind: "session", model: null, effort: null, shipped: "# Klyro rules\n\nManager skill.", additions: "" },
-    { name: "worker", kind: "session", model: null, effort: "high", shipped: "# Klyro rules\n\nWorker skill.", additions: "Prefer small commits." },
-    { name: "triage", kind: "session", model: null, effort: null, shipped: "# Klyro rules\n\nTriage skill.", additions: "" },
-    { name: "klyro-lookup", kind: "agent", model: null, shippedModel: "haiku", tools: "Read, Grep, Glob, Bash", shipped: "You run one lookup.", additions: "" },
+    { name: "manager", kind: "session", model: null, effort: null, choices: CHOICES, shipped: "# Klyro rules\n\nManager skill.", additions: "" },
+    { name: "worker", kind: "session", model: null, effort: "high", choices: CHOICES, shipped: "# Klyro rules\n\nWorker skill.", additions: "Prefer small commits." },
+    { name: "triage", kind: "session", model: null, effort: null, choices: CHOICES, shipped: "# Klyro rules\n\nTriage skill.", additions: "" },
+    { name: "klyro-lookup", kind: "agent", model: null, shippedModel: "haiku", tools: "Read, Grep, Glob, Bash", choices: { ...CHOICES, effortLevels: [], autoCompact: false, remoteControl: false }, shipped: "You run one lookup.", additions: "" },
   ],
   maxAdditions: 4000,
   passkey: false,

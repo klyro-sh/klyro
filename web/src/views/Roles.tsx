@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { RoleChange, RoleView, RolesView, WebSettings } from "../../../src/web/shared";
-import { AGENT_MODEL_CHOICES, effectivePrompt, roleCommand } from "../../../src/web/shared";
+import { effectivePrompt, roleCommand } from "../../../src/web/shared";
 import { api } from "../api";
 import { signWithPasskey } from "../passkey";
 import { usePoll } from "../usePoll";
@@ -123,7 +123,7 @@ function AgentModel({ role, save }: { role: RoleView; save: (change: Extract<Rol
       <div className="control">
         <select id={id} aria-label={`${role.name} model`} value={model} onChange={(e) => setModel(e.target.value)}>
           <option value="default">{`As shipped (${role.shippedModel ?? "default"})`}</option>
-          {AGENT_MODEL_CHOICES.map((m) => (
+          {role.choices.models.map((m) => (
             <option key={m} value={m}>
               {m}
             </option>

@@ -1,6 +1,6 @@
 import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
-import type { RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
-import { EFFORTS, changeCommand } from "../../../src/web/shared";
+import type { RoleChoices, RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
+import { changeCommand } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
 import { SWITCH_HELP } from "../../../src/web/shared-settings-help";
 import { useActions } from "../action-dialog";
@@ -256,16 +256,28 @@ export function RoleSettings({ role, values, apply }: { role: "manager" | "worke
   const fallback = role === "triage" ? "The manager's" : "Claude Code's default";
   return (
     <>
-      <ModelEffortRows id={`setting-${role}`} title={title} keys={{ model: `sessions.${role}.model`, effort: `sessions.${role}.effort` }} fallback={fallback} values={values} apply={apply} />
-      <Row label="Auto-compact at (%)" htmlFor={`setting-${role}-compact`} {...(compactChange ? { change: compactChange } : {})} onSave={() => compactChange && void apply(compactChange)}>
-        <input id={`setting-${role}-compact`} aria-label={`${title} auto-compact at (%)`} type="number" min={1} max={100} placeholder="Claude Code's default" value={compact} onChange={(e) => setCompact(e.target.value)} />
-      </Row>
-      <Row label="Remote Control" htmlFor={`setting-${role}-remote`} {...(remoteChange ? { change: remoteChange } : {})} onSave={() => remoteChange && void apply(remoteChange)}>
-        <select id={`setting-${role}-remote`} aria-label={`${title} Remote Control`} value={remote} onChange={(e) => setRemote(e.target.value)}>
-          <option value="off">Off</option>
-          <option value="owner">Your Claude Code setting</option>
-        </select>
-      </Row>
+      <ModelEffortRows
+        id={`setting-${role}`}
+        title={title}
+        keys={{ model: `sessions.${role}.model`, effort: `sessions.${role}.effort` }}
+        fallback={fallback}
+        values={values}
+        choices={values.choices}
+        apply={apply}
+      />
+      {values.choices.autoCompact && (
+        <Row label="Auto-compact at (%)" htmlFor={`setting-${role}-compact`} {...(compactChange ? { change: compactChange } : {})} onSave={() => compactChange && void apply(compactChange)}>
+          <input id={`setting-${role}-compact`} aria-label={`${title} auto-compact at (%)`} type="number" min={1} max={100} placeholder="Claude Code's default" value={compact} onChange={(e) => setCompact(e.target.value)} />
+        </Row>
+      )}
+      {values.choices.remoteControl && (
+        <Row label="Remote Control" htmlFor={`setting-${role}-remote`} {...(remoteChange ? { change: remoteChange } : {})} onSave={() => remoteChange && void apply(remoteChange)}>
+          <select id={`setting-${role}-remote`} aria-label={`${title} Remote Control`} value={remote} onChange={(e) => setRemote(e.target.value)}>
+            <option value="off">Off</option>
+            <option value="owner">Your Claude Code setting</option>
+          </select>
+        </Row>
+      )}
       {role === "worker" && values.small !== undefined && (
         <>
           <h4>Small tickets</h4>
@@ -276,6 +288,7 @@ export function RoleSettings({ role, values, apply }: { role: "manager" | "worke
             keys={{ model: "sessions.worker.small.model", effort: "sessions.worker.small.effort" }}
             fallback="The worker's"
             values={values.small}
+            choices={values.choices}
             apply={apply}
           />
         </>
@@ -287,6 +300,8 @@ export function RoleSettings({ role, values, apply }: { role: "manager" | "worke
 /**
  * A model row and an effort row, for a session role or the worker's small
  * tickets: an emptied field saves "null", which falls back on `fallback`.
+ * The role's runtime decides what they offer: a model select when it takes
+ * no model outside its list, and no effort row when it has no effort levels.
  */
 function ModelEffortRows({
   id,
@@ -294,6 +309,7 @@ function ModelEffortRows({
   keys,
   fallback,
   values,
+  choices,
   apply,
 }: {
   id: string;
@@ -301,6 +317,7 @@ function ModelEffortRows({
   keys: { model: WebConfigKey; effort: WebConfigKey };
   fallback: string;
   values: Pick<RoleValues, "model" | "effort">;
+  choices: RoleChoices;
   apply: Apply;
 }) {
   const [model, setModel] = useDraft(values.model ?? "");
@@ -311,18 +328,31 @@ function ModelEffortRows({
   return (
     <>
       <Row label="Model" htmlFor={`${id}-model`} {...(modelChange ? { change: modelChange } : {})} onSave={() => modelChange && void apply(modelChange)}>
-        <input id={`${id}-model`} aria-label={`${title} model`} type="text" placeholder={fallback} value={model} onChange={(e) => setModel(e.target.value)} />
+        {choices.acceptsOtherModels ? (
+          <input id={`${id}-model`} aria-label={`${title} model`} type="text" placeholder={fallback} value={model} onChange={(e) => setModel(e.target.value)} />
+        ) : (
+          <select id={`${id}-model`} aria-label={`${title} model`} value={model} onChange={(e) => setModel(e.target.value)}>
+            <option value="">{fallback}</option>
+            {choices.models.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        )}
       </Row>
-      <Row label="Effort" htmlFor={`${id}-effort`} {...(effortChange ? { change: effortChange } : {})} onSave={() => effortChange && void apply(effortChange)}>
-        <select id={`${id}-effort`} aria-label={`${title} effort`} value={effort} onChange={(e) => setEffort(e.target.value)}>
-          <option value="">{fallback}</option>
-          {EFFORTS.map((level) => (
-            <option key={level} value={level}>
-              {level}
-            </option>
-          ))}
-        </select>
-      </Row>
+      {choices.effortLevels.length > 0 && (
+        <Row label="Effort" htmlFor={`${id}-effort`} {...(effortChange ? { change: effortChange } : {})} onSave={() => effortChange && void apply(effortChange)}>
+          <select id={`${id}-effort`} aria-label={`${title} effort`} value={effort} onChange={(e) => setEffort(e.target.value)}>
+            <option value="">{fallback}</option>
+            {choices.effortLevels.map((level) => (
+              <option key={level} value={level}>
+                {level}
+              </option>
+            ))}
+          </select>
+        </Row>
+      )}
     </>
   );
 }

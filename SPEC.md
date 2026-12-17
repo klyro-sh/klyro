@@ -115,7 +115,7 @@ The AI runtime runs every model step Klyro takes: each manager, worker and triag
 | Find transcripts and token-usage records | Says where a session's and its helpers' transcripts are, and how many tokens each model call used. Today: Claude Code's transcript files. |
 | Render the security policy | Writes Klyro's one security policy (the file deny rules, the Bash sandbox, the network allowlist; see "Session sandbox") into the runtime's own config. Today: the session's `settings.json`. |
 | Deliver the role's rules, skills, additions and helper agents | Gives the session Klyro's rules, its role's skills, the owner's additions and the helper agents (see "Roles", Delivery). Today: the Klyro plugin and `--append-system-prompt`. |
-| List its models and effort levels | Names the models and effort levels a role on it may use. Today: Claude's models and the effort levels `low` to `max`. |
+| List its models and effort levels | Names the models and effort levels a role on it may use. Today: `CLAUDE_CODE_CATALOG` in `src/runtimes/claude-code/index.ts`: the models `haiku`, `sonnet`, `opus` and `fable` (any other model id also passes) and the effort levels `low` to `max`. |
 
 **Hard requirements.** A runtime that cannot probe, launch a session, run a one-shot ask, read a session's state from its screen, deliver the role's rules, or list its models cannot be configured at all. Every other operation is tied to a capability below.
 
@@ -128,7 +128,7 @@ The configuration (src/config.ts; the registry in src/runtimes/):
 - `sessions.manager.runtime`, `sessions.worker.runtime` and `sessions.triage.runtime`: a session role's runtime id, or null for `defaultRuntime`. The triage's null uses the manager's runtime, as its null model and effort use the manager's. A small worker runs on the worker's runtime.
 - `inbox.blindPickRuntime`: the blind pick's runtime id, or null for `defaultRuntime`.
 
-Every id these keys name must resolve, or the config does not load, with a message naming the key and the unknown id. A helper agent's runtime is not configurable yet: `sessions.agents.<name>` is still a model only.
+Every id these keys name must resolve, or the config does not load, with a message naming the key and the unknown id. A helper agent's runtime is not configurable yet: `sessions.agents.<name>` is still a model only. Each role's model and effort, after its fallbacks, must be in its runtime's catalog, or the config does not load and is not saved, with a message naming the key, the value, the runtime id and what it lists: an effort must be one of its effort levels; a model one of its models, unless the runtime takes other models too (`claude-code` does, so a full model id still loads); and a helper agent's model one of the models of every session role's runtime that runs helper agents. A model or effort holds only letters, digits, `.`, `_` and `-`. The Settings and Roles pages offer only what the role's runtime lists, and hide a row the runtime has no setting for.
 
 **Old keys.** `sessions.claude`, `sessions.permissionMode` and `sessions.plugin` came before `runtimes.claude-code.command`, `.permissionMode` and `.plugin`. They are still read, with no removal date: each `claude-code` setting takes its `runtimes.claude-code` value, else the old key, else the built-in default. A file that sets an old key and its new key to different values does not load, and the message names both. Loading never rewrites the file. `klyro config set` and the Settings page refuse the old keys, naming the new one, and the page lists no field for them. A write that sets a `runtimes.claude-code` setting removes its old key from the file, so a file that still holds old keys can change them.
 
@@ -144,7 +144,7 @@ Capabilities a runtime declares, and what Klyro does when one is missing:
 - `remote-control`: Claude Code's Remote Control or its like. Missing: `remoteControl` is refused for roles on that runtime.
 - `tool-limits`: the runtime can limit a helper to the helper's own tools. Missing: the runtime may not run a helper agent as its own process.
 
-A non-null `autoCompactPercent`, or a `remoteControl` other than `off`, on a role bound to a runtime without `auto-compact` or `remote-control` is refused when the setting or the binding is saved. A default the runtime cannot honour (the manager's `autoCompactPercent` 50 and `remoteControl` `owner`) is treated as null and `off`, so the default config still starts.
+A non-null `autoCompactPercent`, or a `remoteControl` other than `off`, on a role bound to a runtime without `auto-compact` or `remote-control` is refused when the config loads or is saved, so `klyro config set`, `klyro role set` and the Settings page refuse it with the same message (src/runtimes/catalog.ts `catalogProblem`). A default the runtime cannot honour (the manager's `autoCompactPercent` 50 and `remoteControl` `owner`) is treated as null and `off`, so the default config still starts.
 
 A capability says what the runtime can do. Whether Klyro uses it still follows `sessions.sandbox.enabled` and "Session sandbox": with the sandbox off, a session runs without deny rules, as it does today.
 

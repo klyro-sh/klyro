@@ -4,8 +4,9 @@ import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
 import { PROVIDER_IDS, type ProviderId } from "./refs.js";
-import { CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
-import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeKind } from "./runtimes/types.js";
+import { catalogProblem, ROLE_CAPABILITY_DEFAULTS, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS } from "./runtimes/catalog.js";
+import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
+import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeCapability, type RuntimeCatalog, type RuntimeKind } from "./runtimes/types.js";
 import { REMOTE_CONTROL, type RemoteControl } from "./web/shared.js";
 
 const clockTime = z
@@ -15,14 +16,22 @@ const clockTime = z
 const timeZone = z.string().refine(isValidTimeZone, "must be an IANA time zone such as Europe/Sofia");
 
 export { PERMISSION_MODES };
-export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
-/** Models a helper agent's frontmatter may be switched to (src/roles.ts). */
-export const AGENT_MODELS = ["haiku", "sonnet", "opus", "fable"] as const;
+/** Claude Code's effort levels; a role's runtime decides which levels it takes (src/runtimes/catalog.ts). */
+export const EFFORT_LEVELS = CLAUDE_CODE_CATALOG.effortLevels;
+/** Claude Code's helper-agent models (src/roles.ts); a role's runtime decides which it takes. */
+export const AGENT_MODELS = CLAUDE_CODE_CATALOG.models;
+
+/**
+ * A model or effort name. Only these characters, so a value never holds a
+ * newline or other text that could add keys to a helper agent's frontmatter
+ * (src/roles.ts `rewriteAgent`); parseConfig checks it against the role's runtime.
+ */
+const catalogName = () => z.string().regex(/^[A-Za-z0-9._-]+$/, "must be letters, digits, ., _ or - only");
 
 /** A runtime id a role or the blind pick names; parseConfig checks that it resolves. */
 const runtimeIdSetting = () => z.string().min(1).nullable().default(null);
 const modelSetting = () => z.string().min(1).nullable().default(null);
-const effortSetting = () => z.enum(EFFORT_LEVELS).nullable().default(null);
+const effortSetting = () => catalogName().nullable().default(null);
 
 /** The keys every session role has, shared by `roleSettings` and the worker's `workerSettings`. */
 const roleShape = (defaults: { autoCompactPercent: number | null; remoteControl: RemoteControl }) => ({
@@ -46,7 +55,7 @@ const roleSettings = (defaults: { autoCompactPercent: number | null; remoteContr
  */
 const workerSettings = z
   .strictObject({
-    ...roleShape({ autoCompactPercent: null, remoteControl: "off" }),
+    ...roleShape(ROLE_CAPABILITY_DEFAULTS.worker),
     small: z.strictObject({ model: modelSetting(), effort: effortSetting() }).prefault({}),
   })
   .prefault({});
@@ -113,15 +122,15 @@ export const configSchema = z.strictObject({
       permissionMode: z.enum(PERMISSION_MODES).nullable().optional(),
       /** Read for compatibility: `runtimes.claude-code.plugin`. */
       plugin: z.boolean().optional(),
-      manager: roleSettings({ autoCompactPercent: 50, remoteControl: "owner" }),
+      manager: roleSettings(ROLE_CAPABILITY_DEFAULTS.manager),
       worker: workerSettings,
       /** The daily triage session; a model or effort left unset uses the manager's, the other two keys never do. */
-      triage: roleSettings({ autoCompactPercent: null, remoteControl: "off" }),
+      triage: roleSettings(ROLE_CAPABILITY_DEFAULTS.triage),
       /**
        * A model per helper agent (`plugin/agents/<name>.md`), replacing its
        * frontmatter's; an agent left out keeps the shipped one (src/roles.ts).
        */
-      agents: z.record(z.string().regex(/^klyro-[a-z0-9-]+$/, "must be a Klyro helper agent such as klyro-lookup"), z.enum(AGENT_MODELS)).default({}),
+      agents: z.record(z.string().regex(/^klyro-[a-z0-9-]+$/, "must be a Klyro helper agent such as klyro-lookup"), catalogName()).default({}),
       sandbox: z
         .strictObject({
           /**
@@ -400,9 +409,19 @@ export function parseConfig(raw: unknown, file = "config"): KlyroConfig {
   if (protoAt !== undefined) throw new ConfigError(file, `${protoAt} holds a "__proto__" key, which no setting may use`);
   const result = configSchema.safeParse(raw);
   if (!result.success) throw new ConfigError(file, `\n${z.prettifyError(result.error)}`);
-  const problem = legacyConflict(result.data) ?? unknownRuntime(result.data);
+  const config = result.data;
+  const problem = legacyConflict(config) ?? unknownRuntime(config) ?? catalogProblem({ ...config, runtimeOf: runtimeTraits(config) });
   if (problem !== undefined) throw new ConfigError(file, problem);
-  return result.data;
+  return config;
+}
+
+/** Each configured runtime id's catalog and capabilities, by its kind. */
+function runtimeTraits(config: KlyroConfig): (id: string) => { catalog: RuntimeCatalog; capabilities: ReadonlySet<RuntimeCapability> } {
+  const entries = runtimeEntries(config);
+  return (id) => {
+    const kind = (entries[id] as RuntimeEntry).kind;
+    return { catalog: RUNTIME_CATALOGS[kind], capabilities: RUNTIME_CAPABILITY_SETS[kind] };
+  };
 }
 
 /**
