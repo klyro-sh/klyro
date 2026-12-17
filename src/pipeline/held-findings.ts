@@ -618,8 +618,9 @@ export class HeldFindings {
       try {
         await inbox.store.withdraw(decision.posted.id, reason);
       } catch (error) {
-        // A failed withdraw never keeps the merge or close handling from running.
-        this.run.note(`${decision.posted.id}: not withdrawn (${errorReason(error)}); tried next run`);
+        // A failed withdraw never keeps the merge or close handling from running. The clerk does not
+        // look at a finished ticket again, so the owner withdraws the question.
+        this.run.note(`${decision.posted.id}: not withdrawn (${errorReason(error)}); withdraw it on the Decisions page`);
       }
     }
   }

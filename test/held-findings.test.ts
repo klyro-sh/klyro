@@ -297,6 +297,7 @@ async function world() {
     now: () => clock.now(),
   });
   const t = {
+    closes: 0,
     ticket: ticketOf(2, "review"),
     pulls: [pullOf()],
     read: read(),
@@ -354,7 +355,9 @@ async function world() {
       pulls: {
         linked: async () => t.pulls,
         merge: async () => {},
-        closeIssue: async () => {},
+        closeIssue: async () => {
+          t.closes += 1;
+        },
         body: async () => t.body,
         viewer: async () => "owner",
         findingThreads: async () => {
@@ -677,10 +680,11 @@ describe("the clerk and held findings", () => {
       throw new Error("disk full");
     };
     w.t.pulls = [pullOf({ state: "merged", mergedAt: at(5) })];
-    w.t.ticket = ticketOf(2, "review", true);
     const report = await w.run();
     const failures = report.notes.filter((n) => n.includes("disk full"));
-    expect(failures).toEqual([`${id}: not withdrawn (disk full); tried next run`]);
+    expect(failures).toEqual([`${id}: not withdrawn (disk full); withdraw it on the Decisions page`]);
+    // The merge handling went on past the failed withdraw and closed the ticket.
+    expect(w.t.closes).toBe(1);
   });
 });
 
