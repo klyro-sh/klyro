@@ -16,12 +16,13 @@ function serverAccepts(key: string, value: string): boolean {
 
 const NUMBERS = ["0", "1", "2", "05", "20", "21", "50", "100", "101", "-1", "1.5", "1e1", "", "abc"];
 const ZONES = ["UTC", "Europe/Sofia", "America/New_York", "Mars/Base", "", "utc+2"];
+// Each time is tried as the start and as the end of the away hours.
+const TIMES = ["00:00", "23:59", "24:00", "7:30", "07:60"];
 const HOURS = [
-  { start: "23:00", end: "07:00" },
-  { start: "00:00", end: "23:59" },
-  { start: "24:00", end: "07:00" },
-  { start: "7:00", end: "08:00" },
-  { start: "23:60", end: "07:00" },
+  ...TIMES.flatMap((t) => [
+    { start: t, end: "07:00" },
+    { start: "23:00", end: t },
+  ]),
 ].map((h) => JSON.stringify(h));
 const MODELS = ["opus", "claude-opus-5-5", "x".repeat(200), "x".repeat(201), "123", "true", "[1]", '"opus"', "null"];
 
