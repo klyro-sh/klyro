@@ -717,13 +717,16 @@ async function probeRuntimes(deps: DoctorDeps, config: KlyroConfig, ids: readonl
       return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
     })
     .catch(() => ({}));
+  /** The kept entry for `id` when it is an `ok` probe of `command` under 10 minutes old. */
+  const freshEntry = (id: string, command: string): z.infer<typeof KeptProbe> | undefined => {
+    const entry = KeptProbe.safeParse(Object.hasOwn(kept, id) ? kept[id] : undefined);
+    return entry.success && entry.data.command === command && now - entry.data.at <= RUNTIME_PROBE_CACHE_MS && probeOk(entry.data.probe) ? entry.data : undefined;
+  };
   const settled = await Promise.allSettled(
     ids.map(async (id): Promise<RuntimeProbe> => {
       const runtime = resolveRuntime(config, id);
-      const entry = KeptProbe.safeParse(Object.hasOwn(kept, id) ? kept[id] : undefined);
-      if (entry.success && entry.data.command === runtime.command && now - entry.data.at <= RUNTIME_PROBE_CACHE_MS && probeOk(entry.data.probe)) {
-        return entry.data.probe;
-      }
+      const entry = freshEntry(id, runtime.command);
+      if (entry !== undefined) return entry.probe;
       const { installed, version, requirement, versionOk, signedIn } = await runtime.probe(deps.run);
       return { installed, version, requirement, versionOk, signedIn };
     }),
@@ -734,9 +737,8 @@ async function probeRuntimes(deps: DoctorDeps, config: KlyroConfig, ids: readonl
   for (const [id, result] of results) {
     if (result.status !== "fulfilled" || !probeOk(result.value)) continue;
     const command = resolveRuntime(config, id).command;
-    const was = KeptProbe.safeParse(Object.hasOwn(kept, id) ? kept[id] : undefined);
-    const fresh = was.success && was.data.command === command && now - was.data.at <= RUNTIME_PROBE_CACHE_MS && probeOk(was.data.probe);
-    next[id] = fresh ? was.data : { at: now, command, probe: result.value };
+    // A probe served from the cache keeps its first time, so it still expires 10 minutes after it ran.
+    next[id] = freshEntry(id, command) ?? { at: now, command, probe: result.value };
   }
   try {
     await ensurePrivateDir(deps.paths.cacheDir);
