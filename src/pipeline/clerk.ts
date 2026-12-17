@@ -64,8 +64,6 @@ export const ESCALATE_MS = 20 * 60_000;
 /** The session name on an escalation the clerk raises itself; worker names start with `klyro-`. */
 export const CLERK_SESSION = "clerk";
 
-/** The longest error reason the clerk shows the owner, in UTF-16 units. */
-
 /**
  * The text of the clerk's escalation for a merge question the inbox refused.
  * It starts with the PR, which `failedQuestionPull` reads back for the Now

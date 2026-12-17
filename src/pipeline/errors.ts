@@ -1,6 +1,6 @@
 import { safeText } from "../text.js";
 
-/** The longest reason the clerk keeps from an error. */
+/** The longest error reason the clerk shows the owner, in UTF-16 units. */
 const MAX_REASON = 300;
 
 /**
