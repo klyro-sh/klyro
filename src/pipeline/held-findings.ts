@@ -264,7 +264,7 @@ export interface ReviewerState {
 /** The reviewer comment's marker, the whole first line (hosts/types.js:64-80 of `@zuke/ai`). */
 const REVIEW_MARKER = /^<!-- zuke-ai-review:([^\n]{1,100}) -->$/;
 /** A state block, untagged or tagged with base64 of a reviewer's name (state.js:111-114 of `@zuke/ai`). */
-const STATE_BLOCK = /<!-- zuke-ai-state(?:@([A-Za-z0-9+/=]+))?:([A-Za-z0-9+/=]+) -->/g;
+const STATE_BLOCK = /<!-- zuke-ai-state(?:@([A-Za-z0-9+\/=]+))?:([A-Za-z0-9+\/=]+) -->/g;
 const COMMANDS_START = "<details><summary>Commands</summary>";
 const COMMANDS_END = "</details>";
 /** The Commands table's accept row, anchored to the row's start so a finding title in another table cannot plant one. */
