@@ -309,7 +309,16 @@ describe("Janitor: worktrees", () => {
       "local-only files: .env.local, data/app.sqlite",
       "local-only commits: 1 made on a detached HEAD that no branch holds",
     ]);
+    // The ignored files' first segments, so the disk check can name what keeps it; none on a kept commit.
+    expect(report.kept.map((k) => k.ignored)).toEqual([[".env.local", "data/"], undefined]);
     expect(world.removed).toEqual([]);
+  });
+
+  it("removes a worktree that holds only a .zuke folder, a disposable cache by default", async () => {
+    const { world, janitor } = await setup({ tickets: { "o/r#1": { status: "done", closed: true } } });
+    await world.addWorktree(1, { head: "a1", ignored: [".zuke/", "node_modules/"] });
+    const report = await janitor.sweep();
+    expect(report.kept).toEqual([]);
   });
 
   it("keeps a worktree with a submodule without asking git for its status", async () => {

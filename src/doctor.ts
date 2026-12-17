@@ -542,19 +542,36 @@ async function checkDisk(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   if (state.lastRun === undefined) return { status: "ok", detail: `no sweep yet (the clerk runs one); ${docker}`, fixes: [actionFix("janitor-dry-run")] };
   if (state.tracks !== undefined) return { status: "warn", detail: `the last sweep skipped worktrees and Docker: ${state.tracks}` };
   // A worktree whose worker waits to be restored is kept like a live one, not for work missing on GitHub.
-  const work = state.kept.filter((k) => k.waiting !== true);
-  const waiting = state.kept.length - work.length;
-  const keptBytes = work.reduce((sum, k) => sum + (k.bytes ?? 0), 0);
+  const held = state.kept.filter((k) => k.waiting !== true);
+  const waiting = state.kept.length - held.length;
+  // One kept only for ignored files may hold nothing else of value: its own count, naming the folders.
+  const files = held.filter((k) => k.ignored !== undefined);
+  const work = held.filter((k) => k.ignored === undefined);
+  const size = (list: typeof held) => list.reduce((sum, k) => sum + (k.bytes ?? 0), 0);
+  const keptBytes = size(held);
   const swept = `${state.worktrees.count} worktrees, those not in use ${formatBytes(state.worktrees.bytes)} as of ${new Date(state.lastRun).toISOString()}; last sweep freed ${formatBytes(state.last.bytes)}; ${docker}`;
   const waitingText = waiting > 0 ? `; ${waiting} waiting to be restored` : "";
-  if (work.length > 0 && keptBytes >= janitor.warnGb * 1e9) {
+  const parts = [
+    ...(work.length > 0 ? [`${work.length} with work not on GitHub (${formatBytes(size(work))})`] : []),
+    ...(files.length > 0 ? [`${files.length} only for ignored files outside janitor.disposableIgnored (${formatBytes(size(files))}; ${ignoredText(files)})`] : []),
+  ];
+  if (held.length > 0 && keptBytes >= janitor.warnGb * 1e9) {
     return {
       status: "warn",
-      detail: `${work.length} leftover worktree${work.length === 1 ? "" : "s"} with work not on GitHub hold ${formatBytes(keptBytes)} (over janitor.warnGb). ${swept}${waitingText}`,
+      detail: `${held.length} kept worktree${held.length === 1 ? "" : "s"} hold ${formatBytes(keptBytes)} (over janitor.warnGb): ${parts.join(", ")}. ${swept}${waitingText}`,
       fixes: [actionFix("janitor-status", "List the kept worktrees")],
     };
   }
-  return { status: "ok", detail: `${swept}${work.length > 0 ? `; ${work.length} kept with work not on GitHub (${formatBytes(keptBytes)})` : ""}${waitingText}` };
+  return { status: "ok", detail: `${swept}${parts.length > 0 ? `; kept ${parts.join(", ")}` : ""}${waitingText}` };
+}
+
+/** The ignored folders and files that keep worktrees most often, with how many each keeps; at most 3. */
+function ignoredText(kept: readonly { readonly ignored?: readonly string[] | undefined }[]): string {
+  const counts = new Map<string, number>();
+  for (const k of kept) for (const name of k.ignored ?? []) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const top = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3);
+  const rest = counts.size - top.length;
+  return `${top.map(([name, n]) => `${safeText(name)} in ${n}`).join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`;
 }
 
 /** Restore failures shown at most; the rest are counted. */

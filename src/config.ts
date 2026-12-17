@@ -329,7 +329,7 @@ export const configSchema = z.strictObject({
         .default([
           "node_modules", "dist", "build", "out", ".next", ".nuxt", "target", ".venv", "venv", "__pycache__", "coverage",
           ".turbo", ".cache", ".parcel-cache", ".pytest_cache", ".mypy_cache", ".gradle", ".DS_Store", ".eslintcache",
-          "*.log", "*.tsbuildinfo", "*.pyc",
+          ".zuke", "*.log", "*.tsbuildinfo", "*.pyc",
         ]),
     })
     .prefault({}),

@@ -55,6 +55,12 @@ const keptSchema = z.strictObject({
   head: z.string().optional(),
   /** Set only on a worktree kept because its worker still waits to be restored (the backstop); absent on every other entry. */
   waiting: z.literal(true).optional(),
+  /**
+   * Set only on a worktree kept for git-ignored files outside
+   * janitor.disposableIgnored: each file's first path segment, once. Its
+   * commits were not checked, so it is not counted as pushed either.
+   */
+  ignored: z.array(z.string()).optional(),
 });
 
 /** A worktree the janitor left in place because removing it could lose work. */
@@ -269,7 +275,8 @@ export class Janitor {
     for (const c of inspected) {
       const info = clerk.tickets[c.ticket];
       const bytes = sizes.get(c.path);
-      const keep = (reason: string, trusted?: Trusted, head?: string) => this.keep(report, c, bytes, reason, trusted, head);
+      const keep = (reason: string, trusted?: Trusted, head?: string, ignored?: readonly string[]) =>
+        this.keep(report, c, bytes, reason, trusted, head, undefined, ignored);
       if (info === undefined) {
         await keep("its ticket is not on a track Klyro reads, so the janitor cannot tell whether it is still needed");
         continue;
@@ -283,7 +290,7 @@ export class Janitor {
       let verdict = await this.checkWork(c, trusted, clerk);
       if (verdict.unpushed === true && finished && !dry && (await this.fetchPulls(c, clerk, state, report))) verdict = await this.checkWork(c, trusted, clerk);
       if (verdict.reason !== undefined) {
-        await keep(verdict.reason, trusted, verdict.head);
+        await keep(verdict.reason, trusted, verdict.head, verdict.ignored);
         continue;
       }
       const real = await realpath(c.path).catch(() => c.path);
@@ -302,7 +309,7 @@ export class Janitor {
         }
         const recheck = await this.checkWork(c, again, clerk);
         if (recheck.reason !== undefined) {
-          await keep(recheck.reason, again, recheck.head);
+          await keep(recheck.reason, again, recheck.head, recheck.ignored);
           return false;
         }
         const removed = await this.git(this.cloneTarget(c.owner, c.repo), ["worktree", "remove", c.path]);
@@ -389,6 +396,7 @@ export class Janitor {
     trusted?: Trusted,
     head?: string,
     waitingSince?: number,
+    ignored?: readonly string[],
   ): Promise<void> {
     const times = [c.path, ...(trusted !== undefined ? [join(trusted.admin, "index"), join(trusted.admin, "logs", "HEAD")] : [])];
     const untouchedSince = waitingSince ?? Math.max(0, ...(await Promise.all(times.map((p) => stat(p).then((s) => s.mtimeMs, () => 0)))));
@@ -400,6 +408,7 @@ export class Janitor {
       ...(bytes !== undefined ? { bytes } : {}),
       ...(head !== undefined ? { head } : {}),
       ...(waitingSince !== undefined ? { waiting: true as const } : {}),
+      ...(ignored !== undefined && ignored.length > 0 ? { ignored: [...ignored] } : {}),
     });
   }
 
@@ -427,7 +436,7 @@ export class Janitor {
    * build folder, a commit not on GitHub, or a commit made on a detached
    * HEAD that no branch, remote branch or PR head holds.
    */
-  private async checkWork(c: Candidate, trusted: Trusted, clerk: Tickets): Promise<{ reason?: string; head?: string; unpushed?: boolean }> {
+  private async checkWork(c: Candidate, trusted: Trusted, clerk: Tickets): Promise<{ reason?: string; head?: string; unpushed?: boolean; ignored?: string[] }> {
     const at = { repoDir: this.repoDir(c.owner, c.repo), gitDir: trusted.admin, workTree: c.path };
     // A submodule's own repo (its config, its attributes) is the worker's: git is never let near it.
     const files = await this.git(at, ["ls-files", "--stage"]);
@@ -442,7 +451,10 @@ export class Janitor {
     const head = headRead.code === 0 ? headRead.stdout.trim() : "";
     const withHead = head !== "" ? { head } : {};
     if (changed > 0) return { reason: `${changed} uncommitted change${changed === 1 ? "" : "s"}`, ...withHead };
-    if (local.length > 0) return { reason: `local-only files: ${local.slice(0, 3).join(", ")}${local.length > 3 ? ` and ${local.length - 3} more` : ""}`, ...withHead };
+    if (local.length > 0) {
+      const ignored = [...new Set(local.map((l) => l.split("/")[0] + (l.includes("/") ? "/" : "")))];
+      return { reason: `local-only files: ${local.slice(0, 3).join(", ")}${local.length > 3 ? ` and ${local.length - 3} more` : ""}`, ignored, ...withHead };
+    }
     if (head === "") return { reason: "git could not read its HEAD" };
     const heads = clerk.pullHeads[c.ticket]?.heads ?? [];
     const unpushed = await this.notOnGitHub(at, [head], heads, false);
