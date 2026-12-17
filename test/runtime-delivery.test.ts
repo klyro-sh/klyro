@@ -61,10 +61,9 @@ describe("Claude Code's delivery", () => {
     });
   });
 
-  it("is the claude-code runtime's delivery, with its cap and appendix; with plugin off it loads none", async () => {
+  it("is the claude-code runtime's delivery, with its appendix; with plugin off it loads none", async () => {
     const runtime = resolveRuntime(parseConfig({}), "claude-code");
     expect(runtime.delivery).toBe(CLAUDE_CODE_DELIVERY);
-    expect(runtime.delivery.contextLimit).toBe(10_000);
     expect(runtime.delivery.rulesAppendix).toBe("claude-code.md");
     const off = resolveRuntime(parseConfig({ runtimes: { "claude-code": { kind: "claude-code", plugin: false } } }), "claude-code");
     const input = { pluginDir: PLUGIN, stateDir: await tempDir(), bin: "/b", agents: [], overrides: new Map() };

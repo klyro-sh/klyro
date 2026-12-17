@@ -252,8 +252,6 @@ export interface DeliveryInput {
 
 /** How a runtime delivers a role's rules and helpers to a session (SPEC "AI runtime": deliver the role's rules). */
 export interface RuntimeDelivery {
-  /** The most characters the runtime takes as a session's start context. */
-  readonly contextLimit: number;
   /** The file under `plugin/rules/` appended to the shared rules for this runtime, or null. */
   readonly rulesAppendix: string | null;
   /** What a session would load, writing nothing; `generated` when that is a copy Klyro builds. */

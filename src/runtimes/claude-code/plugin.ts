@@ -5,7 +5,7 @@ import { ensurePrivateDir, isNotFound } from "../../fsutil.js";
 import { RoleError } from "../../role-error.js";
 import { additionsBlock } from "../../web/shared.js";
 import type { DeliveryAgent, DeliveryInput, DeliveryOverride, RuntimeDelivery } from "../types.js";
-import { CLAUDE_CODE_CONTEXT_LIMIT, CLAUDE_CODE_RULES_APPENDIX } from "./rules.js";
+import { CLAUDE_CODE_RULES_APPENDIX } from "./rules.js";
 
 /**
  * How a Claude Code session gets the role's rules, skill, the owner's
@@ -96,9 +96,8 @@ export async function buildRolePlugin(input: DeliveryInput & { readonly inUse?: 
   return target;
 }
 
-/** Claude Code's delivery: the plugin above, with the rules appendix and the start-context cap of src/runtimes/claude-code/rules.ts. */
+/** Claude Code's delivery: the plugin above, with the rules appendix of src/runtimes/claude-code/rules.ts. Its start-context cap, CLAUDE_CODE_CONTEXT_LIMIT there, is applied by the SessionStart hook. */
 export const CLAUDE_CODE_DELIVERY: RuntimeDelivery = {
-  contextLimit: CLAUDE_CODE_CONTEXT_LIMIT,
   rulesAppendix: CLAUDE_CODE_RULES_APPENDIX,
   plan: async (input) => {
     const target = await rolePluginTarget(input);
@@ -109,7 +108,6 @@ export const CLAUDE_CODE_DELIVERY: RuntimeDelivery = {
 
 /** A runtime with `plugin: false` loads no plugin, so its sessions get none: the start context and rules still come from the runtime's appendix. */
 export const CLAUDE_CODE_NO_PLUGIN_DELIVERY: RuntimeDelivery = {
-  contextLimit: CLAUDE_CODE_CONTEXT_LIMIT,
   rulesAppendix: CLAUDE_CODE_RULES_APPENDIX,
   plan: async () => ({ pluginDir: null, generated: false }),
   prepare: async () => ({ pluginDir: null }),
