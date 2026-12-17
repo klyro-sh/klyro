@@ -22,7 +22,7 @@ import {
   transcriptWrittenAt,
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
-import { DEFAULT_RUNTIME_ID, type KnownRuntime, resolveRuntime, roleRuntime, screenReaderFor } from "../runtimes/index.js";
+import { DEFAULT_RUNTIME_ID, type KnownRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "../runtimes/index.js";
 import type { RuntimeScreen, ScreenReader, ScreenState, TrustProblem } from "../runtimes/types.js";
 import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
@@ -111,7 +111,7 @@ export interface SessionServiceDeps {
   readonly claudeProjectsDir?: string;
   /** The owner's home folder, for a `~/` path on a session's screen. */
   readonly home?: string;
-  /** A role's runtime's screen reader and display name, as one pair; unset, each role's runtime's own (`screenReaderFor`, `displayName`). Tests pass stubs. */
+  /** A role's runtime's screen reader and display name, as one pair; unset, each role's runtime's own (`runtimeScreenFor`). Tests pass stubs. */
   readonly screens?: (role: Role) => RuntimeScreen;
 }
 
@@ -213,10 +213,7 @@ export class SessionService {
 
   /** A role's runtime's screen reader and name, from one source so the two never disagree. */
   private runtimeScreenOf(role: Role): RuntimeScreen {
-    const injected = this.deps.screens?.(role);
-    if (injected !== undefined) return injected;
-    const { config } = this.deps;
-    return { reader: screenReaderFor(config, role), runtimeName: resolveRuntime(config, roleRuntime(config, role)).displayName };
+    return this.deps.screens?.(role) ?? runtimeScreenFor(this.deps.config, role);
   }
 
   /** The screen reader for a role's sessions. */

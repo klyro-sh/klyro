@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { claudeCodeRuntime } from "../src/runtimes/claude-code/index.js";
 import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
-import { DEFAULT_SCREEN_READER, resolveRuntime, screenReaderFor } from "../src/runtimes/index.js";
+import { DEFAULT_SCREEN_READER, resolveRuntime, runtimeScreenFor, screenReaderFor } from "../src/runtimes/index.js";
 import { DIM_SCREEN, EMPTY_SCREEN, MENU_SCREEN, SUGGESTION, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
 /** The folder line of the trust-prompt fixtures. */
@@ -59,5 +59,15 @@ describe("the claude-code runtime's screen reader", () => {
     expect(resolveRuntime(config, "claude-code").displayName).toBe("Claude Code");
     expect(DEFAULT_SCREEN_READER).toBe(CLAUDE_CODE_SCREEN);
     for (const role of ["manager", "worker", "triage"] as const) expect(screenReaderFor(config, role)).toBe(CLAUDE_CODE_SCREEN);
+  });
+});
+
+describe("runtimeScreenFor", () => {
+  it("gives each role its runtime's reader and display name as one pair", () => {
+    const config = parseConfig({});
+    for (const role of ["worker", "manager", "triage"] as const) {
+      expect(runtimeScreenFor(config, role)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code" });
+      expect(runtimeScreenFor(config, role).reader).toBe(screenReaderFor(config, role));
+    }
   });
 });

@@ -40,7 +40,7 @@ import { AwayMode, awayFile } from "./away.js";
 import { detectPlatform, type Platform } from "./platform/index.js";
 import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
-import { blindPickRuntime, resolveRuntime, roleRuntime, screenReaderFor } from "./runtimes/index.js";
+import { blindPickRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "./runtimes/index.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
 import { WebViews } from "./web/views.js";
 import { SessionTerminals } from "./web/terminal.js";
@@ -534,7 +534,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
 
 /** Each role's runtime's screen reader and display name, as the clerk and its stall watchdog read sessions with them. */
 export function clerkScreens(config: KlyroConfig): NonNullable<ClerkDeps["screens"]> {
-  return (role) => ({ reader: screenReaderFor(config, role), runtimeName: resolveRuntime(config, roleRuntime(config, role)).displayName });
+  return (role) => runtimeScreenFor(config, role);
 }
 
 /** The janitor, with the sessions and the clerk's last read of the tickets; it needs no GitHub sign-in. */
