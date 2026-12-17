@@ -523,6 +523,18 @@ describe("a runtime that reports no token usage", () => {
     expect(tokenCostLines(cost).at(-1)).toBe("Spend unknown, runtime fake reports no token usage.");
   });
 
+  it("leaves out the helpers an unknown role's sessions started", async () => {
+    const w = await world();
+    const at = FROM + DAY;
+    await w.session(w.manager, "m", [request(at, [1, 2, 3])]);
+    await w.session(w.worker("o/r/2"), "w", [request(at, [10, 20, 30])]);
+    await w.helper(w.worker("o/r/2"), "w", "a", type("Explore"), [request(at, [100, 200, 300])]);
+    const transcripts = { ...claudeOnly(w.projectsDir), noUsage: ["fake"], unknownRoles: ["worker" as const] };
+    const cost = (await readTokenCost({ transcripts, stateDir: w.stateDir, events: [], now: NOW, days: 7 })) as TokenCost;
+    expect(labels(cost)).toEqual(["Manager", "Worker", "Triage"]);
+    expect(printed(cost, "| All |")).toBe("| All | 1 | 1 | 2 | 3 | 6 | n/a | 0 |");
+  });
+
   it("with no source at all, reads nothing and prints every role as unknown", async () => {
     const w = await world();
     await w.session(w.worker("o/r/2"), "w", [request(FROM + DAY)]);

@@ -112,7 +112,7 @@ export async function readTokenCost(input: {
   const roots = [...new Set([named, await realpath(named).catch(() => named)])];
   const needed = [...tickets].filter(([, t]) => t.active.some((at) => inNow(at) || inBefore(at))).map(([key]) => key);
 
-  const reader = new TranscriptReader(roots, before);
+  const reader = new TranscriptReader(roots, before, new Set(unknownRoles));
   for (const source of sources) {
     const problem = await reader.read(source, needed);
     if (problem !== undefined) return { unavailable: problem };
@@ -239,6 +239,8 @@ class TranscriptReader {
   constructor(
     private readonly roots: readonly string[],
     private readonly since: number,
+    /** Roles whose spend is unknown: their sessions, and the helpers those started, are not summed. */
+    private readonly skip: ReadonlySet<Role> = new Set(),
   ) {}
 
   /** Reads every project folder of `source` that may be Klyro's; returns the reason when its folders cannot be listed. */
@@ -271,7 +273,7 @@ class TranscriptReader {
 
     const session = await this.parse(source, own);
     const place = session?.cwd === undefined ? undefined : this.place(session.cwd);
-    if (session === undefined || place === undefined) return;
+    if (session === undefined || place === undefined || this.skip.has(place.role)) return;
     if (place.ticket !== undefined) this.tickets.add(place.ticket);
     const shared = { sessionStart: session.firstAt, ...(place.ticket !== undefined ? { ticket: place.ticket } : {}) };
     if (ownIsNew) this.sources.push({ ...shared, file: own, label: place.role, requests: session.requests });
