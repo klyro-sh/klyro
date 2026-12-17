@@ -44,9 +44,9 @@ describe("Claude Code's delivery", () => {
     const overrides = await agentOverrides(config, configDir, agents);
     const stateDir = join(root, "state");
     const input = { pluginDir: FIXTURE, stateDir, bin: "/opt/klyro/dist/bin.js", agents, overrides };
-    const { pluginDir: dir } = await CLAUDE_CODE_DELIVERY.prepare({ ...input, inUse: [], now: 0 });
+    const { pluginDir: dir } = await CLAUDE_CODE_DELIVERY.prepare(async () => input, { inUse: [], now: 0 });
     if (dir === null) throw new Error("no plugin folder");
-    expect(await CLAUDE_CODE_DELIVERY.plan(input)).toEqual({ pluginDir: dir, generated: true });
+    expect(await CLAUDE_CODE_DELIVERY.plan(async () => input)).toEqual({ pluginDir: dir, generated: true });
     // Recorded by running buildRolePlugin from src/roles.ts at cabb05a (main before this change) on the same fixture, bin, config and additions.
     expect(dir).toBe(join(rolePluginRoot(stateDir), "f1037bf74646f2155261"));
     const sums: Record<string, string> = {};
@@ -65,14 +65,16 @@ describe("Claude Code's delivery", () => {
     const runtime = resolveRuntime(parseConfig({}), "claude-code");
     expect(runtime.delivery).toBe(CLAUDE_CODE_DELIVERY);
     expect(runtime.delivery.rulesAppendix).toBe("claude-code.md");
-    expect(runtime.delivery.usesPlugin).toBe(true);
     const off = resolveRuntime(parseConfig({ runtimes: { "claude-code": { kind: "claude-code", plugin: false } } }), "claude-code");
-    expect(off.delivery.usesPlugin).toBe(false);
     const input = { pluginDir: PLUGIN, stateDir: await tempDir(), bin: "/b", agents: [], overrides: new Map() };
-    expect(await off.delivery.plan(input)).toEqual({ pluginDir: null, generated: false });
-    expect(await off.delivery.prepare({ ...input, inUse: [], now: 0 })).toEqual({ pluginDir: null });
+    // A plugin-off delivery never asks for its input, so no helper agent or additions file is read.
+    const never = async (): Promise<typeof input> => {
+      throw new Error("a plugin-off delivery read its input");
+    };
+    expect(await off.delivery.plan(never)).toEqual({ pluginDir: null, generated: false });
+    expect(await off.delivery.prepare(never, { inUse: [], now: 0 })).toEqual({ pluginDir: null });
     // The shipped plugin, unchanged, when no helper agent has an override.
-    expect(await runtime.delivery.plan(input)).toEqual({ pluginDir: PLUGIN, generated: false });
+    expect(await runtime.delivery.plan(async () => input)).toEqual({ pluginDir: PLUGIN, generated: false });
   });
 
   it("refuses an agent's invalid additions with today's RoleError text", async () => {

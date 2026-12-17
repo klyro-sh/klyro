@@ -651,14 +651,8 @@ export class SessionService {
     const file = await readFile(settingsFile(stateDir, registryRecord.name)).catch(() => undefined);
     const runtimeId = roleRuntime(config, role);
     const runtime = resolveRuntime(config, runtimeId);
-    let plugin: string | null = null;
-    // A runtime that loads no plugin reads no helper agents, as before the delivery seam.
-    if (runtime.delivery.usesPlugin && deps.pluginDir !== undefined) {
-      if (deps.roles === undefined) plugin = deps.pluginDir;
-      else {
-        plugin = (await runtime.delivery.plan(await this.deliveryInput(deps.pluginDir, deps.roles))).pluginDir;
-      }
-    }
+    const shipped = deps.pluginDir;
+    const plugin = shipped === undefined ? null : (await runtime.delivery.plan(() => this.deliveryInput(shipped))).pluginDir;
     const additions = deps.roles === undefined ? "" : checkAdditions(await readAdditions(deps.roles.configDir, role));
     const params = sessionParams(config, role);
     // A worker may have started small; a restore accepts either pair the owner set.
@@ -806,20 +800,25 @@ export class SessionService {
   }
 
   /** What a runtime's delivery reads, for the launch and the launch-record check alike: the shipped helper agents and the owner's change to each. */
-  private async deliveryInput(pluginDir: string, roles: NonNullable<SessionServiceDeps["roles"]>): Promise<DeliveryInput> {
+  /**
+   * The delivery's input, read only when the delivery calls for it. With no
+   * `roles` (no config folder) there is no helper-agent change, so the
+   * delivery keeps the shipped plugin and nothing is read.
+   */
+  private async deliveryInput(pluginDir: string): Promise<DeliveryInput> {
+    const { roles, stateDir, config } = this.deps;
+    if (roles === undefined) return { pluginDir, stateDir, bin: "", agents: [], overrides: new Map() };
     const agents = await readAgents(pluginDir);
-    return { pluginDir, stateDir: this.deps.stateDir, bin: roles.bin, agents, overrides: await agentOverrides(this.deps.config, roles.configDir, agents) };
+    return { pluginDir, stateDir, bin: roles.bin, agents, overrides: await agentOverrides(config, roles.configDir, agents) };
   }
 
   /** The plugin folder to load, as the runtime's delivery builds it: for Claude Code, the shipped one or a generated copy with the owner's agent settings. */
   private async plugin(runtime: KnownRuntime): Promise<string | null> {
-    const { pluginDir, roles } = this.deps;
-    // A runtime that loads no plugin reads no helper agents, as before the delivery seam.
-    if (!runtime.delivery.usesPlugin || pluginDir === undefined) return null;
-    if (roles === undefined) return pluginDir;
+    const { pluginDir } = this.deps;
+    if (pluginDir === undefined) return null;
     const inUse = (await this.deps.registry.list()).flatMap((r) => (r.plugin !== undefined ? [r.plugin] : []));
     try {
-      return (await runtime.delivery.prepare({ ...(await this.deliveryInput(pluginDir, roles)), inUse, now: this.deps.clock.now() })).pluginDir;
+      return (await runtime.delivery.prepare(() => this.deliveryInput(pluginDir), { inUse, now: this.deps.clock.now() })).pluginDir;
     } catch (error) {
       if (error instanceof RoleError) throw new SessionError(error.message);
       throw error;

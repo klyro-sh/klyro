@@ -252,16 +252,17 @@ export interface DeliveryInput {
 
 /** How a runtime delivers a role's rules and helpers to a session (SPEC "AI runtime": deliver the role's rules). */
 export interface RuntimeDelivery {
-  /**
-   * Whether sessions on this runtime load a plugin folder. When false, `plan`
-   * and `prepare` return no folder, and a caller reads no helper agents or
-   * additions to build their input.
-   */
-  readonly usesPlugin: boolean;
   /** The file under `plugin/rules/` appended to the shared rules for this runtime, or null. */
   readonly rulesAppendix: string | null;
-  /** What a session would load, writing nothing; `generated` when that is a copy Klyro builds. */
-  plan(input: DeliveryInput): Promise<{ pluginDir: string | null; generated: boolean }>;
-  /** Builds what a new session loads. `inUse` lists generated folders a running session still uses; `now` is in ms. */
-  prepare(input: DeliveryInput & { readonly inUse: readonly string[]; readonly now: number }): Promise<{ pluginDir: string | null }>;
+  /**
+   * What a session would load, writing nothing; `generated` when that is a copy Klyro builds.
+   * `input` is called only when the delivery needs it: a runtime that loads no
+   * plugin returns `{ pluginDir: null }` without reading helper agents or additions.
+   */
+  plan(input: () => Promise<DeliveryInput>): Promise<{ pluginDir: string | null; generated: boolean }>;
+  /** Builds what a new session loads, calling `input` as `plan` does. `inUse` lists generated folders a running session still uses; `now` is in ms. */
+  prepare(
+    input: () => Promise<DeliveryInput>,
+    options: { readonly inUse: readonly string[]; readonly now: number },
+  ): Promise<{ pluginDir: string | null }>;
 }

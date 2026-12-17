@@ -99,18 +99,16 @@ export async function buildRolePlugin(input: DeliveryInput & { readonly inUse?: 
 
 /** Claude Code's delivery: the plugin above, with the rules appendix of src/runtimes/claude-code/rules.ts. Its start-context cap, CLAUDE_CODE_CONTEXT_LIMIT there, is applied by the SessionStart hook. */
 export const CLAUDE_CODE_DELIVERY: RuntimeDelivery = {
-  usesPlugin: true,
   rulesAppendix: CLAUDE_CODE_RULES_APPENDIX,
   plan: async (input) => {
-    const target = await rolePluginTarget(input);
+    const target = await rolePluginTarget(await input());
     return { pluginDir: target.dir, generated: target.generated !== undefined };
   },
-  prepare: async (input) => ({ pluginDir: await buildRolePlugin(input) }),
+  prepare: async (input, options) => ({ pluginDir: await buildRolePlugin({ ...(await input()), ...options }) }),
 };
 
-/** A runtime with `plugin: false` loads no plugin, so its sessions get none: the start context and rules still come from the runtime's appendix. */
+/** A runtime with `plugin: false` loads no plugin, so its sessions get none and it never calls `input`: no helper agent or additions file is read. The start context and rules still come from the runtime's appendix. */
 export const CLAUDE_CODE_NO_PLUGIN_DELIVERY: RuntimeDelivery = {
-  usesPlugin: false,
   rulesAppendix: CLAUDE_CODE_RULES_APPENDIX,
   plan: async () => ({ pluginDir: null, generated: false }),
   prepare: async () => ({ pluginDir: null }),
