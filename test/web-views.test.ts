@@ -237,6 +237,28 @@ describe("Now view", () => {
       expect(needsYou.filter((n) => n.text.includes(" waits on ") || n.text.includes(worker))).toEqual([]);
     });
 
+    it("names the waiting tickets on an escalated stall item too, as for a menu the owner must answer", async () => {
+      const { w, entry } = await waiting({ stalls: false });
+      w.setWatchdog([{ ...entry, cause: "menu", ownerOnly: true }]);
+      w.setWaits(() => [{ track: "o/r#1", ticket: "o/r#5", other: "o/r#2", session: worker, cause: "menu", since: entry.since }]);
+      const since = w.clock.now() - 30 * 60_000;
+      w.setSessions([{ ...session(worker, "worker", "o/r#2", "running"), activity: { state: "waiting-permission", since } }]);
+      const text = `${worker} has shown a menu for 20 min; open its terminal and pick an option`;
+      w.setEscalations([{ kind: "stall", track: "o/r#1", session: worker, ticket: "o/r#2", state: "waiting-permission", since, at: w.clock.now(), text }]);
+      const items = (await w.views.now()).needsYou.filter((n) => n.kind === "session");
+      expect(items.map((n) => n.text)).toEqual([`${text}; 1 ready ticket waits on it: o/r#5`]);
+    });
+
+    it("names no ticket once the stall it waited on has ended or started over under the same session", async () => {
+      const { w, entry } = await waiting();
+      const line = `${worker}: worker on o/r#2, stalled 40 min, no known cause`;
+      for (const changed of [{ ...entry, since: entry.since + 1 }, { ...entry, cause: "api-error" as const }]) {
+        w.setWatchdog([changed]);
+        const stall = (await w.views.now()).needsYou.filter((n) => n.kind === "session" && n.text.startsWith(`${worker}:`));
+        expect(stall.map((n) => n.text)).toEqual([line]);
+      }
+    });
+
     it("keeps the stall item unchanged when the waits cannot be read", async () => {
       const { w } = await waiting();
       w.setWaits(() => {

@@ -130,23 +130,21 @@ export class WebViews {
     for (const d of open) {
       needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions", related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, d.posted.pr), decisionLink(d.posted.id)] });
     }
-    for (const item of await this.stillStuck(sessions.rows, pulls, boards, options.refresh === true)) needsYou.push(item);
+    // Ready tickets the runner holds behind a stalled worker are not items of their own: the
+    // manager has an `overlap` event for each, and the stall clears or escalates by itself.
+    // The stalled session's own item names them. None when the waits cannot be read.
+    const runnerWaits = await (this.deps.waits?.() ?? Promise.resolve([])).catch((): readonly RunnerWait[] => []);
+    for (const item of await this.stillStuck(sessions.rows, pulls, boards, options.refresh === true, runnerWaits)) needsYou.push(item);
     // One short line per stalled session, with no screen text; it replaces the `stalls` check's item.
     // When the stalled sessions cannot be read, the check's own item stays, so the warning is not lost.
     const stalls = await (this.deps.stalls?.() ?? Promise.resolve([])).then(
       (list): readonly StallEntry[] | undefined => list,
       () => undefined,
     );
-    // Ready tickets the runner holds behind a stalled worker are not items of their own: the
-    // manager has an `overlap` event for each, and the stall clears or escalates by itself.
-    // The stalled session's own item names them. None when the waits cannot be read.
-    const runnerWaits = await (this.deps.waits?.() ?? Promise.resolve([])).catch((): readonly RunnerWait[] => []);
     for (const e of stalls ?? []) {
       const row = sessions.rows.find((r) => r.name === e.session);
       if (row === undefined) continue;
-      const held = runnerWaits.filter((w) => w.session.toLowerCase() === e.session?.toLowerCase()).map((w) => w.ticket);
-      const holds = held.length > 0 ? `; ${held.length === 1 ? "1 ready ticket waits" : `${held.length} ready tickets wait`} on it: ${held.join(", ")}` : "";
-      needsYou.push({ kind: "session", text: `${stallLine(e, now)}${holds}`, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, sessions.rows, pulls) });
+      needsYou.push({ kind: "session", text: `${stallLine(e, now)}${waitingOn(runnerWaits, e.session ?? "")}`, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, sessions.rows, pulls) });
     }
     for (const s of sessions.rows) {
       // The triage waiting, quiet or stalled; a manager's shows through its health check below.
@@ -336,7 +334,13 @@ export class WebViews {
    * Each item names the ticket and PR by title; a review-stuck one also says
    * who holds the change request and what is open, read from GitHub now.
    */
-  private async stillStuck(rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>, boards: readonly TrackBoard[], refresh: boolean): Promise<NeedItem[]> {
+  private async stillStuck(
+    rows: readonly SessionRow[],
+    pulls: ReadonlyMap<string, string>,
+    boards: readonly TrackBoard[],
+    refresh: boolean,
+    waits: readonly RunnerWait[],
+  ): Promise<NeedItem[]> {
     const now = this.deps.clock.now();
     const raised = await (this.deps.escalations?.() ?? Promise.resolve([])).catch((): readonly Escalation[] => []);
     const titles = new Map<string, string>();
@@ -370,7 +374,7 @@ export class WebViews {
       if (row?.activity === undefined || row.activity.state !== e.state || row.activity.since !== new Date(e.since).toISOString()) continue;
       // The stall watchdog's fixed text already says what to do.
       if (e.kind === "stall") {
-        items.push({ kind: "session", text: e.text, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, rows, pulls) });
+        items.push({ kind: "session", text: `${e.text}${waitingOn(waits, e.session)}`, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, rows, pulls) });
         continue;
       }
       const next = ESCALATION_ACTION[e.state] ?? ESCALATION_ACTION.quiet;
@@ -495,6 +499,17 @@ export class WebViews {
 
 /** The most open findings an item names. */
 const FINDINGS_SHOWN = 5;
+
+/**
+ * `; <n> ready tickets wait on it: <refs>` for the ready tickets the runner
+ * holds behind `session`'s stall, or "" when none does. The waits are live
+ * ones only: context.ts joins them with clerk.json's stall on session, cause and start.
+ */
+function waitingOn(waits: readonly RunnerWait[], session: string): string {
+  const held = waits.filter((w) => w.session.toLowerCase() === session.toLowerCase()).map((w) => w.ticket);
+  if (held.length === 0) return "";
+  return `; ${held.length === 1 ? "1 ready ticket waits" : `${held.length} ready tickets wait`} on it: ${held.join(", ")}`;
+}
 
 /** The ticket the clerk recorded on its escalation, or undefined when it recorded none or it does not parse. */
 function ticketOf(ticket: string | undefined): TicketRef | undefined {
