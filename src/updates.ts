@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readChanges } from "./changelog.js";
-import { repoAccess } from "./codehost/access.js";
+import { type RepoAccess, repoAccess } from "./codehost/access.js";
 import { configSchema } from "./config.js";
 import type { Clock } from "./clock.js";
 import type { Runner } from "./exec.js";
@@ -177,12 +177,10 @@ export class UpdateRefused extends Error {
 
 const INSTALLED_SHOWN = 15;
 
-/** A changelog entry's link: its PR when `prUrl` is set, its commit for a direct push (no PR); none when origin is not GitHub's repo, for a PR without `prUrl`, or for an id or repo name GitHub would refuse. */
-export function changeRelated(entry: ChangeEntry, origin: { readonly owner: string; readonly repo: string } | undefined): RelatedLink[] {
+/** A changelog entry's link: its PR when `prUrl` is set, its commit for a direct push (no PR); none when origin is not GitHub's repo, for a PR without `prUrl`, or for an id or repo name GitHub would refuse. `access` is the code host whose commit page it links, GitHub's unless a caller names another. */
+export function changeRelated(entry: ChangeEntry, origin: { readonly owner: string; readonly repo: string } | undefined, access: RepoAccess = repoAccess.github): RelatedLink[] {
   if (origin === undefined) return [];
   if (entry.pr !== undefined) return entry.prUrl !== undefined ? [{ kind: "change", label: `PR ${entry.pr}`, href: entry.prUrl }] : [];
-  // Through a local: the boundary test reads `github` followed by `.commitUrl` as the host name.
-  const access = repoAccess.github;
   try {
     return [{ kind: "commit", label: `Commit ${short(entry.commit)}`, href: access.commitUrl(origin.owner, origin.repo, entry.commit) }];
   } catch {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ChangeEntryError, isEntryFile, parseChange, prNumber, readChanges } from "../src/changelog.js";
+import { repoAccess } from "../src/codehost/access.js";
 import { runProcess } from "../src/exec.js";
 import { changeUrl, parseChangeRef } from "../src/refs.js";
 import { systemdRunArgs } from "../src/platform/index.js";
@@ -349,6 +350,11 @@ describe("Updates: related links", () => {
   it("gives no link for a PR without its page, or when origin is not GitHub's repo", () => {
     expect(changeRelated({ ...e, pr: 3 }, o)).toEqual([]);
     expect(changeRelated({ ...e, pr: 3, prUrl: "https://github.com/o/r/pull/3" }, undefined)).toEqual([]);
+  });
+
+  it("links the commit page of the code host it is given", () => {
+    const host = { ...repoAccess.github, commitUrl: (owner: string, repo: string, sha: string) => `https://code.example/${owner}/${repo}/-/commit/${sha}` };
+    expect(changeRelated(e, o, host)).toEqual([{ kind: "commit", label: "Commit ccccccc", href: `https://code.example/o/r/-/commit/${"c".repeat(40)}` }]);
   });
 
   it.each(["../../evil", "javascript:alert(1)", "/Users/someone/.local/state/klyro/x", "c".repeat(40) + "#x"])("gives no link for the commit id %j", (commit) => {
