@@ -544,7 +544,8 @@ async function checkDisk(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   // A worktree whose worker waits to be restored is kept like a live one, not for work missing on GitHub.
   const held = state.kept.filter((k) => k.waiting !== true);
   const waiting = state.kept.length - held.length;
-  // One kept only for ignored files may hold nothing else of value: its own count, naming the folders.
+  // One kept for ignored files is counted apart, naming the folders. The janitor stops at that
+  // reason, so its commits were not checked: the text says so rather than call it safe.
   const files = held.filter((k) => k.ignored !== undefined);
   const work = held.filter((k) => k.ignored === undefined);
   const size = (list: typeof held) => list.reduce((sum, k) => sum + (k.bytes ?? 0), 0);
@@ -553,7 +554,7 @@ async function checkDisk(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   const waitingText = waiting > 0 ? `; ${waiting} waiting to be restored` : "";
   const parts = [
     ...(work.length > 0 ? [`${work.length} with work not on GitHub (${formatBytes(size(work))})`] : []),
-    ...(files.length > 0 ? [`${files.length} only for ignored files outside janitor.disposableIgnored (${formatBytes(size(files))}; ${ignoredText(files)})`] : []),
+    ...(files.length > 0 ? [`${files.length} for ignored files outside janitor.disposableIgnored, commits not checked (${formatBytes(size(files))}; ${ignoredText(files)})`] : []),
   ];
   if (held.length > 0 && keptBytes >= janitor.warnGb * 1e9) {
     return {
@@ -566,11 +567,12 @@ async function checkDisk(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
 }
 
 /** The ignored folders and files that keep worktrees most often, with how many each keeps; at most 3. */
-function ignoredText(kept: readonly { readonly ignored?: readonly string[] | undefined }[]): string {
+function ignoredText(kept: readonly { readonly ignored?: readonly string[] | undefined; readonly ignoredMore?: number | undefined }[]): string {
   const counts = new Map<string, number>();
   for (const k of kept) for (const name of k.ignored ?? []) counts.set(name, (counts.get(name) ?? 0) + 1);
   const top = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3);
-  const rest = counts.size - top.length;
+  // Names past the janitor's cap are only counted; they add to the rest.
+  const rest = counts.size - top.length + kept.reduce((sum, k) => sum + (k.ignoredMore ?? 0), 0);
   return `${top.map(([name, n]) => `${safeText(name)} in ${n}`).join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`;
 }
 
