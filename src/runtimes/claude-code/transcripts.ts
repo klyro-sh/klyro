@@ -224,9 +224,9 @@ export function claudeProjectsDir(env: Env, home: string = homedir()): string {
  * subagents' (`<project>/<session id>/subagents/*.jsonl`, written while a Task
  * runs), each from `lastEntryAt`. Undefined when none can be read.
  */
-export async function transcriptWrittenAt(path: string | undefined, fs?: TranscriptFileSystem): Promise<number | undefined> {
+export async function transcriptWrittenAt(path: string | undefined): Promise<number | undefined> {
   if (path === undefined) return undefined;
-  let best = await lastEntryAt(path, fs);
+  let best = await lastEntryAt(path);
   const subagents = join(dirname(path), basename(path, ".jsonl"), "subagents");
   const files = await readdir(subagents).catch((): string[] => []);
   for (const file of files) {
@@ -237,7 +237,7 @@ export async function transcriptWrittenAt(path: string | undefined, fs?: Transcr
       const info = await stat(full).catch(() => undefined);
       if (info === undefined || info.mtimeMs <= best) continue;
     }
-    const at = await lastEntryAt(full, fs);
+    const at = await lastEntryAt(full);
     if (at !== undefined && (best === undefined || at > best)) best = at;
   }
   return best;
