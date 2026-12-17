@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import type { RoleChange, RoleView, RolesView, WebSettings } from "../../../src/web/shared";
-import { effectivePrompt, roleCommand } from "../../../src/web/shared";
+import { effectivePrompt, roleCommand, sentValue } from "../../../src/web/shared";
+import { configChangeSigned, configCommand } from "../../../src/web/shared-admin";
 import { api } from "../api";
 import { Badge, Button, Card, ErrorState, TextField } from "../components";
 import { signWithPasskey } from "../passkey";
 import { usePoll } from "../usePoll";
+import { saveConfig } from "./Admin";
 import { type Apply, type Defaults, RoleSettings } from "./Settings";
 import { DraftRow, useDraft } from "./settings/SettingRow";
 
@@ -57,7 +59,17 @@ export function Roles({ settings, defaults, apply }: { settings: WebSettings; de
     }
   };
 
+  const saveRuntime = async (key: string, value: string, passkey: boolean) => {
+    try {
+      const answer = await saveConfig({ key, signed: configChangeSigned(key) }, value, passkey);
+      setResult({ text: `Ran: ${answer.command}`, error: false });
+    } catch (e) {
+      setResult({ text: `Not changed: ${(e as Error).message}`, error: true });
+    }
+  };
+
   const sessionValues = { manager: settings.manager, worker: settings.worker, triage: settings.triage } as const;
+  const { runtimes } = settings;
   const byName = new Map((view?.roles ?? []).map((r) => [r.name, r]));
   return (
     <section aria-labelledby="roles">
@@ -76,8 +88,21 @@ export function Roles({ settings, defaults, apply }: { settings: WebSettings; de
         return (
           <Card className="setting-role" key={name}>
             <details>
-              <RoleSummary name={name} says={[sessionValues[name].model ?? "default model", ...(sessionValues[name].effort !== null ? [`${sessionValues[name].effort} effort`] : [])]} edited={role !== undefined && role.additions !== ""} />
+              <RoleSummary
+                name={name}
+                says={[sessionValues[name].choices.runtime, sessionValues[name].model ?? "default model", ...(sessionValues[name].effort !== null ? [`${sessionValues[name].effort} effort`] : [])]}
+                edited={role !== undefined && role.additions !== ""}
+              />
               <div className="setting-list">
+                {view !== undefined && (
+                  <RuntimeRow
+                    setting={`sessions.${name}.runtime`}
+                    configured={sessionValues[name].runtime}
+                    fallbackText={name === "triage" ? `The manager's (${settings.manager.choices.runtime})` : `Default (${runtimes.default})`}
+                    ids={runtimes.ids}
+                    save={(key, value) => void saveRuntime(key, value, view.passkey)}
+                  />
+                )}
                 <RoleSettings role={name} values={sessionValues[name]} defaults={defaults} apply={apply} />
               </div>
               {role !== undefined && view !== undefined && <Prompt role={role} max={view.maxAdditions} save={savePrompt} />}
@@ -85,6 +110,22 @@ export function Roles({ settings, defaults, apply }: { settings: WebSettings; de
           </Card>
         );
       })}
+      {view !== undefined && (
+        <Card className="setting-role">
+          <details>
+            <RoleSummary name="Blind pick" says={[runtimes.blindPick ?? runtimes.default]} edited={false} />
+            <div className="setting-list">
+              <RuntimeRow
+                setting="inbox.blindPickRuntime"
+                configured={runtimes.blindPick}
+                fallbackText={`Default (${runtimes.default})`}
+                ids={runtimes.ids}
+                save={(key, value) => void saveRuntime(key, value, view.passkey)}
+              />
+            </div>
+          </details>
+        </Card>
+      )}
       {view?.roles.some((r) => r.kind === "agent") && <h3>Helper agents</h3>}
       {(view?.roles ?? [])
         .filter((r) => r.kind === "agent")
@@ -114,6 +155,26 @@ function RoleSummary({ name, says, edited }: { name: string; says: readonly stri
       <span className="muted small">{says.join(", ")}</span>
       {edited && <Badge>prompt additions</Badge>}
     </summary>
+  );
+}
+
+/**
+ * A role's runtime, or the blind pick's: the empty option is the fallback and
+ * sends "null". The key is signed, so Save goes through saveConfig, which signs
+ * with the passkey and refuses before one exists; DraftRow asks the catalogue's
+ * confirm first.
+ */
+function RuntimeRow({ setting, configured, fallbackText, ids, save }: { setting: string; configured: string | null; fallbackText: string; ids: readonly string[]; save: (key: string, value: string) => void }) {
+  return (
+    <DraftRow
+      setting={setting}
+      saved={sentValue(configured)}
+      fallback="null"
+      nullable
+      field={{ kind: "select", options: [{ value: "", label: fallbackText }, ...ids.map((id) => ({ value: id, label: id }))] }}
+      command={(value) => configCommand(setting, value)}
+      save={(value) => save(setting, value)}
+    />
   );
 }
 

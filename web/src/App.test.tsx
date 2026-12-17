@@ -870,9 +870,10 @@ const settingsView: SettingsView = {
     maxWorkingSessions: 3,
     timeZone: "UTC",
     awayHours: null,
-    manager: { model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
-    worker: { model: null, effort: "high", autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
-    triage: { model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
+    manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
+    worker: { runtime: null, model: null, effort: "high", autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
+    triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
+    runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [{ ref: "o/r#1", switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true } }],
   log: [],
@@ -999,7 +1000,7 @@ describe("Settings", () => {
     expect(remote.selectedOptions[0]?.textContent).toBe("Off");
     const triage = screen.getByLabelText("Triage auto-compact point") as HTMLInputElement;
     expect(triage.value).toBe("");
-    expect(triage.placeholder).toBe("Claude Code's default");
+    expect(triage.placeholder).toBe("claude-code's default");
     fireEvent.change(remote, { target: { value: "owner" } });
     expect(screen.getByText("klyro config set sessions.worker.remoteControl owner")).toBeTruthy();
     fireEvent.change(compact, { target: { value: "60" } });
@@ -1019,8 +1020,8 @@ describe("Settings", () => {
     const texts = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.textContent);
     await screen.findByLabelText("Manager effort");
     for (const [label, fallback] of [
-      ["Manager", "Claude Code's default"],
-      ["Worker", "Claude Code's default"],
+      ["Manager", "claude-code's default"],
+      ["Worker", "claude-code's default"],
       ["Triage", "The manager's"],
       ["Small-ticket worker", "The worker's"],
     ] as const) {
@@ -1039,8 +1040,8 @@ describe("Settings", () => {
     const texts = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.textContent);
     const model = await screen.findByLabelText("Worker model");
     expect(model.tagName).toBe("SELECT");
-    expect(texts(model)).toEqual(["Claude Code's default", "m1"]);
-    expect(texts(screen.getByLabelText("Worker effort"))).toEqual(["Claude Code's default", "fast"]);
+    expect(texts(model)).toEqual(["fake's default", "m1"]);
+    expect(texts(screen.getByLabelText("Worker effort"))).toEqual(["fake's default", "fast"]);
     expect(texts(screen.getByLabelText("Small-ticket worker model"))).toEqual(["The worker's", "m1"]);
     expect(texts(screen.getByLabelText("Small-ticket worker effort"))).toEqual(["The worker's", "fast"]);
     expect(screen.queryByLabelText("Worker auto-compact point")).toBeNull();
@@ -1161,6 +1162,125 @@ describe("Settings roles", () => {
     await act(async () => fireEvent.click(within(manager).getByRole("button", { name: "Save additions" })));
     expect(await screen.findByText(/^Not changed: .*passkeys/)).toBeTruthy();
     expect(calls.some((c) => c.path === "/api/roles/prompt")).toBe(false);
+  });
+});
+
+describe("Settings roles: runtimes", () => {
+  const twoRuntimes: SettingsView = { ...settingsView, settings: { ...settingsView.settings, runtimes: { ids: ["claude-code", "second"], default: "claude-code", blindPick: null } } };
+  const texts = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.textContent);
+  const adminCalls = () => calls.filter((c) => c.path.startsWith("/api/admin/") && c.body !== undefined);
+  const saveRow = async (select: HTMLElement) => {
+    await act(async () => fireEvent.click(within(select.closest("[data-setting]") as HTMLElement).getByRole("button", { name: "Save" })));
+  };
+  let get: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.stubGlobal("PublicKeyCredential", { parseCreationOptionsFromJSON: (o: unknown) => o, parseRequestOptionsFromJSON: (o: unknown) => o });
+    get = vi.fn(async () => ({ toJSON: () => ({ id: "cred" }) }));
+    Object.defineProperty(navigator, "credentials", { value: { get }, configurable: true });
+    at("/settings?section=roles");
+    routes["GET /api/settings"] = twoRuntimes;
+    routes["GET /api/roles"] = { ...rolesView, passkey: true };
+    routes["POST /api/admin/sign"] = { challenge: "abc" };
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "credentials");
+  });
+
+  it("lists the configured runtimes after the fallback, and says the effective one in the summary", async () => {
+    render(<App />);
+    const manager = await screen.findByLabelText("Manager runtime");
+    expect(texts(manager)).toEqual(["Default (claude-code)", "claude-code", "second"]);
+    expect((manager as HTMLSelectElement).value).toBe("");
+    expect(texts(screen.getByLabelText("Triage runtime"))[0]).toBe("The manager's (claude-code)");
+    expect(texts(screen.getByLabelText("Blind pick runtime"))[0]).toBe("Default (claude-code)");
+    const summary = (manager.closest("details") as HTMLElement).querySelector("summary") as HTMLElement;
+    expect(within(summary).getByText(/^claude-code/)).toBeTruthy();
+  });
+
+  it("shows no runtime select before the roles have loaded", async () => {
+    routes["GET /api/roles"] = () => new Promise(() => {});
+    render(<App />);
+    await screen.findByLabelText("Manager model");
+    expect(screen.queryByLabelText("Manager runtime")).toBeNull();
+    expect(screen.queryByLabelText("Blind pick runtime")).toBeNull();
+  });
+
+  it("signs the change, then posts it with the assertion, after asking once more", async () => {
+    routes["POST /api/admin/config"] = { command: "klyro config set sessions.manager.runtime second", config: {} };
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    render(<App />);
+    const manager = await screen.findByLabelText("Manager runtime");
+    fireEvent.change(manager, { target: { value: "second" } });
+    expect(screen.getByText("klyro config set sessions.manager.runtime second")).toBeTruthy();
+    await saveRow(manager);
+    expect(await screen.findByText("Ran: klyro config set sessions.manager.runtime second")).toBeTruthy();
+    expect(confirm).toHaveBeenCalledWith(SETTINGS_HELP["sessions.manager.runtime"]?.confirm?.text);
+    expect(adminCalls().map((c) => [c.path, c.body])).toEqual([
+      ["/api/admin/sign", { action: { kind: "config", key: "sessions.manager.runtime", value: "second" } }],
+      ["/api/admin/config", { key: "sessions.manager.runtime", value: "second", assertion: { id: "cred" } }],
+    ]);
+  });
+
+  it("posts nothing when the owner declines", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    render(<App />);
+    const manager = await screen.findByLabelText("Manager runtime");
+    fireEvent.change(manager, { target: { value: "second" } });
+    await saveRow(manager);
+    expect(confirm).toHaveBeenCalledWith(SETTINGS_HELP["sessions.manager.runtime"]?.confirm?.text);
+    expect(adminCalls()).toEqual([]);
+  });
+
+  it("sends the empty option as null to both the signature and the change", async () => {
+    routes["GET /api/settings"] = { ...twoRuntimes, settings: { ...twoRuntimes.settings, worker: { ...twoRuntimes.settings.worker, runtime: "second" } } };
+    routes["POST /api/admin/config"] = { command: "klyro config set sessions.worker.runtime null", config: {} };
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    render(<App />);
+    const worker = (await screen.findByLabelText("Worker runtime")) as HTMLSelectElement;
+    expect(worker.value).toBe("second");
+    fireEvent.change(worker, { target: { value: "" } });
+    await saveRow(worker);
+    expect(await screen.findByText("Ran: klyro config set sessions.worker.runtime null")).toBeTruthy();
+    const [sign, config] = adminCalls();
+    expect((sign?.body as { action: { value: unknown } }).action.value).toBe("null");
+    expect((config?.body as { value: unknown }).value).toBe("null");
+  });
+
+  it("shows the server's refusal and keeps the draft", async () => {
+    routes["POST /api/admin/config"] = fail(400, "second refuses the manager's model");
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    render(<App />);
+    const manager = (await screen.findByLabelText("Manager runtime")) as HTMLSelectElement;
+    fireEvent.change(manager, { target: { value: "second" } });
+    await saveRow(manager);
+    expect(await screen.findByText("Not changed: second refuses the manager's model")).toBeTruthy();
+    expect(manager.value).toBe("second");
+  });
+
+  it("posts nothing before a passkey exists", async () => {
+    routes["GET /api/roles"] = { ...rolesView, passkey: false };
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    render(<App />);
+    const manager = await screen.findByLabelText("Manager runtime");
+    fireEvent.change(manager, { target: { value: "second" } });
+    await saveRow(manager);
+    expect(await screen.findByText(/^Not changed: sessions\.manager\.runtime needs your passkey/)).toBeTruthy();
+    expect(adminCalls()).toEqual([]);
+  });
+
+  it("changes the blind pick's runtime in its own card", async () => {
+    routes["POST /api/admin/config"] = { command: "klyro config set inbox.blindPickRuntime second", config: {} };
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    render(<App />);
+    const blind = await screen.findByLabelText("Blind pick runtime");
+    fireEvent.change(blind, { target: { value: "second" } });
+    await saveRow(blind);
+    expect(await screen.findByText("Ran: klyro config set inbox.blindPickRuntime second")).toBeTruthy();
+    expect(adminCalls().at(-1)?.body).toMatchObject({ key: "inbox.blindPickRuntime", value: "second" });
   });
 });
 
