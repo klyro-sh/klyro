@@ -28,6 +28,7 @@ import {
   type RelatedLink,
   type SessionRow,
   type SettingsView,
+  sentValue,
   type ShippedItem,
   type ShippedView,
   TICKET_STATUSES,
@@ -985,6 +986,5 @@ function trackOf(record: { readonly role: string; readonly ref: string; readonly
  */
 function configDefaults(): Record<WebConfigKey, string> {
   const defaults = parseConfig({});
-  const sent = (value: unknown): string => (value === null ? "null" : typeof value === "string" ? value : JSON.stringify(value));
-  return Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, sent(getConfigValue(defaults, key))])) as Record<WebConfigKey, string>;
+  return Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, sentValue(getConfigValue(defaults, key))])) as Record<WebConfigKey, string>;
 }

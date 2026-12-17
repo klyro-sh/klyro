@@ -515,3 +515,8 @@ export interface SessionScreen {
   readonly ansi: boolean;
   readonly at: string;
 }
+
+/** A setting's value as the Settings page sends it: null as "null", text as it is, anything else as JSON. */
+export function sentValue(value: unknown): string {
+  return value === null ? "null" : typeof value === "string" ? value : JSON.stringify(value);
+}

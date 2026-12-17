@@ -1,6 +1,6 @@
 import { type MouseEvent, useEffect, useState } from "react";
 import type { RoleChoices, RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
-import { changeCommand } from "../../../src/web/shared";
+import { changeCommand, sentValue } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
 import { Badge, Card, EmptyState, ErrorState, LoadingState, type SelectOption, TextField, Toggle } from "../components";
@@ -237,8 +237,6 @@ function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHou
   );
 }
 
-const sent = (value: string | number | null): string => (value === null ? "null" : String(value));
-
 export function RoleSettings({ role, values, defaults, apply }: { role: "manager" | "worker" | "triage"; values: RoleValues & { readonly small?: SmallWorkerValues }; defaults: Defaults; apply: Apply }) {
   const fallback = role === "triage" ? "The manager's" : "Claude Code's default";
   return (
@@ -247,7 +245,7 @@ export function RoleSettings({ role, values, defaults, apply }: { role: "manager
       {values.choices.autoCompact && (
         <ConfigRow
           setting={`sessions.${role}.autoCompactPercent`}
-          saved={sent(values.autoCompactPercent)}
+          saved={sentValue(values.autoCompactPercent)}
           defaults={defaults}
           nullable
           field={{ kind: "number", placeholder: "Claude Code's default" }}
@@ -313,14 +311,14 @@ function ModelEffortRows({
     <>
       <ConfigRow
         setting={keys.model}
-        saved={sent(values.model)}
+        saved={sentValue(values.model)}
         defaults={defaults}
         nullable
         field={choices.acceptsOtherModels ? { kind: "text", placeholder: fallback } : { kind: "select", options: listed(choices.models) }}
         apply={apply}
       />
       {choices.effortLevels.length > 0 && (
-        <ConfigRow setting={keys.effort} saved={sent(values.effort)} defaults={defaults} nullable field={{ kind: "select", options: listed(choices.effortLevels) }} apply={apply} />
+        <ConfigRow setting={keys.effort} saved={sentValue(values.effort)} defaults={defaults} nullable field={{ kind: "select", options: listed(choices.effortLevels) }} apply={apply} />
       )}
     </>
   );
