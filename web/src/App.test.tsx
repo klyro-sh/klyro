@@ -1596,7 +1596,7 @@ describe("Updates", () => {
     const list = await screen.findByRole("list", { name: "Related to 3333333" });
     expect(within(list).getByText("Commit 3333333 (link is not safe)")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Commit 3333333" })).toBeNull();
-    expect([...document.querySelectorAll("[href]")].some((el) => (el.getAttribute("href") ?? "").startsWith("javascript:"))).toBe(false);
+    expect([...document.querySelectorAll("[href]")].some((el) => /^\s*(?:javascript|data|vbscript):/i.test(el.getAttribute("href") ?? ""))).toBe(false);
   });
 
   it("keeps the Source cell as it was when an entry has no related links", async () => {
