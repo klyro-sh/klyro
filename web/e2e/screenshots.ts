@@ -55,6 +55,8 @@ export const CHANNEL_TOLERANCE = 2;
 export const MAX_DIFF_PIXELS = 20;
 /** The largest screenshot file `./zuke webshots` takes. */
 export const MAX_SHOT_BYTES = 2 * 1024 * 1024;
+/** The most all committed baselines may take together: the owner's cap to keep the repo small (decision screenshot-baselines-repo-size). */
+export const MAX_BASELINES_BYTES = 20 * 1024 * 1024;
 
 /**
  * Regions whose look depends on timing, painted over in every shot: the live

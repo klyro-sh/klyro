@@ -36,6 +36,7 @@ interface ScreenshotsModule {
   fullPageShot(path: string): boolean;
   shotHeight(name: string): number | undefined;
   readonly MAX_SHOT_BYTES: number;
+  readonly MAX_BASELINES_BYTES: number;
   readonly SHOTS_DIR: string;
   shotName(path: string, theme: "light" | "dark", width: number): string;
   expectedShots(paths: readonly string[]): string[];
@@ -268,6 +269,7 @@ describe("shot names and where shots run", () => {
     for (const p of shots.SHOT_PATHS.filter((p) => p !== "/now")) expect(shots.fullPageShot(p), p).toBe(false);
     expect(shots.shotHeight("now-dark-768")).toBeUndefined();
     expect(shots.shotHeight("design-light-360")).toBe(900);
+    expect(shots.MAX_BASELINES_BYTES).toBe(20971520);
   });
 
   it("masks only the live indicator and single-class or single-attribute regions", () => {
@@ -618,9 +620,10 @@ describe("the committed baselines", () => {
       expect(size, file).toBeLessThanOrEqual(shots.MAX_SHOT_BYTES);
       const decoded = png.decodePng(readFileSync(path));
       expect(decoded.width, file).toBe(Number(/-(\d+)\.png$/.exec(file)?.[1]));
-      if (file.startsWith("now-")) expect(decoded.height, file).toBeGreaterThanOrEqual(900);
-      else expect(decoded.height, file).toBe(900);
+      const height = shots.shotHeight(file.slice(0, -".png".length));
+      if (height === undefined) expect(decoded.height, file).toBeGreaterThanOrEqual(shots.VIEWPORT_HEIGHT);
+      else expect(decoded.height, file).toBe(height);
     }
-    expect(total).toBeLessThanOrEqual(20971520);
+    expect(total).toBeLessThanOrEqual(shots.MAX_BASELINES_BYTES);
   });
 });
