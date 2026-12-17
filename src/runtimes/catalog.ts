@@ -2,11 +2,10 @@
  * Each runtime kind's models, effort levels and capabilities, and the checks
  * that keep a config within them (SPEC "AI runtime", Binding). It imports
  * nothing from src/config.ts, which imports it: its inputs are the config's
- * shapes, written out here. Its only other import is a type from
- * src/web/shared.ts, which the browser bundle also uses.
+ * shapes, written out here.
  */
 import { CLAUDE_CODE_CAPABILITIES, CLAUDE_CODE_CATALOG } from "./claude-code/index.js";
-import type { RoleChoices } from "../web/shared.js";
+import type { RoleChoices } from "./choices.js";
 import { DEFAULT_RUNTIME_ID, type RuntimeCapability, type RuntimeCatalog, type RuntimeKind } from "./types.js";
 
 /** Each runtime kind's models and effort levels. */

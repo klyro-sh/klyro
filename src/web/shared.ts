@@ -1,8 +1,10 @@
 /**
  * Types and helpers shared by the server and the web app. This file imports
- * only the import-free shared-actions.ts, so the browser bundle can use it as it is.
+ * only the import-free shared-actions.ts and src/runtimes/choices.ts, so the
+ * browser bundle can use it as it is.
  */
 
+import type { RoleChoices } from "../runtimes/choices.js";
 import type { OwnerAction } from "./shared-actions.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
@@ -188,21 +190,8 @@ export interface SwitchValues {
   readonly holdNewDependencies: boolean;
 }
 
-/** What the pages offer a role, from the runtime it runs on (src/runtimes/catalog.ts). */
-export interface RoleChoices {
-  /** The runtime id. */
-  readonly runtime: string;
-  /** The models offered; a helper agent's are those every runtime that runs helpers lists. */
-  readonly models: readonly string[];
-  /** True when a model outside `models`, such as a full model id, may also be typed. */
-  readonly acceptsOtherModels: boolean;
-  /** Empty when the runtime has no effort setting. */
-  readonly effortLevels: readonly string[];
-  /** Whether the runtime has `auto-compact`. */
-  readonly autoCompact: boolean;
-  /** Whether the runtime has `remote-control`. */
-  readonly remoteControl: boolean;
-}
+export type { RoleChoices };
+
 
 export interface RoleValues {
   readonly model: string | null;
