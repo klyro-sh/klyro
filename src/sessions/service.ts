@@ -652,8 +652,9 @@ export class SessionService {
     const runtimeId = roleRuntime(config, role);
     const runtime = resolveRuntime(config, runtimeId);
     let plugin: string | null = null;
-    if (deps.pluginDir !== undefined) {
-      if (deps.roles === undefined) plugin = runtime.plugin ? deps.pluginDir : null;
+    // A runtime that loads no plugin reads no helper agents, as before the delivery seam.
+    if (runtime.plugin && deps.pluginDir !== undefined) {
+      if (deps.roles === undefined) plugin = deps.pluginDir;
       else {
         const agents = await readAgents(deps.pluginDir);
         const overrides = await agentOverrides(config, deps.roles.configDir, agents);
@@ -809,8 +810,9 @@ export class SessionService {
   /** The plugin folder to load, as the runtime's delivery builds it: for Claude Code, the shipped one or a generated copy with the owner's agent settings. */
   private async plugin(runtime: KnownRuntime): Promise<string | null> {
     const { pluginDir, roles } = this.deps;
-    if (pluginDir === undefined) return null;
-    if (roles === undefined) return runtime.plugin ? pluginDir : null;
+    // A runtime that loads no plugin reads no helper agents, as before the delivery seam.
+    if (!runtime.plugin || pluginDir === undefined) return null;
+    if (roles === undefined) return pluginDir;
     const inUse = (await this.deps.registry.list()).flatMap((r) => (r.plugin !== undefined ? [r.plugin] : []));
     try {
       const agents = await readAgents(pluginDir);

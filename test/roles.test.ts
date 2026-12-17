@@ -278,6 +278,13 @@ describe("sessions with role settings", () => {
     await expect(svc.startWorker(parseTicketRef("o/r#2"), { prompt: "go" })).rejects.toThrow("additions for worker are not valid");
   });
 
+  it("reads no helper agent on a runtime that loads no plugin, so an invalid agent additions file refuses nothing", async () => {
+    const { svc, tmux } = await start({ runtimes: { "claude-code": { kind: "claude-code", plugin: false } } }, { "klyro-lookup": "bad\u0007bell" });
+    const view = await svc.startWorker(parseTicketRef("o/r#2"), { prompt: "go" });
+    expect(tmux.sessions.get(view.record.name)?.options.command ?? []).not.toContain("--plugin-dir");
+    expect((await svc.launchCurrent(view.record)).pluginDir).toBeNull();
+  });
+
   it("refuses to start a session when a helper agent's additions are invalid, with the delivery's RoleError text", async () => {
     const { svc } = await start({}, { "klyro-lookup": "bad\u0007bell" });
     await expect(svc.startWorker(parseTicketRef("o/r#2"), { prompt: "go" })).rejects.toThrow("the owner's additions for klyro-lookup are not valid (additions may not hold control or hidden characters (U+0007)); fix them with `klyro role prompt klyro-lookup`");
