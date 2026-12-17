@@ -228,7 +228,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
     url: inbox.url,
     store: Object.assign(Object.create(store) as DecisionStore, {
       withdraw: (id: string, reason: string) => (fail.withdraw !== undefined ? Promise.reject(fail.withdraw) : store.withdraw(id, reason)),
-      list: (filter?: Parameters<DecisionStore["list"]>[0]) => (++lists.count === fail.listCall ? Promise.reject(new Error("disk gone")) : store.list(filter)),
+      list: (filter?: Parameters<DecisionStore["list"]>[0]) => (++lists.count === fail.listCall ? Promise.reject(new Error("disk\n  gone")) : store.list(filter)),
     }),
   };
   const appended: string[] = [];
@@ -2386,6 +2386,6 @@ describe("stall watchdog and held-finding questions (#247)", () => {
     const report = await w.run();
     expect(w.sent).toEqual([{ name: WORKER, text: fixMessage(15) }]);
     expect(await stallEvents(w)).toHaveLength(1);
-    expect(report.notes).toContain(`${WORKER}: held-finding questions could not be read (disk gone)`);
+    expect(report.notes).toContain(`${WORKER}: held-finding questions could not be read (disk gone)`); // one line, as errorReason gives it
   });
 });

@@ -18,6 +18,7 @@ import { plainScreen, screenRows } from "../sessions/screen-redact.js";
 import type { ResumeOutcome, SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
 import { parseTicketRef } from "../refs.js";
+import { errorReason } from "./errors.js";
 import { findingHeadTag, parseFindingQuestionId } from "./held-findings.js";
 import type { ClerkState, StallCause, StallEntry, StallFix } from "./state.js";
 
@@ -325,7 +326,7 @@ class Watchdog {
         if (view.settled && view.signature.state === "signed") return true;
       }
     } catch (error) {
-      this.report.notes.push(`${session}: held-finding questions could not be read (${(error as Error).message})`);
+      this.report.notes.push(`${session}: held-finding questions could not be read (${errorReason(error)})`);
     }
     return false;
   }
