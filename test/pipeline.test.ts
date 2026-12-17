@@ -27,6 +27,7 @@ import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
 import { outcomeLines } from "../src/pipeline/actions.js";
 import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
+import { CiRunStore, ciRunsFile } from "../src/pipeline/ci-runs.js";
 import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
@@ -2362,6 +2363,86 @@ describe("clerk", () => {
       await once();
       expect(ci.reads).toBe(1);
       expect(await sent()).toHaveProperty([readKey(1)]);
+      expect(await failed()).toHaveLength(1);
+    });
+
+    const FAILED = () => run([job("Full check (ubuntu-latest)", { conclusion: "failure" }), job(MACOS_JOB)]);
+    const ciRunsOf = async (dir: string) => [...(await new CiRunStore({ stateDir: dir }).read())];
+
+    it("records the read run's URL in ci-runs.json with ci-failed, never on the event, and once per head", async () => {
+      const { w, once, failed } = await ciWorld(FAILED());
+      const at = w.clock.now();
+      await once();
+      const expected = [["o/r#2", { pr: "o/r#10", head: HEAD, url: RUN_URL, at }]];
+      expect(await ciRunsOf(w.dir)).toEqual(expected);
+      const events = await failed();
+      expect(events).toHaveLength(1);
+      expect(events[0]).not.toHaveProperty("url");
+      expect(JSON.stringify(events)).not.toContain("actions/runs");
+      await once();
+      expect(await ciRunsOf(w.dir)).toEqual(expected);
+    });
+
+    it("records the run of a second macOS loss", async () => {
+      const { w, ci, once } = await ciWorld(LOST);
+      await once();
+      ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 2 });
+      const at = w.clock.now();
+      await once();
+      expect(await ciRunsOf(w.dir)).toEqual([["o/r#2", { pr: "o/r#10", head: HEAD, url: RUN_URL, at }]]);
+    });
+
+    it("records the run when the clerk gave up waiting for it to complete", async () => {
+      const { w, once, failed } = await ciWorld(run([job("Full check (ubuntu-latest)", { conclusion: "failure" }), job(MACOS_JOB)], { status: "in_progress" }));
+      await once();
+      w.clock.advance(MACOS_WAIT_MS);
+      const at = w.clock.now();
+      await once();
+      expect(await failed()).toHaveLength(1);
+      expect(await ciRunsOf(w.dir)).toEqual([["o/r#2", { pr: "o/r#10", head: HEAD, url: RUN_URL, at }]]);
+    });
+
+    it("records the run when GitHub refused the macOS re-run", async () => {
+      const { w, ci, once, failed } = await ciWorld(LOST);
+      ci.rerunError = new Error("Server Error");
+      const at = w.clock.now();
+      await once();
+      expect(await failed()).toHaveLength(1);
+      expect(await ciRunsOf(w.dir)).toEqual([["o/r#2", { pr: "o/r#10", head: HEAD, url: RUN_URL, at }]]);
+    });
+
+    it("records no run whose URL is not an Actions run of the PR's own repo", async () => {
+      for (const url of ["https://github.com/evil/r/actions/runs/7", "https://github.com.evil.example/o/r/actions/runs/7", "javascript:alert(1)", "https://github.com/o/r/actions/runs/7?x=1", "/Users/someone/.local/state/klyro/ci-runs.json"]) {
+        const { w, once, failed } = await ciWorld(run([job("Full check (ubuntu-latest)", { conclusion: "failure" }), job(MACOS_JOB)], { url }));
+        await once();
+        expect(await failed(), url).toHaveLength(1);
+        expect(() => statSync(ciRunsFile(w.dir)), url).toThrow();
+      }
+    });
+
+    it("writes no ci-runs.json when no run was read, with no CI host, or in a dry run", async () => {
+      for (const answer of [undefined, new Error("Server Error")]) {
+        const { w, once, failed } = await ciWorld(answer);
+        await once();
+        expect(await failed(), String(answer)).toHaveLength(1);
+        expect(() => statSync(ciRunsFile(w.dir))).toThrow();
+      }
+      const host = await world({ "o/r#2": ["klyro:review"] });
+      host.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "FAILURE" });
+      await host.clerk().run();
+      expect((await host.log()).filter((e) => e.type === "ci-failed")).toHaveLength(1);
+      expect(() => statSync(ciRunsFile(host.dir))).toThrow();
+      const dry = await ciWorld(FAILED(), "FAILURE", true);
+      await dry.once();
+      expect(() => statSync(ciRunsFile(dry.w.dir))).toThrow();
+    });
+
+    it("notes a ci-runs.json it cannot write by its error code only, and still sends ci-failed", async () => {
+      const { w, once, failed } = await ciWorld(FAILED());
+      await mkdir(ciRunsFile(w.dir), { recursive: true });
+      const report = await once();
+      expect(report.notes.some((n) => /^ci-runs\.json could not be written \(E[A-Z]+\); those CI runs get no link$/.test(n))).toBe(true);
+      expect(report.notes.some((n) => n.includes(w.dir))).toBe(false);
       expect(await failed()).toHaveLength(1);
     });
   });

@@ -66,6 +66,8 @@ export interface WebViewDeps {
   readonly mergeHolds?: () => Promise<ReadonlyMap<string, string | undefined>>;
   /** Each ticket's open PR as clerk.json last recorded it: lowercased ticket ref to PR ref. */
   readonly openPulls?: () => Promise<ReadonlyMap<string, string>>;
+  /** Each ticket's failed CI run on its PR's current head (ci-runs.json matched against clerk.json): lowercased ticket ref to its GitHub Actions run URL. */
+  readonly ciRuns?: () => Promise<ReadonlyMap<string, string>>;
   /** A stuck PR's title, change request and the AI reviewer's open findings, read from GitHub when the page is built. */
   readonly reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail>;
 }
@@ -88,13 +90,14 @@ export class WebViews {
 
   async now(options: { refresh?: boolean } = {}): Promise<NowView> {
     const entries = await this.deps.registry.list();
-    const [boards, sessions, health, decisions, holdsRead, pulls] = await Promise.all([
+    const [boards, sessions, health, decisions, holdsRead, pulls, runs] = await Promise.all([
       Promise.all(entries.map((entry) => this.board(entry, options.refresh === true))),
       this.listSessions(),
       this.checks(options.refresh === true).then((checks) => checks.map(({ name, status, detail }): HealthItem => ({ name, status, detail }))),
       this.deps.store.list(),
       this.mergeHolds(),
       this.relatedPulls(entries),
+      this.ciRunLinks(),
     ]);
     const holds = holdsRead.map;
     const open = decisions.filter((d) => d.status === "open");
@@ -124,13 +127,13 @@ export class WebViews {
       }
     }
     const now = this.deps.clock.now();
-    const tracks = boards.map((board) => withRelated(withHeldReasons(withActivity(board, sessions.rows), waits, decisions), sessions.rows, pulls));
+    const tracks = boards.map((board) => withRelated(withHeldReasons(withActivity(board, sessions.rows), waits, decisions), sessions.rows, pulls, runs));
 
     const needsYou: NeedItem[] = [];
     for (const d of open) {
-      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions", related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, d.posted.pr), decisionLink(d.posted.id)] });
+      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions", related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, runs, d.posted.pr), decisionLink(d.posted.id)] });
     }
-    for (const item of await this.stillStuck(sessions.rows, pulls, boards, options.refresh === true)) needsYou.push(item);
+    for (const item of await this.stillStuck(sessions.rows, pulls, runs, boards, options.refresh === true)) needsYou.push(item);
     // One short line per stalled session, with no screen text; it replaces the `stalls` check's item.
     // When the stalled sessions cannot be read, the check's own item stays, so the warning is not lost.
     const stalls = await (this.deps.stalls?.() ?? Promise.resolve([])).then(
@@ -152,7 +155,7 @@ export class WebViews {
         kind: "ticket",
         text: `${w.ticket} waits on ${w.other}${pull}, whose worker has stalled ${minutes} min`,
         ...(row !== undefined ? { actions: sessionActions(row, ["peek", "open-terminal"]) } : {}),
-        related: ticketNeedRelated(w.track, w.ticket, sessions.rows, pulls),
+        related: ticketNeedRelated(w.track, w.ticket, sessions.rows, pulls, runs),
       });
     }
     for (const s of sessions.rows) {
@@ -343,7 +346,7 @@ export class WebViews {
    * Each item names the ticket and PR by title; a review-stuck one also says
    * who holds the change request and what is open, read from GitHub now.
    */
-  private async stillStuck(rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>, boards: readonly TrackBoard[], refresh: boolean): Promise<NeedItem[]> {
+  private async stillStuck(rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>, runs: ReadonlyMap<string, string>, boards: readonly TrackBoard[], refresh: boolean): Promise<NeedItem[]> {
     const now = this.deps.clock.now();
     const raised = await (this.deps.escalations?.() ?? Promise.resolve([])).catch((): readonly Escalation[] => []);
     const titles = new Map<string, string>();
@@ -359,7 +362,7 @@ export class WebViews {
         const ticket = ticketOf(e.ticket);
         // A failed question's reason comes from its own field; an entry an older clerk wrote has none and keeps its text.
         if (pull !== undefined && ticket !== undefined && (stuck || e.reason !== undefined)) {
-          items.push(this.clerkItem(e, stuck, pull, ticket, { titles, rows, pulls, refresh }));
+          items.push(this.clerkItem(e, stuck, pull, ticket, { titles, rows, pulls, runs, refresh }));
           continue;
         }
         const link = pull === undefined ? undefined : changeUrl(pull);
@@ -369,7 +372,7 @@ export class WebViews {
             ? `${e.text} (raised ${duration(now - e.at)} ago). Read the PR's review, then tell the track's manager what the worker should do.`
             : `${e.text} (raised ${duration(now - e.at)} ago). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
           ...(link !== undefined ? { link } : {}),
-          related: ticketNeedRelated(e.track, e.ticket, rows, pulls, pull === undefined ? undefined : formatChangeRef(pull)),
+          related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, pull === undefined ? undefined : formatChangeRef(pull)),
         });
         continue;
       }
@@ -392,9 +395,9 @@ export class WebViews {
     stuck: boolean,
     pull: ChangeRef,
     ticket: TicketRef,
-    page: { readonly titles: ReadonlyMap<string, string>; readonly rows: readonly SessionRow[]; readonly pulls: ReadonlyMap<string, string>; readonly refresh: boolean },
+    page: { readonly titles: ReadonlyMap<string, string>; readonly rows: readonly SessionRow[]; readonly pulls: ReadonlyMap<string, string>; readonly runs: ReadonlyMap<string, string>; readonly refresh: boolean },
   ): Promise<NeedItem> {
-    const { titles, rows, pulls, refresh } = page;
+    const { titles, rows, pulls, runs, refresh } = page;
     const ref = formatTicketRef(ticket).toLowerCase();
     const title = titles.get(ref);
     const lead = title !== undefined && title !== "" ? `${shown(title)} (${shortRef(formatTicketRef(ticket))})` : shortRef(formatTicketRef(ticket));
@@ -404,7 +407,7 @@ export class WebViews {
     const extra = {
       link: changeUrl(pull),
       ...(worker !== undefined ? { actions: sessionActions(worker, ["open-terminal", "peek"]) } : {}),
-      related: ticketNeedRelated(e.track, e.ticket, rows, pulls, formatChangeRef(pull)),
+      related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, formatChangeRef(pull)),
     };
     // Every form shares the header's start and the PR ref; `after` is the age, with the PR's title first once it was read.
     const item = (reason: readonly string[], after = `, ${ago}.`): NeedItem => ({ ...laidOut(`${lead}: PR `, shortPr, after, reason), ...extra });
@@ -459,6 +462,11 @@ export class WebViews {
     const open = await (this.deps.openPulls?.() ?? Promise.resolve(new Map<string, string>())).catch(() => new Map<string, string>());
     for (const [ticket, pr] of open) pulls.set(ticket.toLowerCase(), pr);
     return pulls;
+  }
+
+  /** Each ticket's CI run link from `ciRuns`; a failed read adds nothing, so this never throws. */
+  private async ciRunLinks(): Promise<ReadonlyMap<string, string>> {
+    return (this.deps.ciRuns?.() ?? Promise.resolve(new Map<string, string>())).catch(() => new Map<string, string>());
   }
 
   /** The setup checks, kept for HEALTH_TTL_MS unless `refresh`; the Now and Health views share them. */
@@ -775,14 +783,22 @@ function workerLink(ref: string, rows: readonly SessionRow[]): RelatedLink {
     : { kind: "worker-session", label: "Worker session", missing: "no worker running" };
 }
 
-/** A Needs-you item's links for a ticket: its track, issue, worker session and PR; only the track when it names no ticket. */
-function ticketNeedRelated(track: string, ticket: string | undefined, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>, pr?: string): RelatedLink[] {
+/** A ticket's failed CI run on its PR's current head: one entry when `runs` holds a URL for it, none otherwise; anything but a github.com https URL is never an href. */
+function ciRunEntry(ticket: string, runs: ReadonlyMap<string, string>): RelatedLink[] {
+  const href = runs.get(ticket.toLowerCase());
+  if (href === undefined) return [];
+  return [href.startsWith("https://github.com/") ? link("ci-run", "CI run", href) : { kind: "ci-run", label: "CI run", missing: "not a GitHub Actions run" }];
+}
+
+/** A Needs-you item's links for a ticket: its track, issue, worker session, PR and failed CI run; only the track when it names no ticket. */
+function ticketNeedRelated(track: string, ticket: string | undefined, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>, runs: ReadonlyMap<string, string>, pr?: string): RelatedLink[] {
   if (ticket === undefined) return [refLink("track", track, "Track")];
   return [
     refLink("track", track, "Track"),
     refLink("ticket", ticket, "Ticket"),
     workerLink(ticket, rows),
     pr !== undefined ? prLink(pr, "no PR known to Klyro") : pullLink(ticket, pulls, "no PR known to Klyro"),
+    ...ciRunEntry(ticket, runs),
   ];
 }
 
@@ -803,8 +819,8 @@ function withSessionRelated(rows: readonly SessionRow[], pulls: ReadonlyMap<stri
   return rows.map((row) => ({ ...row, related: sessionRelated(row, rows, pulls) }));
 }
 
-/** Puts each card's related links on it, in new board objects: its track, its issue, its worker session and its PR. */
-function withRelated(board: TrackBoard, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>): TrackBoard {
+/** Puts each card's related links on it, in new board objects: its track, its issue, its worker session, its PR and its failed CI run. */
+function withRelated(board: TrackBoard, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>, runs: ReadonlyMap<string, string>): TrackBoard {
   const columns: Record<TicketStatusName, readonly TicketCard[]> = { ...board.columns };
   for (const status of TICKET_STATUSES) {
     columns[status] = board.columns[status].map((card): TicketCard => {
@@ -813,6 +829,7 @@ function withRelated(board: TrackBoard, rows: readonly SessionRow[], pulls: Read
         link("ticket", card.ref, card.url),
         workerLink(card.ref, rows),
         changeLink(card, status, pulls),
+        ...ciRunEntry(card.ref, runs),
       ];
       return { ...card, related };
     });

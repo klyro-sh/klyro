@@ -22,6 +22,7 @@ import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
 import { ClerkStateStore, healthStalls } from "./pipeline/state.js";
 import { liveWaits, RunnerWaitsStore } from "./pipeline/waits.js";
+import { ciRunLinks } from "./pipeline/ci-runs.js";
 import { Workspaces } from "./sessions/git.js";
 import { SessionRegistry } from "./sessions/registry.js";
 import { SessionRestore } from "./sessions/restore.js";
@@ -272,6 +273,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       }
       return pulls;
     },
+    ciRuns: () => ciRunLinks(deps.paths.stateDir, clerkStateStore(deps)),
     reviewDetail: async (pr) => {
       github ??= signIn(deps);
       // A failed sign-in is tried again on the next view.

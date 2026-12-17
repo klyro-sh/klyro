@@ -27,6 +27,7 @@ import { type TrackFacts, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
 import { MACOS_JOB, runnerLess } from "./macos-rerun.js";
+import { ciRunHref, type CiRunFound, CiRunStore } from "./ci-runs.js";
 import { marksFor } from "../tracker/marks.js";
 import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-guard.js";
@@ -127,8 +128,8 @@ export function errorReason(error: unknown): string {
  */
 const MANAGER_LISTENING: ReadonlySet<string> = new Set(["working", "idle", "quiet", "retrying"]);
 
-/** What the macOS re-run says about `ci-failed`: hold it this run, or send it, with the second-loss detail when there is one. */
-type MacosOutcome = { readonly kind: "wait" } | { readonly kind: "send"; readonly detail?: string };
+/** What the macOS re-run says about `ci-failed`: hold it this run, or send it, with the second-loss detail when there is one and the run it read on this call when it read one. */
+type MacosOutcome = { readonly kind: "wait" } | { readonly kind: "send"; readonly detail?: string; readonly run?: CiRun };
 const WAIT: MacosOutcome = { kind: "wait" };
 const SEND: MacosOutcome = { kind: "send" };
 
@@ -299,6 +300,8 @@ export class Clerk {
     let readAll = viewer !== undefined;
     /** What the stall watchdog needs of each track read this run, keyed by the lowercased track. */
     const facts = new Map<string, TrackFacts>();
+    /** The CI runs each track's run found, written to ci-runs.json once at the end. */
+    const ciRuns: CiRunFound[] = [];
     for (const entry of entries) {
       if (viewer === undefined) break;
       const name = formatTicketRef(entry.ref);
@@ -368,6 +371,7 @@ export class Clerk {
         // Kept in the outbox: the next run writes them before anything else.
         report.notes.push(`${name}: events could not be written (${(error as Error).message}); retried next run`);
       }
+      ciRuns.push(...run.ciRunsFound);
     }
     // A PR held, made a draft, retargeted or closed was not waiting on review this run:
     // its wait starts over when it comes back, so it is never reported at once.
@@ -382,6 +386,14 @@ export class Clerk {
     // Stalled sessions: local inputs and this run's reads only, so it runs when GitHub cannot be reached.
     const watched = entries.map((e) => ({ name: formatTicketRef(e.ref), paused: e.switches.paused }));
     await watchStalls(this.deps, state, report, left, watched, facts, told);
+    if (this.deps.dryRun !== true && ciRuns.length > 0) {
+      try {
+        await new CiRunStore({ stateDir: this.deps.stateDir }).record(ciRuns, this.deps.clock.now());
+      } catch (error) {
+        // The error code only: its message names a path on this machine.
+        report.notes.push(`ci-runs.json could not be written (${(error as NodeJS.ErrnoException).code ?? "error"}); those CI runs get no link`);
+      }
+    }
     if (this.deps.dryRun !== true) await this.deps.state.write(state, this.deps.clock.now());
     return report;
   }
@@ -626,6 +638,8 @@ export class TrackRun {
   readonly reviewWaits = new Set<string>();
   /** The tickets, lowercased, whose linked PRs this run read and put on record (an open PR, or none). */
   readonly pullsRead = new Set<string>();
+  /** The failed CI runs this run sent ci-failed for, with a run URL; the clerk writes them to ci-runs.json once the run ends. */
+  readonly ciRunsFound: CiRunFound[] = [];
   private readonly pending: Array<{ key: string; event: NewEvent }> = [];
   /** Each ticket's brief, read at most once per run and shared by the ships, scenario, risk and acceptance checks; a failed read fails them all. */
   private readonly briefs = new Map<string, ReturnType<TrackService["readBrief"]>>();
@@ -847,14 +861,15 @@ export class TrackRun {
       if (this.state.sent[`ci-failed:${atHead}`] === undefined) {
         this.report.notes.push(`${pr}: its ci.yml run has not completed in ${MACOS_WAIT_MS / 60_000} minutes; ci-failed sent without waiting longer`);
       }
-      return SEND;
+      return { kind: "send", run };
     }
     this.state.sent[readKey] = this.now;
-    if (run === undefined || !runnerLess(run.jobs)) return SEND;
+    if (run === undefined) return SEND;
+    if (!runnerLess(run.jobs)) return { kind: "send", run };
     const sha = pull.headSha.slice(0, 7);
     if (attempt === 2) {
       const job = run.jobs.find((j) => j.name === MACOS_JOB);
-      return { kind: "send", detail: `${pr}: ${MACOS_JOB} got no runner twice on ${sha}; the clerk re-ran it once. Run: ${run.url}; job: ${job?.url ?? ""}` };
+      return { kind: "send", detail: `${pr}: ${MACOS_JOB} got no runner twice on ${sha}; the clerk re-ran it once. Run: ${run.url}; job: ${job?.url ?? ""}`, run };
     }
     this.act(`re-run ${MACOS_JOB} on ${pr} at ${sha} (no runner)`);
     if (this.dry) return WAIT;
@@ -862,7 +877,7 @@ export class TrackRun {
       await rerun(pull.ref, run.id);
     } catch (error) {
       this.report.notes.push(`${pr}: the macOS re-run failed (${errorReason(error)})`);
-      return SEND;
+      return { kind: "send", run };
     }
     this.state.sent[rerunKey] = this.now;
     await this.save();
@@ -913,7 +928,10 @@ export class TrackRun {
       const macos = await this.macosRerun(pr, atHead, pull);
       if (macos.kind === "send") {
         this.state.sent[checksDoneKey(pr, pull.headSha)] ??= this.now;
-        this.emit(`ci-failed:${atHead}`, { type: "ci-failed", ticket: t, pr, detail: macos.detail ?? `${pr}: checks failed on ${pull.headSha.slice(0, 7)}` });
+        const sent = this.emit(`ci-failed:${atHead}`, { type: "ci-failed", ticket: t, pr, detail: macos.detail ?? `${pr}: checks failed on ${pull.headSha.slice(0, 7)}` });
+        // Only the run read for this send, and only an Actions run of the PR's own repo: the event's detail text is never read for a URL.
+        const url = sent && macos.run !== undefined ? ciRunHref(macos.run.url, pr) : undefined;
+        if (url !== undefined) this.ciRunsFound.push({ ticket: t, run: { pr, head: pull.headSha, url, at: this.now } });
       }
     }
     // Keyed by the newest writer's changes-requested review seen too, so a new one on the same head wakes the worker again.

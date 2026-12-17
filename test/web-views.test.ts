@@ -83,6 +83,7 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
   let extraChecks: HealthCheck[] = [];
   let holds: () => ReadonlyMap<string, string | undefined> = () => new Map();
   let pulls: () => ReadonlyMap<string, string> = () => new Map();
+  let runs: () => ReadonlyMap<string, string> = () => new Map();
   let eventsFail = false;
   let settled = false;
   let next: () => TrackView = () =>
@@ -123,6 +124,7 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
     waits: async () => liveWaits(waits(), watchdog),
     mergeHolds: async () => holds(),
     openPulls: async () => pulls(),
+    ciRuns: async () => runs(),
     ...(options.reviewDetail !== undefined ? { reviewDetail: options.reviewDetail } : {}),
   });
   return {
@@ -142,6 +144,11 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
     failOpenPulls: () =>
       (pulls = () => {
         throw new Error("clerk.json could not be read");
+      }),
+    setCiRuns: (entries: ReadonlyArray<readonly [string, string]>) => (runs = () => new Map(entries)),
+    failCiRuns: () =>
+      (runs = () => {
+        throw new Error("ci-runs.json could not be read");
       }),
     failEvents: () => (eventsFail = true),
     views,
@@ -1556,6 +1563,74 @@ describe("Findings: related links", () => {
       expect(related).toEqual([own, { kind: "track", label: "Track", missing: "not a ticket ref" }, { kind: "ticket", label: "Ticket", missing: "not a ticket ref" }]);
       const text = JSON.stringify(related);
       for (const bad of ["javascript:", "evil.example", "/Users/", "../"]) expect(text).not.toContain(bad);
+    }
+  });
+});
+
+describe("Now view: CI run links", () => {
+  const RUN = { kind: "ci-run", label: "CI run", href: "https://github.com/o/r/actions/runs/7" };
+  const allRelated = (now: Awaited<ReturnType<WebViews["now"]>>) => [
+    ...now.tracks.flatMap((t) => Object.values(t.columns).flatMap((cards) => cards.flatMap((c) => c.related ?? []))),
+    ...now.needsYou.flatMap((n) => n.related ?? []),
+  ];
+
+  it("links a ticket card to its failed CI run, last, and only the ticket that has one", async () => {
+    const w = await world();
+    w.setSessions([session("klyro-worker-o-r-5", "worker", "o/r#5", "running")]);
+    w.setOpenPulls([["o/r#5", "o/r#15"]]);
+    w.setCiRuns([["o/r#5", "https://github.com/o/r/actions/runs/7"]]);
+    const now = await w.views.now();
+    const card = now.tracks[0]?.columns.review.find((c) => c.ref === "o/r#5");
+    expect(card?.related).toEqual([
+      { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+      { kind: "ticket", label: "o/r#5", href: "https://github.com/o/r/issues/5" },
+      { kind: "worker-session", label: "klyro-worker-o-r-5", href: "/sessions?session=klyro-worker-o-r-5" },
+      { kind: "change", label: "o/r#15", href: "https://github.com/o/r/pull/15" },
+      RUN,
+    ]);
+    const other = now.tracks[0]?.columns.ready.find((c) => c.ref === "o/r#2");
+    expect(other).toBeDefined();
+    expect(other?.related?.some((r) => r.kind === "ci-run")).toBe(false);
+    expect(() => nowSchema.parse(now)).not.toThrow();
+  });
+
+  it("links a ticket's Needs-you items to its failed CI run", async () => {
+    const w = await world();
+    await w.store.post(sampleDecision({ id: "cache" }));
+    w.setCiRuns([
+      ["o/r#2", "https://github.com/o/r/actions/runs/7"],
+      ["o/r#5", "https://github.com/o/r/actions/runs/8"],
+    ]);
+    const now = await w.views.now();
+    expect(now.needsYou.find((n) => n.text === "Decision: Which cache should the CLI use?")?.related).toEqual([
+      { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+      { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" },
+      { kind: "worker-session", label: "Worker session", missing: "no worker running" },
+      { kind: "change", label: "PR", missing: "no PR known to Klyro" },
+      RUN,
+      { kind: "decision", label: "cache", href: "/decisions?id=cache" },
+    ]);
+    expect(now.needsYou.find((n) => n.text === "o/r#5: two status labels")?.related?.at(-1)).toEqual({ kind: "ci-run", label: "CI run", href: "https://github.com/o/r/actions/runs/8" });
+  });
+
+  it("answers with no CI run link when the runs cannot be read", async () => {
+    const w = await world();
+    w.setOpenPulls([["o/r#5", "o/r#15"]]);
+    w.failCiRuns();
+    const now = await w.views.now();
+    expect(allRelated(now).some((r) => r.kind === "ci-run")).toBe(false);
+    expect(() => nowSchema.parse(now)).not.toThrow();
+  });
+
+  it("never turns a value that is not a github.com https URL into a link", async () => {
+    for (const value of ["/Users/someone/.local/state/klyro/ci-runs.json", "javascript:alert(1)", "https://github.com.evil.example/o/r/actions/runs/7", "//evil.example/x"]) {
+      const w = await world();
+      w.setCiRuns([["o/r#5", value]]);
+      const now = await w.views.now();
+      const card = now.tracks[0]?.columns.review.find((c) => c.ref === "o/r#5");
+      expect(card?.related?.at(-1), value).toEqual({ kind: "ci-run", label: "CI run", missing: "not a GitHub Actions run" });
+      const text = JSON.stringify(now);
+      for (const bad of ["/Users/", "javascript:", "evil.example"]) expect(text, value).not.toContain(bad);
     }
   });
 });
