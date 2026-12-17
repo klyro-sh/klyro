@@ -65,7 +65,9 @@ describe("Claude Code's delivery", () => {
     const runtime = resolveRuntime(parseConfig({}), "claude-code");
     expect(runtime.delivery).toBe(CLAUDE_CODE_DELIVERY);
     expect(runtime.delivery.rulesAppendix).toBe("claude-code.md");
+    expect(runtime.delivery.usesPlugin).toBe(true);
     const off = resolveRuntime(parseConfig({ runtimes: { "claude-code": { kind: "claude-code", plugin: false } } }), "claude-code");
+    expect(off.delivery.usesPlugin).toBe(false);
     const input = { pluginDir: PLUGIN, stateDir: await tempDir(), bin: "/b", agents: [], overrides: new Map() };
     expect(await off.delivery.plan(input)).toEqual({ pluginDir: null, generated: false });
     expect(await off.delivery.prepare({ ...input, inUse: [], now: 0 })).toEqual({ pluginDir: null });

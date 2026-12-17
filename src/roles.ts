@@ -1,11 +1,11 @@
 import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { AGENT_MODELS, type KlyroConfig } from "./config.js";
+import { frontmatter } from "./agent-frontmatter.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { configRuntimeOf, helperAgentChoices, runtimeChoices, sessionRoleRuntime } from "./runtimes/catalog.js";
 import { RoleError } from "./role-error.js";
 import { resolveRuntime, roleRuntime } from "./runtimes/index.js";
-import { frontmatter } from "./runtimes/claude-code/plugin.js";
 import { additionsBlock, effectivePrompt, type RoleView, type RolesView } from "./web/shared.js";
 
 export { additionsBlock, effectivePrompt };

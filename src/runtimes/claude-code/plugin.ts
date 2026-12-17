@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmod, cp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { ensurePrivateDir, isNotFound } from "../../fsutil.js";
+import { frontmatter } from "../../agent-frontmatter.js";
 import { RoleError } from "../../role-error.js";
 import { additionsBlock } from "../../web/shared.js";
 import type { DeliveryAgent, DeliveryInput, DeliveryOverride, RuntimeDelivery } from "../types.js";
@@ -98,6 +99,7 @@ export async function buildRolePlugin(input: DeliveryInput & { readonly inUse?: 
 
 /** Claude Code's delivery: the plugin above, with the rules appendix of src/runtimes/claude-code/rules.ts. Its start-context cap, CLAUDE_CODE_CONTEXT_LIMIT there, is applied by the SessionStart hook. */
 export const CLAUDE_CODE_DELIVERY: RuntimeDelivery = {
+  usesPlugin: true,
   rulesAppendix: CLAUDE_CODE_RULES_APPENDIX,
   plan: async (input) => {
     const target = await rolePluginTarget(input);
@@ -108,6 +110,7 @@ export const CLAUDE_CODE_DELIVERY: RuntimeDelivery = {
 
 /** A runtime with `plugin: false` loads no plugin, so its sessions get none: the start context and rules still come from the runtime's appendix. */
 export const CLAUDE_CODE_NO_PLUGIN_DELIVERY: RuntimeDelivery = {
+  usesPlugin: false,
   rulesAppendix: CLAUDE_CODE_RULES_APPENDIX,
   plan: async () => ({ pluginDir: null, generated: false }),
   prepare: async () => ({ pluginDir: null }),
@@ -188,10 +191,6 @@ async function rewriteAgent(path: string, name: string, override: DeliveryOverri
   await writeFile(path, text);
 }
 
-/** The frontmatter between the leading `---` lines, without them; `readAgents` (src/roles.ts) reads agent files with it too. */
-export function frontmatter(text: string): string | undefined {
-  return /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text)?.[1];
-}
 
 async function prune(root: string, keep: ReadonlySet<string>, now: number): Promise<void> {
   for (const entry of await readdir(root)) {

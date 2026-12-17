@@ -252,6 +252,12 @@ export interface DeliveryInput {
 
 /** How a runtime delivers a role's rules and helpers to a session (SPEC "AI runtime": deliver the role's rules). */
 export interface RuntimeDelivery {
+  /**
+   * Whether sessions on this runtime load a plugin folder. When false, `plan`
+   * and `prepare` return no folder, and a caller reads no helper agents or
+   * additions to build their input.
+   */
+  readonly usesPlugin: boolean;
   /** The file under `plugin/rules/` appended to the shared rules for this runtime, or null. */
   readonly rulesAppendix: string | null;
   /** What a session would load, writing nothing; `generated` when that is a copy Klyro builds. */

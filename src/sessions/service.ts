@@ -653,7 +653,7 @@ export class SessionService {
     const runtime = resolveRuntime(config, runtimeId);
     let plugin: string | null = null;
     // A runtime that loads no plugin reads no helper agents, as before the delivery seam.
-    if (runtime.plugin && deps.pluginDir !== undefined) {
+    if (runtime.delivery.usesPlugin && deps.pluginDir !== undefined) {
       if (deps.roles === undefined) plugin = deps.pluginDir;
       else {
         plugin = (await runtime.delivery.plan(await this.deliveryInput(deps.pluginDir, deps.roles))).pluginDir;
@@ -815,7 +815,7 @@ export class SessionService {
   private async plugin(runtime: KnownRuntime): Promise<string | null> {
     const { pluginDir, roles } = this.deps;
     // A runtime that loads no plugin reads no helper agents, as before the delivery seam.
-    if (!runtime.plugin || pluginDir === undefined) return null;
+    if (!runtime.delivery.usesPlugin || pluginDir === undefined) return null;
     if (roles === undefined) return pluginDir;
     const inUse = (await this.deps.registry.list()).flatMap((r) => (r.plugin !== undefined ? [r.plugin] : []));
     try {
