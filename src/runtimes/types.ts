@@ -8,7 +8,6 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
  */
 
 import type { Runner } from "../exec.js";
-import type { NamedKey } from "../sessions/tmux.js";
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
 export const RUNTIME_KINDS = ["claude-code"] as const;
@@ -107,6 +106,10 @@ export interface TrustProblem {
   /** Only on (g) when the cursor was expected on the trust option and is on `No, exit` alone. */
   readonly cursorStillOnNo?: true;
 }
+
+/** The only key names tmux's `sendNamedKey` presses, and so the only keys a runtime's trust prompt may name. */
+export const NAMED_KEYS = ["Down", "Enter"] as const;
+export type NamedKey = (typeof NAMED_KEYS)[number];
 
 /** Reads a runtime's folder-trust prompt and names the keys that answer it. */
 export interface TrustPromptReader {

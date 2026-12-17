@@ -84,26 +84,33 @@ function screenHits(path: string, text: string): string[] {
   );
 }
 
-/** Files outside src/runtimes/ that may import from src/runtimes/claude-code/: config.ts reads the kind's settings schema and defaults. */
-const IMPORT_ALLOWED = new Set(["src/config.ts"]);
+/**
+ * Claude Code's screen and folder-trust modules: outside src/runtimes/, code
+ * reads a screen only through the role's runtime's `ScreenReader`
+ * (`screenReaderFor`, `DEFAULT_SCREEN_READER`). The hook adapter
+ * (`claude-code/hooks.ts`, klyro-sh/klyro#258) has its own rules below.
+ */
+const SCREEN_MODULE = /from\s+["'][^"']*runtimes\/claude-code\/(screen|trust-prompt)\.js["']/;
 
-/** The lines of `text` that import from src/runtimes/claude-code/, as `<path>:<line>`, unless the file may. */
+/** The lines of `text` that import Claude Code's screen or trust-prompt module, as `<path>:<line>`, outside src/runtimes/. */
 function importHits(path: string, text: string): string[] {
-  if (path.startsWith("src/runtimes/") || IMPORT_ALLOWED.has(path)) return [];
-  return text.split("\n").flatMap((line, i) => (!isComment(line) && /from\s+["'][^"']*runtimes\/claude-code\//.test(line) ? [`${path}:${i + 1}`] : []));
+  if (path.startsWith("src/runtimes/")) return [];
+  return text.split("\n").flatMap((line, i) => (!isComment(line) && SCREEN_MODULE.test(line) ? [`${path}:${i + 1}`] : []));
 }
 
-describe("only the runtime registry reaches into src/runtimes/claude-code/", () => {
-  it("is imported outside src/runtimes/ only by src/config.ts", async () => {
+describe("Claude Code's screen modules stay behind the runtime seam", () => {
+  it("are imported only under src/runtimes/", async () => {
     const hits: string[] = [];
     for (const file of await sources(join(ROOT, "src"))) hits.push(...importHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
     expect(hits).toEqual([]);
   });
 
-  it("fails on an import of the runtime's module from the pipeline, and passes the registry and config", () => {
+  it("fails on an import of the screen or trust-prompt module from outside, and passes the registry and other claude-code modules", () => {
     expect(importHits("src/pipeline/trust.ts", 'import { NO_OPTION } from "../runtimes/claude-code/trust-prompt.js";')).toEqual(["src/pipeline/trust.ts:1"]);
-    expect(importHits("src/runtimes/index.ts", 'import { claudeCodeRuntime } from "./claude-code/index.js";')).toEqual([]);
+    expect(importHits("src/commands/sessions.ts", 'import { peekText } from "../runtimes/claude-code/screen.js";')).toEqual(["src/commands/sessions.ts:1"]);
+    expect(importHits("src/runtimes/index.ts", 'import { CLAUDE_CODE_SCREEN } from "./claude-code/screen.js";')).toEqual([]);
     expect(importHits("src/config.ts", 'import { CLAUDE_CODE_DEFAULTS } from "./runtimes/claude-code/index.js";')).toEqual([]);
+    expect(importHits("src/plugin/guard-hook.ts", 'import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";')).toEqual([]);
   });
 });
 
