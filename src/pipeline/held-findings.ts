@@ -433,13 +433,12 @@ export class HeldFindings {
         this.run.note(`${id}: finding ${findingId} has no thread on ${pr}; the accept is tried next run`);
         return;
       }
-      if (thread.mention !== signed) {
+      if (thread.newestOutcome !== undefined && SETTLED_OUTCOMES.has(thread.newestOutcome)) {
+        this.run.note(`${id}: finding ${findingId} is already ${thread.newestOutcome}; nothing posted`);
+      } else if (thread.mention !== signed) {
         // The command goes only to the reviewer the owner signed for, never to one the thread names since.
         this.run.note(`${id}: finding ${findingId}'s thread names ${thread.mention}, not the ${signed ?? "reviewer"} you signed for; nothing posted`);
         return;
-      }
-      if (thread.newestOutcome !== undefined && SETTLED_OUTCOMES.has(thread.newestOutcome)) {
-        this.run.note(`${id}: finding ${findingId} is already ${thread.newestOutcome}; nothing posted`);
       } else {
         this.run.act(`post the accept for finding ${findingId} on ${pr} (${id})`);
         try {

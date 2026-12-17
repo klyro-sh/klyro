@@ -495,6 +495,16 @@ describe("the clerk and held findings", () => {
     expect(signedMention((await w.store.get(id)).posted)).toBe("@klyro-worker-bee");
   });
 
+  it("still records a settled finding whose thread names another reviewer", async () => {
+    const w = await world();
+    const id = await w.answered("accept");
+    w.t.read = read([root({ body: rootBody().replace("@klyro-worker-bee", "@someone-else") }), contest(1), outcome("upheld", 2), outcome("accepted", 3)]);
+    await w.run();
+    expect(w.t.comments).toEqual([]);
+    expect(w.t.writes).toHaveLength(1);
+    expect(w.t.writes[0]).toContain(`\`${id}\``);
+  });
+
   it("posts an accept answered on an older head once the PR has a new head", async () => {
     const w = await world();
     const id = await w.answered("accept");
