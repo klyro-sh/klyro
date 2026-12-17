@@ -149,5 +149,9 @@ export const githubRefs: RefCodec = {
     const { owner, repo } = parts(key);
     return `${match[1]}/${match[2]}`.toLowerCase() === `${owner}/${repo}`.toLowerCase() ? url : undefined;
   },
-  hostRunUrl: (url) => (RUN_URL.test(url) ? url : undefined),
+  hostRunUrl: (url) => {
+    const match = RUN_URL.exec(url);
+    // "." and ".." are not repository names: a URL with them would leave the run page.
+    return match !== null && validName(match[1] ?? "") && validName(match[2] ?? "") ? url : undefined;
+  },
 };

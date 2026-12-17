@@ -1631,7 +1631,7 @@ describe("Now view: CI run links", () => {
   });
 
   it("never turns a value that is not a github.com https URL into a link", async () => {
-    for (const value of ["/Users/someone/.local/state/klyro/ci-runs.json", "javascript:alert(1)", "https://github.com.evil.example/o/r/actions/runs/7", "//evil.example/x"]) {
+    for (const value of ["/Users/someone/.local/state/klyro/ci-runs.json", "javascript:alert(1)", "https://github.com.evil.example/o/r/actions/runs/7", "//evil.example/x", "https://github.com/../r/actions/runs/7", "https://github.com/o/./actions/runs/7"]) {
       const w = await world();
       w.setCiRuns([["o/r#5", value]]);
       const now = await w.views.now();
