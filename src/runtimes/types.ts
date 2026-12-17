@@ -146,7 +146,7 @@ export interface SecurityPolicy {
   readonly remoteControl: RemoteControl;
   /** Null when `sessions.sandbox.enabled` is off or there is no sandbox host; otherwise every deny rule, in order. */
   readonly rules: readonly DenyRule[] | null;
-  /** Null unless the worker's OS sandbox is on. */
+  /** Null unless the worker's OS sandbox is on; never set while `rules` is null (a renderer refuses that). */
   readonly sandbox: SandboxPolicy | null;
 }
 

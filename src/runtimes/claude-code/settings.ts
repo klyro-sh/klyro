@@ -127,10 +127,17 @@ function baseSettings({ autoCompactPercent, remoteControl }: SecurityPolicy): Re
   };
 }
 
-/** The settings JSON passed to `claude --settings` for one session. Key and list order are part of its hash. */
+/**
+ * The settings JSON passed to `claude --settings` for one session. Key and list order are part of its hash.
+ * Throws on a policy with an OS sandbox and no deny rules: the sandbox block would be left out while the
+ * launch record, which reads `policy.sandbox`, says the sandbox is on. `buildSecurityPolicy` never builds one.
+ */
 export function renderClaudeSettings(policy: SecurityPolicy): Record<string, unknown> {
   const base = baseSettings(policy);
-  if (policy.rules === null) return base;
+  if (policy.rules === null) {
+    if (policy.sandbox !== null) throw new Error("A session security policy with an OS sandbox needs its deny rules; Klyro built an inconsistent policy.");
+    return base;
+  }
   const deny = policy.rules.map(denyRule);
   const sandbox = policy.sandbox;
   if (sandbox === null) return { permissions: { deny }, ...base };

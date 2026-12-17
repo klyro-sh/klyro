@@ -99,6 +99,13 @@ describe("Claude Code's rendered settings", () => {
     const config = { sessions: { network: { allow: ["example.com", "*.example.org"] }, sandbox: { writable: ["~/.cache/extra", "/opt/extra"] } } };
     matchesBaseCommit("extras", await sessionSettingsJson(deps(config, host(true)), "w", "worker"));
   });
+
+  it("refuse a policy with an OS sandbox and no deny rules, rather than drop the sandbox", () => {
+    const sandbox = { writable: [], allowedHosts: [], outsideCommands: [], failIfUnavailable: true };
+    const policy = { role: "worker", autoCompactPercent: null, remoteControl: "owner", rules: null, sandbox } as const;
+    expect(() => renderClaudeSettings(policy)).toThrow(/OS sandbox needs its deny rules/);
+    expect(renderClaudeSettings({ ...policy, sandbox: null })).not.toHaveProperty("sandbox");
+  });
 });
 
 describe("credential paths", () => {
