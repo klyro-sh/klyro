@@ -799,9 +799,10 @@ export class SessionService {
     }
   }
 
-  /** What a runtime's delivery reads, for the launch and the launch-record check alike: the shipped helper agents and the owner's change to each. */
   /**
-   * The delivery's input, read only when the delivery calls for it. With no
+   * What a runtime's delivery reads, for the launch and the launch-record check
+   * alike: the shipped helper agents and the owner's change to each. It is read
+   * only when the delivery calls for it. With no
    * `roles` (no config folder) there is no helper-agent change, so the
    * delivery keeps the shipped plugin and nothing is read.
    */
