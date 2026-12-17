@@ -368,7 +368,7 @@ export class WebViews {
           kind: "ticket",
           text: `${e.text} (raised ${duration(now - e.at)} ago).`,
           ...(link !== undefined ? { link } : {}),
-          related: ticketNeedRelated(e.track, e.ticket, rows, pulls, pull === undefined ? undefined : formatChangeRef(pull)),
+          related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, pull === undefined ? undefined : formatChangeRef(pull)),
         });
         continue;
       }
