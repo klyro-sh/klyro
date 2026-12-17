@@ -1,6 +1,7 @@
 import { appendBudget } from "../github/budget.js";
 import { configFileIn, type Env } from "../paths.js";
-import { type GuardContext, type GuardInput, ghCallCounts, ghReadCount, guardBash, guardFile } from "./hooks.js";
+import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
+import { type GuardContext, ghCallCounts, ghReadCount, guardBash, guardFile } from "./hooks.js";
 
 /** What the budget step needs, loaded only for a command with a gh read. */
 export interface BudgetGuardModule {
@@ -43,26 +44,23 @@ export async function runGuardHook(
   now: () => number = Date.now,
   loadBudget: BudgetLoader = loadBudgetGuard,
 ): Promise<string> {
-  const input = parseJson(stdin);
-  const context = guardContext(env, input, stateDir, configDir);
+  const event = CLAUDE_CODE_HOOKS.event(hook, stdin);
+  if (event?.kind !== "tool-call") return "";
+  const context = guardContext(env, event.cwd, stateDir, configDir);
   let reason: string | undefined;
-  if (hook === "guard-bash") {
-    const command = typeof input.tool_input?.command === "string" ? input.tool_input.command : "";
+  if (event.tool === "shell") {
+    const command = event.command ?? "";
     // The sandbox ignores this retry already (allowUnsandboxedCommands: false); refused here too, with the reason.
     reason =
-      input.tool_input?.dangerouslyDisableSandbox === true
+      event.outsideSandbox === true
         ? "Klyro sessions never run a command outside the sandbox; run it inside, or ask your manager if it cannot work there."
         : guardBash(command, env.KLYRO_ROLE, context);
     if (reason === undefined) reason = await budgetReason(command, env, stateDir, configDir, now, loadBudget);
     if (reason === undefined) recordGhCalls(command, env, stateDir, now);
-  } else if (hook === "guard-file") {
-    const target = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
-    reason = typeof target === "string" ? guardFile(target, context) : undefined;
+  } else if (event.tool === "read" || event.tool === "write") {
+    reason = event.path !== undefined ? guardFile(event.path, context) : undefined;
   }
-  if (reason === undefined) return "";
-  return JSON.stringify({
-    hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `Klyro: ${reason}` },
-  });
+  return CLAUDE_CODE_HOOKS.reply(hook, reason === undefined ? { kind: "none" } : { kind: "deny", reason });
 }
 
 /**
@@ -102,22 +100,13 @@ function recordGhCalls(command: string, env: Env, stateDir: string, now: () => n
 }
 
 /** Paths the guard resolves against: the session's folder (KLYRO_ROOT), its current folder, home, state and config. */
-function guardContext(env: Env, input: Partial<GuardInput>, stateDir: string, configDir: string): GuardContext {
+function guardContext(env: Env, cwd: string | undefined, stateDir: string, configDir: string): GuardContext {
   const root = env.KLYRO_ROOT;
   return {
     ...(env.HOME !== undefined ? { home: env.HOME } : {}),
     stateDir,
     configDir,
     ...(root !== undefined && root !== "" ? { root } : {}),
-    ...(typeof input.cwd === "string" ? { cwd: input.cwd } : {}),
+    ...(cwd !== undefined ? { cwd } : {}),
   };
-}
-
-function parseJson(text: string): Partial<GuardInput> {
-  try {
-    const value: unknown = JSON.parse(text);
-    return typeof value === "object" && value !== null ? (value as Partial<GuardInput>) : {};
-  } catch {
-    return {};
-  }
 }

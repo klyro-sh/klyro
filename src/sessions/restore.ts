@@ -11,6 +11,7 @@ import { parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
 import { DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
 import type { TrackService } from "../tracks/service.js";
 import { parseTranscriptLine, projectFolderName } from "../transcripts.js";
+import { CLAUDE_OWNER_END_REASONS } from "../runtimes/claude-code/hooks.js";
 import { type ActivityRecord, readActivity } from "./activity.js";
 import { checkLaunchRecord, LAUNCH_MISMATCH, type LaunchRecord, launchRecordSchema } from "./launch-record.js";
 import type { SessionRecord } from "./registry.js";
@@ -79,15 +80,16 @@ export function restoreFile(stateDir: string): string {
 
 /**
  * Whether the session's last activity says the owner ended this run on
- * purpose: Claude Code's SessionEnd with reason `prompt_input_exit` or
- * `logout`, recorded at or after the run began. A record an earlier run left
- * never counts; a reboot gives `other` or no SessionEnd at all.
+ * purpose: a session end its runtime marked as the owner's, recorded at or
+ * after the run began. A record written before #258 has no such mark and is
+ * read through the runtime's reasons. A record an earlier run left never
+ * counts; a reboot ends no session on purpose.
  */
 export function endedOnPurpose(activity: ActivityRecord | undefined, startedAt: string): boolean {
   return (
     activity !== undefined &&
     activity.event === "session-end" &&
-    (activity.message === "prompt_input_exit" || activity.message === "logout") &&
+    (activity.endedByOwner ?? (activity.message !== undefined && CLAUDE_OWNER_END_REASONS.has(activity.message))) &&
     Date.parse(activity.at) >= Date.parse(startedAt)
   );
 }

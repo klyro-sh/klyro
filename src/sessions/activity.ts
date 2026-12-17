@@ -5,6 +5,8 @@ import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { lastEntryAt } from "../transcripts.js";
 import type { ActivityJson } from "../web/shared.js";
+import { CLAUDE_NOTIFICATION_NEEDS } from "../runtimes/claude-code/hooks.js";
+import type { NotificationNeed } from "../runtimes/types.js";
 import { API_ERROR_WORDS, API_ERRORS, type ApiErrorWord } from "./api-errors.js";
 
 /**
@@ -42,6 +44,7 @@ const recordSchema = z.object({
   /** A `start`'s SessionStart source: startup, resume, clear or compact. Missing on records written before Klyro kept it. */
   source: z.string().optional(),
   message: z.string().optional(),
+  /** A notification's need (permission, input, idle, other); a record written before #258 holds Claude Code's type, read through notificationNeed. */
   notificationType: z.string().optional(),
   /** A worker's open question: when it was asked, carried on later records until a typed message answers it. */
   askedAt: z.iso.datetime().optional(),
@@ -52,6 +55,8 @@ const recordSchema = z.object({
   runAt: z.iso.datetime().optional(),
   /** When Klyro sends the carry-on prompt; missing when it sends none. */
   retryAt: z.iso.datetime().optional(),
+  /** A session-end's: whether the owner ended the session on purpose. Missing on records written before #258. */
+  endedByOwner: z.boolean().optional(),
 });
 export type ActivityRecord = z.infer<typeof recordSchema>;
 
@@ -66,10 +71,18 @@ export const RECORD_TOLERANCE_MS = 15_000;
 /** A retry that has not resumed the session this long after it was due is not coming: the session is stalled. */
 export const RETRY_GRACE_MS = 2 * 60_000;
 
-/** Notification types that mean a permission dialog waits for a choice. */
-const PERMISSION_TYPES: ReadonlySet<string> = new Set(["permission_prompt"]);
-/** Notification types that mean the session waits for typed input or an answer. */
-const INPUT_TYPES: ReadonlySet<string> = new Set(["elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"]);
+const NOTIFICATION_NEEDS: ReadonlySet<string> = new Set<NotificationNeed>(["permission", "input", "idle", "other"]);
+
+/**
+ * A recorded notification type as a need: a need as it is, and a type a
+ * build before #258 wrote (Claude Code's own) through its mapping, so an old
+ * record reads the same. Anything else, and none, is `other`.
+ */
+export function notificationNeed(type: string | undefined): NotificationNeed {
+  if (type === undefined) return "other";
+  if (NOTIFICATION_NEEDS.has(type)) return type as NotificationNeed;
+  return (Object.hasOwn(CLAUDE_NOTIFICATION_NEEDS, type) ? CLAUDE_NOTIFICATION_NEEDS[type] : undefined) ?? "other";
+}
 
 export const ACTIVITY_STATES = [
   "working",
@@ -138,7 +151,13 @@ export interface ActivityInput {
   readonly event: ActivityEvent;
   readonly transcriptPath?: string;
   readonly message?: string;
-  readonly notificationType?: string;
+  /**
+   * A notification's need. Typed as a string so a type an older build wrote
+   * still records and reads; notificationNeed reads either.
+   */
+  readonly notificationType?: NotificationNeed | (string & {});
+  /** For a `session-end`: whether the owner ended the session on purpose. */
+  readonly endedByOwner?: boolean;
   /** For a `start`: the SessionStart source (startup, resume, clear or compact). */
   readonly source?: string;
   /** Set for a `stop-failure`; times as epoch milliseconds. */
@@ -180,7 +199,7 @@ export async function recordActivity(stateDir: string, session: string, input: A
     input.event === "notification" &&
     (previous.event === "stop-failure"
       ? !asksForSomething(input.notificationType)
-      : input.notificationType === "idle_prompt" && previous.event !== "start" && previous.event !== "prompt")
+      : notificationNeed(input.notificationType) === "idle" && previous.event !== "start" && previous.event !== "prompt")
   ) {
     record = { ...previous, ...path };
   } else if (input.event === "stop-failure" && input.failure !== undefined) {
@@ -203,6 +222,7 @@ export async function recordActivity(stateDir: string, session: string, input: A
       ...(input.message !== undefined && input.message !== "" ? { message: input.message.slice(0, 500) } : {}),
       ...(input.notificationType !== undefined ? { notificationType: input.notificationType } : {}),
       ...(input.source !== undefined ? { source: input.source } : {}),
+      ...(input.event === "session-end" && input.endedByOwner !== undefined ? { endedByOwner: input.endedByOwner } : {}),
       ...asking,
     };
   }
@@ -211,7 +231,8 @@ export async function recordActivity(stateDir: string, session: string, input: A
 }
 
 function asksForSomething(notificationType: string | undefined): boolean {
-  return notificationType !== undefined && (PERMISSION_TYPES.has(notificationType) || INPUT_TYPES.has(notificationType));
+  const need = notificationNeed(notificationType);
+  return need === "permission" || need === "input";
 }
 
 /**
@@ -340,12 +361,12 @@ export function deriveActivity(input: DeriveInput): SessionActivity {
   if (current && record !== undefined && recordAt !== undefined) {
     switch (record.event) {
       case "notification": {
-        const type = record.notificationType ?? "";
+        const need = notificationNeed(record.notificationType);
         // A permission prompt counts only while the screen shows its menu (handled above):
         // with no menu it was answered, and the tool it allowed may run a long time.
-        if (PERMISSION_TYPES.has(type)) break;
-        if (INPUT_TYPES.has(type)) return { state: "waiting-input", since: recordAt, ...detail };
-        if (type === "idle_prompt") return { state: "idle", since: Math.min(lastWrite, recordAt) };
+        if (need === "permission") break;
+        if (need === "input") return { state: "waiting-input", since: recordAt, ...detail };
+        if (need === "idle") return { state: "idle", since: Math.min(lastWrite, recordAt) };
         break;
       }
       case "ask":

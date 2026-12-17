@@ -1,5 +1,6 @@
 import { type AgentRuntime, RUNTIME_CAPABILITIES } from "../types.js";
 import { claudeAsk, claudeLaunchArgs, claudeParseLaunchArgs, claudePromptArgs, claudeResumeArgs } from "./argv.js";
+import { CLAUDE_CODE_HOOKS } from "./hooks.js";
 
 export { CLAUDE_CODE_INHERITED_ENV_PREFIXES } from "./argv.js";
 
@@ -50,5 +51,7 @@ export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): Cla
     resumeArgs: claudeResumeArgs,
     ask: (run, input) => claudeAsk(command, run, input),
     launchOptions: () => ({ permissionMode }),
+    // Hook events (klyro-sh/klyro#258), in src/runtimes/claude-code/hooks.ts.
+    hooks: CLAUDE_CODE_HOOKS,
   };
 }

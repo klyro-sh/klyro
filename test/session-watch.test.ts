@@ -505,7 +505,7 @@ describe("activity hooks", () => {
       at: new Date(T0).toISOString(),
       transcriptPath: "/p/u.jsonl",
       message: "Claude needs your permission to use Bash",
-      notificationType: "permission_prompt",
+      notificationType: "permission",
     });
     expect(await k.run(["hook", "stop"], input({ stop_hook_active: false }))).toBe("");
     expect((await readActivity(k.paths.stateDir, "klyro-worker-a"))?.event).toBe("stop");

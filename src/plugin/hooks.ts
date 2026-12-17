@@ -58,18 +58,6 @@ export async function sessionStartContext(
   return text.length > CONTEXT_LIMIT ? `${text.slice(0, CONTEXT_LIMIT - 40)}\n\n(rules cut short at the size limit)` : text;
 }
 
-export interface GuardInput {
-  readonly tool_name?: string;
-  readonly tool_input?: {
-    readonly command?: unknown;
-    readonly dangerouslyDisableSandbox?: unknown;
-    readonly file_path?: unknown;
-    readonly notebook_path?: unknown;
-  };
-  /** The session's current folder, as Claude Code sends it to every hook. */
-  readonly cwd?: unknown;
-}
-
 /** Where the guard resolves paths: the owner's home, Klyro's state, and the folder the session started in. */
 export interface GuardContext {
   readonly home?: string;

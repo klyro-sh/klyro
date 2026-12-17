@@ -1,7 +1,10 @@
 /**
- * What Claude Code's StopFailure hook calls an API error, and what Klyro does
- * about each. Klyro stores, shows and sends only these words and texts, never
- * the error's own text, which could hold a secret or instructions.
+ * Klyro's words for an API error that ended a turn, and what Klyro does about
+ * each. Each runtime maps its own error codes to these words (Claude Code's
+ * StopFailure codes: `claudeApiError` in src/runtimes/claude-code/hooks.ts,
+ * whose codes these words are named after). Klyro stores, shows and sends
+ * only these words and texts, never the error's own text, which could hold a
+ * secret or instructions.
  */
 
 export type ApiErrorGroup = "retried" | "owner" | "not-retried";
@@ -36,9 +39,3 @@ export const API_ERRORS = {
 
 export type ApiErrorWord = keyof typeof API_ERRORS;
 export const API_ERROR_WORDS = Object.keys(API_ERRORS) as [ApiErrorWord, ...ApiErrorWord[]];
-
-/** The hook's `error` as one of Klyro's words: `unknown` when it is missing, `other` when Klyro does not know it. */
-export function apiErrorWord(error: unknown): ApiErrorWord {
-  if (typeof error !== "string") return "unknown";
-  return API_ERROR_WORDS.find((word) => word === error) ?? "other";
-}

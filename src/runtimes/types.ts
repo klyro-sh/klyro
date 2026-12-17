@@ -1,3 +1,5 @@
+import type { ApiErrorWord } from "../sessions/api-errors.js";
+
 /**
  * The AI runtime seam (SPEC "AI runtime"): what runs every session, helper
  * agent and one-shot model call. Claude Code is the only kind; each later
@@ -36,6 +38,43 @@ export interface AgentRuntime extends RuntimeCommandLines {
   readonly capabilities: ReadonlySet<RuntimeCapability>;
   /** The CLI it runs: a name on PATH or an absolute path. */
   readonly command: string;
+  /** Reads its hook calls as Klyro's events and writes Klyro's replies in its own shape. */
+  readonly hooks: HookAdapter;
+}
+
+// Hook events (klyro-sh/klyro#258): what a runtime's hooks tell Klyro, and what Klyro answers, in Klyro's own words.
+
+/** What a session needs from the person at the screen when it shows a notification. */
+export type NotificationNeed = "permission" | "input" | "idle" | "other";
+
+/** One hook call, in Klyro's words: what the session did or is about to do. */
+export type HookEvent =
+  | { kind: "start"; source?: "startup" | "resume" | "clear" | "compact"; transcriptPath?: string }
+  | { kind: "prompt"; text: string; transcriptPath?: string }
+  | { kind: "notification"; need: NotificationNeed; message?: string; transcriptPath?: string }
+  | { kind: "stop"; transcriptPath?: string }
+  | { kind: "stop-failure"; error: ApiErrorWord; fromHelper: boolean; transcriptPath?: string }
+  | { kind: "session-end"; byOwner: boolean; reason?: string; transcriptPath?: string }
+  | {
+      kind: "tool-call";
+      tool: "shell" | "read" | "write" | "ask-user";
+      command?: string;
+      outsideSandbox?: boolean;
+      path?: string;
+      question?: string;
+      cwd?: string;
+      transcriptPath?: string;
+    };
+
+/** What a hook answers: nothing, a refusal of the tool call, or context for the model. */
+export type HookReply = { kind: "none" } | { kind: "deny"; reason: string } | { kind: "context"; text: string };
+
+/** Turns a runtime's hook input into a HookEvent and a HookReply into its hook output. */
+export interface HookAdapter {
+  /** The event a `klyro hook <hook>` call's stdin describes; never throws. Unreadable stdin gives the event with every optional field missing, as today. */
+  event(hook: string, stdin: string): HookEvent | undefined;
+  /** What the hook prints for a reply; "" for `none`. */
+  reply(hook: string, reply: HookReply): string;
 }
 
 // Command lines (klyro-sh/klyro#256): a session's start and resume, and the one-shot ask.

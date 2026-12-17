@@ -4,7 +4,8 @@ import type { LockOptions } from "../lock.js";
 import type { Env, KlyroPaths } from "../paths.js";
 import { detectPlatform, type Platform } from "../platform/index.js";
 import { readActivity, recordActivity } from "../sessions/activity.js";
-import { API_ERRORS, type ApiErrorWord, apiErrorWord } from "../sessions/api-errors.js";
+import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
+import { API_ERRORS, type ApiErrorWord } from "../sessions/api-errors.js";
 import { type Failure, FAILURE_RUN_MS, RETRY_WAITS_MS, readFailures, updateFailures } from "../sessions/failures.js";
 
 /** Starts the process that sends the carry-on prompt once the retry is due. */
@@ -46,17 +47,12 @@ function sessionLauncher(deps: LauncherDeps, command: "carry-on" | "resume-wait"
 export async function runStopFailureHook(env: Env, stdin: string, stateDir: string, now: number, launch: CarryOnLauncher, lock?: LockOptions): Promise<void> {
   const session = env.KLYRO_SESSION;
   if (session === undefined || session === "") return;
-  let input: Record<string, unknown> = {};
-  try {
-    const value: unknown = JSON.parse(stdin);
-    if (typeof value === "object" && value !== null) input = value as Record<string, unknown>;
-  } catch {
-    // Unreadable input counts as an unknown error.
-  }
+  // Unreadable input counts as an unknown error.
+  const event = CLAUDE_CODE_HOOKS.event("stop-failure", stdin);
   // A subagent's failure: its parent's turn goes on.
-  if (input.agent_id !== undefined) return;
+  if (event?.kind !== "stop-failure" || event.fromHelper) return;
   try {
-    await recordFailure({ session, stateDir, now, launch, lock, error: apiErrorWord(input.error), transcriptPath: input.transcript_path });
+    await recordFailure({ session, stateDir, now, launch, lock, error: event.error, transcriptPath: event.transcriptPath });
   } catch {
     // The portal then shows the transcript's age alone.
   }
@@ -70,7 +66,7 @@ async function recordFailure(f: {
   /** How to wait for the lock on failures.json; tests replace it. */
   readonly lock: LockOptions | undefined;
   readonly error: ApiErrorWord;
-  readonly transcriptPath: unknown;
+  readonly transcriptPath: string | undefined;
 }): Promise<void> {
   const { session, stateDir, now, error } = f;
   // A worker that asked its manager resumes on the answer, not on a retry.
@@ -105,7 +101,7 @@ async function recordFailure(f: {
       session,
       {
         event: "stop-failure",
-        ...(typeof f.transcriptPath === "string" ? { transcriptPath: f.transcriptPath } : {}),
+        ...(f.transcriptPath !== undefined ? { transcriptPath: f.transcriptPath } : {}),
         failure: { error, retries, runAt: run[0]?.at ?? now, ...(due !== undefined ? { retryAt: due } : {}) },
       },
       now,

@@ -1,4 +1,6 @@
 import type { Env } from "../paths.js";
+import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
+import type { HookEvent } from "../runtimes/types.js";
 import { type ActivityInput, recordActivity } from "../sessions/activity.js";
 import { clearFailures } from "../sessions/failures.js";
 import type { Clock } from "../clock.js";
@@ -10,23 +12,16 @@ import { onStop, updateWait, waitLock } from "../sessions/wait.js";
  */
 export const ACTIVITY_HOOKS: ReadonlySet<string> = new Set(["notification", "stop", "session-end"]);
 
-/** What a hook's stdin says, as an activity record; undefined for a hook that records nothing. */
-export function hookActivity(hook: string, input: Readonly<Record<string, unknown>>): ActivityInput | undefined {
-  const text = (key: string) => (typeof input[key] === "string" ? (input[key] as string) : undefined);
-  const transcript = text("transcript_path");
-  const path = transcript !== undefined ? { transcriptPath: transcript } : {};
-  switch (hook) {
-    case "notification": {
-      const message = text("message");
-      const type = text("notification_type");
-      return { event: "notification", ...path, ...(message !== undefined ? { message } : {}), ...(type !== undefined ? { notificationType: type } : {}) };
-    }
+/** A hook event as an activity record; undefined for an event that records nothing here. */
+export function hookActivity(event: HookEvent): ActivityInput | undefined {
+  const path = event.transcriptPath !== undefined ? { transcriptPath: event.transcriptPath } : {};
+  switch (event.kind) {
+    case "notification":
+      return { event: "notification", ...path, ...(event.message !== undefined ? { message: event.message } : {}), notificationType: event.need };
     case "stop":
       return { event: "stop", ...path };
-    case "session-end": {
-      const reason = text("reason");
-      return { event: "session-end", ...path, ...(reason !== undefined ? { message: reason } : {}) };
-    }
+    case "session-end":
+      return { event: "session-end", ...path, ...(event.reason !== undefined ? { message: event.reason } : {}), endedByOwner: event.byOwner };
     default:
       return undefined;
   }
@@ -40,14 +35,9 @@ export async function runActivityHook(hook: string, env: Env, stdin: string, sta
   const now = clock.now();
   const session = env.KLYRO_SESSION;
   if (session === undefined || session === "") return;
-  let input: Record<string, unknown> = {};
-  try {
-    const value: unknown = JSON.parse(stdin);
-    if (typeof value === "object" && value !== null) input = value as Record<string, unknown>;
-  } catch {
-    // unreadable input still records the event
-  }
-  const activity = hookActivity(hook, input);
+  // Unreadable input still records the event.
+  const event = ACTIVITY_HOOKS.has(hook) ? CLAUDE_CODE_HOOKS.event(hook, stdin) : undefined;
+  const activity = event !== undefined ? hookActivity(event) : undefined;
   if (activity === undefined) return;
   try {
     await recordActivity(stateDir, session, activity, now);
