@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { SETTINGS_DEFAULTS } from "./views/settings/test-defaults";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DecisionViewJson, NowView, RoleChoices, RolesView, SettingsView, UpdatesView } from "../../src/web/shared";
 import type { ConfigView, HealthView, RemoteView } from "../../src/web/shared-admin";
@@ -900,16 +901,8 @@ const settingsView: SettingsView = {
   },
   tracks: [{ ref: "o/r#1", switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true } }],
   log: [],
-  defaults: {
-    config: {
-      maxWorkingSessions: "3", timeZone: "UTC", awayHours: "null",
-      "sessions.manager.model": "null", "sessions.manager.effort": "null", "sessions.manager.autoCompactPercent": "50", "sessions.manager.remoteControl": "owner",
-      "sessions.worker.model": "null", "sessions.worker.effort": "null", "sessions.worker.autoCompactPercent": "null", "sessions.worker.remoteControl": "off",
-      "sessions.worker.small.model": "null", "sessions.worker.small.effort": "null",
-      "sessions.triage.model": "null", "sessions.triage.effort": "null", "sessions.triage.autoCompactPercent": "null", "sessions.triage.remoteControl": "off",
-    },
-    switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true },
-  },
+  defaults: SETTINGS_DEFAULTS,
+
 };
 
 describe("Settings", () => {

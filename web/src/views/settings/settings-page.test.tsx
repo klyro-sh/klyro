@@ -7,6 +7,7 @@ import type { RemoteView } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { AREAS } from "./areas";
+import { SETTINGS_DEFAULTS } from "./test-defaults";
 import { confirmed, settingLabel } from "./SettingRow";
 
 interface Call {
@@ -65,28 +66,7 @@ const settingsView: SettingsView = {
   },
   tracks: [{ ref: "o/r#1", switches: SWITCHES }],
   log: [],
-  defaults: {
-    config: {
-      maxWorkingSessions: "3",
-      timeZone: "UTC",
-      awayHours: "null",
-      "sessions.manager.model": "null",
-      "sessions.manager.effort": "null",
-      "sessions.manager.autoCompactPercent": "50",
-      "sessions.manager.remoteControl": "owner",
-      "sessions.worker.model": "null",
-      "sessions.worker.effort": "null",
-      "sessions.worker.autoCompactPercent": "null",
-      "sessions.worker.remoteControl": "off",
-      "sessions.worker.small.model": "null",
-      "sessions.worker.small.effort": "null",
-      "sessions.triage.model": "null",
-      "sessions.triage.effort": "null",
-      "sessions.triage.autoCompactPercent": "null",
-      "sessions.triage.remoteControl": "off",
-    },
-    switches: SWITCHES,
-  },
+  defaults: SETTINGS_DEFAULTS,
 };
 const rolesView: RolesView = {
   roles: [{ name: "klyro-lookup", kind: "agent", model: null, shippedModel: "haiku", tools: "Read", choices: { ...CHOICES, acceptsOtherModels: false }, shipped: "You run one lookup.", additions: "" }],
