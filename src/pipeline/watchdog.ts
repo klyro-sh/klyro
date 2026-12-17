@@ -61,8 +61,6 @@ export interface StallInput {
   readonly waiting: number;
   /** The session's runtime's screen reader; unset, Claude Code's (`DEFAULT_SCREEN_READER`). */
   readonly reader?: ScreenReader;
-  /** The session's runtime's display name; unset, `Claude Code`. */
-  readonly runtimeName?: string;
 }
 
 const GH_LOGIN = /gh auth login|HTTP 401: Bad credentials|No GitHub token: set GITHUB_TOKEN/;
@@ -340,7 +338,7 @@ class Watchdog {
     // Read only for a session that should be working and is not.
     const screen = await this.deps.sessions.readScreen(record.name, { styles: true });
     const { reader, runtimeName } = this.screenFor(role);
-    const stall = classifyStall({ ...input, screen, reader, runtimeName });
+    const stall = classifyStall({ ...input, screen, reader });
     if (stall === undefined) return;
     kept.add(key);
     const head = stall.cause === "api-error" ? (activity.failure !== undefined ? String(activity.failure.runAt) : undefined) : ticket?.pull?.head;

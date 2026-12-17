@@ -2245,7 +2245,7 @@ describe("stall watchdog with the role's runtime's screen reader", () => {
 
   it("names a usage limit by the reader's answer, and the owner text by the runtime's name", async () => {
     const reader = stub({ usageLimit: () => true });
-    const input: StallInput = { ...base, activity: act("stalled", { failure: { retries: 0, runAt: 1, ownerOnly: false } }), screen: "API Error: 529", reader, runtimeName: "Other AI" };
+    const input: StallInput = { ...base, activity: act("stalled", { failure: { retries: 0, runAt: 1, ownerOnly: false } }), screen: "API Error: 529", reader };
     expect(classifyStall(input)).toEqual({ cause: "usage-limit", ownerOnly: true });
     expect(needsYouText("usage-limit", WORKER, 15, "Other AI")).toBe(
       `${WORKER} stopped at the Other AI usage limit, first seen 15 min ago; once it resets, open its terminal and tell it to carry on`,
