@@ -568,7 +568,8 @@ async function checkDisk(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
 /** The ignored folders and files that keep worktrees most often, with how many each keeps; at most 3. */
 function ignoredText(kept: readonly { readonly ignored?: readonly string[] | undefined }[]): string {
   const counts = new Map<string, number>();
-  for (const k of kept) for (const name of k.ignored ?? []) counts.set(name, (counts.get(name) ?? 0) + 1);
+  // The janitor ends a capped list with "<n> more"; that is a count, not a name.
+  for (const k of kept) for (const name of k.ignored ?? []) if (!/^\d+ more$/.test(name)) counts.set(name, (counts.get(name) ?? 0) + 1);
   const top = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3);
   const rest = counts.size - top.length;
   return `${top.map(([name, n]) => `${safeText(name)} in ${n}`).join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`;

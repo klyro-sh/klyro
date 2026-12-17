@@ -43,6 +43,9 @@ const DU_ONE_MS = 5 * 60_000;
 /** Where a fetched PR head is kept in Klyro's clone; never a branch or a remote ref. */
 const PULL_REFS = "refs/klyro/pull";
 
+/** Ignored names saved per kept worktree; the rest are one "<n> more" entry. */
+const IGNORED_SAVED = 20;
+
 const keptSchema = z.strictObject({
   path: z.string(),
   /** The ticket, as `owner/repo#n` in lower case. */
@@ -265,7 +268,7 @@ export class Janitor {
     const after = this.deps.config.reportKeptAfterDays * 86_400_000;
     for (const c of folders) {
       const since = kept.waiting.get(c.session);
-      if (since !== undefined && this.now - since > after) await this.keep(report, c, undefined, WAITING_REASON, undefined, undefined, since);
+      if (since !== undefined && this.now - since > after) await this.keep(report, c, undefined, WAITING_REASON, { waitingSince: since });
     }
     // Only folders the janitor may act on are looked at or measured; a live, waiting or working one is left be.
     const inspected = folders.filter((c) => !kept.names.has(c.session) && !isWorking(clerk, c.ticket));
@@ -276,7 +279,7 @@ export class Janitor {
       const info = clerk.tickets[c.ticket];
       const bytes = sizes.get(c.path);
       const keep = (reason: string, trusted?: Trusted, head?: string, ignored?: readonly string[]) =>
-        this.keep(report, c, bytes, reason, trusted, head, undefined, ignored);
+        this.keep(report, c, bytes, reason, { trusted, head, ignored });
       if (info === undefined) {
         await keep("its ticket is not on a track Klyro reads, so the janitor cannot tell whether it is still needed");
         continue;
@@ -393,10 +396,7 @@ export class Janitor {
     c: Candidate,
     bytes: number | undefined,
     reason: string,
-    trusted?: Trusted,
-    head?: string,
-    waitingSince?: number,
-    ignored?: readonly string[],
+    { trusted, head, waitingSince, ignored }: { trusted?: Trusted | undefined; head?: string | undefined; waitingSince?: number | undefined; ignored?: readonly string[] | undefined } = {},
   ): Promise<void> {
     const times = [c.path, ...(trusted !== undefined ? [join(trusted.admin, "index"), join(trusted.admin, "logs", "HEAD")] : [])];
     const untouchedSince = waitingSince ?? Math.max(0, ...(await Promise.all(times.map((p) => stat(p).then((s) => s.mtimeMs, () => 0)))));
@@ -452,7 +452,9 @@ export class Janitor {
     const withHead = head !== "" ? { head } : {};
     if (changed > 0) return { reason: `${changed} uncommitted change${changed === 1 ? "" : "s"}`, ...withHead };
     if (local.length > 0) {
-      const ignored = [...new Set(local.map((l) => l.split("/")[0] + (l.includes("/") ? "/" : "")))];
+      const names = [...new Set(local.map((l) => l.split("/")[0] + (l.includes("/") ? "/" : "")))];
+      // A worker controls its worktree: at most IGNORED_SAVED names go into janitor.json, then a count.
+      const ignored = names.length > IGNORED_SAVED ? [...names.slice(0, IGNORED_SAVED), `${names.length - IGNORED_SAVED} more`] : names;
       return { reason: `local-only files: ${local.slice(0, 3).join(", ")}${local.length > 3 ? ` and ${local.length - 3} more` : ""}`, ignored, ...withHead };
     }
     if (head === "") return { reason: "git could not read its HEAD" };
