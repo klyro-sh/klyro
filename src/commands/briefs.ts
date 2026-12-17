@@ -243,7 +243,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       const state = await awayMode(deps).state();
       if (state.away) return deny(AWAY_ASK_REASON);
       // The question now waits on screen; the portal shows it until the transcript moves on.
-      await note(input, "ask", { message: input.question ?? "" });
+      await note(input, "ask", { message: input.tool === "ask-user" ? input.question : "" });
     });
 
   // bin.ts runs these four without loading the CLI; registered here too so `klyro hook --help` lists them.

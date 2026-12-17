@@ -49,10 +49,10 @@ export async function runGuardHook(
   const context = guardContext(env, event.cwd, stateDir, configDir);
   let reason: string | undefined;
   if (event.tool === "shell") {
-    const command = event.command ?? "";
+    const { command } = event;
     // The sandbox ignores this retry already (allowUnsandboxedCommands: false); refused here too, with the reason.
     reason =
-      event.outsideSandbox === true
+      event.outsideSandbox
         ? "Klyro sessions never run a command outside the sandbox; run it inside, or ask your manager if it cannot work there."
         : guardBash(command, env.KLYRO_ROLE, context);
     if (reason === undefined) reason = await budgetReason(command, env, stateDir, configDir, now, loadBudget);

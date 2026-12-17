@@ -55,16 +55,18 @@ export type HookEvent =
   | { kind: "stop"; transcriptPath?: string }
   | { kind: "stop-failure"; error: ApiErrorWord; fromHelper: boolean; transcriptPath?: string }
   | { kind: "session-end"; byOwner: boolean; reason?: string; transcriptPath?: string }
-  | {
-      kind: "tool-call";
-      tool: "shell" | "read" | "write" | "ask-user";
-      command?: string;
-      outsideSandbox?: boolean;
-      path?: string;
-      question?: string;
-      cwd?: string;
-      transcriptPath?: string;
-    };
+  | ToolCall;
+
+/**
+ * A tool the session is about to run, one shape per tool so each carries its
+ * own input: a shell command (and whether it asks to leave the sandbox), a
+ * file path (missing when the call names none), or a question.
+ */
+export type ToolCall = { kind: "tool-call"; cwd?: string; transcriptPath?: string } & (
+  | { tool: "shell"; command: string; outsideSandbox: boolean }
+  | { tool: "read" | "write"; path?: string }
+  | { tool: "ask-user"; question: string }
+);
 
 /** What a hook answers: nothing, a refusal of the tool call, or context for the model. */
 export type HookReply = { kind: "none" } | { kind: "deny"; reason: string } | { kind: "context"; text: string };

@@ -6,6 +6,7 @@ import { parseConfig } from "../src/config.js";
 import { runGuardHook } from "../src/plugin/guard-hook.js";
 import { CLAUDE_CODE_HOOKS, claudeApiError } from "../src/runtimes/claude-code/hooks.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
+import type { ToolCall } from "../src/runtimes/types.js";
 import { deriveActivity, notificationNeed, readActivity, recordActivity, type ActivityRecord } from "../src/sessions/activity.js";
 import { endedOnPurpose } from "../src/sessions/restore.js";
 import { runActivityHook } from "../src/plugin/activity-hook.js";
@@ -23,6 +24,15 @@ describe("Claude Code's hook adapter: events", () => {
       cwd: "/w",
     });
     expect(event("guard-bash", '{"tool_input":{"command":5}}')).toEqual({ kind: "tool-call", tool: "shell", command: "", outsideSandbox: false });
+  });
+
+  it("types each tool's own input, so an adapter cannot leave out a shell command or a question", () => {
+    // @ts-expect-error a shell call needs its command and outsideSandbox
+    const shell: ToolCall = { kind: "tool-call", tool: "shell" };
+    // @ts-expect-error an ask-user call needs its question
+    const ask: ToolCall = { kind: "tool-call", tool: "ask-user" };
+    const read: ToolCall = { kind: "tool-call", tool: "read" };
+    expect([shell.tool, ask.tool, read.tool]).toEqual(["shell", "ask-user", "read"]);
   });
 
   it("reads a file guard call as a read or a write, with the guard's path rule", () => {
