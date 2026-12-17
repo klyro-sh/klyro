@@ -15,7 +15,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { expectedShots, MAX_SHOT_BYTES, pickShots, readShotFile, SHOT_PATHS } from "./screenshots.ts";
+import { expectedShots, MAX_SHOT_BYTES, pickShots, readShotFile, SHOT_PATHS, shotProblem } from "./screenshots.ts";
 
 export interface FetchDeps {
   readonly root: string;
@@ -117,7 +117,11 @@ export async function fetchShots(deps: FetchDeps): Promise<void> {
     const target = join(deps.root, "web", "e2e", "screenshots");
     await mkdir(target, { recursive: true });
     for (const file of picked) {
-      await writeFile(join(target, file), await readShotFile(join(dir, file), MAX_SHOT_BYTES));
+      // The bytes written are checked again: the file could change between picking and copying.
+      const bytes = await readShotFile(join(dir, file), MAX_SHOT_BYTES);
+      const problem = shotProblem(file, bytes);
+      if (problem !== undefined) throw new Error(`webshots: ${file} changed after it was checked: ${problem}`);
+      await writeFile(join(target, file), bytes);
       deps.log(`webshots: wrote web/e2e/screenshots/${file}`);
     }
     deps.log(`webshots: ${picked.length} screenshot(s) from ${source}; commit web/e2e/screenshots/`);

@@ -39,6 +39,7 @@ interface ScreenshotsModule {
   summaryMarkdown(results: ReadonlyArray<{ name: string; outcome: Outcome; detail: string }>, chrome: string): string;
   pickShots(dir: string, names: readonly string[], maxBytes?: number): Promise<{ picked: string[]; refused: string[] }>;
   stableShot(take: () => Promise<Uint8Array>): Promise<{ shot: Uint8Array; stable: boolean }>;
+  shotProblem(entry: string, bytes: Uint8Array): string | undefined;
   staleShots(entries: readonly string[] | undefined, names: readonly string[]): string[];
   outFiles(name: string, outcome: Outcome): string[];
   unshotPaths(shotPaths: readonly string[], checked: readonly string[]): string[];
@@ -382,6 +383,12 @@ describe("picking screenshots from an artifact", () => {
     }
     expect(refused).toHaveLength(6);
     expect(refused.some((r) => r.includes(".expected.png") || r.includes(".diff.png"))).toBe(false);
+  });
+
+  it("checks the bytes it copies as it checks a picked file", () => {
+    expect(shots.shotProblem("now-dark-768.png", valid768)).toBeUndefined();
+    expect(shots.shotProblem("now-dark-360.png", valid768)).toBe("768px wide, not 360px");
+    expect(shots.shotProblem("now-dark-768.png", Buffer.from("not a png"))).toMatch(/not a PNG/);
   });
 
   it("refuses a file over the size limit", async () => {

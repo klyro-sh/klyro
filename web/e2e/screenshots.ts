@@ -128,6 +128,17 @@ function nameWidth(name: string): number {
   return Number(/-(\d+)$/.exec(name)?.[1] ?? Number.NaN);
 }
 
+/** Why `bytes` is not a usable `entry` (`<name>.png`): not a PNG, or not as wide as its name says; undefined when it is usable. */
+export function shotProblem(entry: string, bytes: Uint8Array): string | undefined {
+  try {
+    const image = decodePng(bytes);
+    const width = nameWidth(entry.slice(0, -".png".length));
+    return image.width === width ? undefined : `${image.width}px wide, not ${width}px`;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 /**
  * Reads one file without following a symlink, refusing anything but a regular
  * file of at most `maxBytes`.
@@ -171,15 +182,14 @@ export async function pickShots(dir: string, names: readonly string[], maxBytes 
       refused.push(`${entry}: larger than ${maxBytes} bytes`);
       continue;
     }
+    let problem: string | undefined;
     try {
-      const image = decodePng(await readShotFile(file, maxBytes));
-      const width = nameWidth(entry.slice(0, -".png".length));
-      if (image.width !== width) {
-        refused.push(`${entry}: ${image.width}px wide, not ${width}px`);
-        continue;
-      }
+      problem = shotProblem(entry, await readShotFile(file, maxBytes));
     } catch (error) {
-      refused.push(`${entry}: ${error instanceof Error ? error.message : String(error)}`);
+      problem = error instanceof Error ? error.message : String(error);
+    }
+    if (problem !== undefined) {
+      refused.push(`${entry}: ${problem}`);
       continue;
     }
     picked.push(entry);

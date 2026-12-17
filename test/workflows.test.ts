@@ -388,7 +388,8 @@ describe("the repository's workflows", () => {
       const root = readYamlSubset(readFileSync(new URL(file, WORKFLOWS), "utf8"));
       const triggers = triggersOf(root.entries.get("on"));
       expect(triggers, file).not.toContain("workflow_run");
-      const privileged = triggers.includes("pull_request_target") || triggers.includes("workflow_run");
+      // workflow_run is refused outright above, so pull_request_target is the privileged trigger left.
+      const privileged = triggers.includes("pull_request_target");
       const jobs = asMap(root.entries.get("jobs"));
       for (const [name, node] of jobs?.entries ?? []) {
         for (const step of stepsOf(asMap(node) ?? { kind: "map", entries: new Map() })) {
