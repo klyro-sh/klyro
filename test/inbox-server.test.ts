@@ -873,7 +873,14 @@ describe("API v1 on the localhost page", () => {
     const { api, configFile } = await serve();
     await writeFile(configFile, JSON.stringify({ timeZone: "UTC", sessions: { worker: { model: "opus", small: { model: "haiku" } } } }));
     const body = settingsSchema.parse((await api("/api/v1/settings")).body);
-    expect(body.settings.worker).toEqual({ model: "opus", effort: null, autoCompactPercent: null, remoteControl: "off", small: { model: "haiku", effort: null } });
+    expect(body.settings.worker).toEqual({
+      model: "opus",
+      effort: null,
+      autoCompactPercent: null,
+      remoteControl: "off",
+      choices: { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true },
+      small: { model: "haiku", effort: null },
+    });
   });
 
   it("sets and clears sessions.worker.small's model and effort, and only those", async () => {
