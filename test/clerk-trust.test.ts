@@ -37,7 +37,7 @@ const DAY = 24 * 60 * MIN;
 
 let fixture = "";
 beforeAll(async () => {
-  fixture = await readFile(join(import.meta.dirname, "fixtures", "trust-prompt-2.1.346.txt"), "utf8");
+  fixture = await readFile(join(import.meta.dirname, "fixtures", "claude-code", "trust-prompt-2.1.346.txt"), "utf8");
 });
 
 /** A fake tmux with one screen per session; `Down` moves the cursor to the trust option unless `stuck` is set. */

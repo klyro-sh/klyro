@@ -52,6 +52,64 @@ async function sources(dir: string): Promise<string[]> {
   return nested.flat();
 }
 
+/**
+ * Claude Code's own screen text (SPEC "AI runtime": read a session's state
+ * from its screen, and answer the folder-trust prompt): its prompts, menus,
+ * busy line, usage-limit and compaction texts, and its box glyphs, as a
+ * case-sensitive substring of a non-comment line. The last four are the
+ * glyphs U+276F and U+2500 and their escape texts as they appear in source.
+ */
+const SCREEN_STRINGS = [
+  "esc to interrupt", "Do you want to", "Enter to confirm", "I trust this folder", "Do you trust the files",
+  "Accessing workspace", "No, exit", "usage limit reached", "you've hit your", "limit will reset at",
+  "until auto-compact", "context low", "run /compact", "needs your permission", 'Try "',
+  "❯", "─", "\\u276f", "\\u2500",
+];
+
+/**
+ * The only exemption: src/pipeline/trust.ts's action and decision texts name
+ * Claude Code's trust option until klyro-sh/klyro#265, so its lines may
+ * contain "I trust this folder" and no other entry.
+ */
+const SCREEN_EXEMPT: Readonly<Record<string, readonly string[]>> = {
+  "src/pipeline/trust.ts": ["I trust this folder"],
+};
+
+/** The non-comment lines of `text` that hold Claude Code's screen text, as `<path>:<line> <entry>`, unless the file may. */
+function screenHits(path: string, text: string): string[] {
+  if (path.startsWith(OWN_FOLDER)) return [];
+  const exempt = SCREEN_EXEMPT[path] ?? [];
+  return text.split("\n").flatMap((line, i) =>
+    isComment(line) ? [] : SCREEN_STRINGS.filter((s) => !exempt.includes(s) && line.includes(s)).map((s) => `${path}:${i + 1} ${s}`),
+  );
+}
+
+describe("Claude Code's screen text stays behind the runtime seam", () => {
+  it("is named in src/ only under src/runtimes/claude-code/, and in src/pipeline/trust.ts only as the trust option", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) {
+      hits.push(...screenHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("fails on another entry in src/pipeline/trust.ts", () => {
+    expect(screenHits("src/pipeline/trust.ts", "const X = /esc to interrupt/;")).toEqual(["src/pipeline/trust.ts:1 esc to interrupt"]);
+  });
+
+  it("passes the same text in a comment, and the trust option in src/pipeline/trust.ts", () => {
+    expect(screenHits("src/pipeline/trust.ts", "// const X = /esc to interrupt/;\n * esc to interrupt")).toEqual([]);
+    expect(screenHits("src/pipeline/trust.ts", 'this.act(`press "Yes, I trust this folder"`);')).toEqual([]);
+    expect(screenHits("src/runtimes/claude-code/screen.ts", "const X = /esc to interrupt/;")).toEqual([]);
+  });
+
+  it("fails on the prompt glyph, and on its escape text, outside the runtime's folder", () => {
+    expect(screenHits("src/sessions/service.ts", "const mark = '❯';")).toEqual(["src/sessions/service.ts:1 ❯"]);
+    expect(screenHits("src/sessions/service.ts", "const RULE = /^\\u2500{10,}$/;")).toEqual(["src/sessions/service.ts:1 \\u2500"]);
+    expect(screenHits("src/pipeline/trust.ts", 'cursor: \'the cursor is not on "No, exit"\',')).toEqual(["src/pipeline/trust.ts:1 No, exit"]);
+  });
+});
+
 describe("the claude command stays behind the runtime seam", () => {
   it("is named in src/ only under src/runtimes/claude-code/ and the allowlist", async () => {
     const hits: string[] = [];

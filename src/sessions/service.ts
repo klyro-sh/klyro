@@ -10,12 +10,10 @@ import { additionsBlock, buildRolePlugin, checkAdditions, readAdditions, RoleErr
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { listTranscripts, projectFolderName } from "../transcripts.js";
-import { MENU_PROMPT, readTrustPrompt, TRUST_OPTION, type TrustProblem } from "./trust-prompt.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketPathSegments } from "../refs.js";
 import {
   activityFile,
   deriveActivity,
-  menuOptions,
   readActivity,
   SAFE_NAME,
   sessionDir,
@@ -24,11 +22,12 @@ import {
   transcriptWrittenAt,
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
-import { DEFAULT_RUNTIME_ID, type KnownRuntime, resolveRuntime, roleRuntime } from "../runtimes/index.js";
+import { DEFAULT_RUNTIME_ID, DEFAULT_SCREEN_READER, type KnownRuntime, resolveRuntime, roleRuntime, screenReaderFor } from "../runtimes/index.js";
+import type { ScreenReader, ScreenState, TrustProblem } from "../runtimes/types.js";
 import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { buildBaseSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
-import { boxShowsMenu, plainScreen, typedPromptText } from "./screen-redact.js";
+import { plainScreen } from "./screen-redact.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
 
 /** The one triage session's tmux name. */
@@ -44,16 +43,8 @@ export class SessionError extends Error {
 
 export type SessionState = "running" | "needs-trust" | "needs-attention" | "exited" | "gone";
 
-/**
- * Claude Code asks whether to trust each folder it has not seen,
- * and its default answer is "No, exit". Klyro answers it only through
- * `answerTrust`, from the owner's passkey-signed answer to the clerk's trust
- * decision or the owner's standing approval for the repository. Until then nothing is sent, so an Enter cannot pick the default.
- */
-const TRUST_PROMPT = /Yes, I trust this folder|Do you trust the files in this folder/;
-
-/** Said by every `answerTrust` failure after `Down` was sent. */
-export const CURSOR_MOVED = "the cursor may now be on Yes, I trust this folder; check it before pressing Enter";
+/** Said by every `answerTrust` failure after the key that moves the cursor to the trust option was sent. */
+export const CURSOR_MOVED = "the cursor may now be on the trust option; check it before pressing Enter";
 
 /** How long after `Down` `answerTrust` waits for the cursor to reach the trust option, and how often it looks. */
 const TRUST_POLL_MS = 2_000;
@@ -120,6 +111,8 @@ export interface SessionServiceDeps {
   readonly claudeProjectsDir?: string;
   /** The owner's home folder, for a `~/` path on a session's screen. */
   readonly home?: string;
+  /** The screen reader for a role's sessions; unset, each role's runtime's own (`screenReaderFor`). Tests pass stubs. */
+  readonly screens?: (role: Role) => ScreenReader;
 }
 
 /** What a trust answer was given for: one session instance and its folder. */
@@ -128,8 +121,6 @@ export interface TrustPromptTarget {
   readonly role: "worker" | "manager";
   readonly startedAt: string;
 }
-
-export { NO_OPTION, readTrustPrompt, TRUST_FOOTER, TRUST_HEADER, TRUST_OPTION, type TrustProblem } from "./trust-prompt.js";
 
 export interface RolesHost {
   /** Holds `prompts/<role>.md`. */
@@ -219,6 +210,16 @@ export interface StopOptions {
 /** Starts, lists, messages and stops Klyro's `claude` sessions under tmux. */
 export class SessionService {
   constructor(private readonly deps: SessionServiceDeps) {}
+
+  /** The screen reader for a role's sessions. */
+  private screenOf(role: Role): ScreenReader {
+    return this.deps.screens?.(role) ?? screenReaderFor(this.deps.config, role);
+  }
+
+  /** The name owner texts give a role's runtime, such as `Claude Code`. */
+  private displayNameOf(role: Role): string {
+    return resolveRuntime(this.deps.config, roleRuntime(this.deps.config, role)).displayName;
+  }
 
   /**
    * tmux reserves `.` and `:` in targets, so names keep to a plain set. The
@@ -343,8 +344,9 @@ export class SessionService {
       const screen = await this.deps.tmux.capture(v.record.name).catch(() => undefined);
       if (screen !== undefined) {
         read = true;
-        state = screenState(screen);
-        changedAt = await screenChangedAt(this.deps.stateDir, v.record.name, screen, now).catch(() => undefined);
+        const reader = this.screenOf(v.record.role);
+        state = sessionState(reader.state(screen));
+        changedAt = await screenChangedAt(this.deps.stateDir, v.record.name, screen, now, reader).catch(() => undefined);
       }
     }
     const record = await readActivity(this.deps.stateDir, v.record.name).catch(() => undefined);
@@ -381,6 +383,27 @@ export class SessionService {
     }
   }
 
+  /**
+   * The screen reader for the session named `nameOrRef`, or running that
+   * ticket or track, from the registry alone (no tmux): the role's runtime's
+   * reader, or Claude Code's when the registry names no single such session.
+   */
+  async screenReaderOf(nameOrRef: string): Promise<ScreenReader> {
+    const records = await this.deps.registry.list();
+    let record = records.find((r) => r.name === nameOrRef);
+    if (record === undefined) {
+      let ref: TicketRef | undefined;
+      try {
+        ref = parseTicketRef(nameOrRef);
+      } catch {
+        ref = undefined;
+      }
+      const matches = ref === undefined ? [] : records.filter((r) => r.role !== "triage" && sameTicket(parseTicketRef(r.ref), ref));
+      record = matches.length === 1 ? matches[0] : undefined;
+    }
+    return record === undefined ? DEFAULT_SCREEN_READER : this.screenOf(record.role);
+  }
+
   /** Finds a session by its name, or by the ticket or track it runs. */
   async find(nameOrRef: string): Promise<SessionView> {
     const all = await this.list();
@@ -405,12 +428,12 @@ export class SessionService {
     const session = await this.find(nameOrRef);
     if (session.state === "needs-trust") {
       throw new SessionError(
-        `${session.record.name} waits for you to trust its folder; \`klyro session attach ${session.record.name}\` and answer Claude Code's prompt first`,
+        `${session.record.name} waits for you to trust its folder; \`klyro session attach ${session.record.name}\` and answer ${this.displayNameOf(session.record.role)}'s prompt first`,
       );
     }
     if (session.state === "needs-attention") {
       throw new SessionError(
-        `${session.record.name} shows a Claude Code menu waiting for a choice; \`klyro session attach ${session.record.name}\` and answer it first`,
+        `${session.record.name} shows a ${this.displayNameOf(session.record.role)} menu waiting for a choice; \`klyro session attach ${session.record.name}\` and answer it first`,
       );
     }
     if (session.state !== "running") throw new SessionError(`${session.record.name} is ${session.state}; start it again first`);
@@ -434,10 +457,13 @@ export class SessionService {
     if (activity !== "idle" && activity !== "waiting-manager") throw new SessionError(`${name} is ${activity}; only an idle session is compacted`);
     // One read decides, right before the send: the screen shown now, not the one `find` saw.
     const screen = await this.deps.tmux.capture(name, undefined, { styles: true });
-    const state = screenState(plainScreen(screen));
-    if (state !== "running") throw new SessionError(`${name} shows a Claude Code menu or prompt waiting for a choice (${state}); nothing was typed`);
-    if (boxShowsMenu(screen)) throw new SessionError(`${name} shows a menu in its input box; nothing was typed`);
-    if (typedPromptText(screen) !== undefined) throw new SessionError(`${name} has text typed in its input box; nothing was typed`);
+    const reader = this.screenOf(session.record.role);
+    const state = sessionState(reader.state(plainScreen(screen)));
+    if (state !== "running") {
+      throw new SessionError(`${name} shows a ${this.displayNameOf(session.record.role)} menu or prompt waiting for a choice (${state}); nothing was typed`);
+    }
+    if (reader.boxShowsMenu(screen)) throw new SessionError(`${name} shows a menu in its input box; nothing was typed`);
+    if (reader.typedText(screen) !== undefined) throw new SessionError(`${name} has text typed in its input box; nothing was typed`);
     await recordSent(this.deps.stateDir, name, "/compact");
     await this.deps.tmux.send(name, "/compact");
     return session;
@@ -456,11 +482,12 @@ export class SessionService {
     if (session.state === "exited" || session.state === "gone") throw new SessionError(`${session.record.name} is ${session.state}`);
     // One read decides, right before the key: the menu shown now, not the one `find` saw.
     const screen = await this.deps.tmux.capture(session.record.name);
-    const state = screenState(screen);
+    const reader = this.screenOf(session.record.role);
+    const state = sessionState(reader.state(screen));
     if (state === "needs-trust") {
       throw new SessionError(`${session.record.name} waits for the owner to trust its folder; only the owner answers that`);
     }
-    const options = state === "needs-attention" ? menuOptions(screen) : [];
+    const options = state === "needs-attention" ? reader.menuOptions(screen) : [];
     if (options.length === 0) throw new SessionError(`${session.record.name} shows no menu that waits for a choice`);
     if (!options.includes(option)) {
       throw new SessionError(`${session.record.name}'s menu has no option ${option}; read it with \`klyro session peek ${session.record.name}\``);
@@ -489,7 +516,7 @@ export class SessionService {
     const screen = await this.deps.tmux.capture(session.record.name, lines, options);
     // Only a whole screen tells: a few lines from its bottom may miss the prompt.
     // A styled capture holds SGR codes, which can split the prompt's words.
-    if (lines === undefined && screenState(options?.styles === true ? plainScreen(screen) : screen) !== "needs-trust") {
+    if (lines === undefined && this.screenOf(session.record.role).state(options?.styles === true ? plainScreen(screen) : screen) !== "needs-trust") {
       const activity = await readActivity(this.deps.stateDir, session.record.name).catch(() => undefined);
       if (hadTurn(activity, session.record.startedAt)) await this.markLeftTrust(session.record);
     }
@@ -524,16 +551,19 @@ export class SessionService {
       add("c", `${name}'s screen cannot be read`);
       return problems;
     }
-    if (screenState(screen) !== "needs-trust") add("c", `${name} does not show the folder-trust prompt`);
-    for (const problem of readTrustPrompt(screen, expected.folder, this.deps.home ?? homedir(), cursorOn)) problems.push(problem);
+    const reader = this.screenOf(record.role);
+    if (reader.state(screen) !== "needs-trust") add("c", `${name} does not show the folder-trust prompt`);
+    for (const problem of reader.trust.read(screen, expected.folder, this.deps.home ?? homedir(), cursorOn)) problems.push(problem);
     return problems;
   }
 
   /**
-   * Answers the folder-trust prompt of `name` with "Yes, I trust this folder":
-   * once every check passes with the cursor on `No, exit`, it presses `Down`,
-   * waits until a capture passes every check with the cursor on the trust
-   * option, and presses `Enter` straight after it. The only code that answers
+   * Answers the folder-trust prompt of `name` with its trust option (Claude
+   * Code's "Yes, I trust this folder"): once every check passes with the
+   * cursor on the no option, it presses the role's runtime's `trust.keys.toTrust`
+   * (`Down` on Claude Code), waits until a capture passes every check with the
+   * cursor on the trust option, and presses `trust.keys.confirm` (`Enter`)
+   * straight after it. The only code that answers
    * the trust prompt; the clerk calls it on the owner's signed trust answer
    * (src/pipeline/trust.ts).
    */
@@ -545,15 +575,16 @@ export class SessionService {
     const clock = this.deps.clock;
     try {
       await withLock(join(this.deps.stateDir, `trust-${name}.lock`), { clock, waitMs: 0 }, async () => {
+        const trust = this.screenOf(expected.role).trust;
         const before = await this.trustProblems(name, expected, "no");
         if (before.length > 0) throw new SessionError(`${name}'s folder-trust prompt is not answered: ${before.map((p) => p.text).join("; ")}`);
-        await sendNamedKey(name, "Down");
+        await sendNamedKey(name, trust.keys.toTrust);
         const deadline = clock.now() + TRUST_POLL_MS;
         let first = true;
         for (;;) {
           if (!first) {
             if (clock.now() + TRUST_POLL_EVERY_MS > deadline) {
-              throw new SessionError(`${name}'s folder-trust prompt is not answered: (g) the cursor did not reach "${TRUST_OPTION}" in time; ${CURSOR_MOVED}`);
+              throw new SessionError(`${name}'s folder-trust prompt is not answered: (g) the cursor did not reach "${trust.option}" in time; ${CURSOR_MOVED}`);
             }
             await clock.sleep(TRUST_POLL_EVERY_MS);
           }
@@ -561,7 +592,7 @@ export class SessionService {
           const after = await this.trustProblems(name, expected, "trust");
           if (after.length === 0) {
             // No await between the passing capture and Enter.
-            await sendNamedKey(name, "Enter");
+            await sendNamedKey(name, trust.keys.confirm);
             return;
           }
           if (after.length === 1 && after[0]?.cursorStillOnNo === true) continue;
@@ -892,12 +923,9 @@ export class SessionService {
   }
 }
 
-/** What the bottom of a running session's screen says: a trust prompt, another menu, or neither. */
-function screenState(screen: string): SessionState {
-  const bottom = screen.trimEnd().split("\n").slice(-25).join("\n");
-  if (TRUST_PROMPT.test(bottom)) return "needs-trust";
-  if (MENU_PROMPT.test(bottom)) return "needs-attention";
-  return "running";
+/** A running session's state from what its screen shows: a menu waits on `needs-attention`. */
+function sessionState(state: ScreenState): SessionState {
+  return state === "menu" ? "needs-attention" : state;
 }
 
 /**

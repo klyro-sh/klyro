@@ -11,7 +11,6 @@ import {
   type ActivityRecord,
   activityFile,
   deriveActivity,
-  menuOptions,
   QUIET_MS,
   RECORD_TOLERANCE_MS,
   readActivity,
@@ -20,6 +19,7 @@ import {
   screenDigest,
   transcriptWrittenAt,
 } from "../src/sessions/activity.js";
+import { menuOptions } from "../src/runtimes/claude-code/screen.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService } from "../src/sessions/service.js";
 import type { TmuxSession } from "../src/sessions/tmux.js";

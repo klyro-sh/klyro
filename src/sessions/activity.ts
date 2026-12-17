@@ -3,6 +3,8 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
+import type { ScreenReader } from "../runtimes/types.js";
 import { lastEntryAt } from "../transcripts.js";
 import type { ActivityJson } from "../web/shared.js";
 import { CLAUDE_NOTIFICATION_NEEDS } from "../runtimes/claude-code/hooks.js";
@@ -260,14 +262,15 @@ export async function transcriptWrittenAt(path: string | undefined): Promise<num
 }
 
 /**
- * The screen with what changes while nothing happens taken out: the status
- * line ("esc to interrupt", its elapsed time and token count), digits and
+ * The screen with what changes while nothing happens taken out: the
+ * runtime's status line (`isStatusLine`; Claude Code's "esc to interrupt",
+ * its elapsed time and token count), digits and
  * spinner glyphs. What is left changes when the session prints something.
  */
-export function screenDigest(screen: string): string {
+export function screenDigest(screen: string, isStatusLine: (line: string) => boolean = DEFAULT_SCREEN_READER.statusLine): string {
   const kept = screen
     .split("\n")
-    .filter((line) => !/esc to interrupt/i.test(line))
+    .filter((line) => !isStatusLine(line))
     .map((line) => line.replace(/[^A-Za-z\s.,:;/_()[\]'"`-]/g, "").replace(/\s+/g, " ").trim())
     .filter((line) => line !== "")
     .join("\n");
@@ -281,9 +284,9 @@ const screenSchema = z.object({ digest: z.string(), changedAt: z.number().option
  * When the session's screen last changed, as far as Klyro saw: each look keeps
  * a digest of it. Undefined on the first look, which proves nothing yet.
  */
-export async function screenChangedAt(stateDir: string, session: string, screen: string, now: number): Promise<number | undefined> {
+export async function screenChangedAt(stateDir: string, session: string, screen: string, now: number, reader?: Pick<ScreenReader, "statusLine">): Promise<number | undefined> {
   const file = join(sessionDir(stateDir, session), "screen.json");
-  const digest = screenDigest(screen);
+  const digest = screenDigest(screen, reader?.statusLine);
   let kept: z.infer<typeof screenSchema> | undefined;
   try {
     const parsed = screenSchema.safeParse(JSON.parse(await readFile(file, "utf8")));
@@ -295,30 +298,6 @@ export async function screenChangedAt(stateDir: string, session: string, screen:
   const changedAt = kept === undefined ? undefined : now;
   await writeFileAtomic(file, `${JSON.stringify({ digest, ...(changedAt !== undefined ? { changedAt } : {}) })}\n`);
   return changedAt;
-}
-
-/**
- * The option numbers of the Claude Code menu at the bottom of a screen: the
- * last run of numbered lines in it that holds the `❯` cursor. A numbered list
- * in the session's own text has no cursor, so it never counts.
- */
-export function menuOptions(screen: string): number[] {
-  const lines = screen.trimEnd().split("\n").slice(-25);
-  let block: Array<{ n: number; cursor: boolean }> = [];
-  let last: typeof block = [];
-  for (const line of lines) {
-    const match = /^\s*(❯)?\s*(\d)\.\s/.exec(line);
-    if (match !== null) {
-      block.push({ n: Number(match[2]), cursor: match[1] !== undefined });
-      continue;
-    }
-    // A wrapped option's second line keeps the block going.
-    if (block.length > 0 && /^\s{3,}\S/.test(line)) continue;
-    if (block.some((b) => b.cursor)) last = block;
-    block = [];
-  }
-  if (block.some((b) => b.cursor)) last = block;
-  return last.map((b) => b.n);
 }
 
 export interface DeriveInput {

@@ -8,6 +8,7 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
  */
 
 import type { Runner } from "../exec.js";
+import type { NamedKey } from "../sessions/tmux.js";
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
 export const RUNTIME_KINDS = ["claude-code"] as const;
@@ -52,6 +53,11 @@ export interface AgentRuntime extends RuntimeCommandLines {
   readonly hooks: HookAdapter;
   /** Its models and effort levels (src/runtimes/catalog.ts). */
   readonly catalog: RuntimeCatalog;
+  // klyro-sh/klyro#257: the screen reader and the name owner texts use.
+  /** The name owner texts call it by, such as `Claude Code`. */
+  readonly displayName: string;
+  /** Reads a session's state off its terminal screen, and the folder-trust prompt. */
+  readonly screen: ScreenReader;
 }
 
 // Hook events (klyro-sh/klyro#258): what a runtime's hooks tell Klyro, and what Klyro answers, in Klyro's own words.
@@ -89,6 +95,55 @@ export interface HookAdapter {
   event(hook: string, stdin: string): HookEvent | undefined;
   /** What the hook prints for a reply; "" for `none`. */
   reply(hook: string, reply: HookReply): string;
+}
+
+/** What a running session's screen shows at its bottom: the folder-trust prompt, another menu, or neither. */
+export type ScreenState = "needs-trust" | "menu" | "running";
+
+/** One failed check of `trustProblems`; `text` names its letter. */
+export interface TrustProblem {
+  readonly check: "a" | "b" | "c" | "d" | "e" | "f" | "g";
+  readonly text: string;
+  /** Only on (g) when the cursor was expected on the trust option and is on `No, exit` alone. */
+  readonly cursorStillOnNo?: true;
+}
+
+/** Reads a runtime's folder-trust prompt and names the keys that answer it. */
+export interface TrustPromptReader {
+  /** Checks (d), (f) and (g) on one screen, as readTrustPrompt does today. */
+  read(screen: string, folder: string, home: string, cursorOn: "no" | "trust"): TrustProblem[];
+  /** The option that trusts the folder, as the screen shows it; used only in the (g) timeout text. */
+  readonly option: string;
+  /** The keys answerTrust presses: one to move the cursor to `option`, one to confirm. */
+  readonly keys: { readonly toTrust: NamedKey; readonly confirm: NamedKey };
+}
+
+/** Reads a runtime's terminal screen: pure text checks, no tmux and no files. */
+export interface ScreenReader {
+  /** What the bottom of a plain or styled screen shows. */
+  state(screen: string): ScreenState;
+  /** The option numbers of the menu at the bottom of the screen, or none. */
+  menuOptions(screen: string): number[];
+  /**
+   * The text typed and not sent in the input box (styled screen); never stored, shown or sent.
+   * Returns undefined only when the reader found the input box and it holds nothing typed.
+   * A reader that cannot tell returns a non-empty string, so every guarded path holds back.
+   * (The claude-code reader keeps today's undefined when it finds no box; see Accepted edge cases.)
+   */
+  typedText(screen: string): string | undefined;
+  /** Whether the input box shows a menu, not typed text. */
+  boxShowsMenu(screen: string): boolean;
+  /** The screen for `klyro session peek`, with hidden text in the input box left out. */
+  peek(screen: string): string;
+  /** Whether the bottom of the screen shows the runtime's permission dialog. */
+  permissionPrompt(bottom: string): boolean;
+  /** Whether the screen's last lines show the runtime's usage limit. */
+  usageLimit(tail: string): boolean;
+  /** Whether the screen's last lines show the runtime asking for a compaction. */
+  compactAsk(tail: string): boolean;
+  /** Whether one line is the runtime's busy status line, which changes while nothing happens. */
+  statusLine(line: string): boolean;
+  readonly trust: TrustPromptReader;
 }
 
 // Command lines (klyro-sh/klyro#256): a session's start and resume, and the one-shot ask.

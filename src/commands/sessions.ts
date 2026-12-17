@@ -12,7 +12,7 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
 import { type Role, SessionRegistry } from "../sessions/registry.js";
 import { SessionError, type SessionView } from "../sessions/service.js";
-import { peekText, typedPromptText } from "../sessions/screen-redact.js";
+import { screenReaderFor } from "../runtimes/index.js";
 import { activityText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import { COMPACT_DONE_LINE, compactWaitPending, readWait, recordWait, sendOnce, WAIT_KINDS, waitLock, type Wait, type WaitKind } from "../sessions/wait.js";
@@ -114,7 +114,10 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
       if (!Number.isInteger(lines) || lines < 1) throw new Error("--lines must be a whole number above 0");
       // The session's own output, read with its styles so dim suggestion text
       // in the input box is left out, then one line on what the box holds.
-      io.out(`${peekText(await (await service()).capture(name, lines, { styles: true }))}\n`);
+      // The session's role's runtime reads it, looked up without asking tmux again.
+      const svc = await service();
+      const screen = await svc.capture(name, lines, { styles: true });
+      io.out(`${(await svc.screenReaderOf(name)).peek(screen)}\n`);
     });
 
   session
@@ -205,7 +208,9 @@ async function resumeWait(deps: ContextDeps, name: string, at: number): Promise<
   if (activity?.event === "prompt" && Date.parse(activity.at) > wait.compactedAt) return;
   const service = await createSessionService(deps);
   const screen = await service.readScreen(name, { styles: true });
-  if (screen === undefined || typedPromptText(screen) !== undefined) return;
+  if (screen === undefined) return;
+  const { config } = await loadConfig(deps.paths.configFile);
+  if (screenReaderFor(config, "worker").typedText(screen) !== undefined) return;
   try {
     await sendOnce(deps.paths.stateDir, name, at, clock.now(), due, () => service.send(name, COMPACT_DONE_LINE), waitLock(clock));
   } catch (error) {

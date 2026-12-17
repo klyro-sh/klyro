@@ -1,6 +1,7 @@
 import { type AgentRuntime, RUNTIME_CAPABILITIES, type RuntimeCatalog } from "../types.js";
 import { claudeAsk, claudeLaunchArgs, claudeParseLaunchArgs, claudePromptArgs, claudeResumeArgs } from "./argv.js";
 import { CLAUDE_CODE_HOOKS } from "./hooks.js";
+import { CLAUDE_CODE_SCREEN } from "./screen.js";
 
 export { CLAUDE_CODE_INHERITED_ENV_PREFIXES } from "./argv.js";
 
@@ -61,5 +62,8 @@ export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): Cla
     launchOptions: () => ({ permissionMode }),
     // Hook events (klyro-sh/klyro#258), in src/runtimes/claude-code/hooks.ts.
     hooks: CLAUDE_CODE_HOOKS,
+    // klyro-sh/klyro#257: the screen reader and the name owner texts use.
+    displayName: "Claude Code",
+    screen: CLAUDE_CODE_SCREEN,
   };
 }

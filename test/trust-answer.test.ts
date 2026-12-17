@@ -5,7 +5,9 @@ import { parseConfig } from "../src/config.js";
 import { createSessionService } from "../src/context.js";
 import { resolvePaths } from "../src/paths.js";
 import { activityFile } from "../src/sessions/activity.js";
-import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
+import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
+import type { ScreenReader } from "../src/runtimes/types.js";
+import { type Role, SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { CURSOR_MOVED, SessionError, SessionService, type TmuxHost, type TrustPromptTarget } from "../src/sessions/service.js";
 import { type NamedKey, Tmux, type NewSessionOptions, type TmuxSession } from "../src/sessions/tmux.js";
 import { projectFolderName } from "../src/transcripts.js";
@@ -19,7 +21,7 @@ const ON_TRUST = "   No, exit\n ❯ Yes, I trust this folder";
 
 let raw: Record<string, string> = {};
 beforeAll(async () => {
-  raw = Object.fromEntries(await Promise.all(FIXTURES.map(async (f) => [f, await readFile(join(import.meta.dirname, "fixtures", f), "utf8")] as const)));
+  raw = Object.fromEntries(await Promise.all(FIXTURES.map(async (f) => [f, await readFile(join(import.meta.dirname, "fixtures", "claude-code", f), "utf8")] as const)));
 });
 
 /** A fake tmux that records every capture and key, and shows the screens it is given in turn (the last one again). */
@@ -59,7 +61,7 @@ class FakeTmux implements TmuxHost {
 
 const NAME = "klyro-worker-o-r-2-abcdef";
 
-async function setup(options: { fixture?: string; record?: Partial<SessionRecord> } = {}) {
+async function setup(options: { fixture?: string; record?: Partial<SessionRecord>; screens?: (role: Role) => ScreenReader } = {}) {
   const stateDir = await tempDir();
   const cwd = await tempDir();
   const projects = await tempDir();
@@ -69,10 +71,10 @@ async function setup(options: { fixture?: string; record?: Partial<SessionRecord
   const startedAt = new Date(clock.now() - 60_000).toISOString();
   await registry.put({ name: NAME, role: "worker", ref: "o/r#2", cwd, startedAt, ...options.record });
   tmux.sessions.set(NAME, { name: NAME, alive: true, createdAt: "" });
-  const svc = new SessionService({ tmux, workspaces: { ensureWorktree: async () => ({ repoDir: "", path: "", branch: "" }), removeWorktree: async () => {} }, registry, config: parseConfig({}), stateDir, clock, claudeProjectsDir: projects, home: "/home/owner" });
+  const svc = new SessionService({ tmux, workspaces: { ensureWorktree: async () => ({ repoDir: "", path: "", branch: "" }), removeWorktree: async () => {} }, registry, config: parseConfig({}), stateDir, clock, claudeProjectsDir: projects, home: "/home/owner", ...(options.screens !== undefined ? { screens: options.screens } : {}) });
   const prompt = raw[options.fixture ?? FIXTURES[0]!]!.replace(FIXED_FOLDER, cwd);
   const moved = prompt.replace(ON_NO, ON_TRUST);
-  const expected: TrustPromptTarget = { folder: cwd, role: "worker", startedAt };
+  const expected: TrustPromptTarget = { folder: cwd, role: options.record?.role === "manager" ? "manager" : "worker", startedAt };
   return { stateDir, cwd, projects, clock, registry, tmux, svc, prompt, moved, expected };
 }
 
@@ -259,6 +261,38 @@ describe("answerTrust", () => {
     w.tmux.screens = [w.prompt, w.moved];
     await w.svc.answerTrust(NAME, w.expected);
     expect(w.tmux.keys).toEqual(["Down", "Enter"]);
+  });
+});
+
+/** Claude Code's reader with other trust keys, as a runtime with its own prompt would press; the fake tmux records any key name. */
+const OTHER_KEYS: ScreenReader = { ...CLAUDE_CODE_SCREEN, trust: { ...CLAUDE_CODE_SCREEN.trust, keys: { toTrust: "Up" as NamedKey, confirm: "Space" as NamedKey } } };
+const workerOnly = (role: Role): ScreenReader => (role === "worker" ? OTHER_KEYS : CLAUDE_CODE_SCREEN);
+
+describe("answerTrust with the role's runtime's reader", () => {
+  it("presses a worker's runtime's own keys", async () => {
+    const w = await setup({ screens: workerOnly });
+    w.tmux.screens = [w.prompt, w.moved];
+    await w.svc.answerTrust(NAME, w.expected);
+    expect(w.tmux.calls).toEqual(["capture", "Up", "capture", "Space"]);
+  });
+
+  it("presses Down then Enter for a manager, whose role has no override", async () => {
+    const w = await setup({ screens: workerOnly, record: { role: "manager" } });
+    w.tmux.screens = [w.prompt, w.moved];
+    await w.svc.answerTrust(NAME, w.expected);
+    expect(w.tmux.calls).toEqual(["capture", "Down", "capture", "Enter"]);
+  });
+
+  it("still runs every check before the confirm key: (e) refuses, and a changed folder after Up sends no Space", async () => {
+    const turned = await setup({ screens: workerOnly });
+    await turned.registry.markLeftTrust(NAME, turned.expected.startedAt, new Date(turned.clock.now()).toISOString());
+    turned.tmux.screens = [turned.prompt, turned.moved];
+    await expect(turned.svc.answerTrust(NAME, turned.expected)).rejects.toThrow(/\(e\)/);
+    expect(turned.tmux.keys).toEqual([]);
+    const moved = await setup({ screens: workerOnly });
+    moved.tmux.screens = [moved.prompt, moved.moved.replace(moved.cwd, "/tmp/elsewhere")];
+    await expect(moved.svc.answerTrust(NAME, moved.expected)).rejects.toThrow(/\(d\)/);
+    expect(moved.tmux.keys).toEqual(["Up"]);
   });
 });
 

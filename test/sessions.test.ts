@@ -16,8 +16,8 @@ import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import type { KlyroPaths } from "../src/paths.js";
-import { peekText } from "../src/sessions/screen-redact.js";
-import { DIM_SCREEN } from "./screen-fixtures.js";
+import { peekText } from "../src/runtimes/claude-code/screen.js";
+import { DIM_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
 describe("Tmux", () => {
   it("starts a detached session on Klyro's own server, running the command without a shell", async () => {

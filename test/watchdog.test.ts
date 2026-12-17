@@ -17,6 +17,7 @@ import {
   classifyStall,
   isCompaction,
   MANAGER_EVENT_GRACE_MS,
+  needsYouText,
   readyShortBase,
   stallLine,
   STALL_CAUSES,
@@ -26,13 +27,14 @@ import {
 import { LockTimeoutError } from "../src/lock.js";
 import type { SessionActivity } from "../src/sessions/activity.js";
 import { restartPrompt } from "../src/sessions/failures.js";
-import { promptBox, typedPromptText } from "../src/sessions/screen-redact.js";
+import { CLAUDE_CODE_SCREEN, promptBox, typedPromptText } from "../src/runtimes/claude-code/screen.js";
+import type { ScreenReader } from "../src/runtimes/types.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
 import type { ResumeOutcome, ResumeStart, SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";
 import { DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
-import { DIM_SCREEN, EMPTY_SCREEN, GREY_SCREEN, SUGGESTION, TYPED_SCREEN } from "./screen-fixtures.js";
+import { DIM_SCREEN, EMPTY_SCREEN, GREY_SCREEN, SUGGESTION, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
 /** Runs the doctor offline: a fake runner and a fake GitHub. */
 function doctorAt(paths: Awaited<ReturnType<typeof tempPaths>>, now: number) {
@@ -393,7 +395,7 @@ describe("stall watchdog in the clerk run", () => {
       state: "idle",
       since: w.t0 - 5 * MIN,
       at: w.t0 + M,
-      text: `${WORKER} stopped at the Claude usage limit, first seen 15 min ago; once it resets, open its terminal and tell it to carry on`,
+      text: `${WORKER} stopped at the Claude Code usage limit, first seen 15 min ago; once it resets, open its terminal and tell it to carry on`,
     });
     expect(report.actions).toContain(`raise ${WORKER} (usage-limit) to Needs you`);
     // The session watch's own item for that worker is replaced.
@@ -2233,5 +2235,60 @@ describe("stall watchdog compaction of an idle worker (#349)", () => {
     expect(report.actions).toContain(`would compact ${WORKER}`);
     expect(w.compacts).toEqual([]);
     expect((await w.state()).stallFixes).toEqual([]);
+  });
+});
+
+describe("stall watchdog with the role's runtime's screen reader", () => {
+  /** Claude Code's reader with some answers fixed, as another runtime's reader could give them. */
+  const stub = (over: Partial<ScreenReader>): ScreenReader => ({ ...CLAUDE_CODE_SCREEN, ...over });
+  const withScreens = (w: World, reader: ScreenReader, runtimeName = "Other AI") => new Clerk({ ...w.deps(), screens: () => ({ reader, runtimeName }) });
+
+  it("names a usage limit by the reader's answer, and the owner text by the runtime's name", async () => {
+    const reader = stub({ usageLimit: () => true });
+    const input: StallInput = { ...base, activity: act("stalled", { failure: { retries: 0, runAt: 1, ownerOnly: false } }), screen: "API Error: 529", reader, runtimeName: "Other AI" };
+    expect(classifyStall(input)).toEqual({ cause: "usage-limit", ownerOnly: true });
+    expect(needsYouText("usage-limit", WORKER, 15, "Other AI")).toBe(
+      `${WORKER} stopped at the Other AI usage limit, first seen 15 min ago; once it resets, open its terminal and tell it to carry on`,
+    );
+    const w = await world();
+    w.worker(stalledOn(w.t0 - MIN, RUN_AT), "API Error: 529");
+    await withScreens(w, reader).run();
+    w.at(M);
+    await withScreens(w, reader).run();
+    expect((await w.state()).escalated[`stall:usage-limit:${WORKER}`]?.text).toContain("stopped at the Other AI usage limit");
+  });
+
+  it("sends no review-finding message when the reader sees a typed line on the recheck", async () => {
+    // The classification's screen has no typed line; the recheck's empty box reads as typed to this reader.
+    const reader = stub({ typedText: (screen) => (screen === EMPTY_SCREEN ? "x" : undefined) });
+    const w = await reviewWorld();
+    w.at(M);
+    w.nextScreens.push("all done", EMPTY_SCREEN);
+    const report = await withScreens(w, reader).run();
+    expect(w.sent).toEqual([]);
+    expect(report.notes).toContain(`${WORKER}: its screen could not be read or shows a typed line; no message sent`);
+  });
+
+  it("restarts nothing when the reader always sees a typed line", async () => {
+    const reader = stub({ typedText: () => "x" });
+    const w = await apiWorld();
+    w.nextScreens.push("API Error: 529", EMPTY_SCREEN);
+    w.at(M);
+    await withScreens(w, reader).run();
+    expect(w.resumeStarts).toEqual([]);
+    expect(w.restarts).toEqual([]);
+    expect((await w.state()).escalated[`stall:api-error:${WORKER}`]?.text).toBe(
+      `${WORKER} has had a line typed in its prompt and not sent for 15 min; open its terminal and send or clear it`,
+    );
+  });
+
+  it("does not compact a worker whose screen asks when the reader sees no compaction ask", async () => {
+    const reader = stub({ compactAsk: () => false });
+    const w = await world();
+    w.worker(idleAt(w), "Context low (3% remaining) - Run /compact to compact & continue\nuntil auto-compact");
+    await withScreens(w, reader).run();
+    w.at(M);
+    await withScreens(w, reader).run();
+    expect(w.compacts).toEqual([]);
   });
 });

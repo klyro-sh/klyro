@@ -19,10 +19,12 @@ import { digestOf, MAX_EVIDENCE, MAX_FACT } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
-import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, MACOS_WAIT_MS, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
+import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, type ClerkDeps, MACOS_WAIT_MS, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
+import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
+import type { ScreenReader } from "../src/runtimes/types.js";
 import { QUIET_MS } from "../src/sessions/activity.js";
 import { readWait, recordWait, updateWait, type Wait, waitFile } from "../src/sessions/wait.js";
-import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./screen-fixtures.js";
+import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
 import { outcomeLines } from "../src/pipeline/actions.js";
 import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
@@ -79,6 +81,8 @@ async function world(
     checksApp?: number | null;
     /** The CI jobs reads and re-runs the clerk makes for the macOS re-run; without it, the clerk has neither. */
     ci?: Pick<PullHost, "ciJobs" | "rerunFailedJobs">;
+    /** A role's runtime's screen reader and name; without it, Claude Code's. */
+    screens?: ClerkDeps["screens"];
   } = {},
 ) {
   const gh = new FakeGitHub();
@@ -216,6 +220,7 @@ async function world(
       dryRun,
       ...(options.inbox === true ? { inbox } : {}),
       ...(options.checksApp !== undefined ? { checksApp: options.checksApp } : {}),
+      ...(options.screens !== undefined ? { screens: options.screens } : {}),
       // These suites test the session watch; test/watchdog.test.ts covers the stall watchdog, kept out of the way here.
       watchdog: parseConfig({ watchdog: { thresholdMinutes: 240 } }).watchdog,
       budgetGuardPercent: 20,
@@ -4401,6 +4406,16 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       }
     });
 
+    it("gives the clerk each role's runtime's screen reader and name when createClerk builds it", async () => {
+      const paths = await tempPaths();
+      await mkdir(paths.configDir, { recursive: true });
+      await writeFile(paths.configFile, JSON.stringify({}));
+      const gh = new FakeGitHub();
+      const clerk = await createClerk({ env: { GITHUB_TOKEN: "t" }, paths, run: fakeRunner(() => undefined).run, github: { fetch: gh.fetch, throttle: false }, clock: new FakeClock() });
+      const screens = (clerk as unknown as { deps: ClerkDeps }).deps.screens;
+      for (const role of ["worker", "manager"] as const) expect(screens?.(role)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code" });
+    });
+
     it("reads the App's runs from github.checksApp.id when createClerk builds it", async () => {
       for (const [id, expected] of [
         [APP, { withChecks: true, checksApp: APP }],
@@ -4950,6 +4965,19 @@ describe("clerk: carry-on lines and the nudge", () => {
     w.clock.advance(10 * 60_000);
     await w.clerk().run();
     expect(await idleEvents(w)).toEqual([]);
+  });
+
+  it("nudges no worker whose runtime's reader sees a typed line on an empty box", async () => {
+    const reader: ScreenReader = { ...CLAUDE_CODE_SCREEN, typedText: () => "x" };
+    const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" }, { screens: () => ({ reader, runtimeName: "Other AI" }) });
+    w.typing.screen = EMPTY_SCREEN;
+    w.sessions.push(manager, worker(W, "o/r#2", w.clock.now() - 3 * 60_000));
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([]);
+    // The same world with Claude Code's reader nudges it.
+    const plain = await idleWorld();
+    await plain.clerk().run();
+    expect(plain.typing.sent).toEqual([[W, NUDGE(3)]]);
   });
 
   it("nudges a worker whose compaction is done, and one whose screen shows only the grey suggestion", async () => {

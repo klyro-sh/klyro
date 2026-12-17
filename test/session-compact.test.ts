@@ -9,7 +9,7 @@ import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import { SessionService, type SessionView } from "../src/sessions/service.js";
 import type { TmuxSession } from "../src/sessions/tmux.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
-import { EMPTY_SCREEN, GREY_SCREEN, MENU_SCREEN, SUGGESTION, TYPED_SCREEN } from "./screen-fixtures.js";
+import { EMPTY_SCREEN, GREY_SCREEN, MENU_SCREEN, SUGGESTION, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
 const T0 = Date.UTC(2026, 11, 16, 12, 0, 0);
 const MIN = 60_000;

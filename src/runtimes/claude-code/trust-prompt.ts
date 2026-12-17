@@ -5,6 +5,7 @@
  */
 
 import { join } from "node:path";
+import type { TrustProblem } from "../types.js";
 
 /**
  * Any other Claude Code menu waiting for a choice (a tool permission, a
@@ -14,7 +15,7 @@ import { join } from "node:path";
 export const MENU_PROMPT = /Enter to confirm|Do you want to proceed|❯\s*\d+\.\s/;
 
 /**
- * The real folder-trust prompt (Claude Code 2.1.346, test/fixtures/trust-prompt-2.1.346.txt):
+ * The real folder-trust prompt (Claude Code 2.1.346, test/fixtures/claude-code/trust-prompt-2.1.346.txt):
  * a rule line of `─`, TRUST_HEADER, the folder alone on its line, some text,
  * the options NO_OPTION and TRUST_OPTION (not numbered; the cursor `❯` starts
  * on NO_OPTION), and TRUST_FOOTER. Copied verbatim from the capture.
@@ -23,14 +24,6 @@ export const TRUST_HEADER = "Accessing workspace:";
 export const NO_OPTION = "No, exit";
 export const TRUST_OPTION = "Yes, I trust this folder";
 export const TRUST_FOOTER = "enter to confirm · esc to cancel";
-
-/** One failed check of `trustProblems`; `text` names its letter. */
-export interface TrustProblem {
-  readonly check: "a" | "b" | "c" | "d" | "e" | "f" | "g";
-  readonly text: string;
-  /** Only on (g) when the cursor was expected on the trust option and is on `No, exit` alone. */
-  readonly cursorStillOnNo?: true;
-}
 
 /** A rule line: nothing but `─`. */
 function isRule(line: string): boolean {

@@ -40,7 +40,7 @@ import { AwayMode, awayFile } from "./away.js";
 import { detectPlatform, type Platform } from "./platform/index.js";
 import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
-import { blindPickRuntime, resolveRuntime, roleRuntime } from "./runtimes/index.js";
+import { blindPickRuntime, resolveRuntime, roleRuntime, screenReaderFor } from "./runtimes/index.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
 import { WebViews } from "./web/views.js";
 import { SessionTerminals } from "./web/terminal.js";
@@ -523,6 +523,8 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     stateDir: deps.paths.stateDir,
     clock,
     watchdog: config.watchdog,
+    // Each role's runtime reads its sessions' screens and names itself in owner texts.
+    screens: (role) => ({ reader: screenReaderFor(config, role), runtimeName: resolveRuntime(config, roleRuntime(config, role)).displayName }),
     checksApp: config.github.checksApp.id,
     sensitivePaths: config.sensitivePaths,
     budgetGuardPercent: config.github.budgetGuardPercent,

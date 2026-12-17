@@ -7,7 +7,10 @@ import { type Decision, isRepoTrustDecision, isTrustDecision, REPO_TRUST_ASK_EAC
 import type { EventBus } from "../events/bus.js";
 import { StatusConflictError } from "../tracker/tracker.js";
 import { worktreePathIn } from "../sessions/git.js";
-import { CURSOR_MOVED, type SessionService, type SessionView, type TrustProblem, type TrustPromptTarget } from "../sessions/service.js";
+// The no option's text until klyro-sh/klyro#265 names it through the runtime, as the trust option's texts below do.
+import { NO_OPTION } from "../runtimes/claude-code/trust-prompt.js";
+import type { TrustProblem } from "../runtimes/types.js";
+import { CURSOR_MOVED, type SessionService, type SessionView, type TrustPromptTarget } from "../sessions/service.js";
 import { formatTicketRef, parseTicketRef, type TicketRef, ticketIdentity, ticketPathSegments, ticketRepoKey } from "../refs.js";
 import type { TrackService } from "../tracks/service.js";
 import { isNotFound } from "../fsutil.js";
@@ -83,7 +86,7 @@ const REASON = {
   folder: "the folder line no longer matches",
   turn: "the session has had a turn or shows another menu",
   unsigned: "the answer is not signed",
-  cursor: 'the cursor is not on "No, exit"',
+  cursor: `the cursor is not on "${NO_OPTION}"`,
 } as const;
 
 /**
@@ -280,7 +283,7 @@ class TrustWatch {
       }
       return;
     }
-    if (problems.some((p) => p.check === "g")) this.note(`${id}: the cursor is not on "No, exit"`);
+    if (problems.some((p) => p.check === "g")) this.note(`${id}: ${REASON.cursor}`);
   }
 
   /** Acts on an answered decision not yet acted on: only on a signed answer. */

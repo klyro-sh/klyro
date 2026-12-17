@@ -5,7 +5,7 @@ import type { EventBus, NewEvent } from "../events/bus.js";
 import type { CheckRunSummary, CiRun, LinkedPull, ReviewDecision } from "../codehost/codehost.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity } from "../sessions/activity.js";
-import { typedPromptText } from "../sessions/screen-redact.js";
+import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
 import { checksDoneLine, nudgeLine, readWait, reviewLine, sendOnce, type Wait, waitLock } from "../sessions/wait.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import type { SessionRestore } from "../sessions/restore.js";
@@ -23,7 +23,7 @@ import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
 import { fileNames, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
-import { type TrackFacts, watchStalls } from "./watchdog.js";
+import { type TrackFacts, type WatchdogDeps, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
 import { MACOS_JOB, runnerLess } from "./macos-rerun.js";
@@ -184,6 +184,8 @@ export interface ClerkDeps {
   readonly inbox?: Pick<Inbox, "post" | "viewOf" | "store" | "url">;
   /** The stall watchdog's settings; the schema's defaults when missing. */
   readonly watchdog?: KlyroConfig["watchdog"];
+  /** A role's runtime's screen reader and display name, for the watchdog and `screenClear`; unset, Claude Code's. */
+  readonly screens?: NonNullable<WatchdogDeps["screens"]>;
   /**
    * The owner's Klyro GitHub App (`github.checksApp.id`): its newest check run
    * on a head decides a quality gate context alone. Null or missing: only the
@@ -515,10 +517,11 @@ export class Clerk {
     return this.nudgeIdle(state, report, worker, activity, info);
   }
 
-  /** Whether the session's screen can be read and shows no typed line; read right before anything is written. */
+  /** Whether the worker's screen can be read and shows no typed line; read right before anything is written. */
   private async screenClear(name: string): Promise<boolean> {
     const screen = await this.deps.sessions.readScreen(name, { styles: true });
-    return screen !== undefined && typedPromptText(screen) === undefined;
+    const reader = this.deps.screens?.("worker").reader ?? DEFAULT_SCREEN_READER;
+    return screen !== undefined && reader.typedText(screen) === undefined;
   }
 
   /**
