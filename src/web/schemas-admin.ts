@@ -64,7 +64,7 @@ export const healthActionResultSchema = z
   .strictObject({ command: z.string(), ok: z.boolean(), lines: z.array(z.string()), started: z.boolean().optional() })
   .meta({ id: "HealthActionResult" });
 export const jobsRunSchema = z
-  .strictObject({ run: z.strictObject({ command: z.string(), startedAt: iso, lines: z.array(z.string()), related: z.array(relatedLinkSchema).optional() }).optional() })
+  .strictObject({ run: z.strictObject({ command: z.string(), startedAt: iso, lines: z.array(z.string()) }).optional() })
   .meta({ id: "JobsRunResponse" });
 
 const frictionRow = z

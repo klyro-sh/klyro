@@ -21,7 +21,7 @@ import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { AdminService, configFields, type InProcessAction } from "../src/web/admin.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES } from "../src/web/api.js";
-import { configViewSchema, healthSchema, improveSchema, jobsRunSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema } from "../src/web/schemas-admin.js";
+import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema } from "../src/web/schemas-admin.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { configChangeSigned, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
@@ -244,24 +244,6 @@ describe("Health", () => {
     // Nothing started, so a retry is not held back.
     s.launch.error = undefined;
     expect((await s.api("/api/health/run", { action: "install" })).body).toMatchObject({ ok: true, started: true });
-  });
-
-  it("links the jobs run to its log on the Health page", async () => {
-    const s = await serve();
-    await s.api("/api/health/run", { action: "install" });
-    expect(jobsRunSchema.parse((await s.api("/api/health/jobs")).body).run?.related).toEqual([{ kind: "log", label: "Jobs log", href: "/health" }]);
-  });
-
-  it("builds the jobs run's link from no text in jobs.json or jobs.log, and passes that text through on localhost", async () => {
-    const s = await serve();
-    await mkdir(join(s.stateDir, "admin"), { recursive: true });
-    await writeFile(join(s.stateDir, "admin", "jobs.json"), JSON.stringify({ command: "javascript:alert(1)", startedAt: "2026-12-10T12:00:00.000Z" }));
-    await writeFile(join(s.stateDir, "admin", "jobs.log"), "https://evil.example/x\n/Users/someone/.local/state/klyro/admin/jobs.log\n");
-    const body = (await s.api("/api/health/jobs")).body as { run: { related: unknown; command: string; lines: string[] } };
-    expect(body.run.related).toEqual([{ kind: "log", label: "Jobs log", href: "/health" }]);
-    expect(body.run.command).toBe("javascript:alert(1)");
-    expect(body.run.lines).toEqual(["https://evil.example/x", "/Users/someone/.local/state/klyro/admin/jobs.log"]);
-    expect(() => jobsRunSchema.parse(body)).not.toThrow();
   });
 });
 

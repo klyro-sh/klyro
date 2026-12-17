@@ -4260,12 +4260,6 @@
                 "items": {
                   "type": "string"
                 }
-              },
-              "related": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/RelatedLink"
-                }
               }
             },
             "required": [
@@ -5064,9 +5058,7 @@
               "manager-session",
               "change",
               "decision",
-              "finding",
-              "worktree",
-              "log"
+              "finding"
             ]
           },
           "label": {

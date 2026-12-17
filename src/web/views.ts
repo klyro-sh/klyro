@@ -653,11 +653,6 @@ function sessionLink(kind: "worker-session" | "manager-session", row: SessionRow
   return link(kind, row.name, `/sessions?session=${encodeURIComponent(row.name)}`);
 }
 
-/** A worker's worktree entry: the row of the session that works in it, on the Sessions page; the name encoded, never the worktree's path. */
-function worktreeLink(row: SessionRow): RelatedLink {
-  return link("worktree", "Worktree", `/sessions?session=${encodeURIComponent(row.name)}`);
-}
-
 /** A link entry whose href passed `safeHref`, or the reason it was dropped. */
 function link(kind: RelatedLink["kind"], label: string, href: string): RelatedLink {
   const safe = safeHref(href);
@@ -738,11 +733,6 @@ export function findingRelated(id: string, promotion: { readonly track: string; 
   ];
 }
 
-/** The jobs run's log: the Health page, which shows its output; never the log file's path. */
-export function jobsLogLink(): RelatedLink {
-  return link("log", "Jobs log", "/health");
-}
-
 /** The track ref in canonical lowercase form, or undefined when it does not parse. */
 function trackKey(track: string): string | undefined {
   try {
@@ -752,7 +742,7 @@ function trackKey(track: string): string | undefined {
   }
 }
 
-/** A session's related links: a worker's track, ticket, manager session, PR and worktree; a manager's track; none for other roles. */
+/** A session's related links: a worker's track, ticket, manager session and PR; a manager's track; none for other roles. */
 function sessionRelated(row: SessionRow, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>): RelatedLink[] {
   if (row.role === "manager") return [refLink("track", row.ref, "Track")];
   if (row.role !== "worker") return [];
@@ -761,7 +751,6 @@ function sessionRelated(row: SessionRow, rows: readonly SessionRow[], pulls: Rea
     refLink("ticket", row.ref, "Ticket"),
     managerLink(row.track === undefined ? undefined : trackKey(row.track), rows),
     pullLink(row.ref, pulls, "no PR known to Klyro"),
-    worktreeLink(row),
   ];
 }
 

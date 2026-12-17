@@ -19,7 +19,7 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackView } from "../src/tracks/service.js";
 import { buildOpenApi } from "../src/web/api.js";
 import { nowSchema, sessionsSchema, shippedSchema } from "../src/web/schemas.js";
-import { HEALTH_TTL_MS, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, findingLink, findingRelated, jobsLogLink, safeHref } from "../src/web/views.js";
+import { HEALTH_TTL_MS, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, findingLink, findingRelated, safeHref } from "../src/web/views.js";
 import { activityText, changeCommand, shellQuote, type NeedParts, type TicketCard } from "../src/web/shared.js";
 import type { HealthCheck } from "../src/web/shared-admin.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
@@ -395,7 +395,6 @@ describe("Now view", () => {
           { kind: "ticket", label: "o/r#7", href: "https://github.com/o/r/issues/7" },
           { kind: "manager-session", label: "Manager session", missing: "no manager running" },
           { kind: "change", label: "PR", missing: "no PR known to Klyro" },
-          { kind: "worktree", label: "Worktree", href: "/sessions?session=klyro-worker-o-r-7" },
         ],
       },
     ]);
@@ -926,7 +925,6 @@ describe("Sessions: related links", () => {
     { kind: "ticket", label: "o/r#5", href: "https://github.com/o/r/issues/5" },
     { kind: "manager-session", label: "klyro-manager-o-r-1", href: "/sessions?session=klyro-manager-o-r-1" },
     { kind: "change", label: "o/r#15", href: "https://github.com/o/r/pull/15" },
-    { kind: "worktree", label: "Worktree", href: "/sessions?session=klyro-worker-o-r-5" },
   ];
   const noPull = { kind: "change", label: "PR", missing: "no PR known to Klyro" };
 
@@ -968,7 +966,6 @@ describe("Sessions: related links", () => {
       { kind: "ticket", label: "o/r#3", href: "https://github.com/o/r/issues/3" },
       { kind: "manager-session", label: "Manager session", missing: "no manager running" },
       noPull,
-      { kind: "worktree", label: "Worktree", href: "/sessions?session=klyro-worker-o-r-3" },
     ]);
     expect(relatedOf(rows, "klyro-triage")).toStrictEqual([]);
   });
@@ -1043,63 +1040,6 @@ describe("Sessions: related links", () => {
     expect(hrefs.length).toBeGreaterThan(0);
     for (const href of hrefs) expect(href).toMatch(/^(https:\/\/github\.com\/|\/sessions\?session=)/);
   });
-
-  it("links a worker to its worktree's session row last, and a manager or triage session to no worktree", async () => {
-    const w = await world();
-    w.setSessions([
-      session("klyro-worker-o-r-5", "worker", "o/r#5", "running", "o/r#1"),
-      session("klyro-manager-o-r-1", "manager", "o/r#1", "running"),
-      session("klyro-triage", "triage", "friction", "running"),
-    ]);
-    const { rows } = await w.views.sessionRows();
-    expect(relatedOf(rows, "klyro-worker-o-r-5")?.at(-1)).toStrictEqual({ kind: "worktree", label: "Worktree", href: "/sessions?session=klyro-worker-o-r-5" });
-    for (const name of ["klyro-manager-o-r-1", "klyro-triage"]) {
-      const related = (relatedOf(rows, name) ?? []) as { kind: string }[];
-      expect(related.some((r) => r.kind === "worktree")).toBe(false);
-    }
-    sessionsSchema.parse({ sessions: rows });
-    nowSchema.parse(await w.views.now());
-  });
-
-  it("encodes a hostile worker name in its worktree link, so it cannot change the route", async () => {
-    const cases: [string, string][] = [
-      ["klyro-worker-o-r-5&x=//evil#a", "/sessions?session=klyro-worker-o-r-5%26x%3D%2F%2Fevil%23a"],
-      ["javascript:alert(1)", "/sessions?session=javascript%3Aalert(1)"],
-      ["../../api/health", "/sessions?session=..%2F..%2Fapi%2Fhealth"],
-      ["a\nb", "/sessions?session=a%0Ab"],
-      ["/Users/someone/.local/state/klyro/worktrees/o/r/5", "/sessions?session=%2FUsers%2Fsomeone%2F.local%2Fstate%2Fklyro%2Fworktrees%2Fo%2Fr%2F5"],
-    ];
-    for (const [name, href] of cases) {
-      const w = await world();
-      w.setSessions([session(name, "worker", "o/r#5", "running", "o/r#1")]);
-      const { rows } = await w.views.sessionRows();
-      const entry = ((relatedOf(rows, name) ?? []) as { kind: string; href?: string }[]).find((r) => r.kind === "worktree");
-      expect(entry).toStrictEqual({ kind: "worktree", label: "Worktree", href: "/sessions?session=" + encodeURIComponent(name) });
-      expect(entry?.href).toBe(href);
-      expect(href).toMatch(/^\/sessions\?session=[^/?#&\s]*$/);
-      expect(safeHref(href)).toBe(href);
-    }
-  });
-
-  it("builds the worktree link from the session's name alone, never its worktree's path or branch", async () => {
-    const w = await world();
-    const worker = session("klyro-worker-o-r-5", "worker", "o/r#5", "running", "o/r#1");
-    w.setSessions([
-      {
-        record: {
-          ...worker.record,
-          cwd: "/Users/someone/.local/state/klyro/worktrees/o/r/5",
-          worktree: { repoDir: "/Users/someone/src/r", path: "/Users/someone/.local/state/klyro/worktrees/o/r/5", branch: "klyro/o-r-5" },
-        },
-        state: "running",
-      },
-    ]);
-    const { rows } = await w.views.sessionRows();
-    const entry = ((relatedOf(rows, "klyro-worker-o-r-5") ?? []) as { kind: string }[]).find((r) => r.kind === "worktree");
-    expect(entry).toStrictEqual({ kind: "worktree", label: "Worktree", href: "/sessions?session=klyro-worker-o-r-5" });
-    const texts = [JSON.stringify(rows), JSON.stringify(await w.views.now())];
-    for (const text of texts) for (const bad of ["/Users/", "worktrees/", "klyro/o-r-5"]) expect(text).not.toContain(bad);
-  });
 });
 
 describe("Needs you and Shipped: related links", () => {
@@ -1113,7 +1053,6 @@ describe("Needs you and Shipped: related links", () => {
     ticketLink(7),
     { kind: "manager-session", label: "Manager session", missing: "no manager running" },
     NO_PR,
-    { kind: "worktree", label: "Worktree", href: "/sessions?session=klyro-worker-o-r-7" },
   ];
   const postCardQuestions = async (w: Awaited<ReturnType<typeof world>>) => {
     w.setMergeHolds([["o/r#4", "o/r#9"]]);
@@ -1618,12 +1557,5 @@ describe("Findings: related links", () => {
       const text = JSON.stringify(related);
       for (const bad of ["javascript:", "evil.example", "/Users/", "../"]) expect(text).not.toContain(bad);
     }
-  });
-});
-
-describe("Jobs: related links", () => {
-  it("links the jobs run to the Health page, never to the log file", () => {
-    expect(jobsLogLink()).toEqual({ kind: "log", label: "Jobs log", href: "/health" });
-    expect(safeHref("/health")).toBe("/health");
   });
 });
