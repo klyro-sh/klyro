@@ -1,6 +1,6 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { runGuardHook } from "../src/plugin/guard-hook.js";
@@ -111,6 +111,25 @@ describe("Claude Code's hook adapter: replies", () => {
     const source = await readFile(join(import.meta.dirname, "..", "src", "runtimes", "claude-code", "hooks.ts"), "utf8");
     const imports = [...source.matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1]).sort();
     expect(imports).toEqual(["../../sessions/api-errors.js", "../types.js"]);
+  });
+
+  it("keeps the config and the CLI out of every module the guard and the fast hooks load", async () => {
+    const SRC = join(import.meta.dirname, "..", "src");
+    const seen = new Set<string>();
+    const walk = async (file: string): Promise<void> => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      const source = await readFile(join(SRC, file), "utf8");
+      // Static imports and re-exports, and dynamic import("..."): every relative module the file can load.
+      for (const [, spec] of source.matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]+)\.js"/g)) {
+        const target = posix.normalize(posix.join(posix.dirname(file), `${spec}.ts`));
+        if (await stat(join(SRC, target)).catch(() => undefined)) await walk(target);
+      }
+    };
+    await walk("plugin/guard-hook.ts");
+    await walk("plugin/fast-hooks.ts");
+    expect(seen.has("runtimes/claude-code/hooks.ts")).toBe(true);
+    for (const forbidden of ["config.ts", "runtimes/index.ts", "cli.ts", "context.ts"]) expect(seen.has(forbidden), forbidden).toBe(false);
   });
 
   it("still denies with a config file that does not parse", async () => {
