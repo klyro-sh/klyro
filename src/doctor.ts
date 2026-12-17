@@ -738,8 +738,12 @@ async function probeRuntimes(deps: DoctorDeps, config: KlyroConfig, ids: readonl
     }),
   );
   const results = new Map(ids.map((id, i) => [id, settled[i] as PromiseSettledResult<RuntimeProbe>]));
-  // Entries of runtimes not probed this run stay; each probed one is kept only while it is ok.
-  const next: Record<string, unknown> = Object.fromEntries(Object.entries(kept).filter(([id, value]) => !results.has(id) && KeptProbe.safeParse(value).success));
+  // Entries of runtimes not probed this run stay until they expire, so a runtime no longer in use drops out; each probed one is kept only while it is ok.
+  const unexpired = (value: unknown): boolean => {
+    const entry = KeptProbe.safeParse(value);
+    return entry.success && now - entry.data.at <= RUNTIME_PROBE_CACHE_MS;
+  };
+  const next: Record<string, unknown> = Object.fromEntries(Object.entries(kept).filter(([id, value]) => !results.has(id) && unexpired(value)));
   for (const [id, result] of results) {
     if (result.status !== "fulfilled" || !probeOk(result.value)) continue;
     const command = resolveRuntime(config, id).command;

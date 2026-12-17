@@ -529,6 +529,19 @@ describe("doctor: the AI runtime check", () => {
     expect([auth("/x/claude"), auth("claude")]).toEqual([1, 1]);
   });
 
+  it("drops the entry of a runtime no longer in use once it is older than 10 minutes", async () => {
+    const { run } = fakeRunner((program, args) => (program === "/x/claude" ? allToolsWork("claude", args) : allToolsWork(program, args)));
+    const d = await deps({ run, now: Date.UTC(2026, 11, 10, 12) });
+    await withConfig(d, { runtimes: { cc2: { kind: "claude-code", command: "/x/claude" } }, sessions: { worker: { runtime: "cc2" } } });
+    await runDoctor(d);
+    await withConfig(d, { runtimes: { cc2: { kind: "claude-code", command: "/x/claude" } } });
+    const keys = async () => Object.keys(JSON.parse(await readFile(join(d.paths.cacheDir, "runtime-probe.json"), "utf8")) as Record<string, unknown>).sort();
+    await runDoctor({ ...d, now: (d.now ?? 0) + RUNTIME_PROBE_CACHE_MS });
+    expect(await keys()).toEqual(["cc2", "claude-code"]);
+    await runDoctor({ ...d, now: (d.now ?? 0) + RUNTIME_PROBE_CACHE_MS + 1 });
+    expect(await keys()).toEqual(["claude-code"]);
+  });
+
   it("keeps the check's result when the cache folder cannot be written", async () => {
     const d = await deps();
     await mkdir(dirname(d.paths.cacheDir), { recursive: true });

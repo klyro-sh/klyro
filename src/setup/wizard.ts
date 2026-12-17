@@ -83,18 +83,23 @@ interface Tool {
   readonly brew?: string;
   /** Where to get it when no package manager step installs it. */
   readonly hint: string;
-  /** The AI runtimes are checked just before this tool, where the claude row was. */
-  readonly runtimesBefore?: true;
 }
 
 const github = repoAccess.github;
 
-export const TOOLS: readonly Tool[] = [
+/** The tools reported before the AI runtimes, which are checked where the claude row was. */
+export const TOOLS_BEFORE_RUNTIMES: readonly Tool[] = [
   { name: "git", probe: ["--version"], brew: "git", hint: "install git with your package manager" },
   { name: github.cli.program, probe: [github.cli.versionArg], brew: github.cli.brew, hint: github.cli.installHint },
   { name: "tmux", probe: ["-V"], brew: "tmux", hint: "install tmux with your package manager" },
-  { name: "gitleaks", runtimesBefore: true, probe: ["version"], brew: "gitleaks", hint: "install gitleaks, which the quality gate runs: https://github.com/gitleaks/gitleaks" },
 ];
+
+/** The tools reported after the AI runtimes. */
+export const TOOLS_AFTER_RUNTIMES: readonly Tool[] = [
+  { name: "gitleaks", probe: ["version"], brew: "gitleaks", hint: "install gitleaks, which the quality gate runs: https://github.com/gitleaks/gitleaks" },
+];
+
+export const TOOLS: readonly Tool[] = [...TOOLS_BEFORE_RUNTIMES, ...TOOLS_AFTER_RUNTIMES];
 
 /** What one step tells the steps after it. */
 interface Progress {
@@ -163,15 +168,12 @@ async function toolsStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
     }
   }
   const problems: string[] = [];
-  // The AI runtimes are checked at the tool marked runtimesBefore, or after every tool when none is.
-  const marked = TOOLS.findIndex((tool) => tool.runtimesBefore === true);
-  const split = marked === -1 ? TOOLS.length : marked;
-  for (const tool of missing.filter((t) => TOOLS.indexOf(t) < split)) {
+  for (const tool of missing.filter((t) => TOOLS_BEFORE_RUNTIMES.includes(t))) {
     io.say(`missing: ${tool.name} (${tool.hint})`);
     problems.push(tool.name);
   }
   for (const runtime of await deps.state.runtimes()) problems.push(...(await runtimeProblems(deps, runtime)));
-  for (const tool of missing.filter((t) => TOOLS.indexOf(t) >= split)) {
+  for (const tool of missing.filter((t) => TOOLS_AFTER_RUNTIMES.includes(t))) {
     io.say(`missing: ${tool.name} (${tool.hint})`);
     problems.push(tool.name);
   }
