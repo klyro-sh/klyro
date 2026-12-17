@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { Command } from "commander";
-import { loadConfig } from "../config.js";
+import { loadConfig, parseConfig } from "../config.js";
 import { type ContextDeps, settingsService } from "../context.js";
 import { pluginDir } from "../plugin/hooks.js";
 import { checkRole, effectivePrompt, isSessionRole, readAdditions, RoleError, rolesView, rulesAppendix, shippedPrompt, SMALL_WORKER } from "../roles.js";
@@ -38,7 +38,9 @@ export function registerRoleCommands(program: Command, deps: ContextDeps, io: Co
     .action(async (name: string) => {
       await checkRole(plugin, name);
       // A session role's rules end with its runtime's appendix; a helper agent's file has none.
-      const appendix = isSessionRole(name) ? rulesAppendix((await loadConfig(deps.paths.configFile)).config, name) : null;
+      // A config that does not load falls back to the default runtime's, so the prompt still shows.
+      const config = isSessionRole(name) ? await loadConfig(deps.paths.configFile).then((c) => c.config, () => parseConfig({})) : undefined;
+      const appendix = config !== undefined && isSessionRole(name) ? rulesAppendix(config, name) : null;
       print(effectivePrompt(await shippedPrompt(plugin, name, appendix), name, await readAdditions(deps.paths.configDir, name)));
     });
 

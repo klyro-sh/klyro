@@ -401,6 +401,13 @@ describe("the CLI", () => {
     const shown = out.join("");
     expect(shown).toContain("# Klyro rules");
     expect(shown.trimEnd().endsWith("Keep PRs under 300 lines.")).toBe(true);
+    // A config that does not load still shows the prompt, with the default runtime's appendix.
+    await writeFile(paths.configFile, "{ not json");
+    out.length = 0;
+    await program(["role", "show", "worker"]);
+    expect(out.join("")).toContain("## Claude Code");
+    expect(out.join("").trimEnd().endsWith("Keep PRs under 300 lines.")).toBe(true);
+    await writeFile(paths.configFile, "{}");
     out.length = 0;
     await program(["role", "list"]);
     const listed = out.join("");
