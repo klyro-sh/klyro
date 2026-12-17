@@ -71,6 +71,7 @@ describe("sensitiveFiles", () => {
       "src/sessions/sandbox.ts": "src/sessions/sandbox.ts",
       "src/sessions/os-sandbox.ts": "src/sessions/os-sandbox.ts",
       "src/runtimes/credentials.ts": "src/runtimes/credentials.ts",
+      "src/runtimes/claude-code/index.ts": "src/runtimes/claude-code/index.ts",
       "src/runtimes/claude-code/settings.ts": "src/runtimes/claude-code/settings.ts",
       "src/runtimes/claude-code/sandbox.ts": "src/runtimes/claude-code/sandbox.ts",
       "src/runtimes/claude-code/credentials.ts": "src/runtimes/claude-code/credentials.ts",
