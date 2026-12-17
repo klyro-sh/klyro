@@ -624,7 +624,7 @@ export class TrackRun {
   readonly finished = new Set<string>();
   /** The `<pr>#review` waits this run kept; the clerk drops every other one after a run that read everything. */
   readonly reviewWaits = new Set<string>();
-  /** The tickets, lowercased, whose linked PRs this run read. */
+  /** The tickets, lowercased, whose linked PRs this run read and put on record (an open PR, or none). */
   readonly pullsRead = new Set<string>();
   private readonly pending: Array<{ key: string; event: NewEvent }> = [];
   /** Each ticket's brief, read at most once per run and shared by the ships, scenario, risk and acceptance checks; a failed read fails them all. */
@@ -722,7 +722,6 @@ export class TrackRun {
     if (ticket.status === "held" && !clerkHeld) return;
 
     const linked = await this.deps.pulls.linked(ticket.ref);
-    this.pullsRead.add(t.toLowerCase());
     // Anyone can write "Closes owner/repo#n" in a PR, even in another repo.
     // Only the owner's own PRs speak for a ticket; the rest are ignored.
     const pulls = linked.filter((p) => p.author.toLowerCase() === this.viewer.toLowerCase());
@@ -737,7 +736,10 @@ export class TrackRun {
     const merged = pulls.find((p) => p.state === "merged");
     // This run read the ticket's PRs and none is open: a closed PR's head and review must not outlive it.
     // Clerk.run already rebuilds a read track's tickets without a pull; this keeps TrackRun right on its own.
-    if (open === undefined) delete this.state.tickets[t.toLowerCase()]?.pull;
+    if (open === undefined) {
+      delete this.state.tickets[t.toLowerCase()]?.pull;
+      this.pullsRead.add(t.toLowerCase());
+    }
 
     // A merged PR finishes the ticket, unless the ticket was reopened and set
     // back to working for more work (the old PR is history), or the PR was
@@ -793,6 +795,7 @@ export class TrackRun {
         );
       known.pull = { pr: formatChangeRef(open.ref), head: open.headSha, approved: open.approvedAtHead, changesRequested: open.reviewDecision === "changes_requested" || reviewFailed };
     }
+    this.pullsRead.add(t.toLowerCase());
     // A worker's ci wait on this head is due once its checks are done: passed, or, on a ready PR, failed with
     // ci-failed sent (assess), so a macOS loss the clerk holds and re-runs does not count as done.
     if (open.checks === "success" || (open.checks === "failure" && open.draft)) this.state.sent[checksDoneKey(formatChangeRef(open.ref), open.headSha)] ??= this.now;

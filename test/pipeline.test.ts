@@ -5069,6 +5069,18 @@ describe("the budget guard", () => {
       expect((await w.state.read()).tickets["o/r#2"]?.pull).toBeUndefined();
     });
 
+    it("keeps an open PR on record when a step after the read fails", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" }, { inbox: true });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "PENDING" });
+      await w.clerk().run();
+      expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+      lowBudget(w);
+      vi.spyOn(w.inbox.store, "list").mockRejectedValue(new Error("decisions locked"));
+      const report = await w.clerk().run();
+      expect(report.notes).toContain("o/r#2: decisions locked");
+      expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+    });
+
     it("reads every ticket when the budget record cannot be read", async () => {
       const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
       await writeFile(join(w.dir, BUDGET_DIR), "not a folder");
