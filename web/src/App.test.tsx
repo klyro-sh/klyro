@@ -1836,3 +1836,260 @@ describe("Related bar", () => {
     expect(container.querySelectorAll(".related-bar .related-missing").length).toBe(6);
   });
 });
+
+describe("Decisions: related links", () => {
+  const answered = (id: string, related: DecisionViewJson["related"]): DecisionViewJson => ({
+    ...decision(id),
+    decision: { ...decision(id).decision, status: "answered", answer: { chosen: "disk", note: "", at: "2026-12-10T11:00:00Z", by: "owner" } },
+    settled: true,
+    ...(related !== undefined ? { related } : {}),
+  });
+  const withdrawn = (id: string): DecisionViewJson => ({
+    ...decision(id),
+    decision: { ...decision(id).decision, status: "withdrawn", withdrawn: { reason: "not needed", at: "2026-12-10T11:00:00Z" } },
+  });
+
+  it("shows an open card's Related bar: GitHub links in a new tab, a missing entry as text", async () => {
+    at("/decisions");
+    routes["GET /api/decisions"] = {
+      decisions: [
+        {
+          ...decision("cache"),
+          related: [
+            { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+            { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" },
+            { kind: "change", label: "PR", missing: "no PR named" },
+          ],
+        },
+      ],
+      passkey: true,
+    };
+    render(<App />);
+    const card = await screen.findByRole("article", { name: "Question cache?" });
+    const list = within(card).getByRole("list", { name: "Related to cache" });
+    for (const name of ["o/r#1", "o/r#2"]) {
+      const a = within(list).getByRole("link", { name });
+      expect(a.getAttribute("target")).toBe("_blank");
+      expect(a.getAttribute("rel")).toBe("noopener noreferrer");
+    }
+    const missing = list.querySelector("span.related-missing");
+    expect(missing?.textContent).toBe("PR (no PR named)");
+    expect(missing?.closest("a")).toBeNull();
+    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Choose: Cache on disk", "Choose: No cache", "Withdraw"]);
+  });
+
+  it("shows the Related bar on a collapsed answered card", async () => {
+    at("/decisions");
+    routes["GET /api/decisions"] = { decisions: [answered("deploy", [{ kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" }])], passkey: true };
+    render(<App />);
+    const card = await screen.findByRole("article", { name: "Question deploy?" });
+    expect(within(card).getByRole("button", { name: "Show details or change answer" })).toBeTruthy();
+    const list = within(card).getByRole("list", { name: "Related to deploy" });
+    expect(within(list).getByRole("link", { name: "o/r#1" }).getAttribute("href")).toBe("https://github.com/o/r/issues/1");
+  });
+
+  it("keeps a decision entry one in-app route, whatever its encoded id holds", async () => {
+    at("/decisions");
+    routes["GET /api/decisions"] = {
+      decisions: [
+        {
+          ...decision("cache"),
+          related: [
+            { kind: "decision", label: "x", href: "/decisions?id=%2F%2Fevil.example%2Fx" },
+            { kind: "decision", label: "y", href: "/decisions?id=javascript%3Aalert(1)" },
+          ],
+        },
+      ],
+      passkey: true,
+    };
+    render(<App />);
+    const list = await screen.findByRole("list", { name: "Related to cache" });
+    const cases = [
+      ["x", "/decisions?id=%2F%2Fevil.example%2Fx", "//evil.example/x"],
+      ["y", "/decisions?id=javascript%3Aalert(1)", "javascript:alert(1)"],
+    ] as const;
+    for (const [name, href, id] of cases) {
+      const a = within(list).getByRole("link", { name }) as HTMLAnchorElement;
+      expect(a.getAttribute("href")).toBe(href);
+      expect(a.hasAttribute("target")).toBe(false);
+      expect(a.hasAttribute("rel")).toBe(false);
+      const url = new URL(a.href);
+      expect(url.origin).toBe(location.origin);
+      expect(url.pathname).toBe("/decisions");
+      expect(url.searchParams.get("id")).toBe(id);
+    }
+  });
+
+  it("shows hostile hrefs on a decision as unsafe text, never as links", async () => {
+    at("/decisions");
+    routes["GET /api/decisions"] = {
+      decisions: [
+        {
+          ...decision("cache"),
+          related: [
+            { kind: "change", label: "PR", href: "javascript:alert(1)" },
+            { kind: "track", label: "t", href: "//evil.example/x" },
+            { kind: "ticket", label: "u", href: "/\\evil.example" },
+            { kind: "ticket", label: "v", href: "/api/decisions" },
+          ],
+        },
+      ],
+      passkey: true,
+    };
+    render(<App />);
+    const list = await screen.findByRole("list", { name: "Related to cache" });
+    expect(list.querySelectorAll("a").length).toBe(0);
+    const missing = [...list.querySelectorAll("span.related-missing")];
+    expect(missing.length).toBe(4);
+    for (const span of missing) expect(span.getAttribute("title")).toBe("link is not safe");
+  });
+
+  it("shows markup in a label or reason as text", async () => {
+    at("/decisions");
+    routes["GET /api/decisions"] = {
+      decisions: [
+        {
+          ...decision("cache"),
+          related: [
+            { kind: "ticket", label: '<img src=x onerror="alert(1)">', href: "https://github.com/o/r/issues/2" },
+            { kind: "change", label: "PR", missing: "<b>no</b> PR" },
+          ],
+        },
+      ],
+      passkey: true,
+    };
+    render(<App />);
+    const list = await screen.findByRole("list", { name: "Related to cache" });
+    expect(list.querySelector("a")?.textContent).toBe('<img src=x onerror="alert(1)">');
+    const missing = list.querySelector("span.related-missing");
+    expect(missing?.getAttribute("title")).toBe("<b>no</b> PR");
+    expect(missing?.textContent).toBe("PR (<b>no</b> PR)");
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+    expect(list.querySelector("b")).toBeNull();
+  });
+
+  it("shows no Related bar when a decision has no related links", async () => {
+    at("/decisions");
+    routes["GET /api/decisions"] = { decisions: [decision("cache"), { ...decision("empty"), related: [] }], passkey: true };
+    render(<App />);
+    for (const id of ["cache", "empty"]) {
+      const card = await screen.findByRole("article", { name: `Question ${id}?` });
+      expect(within(card).queryByRole("list", { name: `Related to ${id}` })).toBeNull();
+      expect(card.querySelector(".related-bar")).toBeNull();
+    }
+  });
+
+  it("marks the decision ?id= names and scrolls to it once, open or answered", async () => {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    try {
+      at("/decisions?id=b");
+      routes["GET /api/decisions"] = { decisions: [decision("a"), decision("b")], passkey: true };
+      const { unmount } = render(<App />);
+      const b = await screen.findByRole("article", { name: "Question b?" });
+      const a = screen.getByRole("article", { name: "Question a?" });
+      expect(b.getAttribute("aria-current")).toBe("true");
+      expect(b.classList.contains("decision-card-target")).toBe(true);
+      expect(a.hasAttribute("aria-current")).toBe(false);
+      expect(a.classList.contains("decision-card-target")).toBe(false);
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+      expect(scroll.mock.contexts[0]).toBe(b);
+      unmount();
+
+      scroll.mockClear();
+      at("/decisions?id=deploy");
+      routes["GET /api/decisions"] = { decisions: [answered("deploy", undefined)], passkey: true };
+      render(<App />);
+      const deploy = await screen.findByRole("article", { name: "Question deploy?" });
+      expect(within(deploy).getByRole("button", { name: "Show details or change answer" })).toBeTruthy();
+      expect(deploy.getAttribute("aria-current")).toBe("true");
+      expect(deploy.classList.contains("decision-card-target")).toBe(true);
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+      expect(scroll.mock.contexts[0]).toBe(deploy);
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
+  it("scrolls only once, when the list first shows the named decision", async () => {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    try {
+      at("/decisions?id=old");
+      routes["GET /api/decisions"] = { decisions: [decision("cache")], passkey: true };
+      routes["GET /api/decisions?all=1"] = { decisions: [decision("cache"), withdrawn("old")], passkey: true };
+      const { unmount } = render(<App />);
+      await screen.findByRole("article", { name: "Question cache?" });
+      expect(scroll).not.toHaveBeenCalled();
+      expect(document.querySelector('[aria-current="true"]')).toBeNull();
+
+      const box = screen.getByRole("checkbox", { name: "Show past decisions" });
+      fireEvent.click(box);
+      const old = await screen.findByRole("article", { name: "Question old?" });
+      expect(old.getAttribute("aria-current")).toBe("true");
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+      expect(scroll.mock.contexts[0]).toBe(old);
+      fireEvent.click(box);
+      await waitFor(() => expect(screen.queryByRole("article", { name: "Question old?" })).toBeNull());
+      fireEvent.click(box);
+      await screen.findByRole("article", { name: "Question old?" });
+      expect(scroll).toHaveBeenCalledTimes(1);
+      unmount();
+
+      scroll.mockClear();
+      at("/decisions?id=deploy");
+      routes["GET /api/decisions"] = { decisions: [answered("deploy", undefined)], passkey: true };
+      render(<App />);
+      const collapsed = await screen.findByRole("article", { name: "Question deploy?" });
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+      fireEvent.click(within(collapsed).getByRole("button", { name: "Show details or change answer" }));
+      const expanded = await screen.findByRole("article", { name: "Question deploy?" });
+      await waitFor(() => expect(within(expanded).queryByRole("button", { name: "Show details or change answer" })).toBeNull());
+      expect(screen.getByRole("article", { name: "Question deploy?" }).classList.contains("decision-card-target")).toBe(true);
+      expect(scroll).toHaveBeenCalledTimes(1);
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
+  it("marks nothing when ?id= names no card, and never reads it as markup", async () => {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    try {
+      for (const path of ["/decisions?id=nope", "/decisions?id=" + encodeURIComponent("\"]<img src=x onerror=alert(1)>")]) {
+        at(path);
+        routes["GET /api/decisions"] = { decisions: [decision("cache")], passkey: true };
+        const { unmount } = render(<App />);
+        await screen.findByRole("article", { name: "Question cache?" });
+        expect(document.querySelector('[aria-current="true"]')).toBeNull();
+        expect(document.querySelector(".decision-card-target")).toBeNull();
+        expect(scroll).not.toHaveBeenCalled();
+        expect(document.querySelector('img[src="x"]')).toBeNull();
+        unmount();
+      }
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
+  it("shows the Related bar and the ?id= mark over Tailscale", async () => {
+    const view = {
+      ...decision("cache"),
+      related: [
+        { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+        { kind: "change", label: "o/r#9", href: "https://github.com/o/r/pull/9" },
+      ],
+    } satisfies DecisionViewJson;
+    routes["GET /api/decisions"] = { decisions: [view], passkey: false, remote: true };
+    at("/decisions");
+    const { unmount } = render(<App remote />);
+    const list = await screen.findByRole("list", { name: "Related to cache" });
+    for (const name of ["o/r#1", "o/r#9"]) {
+      const a = within(list).getByRole("link", { name });
+      expect(a.getAttribute("target")).toBe("_blank");
+      expect(a.getAttribute("rel")).toBe("noopener noreferrer");
+    }
+    unmount();
+
+    at("/decisions?id=cache");
+    render(<App remote />);
+    expect((await screen.findByRole("article", { name: "Question cache?" })).getAttribute("aria-current")).toBe("true");
+  });
+});

@@ -174,6 +174,13 @@ const decision = (id: string, question: string, status: "open" | "answered") =>
     needsSignature: status === "open",
     signature: { state: status === "answered" ? "signed" : "unsigned" },
     settled: status === "answered",
+    related: [
+      { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" },
+      { kind: "ticket", label: LONG_REF, href: LONG_URL },
+      status === "open"
+        ? ({ kind: "change", label: `${LONG_REPO}#4243`, href: `https://github.com/${LONG_REPO}/pull/4243` } as const)
+        : ({ kind: "change", label: "PR", missing: "no PR named" } as const),
+    ],
   }) as const;
 
 export const decisions = {

@@ -4,6 +4,7 @@ import { useActions } from "../action-dialog";
 import { api } from "../api";
 import { Badge, Button, Checkbox, EmptyState, ErrorState, LoadingState, TextField } from "../components";
 import { createPasskey, signWithPasskey } from "../passkey";
+import { RelatedBar } from "../related";
 import { usePoll } from "../usePoll";
 import "./decisions.css";
 
@@ -35,6 +36,18 @@ export function Decisions() {
   const [failed, setFailed] = useState<FailedBatch>();
   // The double-submit guard: set before the first await, so a second click before React re-renders finds it.
   const inFlight = useRef(false);
+  // The decision a link names (/decisions?id=<id>, a Related bar's decision entry), read once when the page loads.
+  const [target] = useState(() => new URLSearchParams(location.search).get("id") ?? undefined);
+  const scrolled = useRef(false);
+
+  // Scrolls to that decision's card the first time the list shows it; a later poll or "Show past decisions" does not scroll again once it has.
+  useEffect(() => {
+    if (target === undefined || scrolled.current) return;
+    const card = [...document.querySelectorAll<HTMLElement>("article[data-decision]")].find((el) => el.dataset.decision === target);
+    if (card === undefined) return;
+    scrolled.current = true;
+    card.scrollIntoView({ block: "start" });
+  }, [polled.data, target]);
 
   // A card that is no longer selectable, or whose question changed after it was checked, leaves the selection.
   useEffect(() => {
@@ -217,6 +230,7 @@ export function Decisions() {
                     passkey={data.passkey}
                     selectable={selectable(view, data)}
                     selected={selected.has(view.decision.posted.id)}
+                    target={view.decision.posted.id === target}
                     onSelect={(checked) => select(view, checked)}
                     onAnswer={(chosen, note) => void answer(view, chosen, note)}
                   />
@@ -248,12 +262,12 @@ function selectable(view: DecisionViewJson, list: DecisionsResponse): boolean {
 }
 
 /** An answered decision: what was chosen and who acts on it next. */
-function AnsweredCard({ view, onExpand }: { view: DecisionViewJson; onExpand: () => void }) {
+function AnsweredCard({ view, target, onExpand }: { view: DecisionViewJson; target: boolean; onExpand: () => void }) {
   const d = view.decision;
   const p = d.posted;
   const label = p.options.find((o) => o.id === d.answer?.chosen)?.label ?? d.answer?.chosen;
   return (
-    <article className="decision-card decision-card-done" aria-label={p.question}>
+    <article className={`decision-card decision-card-done${target ? " decision-card-target" : ""}`} aria-label={p.question} aria-current={target ? "true" : undefined} data-decision={p.id}>
       <h2>{p.question}</h2>
       <p>
         You answered: <strong>{label}</strong>{" "}
@@ -263,6 +277,7 @@ function AnsweredCard({ view, onExpand }: { view: DecisionViewJson; onExpand: ()
       <p className="decision-meta">
         {p.session === "clerk" ? "The clerk acts on it now, or on its next run, within about 10 minutes." : `${p.session} acts on it when it next looks.`}
       </p>
+      <RelatedBar links={view.related} label={`Related to ${p.id}`} className="decision-related" />
       <Button variant="secondary" size="sm" onClick={onExpand}>
         Show details or change answer
       </Button>
@@ -277,6 +292,7 @@ function DecisionCard({
   passkey,
   selectable,
   selected,
+  target,
   onSelect,
   onAnswer,
 }: {
@@ -289,6 +305,8 @@ function DecisionCard({
   /** The card can join one signed answer to several trust decisions. */
   selectable: boolean;
   selected: boolean;
+  /** The decision the address names (?id=): its card is marked. */
+  target: boolean;
   onSelect: (checked: boolean) => void;
   onAnswer: (chosen: string, note: string) => void;
 }) {
@@ -306,16 +324,22 @@ function DecisionCard({
   const signed = view.signature.state === "signed";
   const [expanded, setExpanded] = useState(false);
   const questionId = useId();
-  if (groupOf(view) === "answered" && !expanded) return <AnsweredCard view={view} onExpand={() => setExpanded(true)} />;
+  if (groupOf(view) === "answered" && !expanded) return <AnsweredCard view={view} target={target} onExpand={() => setExpanded(true)} />;
 
   return (
-    <article className={open ? "decision-card" : "decision-card decision-card-done"} aria-label={p.question}>
+    <article
+      className={`${open ? "decision-card" : "decision-card decision-card-done"}${target ? " decision-card-target" : ""}`}
+      aria-label={p.question}
+      aria-current={target ? "true" : undefined}
+      data-decision={p.id}
+    >
       <h2 id={questionId}>{p.question}</h2>
       <p className="decision-meta">
         {p.track}
         {p.ticket !== undefined && ` · ${p.ticket}`}
         {p.pr !== undefined && ` · PR ${p.pr}`} · asked by {p.session} · {new Date(d.postedAt).toLocaleString()}
       </p>
+      <RelatedBar links={view.related} label={`Related to ${p.id}`} className="decision-related" />
       <div className="decision-badges">
         {p.askFirst !== undefined && <Badge tone="warn">{`asks first: ${p.askFirst}${view.needsSignature ? " (passkey)" : ""}`}</Badge>}
         {p.important && <Badge>important</Badge>}
