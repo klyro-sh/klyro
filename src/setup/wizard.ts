@@ -1,5 +1,7 @@
 import { repoAccess } from "../codehost/access.js";
 import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
+import type { KnownRuntime } from "../runtimes/index.js";
+import { shellQuote } from "../web/shared.js";
 
 /**
  * The setup wizard `./zuke setup` runs: it walks a new owner through
@@ -39,6 +41,8 @@ export interface WizardState {
   portFree(port: number): Promise<boolean>;
   /** The Tailscale CLI, on PATH or inside the Mac app; undefined when there is none. */
   tailscale(): Promise<string | undefined>;
+  /** The AI runtimes the roles use (`runtimesInUse`), from the config, or the defaults when there is none or it cannot be read. */
+  runtimes(): Promise<KnownRuntime[]>;
 }
 
 export interface WizardDeps {
@@ -51,7 +55,7 @@ export interface WizardDeps {
   /** The Node running the wizard, 26 or newer. */
   readonly node: string;
   /** Runs a program with its output captured. */
-  run(program: string, args: readonly string[], options?: { readonly cwd?: string }): Promise<Captured>;
+  run(program: string, args: readonly string[], options?: { readonly cwd?: string; readonly timeoutMs?: number }): Promise<Captured>;
   /** Runs a program on the owner's terminal and returns its exit code; 127 when it was not found. */
   interactive(program: string, args: readonly string[], options?: { readonly cwd?: string }): Promise<number>;
   /** Runs this clone's `klyro` with its output captured. */
@@ -87,7 +91,6 @@ export const TOOLS: readonly Tool[] = [
   { name: "git", probe: ["--version"], brew: "git", hint: "install git with your package manager" },
   { name: github.cli.program, probe: [github.cli.versionArg], brew: github.cli.brew, hint: github.cli.installHint },
   { name: "tmux", probe: ["-V"], brew: "tmux", hint: "install tmux with your package manager" },
-  { name: "claude", probe: ["--version"], hint: "install Claude Code: https://docs.claude.com/en/docs/claude-code/setup" },
   { name: "gitleaks", probe: ["version"], brew: "gitleaks", hint: "install gitleaks, which the quality gate runs: https://github.com/gitleaks/gitleaks" },
 ];
 
@@ -157,8 +160,18 @@ async function toolsStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
       missing = await missingTools(deps);
     }
   }
-  for (const tool of missing) io.say(`missing: ${tool.name} (${tool.hint})`);
-  const problems = missing.map((tool) => tool.name);
+  const problems: string[] = [];
+  // The AI runtimes are checked where the claude row was: after tmux, before gitleaks.
+  const split = TOOLS.findIndex((tool) => tool.name === "gitleaks");
+  for (const tool of missing.filter((t) => TOOLS.indexOf(t) < split)) {
+    io.say(`missing: ${tool.name} (${tool.hint})`);
+    problems.push(tool.name);
+  }
+  for (const runtime of await deps.state.runtimes()) problems.push(...(await runtimeProblems(deps, runtime)));
+  for (const tool of missing.filter((t) => TOOLS.indexOf(t) >= split)) {
+    io.say(`missing: ${tool.name} (${tool.hint})`);
+    problems.push(tool.name);
+  }
 
   if (!missing.some((tool) => tool.name === github.cli.program) && !(await github.signedIn(deps.run))) {
     if (await io.confirm("The GitHub CLI is not signed in. Run `gh auth login` now?", true)) await github.signIn(deps.interactive);
@@ -178,6 +191,34 @@ async function toolsStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
   if (problems.length > 0) return { outcome: "attention", detail: problems.join("; ") };
   io.say("Every tool Klyro needs is here.");
   return { outcome: "done", detail: "all tools found" };
+}
+
+/** Probes one AI runtime and returns the step's problems with it; offers the sign-in when it is signed out. */
+async function runtimeProblems(deps: WizardDeps, runtime: KnownRuntime): Promise<string[]> {
+  const { io } = deps;
+  const { command, displayName } = runtime;
+  let probe = await runtime.probe(deps.run);
+  if (!probe.installed) {
+    io.say(`missing: ${command} (${runtime.installHint})`);
+    return [command];
+  }
+  const version = probe.version ?? "(version unknown)";
+  if (probe.signedIn === false) {
+    const signIn = [command, ...runtime.signInArgs].map(shellQuote).join(" ");
+    if (await io.confirm(`${displayName} (${command}) is not signed in. Run \`${signIn}\` now?`, true)) {
+      await deps.interactive(command, runtime.signInArgs);
+      probe = await runtime.probe(deps.run);
+      if (probe.signedIn !== false) return [];
+    }
+    return [`${command} is not signed in`];
+  }
+  if (probe.versionOk === false) {
+    const problem = `${displayName} ${version} is older than ${probe.requirement ?? "Klyro needs"}`;
+    io.say(problem);
+    return [problem];
+  }
+  if (probe.signedIn === null) io.say(`${displayName} ${version}: could not tell whether it is signed in`);
+  return [];
 }
 
 async function cloneStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {

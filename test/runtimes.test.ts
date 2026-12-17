@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { ConfigError, loadConfig, parseConfig, runtimeEntries, setConfigValue } from "../src/config.js";
 import { CLAUDE_CODE_DEFAULTS } from "../src/runtimes/claude-code/index.js";
-import { blindPickRuntime, resolveRuntime, RUNTIME_CAPABILITIES, RUNTIMES, roleRuntime } from "../src/runtimes/index.js";
+import { blindPickRuntime, type ProbeRun, resolveRuntime, RUNTIME_CAPABILITIES, RUNTIMES, roleRuntime, runtimesInUse } from "../src/runtimes/index.js";
 import { configFields } from "../src/web/admin.js";
 import { configChangeSigned } from "../src/web/shared-admin.js";
 import { FakeClock, tempPaths } from "./helpers.js";
@@ -188,5 +188,96 @@ describe("runtime config", () => {
     }
     expect(configChangeSigned("sessions.worker.model")).toBe(false);
     expect(configChangeSigned("inbox.blindPickModel")).toBe(false);
+  });
+});
+
+describe("the claude-code runtime's probe", () => {
+  type Answer = { code?: number; stdout?: string; stderr?: string };
+  /** A fake run: `version` answers `--version`, `auth` answers `auth status --json`; it records every call. */
+  const fake = (version: Answer, auth: Answer = { stdout: '{"loggedIn":true}' }) => {
+    const calls: string[][] = [];
+    const run: ProbeRun = async (program, args, options) => {
+      calls.push([program, ...args]);
+      expect(options?.timeoutMs).toBe(15_000);
+      const answer = args[0] === "--version" ? version : auth;
+      return { code: answer.code ?? 0, stdout: answer.stdout ?? "", stderr: answer.stderr ?? "" };
+    };
+    return { run, calls };
+  };
+  const runtime = resolveRuntime(load({}), "claude-code");
+  const probe = (version: Answer, auth?: Answer) => {
+    const f = fake(version, auth);
+    return runtime.probe(f.run).then((result) => ({ result, calls: f.calls, text: JSON.stringify(result) }));
+  };
+
+  it("names Claude Code, its install hint, its sign-in and its MCP hookup", () => {
+    expect(runtime.displayName).toBe("Claude Code");
+    expect(runtime.installHint).toBe("install Claude Code: https://docs.claude.com/en/docs/claude-code/setup");
+    expect(runtime.signInArgs).toEqual(["auth", "login"]);
+    expect(runtime.mcpAddArgv?.(["/n", "/b", "mcp"])).toEqual(["claude", "mcp", "add", "--transport", "stdio", "--scope", "user", "klyro", "--", "/n", "/b", "mcp"]);
+  });
+
+  it("is not installed on code 127 or another failure, and then runs nothing else", async () => {
+    for (const code of [127, 1]) {
+      const { result, calls } = await probe({ code, stderr: "nope" });
+      expect(result.installed).toBe(false);
+      expect(calls).toEqual([["claude", "--version"]]);
+    }
+  });
+
+  it("reads the version and loggedIn, and keeps nothing else of the output", async () => {
+    const { result, calls, text } = await probe({ stdout: "2.1.350 (Claude Code)" }, { stdout: '{"loggedIn":true,"email":"a@b.c"}' });
+    expect(result).toEqual({ installed: true, version: "2.1.350", requirement: "2.1.314 or newer", versionOk: true, signedIn: true });
+    expect(calls).toEqual([["claude", "--version"], ["claude", "auth", "status", "--json"]]);
+    expect(text).not.toContain("a@b.c");
+    expect((await probe({ stdout: "2.1.350" }, { stdout: '{"loggedIn":false}' })).result.signedIn).toBe(false);
+  });
+
+  it("cannot tell the sign-in from an older CLI, a non-boolean field or the exit code alone", async () => {
+    expect((await probe({ stdout: "2.1.350" }, { code: 1, stderr: "error: unknown command 'auth'" })).result.signedIn).toBeNull();
+    expect((await probe({ stdout: "2.1.350" }, { code: 1, stdout: "error: unknown command 'auth'" })).result.signedIn).toBeNull();
+    expect((await probe({ stdout: "2.1.350" }, { stdout: '{"loggedIn":"yes"}' })).result.signedIn).toBeNull();
+    expect((await probe({ stdout: "2.1.350" }, { stdout: "[true]" })).result.signedIn).toBeNull();
+    expect((await probe({ stdout: "2.1.350" }, { code: 0, stdout: "" })).result.signedIn).toBeNull();
+  });
+
+  it("flags a version older than 2.1.314, and gives null for one it cannot read", async () => {
+    const old = (await probe({ stdout: "2.1.200 (Claude Code)" })).result;
+    expect(old).toMatchObject({ versionOk: false, version: "2.1.200" });
+    expect(old.requirement).toContain("2.1.314");
+    expect((await probe({ stdout: "Claude Code" })).result).toMatchObject({ installed: true, version: null, versionOk: null });
+  });
+
+  it("keeps only the parsed version of crafted output", async () => {
+    const { result, text } = await probe({ stdout: "2.1.350 \u001b[31m<script>" });
+    expect(result.version).toBe("2.1.350");
+    expect(text).not.toContain("\u001b");
+    expect(text).not.toContain("\\u001b");
+    expect(text).not.toContain("<script>");
+  });
+
+  it("does not throw on truncated JSON, with code 0 or 1, and drops its text", async () => {
+    for (const code of [0, 1]) {
+      const { result, text } = await probe({ stdout: "2.1.350" }, { code, stdout: '{"loggedIn":true,"email":"a@b.c"', stderr: '{"loggedIn":true,"email":"a@b.c"' });
+      expect(result.signedIn).toBeNull();
+      expect(text).not.toContain("a@b.c");
+    }
+  });
+
+  it("runs the runtime's configured command for both calls", async () => {
+    const custom = resolveRuntime(load({ runtimes: { "claude-code": { kind: "claude-code", command: "/opt/cc/bin/claude" } } }), "claude-code");
+    const f = fake({ stdout: "2.1.350" });
+    await custom.probe(f.run);
+    expect(f.calls.map((c) => c[0])).toEqual(["/opt/cc/bin/claude", "/opt/cc/bin/claude"]);
+    expect(custom.mcpAddArgv?.([])[0]).toBe("/opt/cc/bin/claude");
+  });
+});
+
+describe("runtimesInUse", () => {
+  it("is the default runtime alone with the default config, and each distinct id a role or the blind pick uses, sorted", () => {
+    expect(runtimesInUse(load({}))).toEqual(["claude-code"]);
+    expect(runtimesInUse(load({ runtimes: { cc2: { kind: "claude-code" } }, sessions: { worker: { runtime: "cc2" } } }))).toEqual(["cc2", "claude-code"]);
+    expect(runtimesInUse(load({ runtimes: { cc2: { kind: "claude-code" }, cc3: { kind: "claude-code" } } }))).toEqual(["claude-code"]);
+    expect(runtimesInUse(load({ runtimes: { cc2: { kind: "claude-code" } }, inbox: { blindPickRuntime: "cc2" } }))).toEqual(["cc2", "claude-code"]);
   });
 });

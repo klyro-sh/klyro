@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bypassGaps, ruleGaps, tokenGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
-import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
+import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, RUNTIME_PROBE_CACHE_MS, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
 import { FakeGitHub } from "./fake-github.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { parseTicketRef } from "../src/refs.js";
@@ -21,7 +21,10 @@ const viewerBody = {
   data: { viewer: { login: "octo" }, rateLimit: { remaining: 4900, limit: 5000, resetAt: "2026-12-10T13:00:00Z" } },
 };
 
-const allToolsWork = (program: string) => ({ code: 0, stdout: program === "claude" ? "2.1.336 (Claude Code)\n" : program === "tmux" ? "tmux 3.5a\n" : `${program} 1.0\nmore` });
+const allToolsWork = (program: string, args: readonly string[] = []) => ({
+  code: 0,
+  stdout: program === "claude" ? (args[0] === "auth" ? '{"loggedIn":true}' : "2.1.336 (Claude Code)\n") : program === "tmux" ? "tmux 3.5a\n" : `${program} 1.0\nmore`,
+});
 
 async function deps(overrides: Partial<DoctorDeps> = {}): Promise<DoctorDeps> {
   return {
@@ -44,7 +47,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "claude", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "key exchange", "providers", "github", "github budget", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "key exchange", "providers", "github", "github budget", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -55,7 +58,7 @@ describe("runDoctor", () => {
   it("warns on a tmux older than 3.2, which the web terminal needs", async () => {
     expect(["tmux 3.1c", "tmux 2.9", "tmux 1.0"].map(tmuxTooOld)).toEqual([true, true, true]);
     expect(["tmux 3.2", "tmux 3.8a", "tmux 4.0", "tmux master", "tmux next-3.6"].map(tmuxTooOld)).toEqual([false, false, false, false, false]);
-    const d = await deps({ run: fakeRunner((program) => (program === "tmux" ? { code: 0, stdout: "tmux 3.1c\n" } : allToolsWork(program))).run });
+    const d = await deps({ run: fakeRunner((program, args) => (program === "tmux" ? { code: 0, stdout: "tmux 3.1c\n" } : allToolsWork(program, args))).run });
     expect((await runDoctor(d)).find((r) => r.name === "tmux")).toMatchObject({ status: "warn", detail: "tmux 3.1c: the Sessions page's terminal needs tmux 3.2 or newer" });
   });
 
@@ -63,7 +66,7 @@ describe("runDoctor", () => {
     const d = await deps({
       nodeVersion: "v24.11.0",
       platform: "win32",
-      run: fakeRunner((program) => (program === "tmux" ? undefined : allToolsWork(program))).run,
+      run: fakeRunner((program, args) => (program === "tmux" ? undefined : allToolsWork(program, args))).run,
     });
     await mkdir(dirname(d.paths.configFile), { recursive: true });
     await writeFile(d.paths.configFile, '{"maxWorkingSessions": "lots"}');
@@ -77,7 +80,7 @@ describe("runDoctor", () => {
     const run = fakeRunner((program, args) => {
       if (program === "systemctl") return { code: 0, stdout: show };
       if (program === "loginctl") return { code: 0, stdout: `${linger}\n` };
-      return allToolsWork(program);
+      return allToolsWork(program, args);
     }).run;
     const d = await deps({ platform: "linux", run });
     const home = dirname(d.paths.configDir);
@@ -118,7 +121,7 @@ describe("runDoctor", () => {
     const host = "mac.tail1234.ts.net";
     let serve: unknown = {};
     const run = fakeRunner((program, args) => {
-      if (program !== "tailscale") return allToolsWork(program);
+      if (program !== "tailscale") return allToolsWork(program, args);
       if (args[0] === "status") return { stdout: JSON.stringify({ BackendState: "Running", Self: { TailscaleIPs: ["100.64.0.2"], DNSName: `${host}.`, UserID: 1 }, User: { "1": { LoginName: "o@x" } } }) };
       return { stdout: JSON.stringify(serve) };
     });
@@ -145,7 +148,7 @@ describe("runDoctor", () => {
     const host = "mac.tail1234.ts.net";
     let backend = "Running";
     const run = fakeRunner((program, args) => {
-      if (program !== "tailscale") return allToolsWork(program);
+      if (program !== "tailscale") return allToolsWork(program, args);
       if (args[0] === "status") return { stdout: JSON.stringify({ BackendState: backend, Self: { TailscaleIPs: ["100.64.0.2"], DNSName: `${host}.`, UserID: 1 }, User: { "1": { LoginName: "o@x" } } }) };
       return { stdout: "{}" };
     });
@@ -196,7 +199,7 @@ describe("runDoctor", () => {
   });
 
   it("warns which quality gate scanners are missing, with install hints, and which one is required", async () => {
-    const run = fakeRunner((program) => (program === "gitleaks" || program === "semgrep" ? undefined : allToolsWork(program))).run;
+    const run = fakeRunner((program, args) => (program === "gitleaks" || program === "semgrep" ? undefined : allToolsWork(program, args))).run;
     const result = (await runDoctor(await deps({ run }))).find((r) => r.name === "scanners");
     expect(result?.status).toBe("warn");
     expect(result?.detail).toBe("not installed: gitleaks (required: klyro/security cannot pass without it), semgrep (optional)");
@@ -213,14 +216,14 @@ describe("runDoctor", () => {
 
   it("fails GitHub when no token exists, and never prints a token", async () => {
     const results = await runDoctor(
-      await deps({ env: {}, run: fakeRunner((program, args) => (program === "gh" && args[0] === "auth" ? { code: 1 } : allToolsWork(program))).run }),
+      await deps({ env: {}, run: fakeRunner((program, args) => (program === "gh" && args[0] === "auth" ? { code: 1 } : allToolsWork(program, args))).run }),
     );
     expect(results.find((r) => r.name === "github")).toMatchObject({ status: "fail", detail: new NoTokenError().message });
     expect(formatReport(results)).not.toContain("test-token");
   });
 
   it("does not say you are signed out when gh was only slow to answer", async () => {
-    const slow = fakeRunner((program, args) => (program === "gh" && args[0] === "auth" ? { code: 124 } : allToolsWork(program))).run;
+    const slow = fakeRunner((program, args) => (program === "gh" && args[0] === "auth" ? { code: 124 } : allToolsWork(program, args))).run;
     const d = await deps({ env: {}, run: slow });
     await mkdir(d.paths.configDir, { recursive: true });
     await writeFile(join(d.paths.configDir, "tracks.json"), JSON.stringify({ version: 1, tracks: [{ ref: "o/r#1", addedAt: "2026-12-01T00:00:00.000Z", switches: {} }] }));
@@ -235,7 +238,7 @@ describe("runDoctor", () => {
   });
 
   it("fails the sandbox where workers cannot get it or Claude Code is too old, and warns where they run guard-only", async () => {
-    const noBwrap = fakeRunner((program) => (program === "bwrap" ? undefined : allToolsWork(program))).run;
+    const noBwrap = fakeRunner((program, args) => (program === "bwrap" ? undefined : allToolsWork(program, args))).run;
     const d = await deps({ platform: "linux", run: noBwrap });
     expect((await runDoctor(d)).find((r) => r.name === "sandbox")).toMatchObject({ status: "fail", detail: expect.stringContaining("bubblewrap missing") });
     await mkdir(dirname(d.paths.configFile), { recursive: true });
@@ -243,7 +246,7 @@ describe("runDoctor", () => {
     expect((await runDoctor(d)).find((r) => r.name === "sandbox")).toMatchObject({ status: "warn", detail: expect.stringContaining("guard-only") });
 
     // An older Claude Code would ignore the allowlist and write keys without a word: no worker starts.
-    const old = await deps({ run: fakeRunner((program) => (program === "claude" ? { code: 0, stdout: "2.1.200 (Claude Code)" } : allToolsWork(program))).run });
+    const old = await deps({ run: fakeRunner((program, args) => (program === "claude" ? { code: 0, stdout: "2.1.200 (Claude Code)" } : allToolsWork(program, args))).run });
     expect((await runDoctor(old)).find((r) => r.name === "sandbox")).toMatchObject({ status: "fail", detail: expect.stringContaining("older than 2.1.314") });
   });
 
@@ -388,6 +391,143 @@ describe("runDoctor", () => {
   });
 });
 
+describe("doctor: the AI runtime check", () => {
+  /** A runner where the claude-code runtime's `--version` and `auth status --json` print these; every other tool works. */
+  const runtimeRun = (version: { code?: number; stdout?: string; stderr?: string }, auth: { code?: number; stdout?: string; stderr?: string }, command = "claude") =>
+    fakeRunner((program, args) => {
+      if (program === command && args[0] === "--version") return version;
+      if (program === command && args[0] === "auth") return auth;
+      return allToolsWork(program, args);
+    });
+  const withConfig = async (d: DoctorDeps, config: unknown) => {
+    await mkdir(dirname(d.paths.configFile), { recursive: true });
+    await writeFile(d.paths.configFile, JSON.stringify(config));
+  };
+  const check = async (d: DoctorDeps) => {
+    const results = await runDoctor(d);
+    return { result: results.find((r) => r.name === "runtime claude-code"), all: JSON.stringify(results) };
+  };
+
+  it("sits after tmux, where the claude row was, and is ok when signed in, keeping no account detail", async () => {
+    const { run } = runtimeRun({ stdout: "2.1.350 (Claude Code)" }, { stdout: '{"loggedIn":true,"email":"a@b.c"}' });
+    const results = await runDoctor(await deps({ run }));
+    const names = results.map((r) => r.name);
+    expect(names.indexOf("runtime claude-code")).toBe(names.indexOf("tmux") + 1);
+    expect(names).not.toContain("claude");
+    expect(results.find((r) => r.name === "runtime claude-code")).toEqual({ name: "runtime claude-code", status: "ok", detail: "Claude Code 2.1.350, signed in" });
+    expect(JSON.stringify(results)).not.toContain("a@b.c");
+  });
+
+  it("fails a signed-out CLI with the sign-in command as its fix", async () => {
+    const { result } = await check(await deps({ run: runtimeRun({ stdout: "2.1.350" }, { stdout: '{"loggedIn":false}' }).run }));
+    expect(result).toMatchObject({
+      status: "fail",
+      detail: "Claude Code (claude) 2.1.350 is not signed in",
+      fixes: [{ kind: "command", command: "claude auth login", why: "signs you in to Claude Code in a browser; only you can do that" }],
+    });
+  });
+
+  it("fails a missing CLI with the install hint and no fix", async () => {
+    const { result } = await check(await deps({ run: runtimeRun({ code: 127 }, {}).run }));
+    expect(result).toEqual({
+      name: "runtime claude-code",
+      status: "fail",
+      detail: "claude not found or not working (Claude Code); install Claude Code: https://docs.claude.com/en/docs/claude-code/setup",
+    });
+  });
+
+  it("warns on a CLI that is too old or cannot say, and fails one both signed out and too old", async () => {
+    const old = await check(await deps({ run: runtimeRun({ stdout: "2.1.200 (Claude Code)" }, { stdout: '{"loggedIn":true}' }).run }));
+    expect(old.result?.status).toBe("warn");
+    expect(old.result?.detail).toContain("2.1.200");
+    expect(old.result?.detail).toContain("2.1.314");
+    const unknown = await check(await deps({ run: runtimeRun({ stdout: "2.1.350" }, { code: 1, stderr: "error: unknown command 'auth'" }).run }));
+    expect(unknown.result).toMatchObject({ status: "warn", detail: "Claude Code 2.1.350; could not tell whether it is signed in" });
+    const both = await check(await deps({ run: runtimeRun({ stdout: "2.1.200" }, { stdout: '{"loggedIn":false}' }).run }));
+    expect(both.result?.status).toBe("fail");
+    expect(both.result?.detail).toContain("is not signed in");
+  });
+
+  it("runs the configured command, never a bare claude", async () => {
+    const { run, calls } = runtimeRun({ stdout: "2.1.350" }, { stdout: '{"loggedIn":true}' }, "/opt/cc/bin/claude");
+    const d = await deps({ run });
+    await withConfig(d, { runtimes: { "claude-code": { kind: "claude-code", command: "/opt/cc/bin/claude" } } });
+    expect((await check(d)).result?.status).toBe("ok");
+    expect(calls).toContainEqual({ program: "/opt/cc/bin/claude", args: ["--version"] });
+    expect(calls.some((c) => c.program === "claude")).toBe(false);
+  });
+
+  it("passes an odd command as one program and quotes it in the fix", async () => {
+    const odd = "/opt/my cc/cl'aude;x";
+    const { run, calls } = runtimeRun({ stdout: "2.1.350" }, { stdout: '{"loggedIn":false}' }, odd);
+    const d = await deps({ run });
+    await withConfig(d, { runtimes: { "claude-code": { kind: "claude-code", command: odd } } });
+    const { result } = await check(d);
+    expect(calls).toContainEqual({ program: odd, args: ["auth", "status", "--json"] });
+    expect(result?.fixes).toEqual([{ kind: "command", command: "'/opt/my cc/cl'\\''aude;x' auth login", why: expect.any(String) }]);
+  });
+
+  it("checks the default runtime when the config cannot be read", async () => {
+    const d = await deps();
+    await mkdir(dirname(d.paths.configFile), { recursive: true });
+    await writeFile(d.paths.configFile, "{ nope");
+    expect((await runDoctor(d)).map((r) => r.name)).toContain("runtime claude-code");
+  });
+
+  it("keeps no account detail in its cache or details, from good, truncated or failing output", async () => {
+    const d = await deps({ run: runtimeRun({ stdout: "2.1.350" }, { stdout: '{"loggedIn":true,"email":"a@b.c","orgName":"Acme"}' }).run });
+    expect((await check(d)).result?.status).toBe("ok");
+    const cached = await readFile(join(d.paths.cacheDir, "runtime-probe.json"), "utf8");
+    expect(cached).not.toContain("a@b.c");
+    expect(cached).not.toContain("Acme");
+    const truncated = '{"loggedIn":true,"email":"a@b.c"';
+    for (const auth of [{ stdout: truncated }, { code: 1, stdout: truncated, stderr: truncated }]) {
+      const { result, all } = await check(await deps({ run: runtimeRun({ stdout: "2.1.350" }, auth).run }));
+      expect(result?.status).toBe("warn");
+      expect(all).not.toContain("a@b.c");
+    }
+  });
+
+  it("keeps an ok probe for 10 minutes, and probes a problem again on the next run", async () => {
+    const ok = runtimeRun({ stdout: "2.1.350" }, { stdout: '{"loggedIn":true}' });
+    const d = await deps({ run: ok.run, now: Date.UTC(2026, 11, 10, 12) });
+    const probes = (calls: ReadonlyArray<{ program: string; args: readonly string[] }>) => calls.filter((c) => c.program === "claude" && c.args[0] === "auth").length;
+    await runDoctor(d);
+    await runDoctor({ ...d, now: (d.now ?? 0) + RUNTIME_PROBE_CACHE_MS });
+    expect(probes(ok.calls)).toBe(1);
+    await runDoctor({ ...d, now: (d.now ?? 0) + RUNTIME_PROBE_CACHE_MS + 1 });
+    expect(probes(ok.calls)).toBe(2);
+
+    const out = runtimeRun({ stdout: "2.1.350" }, { stdout: '{"loggedIn":false}' });
+    const signedOut = await deps({ run: out.run, now: Date.UTC(2026, 11, 10, 12) });
+    await runDoctor(signedOut);
+    await runDoctor(signedOut);
+    expect(probes(out.calls)).toBe(2);
+  });
+
+  it("probes again for a changed command", async () => {
+    const { run, calls } = fakeRunner(allToolsWork);
+    const d = await deps({ run, now: Date.UTC(2026, 11, 10, 12) });
+    await runDoctor(d);
+    await withConfig(d, { runtimes: { "claude-code": { kind: "claude-code", command: "/opt/cc/claude" } } });
+    await runDoctor(d);
+    expect(calls.filter((c) => c.program === "/opt/cc/claude" && c.args[0] === "auth")).toHaveLength(1);
+  });
+
+  it("ignores a cache file that does not parse or has the wrong shape", async () => {
+    for (const text of ["not json", '{"claude-code":{"installed":"yes"}}', '{"claude-code":{"at":0,"command":"claude","probe":{"installed":"yes"}}}', "[]"]) {
+      const { run, calls } = runtimeRun({ stdout: "2.1.350" }, { stdout: '{"loggedIn":true}' });
+      const d = await deps({ run, now: Date.UTC(2026, 11, 10, 12) });
+      await mkdir(d.paths.cacheDir, { recursive: true });
+      await writeFile(join(d.paths.cacheDir, "runtime-probe.json"), text);
+      const { result, all } = await check(d);
+      expect(result, text).toMatchObject({ status: "ok" });
+      expect(calls.some((c) => c.program === "claude" && c.args[0] === "auth")).toBe(true);
+      expect(all).not.toContain("not json");
+    }
+  });
+});
+
 describe("resolveToken", () => {
   it("prefers GITHUB_TOKEN, then GH_TOKEN, then gh auth token", async () => {
     const gh = fakeRunner(() => ({ code: 0, stdout: "from-gh\n" }));
@@ -429,7 +569,7 @@ describe("doctor's klyro check", () => {
       await writeFile(join(root, "dist", "build.json"), JSON.stringify(answers.stamp));
     }
     const run = fakeRunner((program, args) => {
-      if (program !== "git") return allToolsWork(program);
+      if (program !== "git") return allToolsWork(program, args);
       if (answers.git === false) return { code: 128, stderr: "fatal: not a git repository" };
       const command = args.slice(2).join(" ");
       if (command === "rev-parse --show-toplevel") return { code: 0, stdout: `${root}\n` };
@@ -437,7 +577,7 @@ describe("doctor's klyro check", () => {
       if (command.startsWith("rev-parse --abbrev-ref")) return answers.upstream === false ? { code: 128, stderr: "no upstream" } : { code: 0, stdout: "origin/main\n" };
       if (command === "fetch --quiet") return answers.fetch === false ? { code: 128, stderr: "offline" } : { code: 0 };
       if (command === "rev-list --count HEAD..@{u}") return { code: 0, stdout: `${answers.behind ?? "0"}\n` };
-      return allToolsWork(program);
+      return allToolsWork(program, args);
     }).run;
     const results = await runDoctor(await deps({ run, root }));
     return { root, check: results.find((r) => r.name === "klyro") };
