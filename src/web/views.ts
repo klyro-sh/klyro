@@ -1,6 +1,6 @@
 import type { Clock } from "../clock.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
-import { getConfigValue, type KlyroConfig, parseConfig } from "../config.js";
+import { getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
 import { optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, errorReason, failedQuestionPull, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
@@ -273,12 +273,13 @@ export class WebViews {
 
   async settings(): Promise<SettingsView> {
     const [config, entries, log] = await Promise.all([this.deps.config(), this.deps.registry.list(), this.deps.settings.recent()]);
-    // A role's runtime id is in its choices only: the Roles page's runtime picker (klyro-sh/klyro#384) shows and changes it.
+    // Each role carries its configured runtime (null: the fallback) and, in its choices, the effective one; `runtimes` holds the ids the Roles page offers, the default and the blind pick's.
     const runtimeOf = configRuntimeOf(config);
     const choices = (role: "manager" | "worker" | "triage") => runtimeChoices(sessionRoleRuntime(config, role), runtimeOf);
-    const { runtime: _manager, ...manager } = { ...config.sessions.manager, choices: choices("manager") };
-    const { runtime: _worker, ...worker } = { ...config.sessions.worker, choices: choices("worker") };
-    const { runtime: _triage, ...triage } = { ...config.sessions.triage, choices: choices("triage") };
+    const manager = { ...config.sessions.manager, choices: choices("manager") };
+    const worker = { ...config.sessions.worker, choices: choices("worker") };
+    const triage = { ...config.sessions.triage, choices: choices("triage") };
+    const runtimes = { ids: Object.keys(runtimeEntries(config)), default: config.defaultRuntime, blindPick: config.inbox.blindPickRuntime };
     return {
       settings: {
         maxWorkingSessions: config.maxWorkingSessions,
@@ -287,6 +288,7 @@ export class WebViews {
         manager,
         worker,
         triage,
+        runtimes,
       },
       tracks: entries.map((entry) => ({ ref: formatTicketRef(entry.ref), switches: entry.switches })),
       log,

@@ -238,7 +238,7 @@ function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHou
 }
 
 export function RoleSettings({ role, values, defaults, apply }: { role: "manager" | "worker" | "triage"; values: RoleValues & { readonly small?: SmallWorkerValues }; defaults: Defaults; apply: Apply }) {
-  const fallback = role === "triage" ? "The manager's" : "Claude Code's default";
+  const fallback = role === "triage" ? "The manager's" : `${values.choices.runtime}'s default`;
   return (
     <>
       <ModelEffortRows keys={{ model: `sessions.${role}.model`, effort: `sessions.${role}.effort` }} fallback={fallback} values={values} choices={values.choices} defaults={defaults} apply={apply} />
@@ -248,7 +248,7 @@ export function RoleSettings({ role, values, defaults, apply }: { role: "manager
           saved={sentValue(values.autoCompactPercent)}
           defaults={defaults}
           nullable
-          field={{ kind: "number", placeholder: "Claude Code's default" }}
+          field={{ kind: "number", placeholder: `${values.choices.runtime}'s default` }}
           apply={apply}
         />
       )}
