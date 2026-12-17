@@ -2,16 +2,13 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { writeFileAtomic } from "../fsutil.js";
-import { changeRepoKey, formatTicketRef, parseChangeRef, parseTicketRef } from "../refs.js";
+import { changeRunUrl, formatTicketRef, parseChangeRef, parseTicketRef } from "../refs.js";
 import { type ClerkState, type ClerkStateStore, SENT_RETENTION_MS } from "./state.js";
 
 // ci-runs.json: per ticket, the GitHub Actions run of the newest ci-failed the
 // clerk sent with a run URL, keyed by the lowercased ticket ref. Only the clerk
 // writes it, under clerk.lock; the Now page reads it and shows a run only while
 // clerk.json records that PR at that head.
-
-const NAME = "[A-Za-z0-9_.][A-Za-z0-9_.-]*";
-const RUN_URL = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/actions/runs/[1-9]\\d{0,15}$`);
 
 /** The most records ci-runs.json keeps, the newest first. */
 export const CI_RUNS_KEPT = 200;
@@ -34,17 +31,14 @@ export function ciRunsFile(stateDir: string): string {
 /**
  * The URL as given when it is a GitHub Actions run page of the PR's own repo
  * (names ignore case); undefined otherwise, or when the PR ref does not parse.
+ * The code host's ref codec holds the URL rule (src/github/refs.ts).
  */
 export function ciRunHref(url: string, pr: string): string | undefined {
-  const match = RUN_URL.exec(url);
-  if (match === null) return undefined;
-  let repo: string;
   try {
-    repo = changeRepoKey(parseChangeRef(pr));
+    return changeRunUrl(parseChangeRef(pr), url);
   } catch {
     return undefined;
   }
-  return `${match[1]}/${match[2]}`.toLowerCase() === repo ? url : undefined;
 }
 
 function ticketKey(text: string): string | undefined {

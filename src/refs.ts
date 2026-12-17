@@ -52,6 +52,8 @@ export interface RefCodec {
   fromPathSegments(segments: readonly string[]): string | undefined;
   ticketUrl(key: string): string;
   changeUrl(key: string): string;
+  /** The URL as given when it is a CI run page of the ref's own repository (names ignore case); undefined otherwise. */
+  runUrl(key: string, url: string): string | undefined;
 }
 
 const CODECS: Readonly<Record<ProviderId, RefCodec>> = { github: githubRefs };
@@ -145,4 +147,14 @@ export function ticketUrl(ref: TicketRef): string {
 
 export function changeUrl(ref: ChangeRef): string {
   return codec(ref).changeUrl(ref.key);
+}
+
+/** The URL as given when it is a CI run page of the change's own repository; undefined otherwise. */
+export function changeRunUrl(ref: ChangeRef, url: string): string | undefined {
+  return codec(ref).runUrl(ref.key, url);
+}
+
+/** The URL as given when it is a CI run page of the ticket's own repository; undefined otherwise. */
+export function ticketRunUrl(ref: TicketRef, url: string): string | undefined {
+  return codec(ref).runUrl(ref.key, url);
 }
