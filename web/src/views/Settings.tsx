@@ -1,15 +1,20 @@
-import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
+import { type MouseEvent, useEffect, useState } from "react";
 import type { RoleChoices, RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
 import { changeCommand } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
-import { SWITCH_HELP } from "../../../src/web/shared-settings-help";
 import { useActions } from "../action-dialog";
+import { Badge, Card, EmptyState, ErrorState, LoadingState, type SelectOption, TextField, Toggle } from "../components";
 import { ago, api } from "../api";
 import { signWithPasskey } from "../passkey";
 import { usePoll } from "../usePoll";
 import { AdminSections, signChange, useRemote } from "./Admin";
 import { Appearance } from "./Appearance";
 import { Roles } from "./Roles";
+import { AREAS } from "./settings/areas";
+import { confirmed, DraftRow, helpOf, invalid, optionText, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
+import "./settings/settings.css";
+
+export { useDraft };
 
 interface Result {
   readonly text: string;
@@ -18,9 +23,7 @@ interface Result {
 
 /** The page shows one section at a time, named in its address (`?section=`). */
 export const SECTIONS = [
-  { id: "general", label: "General" },
-  { id: "tracks", label: "Tracks" },
-  { id: "roles", label: "Roles" },
+  ...AREAS.map(({ id, label }) => ({ id, label })),
   { id: "access", label: "Access" },
   { id: "advanced", label: "All settings" },
   { id: "history", label: "Recent changes" },
@@ -83,8 +86,8 @@ export function Settings() {
       <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
         {result?.text ?? ""}
       </p>
-      {polled.error !== undefined && <p className="status error">Could not load: {polled.error}</p>}
-      {view === undefined && polled.error === undefined && <p className="muted">Loading…</p>}
+      {polled.error !== undefined && <ErrorState title="Could not load" message={polled.error} />}
+      {view === undefined && polled.error === undefined && <LoadingState />}
       {view !== undefined && (
         <div className="settings-layout">
           <nav className="settings-nav" aria-label="Settings sections">
@@ -97,13 +100,13 @@ export function Settings() {
           {/* Every section stays mounted, so a draft survives a look at another section. */}
           <div className="settings-body">
             <div hidden={section !== "general"}>
-              <General settings={view.settings} apply={apply} />
-            </div>
-            <div hidden={section !== "tracks"}>
-              <Tracks tracks={view.tracks} apply={apply} />
+              <General settings={view.settings} defaults={view.defaults} apply={apply} />
             </div>
             <div hidden={section !== "roles"}>
-              <Roles settings={view.settings} apply={apply} />
+              <Roles settings={view.settings} defaults={view.defaults} apply={apply} />
+            </div>
+            <div hidden={section !== "tracks"}>
+              <Tracks tracks={view.tracks} defaults={view.defaults} apply={apply} />
             </div>
             <AdminSections section={section} remote={remote} setRemote={setRemote} reload={reloadRemote} />
             <div hidden={section !== "history"}>
@@ -116,14 +119,17 @@ export function Settings() {
   );
 }
 
-function Tracks({ tracks, apply }: { tracks: SettingsView["tracks"]; apply: Apply }) {
+export type Apply = (change: SettingsChange) => Promise<void>;
+export type Defaults = SettingsView["defaults"];
+
+function Tracks({ tracks, defaults, apply }: { tracks: SettingsView["tracks"]; defaults: Defaults; apply: Apply }) {
   return (
     <section aria-labelledby="track-switches">
       <h2 id="track-switches">Tracks</h2>
       <p className="muted small">A switch takes effect as soon as you click it. One that loosens a safety check asks once more.</p>
-      {tracks.length === 0 && <p className="empty">No tracks yet. Add one on Now.</p>}
+      {tracks.length === 0 && <EmptyState title="No tracks yet. Add one on Now." />}
       {tracks.map((t, i) => (
-        <TrackCard key={t.ref} track={t.ref} switches={t.switches} open={i === 0} apply={apply} />
+        <TrackCard key={t.ref} track={t.ref} switches={t.switches} defaults={defaults.switches} open={i === 0} apply={apply} />
       ))}
     </section>
   );
@@ -134,7 +140,7 @@ function History({ log }: { log: SettingsView["log"] }) {
     <section aria-labelledby="changes">
       <h2 id="changes">Recent changes</h2>
       {log.length === 0 ? (
-        <p className="empty">No changes yet.</p>
+        <EmptyState title="No changes yet." />
       ) : (
         <ul className="log">
           {log.map((entry, i) => (
@@ -152,75 +158,42 @@ function History({ log }: { log: SettingsView["log"] }) {
   );
 }
 
-export type Apply = (change: SettingsChange) => Promise<void>;
+/** A config row that sends its value through apply. */
+function ConfigRow({ setting, saved, defaults, nullable, field, apply }: { setting: WebConfigKey; saved: string; defaults: Defaults; nullable?: boolean; field: Parameters<typeof DraftRow>[0]["field"]; apply: Apply }) {
+  const change = (value: string): SettingsChange => ({ kind: "config", key: setting, value });
+  return (
+    <DraftRow
+      setting={setting}
+      saved={saved}
+      fallback={defaults.config[setting]}
+      nullable={nullable}
+      field={field}
+      command={(value) => changeCommand(change(value))}
+      save={(value) => void apply(change(value))}
+    />
+  );
+}
 
-function General({ settings, apply }: { settings: WebSettings; apply: Apply }) {
-  const away = settings.awayHours;
+function General({ settings, defaults, apply }: { settings: WebSettings; defaults: Defaults; apply: Apply }) {
   return (
     <section aria-labelledby="general">
       <h2 id="general">General</h2>
       <Appearance />
-      <div className="form">
-        <TextSetting label="Most working sessions" configKey="maxWorkingSessions" current={String(settings.maxWorkingSessions)} type="number" apply={apply} />
-        <TextSetting label="Time zone" configKey="timeZone" current={settings.timeZone} apply={apply} />
-        <AwayHours current={away} apply={apply} />
+      <div className="setting-list">
+        <ConfigRow setting="maxWorkingSessions" saved={String(settings.maxWorkingSessions)} defaults={defaults} field={{ kind: "number" }} apply={apply} />
+        <ConfigRow setting="timeZone" saved={settings.timeZone} defaults={defaults} field={{ kind: "text" }} apply={apply} />
+        <AwayHours current={settings.awayHours} fallback={defaults.config.awayHours} apply={apply} />
       </div>
     </section>
   );
 }
 
-/** One row: the control, then the command it will run and a Save button once changed. */
-export function Row({ label, htmlFor, change, onSave, children }: { label: string; htmlFor: string; change?: SettingsChange; onSave: () => void; children: ReactNode }) {
-  return (
-    <div className="row">
-      <label htmlFor={htmlFor}>{label}</label>
-      <div className="control">
-        {children}
-        {change !== undefined && (
-          <div className="pending">
-            <code>{changeCommand(change)}</code>
-            <button type="button" onClick={onSave}>
-              Save
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/**
- * A field's draft, reset to the saved value only when that value changes.
- * The reset happens during render, not in an effect: an effect can run after the
- * owner has already typed, and would wipe the draft back to the saved value.
- */
-export function useDraft(current: string): [string, (value: string) => void] {
-  const [draft, setDraft] = useState(current);
-  const [seen, setSeen] = useState(current);
-  if (seen !== current) {
-    setSeen(current);
-    setDraft(current);
-  }
-  return [draft, setDraft];
-}
-
-function TextSetting({ label, configKey, current, type = "text", apply }: { label: string; configKey: WebConfigKey; current: string; type?: string; apply: Apply }) {
-  const [draft, setDraft] = useDraft(current);
-  const id = `setting-${configKey}`;
-  const change: SettingsChange | undefined = draft !== current ? { kind: "config", key: configKey, value: draft.trim() } : undefined;
-  return (
-    <Row label={label} htmlFor={id} {...(change ? { change } : {})} onSave={() => change && void apply(change)}>
-      <input id={id} type={type} value={draft} onChange={(e) => setDraft(e.target.value)} />
-    </Row>
-  );
-}
-
-function AwayHours({ current, apply }: { current: WebSettings["awayHours"]; apply: Apply }) {
+function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHours"]; fallback: string; apply: Apply }) {
   const [on, setOn] = useState(current !== null);
   const [start, setStart] = useState(current?.start ?? "23:00");
   const [end, setEnd] = useState(current?.end ?? "07:00");
   // Plain values, not the object: a poll brings a new object with the same hours, which must not wipe a draft.
-  const saved = current === null ? "null" : `${current.start}-${current.end}`;
+  const saved = current === null ? "null" : JSON.stringify(current);
   const [seen, setSeen] = useState(saved);
   if (seen !== saved) {
     setSeen(saved);
@@ -231,64 +204,80 @@ function AwayHours({ current, apply }: { current: WebSettings["awayHours"]; appl
     }
   }
   const value = on ? JSON.stringify({ start, end }) : "null";
-  const currentValue = current === null ? "null" : JSON.stringify(current);
-  const change: SettingsChange | undefined = value !== currentValue ? { kind: "config", key: "awayHours", value } : undefined;
+  const error = invalid("awayHours", value);
+  const change: SettingsChange = { kind: "config", key: "awayHours", value };
+  const reset = () => {
+    if (fallback === "null") return setOn(false);
+    const hours = JSON.parse(fallback) as { start: string; end: string };
+    setOn(true);
+    setStart(hours.start);
+    setEnd(hours.end);
+  };
   return (
-    <Row label="Away hours" htmlFor="setting-away" {...(change ? { change } : {})} onSave={() => change && void apply(change)}>
-      <span className="inline">
-        <input id="setting-away" type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} aria-label="Away hours on" />
-        <input type="time" aria-label="Away from" value={start} disabled={!on} onChange={(e) => setStart(e.target.value)} />
-        <span>to</span>
-        <input type="time" aria-label="Away until" value={end} disabled={!on} onChange={(e) => setEnd(e.target.value)} />
-      </span>
-    </Row>
+    <SettingRow
+      setting="awayHours"
+      saved={saved}
+      fallback={fallback}
+      draft={value}
+      error={error}
+      onReset={reset}
+      change={value !== saved ? changeCommand(change) : undefined}
+      onSave={() => {
+        if (error !== undefined || !confirmed("awayHours", value)) return;
+        void apply(change);
+      }}
+    >
+      <div className="setting-away">
+        <Toggle label="Away hours" checked={on} onChange={setOn} />
+        <TextField label="Away from" type="time" value={start} disabled={!on} error={error} onChange={(e) => setStart(e.target.value)} />
+        <TextField label="Away until" type="time" value={end} disabled={!on} onChange={(e) => setEnd(e.target.value)} />
+      </div>
+    </SettingRow>
   );
 }
 
-export function RoleSettings({ role, values, apply }: { role: "manager" | "worker" | "triage"; values: RoleValues & { readonly small?: SmallWorkerValues }; apply: Apply }) {
-  const savedCompact = values.autoCompactPercent === null ? "" : String(values.autoCompactPercent);
-  const [compact, setCompact] = useDraft(savedCompact);
-  const [remote, setRemote] = useDraft(values.remoteControl);
-  const compactChange: SettingsChange | undefined =
-    compact.trim() !== savedCompact ? { kind: "config", key: `sessions.${role}.autoCompactPercent`, value: compact.trim() === "" ? "null" : compact.trim() } : undefined;
-  const remoteChange: SettingsChange | undefined = remote !== values.remoteControl ? { kind: "config", key: `sessions.${role}.remoteControl`, value: remote } : undefined;
-  const title = role === "manager" ? "Manager" : role === "worker" ? "Worker" : "Triage";
+const sent = (value: string | number | null): string => (value === null ? "null" : String(value));
+
+export function RoleSettings({ role, values, defaults, apply }: { role: "manager" | "worker" | "triage"; values: RoleValues & { readonly small?: SmallWorkerValues }; defaults: Defaults; apply: Apply }) {
   const fallback = role === "triage" ? "The manager's" : "Claude Code's default";
   return (
     <>
-      <ModelEffortRows
-        id={`setting-${role}`}
-        title={title}
-        keys={{ model: `sessions.${role}.model`, effort: `sessions.${role}.effort` }}
-        fallback={fallback}
-        values={values}
-        choices={values.choices}
-        apply={apply}
-      />
+      <ModelEffortRows keys={{ model: `sessions.${role}.model`, effort: `sessions.${role}.effort` }} fallback={fallback} values={values} choices={values.choices} defaults={defaults} apply={apply} />
       {values.choices.autoCompact && (
-        <Row label="Auto-compact at (%)" htmlFor={`setting-${role}-compact`} {...(compactChange ? { change: compactChange } : {})} onSave={() => compactChange && void apply(compactChange)}>
-          <input id={`setting-${role}-compact`} aria-label={`${title} auto-compact at (%)`} type="number" min={1} max={100} placeholder="Claude Code's default" value={compact} onChange={(e) => setCompact(e.target.value)} />
-        </Row>
+        <ConfigRow
+          setting={`sessions.${role}.autoCompactPercent`}
+          saved={sent(values.autoCompactPercent)}
+          defaults={defaults}
+          nullable
+          field={{ kind: "number", placeholder: "Claude Code's default" }}
+          apply={apply}
+        />
       )}
       {values.choices.remoteControl && (
-        <Row label="Remote Control" htmlFor={`setting-${role}-remote`} {...(remoteChange ? { change: remoteChange } : {})} onSave={() => remoteChange && void apply(remoteChange)}>
-          <select id={`setting-${role}-remote`} aria-label={`${title} Remote Control`} value={remote} onChange={(e) => setRemote(e.target.value)}>
-            <option value="off">Off</option>
-            <option value="owner">Your Claude Code setting</option>
-          </select>
-        </Row>
+        <ConfigRow
+          setting={`sessions.${role}.remoteControl`}
+          saved={values.remoteControl}
+          defaults={defaults}
+          field={{
+            kind: "select",
+            options: [
+              { value: "off", label: "Off" },
+              { value: "owner", label: "Your Claude Code setting" },
+            ],
+          }}
+          apply={apply}
+        />
       )}
       {role === "worker" && values.small !== undefined && (
         <>
           <h4>Small tickets</h4>
           <p className="muted">For a ticket whose brief says size: small. Empty uses the worker's.</p>
           <ModelEffortRows
-            id="setting-worker-small"
-            title="Small tickets"
             keys={{ model: "sessions.worker.small.model", effort: "sessions.worker.small.effort" }}
             fallback="The worker's"
             values={values.small}
             choices={values.choices}
+            defaults={defaults}
             apply={apply}
           />
         </>
@@ -304,137 +293,91 @@ export function RoleSettings({ role, values, apply }: { role: "manager" | "worke
  * no model outside its list, and no effort row when it has no effort levels.
  */
 function ModelEffortRows({
-  id,
-  title,
   keys,
   fallback,
   values,
   choices,
+  defaults,
   apply,
 }: {
-  id: string;
-  title: string;
   keys: { model: WebConfigKey; effort: WebConfigKey };
   fallback: string;
   values: Pick<RoleValues, "model" | "effort">;
   choices: RoleChoices;
+  defaults: Defaults;
   apply: Apply;
 }) {
-  const [model, setModel] = useDraft(values.model ?? "");
-  const [effort, setEffort] = useDraft(values.effort ?? "");
-  const modelChange: SettingsChange | undefined =
-    model.trim() !== (values.model ?? "") ? { kind: "config", key: keys.model, value: model.trim() === "" ? "null" : model.trim() } : undefined;
-  const effortChange: SettingsChange | undefined = effort !== (values.effort ?? "") ? { kind: "config", key: keys.effort, value: effort === "" ? "null" : effort } : undefined;
+  const listed = (names: readonly string[]): SelectOption[] => [{ value: "", label: fallback }, ...names.map((name) => ({ value: name, label: name }))];
   return (
     <>
-      <Row label="Model" htmlFor={`${id}-model`} {...(modelChange ? { change: modelChange } : {})} onSave={() => modelChange && void apply(modelChange)}>
-        {choices.acceptsOtherModels ? (
-          <input id={`${id}-model`} aria-label={`${title} model`} type="text" placeholder={fallback} value={model} onChange={(e) => setModel(e.target.value)} />
-        ) : (
-          <select id={`${id}-model`} aria-label={`${title} model`} value={model} onChange={(e) => setModel(e.target.value)}>
-            <option value="">{fallback}</option>
-            {choices.models.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-        )}
-      </Row>
+      <ConfigRow
+        setting={keys.model}
+        saved={sent(values.model)}
+        defaults={defaults}
+        nullable
+        field={choices.acceptsOtherModels ? { kind: "text", placeholder: fallback } : { kind: "select", options: listed(choices.models) }}
+        apply={apply}
+      />
       {choices.effortLevels.length > 0 && (
-        <Row label="Effort" htmlFor={`${id}-effort`} {...(effortChange ? { change: effortChange } : {})} onSave={() => effortChange && void apply(effortChange)}>
-          <select id={`${id}-effort`} aria-label={`${title} effort`} value={effort} onChange={(e) => setEffort(e.target.value)}>
-            <option value="">{fallback}</option>
-            {choices.effortLevels.map((level) => (
-              <option key={level} value={level}>
-                {level}
-              </option>
-            ))}
-          </select>
-        </Row>
+        <ConfigRow setting={keys.effort} saved={sent(values.effort)} defaults={defaults} nullable field={{ kind: "select", options: listed(choices.effortLevels) }} apply={apply} />
       )}
     </>
   );
 }
 
-type Toggle = Exclude<SwitchKey, "readyFloor">;
+type ToggleName = Exclude<SwitchKey, "readyFloor">;
 
 /** A track's switches, in the order work goes: taking tickets, then merging. */
-const TOGGLES: ReadonlyArray<{ title: string; readyFloor?: true; items: ReadonlyArray<{ name: Toggle; label: string; says: string }> }> = [
-  {
-    title: "Taking tickets",
-    readyFloor: true,
-    items: [
-      { name: "paused", label: "Paused", says: "No new worker starts on this track." },
-      { name: "requireBriefReview", label: "Brief review before claim", says: "A worker starts only on a ticket whose brief was checked and reviewed." },
-    ],
-  },
-  {
-    title: "Merging",
-    items: [
-      { name: "autoMerge", label: "Merge without asking", says: "The clerk merges approved PRs without your word." },
-      { name: "requireSignature", label: "Passkey for ask-first", says: "Your answers to risky questions, merges included, need your passkey." },
-      { name: "qualityGate", label: "Quality gate", says: "A PR merges only with Klyro's security and code review statuses." },
-      { name: "scenarioBeforeMerge", label: "Scenario before merge", says: "A PR whose brief has a scenario merges only once it passed on the PR's latest commit." },
-      { name: "holdNewDependencies", label: "Ask before new dependencies", says: "A PR that adds or changes a dependency waits for your word." },
-    ],
-  },
+const TOGGLES: ReadonlyArray<{ title: string; readyFloor?: true; items: readonly ToggleName[] }> = [
+  { title: "Taking tickets", readyFloor: true, items: ["paused", "requireBriefReview"] },
+  { title: "Merging", items: ["autoMerge", "requireSignature", "qualityGate", "scenarioBeforeMerge", "holdNewDependencies"] },
 ];
 
-function TrackCard({ track, switches, open, apply }: { track: string; switches: SwitchValues; open: boolean; apply: Apply }) {
-  const [floor, setFloor] = useDraft(String(switches.readyFloor));
-  const toggle = (name: Toggle, checked: boolean) => {
-    const value = String(checked);
-    // Changes that loosen a safety check ask once more before they run; the question is the catalogue's.
-    const ask = SWITCH_HELP[name].confirm;
-    if (ask?.value !== undefined && String(ask.value) === value && !confirm(`${track}: ${ask.text}`)) return;
+function SwitchRow({ track, name, on, fallback, apply }: { track: string; name: ToggleName; on: boolean; fallback: boolean; apply: Apply }) {
+  const setting = `track.${name}`;
+  // Changes that loosen a safety check ask once more before they run; the question is the catalogue's.
+  const set = (value: string) => {
+    if (!confirmed(setting, value, track)) return;
     void apply({ kind: "switch", track, name, value });
   };
-  const floorChange: SettingsChange | undefined = floor !== String(switches.readyFloor) ? { kind: "switch", track, name: "readyFloor", value: floor } : undefined;
   return (
-    <details className="card track-card" open={open}>
-      <summary>
-        <strong>{track}</strong>
-        {switches.paused && <span className="badge ask">paused</span>}
-      </summary>
-      {TOGGLES.map((group) => (
-        <div key={group.title}>
-          <h3>{group.title}</h3>
-          {group.items.map(({ name, label, says }) => (
-            <label className="switch-row" key={name}>
-              <input
-                type="checkbox"
-                className="switch"
-                aria-label={`${track} ${label.charAt(0).toLowerCase()}${label.slice(1)}`}
-                title={changeCommand({ kind: "switch", track, name, value: String(!switches[name]) })}
-                checked={switches[name]}
-                onChange={(e) => toggle(name, e.target.checked)}
-              />
-              <span>
-                {label}
-                <span className="muted small">{says}</span>
-              </span>
-            </label>
-          ))}
-          {group.readyFloor && (
-            <div className="switch-row">
-              <input type="number" min={0} max={50} className="narrow" aria-label={`${track} ready floor`} value={floor} onChange={(e) => setFloor(e.target.value)} />
-              <span>
-                Ready floor
-                <span className="muted small">The manager is told to brief more tickets when fewer than this many can start.</span>
-                {floorChange !== undefined && (
-                  <span className="pending">
-                    <code>{changeCommand(floorChange)}</code>
-                    <button type="button" onClick={() => void apply(floorChange)}>
-                      Save
-                    </button>
-                  </span>
-                )}
-              </span>
+    <SettingRow setting={setting} scope={track} saved={String(on)} fallback={String(fallback)} draft={String(on)} onReset={() => set(String(fallback))} onSave={() => undefined}>
+      <Toggle label={settingLabel(setting, track)} hint={optionText(helpOf(setting), String(on))} checked={on} onChange={(checked) => set(String(checked))} />
+    </SettingRow>
+  );
+}
+
+function TrackCard({ track, switches, defaults, open, apply }: { track: string; switches: SwitchValues; defaults: SwitchValues; open: boolean; apply: Apply }) {
+  const floor = (value: string): SettingsChange => ({ kind: "switch", track, name: "readyFloor", value });
+  return (
+    <section aria-label={`Track ${track}`}>
+      <Card className="setting-track">
+        <details open={open}>
+          <summary>
+            <strong>{track}</strong>
+            {switches.paused && <Badge tone="warn">paused</Badge>}
+          </summary>
+          {TOGGLES.map((group) => (
+            <div key={group.title} className="setting-list">
+              <h3>{group.title}</h3>
+              {group.items.map((name) => (
+                <SwitchRow key={name} track={track} name={name} on={switches[name]} fallback={defaults[name]} apply={apply} />
+              ))}
+              {group.readyFloor && (
+                <DraftRow
+                  setting="track.readyFloor"
+                  scope={track}
+                  saved={String(switches.readyFloor)}
+                  fallback={String(defaults.readyFloor)}
+                  field={{ kind: "number" }}
+                  command={(value) => changeCommand(floor(value))}
+                  save={(value) => void apply(floor(value))}
+                />
+              )}
             </div>
-          )}
-        </div>
-      ))}
-    </details>
+          ))}
+        </details>
+      </Card>
+    </section>
   );
 }

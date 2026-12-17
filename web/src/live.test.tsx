@@ -22,6 +22,16 @@ const settingsView: SettingsView = {
   settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE },
   tracks: [],
   log: [],
+  defaults: {
+    config: {
+      maxWorkingSessions: "3", timeZone: "UTC", awayHours: "null",
+      "sessions.manager.model": "null", "sessions.manager.effort": "null", "sessions.manager.autoCompactPercent": "50", "sessions.manager.remoteControl": "owner",
+      "sessions.worker.model": "null", "sessions.worker.effort": "null", "sessions.worker.autoCompactPercent": "null", "sessions.worker.remoteControl": "off",
+      "sessions.worker.small.model": "null", "sessions.worker.small.effort": "null",
+      "sessions.triage.model": "null", "sessions.triage.effort": "null", "sessions.triage.autoCompactPercent": "null", "sessions.triage.remoteControl": "off",
+    },
+    switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true },
+  },
 };
 
 beforeEach(() => {

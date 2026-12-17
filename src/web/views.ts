@@ -1,6 +1,6 @@
 import type { Clock } from "../clock.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
-import type { KlyroConfig } from "../config.js";
+import { getConfigValue, type KlyroConfig, parseConfig } from "../config.js";
 import { optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, errorReason, failedQuestionPull, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
@@ -17,7 +17,7 @@ import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
 import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
-import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
+import { DEFAULT_SWITCHES, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
 import {
   activityText,
@@ -34,6 +34,8 @@ import {
   type TicketCard,
   type TicketStatusName,
   type TrackBoard,
+  WEB_CONFIG_KEYS,
+  type WebConfigKey,
 } from "./shared.js";
 import type { OwnerAction } from "./shared-actions.js";
 import type { HealthCheck } from "./shared-admin.js";
@@ -287,6 +289,7 @@ export class WebViews {
       },
       tracks: entries.map((entry) => ({ ref: formatTicketRef(entry.ref), switches: entry.switches })),
       log,
+      defaults: { config: configDefaults(), switches: DEFAULT_SWITCHES },
     };
   }
 
@@ -974,4 +977,14 @@ function emptyBoard(entry: TrackEntry, error: string): TrackBoard {
 function trackOf(record: { readonly role: string; readonly ref: string; readonly track?: string | undefined }): { track?: string } {
   const track = record.role === "manager" ? record.ref : record.track;
   return track !== undefined ? { track } : {};
+}
+
+/**
+ * Each page setting's default, written as the page sends a value: null as "null",
+ * a string as it is, anything else as JSON. timeZone's default is the server's own zone.
+ */
+function configDefaults(): Record<WebConfigKey, string> {
+  const defaults = parseConfig({});
+  const sent = (value: unknown): string => (value === null ? "null" : typeof value === "string" ? value : JSON.stringify(value));
+  return Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, sent(getConfigValue(defaults, key))])) as Record<WebConfigKey, string>;
 }

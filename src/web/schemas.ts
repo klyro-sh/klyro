@@ -175,6 +175,10 @@ export const settingsSchema = z
     }),
     tracks: z.array(z.strictObject({ ref: z.string(), switches })),
     log: z.array(z.strictObject({ at: iso, by: z.enum(["page", "cli", "remote"]), command: z.string(), note: z.string().optional() })),
+    defaults: z.strictObject({
+      config: z.strictObject(Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, z.string()])) as Record<(typeof WEB_CONFIG_KEYS)[number], z.ZodString>),
+      switches,
+    }),
   })
   .meta({ id: "SettingsView" });
 

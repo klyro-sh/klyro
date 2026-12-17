@@ -14,7 +14,7 @@ import type { RunOptions } from "../src/exec.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { findingQuestion, findingQuestionId, type HeldFinding } from "../src/pipeline/held-findings.js";
-import { TrackRegistry } from "../src/tracks/registry.js";
+import { DEFAULT_SWITCHES, TrackRegistry } from "../src/tracks/registry.js";
 import { loadConfig, parseConfig } from "../src/config.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { SettingsService } from "../src/settings.js";
@@ -350,7 +350,18 @@ describe("web app API", () => {
     expect(now.body).toMatchObject({ tracks: [{ ref: "o/r#1", error: "not signed in to GitHub" }], sessions: [] });
     expect(JSON.stringify(now.body.needsYou)).toContain("could not be read: not signed in to GitHub");
     expect((await api("/api/shipped")).body).toMatchObject({ total: 1, timeZone: "UTC", days: [{ items: [{ ticket: "o/r#2", pr: "o/r#9" }] }] });
-    expect((await api("/api/settings")).body).toMatchObject({ settings: { timeZone: "UTC", awayHours: null }, tracks: [{ ref: "o/r#1" }], log: [] });
+    const settings = await api("/api/settings");
+    const { defaults } = settingsSchema.parse(settings.body);
+    expect(settings.body).toMatchObject({ settings: { timeZone: "UTC", awayHours: null }, tracks: [{ ref: "o/r#1" }], log: [] });
+    expect(defaults.config).toMatchObject({
+      maxWorkingSessions: "3",
+      awayHours: "null",
+      "sessions.manager.autoCompactPercent": "50",
+      "sessions.manager.remoteControl": "owner",
+      "sessions.worker.remoteControl": "off",
+      "sessions.worker.model": "null",
+    });
+    expect(defaults.switches).toEqual(DEFAULT_SWITCHES);
   });
 
   it("changes settings and switches, shows the command it ran, and logs it", async () => {

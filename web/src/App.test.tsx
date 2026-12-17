@@ -394,7 +394,7 @@ describe("over Tailscale with remote.full", () => {
       render(<App remote />);
       const additions = await screen.findByLabelText("manager additions");
       fireEvent.change(additions, { target: { value: "Be brief." } });
-      const card = (additions as HTMLElement).closest(".card") as HTMLElement;
+      const card = (additions as HTMLElement).closest(".k-card") as HTMLElement;
       await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Save additions" })));
       expect(await screen.findByText(`Not changed: ${NOT_SERVED}`)).toBeTruthy();
       expect(calls.some((c) => c.path === "/api/roles/prompt")).toBe(false);
@@ -443,7 +443,7 @@ describe("over Tailscale with remote.full", () => {
     routes["POST /api/sign/challenge"] = { challenge: "abc" };
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App remote />);
-    const box = await screen.findByLabelText("o/r#1 merge without asking");
+    const box = await screen.findByLabelText("o/r#1 Auto merge");
     // Wait for the remote view, so the local passkey would have been asked for were this the localhost page.
     await waitFor(() => expect(calls.some((c) => c.path === "/api/admin/remote")).toBe(true));
     await act(async () => fireEvent.click(box));
@@ -461,7 +461,7 @@ describe("over Tailscale with remote.full", () => {
     try {
       render(<App remote />);
       const group = await screen.findByRole("radiogroup", { name: "Theme" });
-      const field = screen.getByLabelText("Most working sessions");
+      const field = screen.getByLabelText("Most workers at once");
       expect(group.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       await act(async () => fireEvent.click(within(group).getByRole("radio", { name: "Dark" })));
       expect(document.documentElement.dataset.theme).toBe("dark");
@@ -900,6 +900,16 @@ const settingsView: SettingsView = {
   },
   tracks: [{ ref: "o/r#1", switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true } }],
   log: [],
+  defaults: {
+    config: {
+      maxWorkingSessions: "3", timeZone: "UTC", awayHours: "null",
+      "sessions.manager.model": "null", "sessions.manager.effort": "null", "sessions.manager.autoCompactPercent": "50", "sessions.manager.remoteControl": "owner",
+      "sessions.worker.model": "null", "sessions.worker.effort": "null", "sessions.worker.autoCompactPercent": "null", "sessions.worker.remoteControl": "off",
+      "sessions.worker.small.model": "null", "sessions.worker.small.effort": "null",
+      "sessions.triage.model": "null", "sessions.triage.effort": "null", "sessions.triage.autoCompactPercent": "null", "sessions.triage.remoteControl": "off",
+    },
+    switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true },
+  },
 };
 
 describe("Settings", () => {
@@ -942,8 +952,8 @@ describe("Settings", () => {
     routes["POST /api/settings"] = () => ({ command: "klyro config set timeZone Europe/London", settings: structuredClone(settingsView) });
     render(<App />);
     fireEvent.change(await screen.findByLabelText("Worker model"), { target: { value: "claude-opus-5-5" } });
-    fireEvent.change(screen.getByLabelText("Away hours on"), { target: { checked: true } });
-    fireEvent.click(screen.getByLabelText("Away hours on"));
+    fireEvent.change(screen.getByLabelText("Away hours"), { target: { checked: true } });
+    fireEvent.click(screen.getByLabelText("Away hours"));
     fireEvent.change(screen.getByLabelText("Time zone"), { target: { value: "Europe/London" } });
     const saves = screen.getAllByRole("button", { name: "Save" });
     await act(async () => fireEvent.click(saves.at(-1) as HTMLElement));
@@ -972,7 +982,7 @@ describe("Settings", () => {
     routes["GET /api/settings"] = settingsView;
     routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.worker.small.model haiku", settings: settingsView });
     render(<App />);
-    const model = (await screen.findByLabelText("Small tickets model")) as HTMLInputElement;
+    const model = (await screen.findByLabelText("Small-ticket worker model")) as HTMLInputElement;
     expect(model.placeholder).toBe("The worker's");
     const headings = screen.getAllByRole("heading", { name: "Small tickets" });
     expect(headings).toHaveLength(1);
@@ -983,13 +993,13 @@ describe("Settings", () => {
     const posted = () => calls.filter((c) => c.path === "/api/settings" && c.body !== undefined).map((c) => c.body);
 
     fireEvent.change(model, { target: { value: "haiku" } });
-    await act(async () => fireEvent.click(within(model.closest(".row") as HTMLElement).getByRole("button", { name: "Save" })));
+    await act(async () => fireEvent.click(within(model.closest("[data-setting]") as HTMLElement).getByRole("button", { name: "Save" })));
     expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.model", value: "haiku" });
 
-    const effort = screen.getByLabelText("Small tickets effort") as HTMLSelectElement;
+    const effort = screen.getByLabelText("Small-ticket worker effort") as HTMLSelectElement;
     expect(effort.options[0]?.textContent).toBe("The worker's");
     fireEvent.change(effort, { target: { value: "low" } });
-    await act(async () => fireEvent.click(within(effort.closest(".row") as HTMLElement).getByRole("button", { name: "Save" })));
+    await act(async () => fireEvent.click(within(effort.closest("[data-setting]") as HTMLElement).getByRole("button", { name: "Save" })));
     expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.effort", value: "low" });
   });
 
@@ -999,15 +1009,15 @@ describe("Settings", () => {
     routes["GET /api/settings"] = set;
     routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.worker.small.model null", settings: set });
     render(<App />);
-    const model = (await screen.findByLabelText("Small tickets model")) as HTMLInputElement;
+    const model = (await screen.findByLabelText("Small-ticket worker model")) as HTMLInputElement;
     expect(model.value).toBe("haiku");
     const posted = () => calls.filter((c) => c.path === "/api/settings" && c.body !== undefined).map((c) => c.body);
     fireEvent.change(model, { target: { value: "" } });
-    await act(async () => fireEvent.click(within(model.closest(".row") as HTMLElement).getByRole("button", { name: "Save" })));
+    await act(async () => fireEvent.click(within(model.closest("[data-setting]") as HTMLElement).getByRole("button", { name: "Save" })));
     expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.model", value: "null" });
-    const effort = screen.getByLabelText("Small tickets effort") as HTMLSelectElement;
+    const effort = screen.getByLabelText("Small-ticket worker effort") as HTMLSelectElement;
     fireEvent.change(effort, { target: { value: "" } });
-    await act(async () => fireEvent.click(within(effort.closest(".row") as HTMLElement).getByRole("button", { name: "Save" })));
+    await act(async () => fireEvent.click(within(effort.closest("[data-setting]") as HTMLElement).getByRole("button", { name: "Save" })));
     expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.effort", value: "null" });
   });
 
@@ -1016,11 +1026,11 @@ describe("Settings", () => {
     routes["GET /api/settings"] = settingsView;
     routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.manager.autoCompactPercent null", settings: settingsView });
     render(<App />);
-    const compact = (await screen.findByLabelText("Manager auto-compact at (%)")) as HTMLInputElement;
+    const compact = (await screen.findByLabelText("Manager auto-compact point")) as HTMLInputElement;
     expect(compact.value).toBe("50");
     const remote = screen.getByLabelText("Worker Remote Control") as HTMLSelectElement;
     expect(remote.selectedOptions[0]?.textContent).toBe("Off");
-    const triage = screen.getByLabelText("Triage auto-compact at (%)") as HTMLInputElement;
+    const triage = screen.getByLabelText("Triage auto-compact point") as HTMLInputElement;
     expect(triage.value).toBe("");
     expect(triage.placeholder).toBe("Claude Code's default");
     fireEvent.change(remote, { target: { value: "owner" } });
@@ -1029,7 +1039,7 @@ describe("Settings", () => {
     expect(screen.getByText("klyro config set sessions.manager.autoCompactPercent 60")).toBeTruthy();
     // Empty is Claude Code's own threshold, not Klyro's default.
     fireEvent.change(compact, { target: { value: "" } });
-    const row = compact.closest(".row") as HTMLElement;
+    const row = compact.closest("[data-setting]") as HTMLElement;
     await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
     expect(calls.find((c) => c.path === "/api/settings" && c.body !== undefined)?.body).toEqual({ kind: "config", key: "sessions.manager.autoCompactPercent", value: "null" });
   });
@@ -1045,12 +1055,12 @@ describe("Settings", () => {
       ["Manager", "Claude Code's default"],
       ["Worker", "Claude Code's default"],
       ["Triage", "The manager's"],
-      ["Small tickets", "The worker's"],
+      ["Small-ticket worker", "The worker's"],
     ] as const) {
       expect(texts(screen.getByLabelText(`${label} effort`))).toEqual([fallback, "low", "medium", "high", "xhigh", "max"]);
       expect((screen.getByLabelText(`${label} model`) as HTMLInputElement).placeholder).toBe(fallback);
     }
-    expect(texts(await screen.findByLabelText("klyro-lookup model"))).toEqual(["As shipped (haiku)", "haiku", "sonnet", "opus", "fable"]);
+    expect(texts(await screen.findByLabelText("klyro-lookup Model"))).toEqual(["As shipped (haiku)", "haiku", "sonnet", "opus", "fable"]);
   });
 
   it("follows the worker's runtime choices: a model select, its own effort levels, no auto-compact or Remote Control", async () => {
@@ -1064,12 +1074,12 @@ describe("Settings", () => {
     expect(model.tagName).toBe("SELECT");
     expect(texts(model)).toEqual(["Claude Code's default", "m1"]);
     expect(texts(screen.getByLabelText("Worker effort"))).toEqual(["Claude Code's default", "fast"]);
-    expect(texts(screen.getByLabelText("Small tickets model"))).toEqual(["The worker's", "m1"]);
-    expect(texts(screen.getByLabelText("Small tickets effort"))).toEqual(["The worker's", "fast"]);
+    expect(texts(screen.getByLabelText("Small-ticket worker model"))).toEqual(["The worker's", "m1"]);
+    expect(texts(screen.getByLabelText("Small-ticket worker effort"))).toEqual(["The worker's", "fast"]);
     expect(screen.queryByLabelText("Worker auto-compact at (%)")).toBeNull();
     expect(screen.queryByLabelText("Worker Remote Control")).toBeNull();
     // The manager's runtime still has both.
-    expect(screen.getByLabelText("Manager auto-compact at (%)")).toBeTruthy();
+    expect(screen.getByLabelText("Manager auto-compact point")).toBeTruthy();
     expect(screen.getByLabelText("Manager Remote Control")).toBeTruthy();
   });
 
@@ -1080,7 +1090,7 @@ describe("Settings", () => {
     render(<App />);
     await screen.findByLabelText("Worker model");
     expect(screen.queryByLabelText("Worker effort")).toBeNull();
-    expect(screen.queryByLabelText("Small tickets effort")).toBeNull();
+    expect(screen.queryByLabelText("Small-ticket worker effort")).toBeNull();
     expect(screen.getByLabelText("Manager effort")).toBeTruthy();
   });
 
@@ -1092,7 +1102,7 @@ describe("Settings", () => {
     vi.stubGlobal("confirm", confirm);
     render(<App />);
     // Found before act(): act holds back renders until it ends, so a find inside it never sees the page.
-    const box = await screen.findByLabelText("o/r#1 merge without asking");
+    const box = await screen.findByLabelText("o/r#1 Auto merge");
     await act(async () => fireEvent.click(box));
     expect(confirm).toHaveBeenCalledOnce();
     // The question is the catalogue's, word for word.
@@ -1107,8 +1117,7 @@ describe("Settings", () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
     render(<App />);
-    const box = await screen.findByLabelText("o/r#1 passkey for ask-first");
-    expect(box.getAttribute("title")).toBe("klyro track set o/r#1 requireSignature false");
+    const box = await screen.findByLabelText("o/r#1 Passkey for ask-first answers");
     fireEvent.click(box);
     expect(confirm).toHaveBeenCalledOnce();
     expect(confirm).toHaveBeenCalledWith(`o/r#1: ${SETTINGS_HELP["track.requireSignature"]?.confirm?.text}`);
@@ -1122,7 +1131,7 @@ describe("Settings", () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
     render(<App />);
-    const box = await screen.findByLabelText("o/r#1 merge without asking");
+    const box = await screen.findByLabelText("o/r#1 Auto merge");
     fireEvent.click(box);
     expect(confirm).toHaveBeenCalledWith(`o/r#1: ${SETTINGS_HELP["track.autoMerge"]?.confirm?.text}`);
     expect(calls.filter((c) => c.body !== undefined)).toEqual([]);
@@ -1156,7 +1165,7 @@ describe("Settings roles", () => {
     expect(screen.getByLabelText("Triage model")).toBeTruthy();
     fireEvent.change(additions, { target: { value: "Prefer small commits. Rebase often." } });
     expect(screen.getByText("klyro role prompt worker --file <file>")).toBeTruthy();
-    const card = additions.closest(".card") as HTMLElement;
+    const card = additions.closest(".k-card") as HTMLElement;
     await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Save additions" })));
     expect(confirm).toHaveBeenCalledOnce();
     expect(calls.find((c) => c.path === "/api/roles/prompt")?.body).toEqual({ role: "worker", text: "Prefer small commits. Rebase often." });
@@ -1171,17 +1180,17 @@ describe("Settings roles", () => {
     routes["POST /api/roles/prompt/challenge"] = { challenge: "abc" };
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App />);
-    const model = await screen.findByLabelText("klyro-lookup model");
+    const model = await screen.findByLabelText("klyro-lookup Model");
     fireEvent.change(model, { target: { value: "sonnet" } });
     expect(screen.getByText("klyro role set klyro-lookup model sonnet")).toBeTruthy();
-    const card = model.closest(".card") as HTMLElement;
+    const card = model.closest(".k-card") as HTMLElement;
     await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Save" })));
     expect(calls.find((c) => c.path === "/api/roles" && c.body !== undefined)?.body).toEqual({ kind: "set", role: "klyro-lookup", key: "model", value: "sonnet" });
     expect(await screen.findByText("Ran: klyro role set klyro-lookup model sonnet")).toBeTruthy();
 
     // This browser has no passkeys: nothing is sent.
     fireEvent.change(screen.getByLabelText("manager additions"), { target: { value: "Be brief." } });
-    const manager = (screen.getByLabelText("manager additions") as HTMLElement).closest(".card") as HTMLElement;
+    const manager = (screen.getByLabelText("manager additions") as HTMLElement).closest(".k-card") as HTMLElement;
     await act(async () => fireEvent.click(within(manager).getByRole("button", { name: "Save additions" })));
     expect(await screen.findByText(/^Not changed: .*passkeys/)).toBeTruthy();
     expect(calls.some((c) => c.path === "/api/roles/prompt")).toBe(false);

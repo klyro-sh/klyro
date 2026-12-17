@@ -6011,12 +6011,102 @@
               ],
               "additionalProperties": false
             }
+          },
+          "defaults": {
+            "type": "object",
+            "properties": {
+              "config": {
+                "type": "object",
+                "properties": {
+                  "maxWorkingSessions": {
+                    "type": "string"
+                  },
+                  "timeZone": {
+                    "type": "string"
+                  },
+                  "awayHours": {
+                    "type": "string"
+                  },
+                  "sessions.manager.model": {
+                    "type": "string"
+                  },
+                  "sessions.manager.effort": {
+                    "type": "string"
+                  },
+                  "sessions.manager.autoCompactPercent": {
+                    "type": "string"
+                  },
+                  "sessions.manager.remoteControl": {
+                    "type": "string"
+                  },
+                  "sessions.worker.model": {
+                    "type": "string"
+                  },
+                  "sessions.worker.effort": {
+                    "type": "string"
+                  },
+                  "sessions.worker.autoCompactPercent": {
+                    "type": "string"
+                  },
+                  "sessions.worker.remoteControl": {
+                    "type": "string"
+                  },
+                  "sessions.worker.small.model": {
+                    "type": "string"
+                  },
+                  "sessions.worker.small.effort": {
+                    "type": "string"
+                  },
+                  "sessions.triage.model": {
+                    "type": "string"
+                  },
+                  "sessions.triage.effort": {
+                    "type": "string"
+                  },
+                  "sessions.triage.autoCompactPercent": {
+                    "type": "string"
+                  },
+                  "sessions.triage.remoteControl": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "maxWorkingSessions",
+                  "timeZone",
+                  "awayHours",
+                  "sessions.manager.model",
+                  "sessions.manager.effort",
+                  "sessions.manager.autoCompactPercent",
+                  "sessions.manager.remoteControl",
+                  "sessions.worker.model",
+                  "sessions.worker.effort",
+                  "sessions.worker.autoCompactPercent",
+                  "sessions.worker.remoteControl",
+                  "sessions.worker.small.model",
+                  "sessions.worker.small.effort",
+                  "sessions.triage.model",
+                  "sessions.triage.effort",
+                  "sessions.triage.autoCompactPercent",
+                  "sessions.triage.remoteControl"
+                ],
+                "additionalProperties": false
+              },
+              "switches": {
+                "$ref": "#/components/schemas/SwitchValues"
+              }
+            },
+            "required": [
+              "config",
+              "switches"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
           "settings",
           "tracks",
-          "log"
+          "log",
+          "defaults"
         ],
         "additionalProperties": false
       },

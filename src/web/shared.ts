@@ -294,6 +294,8 @@ export interface SettingsView {
   readonly settings: WebSettings;
   readonly tracks: ReadonlyArray<{ readonly ref: string; readonly switches: SwitchValues }>;
   readonly log: readonly SettingsLogEntry[];
+  /** Each setting's default, in the form the page sends it: config values as `klyro config set` takes them, and the track switches. */
+  readonly defaults: { readonly config: Readonly<Record<WebConfigKey, string>>; readonly switches: SwitchValues };
 }
 
 /** The config keys the page may change; the CLI can change any. */

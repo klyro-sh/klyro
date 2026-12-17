@@ -13,7 +13,8 @@ import type { ServeRecord } from "../src/remote/serve.js";
 import { isTailnetAddress, type Peer, Tailscale } from "../src/remote/tailscale.js";
 import { SettingsService } from "../src/settings.js";
 import { parseTicketRef } from "../src/refs.js";
-import { TrackRegistry } from "../src/tracks/registry.js";
+import { DEFAULT_SWITCHES, TrackRegistry } from "../src/tracks/registry.js";
+import { WEB_CONFIG_KEYS } from "../src/web/shared.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -54,7 +55,11 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
   const settings = new SettingsService({ configFile, registry, logFile: join(dir, "settings.log"), clock });
   const CHOICES = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
   const ROLE = { model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES } as const;
-  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE }, tracks: [], log: await settings.recent() });
+  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE },
+    tracks: [],
+    log: await settings.recent(),
+    defaults: { config: Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, "null"])) as Record<(typeof WEB_CONFIG_KEYS)[number], string>, switches: DEFAULT_SWITCHES },
+  });
   const updatesStarted: string[] = [];
   const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
   const whois: string[] = [];
