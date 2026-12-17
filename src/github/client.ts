@@ -70,3 +70,28 @@ export async function fetchViewer(client: GitHubClient): Promise<ViewerInfo> {
   );
   return { login: data.viewer.login, rateLimit: data.rateLimit };
 }
+
+/** What the token can do on one repo: its classic scopes, whether the repo is private, and push access. */
+export interface TokenAccess {
+  /** The classic token's scopes from `X-OAuth-Scopes`; undefined for a fine-grained or App token, which gets no such header. */
+  readonly scopes?: readonly string[];
+  readonly private: boolean;
+  readonly push: boolean;
+}
+
+/**
+ * Reads one repo with the token, without retries, so a diagnostic never waits
+ * on them. The `X-OAuth-Scopes` header is parsed into scopes and never printed.
+ */
+export async function fetchTokenAccess(client: GitHubClient, owner: string, repo: string): Promise<TokenAccess> {
+  const response = await client.rest.repos.get({ owner, repo, request: { retries: 0 } });
+  const header = response.headers["x-oauth-scopes"];
+  const scopes =
+    typeof header === "string"
+      ? header
+          .split(",")
+          .map((scope) => scope.trim())
+          .filter((scope) => scope !== "")
+      : undefined;
+  return { ...(scopes !== undefined ? { scopes } : {}), private: response.data.private, push: response.data.permissions?.push === true };
+}

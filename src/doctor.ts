@@ -18,7 +18,8 @@ import { trackKey } from "./tracks/service.js";
 import { z } from "zod";
 import { APP_KEY_FILE, appKeyProblem, type InstallationState, isAppCallError, readApp, readAppKey, readInstallation } from "./github/app.js";
 import { type BudgetView, budgetTarget, GITHUB_BUDGET_CHECK, pruneBudget, readBudget } from "./github/budget.js";
-import { GitHubCodeHost, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
+import { GitHubCodeHost, type GitHubConnection, obtainCredentials, type TokenAccess } from "./github/codehost.js";
+import { rateLimitedUntil } from "./github/tracker.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
@@ -442,14 +443,51 @@ async function checkGitHub(deps: DoctorDeps): Promise<CheckResult> {
     };
   }
   return guard("github", async () => {
-    const viewer = await new GitHubCodeHost(credentials.client).viewer();
+    const host = new GitHubCodeHost(credentials.client);
+    const viewer = await host.viewer();
     const { remaining, limit, resetAt } = viewer.rateLimit;
     const low = remaining < limit * 0.1;
-    return {
-      status: low ? "warn" : "ok",
-      detail: `signed in as ${viewer.login} (token from ${credentials.source}); ${remaining}/${limit} API points left${low ? `, resets ${resetAt}` : ""}`,
-    };
+    const signedIn = `signed in as ${viewer.login} (token from ${credentials.source}); ${remaining}/${limit} API points left${low ? `, resets ${resetAt}` : ""}`;
+    // Reads no repo while points are low, and none when the tracks cannot be read (their own check says so).
+    if (low) return { status: "warn", detail: signedIn };
+    let repos: string[];
+    try {
+      repos = await trackRepos(deps);
+    } catch {
+      return { status: "ok", detail: signedIn };
+    }
+    const lines: string[] = [];
+    for (const repo of repos.slice(0, TOKEN_REPOS_MAX)) {
+      const line = await tokenLine(deps, host, repo);
+      if (line !== undefined) lines.push(line);
+    }
+    const more = repos.length - TOKEN_REPOS_MAX;
+    const parts = [signedIn, ...lines, ...(more > 0 ? [`${more} more ${more === 1 ? "repo" : "repos"} not checked`] : [])];
+    return { status: lines.length > 0 ? "warn" : "ok", detail: parts.join("; ") };
   });
+}
+
+/** The most track repos the github check reads per run, so its cost stays bounded. */
+const TOKEN_REPOS_MAX = 10;
+
+/**
+ * One repo's line for the github check, or undefined when the token can do
+ * what Klyro needs there. Only fixed phrases, the repo name and a numeric
+ * status reach the line: never the token, the scopes header or GitHub's text.
+ */
+async function tokenLine(deps: DoctorDeps, host: GitHubCodeHost, repo: string): Promise<string | undefined> {
+  const [owner = "", name = ""] = repo.split("/");
+  try {
+    const gaps = tokenGaps(await host.tokenAccess(owner, name));
+    return gaps.length > 0 ? `${repo}: ${gaps.join(", ")}` : undefined;
+  } catch (error) {
+    if (rateLimitedUntil(error, deps.now ?? Date.now(), 0) !== undefined) return `${repo}: not checked (rate limited)`;
+    const e = error as { status?: unknown; response?: unknown };
+    const status = typeof e.status === "number" ? e.status : undefined;
+    if (status === 401 || status === 403 || status === 404) return `${repo}: not readable with this token (${status})`;
+    if (e.response === undefined) return `${repo}: not checked (no answer)`;
+    return `${repo}: not checked (${status ?? "unknown"})`;
+  }
 }
 
 /** Each provider's own reachable and signed-in check, one per `ProviderId`, so a new provider cannot compile without one. */
@@ -599,6 +637,18 @@ export function ruleGaps(p: BranchProtection): string[] {
   if (!p.requiresPullRequest) gaps.push("no rule requires a pull request");
   else if (p.approvals < 1) gaps.push("pull requests need no approval");
   if (p.statusChecks < 1) gaps.push("no status check is required");
+  return gaps;
+}
+
+/**
+ * What the token lacks on one repo: the `repo` scope (`public_repo` is enough
+ * for a public repo), checked only for a classic token, then push access.
+ */
+export function tokenGaps(access: TokenAccess): string[] {
+  const gaps: string[] = [];
+  const { scopes } = access;
+  if (scopes !== undefined && !scopes.includes("repo") && !(!access.private && scopes.includes("public_repo"))) gaps.push("token lacks the repo scope");
+  if (!access.push) gaps.push("no push access");
   return gaps;
 }
 

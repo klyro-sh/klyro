@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { bypassGaps, ruleGaps } from "../src/doctor.js";
+import { bypassGaps, ruleGaps, tokenGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
 import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
 import { FakeGitHub } from "./fake-github.js";
@@ -299,14 +299,16 @@ describe("runDoctor", () => {
       detail:
         "o/lib trunk: pull requests need no approval, no status check is required, admins (classic protection does not include administrators) can bypass it. Add a branch ruleset that requires a pull request with at least one approval and your CI checks. Remove the bypass on GitHub, or keep it and stop this warning",
     });
-    const restCalls = requests.filter((p) => p !== "/graphql").length;
-    expect(restCalls).toBe(7);
+    // Branch protection's own calls only: the github check reads /repos/o/r and /repos/o/lib on every run.
+    const ownCalls = () => requests.filter((p) => p !== "/graphql" && p !== "/repos/o/r" && p !== "/repos/o/lib").length;
+    const restCalls = ownCalls();
+    expect(restCalls).toBe(5);
     // Read again within the cache time: no new GitHub calls.
     await check();
-    expect(requests.filter((p) => p !== "/graphql").length).toBe(restCalls);
+    expect(ownCalls()).toBe(restCalls);
     // Hours later the repos are read again.
     expect((await runDoctor({ ...d, now: (d.now ?? 0) + PROTECTION_CACHE_MS + 1 })).find((r) => r.name === "branch protection")?.status).toBe("warn");
-    expect(requests.filter((p) => p !== "/graphql").length).toBe(restCalls * 2);
+    expect(ownCalls()).toBe(restCalls * 2);
 
     // An accepted bypass is left out; the missing rules still warn.
     const accept = (repos: string[]) => writeFile(d.paths.configFile, JSON.stringify({ github: { acceptedBypass: repos } }));
@@ -923,5 +925,171 @@ describe("the github budget check", () => {
     const names = (await runDoctor({ ...(await deps()), now: NOW })).map((r) => r.name);
     expect(names.indexOf("github budget")).toBe(names.indexOf("github") + 1);
     expect(names.indexOf("github")).toBe(names.indexOf("providers") + 1);
+  });
+});
+
+describe("tokenGaps", () => {
+  it("names a missing repo scope for a classic token, where public_repo covers only a public repo", () => {
+    expect(tokenGaps({ scopes: ["read:org", "gist"], private: true, push: true })).toEqual(["token lacks the repo scope"]);
+    expect(tokenGaps({ scopes: ["repo"], private: true, push: true })).toEqual([]);
+    expect(tokenGaps({ scopes: ["public_repo"], private: false, push: true })).toEqual([]);
+    expect(tokenGaps({ scopes: ["public_repo"], private: true, push: true })).toEqual(["token lacks the repo scope"]);
+    expect(tokenGaps({ scopes: [], private: false, push: true })).toEqual(["token lacks the repo scope"]);
+  });
+
+  it("checks no scope without the header, and names missing push access after the scope", () => {
+    expect(tokenGaps({ private: true, push: false })).toEqual(["no push access"]);
+    expect(tokenGaps({ private: true, push: true })).toEqual([]);
+    expect(tokenGaps({ scopes: ["gist"], private: true, push: false })).toEqual(["token lacks the repo scope", "no push access"]);
+  });
+});
+
+describe("the github check's token reads of track repos", () => {
+  const NOW = Date.UTC(2026, 11, 10, 12);
+  const SIGNED_IN = "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left";
+  type Answer = { status: number; body: unknown; headers?: Record<string, string> } | "throw";
+
+  /** A per-path fake GitHub that records each request's method and path. */
+  function fakeFetch(answers: Record<string, Answer | Answer[]>, viewer: unknown = viewerBody) {
+    const requests: Array<{ method: string; path: string }> = [];
+    const served: Record<string, number> = {};
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      requests.push({ method: init?.method ?? "GET", path });
+      if (path === "/graphql") return new Response(JSON.stringify(viewer), { status: 200, headers: { "content-type": "application/json" } });
+      const entry = answers[path];
+      const n = served[path] ?? 0;
+      served[path] = n + 1;
+      const answer = Array.isArray(entry) ? (entry[n] ?? entry[entry.length - 1]) : entry;
+      if (answer === "throw") throw new TypeError("fetch failed");
+      const { status, body, headers } = answer ?? { status: 404, body: { message: "Not Found" } };
+      return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+    }) as typeof fetch;
+    return { fetch: fetchImpl, requests };
+  }
+
+  /** Doctor deps with these tracks, each repo kept as unreadable for branch protection so that check sends nothing. */
+  async function setup(fetchImpl: typeof fetch, tracks: string[], tickets: string[] = []) {
+    const d = await deps({ env: { GITHUB_TOKEN: "fake-test-token" }, github: { fetch: fetchImpl, throttle: false }, now: NOW });
+    await mkdir(d.paths.configDir, { recursive: true });
+    await writeFile(
+      join(d.paths.configDir, "tracks.json"),
+      JSON.stringify({ version: 1, tracks: tracks.map((ref) => ({ ref, addedAt: "2026-12-01T00:00:00.000Z", switches: {} })) }),
+    );
+    if (tickets.length > 0) {
+      const cache = new SearchCache({ dir: join(d.paths.cacheDir, "graphql"), clock: new FakeClock(), spacingMs: 0 });
+      await cache.search(trackKey(parseTicketRef(tracks[0] ?? "")), async () => ({ tickets: tickets.map((t) => ({ ref: parseGitHubRef(t) })) }));
+    }
+    const repos = [...tracks, ...tickets].map((ref) => ref.split("#")[0]?.toLowerCase() ?? "");
+    await mkdir(d.paths.cacheDir, { recursive: true });
+    await writeFile(join(d.paths.cacheDir, "branch-protection.json"), JSON.stringify({ repos: Object.fromEntries(repos.map((r) => [r, { at: NOW, error: "kept" }])) }));
+    return d;
+  }
+
+  async function run(answers: Record<string, Answer | Answer[]>, tracks = ["o/r#1"], tickets: string[] = []) {
+    const fake = fakeFetch(answers);
+    const results = await runDoctor(await setup(fake.fetch, tracks, tickets));
+    return { results, github: results.find((r) => r.name === "github"), requests: fake.requests };
+  }
+
+  const repo = (push: boolean, scopes?: string, isPrivate = true): Answer => ({
+    status: 200,
+    body: { private: isPrivate, permissions: { push } },
+    ...(scopes !== undefined ? { headers: { "X-OAuth-Scopes": scopes } } : {}),
+  });
+
+  const leaks = (results: CheckResult[], text: string) => [formatReport(results), JSON.stringify(results)].some((out) => out.includes(text));
+
+  it("warns, naming the repo, when a classic token lacks the repo scope, and sends only reads", async () => {
+    const { github, requests } = await run({ "/repos/o/r": repo(true, "read:org, gist") });
+    expect(github).toEqual({ name: "github", status: "warn", detail: `${SIGNED_IN}; o/r: token lacks the repo scope` });
+    expect(requests.every((r) => (r.method === "POST" && r.path === "/graphql") || r.method === "GET")).toBe(true);
+    expect(requests.filter((r) => r.path === "/repos/o/r").map((r) => r.method)).toEqual(["GET"]);
+  });
+
+  it("warns when the token cannot push, and never prints the token", async () => {
+    const { results, github } = await run({ "/repos/o/r": repo(false) });
+    expect(github).toMatchObject({ status: "warn", detail: `${SIGNED_IN}; o/r: no push access` });
+    expect(leaks(results, "fake-test-token")).toBe(false);
+  });
+
+  it("keeps today's detail when the token has what Klyro needs, and never prints the token", async () => {
+    const { results, github } = await run({ "/repos/o/r": repo(true, "repo, read:org") });
+    expect(github).toMatchObject({ status: "ok", detail: SIGNED_IN });
+    expect(leaks(results, "fake-test-token")).toBe(false);
+  });
+
+  it("never prints the scopes header", async () => {
+    const { github } = await run({ "/repos/o/r": repo(true, "gist, zz-header-marker") });
+    expect(github?.detail).not.toContain("zz-header-marker");
+    expect(github?.detail).not.toContain("gist");
+  });
+
+  it("names a refused read by its status alone, never GitHub's text", async () => {
+    const refused = (status: number): Answer => ({ status, body: { message: "zz-error-marker" } });
+    const fake = fakeFetch({ "/repos/o/r": [refused(404), refused(403)] });
+    const d = await setup(fake.fetch, ["o/r#1"]);
+    for (const status of [404, 403]) {
+      const results = await runDoctor(d);
+      expect(results.find((r) => r.name === "github")).toMatchObject({ status: "warn", detail: `${SIGNED_IN}; o/r: not readable with this token (${status})` });
+      expect(leaks(results, "zz-error-marker")).toBe(false);
+    }
+  });
+
+  it("names another failed read by its status alone", async () => {
+    const { results, github } = await run({ "/repos/o/r": { status: 422, body: { message: "zz-error-marker" } } });
+    expect(github).toMatchObject({ status: "warn", detail: `${SIGNED_IN}; o/r: not checked (422)` });
+    expect(leaks(results, "zz-error-marker")).toBe(false);
+  });
+
+  it("says a rate-limited read was not checked", async () => {
+    const { github } = await run({ "/repos/o/r": { status: 403, body: { message: "API rate limit exceeded" }, headers: { "x-ratelimit-remaining": "0" } } });
+    expect(github).toMatchObject({ status: "warn", detail: `${SIGNED_IN}; o/r: not checked (rate limited)` });
+  });
+
+  it("says a read with no answer was not checked, without retrying or printing the error", async () => {
+    const { results, github, requests } = await run({ "/repos/o/r": "throw" });
+    expect(github).toMatchObject({ status: "warn", detail: `${SIGNED_IN}; o/r: not checked (no answer)` });
+    expect(requests.filter((r) => r.path === "/repos/o/r")).toHaveLength(1);
+    expect(leaks(results, "fetch failed")).toBe(false);
+  });
+
+  it("checks the tickets' repos from the last read too, in sorted order", async () => {
+    const { github } = await run({ "/repos/o/lib": repo(false, undefined, false), "/repos/o/r": { status: 404, body: { message: "Not Found" } } }, ["o/r#1"], ["o/lib#5"]);
+    expect(github?.detail).toBe(`${SIGNED_IN}; o/lib: no push access; o/r: not readable with this token (404)`);
+  });
+
+  it("reads at most 10 repos and counts the rest", async () => {
+    const tracks = Array.from({ length: 12 }, (_, i) => `o/r${i}#1`);
+    const answers = Object.fromEntries(tracks.map((t) => [`/repos/o/${t.slice(2, -2)}`, repo(true)]));
+    const { github, requests } = await run(answers, tracks);
+    expect(github).toMatchObject({ status: "ok", detail: `${SIGNED_IN}; 2 more repos not checked` });
+    expect(requests.filter((r) => r.method === "GET" && /^\/repos\/o\/[^/]+$/.test(r.path))).toHaveLength(10);
+  });
+
+  it("reads no repo while the API points are low", async () => {
+    const low = { data: { ...viewerBody.data, rateLimit: { remaining: 10, limit: 5000, resetAt: "2026-12-10T13:00:00Z" } } };
+    const fake = fakeFetch({ "/repos/o/r": repo(false) }, low);
+    const results = await runDoctor(await setup(fake.fetch, ["o/r#1"]));
+    expect(results.find((r) => r.name === "github")).toMatchObject({
+      status: "warn",
+      detail: "signed in as octo (token from GITHUB_TOKEN); 10/5000 API points left, resets 2026-12-10T13:00:00Z",
+    });
+    expect(fake.requests.filter((r) => r.path === "/repos/o/r")).toHaveLength(0);
+  });
+
+  it("keeps today's detail when tracks.json cannot be read", async () => {
+    const fake = fakeFetch({});
+    const d = await deps({ env: { GITHUB_TOKEN: "fake-test-token" }, github: { fetch: fake.fetch, throttle: false }, now: NOW });
+    await mkdir(d.paths.configDir, { recursive: true });
+    await writeFile(join(d.paths.configDir, "tracks.json"), "{ nope");
+    expect((await runDoctor(d)).find((r) => r.name === "github")).toMatchObject({ status: "ok", detail: SIGNED_IN });
+  });
+
+  it("reads no repo without tracks", async () => {
+    const fake = fakeGraphQlFetch({ body: viewerBody });
+    await runDoctor(await deps({ github: { fetch: fake.fetch, throttle: false } }));
+    expect(fake.requests.length).toBeGreaterThan(0);
+    expect(fake.requests.every((r) => r.url.endsWith("/graphql"))).toBe(true);
   });
 });

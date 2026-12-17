@@ -27,6 +27,8 @@ import { ticketFromParts } from "./refs.js";
 import { SearchCache } from "./search-cache.js";
 
 export type { GitHubClient } from "./client.js";
+/** Whether an Octokit error is a rate limit, and until when; the doctor reads it for its per-repo token check. */
+export { rateLimitedUntil } from "./search-cache.js";
 
 /**
  * The GitHub Issues tracker: each method calls the src/github/issues.ts

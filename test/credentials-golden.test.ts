@@ -53,11 +53,11 @@ const protectedRules = [
 function fakeGitHub(graphql: { status: number; body: unknown } = { status: 200, body: viewerBody }) {
   const requests: Recorded[] = [];
   const answers: Record<string, { status: number; body: unknown }> = {
-    "/repos/o/r": { status: 200, body: { default_branch: "main" } },
+    "/repos/o/r": { status: 200, body: { default_branch: "main", permissions: { push: true } } },
     "/repos/o/r/rules/branches/main": { status: 200, body: protectedRules },
     "/repos/o/r/branches/main/protection": { status: 404, body: { message: "Branch not protected" } },
     "/repos/o/r/rulesets/7": { status: 200, body: { name: "main", bypass_actors: [] } },
-    "/repos/o/lib": { status: 200, body: { default_branch: "trunk" } },
+    "/repos/o/lib": { status: 200, body: { default_branch: "trunk", permissions: { push: true } } },
     "/repos/o/lib/rules/branches/trunk": { status: 200, body: [] },
     "/repos/o/lib/branches/trunk/protection": {
       status: 200,

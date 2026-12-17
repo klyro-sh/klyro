@@ -11,12 +11,22 @@
   },
   {
     "method": "GET",
+    "path": "/repos/o/lib",
+    "authorization": "token test-token"
+  },
+  {
+    "method": "GET",
     "path": "/repos/o/lib/branches/trunk/protection",
     "authorization": "token test-token"
   },
   {
     "method": "GET",
     "path": "/repos/o/lib/rules/branches/trunk",
+    "authorization": "token test-token"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/o/r",
     "authorization": "token test-token"
   },
   {
