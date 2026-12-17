@@ -217,8 +217,8 @@ export interface RuntimeCommandLines {
 // Delivery (klyro-sh/klyro#261): the role's rules, skill, additions and helper agents.
 
 /**
- * One shipped helper agent as a delivery reads it: `AgentFile` in src/roles.ts
- * has this shape. Declared here so no runtime module imports roles.ts, which
+ * One shipped helper agent as a delivery reads it; `AgentFile` in src/roles.ts
+ * is this type. Declared here so no runtime module imports roles.ts, which
  * loads the config: the guard path reaches this file through
  * src/runtimes/claude-code/hooks.ts.
  */
@@ -231,7 +231,7 @@ export interface DeliveryAgent {
   readonly text: string;
 }
 
-/** What the owner changes for one helper agent: `AgentOverride` in src/roles.ts has this shape. */
+/** What the owner changes for one helper agent; `AgentOverride` in src/roles.ts is this type. */
 export interface DeliveryOverride {
   readonly model?: string;
   readonly additions?: string;

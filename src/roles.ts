@@ -2,6 +2,7 @@ import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { AGENT_MODELS, type KlyroConfig } from "./config.js";
 import { frontmatter } from "./agent-frontmatter.js";
+import type { DeliveryAgent, DeliveryOverride } from "./runtimes/types.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { configRuntimeOf, helperAgentChoices, runtimeChoices, sessionRoleRuntime } from "./runtimes/catalog.js";
 import { RoleError } from "./role-error.js";
@@ -38,15 +39,8 @@ export function isSessionRole(role: string): role is SessionRole {
   return (SESSION_ROLES as readonly string[]).includes(role);
 }
 
-export interface AgentFile {
-  readonly name: string;
-  /** Its file name in `agents/`. */
-  readonly file: string;
-  /** The frontmatter's model, when it names one. */
-  readonly model?: string;
-  readonly tools?: string;
-  readonly text: string;
-}
+/** A shipped helper agent: the delivery's `DeliveryAgent` (src/runtimes/types.ts), so the two cannot drift. */
+export type AgentFile = DeliveryAgent;
 
 /** The helper agents the plugin ships, by name. */
 export async function readAgents(pluginDir: string): Promise<AgentFile[]> {
@@ -160,12 +154,11 @@ export function sessionParams(config: KlyroConfig, role: SessionRole, size?: "sm
   return { model: own.model ?? config.sessions.manager.model, effort: own.effort ?? config.sessions.manager.effort };
 }
 
-/** What one agent changes in the generated plugin. */
-export interface AgentOverride {
-  /** A model the config's schema and catalog check passed (src/config.ts, src/runtimes/catalog.ts): no newline, no frontmatter. */
-  readonly model?: string;
-  readonly additions?: string;
-}
+/**
+ * What the owner changes for one helper agent: the delivery's `DeliveryOverride` (src/runtimes/types.ts).
+ * Its model is one the config's schema and catalog check passed (src/config.ts, src/runtimes/catalog.ts): no newline, no frontmatter.
+ */
+export type AgentOverride = DeliveryOverride;
 
 /**
  * Each helper agent's change: its model from `sessions.agents` and the
