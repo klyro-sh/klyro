@@ -38,12 +38,14 @@ export const errorSchema = z.strictObject({ error: z.string() }).meta({ id: "Err
 const activity = z.strictObject({ state: z.string(), since: iso.optional(), detail: z.string().optional() }).meta({ id: "Activity" });
 const related = z
   .strictObject({
-    kind: z.enum(["track", "ticket", "worker-session", "manager-session", "change", "decision"]),
+    kind: z.enum(["track", "ticket", "worker-session", "manager-session", "change", "decision", "finding"]),
     label: z.string(),
     href: z.string().optional(),
     missing: z.string().optional(),
   })
   .meta({ id: "RelatedLink" });
+/** The RelatedLink schema, for the admin schemas. */
+export const relatedLinkSchema = related;
 const sessionRow = z
   .strictObject({
     name: z.string(),

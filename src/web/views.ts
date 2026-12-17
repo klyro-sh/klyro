@@ -714,6 +714,21 @@ export function withDecisionRelated<T extends { readonly decision: { readonly po
   return views.map((v) => ({ ...v, related: decisionRelated(v.decision.posted) }));
 }
 
+/** A finding entry: its row on the Improve page, the id encoded so it cannot change the route. */
+export function findingLink(id: string): RelatedLink {
+  return link("finding", id, `/improve?finding=${encodeURIComponent(id)}`);
+}
+
+/** A finding's links: its row, and an unfinished promotion's track and issue, or why each is missing; built from the finding alone. */
+export function findingRelated(id: string, promotion: { readonly track: string; readonly issue?: string | undefined } | undefined): RelatedLink[] {
+  if (promotion === undefined) return [findingLink(id), { kind: "ticket", label: "Ticket", missing: "not promoted" }];
+  return [
+    findingLink(id),
+    refLink("track", promotion.track, "Track"),
+    promotion.issue !== undefined ? refLink("ticket", promotion.issue, "Ticket") : { kind: "ticket", label: "Ticket", missing: "promoted; no issue made yet" },
+  ];
+}
+
 /** The track ref in canonical lowercase form, or undefined when it does not parse. */
 function trackKey(track: string): string | undefined {
   try {

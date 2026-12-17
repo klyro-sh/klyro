@@ -1,11 +1,12 @@
 /**
  * Types shared by the server and the web app's admin pages: Health, Improve,
  * and the Settings page's All settings, Passkey and Remote access sections.
- * Like shared.ts, this file imports only types, from files that import nothing,
+ * Like shared.ts, this file imports only types, from shared.ts and from files that import nothing,
  * so the browser bundle can use it.
  */
 
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
+import type { RelatedLink } from "./shared.js";
 
 export type { MemoryDigestRepo };
 
@@ -175,6 +176,8 @@ export interface FindingRow {
   readonly promotion?: { readonly track: string; readonly issue?: string };
   /** The tracks Promote offers: the registered tracks of its repo, or only an unfinished promotion's track once it has an issue. */
   readonly tracks: readonly string[];
+  /** What this finding links to; GET /improve always sets it. */
+  readonly related?: readonly RelatedLink[];
 }
 
 export interface ImproveView {

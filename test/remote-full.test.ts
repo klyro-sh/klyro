@@ -8,6 +8,8 @@ import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
+import { FindingStore, findingsFile } from "../src/findings.js";
+import { FrictionLog } from "../src/friction.js";
 import { MemoryStore, memoryFile } from "../src/memory.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
@@ -104,7 +106,17 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
       return { command: `klyro ${action}`, ok: true, lines: [] };
     },
     jobs: async () => undefined,
-    improve: async () => ({}),
+    // The real Improve view, read from the test state.
+    improve: () =>
+      new AdminService({
+        clock,
+        configFile,
+        stateDir: dir,
+        friction: () => new FrictionLog({ stateDir: dir, clock }).read(),
+        triage: async () => ({ runs: [], paused: false, idleRuns: 0 }),
+        findings: new FindingStore({ stateDir: dir, clock }),
+        registry,
+      } as unknown as AdminDeps).improve(),
     // The real Memory view, read from the test state.
     memory: (query: MemoryQuery) => new AdminService({ stateDir: dir, memory: new MemoryStore({ stateDir: dir, clock }) } as unknown as AdminDeps).memory(query),
     config: async (passkey: boolean) => {
@@ -411,6 +423,69 @@ describe("remote.full on", () => {
     expect(failed.status).toBe(409);
     expect(failed.body).not.toContain("/Users/");
     expect(failed.json().error).toContain("<path>");
+  });
+
+  it("replaces local paths in the Improve page over Tailscale, and keeps them on localhost", async () => {
+    const r = await serve({ full: true });
+    await writeFile(
+      findingsFile(r.dir),
+      JSON.stringify({
+        version: 1,
+        findings: [
+          {
+            id: "N-aaaaaa",
+            repo: "o/r",
+            priority: "low",
+            file: "src/a.ts",
+            what: "stale",
+            seen: [{ at: "2026-12-10T12:00:00.000Z", session: "w1" }],
+            promoted: { track: "/Users/someone/x#1", by: "m1", startedAt: "2026-12-10T12:00:00.000Z", body: "b", bodyHash: "0".repeat(64), issue: "o/r#9" },
+          },
+        ],
+      }),
+    );
+    await mkdir(join(r.dir, "reports"), { recursive: true });
+    await writeFile(join(r.dir, "reports", "scorecard-2026-12-10.md"), "score");
+    const log = new FrictionLog({ stateDir: r.dir, clock: new FakeClock() });
+    const id = await log.add({
+      session: "w1",
+      what: "read /Users/someone/.local/state/klyro/a.json",
+      workaround: "used /Users/someone/b",
+      cause: "/Users/someone/c",
+      status: "open",
+      detail: "see /Users/someone/.local/state/klyro/sessions.json",
+    });
+    await log.handle(id, "declined", "fixed in /Users/someone/d", "triage");
+    const far = await r.call("/api/v1/improve");
+    expect(far.status).toBe(200);
+    const view = far.json();
+    expect(view.findings[0].related).toEqual([
+      { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+      { kind: "track", label: "Track", missing: "not a ticket ref" },
+      { kind: "ticket", label: "o/r#9", href: "https://github.com/o/r/issues/9" },
+    ]);
+    expect(view.findings[0].promotion.track).toContain("<path>");
+    expect(view.friction[0].detail).toContain("<path>");
+    expect(view.friction[0].handled.detail).toContain("<path>");
+    expect(far.body).not.toContain("/Users/");
+    expect(far.body).not.toContain(r.dir);
+    const near = (await r.call("/api/v1/improve", { port: r.local.port })).json();
+    expect(near.findings[0].promotion.track).toBe("/Users/someone/x#1");
+    expect(near.scorecard.file).toBe(join(r.dir, "reports", "scorecard-2026-12-10.md"));
+  });
+
+  it("replaces the local path in an unreadable findings.json's error over Tailscale, and keeps it on localhost", async () => {
+    const r = await serve({ full: true });
+    await writeFile(findingsFile(r.dir), "not json");
+    const far = await r.call("/api/v1/improve");
+    expect(far.status).toBe(200);
+    const view = far.json();
+    expect(view.findings).toEqual([]);
+    expect(view.findingsError).toContain("<path>");
+    expect(far.body).not.toContain("/Users/");
+    expect(far.body).not.toContain(r.dir);
+    const near = (await r.call("/api/v1/improve", { port: r.local.port })).json();
+    expect(near.findingsError).toContain(findingsFile(r.dir));
   });
 
   it("still listens on 127.0.0.1 only", async () => {

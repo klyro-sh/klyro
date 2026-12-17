@@ -19,7 +19,7 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackView } from "../src/tracks/service.js";
 import { buildOpenApi } from "../src/web/api.js";
 import { nowSchema, sessionsSchema, shippedSchema } from "../src/web/schemas.js";
-import { HEALTH_TTL_MS, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, safeHref } from "../src/web/views.js";
+import { HEALTH_TTL_MS, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, findingLink, findingRelated, safeHref } from "../src/web/views.js";
 import { activityText, changeCommand, shellQuote, type NeedParts, type TicketCard } from "../src/web/shared.js";
 import type { HealthCheck } from "../src/web/shared-admin.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
@@ -1505,5 +1505,57 @@ describe("Now view: the API document's NeedParts", () => {
     expect(parts?.required).toEqual(["before", "ref", "after", "reason"]);
     expect(parts?.additionalProperties).toBe(false);
     expect(doc.components.schemas.NeedItem?.properties?.parts).toEqual({ $ref: "#/components/schemas/NeedParts" });
+  });
+});
+
+describe("Findings: related links", () => {
+  const own = { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" };
+
+  it("encodes a crafted finding id so it cannot change the route", () => {
+    const cases: [string, string][] = [
+      ['a"b<c>', "/improve?finding=a%22b%3Cc%3E"],
+      ["javascript:alert(1)", "/improve?finding=javascript%3Aalert(1)"],
+      ["//evil.example/x", "/improve?finding=%2F%2Fevil.example%2Fx"],
+      ["../../etc", "/improve?finding=..%2F..%2Fetc"],
+      ["a\nb", "/improve?finding=a%0Ab"],
+      ["x?y#z&w", "/improve?finding=x%3Fy%23z%26w"],
+    ];
+    for (const [id, href] of cases) {
+      expect(findingLink(id)).toEqual({ kind: "finding", label: id, href: "/improve?finding=" + encodeURIComponent(id) });
+      expect(findingLink(id).href).toBe(href);
+      expect(href).toMatch(/^\/improve\?finding=[^/?#&\s]*$/);
+      expect(safeHref(href)).toBe(href);
+    }
+  });
+
+  it("links a finding to its row, and an unfinished promotion to its track and issue, or says why not", () => {
+    expect(findingRelated("N-aaaaaa", undefined)).toEqual([own, { kind: "ticket", label: "Ticket", missing: "not promoted" }]);
+    expect(findingRelated("N-aaaaaa", { track: "o/r#3", issue: "o/r#9" })).toEqual([
+      own,
+      { kind: "track", label: "o/r#3", href: "https://github.com/o/r/issues/3" },
+      { kind: "ticket", label: "o/r#9", href: "https://github.com/o/r/issues/9" },
+    ]);
+    expect(findingRelated("N-aaaaaa", { track: "o/r#1" })).toEqual([
+      own,
+      { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+      { kind: "ticket", label: "Ticket", missing: "promoted; no issue made yet" },
+    ]);
+    expect(findingRelated("N-aaaaaa", { track: "o/r#1", issue: "https://github.com/o/r/issues/9" })[2]).toEqual({
+      kind: "ticket",
+      label: "o/r#9",
+      href: "https://github.com/o/r/issues/9",
+    });
+  });
+
+  it("never turns a hostile track or issue into a link", () => {
+    for (const promotion of [
+      { track: "javascript:alert(1)", issue: "https://evil.example/o/r/issues/2" },
+      { track: "/Users/someone/.local/state/klyro/tracks.json#1", issue: "../../etc#1" },
+    ]) {
+      const related = findingRelated("N-aaaaaa", promotion);
+      expect(related).toEqual([own, { kind: "track", label: "Track", missing: "not a ticket ref" }, { kind: "ticket", label: "Ticket", missing: "not a ticket ref" }]);
+      const text = JSON.stringify(related);
+      for (const bad of ["javascript:", "evil.example", "/Users/", "../"]) expect(text).not.toContain(bad);
+    }
   });
 });

@@ -58,7 +58,7 @@ import type {
   memoryRulingChallengeBody,
   signedBody,
 } from "./schemas-admin.js";
-import { adminCommand, configChangeSigned, switchChangeSigned } from "./shared-admin.js";
+import { adminCommand, configChangeSigned, type ImproveView, switchChangeSigned } from "./shared-admin.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
 
 /** Where Vite writes the web app: dist/ui beside the compiled dist/web/server.js. */
@@ -611,7 +611,29 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       const run = await admin.jobs();
       return run !== undefined ? { run } : {};
     },
-    getImprove: async () => admin.improve(),
+    getImprove: async () => {
+      const view = await admin.improve();
+      if (mode.by !== "remote") return view;
+      // Over Tailscale no local path leaves the machine, as for Memory.
+      return {
+        ...view,
+        friction: view.friction.map((r) => ({
+          ...r,
+          what: withoutPaths(r.what),
+          workaround: withoutPaths(r.workaround),
+          cause: withoutPaths(r.cause),
+          detail: withoutPaths(r.detail),
+          ...(r.handled !== undefined ? { handled: { ...r.handled, detail: withoutPaths(r.handled.detail) } } : {}),
+        })),
+        findings: view.findings.map((f) => ({
+          ...f,
+          tracks: f.tracks.map(withoutPaths),
+          ...(f.promotion !== undefined ? { promotion: { track: withoutPaths(f.promotion.track), ...(f.promotion.issue !== undefined ? { issue: withoutPaths(f.promotion.issue) } : {}) } } : {}),
+        })),
+        ...(view.findingsError !== undefined ? { findingsError: withoutPaths(view.findingsError) } : {}),
+        ...(view.scorecard !== undefined ? { scorecard: { ...view.scorecard, file: withoutPaths(view.scorecard.file) } } : {}),
+      } satisfies ImproveView;
+    },
     getMemoryDigest: async () => admin.memoryDigest(),
     getMemory: async ({ query }) => {
       const repo = query.get("repo");

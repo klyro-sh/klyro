@@ -308,8 +308,13 @@ describe("Improve: findings", () => {
         firstSeen: AT,
         lastSeen: "2026-12-11T12:00:00.000Z",
         tracks: ["o/r#1", "O/R#7"],
+        related: [
+          { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+          { kind: "ticket", label: "Ticket", missing: "not promoted" },
+        ],
       },
     ]);
+    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/improve\?finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
   });
 
   it("writes a hidden or bidi character in a finding as its escape", async () => {
@@ -317,6 +322,7 @@ describe("Improve: findings", () => {
     await store(s.stateDir, [finding("N-aaaaaa", { what: "safe \u202e txt.exe" })]);
     const view = improveSchema.parse((await s.api("/api/improve")).body);
     expect(view.findings[0]?.what).toBe("safe \\u202e txt.exe");
+    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/improve\?finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
   });
 
   it("offers only its own track to an unfinished promotion that has an issue", async () => {
@@ -329,6 +335,7 @@ describe("Improve: findings", () => {
       // No issue yet: any track of its repo will do.
       ["N-bbbbbb", { track: "o/r#1" }, ["o/r#1", "o/r#3"]],
     ]);
+    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/improve\?finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
   });
 
   it("still answers with the rest of the page when findings.json cannot be read", async () => {
@@ -363,6 +370,47 @@ describe("Improve: findings", () => {
     const both = improveSchema.parse((await s.api("/api/improve")).body);
     expect(both.findingsError).toContain("findings.json");
     expect(both.findingsError).not.toBe(registryError);
+    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/improve\?finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
+  });
+
+  it("links each finding to its row, and an unfinished promotion to its track and issue", async () => {
+    const s = await serve();
+    await s.registry.add(parseTicketRef("o/r#3"), new Date(0));
+    await store(s.stateDir, [finding("N-aaaaaa", { promoted: { ...promoted, track: "o/r#3", issue: "o/r#9" } }), finding("N-bbbbbb", { promoted })]);
+    const view = improveSchema.parse((await s.api("/api/improve")).body);
+    expect(view.findings.map((f) => [f.id, f.related])).toEqual([
+      [
+        "N-aaaaaa",
+        [
+          { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+          { kind: "track", label: "o/r#3", href: "https://github.com/o/r/issues/3" },
+          { kind: "ticket", label: "o/r#9", href: "https://github.com/o/r/issues/9" },
+        ],
+      ],
+      [
+        "N-bbbbbb",
+        [
+          { kind: "finding", label: "N-bbbbbb", href: "/improve?finding=N-bbbbbb" },
+          { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
+          { kind: "ticket", label: "Ticket", missing: "promoted; no issue made yet" },
+        ],
+      ],
+    ]);
+    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/improve\?finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
+  });
+
+  it("never turns a stored promotion that is not a ticket ref into a link", async () => {
+    const s = await serve();
+    await store(s.stateDir, [finding("N-aaaaaa", { promoted: { ...promoted, track: "javascript:alert(1)", issue: "/Users/someone/.local/state/klyro/findings.json" } })]);
+    const view = improveSchema.parse((await s.api("/api/improve")).body);
+    expect(view.findings.map((f) => f.related)).toEqual([
+      [
+        { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+        { kind: "track", label: "Track", missing: "not a ticket ref" },
+        { kind: "ticket", label: "Ticket", missing: "not a ticket ref" },
+      ],
+    ]);
+    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/improve\?finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
   });
 });
 

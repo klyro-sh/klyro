@@ -3919,6 +3919,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedLink"
+            }
           }
         },
         "required": [
@@ -5046,7 +5052,8 @@
               "worker-session",
               "manager-session",
               "change",
-              "decision"
+              "decision",
+              "finding"
             ]
           },
           "label": {

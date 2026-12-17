@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MAX_FACT, shortLength } from "../memory.js";
 import type { Mutable } from "./schema-checks.js";
-import { webauthnOptionsSchema } from "./schemas.js";
+import { relatedLinkSchema, webauthnOptionsSchema } from "./schemas.js";
 import {
   type ActionResult,
   type ConfigView,
@@ -101,6 +101,7 @@ const findingRow = z
     lastSeen: iso,
     promotion: z.strictObject({ track: z.string(), issue: z.string().optional() }).optional(),
     tracks: z.array(z.string()),
+    related: z.array(relatedLinkSchema).optional(),
   })
   .meta({ id: "FindingRow" });
 export const improveSchema = z

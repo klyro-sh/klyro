@@ -50,6 +50,7 @@ import {
 import type { StallFix } from "../pipeline/state.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { LockTimeoutError, withLock } from "../lock.js";
+import { findingRelated } from "./views.js";
 
 /** The actions that run in this process and report their lines; install and uninstall run apart from it. */
 export type InProcessAction = Exclude<HealthAction, "install" | "uninstall">;
@@ -544,6 +545,7 @@ function findingRow(f: LoggedFinding, tracks: readonly string[] | undefined): Fi
     lastSeen: f.seen.at(-1)?.at ?? "",
     ...(unfinished !== undefined ? { promotion: { track: safeText(unfinished.track), ...(unfinished.issue !== undefined ? { issue: safeText(unfinished.issue) } : {}) } } : {}),
     tracks: offered,
+    related: findingRelated(f.id, unfinished),
   };
 }
 
