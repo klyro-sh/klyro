@@ -627,6 +627,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
         })),
         findings: view.findings.map((f) => ({
           ...f,
+          what: withoutPaths(f.what),
           tracks: f.tracks.map(withoutPaths),
           ...(f.promotion !== undefined ? { promotion: { track: withoutPaths(f.promotion.track), ...(f.promotion.issue !== undefined ? { issue: withoutPaths(f.promotion.issue) } : {}) } } : {}),
         })),

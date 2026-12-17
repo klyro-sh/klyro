@@ -437,7 +437,7 @@ describe("remote.full on", () => {
             repo: "o/r",
             priority: "low",
             file: "src/a.ts",
-            what: "stale",
+            what: "stale note in /Users/someone/.local/state/klyro/a.json",
             seen: [{ at: "2026-12-10T12:00:00.000Z", session: "w1" }],
             promoted: { track: "/Users/someone/x#1", by: "m1", startedAt: "2026-12-10T12:00:00.000Z", body: "b", bodyHash: "0".repeat(64), issue: "o/r#9" },
           },
@@ -465,12 +465,14 @@ describe("remote.full on", () => {
       { kind: "ticket", label: "o/r#9", href: "https://github.com/o/r/issues/9" },
     ]);
     expect(view.findings[0].promotion.track).toContain("<path>");
+    expect(view.findings[0].what).toContain("<path>");
     expect(view.friction[0].detail).toContain("<path>");
     expect(view.friction[0].handled.detail).toContain("<path>");
     expect(far.body).not.toContain("/Users/");
     expect(far.body).not.toContain(r.dir);
     const near = (await r.call("/api/v1/improve", { port: r.local.port })).json();
     expect(near.findings[0].promotion.track).toBe("/Users/someone/x#1");
+    expect(near.findings[0].what).toBe("stale note in /Users/someone/.local/state/klyro/a.json");
     expect(near.scorecard.file).toBe(join(r.dir, "reports", "scorecard-2026-12-10.md"));
   });
 
