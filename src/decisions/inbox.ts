@@ -1,5 +1,6 @@
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import type { EventBus } from "../events/bus.js";
+import { unsignedAnswerDetail } from "../gates.js";
 import { parseTicketRef, sameTicket } from "../refs.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
@@ -127,12 +128,15 @@ export class Inbox {
   /**
    * Records the owner's answer. One that must be signed is refused without
    * a valid passkey signature, so from the terminal only unsigned answers
-   * go through. The track's manager hears of it.
+   * go through. The track's manager hears of it. `gateSkipped`: the answer
+   * counts without a signature only because the track's `requireSignature`
+   * switch is off, which leaves a `gate-skipped` event beside the answer's.
    */
-  async answer(id: string, request: AnswerRequest, signer?: Signer): Promise<{ view: DecisionView; told: boolean }> {
+  async answer(id: string, request: AnswerRequest, signer?: Signer): Promise<{ view: DecisionView; told: boolean; gateSkipped: boolean }> {
     const decision = await this.deps.store.get(id);
     const note = request.note?.trim() ?? "";
     const required = needsSignature(decision, await this.requireSignature(decision));
+    const gateSkipped = !required && needsSignature(decision, true);
     let signature;
     if (required) {
       if (request.assertion === undefined || signer === undefined) {
@@ -151,13 +155,16 @@ export class Inbox {
       ...(request.digest !== undefined ? { digest: request.digest } : {}),
       ...(signature !== undefined ? { signature } : {}),
     });
+    const about = {
+      ...(answered.posted.ticket !== undefined ? { ticket: answered.posted.ticket } : {}),
+      ...(answered.posted.pr !== undefined ? { pr: answered.posted.pr } : {}),
+    };
     let told = true;
     try {
       await this.deps.events.append(parseTicketRef(answered.posted.track), [
         {
           type: "decision-answered",
-          ...(answered.posted.ticket !== undefined ? { ticket: answered.posted.ticket } : {}),
-          ...(answered.posted.pr !== undefined ? { pr: answered.posted.pr } : {}),
+          ...about,
           detail: isTrustDecision(answered)
             ? trustAnsweredDetail(id, answered, request.chosen)
             : isRepoTrustDecision(answered)
@@ -166,12 +173,13 @@ export class Inbox {
                 ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}). Klyro's clerk acts on it; nothing to do.`
                 : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature !== undefined ? "; signed with the owner's passkey" : ""}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
         },
+        ...(gateSkipped ? [{ type: "gate-skipped" as const, ...about, detail: unsignedAnswerDetail(id) }] : []),
       ]);
     } catch {
       // The answer is saved; the asker still finds it with `klyro decision wait` or `show`.
       told = false;
     }
-    return { view: await this.viewOf(answered), told };
+    return { view: await this.viewOf(answered), told, gateSkipped };
   }
 
   /**

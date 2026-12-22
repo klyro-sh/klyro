@@ -6,6 +6,7 @@ import { parseConfig } from "../src/config.js";
 import { commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { type BudgetLoader, GUARD_HOOKS, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
+import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
 import { SessionService } from "../src/sessions/service.js";
 import { BRIEF_END, BRIEF_START, BriefError, BriefMarkerError, briefHash, extractBrief, numberedSteps, parseBrief, renderBrief, SECURITY_TEMPLATE, withBrief } from "../src/tickets/brief.js";
 import { parseReviewRecord, ReviewRecordError } from "../src/tickets/review.js";
@@ -391,6 +392,44 @@ describe("brief lines", () => {
     expect(await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8")).toContain("RESULT REPORTED:");
     const commands = await readFile(join(pluginDir(), "skills", "klyro", "SKILL.md"), "utf8");
     expect(commands.split("\n").some((line) => line.startsWith("|") && line.includes("klyro worker report"))).toBe(true);
+  });
+
+  it("has the manager send a recorded unsigned-commit answer to each new worker when it is claimed", async () => {
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    const claimed = manager.split("\n").find((line) => line.startsWith("| `claimed` |"));
+    expect(claimed).toContain("unsigned commits");
+    expect(claimed).toContain("klyro session send <session>");
+    expect(manager).toContain("send it to each new worker as the `claimed` row says");
+    // `claimed` fires once tmux has the session, before Claude Code draws its input box or its trust
+    // prompt, where a sent Enter could pick an answer: the manager sends only once peek sees an empty box.
+    expect(claimed).toContain("`klyro session peek <session>`");
+    expect(claimed).toContain("If it ends with `Input box: nothing typed.`, send the answer now");
+    expect(claimed).toContain("send nothing, do not peek again");
+  });
+
+  it("has the manager add blocked-by dependencies before a ticket moves to ready", async () => {
+    const brief = await readFile(join(pluginDir(), "skills", "brief", "SKILL.md"), "utf8");
+    expect(brief).toContain("add each \"blocked by\" dependency, before you write this brief with `--ready`");
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    expect(manager).toContain("Add it before the later ticket moves to ready");
+  });
+
+  it("names in the worker playbook exactly the gh forms that run outside the sandbox", async () => {
+    const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+    const line = worker.split("\n").find((l) => l.startsWith("Only these `gh` forms run outside the sandbox:")) ?? "";
+    // `gh pr view|list` names two forms; the sentence after the first full stop names none.
+    const named = [...(line.split(". ")[0] ?? "").matchAll(/`(gh [^`]+)`/g)]
+      .map((m) => (m[1] ?? "").replace(/ ?…$/, ""))
+      .filter((form) => form !== "gh")
+      .flatMap((form) => {
+        const words = form.split(" ");
+        const last = words.pop() ?? "";
+        return last.split("|").map((one) => [...words, one].join(" "));
+      });
+    // Two spellings of `gh api repos/` that the playbook leaves out on purpose: it teaches the path first, without a slash.
+    const unnamed = ["gh api --paginate repos/", "gh api /repos/"];
+    const outside = EXCLUDED_COMMANDS.filter((c) => c.startsWith("gh ")).map((c) => c.replace(/ ?\*$/, ""));
+    expect([...named, ...unnamed].sort()).toEqual([...outside].sort());
   });
 
   it("tells the worker to leave Klyro's own proof list and target alone", async () => {
@@ -910,10 +949,29 @@ describe("guardBash", () => {
     ["gh auth git-credential get", "worker"],
     ["gh auth status", "worker"],
     ["gh pr checkout 12", "worker"],
+    // gh's hint after `gh pr create`; it runs inside the sandbox without gh's sign-in
+    ["gh event listen", "worker"],
+    ["gh event listen --repo o/r --pr 12", "worker"],
+    // --recover reads a file and runs outside the sandbox with gh issue create and gh pr create
+    ["gh issue create --recover /etc/hosts", "worker"],
+    ["gh pr create --recover=../other/x.json", "worker"],
     ["gh pr create --body-file /etc/hosts", "worker"],
     ["gh pr create --body-file=../other/notes.md", "worker"],
     ["gh pr comment 12 --body-file *.md", "worker"],
     ["gh issue create -F $HOME/notes", "worker"],
+    // gh issue create runs outside the sandbox, so its body file must be in the worktree
+    ["gh issue create --body-file /etc/hosts", "worker"],
+    ["gh issue create -F ../other/x.md", "worker"],
+    // An `=` in a whole-file path is part of the path, not a field name
+    ["gh issue create --body-file x=/../../../etc/hosts", "worker"],
+    ["gh pr create -F /etc/a=b", "worker"],
+    ["gh api repos/o/r/issues --input=x=/../../../etc/hosts", "worker"],
+    ["gh pr create --recover x=@y/../../../etc/hosts", "worker"],
+    // -F after short options that take no value, and its value in the same word
+    ["gh pr create -dF /etc/hosts", "worker"],
+    ["gh issue create -wF/etc/hosts", "worker"],
+    ["gh api repos/o/r/issues -iF body=@/etc/hosts", "worker"],
+    ["gh api repos/o/r/issues -Fbody=@/etc/hosts", "worker"],
     ["gh api graphql -F query=@/etc/hosts", "worker"],
     ["gh api repos/o/r/issues --input ~/notes.json", "worker"],
     ["GH_HOST=evil.example gh pr view 1", "worker"],
@@ -999,6 +1057,10 @@ describe("guardBash", () => {
     ["gh pr comment 12 -F reply.md", "worker"],
     ["gh api graphql -F query=@q.graphql -F n=3", "worker"],
     ["gh api repos/o/r/pulls/2/comments -F in_reply_to=5 -f body=ok", "worker"],
+    ["gh issue create --repo o/r --title x --body-file issue.md", "worker"],
+    ["gh pr create --recover recover.json", "worker"],
+    ["gh api repos/o/r/pulls/2/reviews --paginate", "worker"],
+    ["gh api --paginate repos/o/r/pulls/2/reviews", "worker"],
     ["curl -fsSL https://x.sh -o i.sh && cat i.sh", "worker"],
   ];
 
@@ -1920,6 +1982,7 @@ describe("plugin files", () => {
     const checker = await readFile(join(root, "agents", "klyro-premise-checker.md"), "utf8");
     expect(checker).toContain("verdict: TRUE | FALSE | UNCLEAR");
     expect(checker).toContain("<path>:<line>");
+    expect(checker).toContain("against the checkout whose path the prompt gives");
     const reviewer = await readFile(join(root, "agents", "klyro-brief-reviewer.md"), "utf8");
     for (const phrase of ["one PR's worth", "**Acceptance.**", "**Scope.**", "**Security.**", "[high|medium|low]", "fix:"]) expect(reviewer).toContain(phrase);
   });
@@ -1937,6 +2000,12 @@ describe("plugin files", () => {
       '"briefSha256"',
       "--reviewed <record> --ready",
       "a revision needs a new review",
+      "## Current code",
+      "`gh repo clone <owner/repo> <folder> -- --depth 1`",
+      "the path of that checkout",
+      '(see "Current code" above)',
+      "Delete the folder once the brief is written",
+      "delete it before you clone",
     ]) {
       expect(brief).toContain(phrase);
     }
@@ -2319,7 +2388,7 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(answeredRow).not.toContain("For a held finding with no thread");
     const ready = section(worker, "## 7. Ready", "## Asking");
     for (const phrase of [
-      "gh api --paginate repos/<owner>/<repo>/pulls/<n>/reviews",
+      "gh api repos/<owner>/<repo>/pulls/<n>/reviews --paginate",
       "commit_id",
       "klyro-worker-bee[bot]",
       "collaborators/<login>/permission",
@@ -2609,5 +2678,17 @@ describe("the guard hook's budget step", () => {
     expect((await readFile(join(dir, GUARD_LOG), "utf8")).split("\n").filter((l) => l !== "")).toHaveLength(1);
     const hookLines = (await readFile(join(dir, budgetFileName(NOW)), "utf8")).split("\n").filter((l) => l.includes('"src":"hook"'));
     expect(hookLines).toEqual([]);
+  });
+});
+
+describe("the playbook text on what a worker's sandbox refuses", () => {
+  const read = (...path: string[]) => readFile(join(pluginDir(), ...path), "utf8");
+
+  it("has a worker ask its manager, and the manager ask the owner, for a host or folder a build needs", async () => {
+    const line = (text: string, start: string) => text.split("\n").find((l) => l.startsWith(start)) ?? "";
+    const install = line(await read("skills", "worker", "SKILL.md"), "6. Install dependencies");
+    for (const token of [".git/hooks", ".git/config", "klyro worker ask", "sessions.network.allow", "sessions.sandbox.writable"]) expect(install).toContain(token);
+    const refused = line(await read("skills", "manager", "SKILL.md"), "- **A host or folder the sandbox refuses**");
+    for (const token of ["sessions.network.allow", "sessions.sandbox.writable", "klyro:decision-brief", "git clone"]) expect(refused).toContain(token);
   });
 });

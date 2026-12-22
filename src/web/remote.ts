@@ -300,7 +300,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer): Handlers {
         signer,
       );
       deps.onAnswered?.(result.view.decision);
-      return { ...result.view, told: result.told };
+      return { ...result.view, told: result.told, gateSkipped: result.gateSkipped };
     },
     postDecisionBatchChallenge: async ({ body }) => {
       const input = body as z.infer<typeof batchChallengeBody>;

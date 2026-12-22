@@ -301,7 +301,12 @@ export const decisionViewSchema = z
       .meta({ description: "What this decision links to. GET /decisions always sets it; the answer routes leave it out." }),
   })
   .meta({ id: "DecisionView" });
-export const answeredSchema = decisionViewSchema.extend({ told: z.boolean() }).meta({ id: "AnsweredDecision" });
+export const answeredSchema = decisionViewSchema
+  .extend({
+    told: z.boolean(),
+    gateSkipped: z.boolean().meta({ description: "The answer counts without a passkey signature only because the track's requireSignature switch is off." }),
+  })
+  .meta({ id: "AnsweredDecision" });
 export const batchAnsweredSchema = z.strictObject({ decisions: z.array(decisionViewSchema), told: z.boolean() }).meta({ id: "BatchAnsweredDecisions" });
 export const decisionsSchema = z
   .strictObject({

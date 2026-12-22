@@ -198,6 +198,12 @@ export const TRACKER_CASES: readonly TrackerCase[] = [
 
       expect((await tracker.readBrief(edited)).editor).toBe("mallory");
       expect((await tracker.readBrief(authored)).editor).toBe("mallory");
+      // Many at once: what the single read gives, in the order asked, and a missing ticket fails alone.
+      const missing = parseTicketRef("Zed/App#9999");
+      const many = await tracker.readBriefs([edited, missing, ref]);
+      expect(many.map((r) => r.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
+      expect(many[0]).toEqual({ status: "fulfilled", value: await tracker.readBrief(edited) });
+      expect(many[2]).toEqual({ status: "fulfilled", value: brief });
       await tracker.writeBody(edited, "new");
       expect((await tracker.readBrief(edited)).editor).toBe(owner);
     },

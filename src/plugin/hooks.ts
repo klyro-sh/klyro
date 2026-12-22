@@ -315,7 +315,7 @@ function isAppKey(path: string, context: GuardContext): boolean {
 }
 
 /** `~/x`, `$HOME/x` and `${HOME}/x` as an absolute path, when the home is known. */
-function expandHome(path: string, home: string | undefined): string {
+export function expandHome(path: string, home: string | undefined): string {
   const match = /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/.exec(path);
   if (match === null) return path;
   return home === undefined ? path.replace(match[0], "~") : `${home}${path.slice(match[0].length)}`;
@@ -494,8 +494,12 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   ],
 ];
 
-/** Where a gh option reads a local file: a PR or issue body, an API body, or an `@file` field. */
-const GH_FILE_OPTION = /^(?:--body-file|--input|-F|--field)$/;
+/**
+ * Where a gh option reads a local file (a PR or issue body, an API body, or an
+ * `@file` field), with its value when it is in the same word. `-F` also counts
+ * after gh's short options that take no value (`-dF f`).
+ */
+const GH_FILE_OPTION = /^(--(?:body-file|input|recover|field)(?==|$)|-[defiw]*F)(.+)?$/;
 
 /**
  * A worker's gh call runs outside the sandbox, so a file it uploads must be
@@ -518,23 +522,24 @@ function ghFileReason(part: string, context: GuardContext): string | undefined {
 }
 
 /**
- * The local files one gh part sends: `--body-file f`, `--input f`, `-F f` on
- * `gh pr|issue comment`, and `-F`/`--field name=@f`. `-` is stdin.
+ * The local files one gh part sends: `--body-file f`, `--input f`, `--recover f`
+ * (gh pr|issue create reads its title and body back from it), `-F f` on
+ * every command but `gh api`, and `gh api`'s `-F`/`--field name=@f`. `-` is stdin.
  */
 function ghSentFiles(part: string): string[] {
   const words = part.split(/\s+/);
+  const api = /^gh\s+api\b/.test(part.replace(new RegExp(`^(?:\\S+=\\S*\\s+)*`), ""));
   const files: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
-    const word = words[i] ?? "";
-    const inline = /^(?:--body-file|--input|--field|-F)=?(.+)$/.exec(word);
-    const value = GH_FILE_OPTION.test(word) ? words[i + 1] : word.startsWith("-F") || word.startsWith("--") ? inline?.[1] : undefined;
-    if (value === undefined) continue;
-    // `-F key=@file` and `--field key=@file` read the file; `--body-file f` and `--input f` read it whole.
-    const at = /^[^=]*=@(.*)$/.exec(value);
-    if (at !== null) files.push(at[1] ?? "");
-    else if (/^(?:--body-file|--input)/.test(word) || (/^-F/.test(word) && !/^gh\s+api\b/.test(part.replace(new RegExp(`^(?:\\S+=\\S*\\s+)*`), "")))) {
-      if (!value.includes("=")) files.push(value);
-    }
+    const option = GH_FILE_OPTION.exec(words[i] ?? "");
+    if (option === null) continue;
+    const value = option[2] === undefined ? words[i + 1] : option[2].replace(/^=/, "");
+    if (value === undefined || value === "") continue;
+    // `gh api -F key=@file` and `--field key=@file` read the file after `=@`; every other option names the file itself, `=` and all.
+    if (option[1] === "--field" || (api && !option[1]?.startsWith("--"))) {
+      const at = /^[^=]*=@(.*)$/.exec(value);
+      if (at !== null) files.push(at[1] ?? "");
+    } else files.push(value);
   }
   return files;
 }
@@ -542,6 +547,9 @@ function ghSentFiles(part: string): string[] {
 /** The text a result comment starts with, without its comment brackets. */
 const RESULT_TEXT = "klyro:result";
 export const GH_RESULT_REASON = 'A worker posts its result only with klyro worker report (write "klyro result" to mention the marker).';
+/** A comment body the guard cannot read before gh sends it: the fix differs from a body that holds the marker. */
+export const GH_UNCHECKED_REASON =
+  "The guard reads a comment's body before gh sends it, and it cannot read this one (a file this same command writes, a file that is not a plain small file, or stdin from a pipe or redirect). Write the body to a file in your worktree first, in its own command or with the Write tool, then pass that file to gh: --body-file for a comment command, -F body=@<file> or --input <file> for an API call. A short body can go inline instead: --body, or -f body=... for an API call. A worker's result still goes only through klyro worker report.";
 
 /** Where a file's real path is against the session's real root; `missing` when it cannot be resolved (it may not exist yet). */
 function realPlace(path: string, root: string | undefined): "inside" | "outside" | "missing" {
@@ -590,7 +598,7 @@ function ghResultReason(command: string, stripped: string, part: string, afterPi
   for (const file of ghSentFiles(part)) {
     if (file === "") continue;
     if (file === "-") {
-      if (comment && hiddenStdin(part, afterPipe)) return GH_RESULT_REASON;
+      if (comment && hiddenStdin(part, afterPipe)) return GH_UNCHECKED_REASON;
       continue;
     }
     if (!isAbsolute(file) && base === undefined) continue;
@@ -606,7 +614,7 @@ function ghResultReason(command: string, stripped: string, part: string, afterPi
     } else if (comment) {
       // Not a regular file, too big, or not readable yet: the same call may
       // write it before gh reads it.
-      return GH_RESULT_REASON;
+      return GH_UNCHECKED_REASON;
     }
   }
   return undefined;
@@ -626,6 +634,11 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
     "A worker never changes gh's aliases, extensions, config or sign-in, and never makes gists.",
   ],
   [new RegExp(`${START}gh\\s+pr\\s+checkout\\b`), "Check out branches with git inside the sandbox, not `gh pr checkout`."],
+  // gh's own hint after `gh pr create` names it, but it is not an excluded command, so in the sandbox it cannot read gh's sign-in.
+  [
+    new RegExp(`${START}gh\\s+event\\b`),
+    "`gh event` runs inside the sandbox, without gh's sign-in. To wait for a review, run `klyro worker wait-review` in the background and end your turn.",
+  ],
   [new RegExp(`${START}gh\\s.*\\s--hostname(?=[\\s=]|$)`), "gh talks only to github.com in a Klyro session."],
   [new RegExp(`${START}klyro\\s+brief\\s+write\\b`), "A worker never edits its brief; send the change to the manager with `klyro worker ask`."],
   [new RegExp(`${START}klyro\\s+ticket\\s+status\\b`), "The runner and the clerk set a worker's ticket status."],

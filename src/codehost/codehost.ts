@@ -81,6 +81,11 @@ export interface LinkedPull {
   readonly headSha: string;
   readonly headRef: string;
   readonly checks: ChecksState;
+  /**
+   * True only when `checks` reads success because a cancelled run another run
+   * took over was set aside, while the host itself counts it as a failure.
+   */
+  readonly cancelledRunSetAside?: true;
   readonly mergeState: MergeState;
   readonly reviewDecision: ReviewDecision;
   /**
@@ -225,12 +230,17 @@ export interface CiRun {
   readonly jobs: readonly CiJob[];
 }
 
+/** Which change closes a ticket, and whose it is: all that a check of many tickets needs. */
+export type LinkedChange = Pick<LinkedPull, "ref" | "state" | "draft" | "author">;
+
 export interface CodeHost {
   readonly provider: ProviderId;
   /** The login Klyro writes with: the owner. Only changes it opened and statuses it set count. */
   owner(): Promise<string>;
   /** Changes that close the ticket on merge, open ones first; with checksApp, that App's check runs on each head. */
   changesClosing(ticket: TicketRef, options?: { checksApp?: number | null }): Promise<LinkedPull[]>;
+  /** The changes `changesClosing` lists, for many tickets in few requests: one result per ticket, in order. Never rejects. */
+  changesClosingEach(tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<LinkedChange[]>>>;
   readChange(change: ChangeRef): Promise<ChangeRead>;
   changeFiles(change: ChangeRef): Promise<PullFile[]>;
   readReview(change: ChangeRef): Promise<ReviewSnapshot>;

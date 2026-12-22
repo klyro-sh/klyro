@@ -12,14 +12,14 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
-import type { LinkedPull } from "../codehost/codehost.js";
+import type { LinkedChange } from "../codehost/codehost.js";
 import { withLock } from "../lock.js";
 import { type Brief, Fences } from "../tickets/brief.js";
 import type { Ticket } from "../tickets/model.js";
 import { type ChangeRef, compareTickets, formatChangeRef, formatTicketRef, parseTicketRef, sameChange, sameTicket, type TicketRef, ticketIdentity, ticketRepoKey } from "../refs.js";
 import type { TicketStatus } from "../tickets/status.js";
 import type { TrackRegistry } from "../tracks/registry.js";
-import type { TrackService } from "../tracks/service.js";
+import type { BriefRead, TrackService } from "../tracks/service.js";
 import { cleanText, safeText } from "../text.js";
 import type { PullFile } from "./dependencies.js";
 
@@ -47,26 +47,40 @@ const PATH_CHARS = /^[A-Za-z0-9_.@+\-/[\]()]+$/;
  * The repo path a code span names, or undefined when it names none: a
  * leading `./` and a trailing line reference (`:12`, `:12-30`) are dropped,
  * and what is left needs only path characters, a `/`, no leading `/`, no
- * empty, `.` or `..` segment, and a last segment with an extension.
+ * empty or `.` segment, no `..` (a parent folder, or a git range such as
+ * `origin/main..HEAD`) except in a route folder's `[...name]`, and a last
+ * segment with an extension.
  */
 export function repoPath(span: string): string | undefined {
   let path = span.trim();
   if (path.startsWith("./")) path = path.slice(2);
   path = path.replace(/:\d+(?:-\d+)?$/, "");
-  if (!PATH_CHARS.test(path) || !path.includes("/") || path.startsWith("/")) return undefined;
+  if (!PATH_CHARS.test(path) || !path.includes("/") || path.startsWith("/") || /(?<![[.])\.\./.test(path)) return undefined;
   const segments = path.split("/");
-  if (segments.some((s) => s === "" || s === "." || s === "..")) return undefined;
+  if (segments.some((s) => s === "" || s === ".")) return undefined;
   if (!/^.+\.[A-Za-z0-9]/.test(segments.at(-1) ?? "")) return undefined;
   return path;
 }
 
-/** The repo paths a brief's `## Goal` and `## Acceptance` name, each once, in order. */
+/**
+ * The repo paths a brief's `## Goal` and `## Acceptance` name in inline code,
+ * each once, in order: a span that is a path, or a path among the words of a
+ * span, such as a command's arguments (`rg x src/a.ts`), quotes and a
+ * trailing `,` or `;` dropped.
+ */
 export function briefFiles(brief: Brief): string[] {
   const files = new Set<string>();
   for (const section of [brief.sections.Goal, brief.sections.Acceptance]) {
     for (const span of codeSpans(section)) {
-      const path = repoPath(span);
-      if (path !== undefined) files.add(path);
+      const whole = repoPath(span);
+      if (whole !== undefined) {
+        files.add(whole);
+        continue;
+      }
+      for (const word of span.split(/\s+/)) {
+        const path = repoPath(word.replace(/^["']+/, "").replace(/["',;]+$/, ""));
+        if (path !== undefined) files.add(path);
+      }
     }
   }
   return [...files];
@@ -189,14 +203,15 @@ export class OverlapStore {
 
 /** The GitHub reads the check makes for PRs; tests pass a fake. */
 export interface OverlapPulls {
-  linked(ticket: TicketRef): Promise<LinkedPull[]>;
+  /** Who closes each ticket on merge, open ones first: one result per ticket, in order. Never rejects. */
+  linked(tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<LinkedChange[]>>>;
   files(pull: ChangeRef): Promise<PullFile[]>;
   /** The signed-in GitHub login: only PRs it opened count. */
   viewer(): Promise<string>;
 }
 
 export interface OverlapDeps {
-  readonly tracks: Pick<TrackService, "read" | "readBrief">;
+  readonly tracks: Pick<TrackService, "read" | "readBriefs">;
   readonly registry: Pick<TrackRegistry, "list">;
   readonly pulls: OverlapPulls;
   readonly accepted: Pick<OverlapStore, "read">;
@@ -324,8 +339,12 @@ export class OverlapChecker {
       compared.push({ ticket: options.draft.ticket, files: withoutShared(options.draft.files) });
     }
     const viewer = new ViewerOnce(this.deps.pulls, notes);
-    for (const { ticket, track } of candidates) {
-      const got = await this.filesOf(ticket, viewer, notes);
+    // Only tickets of one repo overlap, so a draft is compared with its own repo's alone.
+    const draftRef = options.draft?.ticket.ref;
+    const read = candidates.filter(({ ticket }) => COMPARED.has(ticket.status) && (draftRef === undefined || sameRepo(ticket.ref, draftRef)));
+    const reads = await this.prefetch(read.map((c) => c.ticket), viewer);
+    for (const { ticket, track } of read) {
+      const got = await this.filesOf(ticket, reads, notes);
       if (got !== undefined) compared.push({ ticket, track, ...(got.pull !== undefined ? { pull: got.pull } : {}), files: withoutShared(got.files) });
     }
 
@@ -366,9 +385,10 @@ export class OverlapChecker {
     const notes: string[] = [];
     const viewer = new ViewerOnce(this.deps.pulls, notes);
     const tickets: InFlightTicket[] = [];
-    for (const { ticket, track } of await this.openTickets(notes)) {
-      if (!IN_FLIGHT.has(ticket.status)) continue;
-      const got = await this.filesOf(ticket, viewer, notes);
+    const read = (await this.openTickets(notes)).filter(({ ticket }) => IN_FLIGHT.has(ticket.status));
+    const reads = await this.prefetch(read.map((c) => c.ticket), viewer);
+    for (const { ticket, track } of read) {
+      const got = await this.filesOf(ticket, reads, notes);
       if (got !== undefined) tickets.push({ ticket, track, ...(got.pull !== undefined ? { pull: got.pull } : {}), files: withoutShared(got.files) });
     }
     const accepted = await this.deps.accepted.read();
@@ -401,29 +421,55 @@ export class OverlapChecker {
     return candidates;
   }
 
+  /**
+   * Reads what `filesOf` needs of every ticket in a few requests, not a few
+   * per ticket: the owner's open PR of each, then the briefs of those whose
+   * files come from one. Failures are kept per ticket for `filesOf` to note.
+   */
+  private async prefetch(tickets: readonly Ticket[], viewer: ViewerOnce): Promise<Prefetched> {
+    const reads: Prefetched = { pulls: new Map(), briefs: new Map() };
+    if (tickets.length === 0) return reads;
+    const login = await viewer.get();
+    if (login !== undefined) {
+      const linked = await this.deps.pulls.linked(tickets.map((t) => t.ref));
+      for (const [i, ticket] of tickets.entries()) {
+        const result = linked[i];
+        if (result === undefined) continue;
+        reads.pulls.set(ticketIdentity(ticket.ref), result.status === "rejected" ? { error: result.reason } : { pull: countedPull(ticket.ref, result.value, login) });
+      }
+    }
+    const wanted = tickets.filter((t) => {
+      const read = reads.pulls.get(ticketIdentity(t.ref));
+      return read === undefined || read.error !== undefined || needsBrief(t, read.pull);
+    });
+    if (wanted.length === 0) return reads;
+    const briefs = await this.deps.tracks.readBriefs(wanted.map((t) => t.ref));
+    for (const [i, ticket] of wanted.entries()) {
+      const result = briefs[i];
+      if (result !== undefined) reads.briefs.set(ticketIdentity(ticket.ref), result);
+    }
+    return reads;
+  }
+
   /** A ticket's files and counted PR, or undefined when it is not compared. */
-  private async filesOf(ticket: Ticket, viewer: ViewerOnce, notes: string[]): Promise<{ files: ReadonlySet<string>; pull?: ChangeRef } | undefined> {
-    if (!COMPARED.has(ticket.status)) return undefined;
+  private async filesOf(ticket: Ticket, reads: Prefetched, notes: string[]): Promise<{ files: ReadonlySet<string>; pull?: ChangeRef } | undefined> {
     const name = formatTicketRef(ticket.ref);
     const byBrief = async (): Promise<{ files: ReadonlySet<string> } | undefined> => {
-      const files = await this.readBriefFiles(ticket.ref, notes);
+      const files = await this.readBriefFiles(ticket.ref, reads, notes);
       if (files !== undefined) return { files: new Set(files) };
       notes.push(`${name}: neither its brief nor a pull request gives files to compare; it is left out`);
       return undefined;
     };
 
-    const login = await viewer.get();
-    if (login === undefined) return byBrief();
-    let pull: LinkedPull | undefined;
-    try {
-      pull = (await this.deps.pulls.linked(ticket.ref)).find(
-        (p) => p.state === "open" && p.author.toLowerCase() === login.toLowerCase() && sameRepo(parseTicketRef(formatChangeRef(p.ref)), ticket.ref),
-      );
-    } catch (error) {
-      notes.push(`${name}: its pull requests could not be read (${errorMessage(error)}); its brief's files are compared`);
+    const linked = reads.pulls.get(ticketIdentity(ticket.ref));
+    // No login, already noted: whose a PR is cannot be told.
+    if (linked === undefined) return byBrief();
+    if (linked.error !== undefined) {
+      notes.push(`${name}: its pull requests could not be read (${errorMessage(linked.error)}); its brief's files are compared`);
       return byBrief();
     }
-    if (pull === undefined) return ticket.status === "review" || ticket.status === "held" ? undefined : byBrief();
+    const { pull } = linked;
+    if (pull === undefined) return needsBrief(ticket, pull) ? byBrief() : undefined;
 
     let pullFiles: Set<string>;
     try {
@@ -433,21 +479,21 @@ export class OverlapChecker {
       const brief = await byBrief();
       return brief === undefined ? undefined : { ...brief, pull: pull.ref };
     }
-    if (!pull.draft && ticket.status !== "ready") return { files: pullFiles, pull: pull.ref };
-    for (const file of (await this.readBriefFiles(ticket.ref, notes)) ?? []) pullFiles.add(file);
+    if (!needsBrief(ticket, pull)) return { files: pullFiles, pull: pull.ref };
+    for (const file of (await this.readBriefFiles(ticket.ref, reads, notes)) ?? []) pullFiles.add(file);
     return { files: pullFiles, pull: pull.ref };
   }
 
   /** The files a ticket's brief names, or undefined, with a note, when the brief cannot be used. */
-  private async readBriefFiles(ref: TicketRef, notes: string[]): Promise<string[] | undefined> {
+  private async readBriefFiles(ref: TicketRef, reads: Prefetched, notes: string[]): Promise<string[] | undefined> {
     const name = formatTicketRef(ref);
-    let read;
-    try {
-      read = await this.deps.tracks.readBrief(ref);
-    } catch (error) {
-      notes.push(`${name}: its brief could not be read (${errorMessage(error)})`);
+    // Not read ahead: only a PR whose files could not be read falls back to its brief here.
+    const result = reads.briefs.get(ticketIdentity(ref)) ?? (await this.deps.tracks.readBriefs([ref]))[0];
+    if (result === undefined || result.status === "rejected") {
+      notes.push(`${name}: its brief could not be read (${errorMessage(result?.reason ?? "no answer")})`);
       return undefined;
     }
+    const read = result.value;
     if (read.text === undefined) {
       notes.push(`${name}: it has no brief`);
       return undefined;
@@ -462,6 +508,23 @@ export class OverlapChecker {
     }
     return briefFiles(read.brief);
   }
+}
+
+/** What `prefetch` read, by `ticketIdentity`. A ticket with no `pulls` entry has no login to match its PRs with. */
+interface Prefetched {
+  readonly pulls: Map<string, { readonly pull?: LinkedChange | undefined; readonly error?: unknown }>;
+  readonly briefs: Map<string, PromiseSettledResult<BriefRead>>;
+}
+
+/** The owner's open PR in the ticket's own repo, the first one listed. */
+function countedPull(ticket: TicketRef, linked: readonly LinkedChange[], login: string): LinkedChange | undefined {
+  return linked.find((p) => p.state === "open" && p.author.toLowerCase() === login.toLowerCase() && sameRepo(parseTicketRef(formatChangeRef(p.ref)), ticket));
+}
+
+/** Whether a ticket's files come from its brief, alone or with its PR's. */
+function needsBrief(ticket: Ticket, pull: LinkedChange | undefined): boolean {
+  if (pull === undefined) return ticket.status !== "review" && ticket.status !== "held";
+  return pull.draft || ticket.status === "ready";
 }
 
 /** The signed-in login, read once; a failure is noted once and leaves it undefined. */

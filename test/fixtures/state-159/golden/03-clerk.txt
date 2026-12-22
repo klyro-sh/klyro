@@ -10,5 +10,5 @@
   "notes": [
     "Zed/App#10: ignored Zed/App#21 by mallory; only your own PRs count"
   ],
-  "events": 2
+  "events": 3
 }

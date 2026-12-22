@@ -302,10 +302,15 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       await runStopFailureHook(deps.env, await io.stdin(), deps.paths.stateDir, (deps.clock ?? systemClock).now(), carryOnLauncher(deps));
     });
 
+  const guardTexts: Readonly<Record<string, string>> = {
+    "guard-bash": "Refuse Bash commands a Klyro session must not run",
+    "guard-file": "Refuse file tool calls on credentials, Klyro's secrets, or a .env file outside the session's folder",
+    "guard-helper": "Refuse a helper process's reads outside its session's folder, of credentials, or that cannot be checked",
+  };
   for (const name of GUARD_HOOKS) {
     hook
       .command(name)
-      .description(name === "guard-bash" ? "Refuse Bash commands a Klyro session must not run" : "Refuse file tool calls on credentials, Klyro's secrets, or a .env file outside the session's folder")
+      .description(guardTexts[name] ?? "")
       .action(async () => {
         const output = await runGuardHook(name, deps.env, await io.stdin(), deps.paths.stateDir, deps.paths.configDir);
         if (output !== "") print(output);

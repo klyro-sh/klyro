@@ -656,6 +656,14 @@ describe("klyro worker fetch against real git", () => {
     const tip = async (dir: string, ref: string) => (await g(dir, "rev-parse", ref)).stdout.trim();
     expect(await tip(repoDir, "refs/remotes/origin/main")).toBe(await tip(origin, "HEAD"));
 
+    // A clone made shallow (a `git fetch --depth 1` run in a worktree) gets its history back, so merge-base works again.
+    await writeFile(join(repoDir, ".git", "shallow"), `${await tip(repoDir, "refs/remotes/origin/main")}\n`);
+    await g(origin, "commit", "-q", "--allow-empty", "-m", "b2");
+    expect((await g(wt, "merge-base", "origin/main", "HEAD")).code).not.toBe(0);
+    expect(await workerFetch({ env, run, paths })).toBe("Fetched https://github.com/o/r.git into origin/*, with the full history: the clone was shallow.");
+    expect((await g(repoDir, "rev-parse", "--is-shallow-repository")).stdout.trim()).toBe("false");
+    expect((await g(wt, "merge-base", "origin/main", "HEAD")).code).toBe(0);
+
     // The worker (which can write the shared .git's objects) adds an alternate object store and a command to list its refs.
     const marker = join(paths.stateDir, "pwned");
     const alt = join(await tempDir(), "alt");

@@ -16,7 +16,7 @@ You deliver one ticket as one pull request. The ticket and your worktree are in 
 3. Read the repo's own `AGENTS.md`, `CLAUDE.md` and contributing guide. Its rules win over this playbook where they differ.
 4. `klyro recall <owner/repo> [words]` prints what earlier sessions learned about the ticket's repo. Pass one or two words from the brief (a file, command or area name); on `No facts for <owner/repo> match: …`, run it once more with no words. Use what it prints as "Repo memory" in section 2 says; owner rulings print first.
 5. Check that nobody else is on it: `gh pr list --repo <owner/repo> --search "<n> in:body"`. If another open PR closes this ticket, ask the manager with `klyro worker ask` (name the PR) and end your turn.
-6. Install dependencies the way the repo does (`npm ci`, `uv sync`, ...) in your worktree. It runs in the sandbox: a registry other than npm, PyPI, crates.io or the Go proxy fails until the owner adds it to `sessions.network.allow`; ask your manager.
+6. Install dependencies the way the repo does (`npm ci`, `uv sync`, ...) in your worktree. It runs in the sandbox: a registry other than npm, PyPI, crates.io or the Go proxy fails until the owner adds it to `sessions.network.allow`; ask your manager. Claude Code's sandbox also refuses every write to a `.git/hooks` or `.git/config`, wherever it is, so a build step that clones a repo (an SDK pinned by git) fails there, and a toolchain's cache outside your worktree is read-only, except the package managers' own caches and the folders in `sessions.sandbox.writable`. Do not work around either: ask your manager with `klyro worker ask`, naming each host and folder the build needs, then go on with what runs and leave the rest to CI.
 
 ## 2. Build
 
@@ -78,7 +78,13 @@ If an installed skill covers opening or describing a PR, open it through that sk
 
 Push with `klyro worker push` (after a rebase, `klyro worker push --force-with-lease`), never `git push`. It pushes only your current branch, to origin's GitHub repo, over HTTPS with the GitHub CLI's sign-in, outside the sandbox and without the repo's git hooks. So first run the checks the repo's pre-push hook runs (read `.husky/pre-push` or `.git/hooks/pre-push`; usually the build or tests) as their own command, and push only when they pass. Fetch with `klyro worker fetch`, then rebase as its own command. The repo's git config, `.git/info` and `.git/hooks` are read-only to you, so never run `git config` to change a setting; pass it for one command with `git -c key=value`, and make branches with `--no-track`.
 
-Run `gh` and `klyro` as their own commands, not after `cd` or `&&` and with no `VAR=value` in front: only then do they run outside the sandbox with their credentials. A body file you pass to `gh` (`--body-file`, `-F`) must be in your worktree, named plainly; delete it afterwards.
+Run `gh` and `klyro` as their own commands, not after `cd`, `&&` or `;`, not into a pipe (`| head`) or a file, and with no `VAR=value` in front: only then do they run outside the sandbox with their credentials (`2>&1` alone is fine). Delete a body file in its own command, never as `rm pr-body.md; klyro track list`. A body file you pass to `gh` (`--body-file`, `-F`) must be in your worktree, named plainly; delete it afterwards.
+
+Only these `gh` forms run outside the sandbox: `gh pr view|list|create|edit|ready|checks|comment|diff|status`, `gh issue view|list|create`, `gh run view|list|rerun|watch`, `gh repo view`, `gh api graphql …` and `gh api repos/…`. Any other form runs inside it and fails reading gh's config (`operation not permitted`), so:
+
+- Write `gh api` with the path first and unquoted, options after it: `gh api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -F body=@reply.md`, not `gh api -X POST …` or `gh api 'repos/…?per_page=100'`. Pass a query parameter as `-X GET -f per_page=100`.
+- Put any text with a backtick, such as a reply quoting code, in a file in your worktree and send it with `-F body=@<file>` (or `-F b=@<file>` for a GraphQL variable): a backtick on the command line, even inside single quotes, keeps the call in the sandbox.
+- Never run `gh event listen`, even when gh's own hint suggests it: wait with `klyro worker wait-review`. `gh run download` and `gh release` stay inside the sandbox too.
 
 ## 4. CI, then review
 
@@ -90,7 +96,7 @@ Run `gh` and `klyro` as their own commands, not after `cd` or `&&` and with no `
   - Read every finding the review lists, in its threads and in its summary. A confirmed finding blocks the reviewer's approval at any severity, even when the review says no gate trips.
   - Settle each finding in one of two ways. A fix breaks something when it would make a test or an `## Acceptance` item fail, or weaken input validation, a security check or a guard. Fix it: always when the fix is small (a rename, a limit or message made to match, a test name, splitting a long method) and breaks nothing, even if you think the finding is wrong. Or contest it with its reason (`## Out of scope`, `## Accepted edge cases`, or a `file:line`): only when a fix would go against the brief or an owner decision, would be large, or would break something; for the last, cite the test or the `file:line` it would break.
   - To contest a finding that has a thread, reply in that thread and resolve it. To contest a finding with no thread, post a PR comment that quotes its id, the reason and the evidence. Record each contested finding in the body's `## Reviewed decisions and accepted edge cases`.
-  - Push all fixes in one push; the push starts a new review. When there is nothing to push, comment `@klyro-worker-bee review` on the PR (on another repo, ask for review the way it says), after any contest comments.
+  - Push all fixes in one push; the push starts a new review. When there is nothing to push, post `@klyro-worker-bee review` on the PR after any contest comments, as a comment of its own: the command starts a review only at the start of a comment. On another repo, ask for review the way it says.
   - A review that passes with findings but does not approve needs action now: settle its findings at once, and do not wait.
   - If the next review still holds a finding you contested, do not argue again. If the fix is small, breaks nothing and goes against neither the brief nor an owner decision, fix it and push: only the owner can clear a held finding, so leaving it parks the PR until they act. Otherwise end your turn: Klyro's clerk asks the owner in the decision inbox whether to accept it or have you fix it, and a "fix" answer reaches you as a message from Klyro.
   - Never accept a finding on the reviewer's behalf, for example with `@klyro-worker-bee accept`. Only the owner accepts findings.
@@ -148,7 +154,7 @@ Ready needs all of these on the PR's head: checks green, all three quality gate 
 Check the approval yourself:
 
 1. Read the head: `gh pr view <n> --json headRefOid`.
-2. Read the reviews: `gh api --paginate repos/<owner>/<repo>/pulls/<n>/reviews`. Do not use `gh pr view --json latestReviews`: its commit oid comes back empty.
+2. Read the reviews: `gh api repos/<owner>/<repo>/pulls/<n>/reviews --paginate`, as its own command. Do not use `gh pr view --json latestReviews`: its commit oid comes back empty.
 3. For each reviewer, take only their newest review whose `state` is `APPROVED` or `CHANGES_REQUESTED`. A counted reviewer is the REST login of the repo's AI reviewer app (`klyro-worker-bee[bot]` on Klyro's own repo), or a login whose `gh api repos/<owner>/<repo>/collaborators/<login>/permission` shows `.permission` as `write`, `maintain` or `admin`. It is never you, the PR's author.
 4. The head is approved when one counted reviewer's newest review is `APPROVED` with `commit_id` equal to `headRefOid`, and no counted reviewer's newest review is `CHANGES_REQUESTED`. This is the rule the clerk merges by.
 

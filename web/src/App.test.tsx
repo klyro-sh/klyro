@@ -210,6 +210,28 @@ describe("over Tailscale with remote.full", () => {
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
   });
 
+  it("follows a back or forward pressed as the first view shows, before React re-subscribes", async () => {
+    at("/health");
+    routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
+    routes["GET /api/health"] = health;
+    routes["GET /api/settings"] = settingsView;
+    // Fire the popstate the moment the first view is in the DOM: React has committed full = true but not yet run that
+    // commit's effects. A listener that closed over full = false sent this press to Decisions; a loaded machine hit it now and then.
+    const pressed = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (document.querySelector("main h1") === null) return;
+        observer.disconnect();
+        history.pushState(null, "", "/settings");
+        dispatchEvent(new PopStateEvent("popstate"));
+        resolve();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    render(<App remote />);
+    await pressed;
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
+  });
+
   it("shows the owner's actions on Now with full on, and hides them without it", async () => {
     const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
     const now: NowView = {

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readByProvider } from "../batch.js";
 import type { Clock } from "../clock.js";
 import { type Brief, BriefMarkerError, briefHash, extractBrief, parseBrief, RESULT_MARKER, renderBrief, withBrief } from "../tickets/brief.js";
 import type { ReviewRecord } from "../tickets/review.js";
@@ -12,7 +13,7 @@ import type { TicketStatus } from "../tickets/status.js";
 import type { TrackEntry, TrackRegistry } from "./registry.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { trackerFor, type Trackers } from "../tracker/registry.js";
-import type { SetStatusOptions, TicketWithParent, Tracker } from "../tracker/tracker.js";
+import type { SetStatusOptions, TicketBrief, TicketWithParent, Tracker } from "../tracker/tracker.js";
 
 export interface TrackServiceDeps {
   readonly trackers: Trackers;
@@ -30,6 +31,16 @@ export interface TrackView {
   readonly track: Track;
   /** False when GitHub was rate limited and this is the last good copy. */
   readonly fresh: boolean;
+}
+
+/** A ticket's brief as `readBrief` gives it; `text` is absent when the ticket has none. */
+export interface BriefRead {
+  readonly text?: string;
+  readonly brief?: Brief;
+  readonly problem?: string;
+  readonly review?: BriefReview;
+  readonly status: TicketStatus;
+  readonly editedByOther?: true;
 }
 
 /** Tracks and tickets, read from GitHub and written back as labels. */
@@ -146,29 +157,14 @@ export class TrackService {
    * removed. The review report and the clerk's merge question read it.
    * One GraphQL request reads the body, its last editor and the owner's login.
    */
-  async readBrief(ref: TicketRef): Promise<{ text?: string; brief?: Brief; problem?: string; review?: BriefReview; status: TicketStatus; editedByOther?: true }> {
-    const issue = await this.tracker(ref).readBrief(ref);
-    const status = issue.status.status;
-    const found = extractBrief(issue.body);
-    const byOwner = issue.editor !== undefined && issue.editor.toLowerCase() === issue.viewer.toLowerCase();
-    if (found.kind === "none") {
-      // A body with no brief, last edited by someone other than the owner, may be a brief someone removed.
-      return byOwner ? { status } : { status, editedByOther: true };
-    }
-    if (found.kind === "unterminated") return { text: "", problem: new BriefMarkerError().message, status };
-    try {
-      const brief = parseBrief(found.text);
-      const review: BriefReview = !byOwner
-        ? "untrusted"
-        : found.reviewed === undefined
-          ? "missing"
-          : found.reviewed === briefHash(brief, ref)
-            ? "current"
-            : "stale";
-      return { text: found.text, brief, review, status };
-    } catch (error) {
-      return { text: found.text, problem: (error as Error).message, status };
-    }
+  async readBrief(ref: TicketRef): Promise<BriefRead> {
+    return toBriefRead(ref, await this.tracker(ref).readBrief(ref));
+  }
+
+  /** `readBrief` for many tickets in few requests: one result per ref, in order. Never rejects. */
+  async readBriefs(refs: readonly TicketRef[]): Promise<Array<PromiseSettledResult<BriefRead>>> {
+    const read = await readByProvider(refs, (group, first) => this.tracker(first).readBriefs(group));
+    return read.map((r, i) => (r.status === "fulfilled" ? { status: "fulfilled", value: toBriefRead(refs[i] as TicketRef, r.value) } : r));
   }
 
   /**
@@ -280,4 +276,29 @@ export type BriefReview = "current" | "stale" | "missing" | "untrusted";
 /** The cache key a track is kept under. */
 export function trackKey(ref: TicketRef): string {
   return `track:${ticketIdentity(ref)}`;
+}
+
+/** What a ticket's body says as a brief, and whether the owner wrote it. */
+function toBriefRead(ref: TicketRef, issue: TicketBrief): BriefRead {
+  const status = issue.status.status;
+  const found = extractBrief(issue.body);
+  const byOwner = issue.editor !== undefined && issue.editor.toLowerCase() === issue.viewer.toLowerCase();
+  if (found.kind === "none") {
+    // A body with no brief, last edited by someone other than the owner, may be a brief someone removed.
+    return byOwner ? { status } : { status, editedByOther: true };
+  }
+  if (found.kind === "unterminated") return { text: "", problem: new BriefMarkerError().message, status };
+  try {
+    const brief = parseBrief(found.text);
+    const review: BriefReview = !byOwner
+      ? "untrusted"
+      : found.reviewed === undefined
+        ? "missing"
+        : found.reviewed === briefHash(brief, ref)
+          ? "current"
+          : "stale";
+    return { text: found.text, brief, review, status };
+  } catch (error) {
+    return { text: found.text, problem: (error as Error).message, status };
+  }
 }
