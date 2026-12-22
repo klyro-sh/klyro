@@ -3,7 +3,7 @@ import { parseConfig } from "../src/config.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { type LaunchInput, RUNTIME_CAPABILITIES, type SecurityPolicy } from "../src/runtimes/types.js";
 import { fakeHookInput, fakeRuntime, fakeWorld, readFakeSettings } from "./fake-runtime.js";
-import { runtimeContract } from "./runtime-contract.js";
+import { isolateEach, RUNTIME_CASES, runtimeContract } from "./runtime-contract.js";
 
 // The contract watches these functions and refuses to run without them (`isolate`).
 vi.mock("node:child_process", async (importOriginal) => {
@@ -20,6 +20,18 @@ const BARE = RUNTIME_CAPABILITIES.filter((capability) => capability !== "pre-too
 
 runtimeContract("the fake runtime", () => ({ ...fakeWorld(fakeRuntime()), id: "fake" }));
 runtimeContract("a fake runtime with only its guard and deny rules", () => ({ ...fakeWorld(fakeRuntime({ id: "bare", lacks: BARE })), id: "bare" }));
+
+// The fake carries Claude Code's kind (see fakeRuntime), so a case that chose by kind would treat it as Claude Code.
+describe("no case but identity reads the runtime's kind", () => {
+  isolateEach();
+  for (const c of RUNTIME_CASES.filter(({ name }) => name !== "identity")) {
+    it(c.name, async () => {
+      const kind = vi.fn(() => "claude-code" as const);
+      await c.run(fakeWorld(Object.defineProperty(fakeRuntime(), "kind", { get: kind })));
+      expect(kind).not.toHaveBeenCalled();
+    });
+  }
+});
 
 const claude = resolveRuntime(parseConfig({}), "claude-code");
 const fake = fakeRuntime();
