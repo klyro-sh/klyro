@@ -1,10 +1,10 @@
-import { generateKeyPairSync, verify } from "node:crypto";
+import { generateKeyPairSync, randomBytes, verify } from "node:crypto";
 import { access, chmod, link, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { type Runner, type RunResult, runProcess } from "../src/exec.js";
+import { type Runner, type RunOptions, type RunResult, runProcess, tooMuchOutput } from "../src/exec.js";
 import {
   CHECK_KINDS,
   type CheckKind,
@@ -215,9 +215,24 @@ describe("scanner output", () => {
     expect(diffPath("/dev/null")).toBeUndefined();
     // An added line that starts with "++" is content, not a header.
     expect([...changedLines("--- a/x.ts\n+++ b/x.ts\n@@ -1,0 +2,2 @@\n+++ not a header\n+y")]).toEqual([["x.ts", [[2, 3]]]]);
+    // Two hunks of one file, then another file: each keeps its own list, in order.
+    expect([...changedLines("--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n@@ -5,0 +6,2 @@\n--- a/y.ts\n+++ b/y.ts\n@@ -1 +1 @@")]).toEqual([
+      ["x.ts", [[1, 1], [6, 7]]],
+      ["y.ts", [[1, 1]]],
+    ]);
     expect(repoOfRemote("git@github.com:Octo/my.repo.git")).toBe("Octo/my.repo");
     expect(repoOfRemote("https://github.com/o/r")).toBe("o/r");
     expect(repoOfRemote("https://gitlab.com/o/r.git")).toBeUndefined();
+  });
+
+  it("finds the changed lines of a file with 200,000 hunks in under 2 seconds", () => {
+    const hunks = Array.from({ length: 200_000 }, (_, i) => `@@ -${2 * i + 1} +${2 * i + 1} @@\n-a\n+b`);
+    const diff = ["--- a/x.ts", "+++ b/x.ts", ...hunks].join("\n");
+    const start = performance.now();
+    const ranges = changedLines(diff).get("x.ts");
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(ranges?.length).toBe(200_000);
+    expect(ranges?.at(-1)).toEqual([399_999, 399_999]);
   });
 });
 
@@ -1863,6 +1878,23 @@ describe("openWorktree", () => {
     for (const call of c.calls) expect(call.slice(0, 3)).toEqual(["config", "--file", join(c.repoDir, ".git", "config")]);
   });
 
+  it("hands maxOutputBytes to the Runner, as openChecked's git does, and leaves it out when not given", async () => {
+    const c = await checkout();
+    const seen: Array<RunOptions | undefined> = [];
+    const run: Runner = (program, args, options) => {
+      if (gitCommand(args)[0] === "version") seen.push(options);
+      return c.run(program, args, options);
+    };
+    for (const git of [await opened(run, c.repoDir, c.wt), openChecked(run, join(c.root, "state"), new FakeClock(), "o", "r").git]) {
+      seen.length = 0;
+      await git(["version"]);
+      await git(["version"], 5_000);
+      await git(["version"], 5_000, 123_456);
+      expect(seen.map((options) => options !== undefined && "maxOutputBytes" in options)).toEqual([false, false, true]);
+      expect(seen[2]).toMatchObject({ timeoutMs: 5_000, maxOutputBytes: 123_456 });
+    }
+  });
+
   it("checks the clone again before every call, and refuses once its config names a program", async () => {
     const c = await checkout();
     const git = await opened(c.run, c.repoDir, c.wt);
@@ -1950,6 +1982,80 @@ describe("klyro check scan on a real repo", () => {
     ]);
     expect(logs).toEqual([{ code: 0, stdout: expect.stringContaining("+recorded"), stderr: "" }]);
     expect(files.get("b.ts")).toBe("x // gitleaks:allow\n");
+  });
+
+  it("scans and records a diff over 16 MB, and still sees a suppression after the binary file", async () => {
+    const c = await checkout();
+    const state = join(c.root, "state");
+    // Random bytes count almost double once decoded as UTF-8.
+    await writeFile(join(c.wt, "m.png"), randomBytes(12 * 1024 * 1024));
+    await writeFile(join(c.wt, "b.ts"), "one\nx // gitleaks:allow\n");
+    await writeFile(join(c.wt, "z.ts"), "one\ntwo\nx // gitleaks:allow\n");
+    await c.git(c.wt, "add", "m.png", "b.ts", "z.ts");
+    await c.git(c.wt, "commit", "-qm", "images");
+    let diff = "";
+    const run: Runner = async (program, args, options) => {
+      const result = await c.run(program, args, options);
+      if (args.includes("--text")) diff = result.stdout;
+      return result;
+    };
+    const { record } = await scanOf(c.wt, state, run);
+    expect(Buffer.byteLength(diff)).toBeGreaterThan(16 * 1024 * 1024);
+    // z.ts comes after the binary file in the diff.
+    expect(diff.indexOf("+++ b/z.ts")).toBeGreaterThan(diff.indexOf("+++ b/m.png"));
+    expect(record.tools[0]?.findings).toEqual([
+      expect.objectContaining({ rule: "inline-suppression", file: "b.ts", line: 2 }),
+      expect.objectContaining({ rule: "inline-suppression", file: "z.ts", line: 3 }),
+    ]);
+    expect(await loadScan(state, "o/r", record.head)).toEqual(record);
+  });
+
+  it("sees a suppression in a source file that holds a NUL byte", async () => {
+    const c = await checkout();
+    await writeFile(join(c.wt, "b.ts"), "const a = '\0';\nx // gitleaks:allow\n");
+    await c.git(c.wt, "add", "b.ts");
+    await c.git(c.wt, "commit", "-qm", "nul");
+    const { record } = await scanOf(c.wt, join(c.root, "state"), c.run);
+    expect(record.tools[0]?.findings).toEqual([expect.objectContaining({ rule: "inline-suppression", file: "b.ts", line: 2 })]);
+  });
+
+  it("refuses a diff over 128 MB without a record, and says so for no other failure", async () => {
+    const c = await checkout();
+    const state = join(c.root, "state");
+    const failing = (stderr: string): Runner => async (program, args, options) =>
+      args.includes("--text") ? { code: 1, stdout: "cut", stderr } : c.run(program, args, options);
+    const errorOf = (stderr: string) => scanOf(c.wt, state, failing(stderr)).then(() => "resolved", (error: Error) => error.message);
+    const tooLarge = await errorOf(tooMuchOutput("git", 128 * 1024 * 1024));
+    expect(tooLarge).toContain("128 MB");
+    expect(tooLarge).toContain("nothing was recorded");
+    expect(tooLarge).toContain("split the PR");
+    for (const stderr of ["fatal: bad object", tooMuchOutput("git", 16 * 1024 * 1024)]) {
+      const other = await errorOf(stderr);
+      expect(other).toMatch(/^git .*--text.* failed: /);
+      expect(other).toContain(stderr);
+      expect(other).not.toContain("split");
+    }
+    await expect(readdir(join(state, "checks"))).rejects.toThrow(/ENOENT/);
+  });
+
+  it("asks for more than the usual output only for the PR's diff", async () => {
+    const c = await checkout();
+    await writeFile(join(c.wt, "b.ts"), "x\n");
+    await c.git(c.wt, "add", "b.ts");
+    await c.git(c.wt, "commit", "-qm", "b");
+    const calls: Array<{ program: string; args: readonly string[]; options: RunOptions | undefined }> = [];
+    const run: Runner = async (program, args, options) => {
+      calls.push({ program, args, options });
+      if (program === "git") return c.run(program, toGitHub(args, c.repoDir), options);
+      return { code: 0, stdout: program === "gitleaks" ? "[]" : '{"results":[]}', stderr: "" };
+    };
+    const worktree = await openWorktree(run, c.repoDir, c.wt);
+    if ("problem" in worktree) throw new Error(worktree.problem);
+    const checked = (owner: string, repo: string) => openChecked(run, join(c.root, "state"), new FakeClock(), owner, repo);
+    await runScan({ run, worktree, checked, semgrepConfig: "p/default", now: 0 });
+    const raised = calls.filter((call) => call.options !== undefined && "maxOutputBytes" in call.options);
+    expect(raised.map((call) => [call.program, gitCommand(call.args)[0], call.args.includes("--text"), call.options?.maxOutputBytes])).toEqual([["git", "diff", true, 128 * 1024 * 1024]]);
+    expect(new Set(calls.map((call) => call.program))).toEqual(new Set(["git", "gitleaks", "osv-scanner", "semgrep"]));
   });
 
   it("runs every scanner on a fixed copy of the recorded commit, never the worktree, while the worktree changes under it", async () => {
