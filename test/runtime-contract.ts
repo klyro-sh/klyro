@@ -9,6 +9,15 @@
  *
  * Every case runs on a fresh world. Where the interface lets a runtime say
  * null, "cannot say" or leave a member out, so does the case.
+ *
+ * The cases do not isolate themselves: `vi.mock` belongs to a test file. A
+ * runtime's test file must copy these guards from
+ * test/runtime-contract.test.ts, or a runtime that goes round the injected
+ * runner passes and touches the real machine:
+ * - `node:child_process` mocked and `fetch` stubbed, each to record the call
+ *   and throw;
+ * - `HOME` and `TMPDIR` set to two fresh folders;
+ * - a last test that finds no recorded call and both folders empty.
  */
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
