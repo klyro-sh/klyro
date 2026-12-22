@@ -1965,6 +1965,8 @@ describe("the guard's length limits", () => {
 
   it("checks both readings", () => {
     everyRole(`cat <<'EOF' && echo ${"a".repeat(8_000)}\n${lines(1_000)}\nEOF`, LENGTH_REASON);
+    // Only the older reading keeps this body: its regex does not know a delimiter with a dash.
+    everyRole(`cat > notes.md <<'END-X'\n${lines(9_000)}\nEND-X`, LENGTH_REASON);
   });
 
   it("checks the text of a command substitution", () => {
