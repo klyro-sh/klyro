@@ -47,7 +47,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "key exchange", "providers", "github", "github budget", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -142,6 +142,24 @@ describe("runDoctor", () => {
     await writeFile(d.paths.configFile, JSON.stringify({ remote: { enabled: true, login: "o@x" } }));
     serve = { TCP: { "8443": { HTTPS: true } }, Web: { [`${host}:8443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9000" } } } } };
     expect((await runDoctor(d)).find((r) => r.name === "remote")).toMatchObject({ status: "warn", detail: expect.stringContaining("points elsewhere") });
+  });
+
+  it("warns that remote access is a way around sign-in only while both are on", async () => {
+    const d = await deps();
+    await mkdir(d.paths.configDir, { recursive: true });
+    const check = async (config: string) => {
+      await writeFile(d.paths.configFile, config);
+      return (await runDoctor(d)).find((r) => r.name === "identity");
+    };
+    const both = (signIn: boolean, enabled: boolean) => check(JSON.stringify({ identity: { signIn }, remote: { enabled } }));
+    expect(await both(true, true)).toEqual({
+      name: "identity",
+      status: "warn",
+      detail:
+        "remote access is on: until #206, the Tailscale listener asks for no sign-in, and a process on this machine can reach it on loopback; sign-in does not hold against local processes while remote access is on.",
+    });
+    for (const [signIn, enabled] of [[true, false], [false, true], [false, false]] as const) expect((await both(signIn, enabled))?.status, `${signIn} ${enabled}`).toBe("ok");
+    expect(await check("{")).toEqual({ name: "identity", status: "ok", detail: "see the config check" });
   });
 
   it("reads the remote portal's TLS key exchange only while remote access is on", async () => {

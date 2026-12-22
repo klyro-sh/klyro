@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
-import { commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
+import { commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { type BudgetLoader, GUARD_HOOKS, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
@@ -13,7 +13,11 @@ import { parseReviewRecord, ReviewRecordError } from "../src/tickets/review.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { type LimitsFlag, withoutLimits } from "./lifted-limits.js";
 import { appendBudget, BUDGET_DIR, budgetFileName, GUARD_LOG } from "../src/github/budget.js";
+
+const limits: LimitsFlag = vi.hoisted(() => ({ lifted: false }));
+vi.mock("../src/plugin/command-limits.js", async (importOriginal) => (await import("./lifted-limits.js")).liftableLimits(limits, importOriginal));
 
 const GOOD = `## Goal
 
@@ -1635,7 +1639,7 @@ describe("a worker's commands that run outside its sandbox", () => {
       let best = Number.POSITIVE_INFINITY;
       for (let run = 0; run < 3; run += 1) {
         const started = performance.now();
-        expect(guardBash(command, "worker")).toBe(reason);
+        expect(withoutLimits(limits, () => guardBash(command, "worker"))).toBe(reason);
         best = Math.min(best, performance.now() - started);
       }
       expect(best).toBeLessThan(1000);
@@ -1869,8 +1873,8 @@ describe("heredocs, read as the shell reads them", () => {
     const parens = "cat " + "<<A ".repeat(200000) + "()".repeat(200000) + "\ngh pr merge 1";
     expect(readHeredocs(parens).command).toContain("gh pr merge 1");
     const reason = guardBash("gh pr merge 1", "worker");
-    expect(guardBash("cat <<A ".repeat(2000) + "\ngh pr merge 1", "worker")).toBe(reason);
-    expect(guardBash("cat <<A\n".repeat(2000) + "gh pr merge 1", "worker")).toBe(reason);
+    expect(withoutLimits(limits, () => guardBash("cat <<A ".repeat(2000) + "\ngh pr merge 1", "worker"))).toBe(reason);
+    expect(withoutLimits(limits, () => guardBash("cat <<A\n".repeat(2000) + "gh pr merge 1", "worker"))).toBe(reason);
   });
 
   it("removes the bodies the shell reads and keeps the rest of the opening line", () => {
@@ -2126,7 +2130,67 @@ describe("command substitutions, checked as their own commands", () => {
     expect(readSubstitutions("'a".repeat(100000))).toEqual([]);
     expect(readSubstitutions("\\\n".repeat(200000) + "$(a)")).toEqual(["a"]);
     expect(readSubstitutions("$" + "\\\n".repeat(200000) + "(a)")).toEqual(["a"]);
-    expect(guardBash("echo " + "$(a) ".repeat(5000), "worker")).toBeUndefined();
+    expect(withoutLimits(limits, () => guardBash("echo " + "$(a) ".repeat(5000), "worker"))).toBeUndefined();
+  });
+});
+
+describe("the guard's length limits", () => {
+  const ROLES = ["manager", "triage", "worker", undefined];
+  /** Plain text lines, exactly `length` characters. */
+  const lines = (length: number): string => "a line of plain text\n".repeat(Math.ceil(length / 21)).slice(0, length);
+  const everyRole = (command: string, expected: string | undefined): void => {
+    for (const role of ROLES) expect(guardBash(command, role), role).toBe(expected);
+  };
+
+  it("allows a reading of 8,000 characters and refuses one more, in every role", () => {
+    everyRole("echo " + "a".repeat(7_995), undefined);
+    everyRole("echo " + "a".repeat(7_996), LENGTH_REASON);
+  });
+
+  it("does not count the quotes around a quoted text", () => {
+    everyRole(`echo '${"a".repeat(7_995)}'`, undefined);
+    everyRole(`echo '${"a".repeat(7_996)}'`, LENGTH_REASON);
+  });
+
+  it("does not count heredoc file text towards the first limit, up to 64,000 characters in all", () => {
+    const write = (length: number): string => `cat > notes.md <<'EOF'\n${lines(length)}\nEOF`;
+    everyRole(write(40_000), undefined);
+    const largest = write(64_000 - write(0).length);
+    expect(largest).toHaveLength(64_000);
+    for (const role of ROLES) {
+      const started = performance.now();
+      expect(guardBash(largest, role), role).toBeUndefined();
+      expect(performance.now() - started, role).toBeLessThan(1000);
+    }
+    everyRole(write(64_001 - write(0).length), LENGTH_REASON);
+  });
+
+  it("checks both readings", () => {
+    everyRole(`cat <<'EOF' && echo ${"a".repeat(8_000)}\n${lines(1_000)}\nEOF`, LENGTH_REASON);
+    // Only the older reading keeps this body: its regex does not know a delimiter with a dash.
+    everyRole(`cat > notes.md <<'END-X'\n${lines(9_000)}\nEND-X`, LENGTH_REASON);
+  });
+
+  it("checks the text of a command substitution", () => {
+    const body = `$(echo ${"a".repeat(8_001)})`;
+    everyRole(`cat <<EOF\n${body}\nEOF`, LENGTH_REASON);
+    everyRole(`cat <<'EOF'\n${body}\nEOF`, undefined);
+  });
+
+  it("counts a heredoc a reading does not recognise in full", () => {
+    everyRole(`cat > "\${DIR}/notes.md" <<'EOF'\n${lines(9_000)}\nEOF`, LENGTH_REASON);
+  });
+
+  it("gives the length reason before the command's other reasons, which still apply without the limits", () => {
+    const merge = guardBash("gh pr merge 5", "worker");
+    expect(merge).toBeDefined();
+    expect(merge).not.toBe(LENGTH_REASON);
+    expect(guardBash("gh pr merge 5 " + "a".repeat(8_001), "worker")).toBe(LENGTH_REASON);
+    expect(withoutLimits(limits, () => guardBash("gh pr merge 5 " + "a".repeat(20_000), "worker"))).toBe(merge);
+  });
+
+  it("names both limits and the file tool", () => {
+    for (const text of ["8,000", "64,000", "file tool"]) expect(LENGTH_REASON).toContain(text);
   });
 });
 
@@ -2155,6 +2219,12 @@ describe("hooks", () => {
     setInput(JSON.stringify({ tool_name: "Bash", tool_input: { command: "gh pr merge 1" } }));
     const deny = JSON.parse(await klyro("hook", "guard-bash"));
     expect(deny.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
+
+    setInput(JSON.stringify({ tool_name: "Bash", tool_input: { command: `echo ${"a".repeat(7_996)}` } }));
+    expect(JSON.parse(await klyro("hook", "guard-bash")).hookSpecificOutput).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: expect.stringContaining(LENGTH_REASON),
+    });
 
     setInput(JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm test" } }));
     expect(await klyro("hook", "guard-bash")).toBe("");
@@ -2828,11 +2898,32 @@ describe("guardBash's GitHub budget count", () => {
     expect(await hookLines(stateDir)).toEqual([]);
   });
 
+  it("counts every gh call of one long allowed command through the hook", async () => {
+    const command = Array.from({ length: 400 }, (_, i) => `gh pr view ${i}`).join("; ");
+    const stateDir = await tempDir();
+    expect(await runGuardHook("guard-bash", {}, bash(command), stateDir, join(stateDir, "c"), () => NOW)).toBe("");
+    expect(await hookLines(stateDir)).toEqual([{ v: 1, at: NOW, src: "hook", cmd: "gh pr", calls: 400 }]);
+  });
+
+  it("appends nothing for a command refused for its length, and no hook input lifts the limits", async () => {
+    const command = `gh pr view 1 ${"a".repeat(8_000)}`;
+    const larger = { reading: 1_000_000, command: 1_000_000 };
+    const stateDir = await tempDir();
+    const output = await runGuardHook("guard-bash", {}, JSON.stringify({ limits: larger, tool_input: { command, limits: larger } }), stateDir, join(stateDir, "c"), () => NOW);
+    expect(JSON.parse(output).hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining(LENGTH_REASON) });
+    expect(await hookLines(stateDir)).toEqual([]);
+  });
+
   it("counts 1500 parts and writes the count as 1000", async () => {
     const command = Array.from({ length: 1500 }, (_, i) => `gh pr view ${i}`).join("; ");
     expect(ghCallCounts(command)).toEqual({ "gh pr": 1500 });
     const stateDir = await tempDir();
-    expect(await runGuardHook("guard-bash", {}, bash(command), stateDir, join(stateDir, "c"), () => NOW)).toBe("");
+    limits.lifted = true;
+    try {
+      expect(await runGuardHook("guard-bash", {}, bash(command), stateDir, join(stateDir, "c"), () => NOW)).toBe("");
+    } finally {
+      limits.lifted = false;
+    }
     expect(await hookLines(stateDir)).toEqual([{ v: 1, at: NOW, src: "hook", cmd: "gh pr", calls: 1000 }]);
   });
 

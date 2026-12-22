@@ -695,11 +695,12 @@ describe("the worker's sandbox", () => {
 });
 
 /**
- * The suites whose text starts a real HTTP server, sorted. The pattern is
- * written so this file's own source does not match it.
+ * The suites whose text starts a real HTTP server, itself or through
+ * test/serve-inbox.ts, sorted. The pattern is written so this file's own
+ * source does not match it.
  */
 function bindingSuites(entries: { path: string; text: string }[]): string[] {
-  const binds = /\b(startInboxServer|startRemoteServer|createServer)\(|\.listen\(/;
+  const binds = /\b(startInboxServer|startRemoteServer|createServer)\(|\.listen\(|from "\.\/serve-inbox\.js"/;
   return entries
     .filter((e) => binds.test(e.text))
     .map((e) => e.path)
@@ -733,6 +734,11 @@ describe("Klyro's own proof settings", () => {
     expect(bindingSuites([{ path: "test/x.test.ts", text: fixture }, { path: "test/y.test.ts", text: "nothing" }])).toEqual(["test/x.test.ts"]);
   });
 
+  it("finds an unlisted suite that starts one through the shared helper", () => {
+    const fixture = "import { serve } from \"./serve-" + "inbox.js\";";
+    expect(bindingSuites([{ path: "test/x.test.ts", text: fixture }])).toEqual(["test/x.test.ts"]);
+  });
+
   it("lists exactly the suites that bind a local port, sorted", async () => {
     const suites = [...(await filesUnder("test")).filter((f) => f.endsWith(".test.ts")), ...(await filesUnder("web/src")).filter((f) => f.endsWith(".test.tsx"))];
     expect(suites).toContain("test/proof.test.ts");
@@ -750,7 +756,7 @@ describe("Klyro's own proof settings", () => {
     expect(JSON.parse(text)).toEqual({
       version: 1,
       command: ["./zuke", "proof"],
-      tests: ["test/!(admin.test.ts|inbox-server.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.tsx"],
+      tests: ["test/!(admin.test.ts|inbox-server.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.tsx"],
     });
   });
 

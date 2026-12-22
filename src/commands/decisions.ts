@@ -5,7 +5,7 @@ import { Tailscale } from "../remote/tailscale.js";
 import { startRemoteServer } from "../web/remote.js";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { type ContextDeps, createInbox, identityStore, createWebViews, enrollmentStore, eventBus, feedWatch, rolesSource, serveRecordStore, sessionTerminals, settingsService, trackRegistry, updatesService } from "../context.js";
+import { type ContextDeps, createInbox, identityCodes, identityStore, createWebViews, enrollmentStore, eventBus, feedWatch, rolesSource, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
 import type { DecisionView } from "../decisions/inbox.js";
 import { isClerkFindingQuestion, isTrustDecision, optionLabel } from "../decisions/model.js";
@@ -156,16 +156,15 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const settings = settingsService(deps);
       // One feed for both pages: it reads the files only while a client listens.
       const feed = new LiveFeed({ store: box.store, registry: trackRegistry(deps.paths), events: eventBus(deps), clock, watch: feedWatch(deps), log: print });
-      const terminal = sessionTerminals(deps, {
-        // Off until the localhost page has sign-in (klyro-sh/klyro#209).
-        signInOn: async () => false,
-        log: print,
-      });
+      const signIn = signInConfig(deps);
+      const terminal = sessionTerminals(deps, { signInOn: () => signIn.signInOn(), log: print });
       const away = awayControl(deps);
       const admin = createAdminService(deps, views, passkeys);
       const onAnswered = clerkAfterMergeAnswer(() => clerkOnce(deps, { dryRun: false }), print);
       const identity = identityStore(deps);
-      const running = await startInboxServer({ inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, terminal, admin, identity, log: print, onAnswered });
+      // Read before the server answers: a config.json deleted after this start cannot turn sign-in off.
+      await signIn.signInOn();
+      const running = await startInboxServer({ inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, terminal, admin, identity, identityCodes: identityCodes(deps), signInConfig: signIn, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
       // The remote settings and the serve record are read again on every tick, so
       // `klyro remote setup` and `klyro remote off` take effect within REBIND_EVERY_MS, with no restart.

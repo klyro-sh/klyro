@@ -315,10 +315,22 @@ export interface ConfigView {
   readonly passkey: boolean;
 }
 
+/** How the owner gets back in, for the sign-in page and its API (SPEC "Enrolling and recovery"). */
+export const SIGN_IN_RECOVERY =
+  "No passkey, or a lost one: run `klyro passkey remove` if needed, then `klyro identity code`, and register here with the code. " +
+  "A passkey this page does not know: run `klyro identity code` and sign in with the code. " +
+  "Locked out: `klyro identity reset`, or `klyro config set identity.signIn false`.";
+
+/** What `GET /identity` and `klyro doctor` say while `identity.signIn` and `remote.enabled` are both on. */
+export const SIGN_IN_REMOTE_WARNING =
+  "remote access is on: until #206, the Tailscale listener asks for no sign-in, and a process on this machine can reach it on loopback; " +
+  "sign-in does not hold against local processes while remote access is on.";
+
 /** Config keys a change of which weakens a security check: signed with the passkey once one is registered (SPEC "Web UI"). */
 export const SIGNED_CONFIG_PREFIXES = [
   "gates.",
   "remote.",
+  "identity.",
   "sessions.sandbox.",
   "sessions.network.",
   "qualityGate.",

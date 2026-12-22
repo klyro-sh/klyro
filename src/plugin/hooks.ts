@@ -6,6 +6,7 @@ import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, 
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { EXCLUDED_COMMANDS } from "../sessions/sandbox.js";
+import { MAX_COMMAND_LENGTH, MAX_READING_LENGTH } from "./command-limits.js";
 import { type HeredocResult, readHeredocs, readHeredocsExactly } from "./heredocs.js";
 import { readSubstitutions } from "./substitutions.js";
 import { CLAUDE_CODE_CONTEXT_LIMIT, CLAUDE_CODE_RULES_APPENDIX } from "../runtimes/claude-code/rules.js";
@@ -112,16 +113,21 @@ const MAX_SUBSTITUTION_DEPTH = 8;
 
 export const SUBSTITUTION_REASON = `The guard could not read every command substitution ($(…), backticks, <(…) or >(…)) in this call to its end, so it refuses the call: close each one, nest them at most ${MAX_SUBSTITUTION_DEPTH} deep, keep case statements and heredocs it cannot read away from them, put a space before a backslash that ends a line, or put the text in single quotes.`;
 
+export const LENGTH_REASON = `This command is too long for the guard to read: at most ${MAX_READING_LENGTH.toLocaleString("en-US")} characters without heredoc file text, and ${MAX_COMMAND_LENGTH.toLocaleString("en-US")} in all. Write the long text to a file with your file tool, then run a short command that uses the file.`;
+
 /**
  * guardBash on a command found at `depth` substitutions deep. The bound keeps
  * the recursion at most MAX_SUBSTITUTION_DEPTH + 1 calls deep: a throw would make the hook fail open.
  */
 function guardAt(command: string, role: string | undefined, context: GuardContext, depth: number): string | undefined {
+  // The length limits come before anything else reads the text, at every depth.
+  if (command.length > MAX_COMMAND_LENGTH) return LENGTH_REASON;
   // Two readings of the command: the heredoc reader's, and main's older one
   // with its heredoc regex. A command passes only when neither finds a
   // reason, so the reader can only add refusals, never remove one.
   const stripped = withoutQuoted(command);
   const legacy = legacyWithoutQuoted(command);
+  if (stripped.length > MAX_READING_LENGTH || legacy.length > MAX_READING_LENGTH) return LENGTH_REASON;
   const reason = checkReading(command, stripped, role, context) ?? checkReading(command, legacy, role, context);
   if (reason !== undefined) return reason;
   // Then each command substitution the shell would run, as its own command.

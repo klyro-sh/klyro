@@ -248,6 +248,16 @@ export const configSchema = z.strictObject({
       full: z.boolean().default(false),
     })
     .prefault({}),
+  identity: z
+    .strictObject({
+      /**
+       * Ask for the owner's passkey on the localhost page: every API call but
+       * the sign-in and registration routes, and the web terminal, then needs a
+       * session token (SPEC "Identity"). `signInConfig` in src/context.ts reads it.
+       */
+      signIn: z.boolean().default(false),
+    })
+    .prefault({}),
   qualityGate: z
     .strictObject({
       /**
@@ -350,7 +360,7 @@ export const configSchema = z.strictObject({
         .default([
           "node_modules", "dist", "build", "out", ".next", ".nuxt", "target", ".venv", "venv", "__pycache__", "coverage",
           ".turbo", ".cache", ".parcel-cache", ".pytest_cache", ".mypy_cache", ".gradle", ".DS_Store", ".eslintcache",
-          ".zuke", "*.log", "*.tsbuildinfo", "*.pyc",
+          ".zuke", ".dart_tool", "*.log", "*.tsbuildinfo", "*.pyc",
         ]),
     })
     .prefault({}),

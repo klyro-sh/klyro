@@ -41,7 +41,7 @@ import { backendUrl, checkServe, type ServeRecord, ServeRecordStore } from "./re
 import { Tailscale, type TailscaleSelf } from "./remote/tailscale.js";
 import { judgeKeyExchange, type KeyExchange, probeKeyExchange } from "./remote/key-exchange.js";
 import { RemoteKeyStore } from "./decisions/remote-keys.js";
-import { actionFix, type CheckFix, configCommand } from "./web/shared-admin.js";
+import { actionFix, type CheckFix, configCommand, SIGN_IN_REMOTE_WARNING } from "./web/shared-admin.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 
@@ -177,6 +177,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("sessions", () => checkRestore(deps)),
     guard("stalls", () => checkStalls(deps)),
     guard("remote", () => checkRemote(deps, remote)),
+    guard("identity", () => checkIdentity(deps)),
     guard("key exchange", () => checkKeyExchange(deps, remote)),
     guard("providers", async () => checkProviders(config, inUse)),
     ...inUse.map((id) => PROVIDER_CHECKS[id](deps)),
@@ -231,6 +232,18 @@ async function checkRemote(deps: DoctorDeps, reads: RemoteReads): Promise<Omit<C
   return health.ok
     ? { status: "ok", detail: `on for ${remote.login}: ${health.detail}; ${signers}; ${full}` }
     : { status: "warn", detail: `${health.detail}; ${signers}; ${full}`, fixes: [{ kind: "page", page: "/settings", section: "access", label: "Set up remote access again in Settings", command: "klyro remote setup" }] };
+}
+
+/** Passkey sign-in on the localhost page (SPEC "Identity"): remote access is a way around it until the Tailscale listener asks for one too. */
+async function checkIdentity(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
+  let config;
+  try {
+    config = (await loadConfig(deps.paths.configFile)).config;
+  } catch {
+    return { status: "ok", detail: "see the config check" };
+  }
+  if (!config.identity.signIn) return { status: "ok", detail: "sign-in off" };
+  return config.remote.enabled ? { status: "warn", detail: SIGN_IN_REMOTE_WARNING } : { status: "ok", detail: "sign-in on for the localhost page" };
 }
 
 /**
