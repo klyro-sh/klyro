@@ -933,6 +933,7 @@ describe("API v1 on the localhost page", () => {
     await writeFile(configFile, JSON.stringify({ timeZone: "UTC", sessions: { worker: { model: "opus", small: { model: "haiku" } } } }));
     const body = settingsSchema.parse((await api("/api/v1/settings")).body);
     expect(body.settings.worker).toEqual({
+      runtime: null,
       model: "opus",
       effort: null,
       autoCompactPercent: null,

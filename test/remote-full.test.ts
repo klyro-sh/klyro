@@ -425,6 +425,18 @@ describe("remote.full on", () => {
     await expect(stat(join(r.dir, "prompts", "worker.md"))).rejects.toThrow();
   });
 
+  it("refuses a role's runtime over Tailscale with no passkey and with one, and writes nothing", async () => {
+    const r = await serve({ full: true });
+    const before = await readFile(r.configFile, "utf8");
+    const body = { key: "sessions.manager.runtime", value: "claude-code" };
+    expect((await r.call("/api/v1/admin/config", { body })).status).toBe(409);
+    expect(await readFile(r.configFile, "utf8")).toBe(before);
+    await r.registerLocal();
+    const refused = await r.call("/api/v1/admin/config", { body });
+    expect(refused.status).toBe(403);
+    expect(await readFile(r.configFile, "utf8")).toBe(before);
+  });
+
   it("sends no path on Klyro's machine in an error", async () => {
     const r = await serve({ full: true });
     const failed = await r.call("/api/v1/sessions/send", { body: { session: "pathy", text: "hi" } });

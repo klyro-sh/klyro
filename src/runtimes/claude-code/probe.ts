@@ -1,4 +1,4 @@
-import { MIN_CLAUDE_VERSION, parseClaudeVersion, versionAtLeast } from "../../sessions/sandbox.js";
+import { MIN_CLAUDE_VERSION, parseClaudeVersion, versionAtLeast } from "./sandbox.js";
 import type { ProbeRun, RuntimeProbe } from "../types.js";
 
 /** Each probe call's limit: a CLI that hangs must not hold doctor or the wizard. */

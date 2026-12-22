@@ -9,6 +9,9 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
 
 import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
+import type { Role } from "../sessions/registry.js";
+import type { SandboxSupport } from "../sessions/os-sandbox.js";
+import type { RemoteControl } from "../web/shared.js";
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
 export const RUNTIME_KINDS = ["claude-code"] as const;
@@ -63,6 +66,8 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
   // klyro-sh/klyro#259: where its transcripts are and what Klyro reads from them.
   /** Its transcripts, read from `env` and `home`; a runtime without one reports its spend as unknown, never as zero. */
   transcripts?(env: Env, home: string): TranscriptSource;
+  /** Renders Klyro's session security policy in its own settings, and says whether it can sandbox here. */
+  readonly security: RuntimeSecurity;
 }
 
 // Transcripts (klyro-sh/klyro#259): a runtime's own session records, as Klyro reads them.
@@ -109,6 +114,57 @@ export interface TranscriptSource {
   writtenAfter(paths: readonly string[], since: number): Promise<boolean>;
   /** The id of the conversation in `path` that a session working in `cwd` may resume, or why not. */
   conversation(path: string, cwd: string): Promise<{ readonly fail: string } | { readonly id: string }>;
+}
+
+// Session security (klyro-sh/klyro#260): what a session may read, write, run and reach, in Klyro's own words.
+
+/**
+ * One deny rule. A `path` is home-relative (`~/a`, `~/a/**`) or absolute
+ * with exactly one leading `/` and no trailing `/` (`/a/b`, `/a/b/**`). A
+ * command `pattern` uses `*` for any text, as `EXCLUDED_COMMANDS` does.
+ */
+export type DenyRule = { readonly kind: "read" | "edit"; readonly path: string } | { readonly kind: "command"; readonly pattern: string };
+
+/** What a session's OS sandbox lets its shell commands do: only workers get one. */
+export interface SandboxPolicy {
+  /** Folders sandboxed commands may write beyond the working directory and temp. */
+  readonly writable: readonly string[];
+  /** The only hosts sandboxed commands may reach. */
+  readonly allowedHosts: readonly string[];
+  /** Commands that run outside the sandbox, only as their own command. */
+  readonly outsideCommands: readonly string[];
+  /** The session refuses to start when the sandbox cannot run. */
+  readonly failIfUnavailable: boolean;
+}
+
+/** Klyro's security policy for one session (src/sessions/sandbox.ts builds it); each runtime renders it in its own settings. */
+export interface SecurityPolicy {
+  readonly role: Role;
+  /** `sessions.<role>.autoCompactPercent`; null leaves the runtime's own threshold. */
+  readonly autoCompactPercent: number | null;
+  /** `sessions.<role>.remoteControl`; "owner" leaves the owner's own setting. */
+  readonly remoteControl: RemoteControl;
+  /** Null when `sessions.sandbox.enabled` is off or there is no sandbox host; otherwise every deny rule, in order. */
+  readonly rules: readonly DenyRule[] | null;
+  /** Null unless the worker's OS sandbox is on; never set while `rules` is null (a renderer refuses that). */
+  readonly sandbox: SandboxPolicy | null;
+}
+
+/** How a runtime enforces a SecurityPolicy. */
+export interface RuntimeSecurity {
+  /**
+   * The runtime's own credential files, home-relative (`~/x`). It mirrors the
+   * kind's entry in `CREDENTIALS_BY_KIND` (src/runtimes/credentials.ts), which
+   * is what the deny rules and `klyro check report` read, through
+   * `CREDENTIAL_PATHS`, for every session whatever its runtime; nothing
+   * enforces from this field. test/security-policy.test.ts fails when an entry
+   * here is missing from `CREDENTIAL_PATHS`.
+   */
+  readonly credentialPaths: readonly string[];
+  /** The settings the runtime is started with. */
+  render(policy: SecurityPolicy): Record<string, unknown>;
+  /** Whether this runtime can get the OS sandbox here. */
+  sandboxReadiness(platform: NodeJS.Platform, run: Runner): Promise<SandboxSupport>;
 }
 
 // Hook events (klyro-sh/klyro#258): what a runtime's hooks tell Klyro, and what Klyro answers, in Klyro's own words.
