@@ -219,13 +219,16 @@ async function scanBack(handle: TranscriptFileHandle, size: number): Promise<num
 /** The id inside the notice Claude Code writes as a user line when a background shell ends: `<task-notification>…<task-id>ID</task-id>`. */
 const TASK_ENDED = /^\s*<task-notification>[\s\S]*?<task-id>([A-Za-z0-9_-]{1,100})<\/task-id>/;
 
+/** Each file's last read: when each shell that has not ended started, kept while its inode and size stay the same. */
+const shellReads = new Map<string, { readonly ino: number; readonly size: number; readonly startedAt: readonly number[] }>();
+
 /**
  * How many background shells a transcript shows started at or after `since`
  * and not ended: a tool result with a `backgroundTaskId`, and no later
  * `<task-notification>` user line naming that id. Reads at most
  * TRANSCRIPT_SCAN_BYTES from the file's end; a shell started before that
- * counts as ended. Only ids leave it. 0 when the file cannot be read or is not
- * a regular file.
+ * counts as ended. The file is read again only once it changed. Only a count
+ * leaves it. 0 when the file cannot be read or is not a regular file.
  */
 export async function runningBackgroundShells(file: string, since: number, fs: TranscriptFileSystem = nodeTranscriptFileSystem): Promise<number> {
   let handle: TranscriptFileHandle;
@@ -237,6 +240,9 @@ export async function runningBackgroundShells(file: string, since: number, fs: T
   try {
     const info = await handle.stat();
     if (!info.isFile()) return 0;
+    const count = (startedAt: readonly number[]) => startedAt.filter((at) => at >= since).length;
+    const kept = shellReads.get(file);
+    if (kept !== undefined && kept.ino === info.ino && kept.size === info.size) return count(kept.startedAt);
     const length = Math.min(info.size, TRANSCRIPT_SCAN_BYTES);
     const start = info.size - length;
     const buffer = Buffer.alloc(length);
@@ -249,19 +255,23 @@ export async function runningBackgroundShells(file: string, since: number, fs: T
     const lines = buffer.subarray(0, got).toString("utf8").split("\n");
     // Unless the file's start was read, the first line may be cut.
     if (start > 0) lines.shift();
-    const running = new Set<string>();
+    const running = new Map<string, number>();
     for (const text of lines) {
       if (text.trim() === "") continue;
       const line = parseTranscriptLine(text);
       if (line === undefined) continue;
       const id = line.toolUseResult?.backgroundTaskId;
       const at = typeof line.timestamp === "string" ? Date.parse(line.timestamp) : Number.NaN;
-      if (typeof id === "string" && Number.isFinite(at) && at >= since) running.add(id);
+      if (typeof id === "string" && Number.isFinite(at)) running.set(id, at);
       const content: unknown = line.type === "user" ? line.message?.content : undefined;
       const ended = typeof content === "string" ? TASK_ENDED.exec(content)?.[1] : undefined;
       if (ended !== undefined) running.delete(ended);
     }
-    return running.size;
+    const startedAt = [...running.values()];
+    shellReads.delete(file);
+    if (shellReads.size >= SCAN_CACHE_LIMIT) shellReads.delete(shellReads.keys().next().value as string);
+    shellReads.set(file, { ino: info.ino, size: info.size, startedAt });
+    return count(startedAt);
   } catch {
     return 0;
   } finally {

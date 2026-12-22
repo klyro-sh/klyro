@@ -24,7 +24,7 @@ import { SessionService } from "../src/sessions/service.js";
 import type { TmuxSession } from "../src/sessions/tmux.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
-import { claudeTranscripts, lastEntryAt, TRANSCRIPT_SCAN_BYTES, type TranscriptFileSystem } from "../src/runtimes/claude-code/transcripts.js";
+import { claudeTranscripts, lastEntryAt, runningBackgroundShells, TRANSCRIPT_SCAN_BYTES, type TranscriptFileSystem } from "../src/runtimes/claude-code/transcripts.js";
 import { activityText, duration } from "../src/web/shared.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -338,6 +338,19 @@ describe("the transcript's last activity entry", () => {
     const again = counting();
     expect(await lastEntryAt(none, again.fs)).toBe(T0 + HOUR);
     expect(again.bytes()).toBe(0);
+  });
+
+  it("reads background shells again only once the file changed, and still ages them out", async () => {
+    const shell = (id: string, at: number) => entry("user", at, { toolUseResult: { backgroundTaskId: id } });
+    const file = await transcript(shell("b1", T0) + shell("b2", T0 + HOUR), T0 + HOUR);
+    expect(await runningBackgroundShells(file, T0)).toBe(2);
+    const count = counting();
+    expect(await runningBackgroundShells(file, T0 + 1, count.fs)).toBe(1);
+    expect(await runningBackgroundShells(file, T0 + 2 * HOUR, count.fs)).toBe(0);
+    expect(count.bytes()).toBe(0);
+    await appendFile(file, shell("b3", T0 + 2 * HOUR));
+    expect(await runningBackgroundShells(file, T0 + 2 * HOUR, count.fs)).toBe(1);
+    expect(count.bytes()).toBeGreaterThan(0);
   });
 
   it("falls back to the modification time when no entry can be parsed", async () => {

@@ -114,7 +114,7 @@ export interface SessionActivity {
   readonly detail?: string;
   /**
    * For `idle`: background shells the session started that have not ended.
-   * Claude Code resumes the turn when each ends, so the session is waiting, not idle.
+   * The runtime resumes the turn when each ends, so the session is waiting, not idle.
    */
   readonly background?: number;
   /** For `retrying` and `stalled`: the run of API errors it is in. */
@@ -128,6 +128,11 @@ export interface SessionActivity {
     /** The API error word, when the record has one. */
     readonly error?: ApiErrorWord;
   };
+}
+
+/** An idle session with background shells still running: its runtime resumes the turn when they end. */
+export function waitsOnBackgroundShells(activity: SessionActivity): boolean {
+  return activity.state === "idle" && (activity.background ?? 0) > 0;
 }
 
 /** Session names are tmux-safe (`[A-Za-z0-9_-]`); anything else is never used as a path. */
