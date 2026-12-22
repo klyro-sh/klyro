@@ -230,7 +230,9 @@ async function world({ lacks = [], scripts = {} }: WorldOptions = {}) {
       if (/ WORKER-QUESTION .*Which flag name\?/.test(events)) outputOf(await turn.shell(send(WORKER, ANSWER)));
       if (events.includes(" CHANGES-REQUESTED ")) outputOf(await turn.shell(send(WORKER, REVIEW)));
       // The command to acknowledge them is the one Klyro printed.
-      outputOf(await turn.shell(/^ACK with: (.+)$/m.exec(events)?.[1] ?? ""));
+      const acknowledge = /^ACK with: (.+)$/m.exec(events)?.[1];
+      if (acknowledge === undefined) throw new Error(`klyro events wait printed no ACK line: ${events}`);
+      outputOf(await turn.shell(acknowledge));
     },
     worker: async (prompt, turn) => {
       if (prompt.startsWith("You are the Klyro worker for o/r#2.")) {
