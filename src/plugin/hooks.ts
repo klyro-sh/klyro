@@ -316,7 +316,7 @@ function isAppKey(path: string, context: GuardContext): boolean {
 }
 
 /** `~/x`, `$HOME/x` and `${HOME}/x` as an absolute path, when the home is known. */
-function expandHome(path: string, home: string | undefined): string {
+export function expandHome(path: string, home: string | undefined): string {
   const match = /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/.exec(path);
   if (match === null) return path;
   return home === undefined ? path.replace(match[0], "~") : `${home}${path.slice(match[0].length)}`;

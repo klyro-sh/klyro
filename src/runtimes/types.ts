@@ -185,11 +185,18 @@ export type HookEvent =
 /**
  * A tool the session is about to run, one shape per tool so each carries its
  * own input: a shell command (and whether it asks to leave the sandbox), a
- * file path (missing when the call names none), or a question.
+ * file path (missing when the call names none) and a search's pattern, or a question.
  */
 export type ToolCall = { kind: "tool-call"; cwd?: string; transcriptPath?: string } & (
   | { tool: "shell"; command: string; outsideSandbox: boolean }
-  | { tool: "read" | "write"; path?: string }
+  | {
+      tool: "read" | "write";
+      path?: string;
+      /** A file search's name pattern. */
+      pattern?: string;
+      /** Why the adapter could not read the call; only `guard-helper` sets it, and refuses such a call. */
+      unreadable?: string;
+    }
   | { tool: "ask-user"; question: string }
 );
 
@@ -304,6 +311,26 @@ export interface AskInput {
 
 export type AskResult = { readonly ok: true; readonly reply: string } | { readonly ok: false; readonly error: string };
 
+/** One helper agent run as its own process (`klyro helper`, src/helper.ts): one prompt to one reply, with the helper's own tools. */
+export interface HelperInput {
+  /** The helper's prompt: its file without the frontmatter, then the owner's additions. */
+  readonly system: string;
+  /** Passed on standard input, never on the command line. */
+  readonly prompt: string;
+  readonly model: string | null;
+  /** The only tools the helper gets. */
+  readonly tools: readonly string[];
+  /** The calling session's settings file: its deny rules. */
+  readonly settingsFile: string;
+  /** The helper plugin, which holds the `guard-helper` hook and nothing else. */
+  readonly pluginDir: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly timeoutMs: number;
+  /** Kills the run when it aborts. */
+  readonly signal: AbortSignal;
+}
+
 /** The command-line members every runtime has (klyro-sh/klyro#256). */
 export interface RuntimeCommandLines {
   /** The command and its options, without the prompt: what the launch record stores as `argv`. */
@@ -316,6 +343,8 @@ export interface RuntimeCommandLines {
   resumeArgs?(argv: readonly string[], conversationId: string): string[];
   /** Runs one prompt to a reply. Its error names the command, the exit code and stderr's last line, never an env value. */
   ask(run: Runner, input: AskInput): Promise<AskResult>;
+  /** Only on a runtime that can run a helper agent as its own process. Its error names what `ask`'s does, never an env value. */
+  runHelper?(run: Runner, input: HelperInput): Promise<AskResult>;
   /** The runtime's own settings its argv carries, as `parseLaunchArgs` returns them in `options`. */
   launchOptions(): Readonly<Record<string, string | null>>;
 }

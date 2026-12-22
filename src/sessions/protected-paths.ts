@@ -164,18 +164,41 @@ export async function protectedReadPathsFor(input: { readonly stateDir: string; 
   });
 }
 
+/** How a command words and bounds its read of a file it was given (`readNamedFile`). */
+export interface NamedFileRule {
+  /** The command, as its refusals name it, such as `klyro check`. */
+  readonly command: string;
+  /** Whose files it reads, such as `the worker's own files`. */
+  readonly owns: string;
+  readonly maxBytes: number;
+  /** `maxBytes` in words, such as `1 MiB`. */
+  readonly limit: string;
+  /** What it expects, such as `small result files`. */
+  readonly expects: string;
+  /** Refuses a real path, before any byte is read; none refuses only protected paths. */
+  readonly refuse?: (real: string) => Refusal | undefined;
+}
+
 /**
- * Reads a file `klyro check report` was given, from outside the worker's
+ * Reads a file `klyro check report` was given (readNamedFile), at most
+ * MAX_CHECK_FILE_BYTES.
+ */
+export async function readCheckFile(path: string, list: readonly string[], fs: CheckFileSystem = nodeCheckFileSystem, platform: NodeJS.Platform = process.platform): Promise<string> {
+  return readNamedFile(path, list, { command: "klyro check", owns: "the worker's own files", maxBytes: MAX_CHECK_FILE_BYTES, limit: "1 MiB", expects: "small result files" }, fs, platform);
+}
+
+/**
+ * Reads a file a command was given, from outside the worker's
  * sandbox, once. A path whose real path is protected is refused before any
  * byte is read, also when its real path cannot be resolved. The rest is the
  * shared safe read (safe-read.ts): a regular file before and after the open,
- * the same file that was checked, one link, at most MAX_CHECK_FILE_BYTES, and
+ * the same file that was checked, one link, at most `rule.maxBytes`, and
  * the same real path after the open. Every refusal quotes the path as given,
  * never the file's content.
  */
-export async function readCheckFile(path: string, list: readonly string[], fs: CheckFileSystem = nodeCheckFileSystem, platform: NodeJS.Platform = process.platform): Promise<string> {
+export async function readNamedFile(path: string, list: readonly string[], rule: NamedFileRule, fs: CheckFileSystem = nodeCheckFileSystem, platform: NodeJS.Platform = process.platform): Promise<string> {
   const named = safeText(path);
-  const guarded = () => new Refusal(`${named} is a protected Klyro or credential path; klyro check reads only the worker's own files`);
+  const guarded = () => new Refusal(`${named} is a protected Klyro or credential path; ${rule.command} reads only ${rule.owns}`);
   let real: string;
   try {
     real = await fs.realpath(path);
@@ -186,17 +209,19 @@ export async function readCheckFile(path: string, list: readonly string[], fs: C
     throw new Refusal(`${named} could not be opened (${code})`);
   }
   if (isProtectedPath(real, list, platform)) throw guarded();
+  const refused = rule.refuse?.(real);
+  if (refused !== undefined) throw refused;
   return readVerified(
     {
       path,
       real,
-      maxBytes: MAX_CHECK_FILE_BYTES,
+      maxBytes: rule.maxBytes,
       stillAllowed: (again) => again === real,
       refuse: {
         changed: () => new Refusal(`${named} changed while Klyro read it`),
         notRegular: () => new Refusal(`${named} is not a regular file`),
-        hardLinks: () => new Refusal(`${named} has other hard links; klyro check reads only a file with one name`),
-        tooBig: () => new Refusal(`${named} is over 1 MiB; klyro check reads only small result files`),
+        hardLinks: () => new Refusal(`${named} has other hard links; ${rule.command} reads only a file with one name`),
+        tooBig: () => new Refusal(`${named} is over ${rule.limit}; ${rule.command} reads only ${rule.expects}`),
         openFailed: (code) => new Refusal(`${named} could not be opened (${code})`),
       },
     },

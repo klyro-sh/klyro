@@ -13,6 +13,10 @@ import {
   WAIT_SLOW_AFTER_MS,
   WAIT_SLOW_POLL_MS,
   WAIT_TIMEOUT_MS,
+  TOLD_LIMIT,
+  addTold,
+  readTold,
+  toldFile,
   waitBudget,
   waitForReview,
   waitOutcomeText,
@@ -23,7 +27,7 @@ import { readReviewSnapshot } from "../src/github/pulls.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import type { CodeHost } from "../src/codehost/codehost.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
 
 const HEAD = "a".repeat(40);
@@ -78,6 +82,35 @@ describe("waitForReview", () => {
     const clock = new FakeClock();
     const outcome = await waitForReview({ read: reads(snap({ reviews: [before] }), snap({ reviews: [before, stale] })).read, clock, timeoutMs: 5 * WAIT_POLL_MS });
     expect(outcome.kind).toBe("timeout");
+  });
+
+  it("counts a changes-requested review already on the head that no earlier wait printed, after one more read", async () => {
+    const comment = review("r0");
+    const asked = review("r1", { state: "CHANGES_REQUESTED" });
+    const standing = snap({ reviews: [comment, asked] });
+    const { read, calls } = reads(standing);
+    const clock = new FakeClock();
+    const outcome = await waitForReview({ read, clock });
+    expect(outcome.kind).toBe("reviewed");
+    expect(outcome.kind === "reviewed" ? outcome.fresh.map((r) => r.id) : []).toEqual(["r1"]);
+    expect(calls.count).toBe(2);
+    expect(clock.sleeps).toEqual([WAIT_POLL_MS]);
+  });
+
+  it("waits on as before when an earlier wait printed the standing review, or it is on an older head", async () => {
+    const asked = review("r1", { state: "CHANGES_REQUESTED" });
+    const told = await waitForReview({ read: reads(snap({ reviews: [asked] })).read, clock: new FakeClock(), timeoutMs: 3 * WAIT_POLL_MS, told: new Set(["r1"]) });
+    expect(told.kind).toBe("timeout");
+    const older = await waitForReview({ read: reads(snap({ reviews: [review("r2", { state: "CHANGES_REQUESTED", commit: NEXT })] })).read, clock: new FakeClock(), timeoutMs: 3 * WAIT_POLL_MS });
+    expect(older.kind).toBe("timeout");
+  });
+
+  it("still waits for the head's checks after a standing review", async () => {
+    const asked = review("r1", { state: "CHANGES_REQUESTED" });
+    const clock = new FakeClock();
+    const outcome = await waitForReview({ read: reads(snap({ reviews: [asked], checks: "pending" }), snap({ reviews: [asked], checks: "pending" }), snap({ reviews: [asked] })).read, clock });
+    expect(outcome.kind).toBe("reviewed");
+    expect(clock.sleeps).toEqual([WAIT_POLL_MS, WAIT_POLL_MS]);
   });
 
   it("counts a review on a head pushed while it waits", async () => {
@@ -160,6 +193,35 @@ describe("waitForReview", () => {
     expect(clock.sleeps).toEqual([...Array<number>(10).fill(WAIT_POLL_MS), WAIT_SLOW_POLL_MS, WAIT_SLOW_POLL_MS, 60_000]);
     expect(clock.sleeps.reduce((a, b) => a + b, 0)).toBe(15 * 60_000);
     expect(calls.count).toBe(1 + 13);
+  });
+});
+
+describe("the reviews a session's waits printed", () => {
+  it("reads none from a missing or broken file, and keeps only changes-requested ids, newest TOLD_LIMIT", async () => {
+    const dir = await tempDir();
+    expect(await readTold(dir, "w")).toEqual(new Set());
+    await addTold(dir, "w", [review("c"), review("x", { state: "CHANGES_REQUESTED" })], new FakeClock());
+    expect(await readTold(dir, "w")).toEqual(new Set(["x"]));
+    writeFileSync(toldFile(dir, "w"), JSON.stringify({ version: 1, ids: Array.from({ length: TOLD_LIMIT }, (_, i) => `old${i}`) }));
+    await addTold(dir, "w", [review("y", { state: "CHANGES_REQUESTED" })], new FakeClock());
+    const kept = await readTold(dir, "w");
+    expect(kept.size).toBe(TOLD_LIMIT);
+    expect(kept.has("y") && !kept.has("old0")).toBe(true);
+    writeFileSync(toldFile(dir, "w"), "{not json");
+    expect(await readTold(dir, "w")).toEqual(new Set());
+  });
+
+  it("keeps the ids of two waits of one session that end together", async () => {
+    const dir = await tempDir();
+    const asked = (id: string) => [review(id, { state: "CHANGES_REQUESTED" })];
+    // The loser of the lock retries on the fake clock, so nothing sleeps for real.
+    const clock = new FakeClock();
+    await Promise.all([addTold(dir, "w", asked("a"), clock), addTold(dir, "w", asked("b"), clock)]);
+    expect(await readTold(dir, "w")).toEqual(new Set(["a", "b"]));
+  });
+
+  it("never uses a name that is not a session's as a path", async () => {
+    await expect(readTold("/s", "../../etc")).rejects.toThrow(/not a Klyro session name/);
   });
 });
 
@@ -377,6 +439,63 @@ describe("klyro worker wait-review", () => {
       program.exitOverride();
       await expect(program.parseAsync(["node", "klyro", "worker", "wait-review", "--timeout", timeout])).rejects.toThrow(/--timeout takes whole minutes from 1 to 120/);
     }
+  });
+
+  it("records a standing review only once it printed it, and the next wait on the same head waits on", async () => {
+    const paths = await tempPaths();
+    const worktree = await tempDir();
+    await new SessionRegistry(join(paths.stateDir, "sessions.json")).put({
+      name: "klyro-worker-a",
+      role: "worker",
+      ref: "o/r#2",
+      cwd: worktree,
+      worktree: { repoDir: join(paths.stateDir, "repos", "o", "r"), path: worktree, branch: "klyro/2" },
+      startedAt: "2026-12-10T12:00:00.000Z",
+    } as SessionRecord);
+    let checks = "PENDING";
+    const answer = (query: string) => {
+      if (query.includes("viewer")) return { viewer: { login: "owner" }, rateLimit: { remaining: 1, limit: 1, resetAt: "" } };
+      if (query.includes("KlyroLinkedPulls")) return { repository: { issue: { closedByPullRequestsReferences: { nodes: [pullNode(7, "OPEN")] } } } };
+      const pullRequest = {
+        state: "OPEN",
+        headRefOid: HEAD,
+        reviewDecision: "CHANGES_REQUESTED",
+        author: { login: "owner" },
+        commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { state: checks } } }] },
+        reviews: { nodes: [{ id: "r1", state: "CHANGES_REQUESTED", author: { login: "bee" }, commit: { oid: HEAD } }] },
+      };
+      return { repository: { pullRequest } };
+    };
+    const fetch = (async (_url: string | URL | Request, init?: RequestInit) =>
+      new Response(JSON.stringify({ data: answer((JSON.parse(String(init?.body)) as { query: string }).query) }), {
+        headers: { "content-type": "application/json" },
+      })) as typeof globalThis.fetch;
+    const wait = async () => {
+      let output = "";
+      const program = buildProgram({
+        env: { GITHUB_TOKEN: "t", KLYRO_ROLE: "worker", KLYRO_SESSION: "klyro-worker-a", KLYRO_REF: "o/r#2" },
+        paths,
+        run: fakeRunner(() => undefined).run,
+        out: (text) => {
+          output += text;
+        },
+        fail: () => {},
+        interactive: async () => 0,
+        github: { fetch, throttle: false },
+        clock: new FakeClock(),
+      });
+      program.exitOverride();
+      await program.parseAsync(["node", "klyro", "worker", "wait-review", "--timeout", "3"]);
+      return output;
+    };
+    const told = () => readTold(paths.stateDir, "klyro-worker-a");
+    // The checks still run at the timeout, so the review was not printed and is not recorded.
+    await expect(wait()).rejects.toThrow(/No new review landed on o\/r#7/);
+    expect(await told()).toEqual(new Set());
+    checks = "SUCCESS";
+    expect(await wait()).toContain("A review landed on o/r#7");
+    expect(await told()).toEqual(new Set(["r1"]));
+    await expect(wait()).rejects.toThrow(/No new review landed on o\/r#7/);
   });
 });
 
