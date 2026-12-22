@@ -142,6 +142,7 @@ async function world(config: Record<string, unknown> = {}, extra: Partial<Sessio
     list: (o) => svc.list(o),
     launchCurrent: (r) => svc.launchCurrent(r),
     runtimeOf: (id) => svc.runtimeOf(id),
+    capabilityRefusalFor: () => undefined,
     sandboxSupport: () => svc.sandboxSupport(),
     transcriptsFor: (role) => svc.transcriptsFor(role),
     stateDir,

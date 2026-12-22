@@ -206,21 +206,28 @@ export function configRuntimeOf(config: Pick<CapabilityConfig, "runtimes">): Run
 }
 
 /**
- * A role's `autoCompactPercent` and `remoteControl` as a session uses them:
- * null and `off` where its runtime lacks `auto-compact` or `remote-control`,
- * else the configured values.
+ * `autoCompactPercent` and `remoteControl` on a runtime with these
+ * capabilities: null and `off` where it lacks `auto-compact` or
+ * `remote-control`, else as given.
  */
+export function capabilitySettings<R extends string>(
+  settings: { readonly autoCompactPercent: number | null; readonly remoteControl: R },
+  capabilities: ReadonlySet<RuntimeCapability>,
+): { autoCompactPercent: number | null; remoteControl: R | "off" } {
+  return {
+    autoCompactPercent: capabilities.has("auto-compact") ? settings.autoCompactPercent : null,
+    remoteControl: capabilities.has("remote-control") ? settings.remoteControl : "off",
+  };
+}
+
+/** A role's `capabilitySettings` on the runtime the config binds it to. */
 export function effectiveCapabilitySettings(
   config: CapabilityConfig,
   role: CatalogSessionRole,
   runtimeOf: RuntimeOf = configRuntimeOf(config),
 ): { autoCompactPercent: number | null; remoteControl: string } {
   const { capabilities } = runtimeOf(sessionRoleRuntime(config, role));
-  const own = config.sessions[role];
-  return {
-    autoCompactPercent: capabilities.has("auto-compact") ? own.autoCompactPercent : null,
-    remoteControl: capabilities.has("remote-control") ? own.remoteControl : "off",
-  };
+  return capabilitySettings(config.sessions[role], capabilities);
 }
 
 /** What the pages may offer a session role, from its runtime. */

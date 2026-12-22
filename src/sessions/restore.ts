@@ -47,7 +47,7 @@ export type TrackReader = Pick<TrackService, "readAll">;
 type TrackResults = Awaited<ReturnType<TrackReader["readAll"]>>;
 
 export interface RestoreDeps {
-  readonly sessions: Pick<SessionService, "list" | "resume" | "launchCurrent" | "runtimeOf" | "sandboxSupport" | "transcriptsFor" | "stateDir">;
+  readonly sessions: Pick<SessionService, "list" | "resume" | "launchCurrent" | "runtimeOf" | "capabilityRefusalFor" | "sandboxSupport" | "transcriptsFor" | "stateDir">;
   /** Created only when a candidate is left after the local skips. */
   readonly tracks: () => Promise<TrackReader>;
   readonly clock: Clock;
@@ -297,13 +297,16 @@ export class SessionRestore {
       if (isNotFound(error)) return fail("no launch record: it started before Klyro recorded how it starts sessions");
       return fail("its launch record cannot be read");
     }
-    // 3. The sandbox it ran in.
+    // 3. Its role's runtime now has what the role needs.
+    const refusal = sessions.capabilityRefusalFor(record.role);
+    if (refusal !== undefined) return fail(refusal);
+    // 4. The sandbox it ran in.
     if (launch.sandbox) {
       const support = await sessions.sandboxSupport();
       if (support === undefined) return fail("the Bash sandbox cannot run here: no sandbox check");
       if (!support.ok) return fail(`the Bash sandbox cannot run here: ${support.detail}`);
     }
-    // 4. The record against what Klyro would start now.
+    // 5. The record against what Klyro would start now.
     let check;
     try {
       check = checkLaunchRecord(launch, record, await sessions.launchCurrent(record));
@@ -314,13 +317,13 @@ export class SessionRestore {
     // The check passed, so the record's runtime id is the role's runtime now, and it resolves.
     const runtimeId = launch.runtime ?? DEFAULT_RUNTIME_ID;
     const runtime = sessions.runtimeOf(runtimeId);
-    // 5. Its plugin folder.
+    // 6. Its plugin folder.
     const parsed = runtime.parseLaunchArgs(launch.argv);
     if (parsed === undefined) return fail(LAUNCH_MISMATCH);
     if (parsed.pluginDir !== null && !(await isDirectory(parsed.pluginDir))) return fail("its plugin folder is gone");
-    // 6. Its runtime can resume a conversation.
+    // 7. Its runtime can resume a conversation.
     if (runtime.resumeArgs === undefined) return fail(`its runtime ${runtimeId} cannot resume a session`);
-    // 7. Its own conversation.
+    // 8. Its own conversation.
     const conversation = await this.conversation(record);
     if ("fail" in conversation) return conversation;
     const role = record.role === "worker" ? "worker" : "manager";

@@ -1,0 +1,251 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { type KlyroConfig, parseConfig } from "../src/config.js";
+import { capabilityRefusal, missingCapabilities } from "../src/runtimes/capabilities.js";
+import { type KnownRuntime, resolveRuntime, RUNTIME_CAPABILITIES, type RuntimeCapability } from "../src/runtimes/index.js";
+import type { Role, SessionRecord } from "../src/sessions/registry.js";
+import { SessionRegistry } from "../src/sessions/registry.js";
+import { SessionRestore } from "../src/sessions/restore.js";
+import { settingsFile } from "../src/sessions/sandbox.js";
+import { launchRecordFile, sessionSecurityPolicy, SessionService, type SessionServiceDeps } from "../src/sessions/service.js";
+import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
+import { parseTicketRef } from "../src/refs.js";
+import { FakeClock, tempDir } from "./helpers.js";
+
+const ROLES: readonly Role[] = ["manager", "worker", "triage"];
+const TICKET = parseTicketRef("o/r#12");
+const TRACK = parseTicketRef("o/r#1");
+
+type Raw = { sessions?: Record<string, Record<string, unknown>> };
+
+/** A config with the `fake` runtime id, bound to `role` when one is given. */
+function configWith(role?: Role, raw: Raw = {}): KlyroConfig {
+  const sessions = { ...raw.sessions, ...(role !== undefined ? { [role]: { ...raw.sessions?.[role], runtime: "fake" } } : {}) };
+  return parseConfig({ runtimes: { fake: { kind: "claude-code" } }, sessions });
+}
+
+/** Claude Code under the id `fake`, without the capabilities in `lacks`. */
+function stub(...lacks: RuntimeCapability[]): KnownRuntime {
+  const real = resolveRuntime(parseConfig({}), "claude-code");
+  return { ...real, id: "fake", capabilities: new Set(RUNTIME_CAPABILITIES.filter((c) => !lacks.includes(c))) };
+}
+
+const GUARD_ONLY: Raw = { sessions: { sandbox: { whenUnavailable: "guard-only" } } };
+const SANDBOX_OFF: Raw = { sessions: { sandbox: { enabled: false } } };
+
+/** A service on fakes whose `fake` id resolves to `runtime`; every other id is the real one. */
+async function world(config: KlyroConfig, runtime: KnownRuntime, support = { ok: true, detail: "ok" }) {
+  const stateDir = await tempDir();
+  const live = new Map<string, TmuxSession>();
+  const tmux = {
+    newSession: vi.fn(async (options: NewSessionOptions) => void live.set(options.name, { name: options.name, alive: true, createdAt: "" })),
+    list: async () => [...live.values()],
+    send: async () => {},
+    capture: async () => "",
+    kill: vi.fn(async (name: string) => live.delete(name)),
+    attachCommand: (name: string) => ["tmux", "attach", name],
+  };
+  const ensureWorktree = vi.fn(async () => {
+    const path = join(stateDir, "worktrees", "o", "r", "12");
+    await mkdir(path, { recursive: true });
+    return { repoDir: join(stateDir, "repos", "o", "r"), path, branch: "klyro/12" };
+  });
+  const host = { configDir: join(stateDir, "config"), support: vi.fn(async () => support) };
+  const resolve = vi.fn((c: KlyroConfig, id: string) => (id === "fake" ? runtime : resolveRuntime(c, id)));
+  const clock = new FakeClock();
+  const deps: SessionServiceDeps = {
+    tmux,
+    workspaces: { ensureWorktree, removeWorktree: async () => {} },
+    registry: new SessionRegistry(join(stateDir, "sessions.json")),
+    config,
+    stateDir,
+    clock,
+    sandbox: host,
+    resolveRuntime: resolve,
+  };
+  const svc = new SessionService(deps);
+  const settings = (name: string) => readFile(settingsFile(stateDir, name), "utf8");
+  const launchRecord = async (name: string) => JSON.parse(await readFile(launchRecordFile(stateDir, name), "utf8")) as { sandbox: boolean; runtime?: string };
+  return { svc, deps, tmux, live, ensureWorktree, host, resolve, clock, stateDir, settings, launchRecord };
+}
+
+describe("missingCapabilities", () => {
+  it("needs the guard's hook for every role, with the sandbox on or off", () => {
+    for (const role of ROLES) {
+      for (const raw of [{}, SANDBOX_OFF]) expect(missingCapabilities(role, stub("pre-tool-hook"), configWith(undefined, raw))).toEqual(["pre-tool-hook"]);
+    }
+  });
+
+  it("needs file deny rules only while the sandbox setting is on", () => {
+    for (const role of ROLES) {
+      expect(missingCapabilities(role, stub("file-deny-rules"), configWith())).toEqual(["file-deny-rules"]);
+      expect(missingCapabilities(role, stub("file-deny-rules"), configWith(undefined, SANDBOX_OFF))).toEqual([]);
+    }
+  });
+
+  it("needs the OS sandbox for a worker under refuse only", () => {
+    const runtime = stub("os-sandbox");
+    expect(missingCapabilities("worker", runtime, configWith())).toEqual(["os-sandbox"]);
+    expect(missingCapabilities("worker", runtime, configWith(undefined, GUARD_ONLY))).toEqual([]);
+    expect(missingCapabilities("worker", runtime, configWith(undefined, SANDBOX_OFF))).toEqual([]);
+    expect(missingCapabilities("manager", runtime, configWith())).toEqual([]);
+    expect(missingCapabilities("triage", runtime, configWith())).toEqual([]);
+  });
+
+  it("needs nothing a session can do without, and nothing of claude-code", () => {
+    const optional = stub("resume", "transcripts-with-usage", "helper-agents", "auto-compact", "remote-control", "tool-limits");
+    for (const role of ROLES) {
+      expect(missingCapabilities(role, optional, configWith())).toEqual([]);
+      expect(missingCapabilities(role, resolveRuntime(parseConfig({}), "claude-code"), parseConfig({}))).toEqual([]);
+    }
+  });
+
+  it("lists what is missing in the capabilities' own order, and the refusal names it", () => {
+    const runtime = stub("os-sandbox", "pre-tool-hook");
+    const missing = missingCapabilities("worker", runtime, configWith());
+    expect(capabilityRefusal("worker", runtime, missing)).toBe("worker cannot run on runtime fake: it lacks pre-tool-hook, os-sandbox");
+  });
+});
+
+describe("the gate at a start", () => {
+  it("refuses a worker before its worktree, settings, sandbox probe and window", async () => {
+    const w = await world(configWith("worker"), stub("os-sandbox", "pre-tool-hook"));
+    await expect(w.svc.startWorker(TICKET)).rejects.toThrow("worker cannot run on runtime fake: it lacks pre-tool-hook, os-sandbox");
+    expect(w.ensureWorktree).not.toHaveBeenCalled();
+    expect(w.tmux.newSession).not.toHaveBeenCalled();
+    expect(w.host.support).not.toHaveBeenCalled();
+    await expect(w.settings(SessionService.nameFor("worker", TICKET))).rejects.toThrow(/ENOENT/);
+  });
+
+  it("refuses a manager before its settings and window", async () => {
+    const w = await world(configWith("manager"), stub("pre-tool-hook"));
+    await expect(w.svc.startManager(TRACK)).rejects.toThrow("manager cannot run on runtime fake: it lacks pre-tool-hook");
+    expect(w.tmux.newSession).not.toHaveBeenCalled();
+    expect(w.host.support).not.toHaveBeenCalled();
+    await expect(w.settings(SessionService.nameFor("manager", TRACK))).rejects.toThrow(/ENOENT/);
+  });
+
+  it("refuses the triage on the manager's runtime when it has none of its own", async () => {
+    const w = await world(configWith("manager"), stub("pre-tool-hook"));
+    await expect(w.svc.startTriage("go")).rejects.toThrow("triage cannot run on runtime fake: it lacks pre-tool-hook");
+    expect(w.tmux.newSession).not.toHaveBeenCalled();
+    await expect(w.settings("klyro-triage")).rejects.toThrow(/ENOENT/);
+  });
+
+  it("checks the runtime the role is bound to, not the default", async () => {
+    const bound = await world(configWith("worker"), stub("pre-tool-hook"));
+    await expect(bound.svc.startWorker(TICKET)).rejects.toThrow(/worker cannot run on runtime fake/);
+    const other = await world(configWith("manager"), stub("pre-tool-hook"));
+    const view = await other.svc.startWorker(TICKET);
+    expect(await other.launchRecord(view.record.name)).not.toHaveProperty("runtime");
+  });
+
+  it("renders and launches a worker on one runtime object, resolved once", async () => {
+    const real = stub();
+    const render = vi.fn(real.security.render.bind(real.security));
+    const launchArgs = vi.fn(real.launchArgs.bind(real));
+    const w = await world(configWith("worker"), real);
+    // A new object at each resolve: spies on the first are both called only when that object is passed along.
+    w.resolve.mockImplementation((c, id) => (id === "fake" ? { ...real, security: { ...real.security }, launchArgs: real.launchArgs.bind(real) } : resolveRuntime(c, id)));
+    w.resolve.mockImplementationOnce(() => ({ ...real, security: { ...real.security, render }, launchArgs }));
+    const view = await w.svc.startWorker(TICKET, { size: "small" });
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(launchArgs).toHaveBeenCalledTimes(1);
+    expect(w.resolve.mock.calls.map(([, id]) => id)).toEqual(["fake"]);
+    expect((await w.launchRecord(view.record.name)).runtime).toBe("fake");
+  });
+});
+
+describe("a worker on a runtime without os-sandbox under guard-only", () => {
+  it("starts with the deny rules, no sandbox, and no probe of the machine", async () => {
+    const config = configWith("worker", GUARD_ONLY);
+    const w = await world(config, stub("os-sandbox"));
+    const policy = await sessionSecurityPolicy(w.deps, "worker", stub("os-sandbox"));
+    expect(policy.sandbox).toBeNull();
+    const failed = { ...w.deps, sandbox: { configDir: w.host.configDir, support: async () => ({ ok: false, detail: "none here" }) } };
+    const where = await sessionSecurityPolicy(failed, "worker", stub());
+    expect(policy.rules).not.toBeNull();
+    expect(policy.rules).toEqual(where.rules);
+
+    const view = await w.svc.startWorker(TICKET);
+    expect(w.host.support).not.toHaveBeenCalled();
+    expect((await w.launchRecord(view.record.name)).sandbox).toBe(false);
+    const settings = JSON.parse(await w.settings(view.record.name)) as { permissions: { deny: string[] }; sandbox?: unknown };
+    expect(settings).not.toHaveProperty("sandbox");
+    expect(settings.permissions.deny).toEqual(expect.arrayContaining(["Read(~/.ssh/**)", "Read(~/.aws/**)"]));
+  });
+});
+
+describe("role settings the runtime cannot honour", () => {
+  it("are null and off in the policy, with the sandbox setting on and off, whatever the config's runtime is", async () => {
+    for (const raw of [{}, SANDBOX_OFF]) {
+      // The config binds the manager to claude-code: only the runtime passed in counts.
+      const w = await world(configWith(undefined, raw), stub());
+      expect(await sessionSecurityPolicy(w.deps, "manager", stub("auto-compact", "remote-control"))).toMatchObject({ autoCompactPercent: null, remoteControl: "off" });
+      expect(await sessionSecurityPolicy(w.deps, "manager", resolveRuntime(w.deps.config, "claude-code"))).toMatchObject({ autoCompactPercent: 50, remoteControl: "owner" });
+    }
+  });
+});
+
+describe("the gate at a restore", () => {
+  /** A session started while its role's runtime was whole, then judged by a service whose `fake` runtime lacks `lacks`. */
+  async function startedThenBound(role: "worker" | "manager", raw: Raw, ...lacks: RuntimeCapability[]) {
+    const w = await world(configWith(undefined, raw), stub());
+    const { record }: { record: SessionRecord } = role === "worker" ? await w.svc.startWorker(TICKET, { track: TRACK }) : await w.svc.startManager(TRACK);
+    const runtime = stub(...lacks);
+    const deps = { ...w.deps, config: configWith(role, raw), resolveRuntime: (c: KlyroConfig, id: string) => (id === "fake" ? runtime : resolveRuntime(c, id)) };
+    const svc = new SessionService(deps);
+    w.tmux.newSession.mockClear();
+    w.host.support.mockClear();
+    const sandboxSupport = vi.spyOn(svc, "sandboxSupport");
+    const track = {
+      entry: { ref: TRACK, addedAt: "2026-12-01T00:00:00.000Z", switches: {} },
+      view: { fresh: true, track: { ref: TRACK, closed: false, tickets: [{ ref: TICKET, closed: false, status: "working" }] } },
+    };
+    const restore = new SessionRestore({ sessions: svc, tracks: async () => ({ readAll: async () => [track] as never }), clock: w.clock });
+    return { ...w, svc, restore, record, sandboxSupport };
+  }
+
+  it("launchCurrent refuses without a probe and leaves the settings file as it was", async () => {
+    const w = await startedThenBound("manager", {}, "pre-tool-hook");
+    await writeFile(settingsFile(w.stateDir, w.record.name), "as it was");
+    await expect(w.svc.launchCurrent(w.record)).rejects.toThrow("manager cannot run on runtime fake: it lacks pre-tool-hook");
+    expect(w.host.support).not.toHaveBeenCalled();
+    expect(await w.settings(w.record.name)).toBe("as it was");
+  });
+
+  it("fails an unsandboxed session's restore with the refusal and starts nothing", async () => {
+    const w = await startedThenBound("manager", {}, "pre-tool-hook");
+    expect((await w.launchRecord(w.record.name)).sandbox).toBe(false);
+    w.live.clear();
+    const report = await w.restore.run({ dryRun: false });
+    expect(report.restored).toEqual([]);
+    expect(report.failed).toEqual([{ session: w.record.name, ref: "o/r#1", reason: "manager cannot run on runtime fake: it lacks pre-tool-hook" }]);
+    expect(w.tmux.newSession).not.toHaveBeenCalled();
+  });
+
+  it("fails a sandboxed worker's restore before it asks whether the sandbox can run", async () => {
+    const w = await startedThenBound("worker", {}, "os-sandbox");
+    expect((await w.launchRecord(w.record.name)).sandbox).toBe(true);
+    w.live.clear();
+    const report = await w.restore.run({ dryRun: false });
+    expect(report.restored).toEqual([]);
+    expect(report.failed).toEqual([{ session: w.record.name, ref: "o/r#12", reason: "worker cannot run on runtime fake: it lacks os-sandbox" }]);
+    expect(w.sandboxSupport).not.toHaveBeenCalled();
+    expect(w.host.support).not.toHaveBeenCalled();
+    expect(w.tmux.newSession).not.toHaveBeenCalled();
+  });
+
+  it("gives the stall watchdog the refusal before anything is killed", async () => {
+    const w = await startedThenBound("worker", {}, "os-sandbox");
+    expect(await w.restore.resumeStart(w.record)).toEqual({ fail: "worker cannot run on runtime fake: it lacks os-sandbox" });
+    expect(w.tmux.kill).not.toHaveBeenCalled();
+    expect(w.live.has(w.record.name)).toBe(true);
+  });
+
+  it("refuses nothing of a runtime with every capability", async () => {
+    const w = await startedThenBound("worker", {});
+    for (const role of ROLES) expect(w.svc.capabilityRefusalFor(role)).toBeUndefined();
+  });
+});

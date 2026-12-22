@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
-import { type CatalogInput, catalogProblem, effectiveCapabilitySettings, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS, type RuntimeOf } from "../src/runtimes/catalog.js";
+import { type CatalogInput, capabilitySettings, catalogProblem, effectiveCapabilitySettings, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS, type RuntimeOf } from "../src/runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG } from "../src/runtimes/claude-code/index.js";
 import { resolveRuntime, RUNTIME_CAPABILITIES, type RuntimeCapability } from "../src/runtimes/index.js";
 
@@ -125,6 +125,22 @@ describe("catalogProblem on a runtime with one model, no effort levels and neith
 
   it("reports the manager before the worker", () => {
     expect(problem({ defaultRuntime: "fake", manager: { effort: "high" }, worker: { model: "m2" } })).toBe('sessions.manager.effort: "high" is not an effort level of runtime fake (it has none)');
+  });
+});
+
+describe("capabilitySettings", () => {
+  it("gives what effectiveCapabilitySettings gives for the same settings and capabilities", () => {
+    const loaded = { defaultRuntime: "fake", runtimes: {}, sessions: config({ sessions: { manager: { autoCompactPercent: 70 } } }).sessions };
+    const cases: ReadonlyArray<readonly [readonly RuntimeCapability[], { autoCompactPercent: number | null; remoteControl: string }]> = [
+      [[], { autoCompactPercent: null, remoteControl: "off" }],
+      [["auto-compact"], { autoCompactPercent: 70, remoteControl: "off" }],
+      [["remote-control"], { autoCompactPercent: null, remoteControl: "owner" }],
+      [["auto-compact", "remote-control"], { autoCompactPercent: 70, remoteControl: "owner" }],
+    ];
+    for (const [capabilities, expected] of cases) {
+      expect(capabilitySettings(loaded.sessions.manager, new Set(capabilities))).toEqual(expected);
+      expect(effectiveCapabilitySettings(loaded, "manager", fakeRuntimeOf(capabilities))).toEqual(expected);
+    }
   });
 });
 
