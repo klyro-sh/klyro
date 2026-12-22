@@ -345,27 +345,32 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
       if (result.code !== 0 && result.code !== 1) return failed(result.code, result.stderr);
       const lines = changedLines(ctx.diff);
       const known = new Set(ctx.changed);
-      let output: SemgrepOutput;
-      try {
-        output = parseSemgrep(result.stdout);
-      } catch (error) {
-        return { tool, status: "error", detail: `its output did not parse: ${(error as Error).message}`, findings: [] };
-      }
-      if (output.failed.length > 0) return { tool, status: "error", detail: semgrepFailure(output.failed), findings: [] };
-      // A finding is dropped only when its file's changed lines are known and it is on none of them.
-      const findings = output.findings.filter((f) => f.line === undefined || !known.has(f.file) || !lines.has(f.file) || touches(lines, f.file, f.line));
-      return { tool, status: "ran", detail: `${findings.length} finding${findings.length === 1 ? "" : "s"}`, findings };
+      return parsedThen(tool, () => parseSemgrep(result.stdout), ({ findings, failed: unscanned }) => {
+        if (unscanned.length > 0) return { tool, status: "error", detail: semgrepFailure(unscanned), findings: [] };
+        // A finding is dropped only when its file's changed lines are known and it is on none of them.
+        return ran(tool, findings.filter((f) => f.line === undefined || !known.has(f.file) || !lines.has(f.file) || touches(lines, f.file, f.line)));
+      });
     }
   }
 }
 
+function ran(tool: ScannerName, findings: ScanFinding[]): ToolRun {
+  return { tool, status: "ran", detail: `${findings.length} finding${findings.length === 1 ? "" : "s"}`, findings };
+}
+
 function parsed(tool: ScannerName, parse: () => ScanFinding[]): ToolRun {
+  return parsedThen(tool, parse, (findings) => ran(tool, findings));
+}
+
+/** The run `use` makes of a scanner's parsed output; output that does not parse fails the scan. */
+function parsedThen<T>(tool: ScannerName, parse: () => T, use: (output: T) => ToolRun): ToolRun {
+  let output: T;
   try {
-    const findings = parse();
-    return { tool, status: "ran", detail: `${findings.length} finding${findings.length === 1 ? "" : "s"}`, findings };
+    output = parse();
   } catch (error) {
     return { tool, status: "error", detail: `its output did not parse: ${(error as Error).message}`, findings: [] };
   }
+  return use(output);
 }
 
 const gitleaksSchema = z.array(

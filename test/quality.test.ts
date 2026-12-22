@@ -363,13 +363,16 @@ describe("klyro check scan", () => {
     });
   });
 
-  it("runs with a high finding on a file read only in part, and needs it settled; fails where a rule ran out of time, with what to do", async () => {
-    const semgrepOn = async (stdout: string) => {
-      const { run } = scanRunner(["test/playbooks.test.ts", "test/admin.test.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout }) });
-      return (await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep");
-    };
+  /** semgrep's part of a scan where it prints `errors` and no result, on a diff that changes the two files the errors name. */
+  async function semgrepOn(...errors: unknown[]) {
+    const stdout = JSON.stringify({ results: [], errors });
+    const { run } = scanRunner(["test/playbooks.test.ts", "test/admin.test.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout }) });
+    return (await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep");
+  }
+
+  it("runs with a high finding on a file semgrep read only in part, which needs a disposition", async () => {
     // The diff changes no line of the file the error names: the finding stays all the same.
-    const partial = await semgrepOn(JSON.stringify({ results: [], errors: [SEMGREP_PARTIAL] }));
+    const partial = await semgrepOn(SEMGREP_PARTIAL);
     expect(partial).toMatchObject({ status: "ran", detail: "1 finding", findings: [{ rule: "partial-parse", severity: "high", file: "test/playbooks.test.ts" }] });
     if (partial === undefined) throw new Error("semgrep did not run");
     const security = (...entries: unknown[]) => settle({ kind: "security", file: findings(entries), scan: scan([partial]), requiredScanners: ["semgrep"], history: [] });
@@ -380,25 +383,36 @@ describe("klyro check scan", () => {
     const entry = { id: "S1", source: "scanner", tool: "semgrep", rule: "partial-parse", severity: "high", file: "test/playbooks.test.ts", title: "Read only in part" };
     expect(security({ ...entry, disposition: { kind: "declined", reason: "Read every change to the file: only test assertions, nothing for the scan to catch." } }).state).toBe("success");
     expect(security({ ...entry, file: "test/admin.test.ts", disposition: { kind: "declined", reason: "Read every change to the file: only test assertions." } }).state).toBe("failure");
+  });
 
-    expect(await semgrepOn(JSON.stringify({ results: [], errors: [{ ...SEMGREP_PARTIAL, path: undefined }] }))).toMatchObject({
+  it("fails on a partial parse of a file semgrep does not name", async () => {
+    expect(await semgrepOn({ ...SEMGREP_PARTIAL, path: undefined })).toMatchObject({
       status: "error",
       detail: expect.stringContaining("it could not scan a file it does not name (Syntax error at line test/playbooks.test.ts:580)"),
       findings: [],
     });
-    expect(await semgrepOn(JSON.stringify({ results: [], errors: [SEMGREP_PARTIAL, SEMGREP_TIMEOUT] }))).toMatchObject({
+  });
+
+  it("fails where a semgrep rule ran out of time, a partial parse beside it or not, and says what to do", async () => {
+    expect(await semgrepOn(SEMGREP_PARTIAL, SEMGREP_TIMEOUT)).toMatchObject({
       status: "error",
       detail:
         "it could not scan test/admin.test.ts (rule express-ssrf ran out of time, over 180 s); a busy machine can cause running out of time or memory, so run `klyro check scan` again when fewer sessions run",
     });
+  });
+
+  it("says what to do when the whole semgrep run timed out", async () => {
     const { run } = scanRunner(["src/a.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { code: 124 }) });
     const wholeRun = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: 0 });
     expect(wholeRun.tools.find((t) => t.tool === "semgrep")).toMatchObject({
       status: "error",
       detail: "timed out after 10 minutes; a busy machine can cause running out of time or memory, so run `klyro check scan` again when fewer sessions run",
     });
+  });
+
+  it("fails on a file semgrep could not parse at all, and says how to see the whole error", async () => {
     const syntax = { level: "error", type: "Syntax error", path: "test/admin.test.ts", message: "Syntax error at line 3\nmore" };
-    expect((await semgrepOn(JSON.stringify({ results: [], errors: [syntax] })))?.detail).toBe(
+    expect((await semgrepOn(syntax))?.detail).toBe(
       "it could not scan test/admin.test.ts (Syntax error at line 3); run semgrep by hand on test/admin.test.ts, with the config qualityGate.semgrepConfig names, to see the whole error",
     );
   });
