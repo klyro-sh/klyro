@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 
@@ -23,13 +24,21 @@ export function handoffDir(stateDir: string, session: string): string {
   return join(handoffRoot(stateDir), session);
 }
 
+function handoffFile(stateDir: string, session: string, name: string): string {
+  if (!/^[A-Za-z0-9._-]{1,200}$/.test(name) || name.startsWith(".")) throw new Error(`not a handoff file name: ${JSON.stringify(name)}`);
+  return join(handoffDir(stateDir, session), name);
+}
+
+/** Removes `name` from the session's handoff folder, if it is there. */
+export async function removeHandoff(stateDir: string, session: string, name: string): Promise<void> {
+  await rm(handoffFile(stateDir, session, name), { force: true });
+}
+
 /** Writes `name` in the session's handoff folder, replacing an earlier copy, and returns its path. */
 export async function writeHandoff(stateDir: string, session: string, name: string, content: string): Promise<string> {
-  if (!/^[A-Za-z0-9._-]{1,200}$/.test(name) || name.startsWith(".")) throw new Error(`not a handoff file name: ${JSON.stringify(name)}`);
-  const dir = handoffDir(stateDir, session);
+  const file = handoffFile(stateDir, session, name);
   await ensurePrivateDir(handoffRoot(stateDir));
-  await ensurePrivateDir(dir);
-  const file = join(dir, name);
+  await ensurePrivateDir(handoffDir(stateDir, session));
   await writeFileAtomic(file, content);
   return file;
 }

@@ -685,10 +685,14 @@ describe("klyro brief", () => {
     expect(await readdir(join(worker.paths.stateDir, "handoff", session))).toEqual([]);
 
     // A worker refused the brief gets no file, whatever KLYRO_ROLE says: its record makes it a worker.
+    // The copies it saved before go too, so no helper reads the old brief.
+    await worker.klyro("brief", "show", "o/r#2", "--save");
+    await worker.klyro("brief", "show", "o/r#2", "--save", "--json");
+    await writeFile(file, "old");
     delete env.KLYRO_ROLE;
     gh.issue("o/r#2").body = gh.issue("o/r#2").body.replace("Make the thing.", "Make it on GitHub.");
     expect(await worker.klyro("brief", "show", "o/r#2", "--save")).toContain("brief changed after review");
-    await expect(stat(file)).rejects.toThrow(/ENOENT/);
+    expect(await readdir(join(worker.paths.stateDir, "handoff", session))).toEqual([]);
   });
 
   it("keeps a brief from before Security readable, and check says what its next write needs", async () => {

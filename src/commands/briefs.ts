@@ -13,7 +13,7 @@ import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
 import type { HookEvent } from "../runtimes/types.js";
 import { GUARD_HOOKS, runGuardHook } from "../plugin/guard-hook.js";
 import { formatTicketRef, parseTicketRef, ticketPathSegments } from "../refs.js";
-import { SESSION_NAME, writeHandoff } from "../sessions/handoff.js";
+import { removeHandoff, SESSION_NAME, writeHandoff } from "../sessions/handoff.js";
 import type { SessionRecord } from "../sessions/registry.js";
 import { BriefError, briefHash, parseBrief, renderBrief, SECURITY_TEMPLATE } from "../tickets/brief.js";
 import type { BriefReview } from "../tracks/service.js";
@@ -88,6 +88,9 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
         print("--save works only inside a Klyro session; outside one, redirect the output to a file.");
         return io.fail();
       }
+      const savedAs = (kind: "json" | "md") => `brief-${ticketPathSegments(ref).join("-")}.${kind}`;
+      // An earlier copy goes first: when this save is refused or fails, no helper reads an old brief at the path it was given.
+      if (session !== undefined) for (const kind of ["json", "md"] as const) await removeHandoff(deps.paths.stateDir, session.name, savedAs(kind));
       const result = await (await createTrackService(deps)).readBrief(ref);
       // A worker builds only the brief its manager reviewed: one changed since, or by someone else, is not handed over.
       if ((deps.env.KLYRO_ROLE === "worker" || session?.role === "worker") && (result.review === "stale" || result.review === "untrusted")) {
@@ -110,8 +113,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       }
       if (session === undefined) for (const line of lines) print(line);
       else {
-        const name = `brief-${ticketPathSegments(ref).join("-")}.${options.json ? "json" : "md"}`;
-        const file = await writeHandoff(deps.paths.stateDir, session.name, name, lines.map((line) => `${line}\n`).join(""));
+        const file = await writeHandoff(deps.paths.stateDir, session.name, savedAs(options.json ? "json" : "md"), lines.map((line) => `${line}\n`).join(""));
         print(`Wrote the brief of ${formatTicketRef(ref)} to ${file}`);
         // The warnings stay on screen too: the session reads them, not only its helpers.
         for (const line of lines.slice(1)) print(line);
