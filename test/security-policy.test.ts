@@ -17,19 +17,27 @@ import { type SessionServiceDeps, sessionSettingsJson, settingsBytes } from "../
  * the builders at commit 2625d09 (`buildSessionSettings` and
  * `buildBaseSettings` in src/sessions/sandbox.ts, before klyro-sh/klyro#260
  * split them into a policy and a renderer), never by this code.
- * Since then two entries were added by hand to the worker sandbox fixtures'
- * `excludedCommands`: `gh issue create *` and `gh api --paginate repos/*`.
  */
 const BASE_COMMIT_SHA256: Readonly<Record<string, string>> = {
   manager: "18786237e15f2bb6ae34892dbf7d2e6a34cefb7ba68d0b5242b428f273e3be6d",
   triage: "d60832955e3fd50c30ccd3f153b0c27fb570748960468e7752b00473a6ff729b",
-  "worker-sandbox": "4e1f7236d989ad707d35a96636ecbe88fee747c4b1e385c1ab7a7dba4952ee1c",
+  "worker-sandbox": "5d335560e85f53c03fe632c6574eb825faed312ec7878f5fee9423aac48a1d8f",
   "worker-guard-only": "03e9889f498deab75780a0f45f1557c8af45d4344f379b8cc8ed30b7217e7047",
   "sandbox-off": "2312bab4dd62e770195d26c9eed2d0a161f70b3de2af484cd4be585ef0dd63c8",
   "manager-remote-off": "8a225ce76e72fadf3240fbc2beb984ed109baeea31d3b395594263ce1c1cd303",
-  symlink: "9cefb61725920b6d077ace6bc48aaa3792af94d46bc63859243fd9d3559a7ef1",
-  extras: "a5746dd0f880df89ca7fb3d66f3bc3158b2e6bfe2a9b0ea96a894c74047ada82",
+  symlink: "feabb39b286bec1db5d30c9500837f7d833b0041d47201901c8bb0747f56e519",
+  extras: "335a494fd533de176c49e7c8a4be4dfd2a58c1380b5052419c641e5ff7c4d9ac",
 };
+
+/**
+ * Every `excludedCommands` entry added since that commit, each after the entry
+ * it follows. The fixtures stay the base commit's own output, so a new entry
+ * fails here until it is listed, and each one needs a security review.
+ */
+const ADDED_EXCLUDED: ReadonlyArray<readonly [after: string, added: string]> = [
+  ["gh issue list *", "gh issue create *"],
+  ["gh api repos/*", "gh api --paginate repos/*"],
+];
 
 const stateDir = "/klyro-test/state";
 const configDir = "/klyro-test/config";
@@ -40,14 +48,16 @@ const deps = (raw: unknown, sandbox: ReturnType<typeof host> | undefined) =>
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const expected = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", "claude-settings", `${name}.json`), "utf8");
 
-/** Fails with the JSON diff when the bytes differ, then on the hash. */
+/** The fixture with ADDED_EXCLUDED put in; settings with no sandbox block hold none of them. */
+function withAdded(fixture: string): string {
+  return ADDED_EXCLUDED.reduce((text, [after, added]) => text.replace(`      "${after}",\n`, (line) => `${line}      "${added}",\n`), fixture);
+}
+
+/** Fails when the fixture is not the base commit's own, then with the JSON diff when the bytes differ from it plus ADDED_EXCLUDED. */
 function matchesBaseCommit(name: string, settings: Record<string, unknown>): void {
-  const bytes = settingsBytes(settings);
-  const want = BASE_COMMIT_SHA256[name];
   // The fixture is the base commit's own output: its hash is the literal.
-  expect(sha256(expected(name)), `${name} fixture`).toBe(want);
-  expect(bytes, name).toBe(expected(name));
-  expect(sha256(bytes), name).toBe(want);
+  expect(sha256(expected(name)), `${name} fixture`).toBe(BASE_COMMIT_SHA256[name]);
+  expect(settingsBytes(settings), name).toBe(withAdded(expected(name)));
 }
 
 describe("Claude Code's rendered settings", () => {
