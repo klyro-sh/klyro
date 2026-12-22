@@ -286,7 +286,7 @@ The build is a [Zuke](https://github.com/zuke-build/zuke) build in `build.ts`. T
 ./zuke --list      # every target
 ```
 
-CI (`.github/workflows/ci.yml`) is generated from `build.ts`; running any target regenerates it, and CI fails when the committed file is stale. It runs the full check on Ubuntu, and on macOS once Ubuntu passes.
+CI (`.github/workflows/ci.yml`) is generated from `build.ts`; running any target regenerates it, and CI fails when the committed file is stale. It runs the full check on Ubuntu, and on macOS on `main` only, once Ubuntu passes; a failure on `main` files an issue.
 
 There are no npm scripts. To try the CLI from a checkout, run `./zuke compile` first, then `node dist/bin.js doctor`. The compile step writes `dist/build.json` with the commit it built, which `klyro doctor` and `klyro update` read.
 

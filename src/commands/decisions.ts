@@ -154,7 +154,11 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const settings = settingsService(deps);
       // One feed for both pages: it reads the files only while a client listens.
       const feed = new LiveFeed({ store: box.store, registry: trackRegistry(deps.paths), events: eventBus(deps), clock, watch: feedWatch(deps), log: print });
-      const terminal = sessionTerminals(deps, print);
+      const terminal = sessionTerminals(deps, {
+        // Off until the localhost page has sign-in (klyro-sh/klyro#209).
+        signInOn: async () => false,
+        log: print,
+      });
       const away = awayControl(deps);
       const admin = createAdminService(deps, views, passkeys);
       const onAnswered = clerkAfterMergeAnswer(() => clerkOnce(deps, { dryRun: false }), print);

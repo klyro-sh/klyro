@@ -8,6 +8,7 @@ import { Command, Option } from "commander";
 import { getConfigValue, loadConfig, parseConfig, saveConfig, setConfigValue } from "./config.js";
 import { formatReport, runDoctor } from "./doctor.js";
 import { registerBriefCommands } from "./commands/briefs.js";
+import { registerChangeCommands } from "./commands/changes.js";
 import { registerCheckCommands } from "./commands/checks.js";
 import { registerDecisionCommands } from "./commands/decisions.js";
 import { registerRepoTrustCommands } from "./commands/repo-trust.js";
@@ -162,6 +163,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
   registerTrackCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerSessionCommands(program, deps, { out: deps.out, fail: deps.fail, interactive: deps.interactive });
   registerWorkerCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerChangeCommands(program, deps, { out: deps.out, fail: deps.fail });
   const install: InstallDeps = deps.install ?? {
     scheduler: () => detectPlatform({ platform: process.platform, run: deps.run, paths, env: deps.env }).scheduler,
     env: deps.env,

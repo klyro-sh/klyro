@@ -1029,12 +1029,12 @@ export class TrackRun {
       if (pull.checks === "failure") this.state.sent[checksDoneKey(pr, pull.headSha)] ??= this.now;
       return this.notReady(key);
     };
-    if (pull.closesCount > 1) {
+    if (pull.closesCount === undefined || pull.closesCount > 1) {
       this.emit(`merge-blocked:several:${key}`, {
         type: "merge-blocked",
         ticket: t,
         pr,
-        detail: `${pr} closes ${pull.closesCount} issues; Klyro merges only a PR that closes one ticket, so each ticket's merge rules apply`,
+        detail: `${pr} closes ${pull.closesCount ?? "an unknown number of"} issues; Klyro merges only a PR that closes one ticket, so each ticket's merge rules apply`,
       });
       return blocked();
     }

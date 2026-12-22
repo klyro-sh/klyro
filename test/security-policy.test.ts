@@ -37,6 +37,9 @@ const BASE_COMMIT_SHA256: Readonly<Record<string, string>> = {
 const ADDED_EXCLUDED: ReadonlyArray<readonly [after: string, added: string]> = [
   ["gh issue list *", "gh issue create *"],
   ["gh api repos/*", "gh api --paginate repos/*"],
+  ["klyro track list", "klyro change view *"],
+  ["klyro change view *", "klyro change checks *"],
+  ["klyro change checks *", "klyro change list *"],
 ];
 
 const stateDir = "/klyro-test/state";

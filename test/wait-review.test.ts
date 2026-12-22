@@ -309,11 +309,7 @@ describe("workerOpenPull", () => {
 
   /** GitHub answers as the owner `owner`, with these PRs closing the ticket. */
   function linkedTo(...nodes: ReturnType<typeof pullNode>[]): CodeHost {
-    return new GitHubCodeHost(client((query) =>
-      query.includes("viewer")
-        ? { viewer: { login: "Owner" }, rateLimit: { remaining: 1, limit: 1, resetAt: "" } }
-        : { repository: { issue: { closedByPullRequestsReferences: { nodes } } } },
-    ));
+    return new GitHubCodeHost(client((query, vars) => linkedAnswer(nodes, query, vars)));
   }
   const linked = linkedTo(pullNode(5, "CLOSED"), pullNode(7, "OPEN"));
 
@@ -346,11 +342,9 @@ describe("workerOpenPull", () => {
     /** GitHub as `linkedTo` answers it, counting the linked PR queries. */
     function counted(...nodes: ReturnType<typeof pullNode>[]): { host: CodeHost; linkedQueries: () => number } {
       let queries = 0;
-      const host = new GitHubCodeHost(client((query) => {
-        if (query.includes("KlyroLinkedPulls")) queries += 1;
-        return query.includes("viewer")
-          ? { viewer: { login: "Owner" }, rateLimit: { remaining: 1, limit: 1, resetAt: "" } }
-          : { repository: { issue: { closedByPullRequestsReferences: { nodes } } } };
+      const host = new GitHubCodeHost(client((query, vars) => {
+        if (query.includes("KlyroLinkedChanges")) queries += 1;
+        return linkedAnswer(nodes, query, vars);
       }));
       return { host, linkedQueries: () => queries };
     }
@@ -399,6 +393,23 @@ describe("workerOpenPull", () => {
     });
   });
 });
+
+function queryOf(init: RequestInit | undefined): [string, Record<string, unknown>] {
+  const body = JSON.parse(String(init?.body)) as { query: string; variables?: Record<string, unknown> };
+  return [body.query, body.variables ?? {}];
+}
+
+/** GitHub's answer as the owner `Owner`, with `nodes` closing the ticket. */
+function linkedAnswer(nodes: ReturnType<typeof pullNode>[], query: string, vars: Record<string, unknown>): unknown {
+  if (query.includes("KlyroLinkedChanges")) {
+    // The name the query itself gives the ticket's repository.
+    const alias = /(\w+): repository\(/.exec(query)?.[1];
+    if (alias === undefined) throw new Error(`no aliased repository in the query: ${query}`);
+    return { viewer: { login: "Owner" }, [alias]: { issue: { closedByPullRequestsReferences: { nodes } } } };
+  }
+  if (query.includes("KlyroPullDetails")) return { repository: { pullRequest: nodes.find((n) => n.number === vars.number) ?? null } };
+  return { viewer: { login: "Owner" }, rateLimit: { remaining: 1, limit: 1, resetAt: "" } };
+}
 
 function pullNode(number: number, state: "OPEN" | "CLOSED", over: { author?: string; head?: string } = {}) {
   return {
@@ -453,9 +464,9 @@ describe("klyro worker wait-review", () => {
       startedAt: "2026-12-10T12:00:00.000Z",
     } as SessionRecord);
     let checks = "PENDING";
-    const answer = (query: string) => {
+    const answer = (query: string, vars: Record<string, unknown>) => {
+      if (query.includes("KlyroLinkedChanges") || query.includes("KlyroPullDetails")) return linkedAnswer([pullNode(7, "OPEN")], query, vars);
       if (query.includes("viewer")) return { viewer: { login: "owner" }, rateLimit: { remaining: 1, limit: 1, resetAt: "" } };
-      if (query.includes("KlyroLinkedPulls")) return { repository: { issue: { closedByPullRequestsReferences: { nodes: [pullNode(7, "OPEN")] } } } };
       const pullRequest = {
         state: "OPEN",
         headRefOid: HEAD,
@@ -467,7 +478,7 @@ describe("klyro worker wait-review", () => {
       return { repository: { pullRequest } };
     };
     const fetch = (async (_url: string | URL | Request, init?: RequestInit) =>
-      new Response(JSON.stringify({ data: answer((JSON.parse(String(init?.body)) as { query: string }).query) }), {
+      new Response(JSON.stringify({ data: answer(...queryOf(init)) }), {
         headers: { "content-type": "application/json" },
       })) as typeof globalThis.fetch;
     const wait = async () => {
