@@ -1,6 +1,6 @@
 # Adding a provider
 
-Klyro reaches trackers and code hosts only through interfaces, and adding a provider means implementing them and passing their contract suites. GitHub Issues and GitHub are the only implementations today.
+Klyro reaches trackers and code hosts only through interfaces, and adding a provider means implementing them and passing their contract suites. GitHub Issues and GitHub are the only implementations today. AI runtimes have their own guide, [docs/runtimes.md](runtimes.md).
 
 ## The interfaces
 

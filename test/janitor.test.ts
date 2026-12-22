@@ -7,7 +7,7 @@ import { parseConfig } from "../src/config.js";
 import type { KlyroEvent, NewEvent } from "../src/events/bus.js";
 import { type Runner, runProcess } from "../src/exec.js";
 import { janitorStatusLines } from "../src/commands/janitor.js";
-import { cleanEndedSession, formatBytes, Janitor, type JanitorDeps, readJanitorState, trackClosures } from "../src/janitor/janitor.js";
+import { cleanEndedSession, formatBytes, Janitor, type JanitorDeps, readJanitorState, trackClosures, withoutFinishedRebases } from "../src/janitor/janitor.js";
 import { emptyState } from "../src/pipeline/state.js";
 import { Workspaces } from "../src/sessions/git.js";
 import { cloneProblem, driverOff, guardRepo, SAFE_GIT_CONFIG, safeGitEnv } from "../src/sessions/safe-git.js";
@@ -743,6 +743,55 @@ describe("Janitor against real git", () => {
       tracks: async () => new Map([["o/r#100", false]]),
     });
   }
+
+  it("removes a worktree whose detached commits are a finished rebase's steps, and keeps an aborted rebase's", async () => {
+    // The tests share one origin, so this one pushes branches no other test does.
+    const stateDir = await tempDir();
+    const { wt } = await clone(stateDir, [21, 22, 23, 24]);
+    for (const n of [22, 23]) await g(wt(n), "push", "-q", "origin", `klyro/${n}`);
+    // Two rebases: after the second, only HEAD's reflog holds the first one's copy of `work 21`.
+    await writeFile(join(wt(21), "more.txt"), "x\n");
+    await g(wt(21), "add", ".");
+    await g(wt(21), "commit", "-q", "-m", "more");
+    expect((await g(wt(21), "rebase", "-q", "klyro/22")).code).toBe(0);
+    const step = (await g(wt(21), "rev-parse", "HEAD~1")).stdout.trim();
+    expect((await g(wt(21), "rebase", "-q", "--onto", "klyro/23", "klyro/22")).code).toBe(0);
+    await g(wt(21), "push", "-q", "origin", "klyro/21");
+    expect((await g(wt(21), "for-each-ref", "--contains", step)).stdout).toBe("");
+    expect((await g(wt(21), "log", "-g", "--format=%H", "HEAD")).stdout).toContain(step);
+    // A commit made by hand in a stopped rebase, lost to the branch by the abort.
+    await g(wt(24), "push", "-q", "origin", "klyro/24");
+    expect((await g(wt(24), "rebase", "-q", "--exec", "exit 1", "klyro/22")).code).not.toBe(0);
+    await writeFile(join(wt(24), "by-hand.txt"), "x\n");
+    await g(wt(24), "add", ".");
+    await g(wt(24), "commit", "-q", "-m", "by hand");
+    expect((await g(wt(24), "rebase", "--abort")).code).toBe(0);
+
+    const report = await janitorFor(stateDir, [21, 24]).sweep();
+    expect(await exists(wt(21))).toBe(false);
+    expect(report.kept.map((k) => [k.ticket, k.reason])).toContainEqual(["o/r#24", "local-only commits: 2 made on a detached HEAD that no branch holds"]);
+    expect(await exists(wt(24))).toBe(true);
+  });
+
+  it("drops only the steps of a rebase that finished on the worktree's branch", () => {
+    const left = (branch: string | undefined, ...subjects: string[]) =>
+      withoutFinishedRebases(subjects.map((subject) => ({ sha: "", subject })), branch).map((e) => e.subject);
+    const steps = ["rebase (pick): b", "rebase (continue): a", "rebase (start): checkout origin/main"];
+    const finish = "rebase (finish): returning to refs/heads/klyro/1";
+    expect(left("klyro/1", "commit: c", finish, ...steps, "commit: b")).toEqual(["commit: c", "commit: b"]);
+    expect(left("klyro/1", "pull --rebase origin main (finish): returning to refs/heads/klyro/1", "pull --rebase origin main (pick): a")).toEqual([]);
+    const url = "pull --rebase https://host.example/o/r main";
+    expect(left("klyro/1", `${url} (finish): returning to refs/heads/klyro/1`, `${url} (pick): fix(a): b (finish): c`, `${url} (start): checkout 1a2b`)).toEqual([]);
+    // By hand, while the rebase was stopped.
+    expect(left("klyro/1", finish, "rebase (pick): b", "commit: by hand", "rebase (start): checkout x")).toEqual(["commit: by hand"]);
+    // Aborted, unfinished, before a finished one, on another branch, or with no branch: all kept.
+    const aborted = ["rebase (abort): returning to refs/heads/klyro/1", ...steps];
+    expect(left("klyro/1", ...aborted)).toEqual(aborted);
+    expect(left("klyro/1", ...steps)).toEqual(steps);
+    expect(left("klyro/1", finish, "rebase (start): checkout x", ...aborted)).toEqual(aborted);
+    expect(left("klyro/2", finish, ...steps)).toEqual([finish, ...steps]);
+    expect(left(undefined, finish, ...steps)).toEqual([finish, ...steps]);
+  });
 
   /** An executable script that leaves `marker` behind when anything runs it. */
   async function trap(path: string, marker: string): Promise<void> {

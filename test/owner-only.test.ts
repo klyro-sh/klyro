@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
 import { guardBash } from "../src/plugin/hooks.js";
@@ -8,6 +8,10 @@ import { Refusal } from "../src/refusal.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
+import { type LimitsFlag, withoutLimits } from "./lifted-limits.js";
+
+const limits: LimitsFlag = vi.hoisted(() => ({ lifted: false }));
+vi.mock("../src/plugin/command-limits.js", async (importOriginal) => (await import("./lifted-limits.js")).liftableLimits(limits, importOriginal));
 
 type Env = Record<string, string>;
 
@@ -211,7 +215,7 @@ describe("guard", () => {
   ])("reads a long run in linear time: %s", (_, command) => {
     for (const role of ["manager", "worker"]) {
       const started = performance.now();
-      guardBash(command, role);
+      withoutLimits(limits, () => guardBash(command, role));
       expect(performance.now() - started, role).toBeLessThan(1000);
     }
   });

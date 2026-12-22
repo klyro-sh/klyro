@@ -235,6 +235,16 @@ describe("remote server: what each route does", () => {
     expect(r.updatesStarted).toEqual([]);
   });
 
+  it("does not know identity.signIn as a setting to change over Tailscale", async () => {
+    const r = await remote();
+    const before = await readFile(r.configFile, "utf8");
+    for (const [key, value] of [["identity.signIn", "false"], ["identity", '{"signIn":false}']]) {
+      expect((await r.call("/api/v1/settings", { body: { kind: "config", key, value } })).status, key).toBe(400);
+    }
+    expect(await readFile(r.configFile, "utf8")).toBe(before);
+    expect(WEB_CONFIG_KEYS.filter((k) => k.startsWith("identity"))).toEqual([]);
+  });
+
   it("refuses an unsigned sessions.worker.small change and makes a signed one", async () => {
     const r = await remote();
     const change = { kind: "config", key: "sessions.worker.small.model", value: "haiku" };

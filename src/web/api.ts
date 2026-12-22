@@ -12,6 +12,7 @@ import {
   emptyBody,
   errorSchema,
   feedEventSchema,
+  identitySchema,
   nowSchema,
   passkeyOptionsBody,
   promptBody,
@@ -29,6 +30,9 @@ import {
   settingsSchema,
   shippedSchema,
   signChallengeBody,
+  signedInSchema,
+  signedOutSchema,
+  signInBody,
   updateRunBody,
   updatesSchema,
   webauthnOptionsSchema,
@@ -99,7 +103,7 @@ export const API_PREFIX = `/api/v${API_VERSION}`;
  * - allowed: answered; a decision answer that needs a signature still needs one, from a passkey bound to the Tailscale page;
  * - signed: refused unless the body carries a remote passkey's assertion for exactly this action;
  * - local-only: refused over Tailscale unless `remote.full` is on;
- * - local-always: refused over Tailscale, even with `remote.full` on (the local passkey and enrollment codes);
+ * - local-always: refused over Tailscale, even with `remote.full` on (the local passkey, enrollment codes and localhost sign-in);
  * - remote-only: refused on the localhost page.
  */
 export type RemotePolicy = "read" | "allowed" | "signed" | "local-only" | "local-always" | "remote-only";
@@ -142,8 +146,13 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postUpdatesCheck", method: "POST", path: "/updates/check", summary: "Fetch the tracked branch now", body: emptyBody, response: updatesSchema, remote: "local-only" },
   { id: "postUpdatesRun", method: "POST", path: "/updates/run", summary: "Start `klyro update`; over Tailscale it must be signed", body: updateRunBody, response: updatesSchema, status: 202, remote: "signed" },
   { id: "postSignChallenge", method: "POST", path: "/sign/challenge", summary: "Passkey options to sign a settings change or an update", body: signChallengeBody, response: webauthnOptionsSchema, remote: "remote-only" },
-  { id: "postPasskeyOptions", method: "POST", path: "/passkey/options", summary: "Options to register a passkey on this page; over Tailscale it needs a one-time code from the local Settings page", body: passkeyOptionsBody, response: webauthnOptionsSchema, remote: "allowed" },
+  { id: "postPasskeyOptions", method: "POST", path: "/passkey/options", summary: "Options to register a passkey on this page; over Tailscale it needs a one-time code from the local Settings page, and on localhost while sign-in is on one from `klyro identity code`", body: passkeyOptionsBody, response: webauthnOptionsSchema, remote: "allowed" },
   { id: "postPasskeyRegister", method: "POST", path: "/passkey/register", summary: "Register the passkey the options were made for", body: registerBody, response: registeredSchema, remote: "allowed" },
+  // Sign-in on the localhost page (SPEC "Identity"); the Tailscale page's comes with klyro-sh/klyro#206.
+  { id: "getIdentity", method: "GET", path: "/identity", summary: "Whether sign-in is on, a passkey is registered and this browser is signed in, and how to get back in", response: identitySchema, remote: "local-always" },
+  { id: "postSignInOptions", method: "POST", path: "/signin/options", summary: "Passkey options to sign in on the localhost page; 409 while sign-in is off", body: emptyBody, response: webauthnOptionsSchema, remote: "local-always" },
+  { id: "postSignIn", method: "POST", path: "/signin", summary: "Sign in with the passkey, and with a code from `klyro identity code` for a passkey this page does not know; answers the session's token", body: signInBody, response: signedInSchema, remote: "local-always" },
+  { id: "postSignOut", method: "POST", path: "/signout", summary: "End the session of the request's bearer token", body: emptyBody, response: signedOutSchema, remote: "local-always" },
   // The web terminal (src/web/terminal.ts).
   { id: "getSessionScreen", method: "GET", path: "/sessions/{name}/screen", summary: "A session's visible screen, read-only", query: { ansi: "1 keeps colours and styles as ANSI escapes" }, response: screenSchema, remote: "read" },
   { id: "getSessionTerminal", method: "GET", path: "/sessions/{name}/terminal", summary: "A session's live terminal as a WebSocket: its output, and keys typed into it", response: "websocket", remote: "local-only" },
@@ -225,6 +234,9 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postRemoteEnroll", method: "POST", path: "/admin/remote/enroll", summary: "A one-time code that lets one device register a passkey on the Tailscale page; signed with the passkey", body: signedBody, response: enrollResultSchema, remote: "local-always" },
 ];
 
+/** The routes the localhost page answers without a session while sign-in is on: signing in, and registering a passkey. */
+export const OPEN_ROUTE_IDS: readonly string[] = ["getIdentity", "postSignInOptions", "postSignIn", "postPasskeyOptions", "postPasskeyRegister"];
+
 export type RouteParams = Readonly<Record<string, string>>;
 
 /** The path under the API prefix, or undefined when `pathname` is not an API path. */
@@ -272,6 +284,16 @@ export interface RouteContext {
   readonly query: URLSearchParams;
   /** The parsed body, for a POST. */
   readonly body: unknown;
+}
+
+/** What a handler throws to answer with this status and message. */
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 /** A handler answers JSON, or "streamed" when it wrote the response itself (server-sent events). */
@@ -354,6 +376,8 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
       description:
         "The API of Klyro's web server, on http://localhost:<inbox.port> and, with remote access on, on https://<machine>.ts.net[:port] through tailscale serve. " +
         "Every request sends `X-Klyro: 1`; every POST sends JSON and the page's own Origin. Over Tailscale only the owner's Tailscale login gets in. " +
+        "On localhost, while `identity.signIn` is on, every call but " +
+        `${OPEN_ROUTE_IDS.join(", ")} also needs \`Authorization: Bearer <token>\` with the token postSignIn or postPasskeyRegister answered, and Host \`localhost:<inbox.port>\`. ` +
         "`x-klyro-remote` on each operation says what it does over Tailscale.",
     },
     servers: [{ url: API_PREFIX }],

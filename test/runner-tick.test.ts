@@ -8,6 +8,9 @@ import { runnerDue, runnerTickFile, takeRunnerTick } from "../src/pipeline/runne
 import { RUNNER_TICK_MINUTES } from "../src/web/shared.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
+// A worker's sandbox refuses the real uptime (EPERM).
+vi.mock("node:os", async (importOriginal) => ({ ...(await importOriginal<typeof import("node:os")>()), uptime: () => 30 * 24 * 3600 }));
+
 const MIN = 60_000;
 const LONG_UP = () => 30 * 24 * 3600;
 

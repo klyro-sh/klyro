@@ -7,7 +7,7 @@ import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { isClerkFindingQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
-import { type PasskeyStore, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
+import { PASSKEY_REGISTERED, type PasskeyStore, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import type { IdentityStore } from "../identity/store.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
@@ -17,7 +17,7 @@ import { RegistryError } from "../tracks/registry.js";
 import { TicketRefError } from "../refs.js";
 import { checkAdditions, RoleError } from "../roles.js";
 import type { RolesView } from "./shared.js";
-import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, matchRoute, openApiText, type RouteHandler, type ServerSide, servesRoute, STREAMED } from "./api.js";
+import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, openApiText, type RouteHandler, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { withoutPaths } from "./paths-text.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
@@ -26,7 +26,7 @@ import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { TailscaleError } from "../remote/tailscale.js";
-import { EnrollmentError } from "../decisions/remote-keys.js";
+import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.js";
 import { ServeConfigError } from "../remote/serve.js";
 import type { AwayControl, PortalActions } from "./actions.js";
 import type {
@@ -60,6 +60,9 @@ import type {
 } from "./schemas-admin.js";
 import { adminCommand, configChangeSigned, type ImproveView, switchChangeSigned } from "./shared-admin.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
+import { addBrowser, NEEDS_CODE, needLocalhost, openRoute, type SignInConfig, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
+
+export { HttpError, type SignInConfig };
 
 /** Where Vite writes the web app: dist/ui beside the compiled dist/web/server.js. */
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
@@ -111,8 +114,12 @@ export interface InboxServerDeps {
   readonly away?: AwayControl;
   /** Health, Improve and the admin sections of Settings; absent, their routes answer 404. */
   readonly admin?: AdminService;
-  /** Sign-in devices and sessions; absent, a passkey replacement leaves them as they are. */
-  readonly identity?: IdentityStore;
+  /** Sign-in devices and sessions. */
+  readonly identity: IdentityStore;
+  /** Takes the codes `klyro identity code` makes. */
+  readonly identityCodes: Pick<EnrollmentStore, "take">;
+  /** Whether the page needs sign-in. Required, as the two above: missing wiring must not leave the page open. */
+  readonly signInConfig: SignInConfig;
   /** Where the server reports what it could not do after a change succeeded; absent, standard error. */
   readonly log?: (line: string) => void;
   /** 0 picks a free port (tests). */
@@ -127,15 +134,6 @@ export interface RunningInboxServer {
   /** The handlers of the local-only routes for the Tailscale listener while `remote.full` is on (fullRemoteHandlers). */
   readonly fullRemote: Handlers;
   close(): Promise<void>;
-}
-
-export class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
 }
 
 /**
@@ -247,7 +245,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling)
   if (req.headers["x-klyro"] !== "1") return send(res, 403, { error: "missing X-Klyro header" });
   const origin = req.headers.origin;
   if (origin !== undefined && origin !== `http://${localhost}`) return send(res, 403, { error: "requests from other pages are refused" });
-  return dispatch(req, res, url, localHandlers(deps, localMode(deps)));
+  if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps))) return send(res, 401, { error: "sign in first" });
+  try {
+    return await dispatch(req, res, url, localHandlers(deps, localMode(deps)));
+  } catch (error) {
+    if (error instanceof EnrollmentError) return send(res, 403, { error: error.message });
+    throw error;
+  }
 }
 
 /**
@@ -480,13 +484,27 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       const { on } = body as z.infer<typeof awayBody>;
       return { command: actionCommand({ kind: "away", on }), away: await deps.away.set(on) };
     },
-    postPasskeyOptions: async ({ body }) => {
-      if ((body as z.infer<typeof passkeyOptionsBody>).code !== undefined) throw new HttpError(400, "the localhost page registers its passkey without a code");
-      return deps.signer.registrationOptions();
+    ...signInHandlers(deps),
+    postPasskeyOptions: async ({ req, body }) => {
+      const { code } = body as z.infer<typeof passkeyOptionsBody>;
+      if (!(await signInNeeded(deps))) {
+        if (code !== undefined) throw new HttpError(400, "the localhost page registers its passkey without a code while sign-in is off");
+        return deps.signer.registrationOptions();
+      }
+      needLocalhost(req, deps.port);
+      // Before the code is taken: a passkey that exists, or a file that cannot be read, must not cost the owner the code.
+      if (await deps.signer.registered()) throw new SignatureError(PASSKEY_REGISTERED);
+      if (code === undefined) throw new HttpError(403, NEEDS_CODE);
+      await deps.identityCodes.take(code);
+      return deps.signer.registrationOptions({ codeTaken: true });
     },
-    postPasskeyRegister: async ({ body }) => {
-      const result = await deps.signer.register((body as z.infer<typeof registerBody>).response as never);
-      if (result.replaced !== undefined && deps.identity !== undefined) {
+    postPasskeyRegister: async ({ req, body }) => {
+      const gated = await signInNeeded(deps);
+      if (gated) needLocalhost(req, deps.port);
+      // Options issued while sign-in was off took no code, so they register nothing now.
+      const result = await deps.signer.register((body as z.infer<typeof registerBody>).response as never, gated ? { only: ["code", "replacement"] } : {});
+      if (gated && result.codeTaken) return { registered: true, ...(await startBrowserSession(deps, await addBrowser(deps, result.id))) };
+      if (result.replaced !== undefined) {
         // The devices the old passkey signed in follow the new one; the replacement stands if this fails.
         try {
           await deps.identity.moveCredential(result.replaced, result.id, (await deps.passkeys.read())?.publicKey);

@@ -6,6 +6,8 @@ import { loadConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
+import { signInConfig } from "../src/context.js";
+import { IdentityStore } from "../src/identity/store.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { FindingStore, findingsFile } from "../src/findings.js";
@@ -156,7 +158,7 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     },
   } as unknown as AdminService;
   const roles = { view: async () => ({ roles: [], maxAdditions: 4000, passkey: false }) };
-  const local = await startInboxServer({ inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir });
+  const local = await startInboxServer({ inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity: new IdentityStore(dir, clock), identityCodes: new EnrollmentStore(join(dir, "identity", "enroll.json"), clock), signInConfig: signInConfig({ paths: { configFile }, clock }) });
   servers.push(local);
   const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
   const started: string[] = [];
@@ -283,7 +285,7 @@ describe("remote.full on", () => {
     const r = await serve({ full: true });
     expect(new Set(Object.keys(r.local.fullRemote))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
     expect(Object.keys(r.local.fullRemote)).toHaveLength(33);
-    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
+    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getIdentity", "postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postSignIn", "postSignInOptions", "postSignOut"]);
   });
 
   it("serves every local-only route to the owner", async () => {
@@ -339,6 +341,16 @@ describe("remote.full on", () => {
       expect((await other.call("/api/v1/health")).status).toBe(403);
       expect(other.seen).toEqual([]);
     }
+  });
+
+  it("refuses to change identity.signIn, with and without a registered passkey", async () => {
+    const r = await serve({ full: true });
+    const before = await r.config();
+    const change = () => r.call("/api/v1/admin/config", { body: { key: "identity.signIn", value: "true" } });
+    expect((await change()).status).toBe(409);
+    await r.registerLocal();
+    expect((await change()).status).toBe(403);
+    expect(await r.config()).toEqual(before);
   });
 
   it("keeps the local-always routes off the listener, and the localhost page still serves them", async () => {

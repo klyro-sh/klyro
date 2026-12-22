@@ -30,6 +30,7 @@ import { sampleDecision } from "./decision-fixtures.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { FakeGitHub } from "./fake-github.js";
 import { findingStore, klyroFiles } from "../src/context.js";
+import { IdentityStore } from "../src/identity/store.js";
 import { findingsFile, type LoggedFinding } from "../src/findings.js";
 import { promotedBody } from "../src/findings-promote.js";
 import { buildOpenApi } from "../src/web/api.js";
@@ -136,6 +137,9 @@ async function local(options: { actions?: boolean; real?: PortalActions } = {}) 
     port: 0,
     views: b.views,
     settings: b.settings,
+    identity: new IdentityStore(b.dir, b.clock),
+    identityCodes: new EnrollmentStore(join(b.dir, "identity", "enroll.json"), b.clock),
+    signInConfig: { signInOn: async () => false, remoteOn: async () => false },
     ...(options.actions !== false ? { actions, away } : {}),
   });
   closing.push(server);
