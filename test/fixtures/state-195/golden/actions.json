@@ -19,6 +19,6 @@
   },
   "startSession": {
     "threw": "Error",
-    "message": "git could not clone ZED/APP into <state>/repos/zed/app (delete that folder if a clone stopped partway, then start again): gh: not found"
+    "message": "git could not clone ZED/APP into <state>/repos/zed/app (delete that folder if a clone stopped partway, then start again): gh: not found; ZED/APP#11 is ready again"
   }
 }

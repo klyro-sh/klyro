@@ -1,4 +1,5 @@
-import { type ContextDeps, createClerk, createJanitor, createRestore, createRunner, createTrackService } from "../context.js";
+import { type ContextDeps, createClerk, createJanitor, createRestore, createRunner, createSessionService, createTrackService, eventBus, trackRegistry } from "../context.js";
+import type { SessionView } from "../sessions/service.js";
 import { formatJanitorReport, type JanitorReport } from "../janitor/janitor.js";
 import type { ClerkReport } from "./clerk.js";
 import type { RunnerOutcome } from "./runner.js";
@@ -84,6 +85,71 @@ export async function claimTicket(deps: ContextDeps, ref: TicketRef): Promise<{ 
     session: claimed.session,
     notes: claimed.notes,
   };
+}
+
+/**
+ * The registered track whose issue is the ticket's parent on GitHub, when it
+ * has one. A track named as it was before a repo moved does not match.
+ */
+export async function parentTrack(deps: ContextDeps, ref: TicketRef): Promise<TicketRef | undefined> {
+  const { parent } = await (await createTrackService(deps)).readTicket(ref);
+  if (parent === undefined) return undefined;
+  return (await trackRegistry(deps.paths).list()).find((entry) => sameTicket(entry.ref, parent))?.ref;
+}
+
+/**
+ * Starts a worker by hand (`klyro session start worker`, the page's Start
+ * session and Restart worker), outside the runner's checks. Without a named
+ * track it takes the registered track that is the ticket's parent, so
+ * `klyro worker ask` reaches that track's manager. A ticket still `ready`
+ * moves to `working` first, as the runner's claim does, so the clerk follows
+ * its PR, and the track hears `claimed`; a worker that does not start gives
+ * it back. A ticket that cannot be read is started as it is, with a note.
+ */
+export async function startWorkerByHand(
+  deps: ContextDeps,
+  ref: TicketRef,
+  options: { prompt?: string; track?: TicketRef } = {},
+): Promise<{ view: SessionView; track?: TicketRef; claimed: boolean; notes: string[] }> {
+  const name = formatTicketRef(ref);
+  const tracks = await createTrackService(deps);
+  const notes: string[] = [];
+  let track = options.track;
+  let ready = false;
+  try {
+    const { ticket, parent } = await tracks.readTicket(ref);
+    ready = !ticket.closed && ticket.status === "ready" && ticket.statusProblem === undefined;
+    if (track === undefined && parent !== undefined) {
+      track = (await trackRegistry(deps.paths).list()).find((entry) => sameTicket(entry.ref, parent))?.ref;
+      if (track === undefined) notes.push(`its parent ${formatTicketRef(parent)} is not a track here`);
+    }
+  } catch (error) {
+    notes.push(`${name} could not be read (${(error as Error).message}); its status is left as it is`);
+  }
+  if (track === undefined) notes.push(`no track: \`klyro worker ask\` in this worker reaches no manager; name one with --track <track>`);
+  if (ready) await tracks.setStatus(ref, "working", { from: ["ready"] });
+  let view: SessionView;
+  try {
+    view = await (await createSessionService(deps)).startWorker(ref, {
+      ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
+      ...(track !== undefined ? { track } : {}),
+    });
+  } catch (error) {
+    if (ready && error instanceof Error) {
+      // The error keeps its kind, so the page answers as before; its message says where the ticket is left.
+      error.message += await tracks.setStatus(ref, "ready", { from: ["working"] }).then(
+        () => `; ${name} is ready again`,
+        (e: unknown) => `; ${name} could not be set back to ready (${(e as Error).message}); fix its label`,
+      );
+    }
+    throw error;
+  }
+  if (ready && track !== undefined) {
+    await eventBus(deps)
+      .append(track, [{ type: "claimed", ticket: name, detail: `worker ${view.record.name} started by hand on ${name}` }])
+      .catch((e: unknown) => notes.push(`the claimed event could not be written (${(e as Error).message})`));
+  }
+  return { view, ...(track !== undefined ? { track } : {}), claimed: ready, notes };
 }
 
 /** One clerk run, then the janitor's sweep when it is due, as `klyro clerk` does. */

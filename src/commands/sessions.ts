@@ -16,6 +16,8 @@ import { activityText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import { COMPACT_DONE_LINE, compactWaitPending, readWait, recordWait, sendOnce, WAIT_KINDS, waitLock, type Wait, type WaitKind } from "../sessions/wait.js";
 import type { CommandIo } from "./tracks.js";
+import { parentTrack, startWorkerByHand } from "../pipeline/actions.js";
+import { safeText } from "../text.js";
 import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, type TicketRef } from "../refs.js";
 
 export interface SessionCommandIo extends CommandIo {
@@ -34,16 +36,24 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
     .command("start <role> <issue>")
     .description("Start a worker for a ticket (in its own git worktree) or a manager for a track")
     .option("--prompt <text>", "the first message, in place of the default")
-    .option("--track <issue>", "for a worker: the track its ticket belongs to, so `klyro worker ask` reaches its manager")
+    .option("--track <issue>", "for a worker: the track its ticket belongs to, so `klyro worker ask` reaches its manager (default: the registered track that is the ticket's parent)")
     .action(async (role: string, issue: string, options: { prompt?: string; track?: string }) => {
       if (role !== "manager" && role !== "worker") throw new Error(`role must be manager or worker, not "${role}"; \`klyro triage\` starts the triage session`);
       const ref = parseTicketRef(issue);
-      const svc = await service();
       const start = {
         ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
         ...(options.track !== undefined ? { track: parseTicketRef(options.track) } : {}),
       };
-      const started = (role as Role) === "worker" ? await svc.startWorker(ref, start) : await svc.startManager(ref, start);
+      let started: SessionView;
+      if ((role as Role) === "worker") {
+        const hand = await startWorkerByHand(deps, ref, start);
+        started = hand.view;
+        if (hand.claimed) print(`Moved ${formatTicketRef(ref)} from ready to working, so the clerk follows its PR.`);
+        if (hand.track !== undefined) print(`Its track is ${formatTicketRef(hand.track)}.`);
+        for (const note of hand.notes) print(`  ${safeText(note)}`);
+      } else {
+        started = await (await service()).startManager(ref, start);
+      }
       print(`Started ${started.record.name} in ${started.record.cwd}.`);
       print(`Watch it with \`klyro session attach ${started.record.name}\`; detach with Ctrl-b d.`);
       print("The first session in a repo stops at Claude Code's folder-trust prompt until you answer it there; `klyro session list` shows needs-trust.");
@@ -447,7 +457,8 @@ export async function workerFetch(deps: WorkerGitDeps): Promise<string> {
 
 /**
  * The track a worker's ticket belongs to: from the environment or the session
- * record the runner wrote, else the track whose events name the ticket.
+ * record the runner wrote, else the track whose events name the ticket, else
+ * the registered track that is the ticket's parent issue.
  */
 async function workerTrack(deps: ContextDeps, session: string, ticket: string): Promise<TicketRef> {
   const record = await new SessionRegistry(join(deps.paths.stateDir, "sessions.json")).get(session).catch(() => undefined);
@@ -459,5 +470,13 @@ async function workerTrack(deps: ContextDeps, session: string, ticket: string): 
     const events = await bus.read(entry.ref).catch(() => []);
     if (events.some((e) => e.ticket?.toLowerCase() === wanted)) return entry.ref;
   }
-  throw new Error(`no track here names ${ticket}; ask the owner to start this worker through the runner`);
+  // A worker started by hand on a ticket whose track has no event about it yet: its parent issue on GitHub.
+  let why = "";
+  try {
+    const parent = await parentTrack(deps, parseTicketRef(ticket));
+    if (parent !== undefined) return parent;
+  } catch (error) {
+    why = ` (its parent issue could not be read: ${(error as Error).message})`;
+  }
+  throw new Error(`no track here names ${ticket}${why}; ask the owner to start this worker through the runner`);
 }
