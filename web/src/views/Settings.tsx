@@ -6,8 +6,9 @@ import { useActions } from "../action-dialog";
 import { Badge, Card, EmptyState, ErrorState, LoadingState, type SelectOption, TextField, Toggle } from "../components";
 import { ago, api } from "../api";
 import { signWithPasskey } from "../passkey";
+import { signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
-import { AdminSections, signChange, useRemote } from "./Admin";
+import { AdminSections, useRemote } from "./Admin";
 import { Appearance } from "./Appearance";
 import { Roles } from "./Roles";
 import { AREAS } from "./settings/areas";
@@ -170,7 +171,7 @@ function ConfigRow({ setting, saved, defaults, nullable, field, apply }: { setti
       nullable={nullable}
       field={field}
       command={(value) => changeCommand(change(value))}
-      save={(value) => void apply(change(value))}
+      save={(value) => apply(change(value))}
     />
   );
 }
@@ -379,7 +380,7 @@ function TrackCard({ track, switches, defaults, open, apply }: { track: string; 
                   fallback={String(defaults.readyFloor)}
                   field={{ kind: "number" }}
                   command={(value) => changeCommand(floor(value))}
-                  save={(value) => void apply(floor(value))}
+                  save={(value) => apply(floor(value))}
                 />
               )}
             </div>

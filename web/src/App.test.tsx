@@ -1224,6 +1224,22 @@ describe("Settings roles: runtimes", () => {
     ]);
   });
 
+  it("keeps Save off while a change is being sent, so a second click cannot send it again", async () => {
+    let answer: (value: unknown) => void = () => {};
+    routes["POST /api/admin/config"] = () => new Promise((resolve) => (answer = resolve));
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    render(<App />);
+    const manager = await screen.findByLabelText("Manager runtime");
+    fireEvent.change(manager, { target: { value: "second" } });
+    const save = within(manager.closest("[data-setting]") as HTMLElement).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    await act(async () => fireEvent.click(save));
+    expect(save.disabled).toBe(true);
+    await act(async () => fireEvent.click(save));
+    expect(adminCalls().filter((c) => c.path === "/api/admin/config")).toHaveLength(1);
+    await act(async () => answer({ command: "klyro config set sessions.manager.runtime second", config: {} }));
+    expect(save.disabled).toBe(false);
+  });
+
   it("posts nothing when the owner declines", async () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);

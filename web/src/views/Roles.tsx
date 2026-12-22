@@ -5,8 +5,8 @@ import { configChangeSigned, configCommand } from "../../../src/web/shared-admin
 import { api } from "../api";
 import { Badge, Button, Card, ErrorState, TextField } from "../components";
 import { signWithPasskey } from "../passkey";
+import { saveConfig } from "../signed-config";
 import { usePoll } from "../usePoll";
-import { saveConfig } from "./Admin";
 import { type Apply, type Defaults, RoleSettings } from "./Settings";
 import { DraftRow, useDraft } from "./settings/SettingRow";
 
@@ -100,7 +100,7 @@ export function Roles({ settings, defaults, apply }: { settings: WebSettings; de
                     configured={sessionValues[name].runtime}
                     fallbackText={name === "triage" ? `The manager's (${settings.manager.choices.runtime})` : `Default (${runtimes.default})`}
                     ids={runtimes.ids}
-                    save={(key, value) => void saveRuntime(key, value, view.passkey)}
+                    save={(key, value) => saveRuntime(key, value, view.passkey)}
                   />
                 )}
                 <RoleSettings role={name} values={sessionValues[name]} defaults={defaults} apply={apply} />
@@ -120,7 +120,7 @@ export function Roles({ settings, defaults, apply }: { settings: WebSettings; de
                 configured={runtimes.blindPick}
                 fallbackText={`Default (${runtimes.default})`}
                 ids={runtimes.ids}
-                save={(key, value) => void saveRuntime(key, value, view.passkey)}
+                save={(key, value) => saveRuntime(key, value, view.passkey)}
               />
             </div>
           </details>
@@ -164,7 +164,7 @@ function RoleSummary({ name, says, edited }: { name: string; says: readonly stri
  * with the passkey and refuses before one exists; DraftRow asks the catalogue's
  * confirm first.
  */
-function RuntimeRow({ setting, configured, fallbackText, ids, save }: { setting: string; configured: string | null; fallbackText: string; ids: readonly string[]; save: (key: string, value: string) => void }) {
+function RuntimeRow({ setting, configured, fallbackText, ids, save }: { setting: string; configured: string | null; fallbackText: string; ids: readonly string[]; save: (key: string, value: string) => Promise<void> }) {
   return (
     <DraftRow
       setting={setting}
@@ -189,7 +189,7 @@ function AgentModel({ role, save }: { role: RoleView; save: (change: Extract<Rol
       fallback="default"
       field={{ kind: "select", options: [{ value: "default", label: `As shipped (${role.shippedModel ?? "default"})` }, ...role.choices.models.map((m) => ({ value: m, label: m }))] }}
       command={(value) => roleCommand(change(value))}
-      save={(value) => void save(change(value))}
+      save={(value) => save(change(value))}
     />
   );
 }
