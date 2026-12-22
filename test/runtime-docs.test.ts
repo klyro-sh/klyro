@@ -153,6 +153,12 @@ const VERSION = MIN_CLAUDE_VERSION.join(".");
 const INSTALL_LINK = /https:\S+/.exec(CLAUDE_INSTALL_HINT)?.[0] ?? "no link in CLAUDE_INSTALL_HINT";
 const SIGN_IN = [CLAUDE_CODE_DEFAULTS.command, ...CLAUDE_SIGN_IN_ARGS].join(" ");
 
+/** The start of each setting's row in the Settings table: its name and its default. */
+const DEFAULT_ROWS = Object.entries(CLAUDE_CODE_DEFAULTS).map(([setting, value]) => `| \`${setting}\` | \`${String(value)}\` |`);
+
+/** The settings whose row is missing or gives another default than the source. */
+const defaultProblems = (text: string) => DEFAULT_ROWS.filter((row) => !text.split("\n").some((line) => line.startsWith(row)));
+
 /** The values from the source and the warnings that Claude Code's page leaves out. */
 function claudePageProblems(text: string): string[] {
   return [...missingTokens(text, [VERSION, SIGN_IN, '"plugin": false', ...PERMISSION_MODES]), ...(links(text).includes(INSTALL_LINK) ? [] : [INSTALL_LINK])];
@@ -291,6 +297,15 @@ describe("the values in docs/runtimes/claude-code.md", () => {
 
   it.each([VERSION, SIGN_IN, '"plugin": false', ...PERMISSION_MODES])("fails without `%s`", (name) => {
     expect(claudePageProblems(change(claudePage, `\`${name}\``, "it"))).toEqual([name]);
+  });
+
+  it("give each setting the source's default", () => {
+    expect(DEFAULT_ROWS).toHaveLength(3);
+    expect(defaultProblems(claudePage)).toEqual([]);
+  });
+
+  it.each(DEFAULT_ROWS)("fails on another default than %s", (row) => {
+    expect(defaultProblems(change(claudePage, row, row.replace(/`[^`]*` \|$/, "`other` |")))).toEqual([row]);
   });
 
   it("fails without the install link", () => {
