@@ -20,7 +20,7 @@ export function safeText(text: string): string {
   return text.replace(UNSAFE, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
-/** `text` for a cell of a Markdown table: `safeText`, with `\\` and `|` escaped. */
+/** `text` for a cell of a Markdown table: `safeText`, with `\` and `|` escaped. */
 export function tableText(text: string): string {
   return safeText(text.replaceAll("\\", "\\\\").replaceAll("|", "\\|"));
 }
