@@ -57,7 +57,7 @@ export async function runGuardHook(
       event.outsideSandbox
         ? "Klyro sessions never run a command outside the sandbox; run it inside, or ask your manager if it cannot work there."
         : guardBash(command, env.KLYRO_ROLE, context);
-    if (reason === undefined) reason = proveLockReason(env, context, () => WORKTREE_GIT.test(command));
+    if (reason === undefined) reason = proveLockReason(env, context, () => changesWorktree(command));
     if (reason === undefined) reason = await budgetReason(command, env, stateDir, configDir, now, loadBudget);
     if (reason === undefined) recordGhCalls(command, env, stateDir, now);
   } else if (event.tool === "read" || event.tool === "write") {
@@ -107,11 +107,25 @@ function recordGhCalls(command: string, env: Env, stateDir: string, now: () => n
 }
 
 /**
- * A git command that changes the worktree, the index or HEAD: the first word
- * after `git` and its global options (`-C dir`, `-c k=v`, `--flag`).
+ * `git`, its global options (`-C dir`, `-c k=v`, `--flag`) and the first word
+ * after them. Each option matches one alternative only, and everything after
+ * `git` is optional, so a match never backtracks through the options.
  */
-export const WORKTREE_GIT =
-  /(?:^|[\s;&|(`])git(?:\s+-[Cc]\s+\S+|\s+--?[A-Za-z][\w-]*(?:=\S+)?)*\s+(?:add|am|apply|checkout|cherry-pick|clean|commit|merge|mv|pull|rebase|reset|restore|revert|rm|stash|switch)(?=[\s;&|)`]|$)/;
+const GIT_SUBCOMMAND =
+  /(?:^|[\s;&|(`])git(?:\s+-[Cc]\s+\S+|\s+-[ABD-Zabd-z][\w-]*(?:=\S+)?|\s+--[A-Za-z][\w-]*(?:=\S+)?)*(?:\s+(?!git\s)([^\s;&|)`]+))?/g;
+
+const WORKTREE_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "add", "am", "apply", "checkout", "cherry-pick", "clean", "commit", "merge", "mv", "pull",
+  "rebase", "reset", "restore", "revert", "rm", "stash", "switch",
+]);
+
+/** Whether a command runs a git command that changes the worktree, the index or HEAD. */
+export function changesWorktree(command: string): boolean {
+  for (const [, subcommand] of command.matchAll(GIT_SUBCOMMAND)) {
+    if (subcommand !== undefined && WORKTREE_SUBCOMMANDS.has(subcommand)) return true;
+  }
+  return false;
+}
 
 /**
  * Why a worker's edit or git command waits for `klyro prove`, or undefined.
@@ -135,7 +149,7 @@ export function proveLockReason(
     const journal = find(root);
     if (journal === undefined) return undefined;
     return journal.running
-      ? `klyro prove is running in this worktree (pid ${journal.pid}): it has put your non-test files back to the merge base and restores them when it ends. Wait for its completion notice before you edit, commit or check out anything.`
+      ? `klyro prove is running in this worktree (pid ${journal.pid}): it has put your non-test files back to the merge base and restores them when it ends. Wait for its completion notice before you edit, commit or check out anything. If no notice comes, run \`klyro prove --restore\`: it changes nothing while that process runs, and says what to do if prove is gone.`
       : "A stopped klyro prove left your non-test files reverted to the merge base. Run `klyro prove --restore` before you edit, commit or check out anything.";
   } catch {
     return undefined;

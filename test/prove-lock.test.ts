@@ -3,11 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runProcess } from "../src/exec.js";
-import { proveLockReason, runGuardHook, WORKTREE_GIT } from "../src/plugin/guard-hook.js";
+import { changesWorktree, proveLockReason, runGuardHook } from "../src/plugin/guard-hook.js";
 import { JOURNAL_NAME, proveInWorktree } from "../src/quality/journal.js";
 
 const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
-const DEAD = 999_999;
+
+// Above the highest pid either system gives (99,998 on macOS, 4,194,303 on Linux), so it is never in use.
+const DEAD = 4_194_305;
 
 let root = "";
 let clone = "";
@@ -55,12 +57,22 @@ describe("the guard while klyro prove runs", () => {
       "git switch -c x; true",
       "git cherry-pick abc",
       "git pull",
+      "git -p --git-dir=/w/.git -c a=b -C /w commit",
+      "git status; git commit -m x",
+      "cd git\ngit commit -m x",
     ]) {
-      expect(WORKTREE_GIT.test(command), command).toBe(true);
+      expect(changesWorktree(command), command).toBe(true);
     }
     for (const command of ["git status", "git log --grep commit", "git diff HEAD", "git show HEAD:add", "klyro prove --restore", "gitx commit", "git rev-parse HEAD", "klyro worker push"]) {
-      expect(WORKTREE_GIT.test(command), command).toBe(false);
+      expect(changesWorktree(command), command).toBe(false);
     }
+  });
+
+  it("reads a long run of git options in linear time", () => {
+    // Exponential when an option can match in two ways: `-C -A=!` as `-C <dir>`, or as two flags.
+    expect(changesWorktree(`git${" -C -A=!".repeat(20_000)}`)).toBe(false);
+    expect(changesWorktree("git -C ".repeat(20_000))).toBe(false);
+    expect(changesWorktree(`git${" -C -A=!".repeat(20_000)} commit`)).toBe(true);
   });
 
   it("refuses a worker's edit in the worktree and a git command that changes it while prove runs", async () => {
@@ -69,6 +81,8 @@ describe("the guard while klyro prove runs", () => {
       const commit = await bash("git commit -qm docs");
       expect(denied(commit)).toBe(true);
       expect(commit).toContain(`klyro prove is running in this worktree (pid ${process.pid})`);
+      // A reused pid reads as running, so the way out is named here too.
+      expect(commit).toContain("klyro prove --restore");
       expect(denied(await bash("cd sub && git add docs/a.md"))).toBe(true);
       for (const tool of ["Edit", "Write", "MultiEdit"]) {
         expect(denied(await file(tool, join(worktree, "docs", "a.md"))), tool).toBe(true);
