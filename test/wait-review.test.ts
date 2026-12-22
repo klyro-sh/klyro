@@ -13,6 +13,10 @@ import {
   WAIT_SLOW_AFTER_MS,
   WAIT_SLOW_POLL_MS,
   WAIT_TIMEOUT_MS,
+  TOLD_LIMIT,
+  addTold,
+  readTold,
+  toldFile,
   waitBudget,
   waitForReview,
   waitOutcomeText,
@@ -23,7 +27,7 @@ import { readReviewSnapshot } from "../src/github/pulls.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import type { CodeHost } from "../src/codehost/codehost.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
 
 const HEAD = "a".repeat(40);
@@ -78,6 +82,35 @@ describe("waitForReview", () => {
     const clock = new FakeClock();
     const outcome = await waitForReview({ read: reads(snap({ reviews: [before] }), snap({ reviews: [before, stale] })).read, clock, timeoutMs: 5 * WAIT_POLL_MS });
     expect(outcome.kind).toBe("timeout");
+  });
+
+  it("counts a changes-requested review already on the head that no earlier wait printed, after one more read", async () => {
+    const comment = review("r0");
+    const asked = review("r1", { state: "CHANGES_REQUESTED" });
+    const standing = snap({ reviews: [comment, asked] });
+    const { read, calls } = reads(standing);
+    const clock = new FakeClock();
+    const outcome = await waitForReview({ read, clock });
+    expect(outcome.kind).toBe("reviewed");
+    expect(outcome.kind === "reviewed" ? outcome.fresh.map((r) => r.id) : []).toEqual(["r1"]);
+    expect(calls.count).toBe(2);
+    expect(clock.sleeps).toEqual([WAIT_POLL_MS]);
+  });
+
+  it("waits on as before when an earlier wait printed the standing review, or it is on an older head", async () => {
+    const asked = review("r1", { state: "CHANGES_REQUESTED" });
+    const told = await waitForReview({ read: reads(snap({ reviews: [asked] })).read, clock: new FakeClock(), timeoutMs: 3 * WAIT_POLL_MS, told: new Set(["r1"]) });
+    expect(told.kind).toBe("timeout");
+    const older = await waitForReview({ read: reads(snap({ reviews: [review("r2", { state: "CHANGES_REQUESTED", commit: NEXT })] })).read, clock: new FakeClock(), timeoutMs: 3 * WAIT_POLL_MS });
+    expect(older.kind).toBe("timeout");
+  });
+
+  it("still waits for the head's checks after a standing review", async () => {
+    const asked = review("r1", { state: "CHANGES_REQUESTED" });
+    const clock = new FakeClock();
+    const outcome = await waitForReview({ read: reads(snap({ reviews: [asked], checks: "pending" }), snap({ reviews: [asked], checks: "pending" }), snap({ reviews: [asked] })).read, clock });
+    expect(outcome.kind).toBe("reviewed");
+    expect(clock.sleeps).toEqual([WAIT_POLL_MS, WAIT_POLL_MS]);
   });
 
   it("counts a review on a head pushed while it waits", async () => {
@@ -160,6 +193,26 @@ describe("waitForReview", () => {
     expect(clock.sleeps).toEqual([...Array<number>(10).fill(WAIT_POLL_MS), WAIT_SLOW_POLL_MS, WAIT_SLOW_POLL_MS, 60_000]);
     expect(clock.sleeps.reduce((a, b) => a + b, 0)).toBe(15 * 60_000);
     expect(calls.count).toBe(1 + 13);
+  });
+});
+
+describe("the reviews a session's waits printed", () => {
+  it("reads none from a missing or broken file, and keeps only changes-requested ids, newest TOLD_LIMIT", async () => {
+    const dir = await tempDir();
+    expect(await readTold(dir, "w")).toEqual(new Set());
+    await addTold(dir, "w", new Set(), [review("c"), review("x", { state: "CHANGES_REQUESTED" })]);
+    expect(await readTold(dir, "w")).toEqual(new Set(["x"]));
+    const many = new Set(Array.from({ length: TOLD_LIMIT }, (_, i) => `old${i}`));
+    await addTold(dir, "w", many, [review("y", { state: "CHANGES_REQUESTED" })]);
+    const kept = await readTold(dir, "w");
+    expect(kept.size).toBe(TOLD_LIMIT);
+    expect(kept.has("y") && !kept.has("old0")).toBe(true);
+    writeFileSync(toldFile(dir, "w"), "{not json");
+    expect(await readTold(dir, "w")).toEqual(new Set());
+  });
+
+  it("never uses a name that is not a session's as a path", async () => {
+    await expect(readTold("/s", "../../etc")).rejects.toThrow(/not a Klyro session name/);
   });
 });
 

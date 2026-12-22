@@ -1,5 +1,8 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
 import { type Clock, systemClock } from "../clock.js";
+import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import type { CodeHost, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
 import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-guard.js";
@@ -7,6 +10,7 @@ import { getLinked } from "../github/linked-cache.js";
 import { githubParts } from "../github/refs.js";
 import { type ChangeRef, changeRepoKey, formatChangeRef, formatTicketRef, parseTicketRef, sameTicket, ticketRepoKey } from "../refs.js";
 import { Refusal } from "../refusal.js";
+import { sessionDir } from "./activity.js";
 import { SessionRegistry } from "./registry.js";
 
 export type { HeadChecks, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
@@ -55,6 +59,12 @@ export interface WaitDeps {
    * answer sleeps until BUDGET_RESET_SLACK_MS past the reset, never past the timeout.
    */
   readonly budget?: () => BudgetAnswer | Promise<BudgetAnswer>;
+  /**
+   * The ids of the changes-requested reviews an earlier wait of this session
+   * already printed. A changes-requested review on the head that is not among
+   * them counts as new even though it was there when the wait began.
+   */
+  readonly told?: ReadonlySet<string>;
 }
 
 type BudgetAnswer = { readonly resource: string; readonly reset: number } | undefined;
@@ -90,7 +100,9 @@ export function waitBudget(stateDir: string, clock: Clock, percent: number, writ
  * PR's current head and the head's checks are done. A review counts once two
  * reads in a row show the same reviews, since a reviewer may post several at
  * once. A new head while waiting starts the count again for that head. A PR
- * already approved on its head ends the wait at once.
+ * already approved on its head ends the wait at once. A changes-requested
+ * review already on the head that no earlier wait printed (`told`) counts as
+ * new: the reviewer can answer a push before the worker starts its wait.
  */
 export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
   const timeoutMs = deps.timeoutMs ?? WAIT_TIMEOUT_MS;
@@ -101,10 +113,15 @@ export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
   if (snapshot.state !== "open") return { kind: snapshot.state, snapshot };
   if (approvedOnHead(snapshot)) return { kind: "approved", snapshot };
   if (ended) return { kind: "timeout", snapshot };
-  // Reviews there before the wait began never count; a reviewer's later ones on the same head do.
-  const before = new Set(snapshot.reviews.map((r) => r.id));
-  let previous: string | undefined;
-  let landedAt: number | undefined;
+  // Reviews there before the wait began never count, except a changes-requested one on the head that no
+  // earlier wait printed; a reviewer's later ones on the same head do.
+  const told = deps.told ?? new Set<string>();
+  const standing = (r: SeenReview) => r.state === "CHANGES_REQUESTED" && r.commit === snapshot.headSha && !told.has(r.id);
+  const before = new Set(snapshot.reviews.filter((r) => !standing(r)).map((r) => r.id));
+  const first = freshOnHead(snapshot, before);
+  // The first read counts as the first of the two reads that settle a standing review.
+  let previous: string | undefined = first.length > 0 ? reviewsKey(snapshot.headSha, first) : undefined;
+  let landedAt: number | undefined = first.length > 0 ? start : undefined;
   let failures = 0;
   for (;;) {
     const elapsed = deps.clock.now() - start;
@@ -121,14 +138,14 @@ export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
       continue;
     }
     if (snapshot.state !== "open") return { kind: snapshot.state, snapshot };
-    const fresh = snapshot.reviews.filter((r) => !before.has(r.id) && r.commit === snapshot.headSha);
+    const fresh = freshOnHead(snapshot, before);
     if (fresh.length === 0) {
       previous = undefined;
       landedAt = undefined;
       continue;
     }
     landedAt ??= deps.clock.now();
-    const key = `${snapshot.headSha}:${fresh.map((r) => r.id).join(",")}`;
+    const key = reviewsKey(snapshot.headSha, fresh);
     const settled = key === previous;
     previous = key;
     if (!settled) continue;
@@ -149,6 +166,43 @@ async function sleptPastTimeout(deps: WaitDeps, start: number, timeoutMs: number
   const until = Math.min(low.reset * 1000 + BUDGET_RESET_SLACK_MS, start + timeoutMs);
   if (until > now) await deps.clock.sleep(until - now);
   return deps.clock.now() - start >= timeoutMs;
+}
+
+function freshOnHead(snapshot: ReviewSnapshot, before: ReadonlySet<string>): SeenReview[] {
+  return snapshot.reviews.filter((r) => !before.has(r.id) && r.commit === snapshot.headSha);
+}
+
+function reviewsKey(head: string, reviews: readonly SeenReview[]): string {
+  return `${head}:${reviews.map((r) => r.id).join(",")}`;
+}
+
+/** The most review ids `review-told.json` keeps; the oldest go first. */
+export const TOLD_LIMIT = 200;
+
+const toldSchema = z.object({ version: z.literal(1), ids: z.array(z.string().max(200)).max(TOLD_LIMIT) });
+
+/** `sessions/<session>/review-told.json`: the changes-requested reviews this session's waits printed. */
+export function toldFile(stateDir: string, session: string): string {
+  return join(sessionDir(stateDir, session), "review-told.json");
+}
+
+/** The changes-requested reviews earlier waits of this session printed; a missing or invalid file reads as none. */
+export async function readTold(stateDir: string, session: string): Promise<Set<string>> {
+  try {
+    const parsed = toldSchema.safeParse(JSON.parse(await readFile(toldFile(stateDir, session), "utf8")));
+    return new Set(parsed.success ? parsed.data.ids : []);
+  } catch (error) {
+    if (isNotFound(error) || error instanceof SyntaxError) return new Set();
+    throw error;
+  }
+}
+
+/** Adds the changes-requested reviews a wait printed, keeping the newest TOLD_LIMIT ids. */
+export async function addTold(stateDir: string, session: string, told: ReadonlySet<string>, reviews: readonly SeenReview[]): Promise<void> {
+  const added = reviews.filter((r) => r.state === "CHANGES_REQUESTED" && !told.has(r.id)).map((r) => r.id);
+  if (added.length === 0) return;
+  const ids = [...told, ...added].slice(-TOLD_LIMIT);
+  await writeFileAtomic(toldFile(stateDir, session), `${JSON.stringify({ version: 1, ids })}\n`);
 }
 
 function approvedOnHead(snapshot: ReviewSnapshot): boolean {

@@ -3,7 +3,7 @@ import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { repoAccess } from "../codehost/access.js";
 import { type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, signInCodeHosts, trackRegistry } from "../context.js";
-import { WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
+import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
 import { reportResult } from "../sessions/report.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
@@ -281,7 +281,12 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       const clock = deps.clock ?? systemClock;
       const { config } = await loadConfig(deps.paths.configFile);
       const budget = waitBudget(deps.paths.stateDir, clock, config.github.budgetGuardPercent, (line) => process.stderr.write(line));
-      const outcome = await waitForReview({ read: () => host.readReview(pr), clock, timeoutMs: minutes * 60_000, budget });
+      // workerOpenPull refused anything but a worker session, so KLYRO_SESSION names one.
+      const session = deps.env.KLYRO_SESSION ?? "";
+      const told = await readTold(deps.paths.stateDir, session).catch(() => new Set<string>());
+      const outcome = await waitForReview({ read: () => host.readReview(pr), clock, timeoutMs: minutes * 60_000, budget, told });
+      // Best effort: a review not marked as told wakes the next wait on the same head once more, nothing worse.
+      if (outcome.kind === "reviewed") await addTold(deps.paths.stateDir, session, told, outcome.fresh).catch(() => undefined);
       const text = waitOutcomeText(pr, outcome);
       // A timeout exits non-zero, so the worker can tell it from a review that landed.
       if (outcome.kind === "timeout") throw new Refusal(text);
