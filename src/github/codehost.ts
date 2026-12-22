@@ -1,4 +1,4 @@
-import type { BranchProtection, ChangeRead, CiRun, CodeHost, FindingThreadsRead, LinkedPull, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeRead, CiRun, CodeHost, FindingThreadsRead, LinkedChange, LinkedPull, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
 import type { PullFile } from "../pipeline/dependencies.js";
@@ -8,6 +8,7 @@ import { createGitHubClient, fetchTokenAccess, fetchViewer, type GitHubClient, t
 import { readBranchProtection } from "./protection.js";
 import {
   fetchFindingThreads,
+  fetchLinkedChanges,
   fetchLinkedPulls,
   fetchPullFiles,
   postPullComment,
@@ -57,6 +58,10 @@ export class GitHubCodeHost implements CodeHost {
 
   changesClosing(ticket: TicketRef, options?: { checksApp?: number | null }): Promise<LinkedPull[]> {
     return fetchLinkedPulls(this.client, ticket, options);
+  }
+
+  changesClosingEach(tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<LinkedChange[]>>> {
+    return fetchLinkedChanges(this.client, tickets);
   }
 
   readChange(change: ChangeRef): Promise<ChangeRead> {

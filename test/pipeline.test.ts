@@ -9,7 +9,7 @@ import { clerkScreens, createClerk } from "../src/context.js";
 import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue } from "../src/github/issues.js";
-import { fetchLinkedPulls, fetchPullFiles, readPull, squashMerge } from "../src/github/pulls.js";
+import { fetchLinkedChanges, fetchLinkedPulls, fetchPullFiles, readPull, squashMerge } from "../src/github/pulls.js";
 import { getLinked } from "../src/github/linked-cache.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { createTrackers } from "../src/tracker/registry.js";
@@ -252,13 +252,13 @@ async function world(
         if (flight.failTracks.has(formatTicketRef(ref))) throw new Error("Could not resolve to an Issue");
         return tracks.read(ref);
       },
-      readBrief: (ref) => tracks.readBrief(ref),
+      readBriefs: (refs) => tracks.readBriefs(refs),
     },
     registry,
     pulls: {
-      linked: (t) => {
-        flight.linked.push(formatTicketRef(t));
-        return fetchLinkedPulls(client, t);
+      linked: (tickets) => {
+        flight.linked.push(...tickets.map(formatTicketRef));
+        return fetchLinkedChanges(client, tickets);
       },
       files: async (p) => {
         if (flight.filesError !== undefined) throw flight.filesError;

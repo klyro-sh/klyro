@@ -2,8 +2,9 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import type { GitHubClient } from "../src/github/client.js";
-import { fetchPullFiles, type LinkedPull } from "../src/github/pulls.js";
+import { createGitHubClient, type GitHubClient } from "../src/github/client.js";
+import { fetchIssueBrief, fetchIssueBriefs } from "../src/github/issues.js";
+import { fetchLinkedChanges, fetchLinkedPulls, fetchPullFiles, type LinkedPull } from "../src/github/pulls.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
@@ -13,7 +14,9 @@ import type { Ticket, Track } from "../src/tickets/model.js";
 import { formatGitHubRef, githubParts } from "../src/github/refs.js";
 import { type ChangeRef, parseChangeRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import type { TicketStatus } from "../src/tickets/status.js";
+import { TicketNotFoundError } from "../src/tracker/tracker.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
+import type { BriefRead } from "../src/tracks/service.js";
 import type { TrackEntry } from "../src/tracks/registry.js";
 import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
 import { FakeGitHub } from "./fake-github.js";
@@ -103,6 +106,50 @@ describe("fetchPullFiles", () => {
   });
 });
 
+describe("batched reads", () => {
+  const refs = (...numbers: number[]) => numbers.map((n) => parseTicketRef(`o/r#${n}`));
+  const clientOf = (gh: FakeGitHub) => createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
+
+  it("gives each ticket what the single reads give it, in the order asked", async () => {
+    const gh = new FakeGitHub();
+    gh.addIssue("o/r#10", { body: "ten", labels: ["klyro:ready"] });
+    gh.addIssue("o/r#11", { body: "eleven", labels: ["klyro:working"] });
+    gh.issue("o/r#11").lastEditedBy = "mallory";
+    gh.addPull("o/r#30", { closes: ["o/r#11"], state: "CLOSED" });
+    gh.addPull("o/r#31", { closes: ["o/r#11"], state: "MERGED" });
+    gh.addPull("o/r#32", { closes: ["o/r#11"], isDraft: true });
+    gh.addPull("o/r#33", { closes: ["o/r#11"], author: "stranger" });
+    const client = clientOf(gh);
+    const [eleven, missing, ten] = refs(11, 99, 10) as [TicketRef, TicketRef, TicketRef];
+
+    const briefs = await fetchIssueBriefs(client, [eleven, missing, ten]);
+    expect(briefs[0]).toEqual({ status: "fulfilled", value: await fetchIssueBrief(client, eleven) });
+    expect(briefs[0]).toMatchObject({ value: { editor: "mallory" } });
+    expect(briefs[1]).toMatchObject({ status: "rejected", reason: expect.any(TicketNotFoundError) as unknown });
+    expect(briefs[2]).toEqual({ status: "fulfilled", value: await fetchIssueBrief(client, ten) });
+
+    const linked = await fetchLinkedChanges(client, [eleven, missing, ten]);
+    const single = (await fetchLinkedPulls(client, eleven)).map(({ ref, state, draft, author }) => ({ ref, state, draft, author }));
+    expect(single.map((p) => p.state)).toEqual(["open", "open", "merged", "closed"]);
+    expect(linked[0]).toEqual({ status: "fulfilled", value: single });
+    expect(linked[1]?.status).toBe("rejected");
+    expect(linked[2]).toEqual({ status: "fulfilled", value: [] });
+  });
+
+  it("fails every ticket of a request GitHub refuses, and asks nothing for no tickets", async () => {
+    const gh = new FakeGitHub();
+    gh.addIssue("o/r#10");
+    gh.addIssue("o/r#11");
+    const client = clientOf(gh);
+    expect(await fetchIssueBriefs(client, [])).toEqual([]);
+    expect(gh.requests).toEqual([]);
+    gh.failIssueBrief = true;
+    const read = await fetchIssueBriefs(client, refs(10, 11));
+    expect(read.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    expect(String((read[0] as PromiseRejectedResult).reason)).toContain("Resource not accessible");
+  });
+});
+
 // ---------------------------------------------------------------------------
 // The checker, over in-memory GitHub
 
@@ -136,6 +183,7 @@ class World {
   viewer: string | Error = "owner";
   accepted: Awaited<ReturnType<OverlapDeps["accepted"]["read"]>> = { accepted: [] };
   readonly briefReads: string[] = [];
+  readonly linkedReads: string[] = [];
 
   track(ref: string, tickets: Ticket[], extra: { fresh?: boolean; fail?: boolean; paused?: boolean; closed?: boolean } = {}): this {
     this.tracks.push({ ref: parseTicketRef(ref), tickets, ...extra });
@@ -163,27 +211,31 @@ class World {
           const track: Track = { ref, title: "", url: "", closed: t.closed ?? false, labelled: true, tickets: t.tickets, ticketsTruncated: false, fetchedAt: "2026-12-10T10:00:00.000Z" };
           return { track, fresh: t.fresh ?? true };
         },
-        readBrief: async (ref) => {
-          this.briefReads.push(key(ref));
-          const b = this.briefs.get(key(ref));
-          if (b instanceof Error) throw b;
-          if (b === undefined || b === "none") return { status: "working" };
-          return { text: b.text, brief: parseBrief(b.text), review: b.untrusted === true ? "untrusted" : "current", status: "working" };
-        },
+        readBriefs: (refs) =>
+          Promise.allSettled(
+            refs.map(async (ref): Promise<BriefRead> => {
+              this.briefReads.push(key(ref));
+              const b = this.briefs.get(key(ref));
+              if (b instanceof Error) throw b;
+              if (b === undefined || b === "none") return { status: "working" };
+              return { text: b.text, brief: parseBrief(b.text), review: b.untrusted === true ? "untrusted" : "current", status: "working" };
+            }),
+          ),
       },
       pulls: {
         viewer: async () => {
           if (this.viewer instanceof Error) throw this.viewer;
           return this.viewer;
         },
-        linked: async (ref) => {
-          const list = this.pulls.get(key(ref));
-          if (list instanceof Error) throw list;
-          return (list ?? []).map(
-            (p) =>
-              ({ ref: parseChangeRef(p.ref), state: p.state ?? "open", draft: p.draft ?? false, author: p.author ?? "owner" }) as unknown as LinkedPull,
-          );
-        },
+        linked: (refs) =>
+          Promise.allSettled(
+            refs.map(async (ref) => {
+              this.linkedReads.push(key(ref));
+              const list = this.pulls.get(key(ref));
+              if (list instanceof Error) throw list;
+              return (list ?? []).map((p) => ({ ref: parseChangeRef(p.ref), state: p.state ?? "open", draft: p.draft ?? false, author: p.author ?? "owner" }));
+            }),
+          ),
         files: async (ref) => {
           const files = findPull(ref)?.files ?? [];
           if (files instanceof Error) throw files;
@@ -423,6 +475,27 @@ describe("OverlapChecker", () => {
     expect(pairs(report)).toEqual(["o/r#10 o/r#11", "o/r#10 o/r#12"]);
     expect(report.overlaps[0]?.a).toEqual({ ref: "o/r#10", status: "new" });
   });
+
+  it("reads only the draft's own repo for a draft brief", async () => {
+    const w = new World()
+      .track("o/r#1", [ticket("o/r#10", "new"), ticket("O/R#11", "ready")])
+      .track("x/y#1", [ticket("x/y#11", "ready")])
+      .brief("o/r#11", naming("src/a.ts"))
+      .brief("x/y#11", naming("src/a.ts"));
+    expect(pairs(await w.check({ draft: { ticket: ticket("o/r#10", "new"), files: ["src/a.ts"] } }))).toEqual(["o/r#10 O/R#11"]);
+    expect(w.linkedReads).toEqual(["o/r#11"]);
+    expect(w.briefReads).toEqual(["o/r#11"]);
+  });
+
+  it("falls back to the brief of a PR whose files cannot be read, reading it once", async () => {
+    const w = new World()
+      .track("o/r#1", [ticket("o/r#10", "working"), ticket("o/r#11", "ready")])
+      .pull("o/r#10", { ref: "o/r#30", files: new Error("502") })
+      .brief("o/r#10", naming("src/a.ts"))
+      .brief("o/r#11", naming("src/a.ts"));
+    expect(pairs(await w.check())).toEqual(["o/r#10 o/r#11"]);
+    expect(w.briefReads).toEqual(["o/r#11", "o/r#10"]);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -498,6 +571,24 @@ describe("klyro overlaps", () => {
     gh.issue("o/r#14").blockedBy = ["o/r#10"];
     out = await klyro("overlaps");
     expect(out).toContain("o/r#11 (working, o/r#30) and o/r#14 (ready): src/a.ts\n");
+  });
+
+  it("reads 60 tickets in a few requests, and leaves out only the ones GitHub cannot read", async () => {
+    const { gh, klyro, track } = await setup();
+    const refs = Array.from({ length: 60 }, (_, i) => `o/r#${100 + i}`);
+    await track("o/r#1", refs.map((ref, i) => [ref, "ready", naming(`src/f${i}.ts`)]));
+    gh.issue("o/r#159").body = withBrief("", parseBrief(naming("src/f0.ts", "src/f1.ts")));
+    gh.failBatched.set("o/r#101", "Resource not accessible");
+    gh.requests.length = 0;
+    expect(await klyro("overlaps")).toBe(
+      "o/r#100 (ready) and o/r#159 (ready): src/f0.ts\n" +
+        "  o/r#101: its pull requests could not be read (Resource not accessible); its brief's files are compared\n" +
+        "  o/r#101: its brief could not be read (Resource not accessible)\n" +
+        "  o/r#101: neither its brief nor a pull request gives files to compare; it is left out\n",
+    );
+    const count = (operation: string) => gh.requests.filter((r) => r.operation === operation).length;
+    expect([count("KlyroLinkedChanges"), count("KlyroIssueBriefs")]).toEqual([3, 3]);
+    expect([count("KlyroLinkedPulls"), count("KlyroIssueBrief")]).toEqual([0, 0]);
   });
 
   it("prints JSON with every file", async () => {

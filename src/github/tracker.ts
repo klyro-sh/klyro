@@ -12,6 +12,7 @@ import {
   createNewIssue,
   createTicket,
   fetchIssueBrief,
+  fetchIssueBriefs,
   fetchIssueText,
   fetchResultComment,
   fetchTicket,
@@ -68,6 +69,14 @@ export class GitHubTracker implements Tracker {
   async readBrief(ref: TicketRef): Promise<TicketBrief> {
     const { labels, ...brief } = await fetchIssueBrief(this.client, ref);
     return { ...brief, status: readStatus(labels, brief.closed) };
+  }
+
+  async readBriefs(refs: readonly TicketRef[]): Promise<Array<PromiseSettledResult<TicketBrief>>> {
+    return (await fetchIssueBriefs(this.client, refs)).map((r) => {
+      if (r.status === "rejected") return r;
+      const { labels, ...brief } = r.value;
+      return { status: "fulfilled", value: { ...brief, status: readStatus(labels, brief.closed) } };
+    });
   }
 
   writeBody(ref: TicketRef, body: string): Promise<void> {
