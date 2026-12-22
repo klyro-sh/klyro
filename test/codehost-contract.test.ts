@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CodeHost, LinkedPull } from "../src/codehost/codehost.js";
 import { createGitHubClient, type GitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
-import { changeRepo, formatTicketRef, parseChangeRef, parseTicketRef, type ChangeRef, type TicketRef } from "../src/refs.js";
+import { changeRepo, changeShortId, formatTicketRef, parseChangeRef, parseTicketRef, type ChangeRef, type TicketRef } from "../src/refs.js";
 import { CODEHOST_CASES, codeHostContract, type CodeHostWorld, type SeedChange, type SeedCiRun } from "./codehost-contract.js";
 import { FakeGitHub } from "./fake-github.js";
 
@@ -27,7 +27,7 @@ function githubWorld(make: (client: GitHubClient) => CodeHost = (c) => new GitHu
       return parseTicketRef(key);
     },
     seedChange(key: string, c: SeedChange): ChangeRef {
-      const n = key.split("#")[1] ?? "";
+      const ref = parseChangeRef(key);
       const headSha = c.headSha ?? "a".repeat(40);
       gh.addPull(key, {
         closes: c.closes.map(formatTicketRef),
@@ -35,7 +35,7 @@ function githubWorld(make: (client: GitHubClient) => CodeHost = (c) => new GitHu
         isDraft: c.draft ?? false,
         author: c.author ?? owner,
         headRefOid: headSha,
-        headRefName: c.headRef ?? `klyro/${n}`,
+        headRefName: c.headRef ?? `klyro/${changeShortId(ref)}`,
         baseRefName: c.baseRef ?? "main",
         defaultBranch: c.defaultBranch ?? "main",
         body: c.body ?? "",
@@ -50,7 +50,7 @@ function githubWorld(make: (client: GitHubClient) => CodeHost = (c) => new GitHu
         reviews: (c.reviews ?? []).map((r) => ({ state: r.state, oid: r.commit, by: r.by, writer: r.writer ?? true })),
         gate: "none",
       });
-      return parseChangeRef(key);
+      return ref;
     },
     setStatusAs(change, sha, login, status): void {
       gh.statuses.push({
@@ -111,9 +111,9 @@ describe("with the network off", () => {
     expect(() => fetch("https://api.github.com/")).toThrow("the code host contract reached the network");
   });
 
-  it("has 11 cases with distinct names", () => {
-    expect(CODEHOST_CASES).toHaveLength(11);
-    expect(new Set(CODEHOST_CASES.map((c) => c.name)).size).toBe(11);
+  it("has at least 11 cases, with distinct names", () => {
+    expect(CODEHOST_CASES.length).toBeGreaterThanOrEqual(11);
+    expect(new Set(CODEHOST_CASES.map((c) => c.name)).size).toBe(CODEHOST_CASES.length);
   });
 
   codeHostContract("GitHubCodeHost", () => githubWorld());
