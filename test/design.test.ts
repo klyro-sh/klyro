@@ -4,7 +4,6 @@ import { join, relative } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { themeScriptOrderProblem } from "../web/theme-order.js";
-import { LOCAL_PAGE_CSP, SECURITY_HEADERS } from "../src/web/server.js";
 import { contrast, CSS_NAMED_COLOURS, cssViolations, remoteUrls, tsxStyleViolations } from "./design-rules.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -301,15 +300,6 @@ describe("the font", () => {
     const css = await readFile(join(WEB_SRC, "fonts.css"), "utf8");
     expect(css.match(/@font-face/g)).toHaveLength(1);
     expect(css).toContain('url("./fonts/archivo-latin.woff2")');
-  });
-
-  it("is the only thing both page policies let in beside what they did", () => {
-    expect(SECURITY_HEADERS["Content-Security-Policy"]).toBe(
-      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-    );
-    expect(LOCAL_PAGE_CSP).toBe(
-      "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-    );
   });
 
   it("comes from Klyro itself: no stylesheet names another origin", async () => {

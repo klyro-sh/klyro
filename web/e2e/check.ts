@@ -309,6 +309,9 @@ async function headerFits(browser: Browser): Promise<Array<{ theme: Theme; lines
 /**
  * Each kind of control's height before klyro-sh/klyro#448 raised buttons and fields, as this
  * check measured it on main in CI: the same on /design and /settings, at 360 and 1280px.
+ * They are measured, not worked out from the tokens, so that a token change that resizes a small
+ * control fails here. To update one after a change that is meant (a new Chrome, a new size), take
+ * the height the failed control-size line of CI's Web checks job prints for that kind.
  */
 const HEIGHT_BEFORE = {
   "small-button": 25.25,
