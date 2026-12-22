@@ -116,7 +116,7 @@ async function budgetReason(command: string, env: Env, stateDir: string, configD
   }
 }
 
-/** Counts the command's gh calls in the GitHub budget record, one line per subcommand. Never throws. */
+/** Counts the command's gh calls in the GitHub budget record, one line per subcommand. Never throws. Exported for its test only: call runGuardHook, which counts a command only once every check allowed it. */
 export function recordGhCalls(command: string, env: Env, stateDir: string, now: () => number): void {
   try {
     const counts = ghCallCounts(command);
