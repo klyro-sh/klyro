@@ -4332,6 +4332,38 @@ describe("clerk: the record of a merge that skipped a gate", () => {
     await expectRecorded(w, AUTO_LINE);
   });
 
+  it("posts no second comment when the run stops after the comment, before its last write", async () => {
+    const w = await settled({ autoMerge: "true" });
+    const real = w.state.write.bind(w.state);
+    // The record, its confirmation and the drop reach the disk; the run's last write does not.
+    let writes = 0;
+    const write = vi.spyOn(w.state, "write").mockImplementation(async (...args) => {
+      writes += 1;
+      if (writes > 3) throw new Error("killed");
+      return real(...args);
+    });
+    await expect(w.clerk().run()).rejects.toThrow("killed");
+    await expectRecorded(w, AUTO_LINE);
+    write.mockRestore();
+    await w.clerk().run();
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("notes a drop that cannot be saved at once, and goes on to the run's last write", async () => {
+    const w = await settled({ autoMerge: "true" });
+    const real = w.state.write.bind(w.state);
+    let writes = 0;
+    const write = vi.spyOn(w.state, "write").mockImplementation(async (...args) => {
+      writes += 1;
+      if (writes === 3) throw new Error("disk full");
+      return real(...args);
+    });
+    const report = await w.clerk().run();
+    write.mockRestore();
+    expect(report.notes).toContain(`${TRACK}: the posted gate records could not be saved as posted (disk full); saved again at the end of the run`);
+    await expectRecorded(w, AUTO_LINE);
+  });
+
   it("keeps the event in the outbox when it cannot be written, and still drops the posted record", async () => {
     const w = await settled({ autoMerge: "true" });
     const append = vi.spyOn(w.events, "append").mockRejectedValueOnce(new Error("disk full"));

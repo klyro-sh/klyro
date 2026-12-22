@@ -380,7 +380,7 @@ export class Clerk {
         // Kept in the outbox: the next run writes them before anything else.
         report.notes.push(`${name}: events could not be written (${(error as Error).message}); retried next run`);
       }
-      run.dropPostedRecords();
+      await run.dropPostedRecords();
       ciRuns.push(...run.ciRunsFound);
     }
     // A PR held, made a draft, retargeted or closed was not waiting on review this run:
@@ -796,9 +796,18 @@ export class TrackRun {
     }
   }
 
-  /** Forgets the gate records whose comment was posted; called once `flush` wrote their events or put them in the outbox. */
-  dropPostedRecords(): void {
+  /**
+   * Forgets the gate records whose comment was posted; called once `flush` wrote their events or put them in the outbox.
+   * Saved at once, so a stop later in the run does not make the next one post the comment again.
+   */
+  async dropPostedRecords(): Promise<void> {
+    if (this.postedRecords.length === 0) return;
     for (const key of this.postedRecords) delete this.state.gateRecords?.[key];
+    try {
+      await this.save();
+    } catch (error) {
+      this.report.notes.push(`${formatTicketRef(this.track)}: the posted gate records could not be saved as posted (${errorReason(error)}); saved again at the end of the run`);
+    }
   }
 
   /**
