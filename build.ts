@@ -403,9 +403,11 @@ class KlyroBuild extends Build {
           // Files an issue when a job of this run failed on main, or comments on
           // the open one. Not for a run someone cancelled: cancelled() is about the
           // whole run. A cancelled job counts here because a timeout reads as one.
-          // A job that never got a runner has not started this job so far; the
-          // target drops one if it does, and the clerk re-runs it
-          // (src/pipeline/macos-rerun.ts). Klyro's own repository only: a fork has no such track.
+          // A macOS job that got no runner does not make the run a cancelled one:
+          // GitHub ends it as a failure, so another job's failure is still
+          // reported. Alone it starts no report, not even under always(): it shows
+          // in `needs` as neither. If that changes, the target drops it; the clerk
+          // re-runs it (src/pipeline/macos-rerun.ts). Klyro's own repository only: a fork has no such track.
           id: "reportFailure",
           name: "Report a failed main",
           runsOn: "ubuntu-latest",
