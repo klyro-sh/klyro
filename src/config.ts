@@ -340,6 +340,12 @@ export const configSchema = z.strictObject({
         ]),
     })
     .prefault({}),
+  runner: z
+    .strictObject({
+      /** How often the scheduled runner looks for tickets to start. The job ticks every `RUNNER_TICK_MINUTES` (src/pipeline/runner-tick.ts), so a run starts at the first tick after this. */
+      intervalMinutes: z.number().int().min(5).max(60).default(15),
+    })
+    .prefault({}),
   updates: z
     .strictObject({
       /**

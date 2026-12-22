@@ -1,4 +1,5 @@
 import { AUTO_TICK_MINUTES } from "./web/shared.js";
+import { RUNNER_TICK_MINUTES } from "./pipeline/runner-tick.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import type { JobSpec, Scheduler } from "./platform/types.js";
 
@@ -13,8 +14,9 @@ export interface InstallDeps {
 }
 
 /** Scheduled jobs, with how often they run (SPEC "Components"); one without an interval is kept running. */
-export const JOBS: ReadonlyArray<{ readonly name: string; readonly args: readonly string[] } & Pick<JobSpec, "intervalSeconds" | "priority">> = [
-  { name: "runner", args: ["runner"], intervalSeconds: 15 * 60 },
+export const JOBS: ReadonlyArray<{ readonly name: string; readonly args: readonly string[]; /** The setting that says at which ticks it acts, for a job that ticks more often than it acts. */ readonly setting?: string } & Pick<JobSpec, "intervalSeconds" | "priority">> = [
+  // Each tick runs only when one is due (runner.intervalMinutes).
+  { name: "runner", args: ["runner", "--scheduled"], intervalSeconds: RUNNER_TICK_MINUTES * 60, setting: "runner.intervalMinutes" },
   { name: "clerk", args: ["clerk"], intervalSeconds: 10 * 60 },
   { name: "inbox", args: ["inbox", "serve"], priority: "interactive" },
   // Each step does its work only once a day (the scorecard once a week).
@@ -56,8 +58,9 @@ export async function installJobs(deps: InstallDeps): Promise<string[]> {
   const lines: string[] = [];
   for (const job of jobSpecs(deps)) {
     await scheduler.install(job);
+    const setting = JOBS.find((j) => j.name === job.name)?.setting;
     lines.push(
-      `installed ${job.name}: ${job.intervalSeconds !== undefined ? `every ${job.intervalSeconds / 60} minutes` : "kept running"} (${scheduler.kind})`,
+      `installed ${job.name}: ${job.intervalSeconds !== undefined ? `every ${job.intervalSeconds / 60} minutes${setting !== undefined ? `, runs when ${setting} is up` : ""}` : "kept running"} (${scheduler.kind})`,
     );
   }
   lines.push(`logs in ${deps.paths.logsDir}`);
