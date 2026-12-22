@@ -10,6 +10,10 @@ export function invalid(setting: string, value: string): string | undefined {
   // The server reads the value as JSON first, so 123 or true would not be stored as text.
   if (setting === "qualityGate.semgrepConfig" && (value === "" || jsonValue(value) !== undefined)) return "Must be one ruleset, such as p/default.";
   if (setting === "github.checksApp.id") return invalidAppId(value);
+  // An absolute path, or a name with no slash, no white space and no leading dash; the server itself takes any text.
+  if (setting === "runtimes.claude-code.command" && (!/^(\/|[^\s/-][^\s/]*$)/.test(value) || jsonValue(value) !== undefined)) {
+    return "Must be a name on PATH, such as claude, or an absolute path, such as /opt/claude.";
+  }
   // POST /api/settings takes a value of at most 200 characters (settingsChange in src/web/schemas.ts).
   if (value.length > 200) return "At most 200 characters.";
   const help = SETTINGS_HELP[setting];

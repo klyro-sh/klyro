@@ -100,6 +100,18 @@ describe("the Safety section's checks", () => {
     for (const value of accepted) expect(getConfigValue(parseConfig(setConfigValue({}, key, value)), key)).toBe(value);
   });
 
+  it("accepts only a command that is a name or an absolute path, which the server stores as that same text", () => {
+    const key = "runtimes.claude-code.command";
+    const long = `/${"x".repeat(199)}`;
+    for (const value of ["claude", "claude-next", "/opt/claude", "/opt/my tools/claude", long]) {
+      expect(invalid(key, value), value).toBeUndefined();
+      expect(setConfigValue({}, key, value).runtimes, value).toEqual({ "claude-code": { kind: "claude-code", command: value } });
+    }
+    const refused = "Must be a name on PATH, such as claude, or an absolute path, such as /opt/claude.";
+    for (const value of ["", "123", "true", "null", '"x"', "bin/claude", "./claude", "~/claude", "claude --x", "-x"]) expect(invalid(key, value), value).toBe(refused);
+    expect(invalid(key, `${long}x`)).toBe("At most 200 characters.");
+  });
+
   it("limits a whole list as the server does", () => {
     const json = (length: number) => JSON.stringify(["x".repeat(length - 4)]);
     expect(invalidList("sessions.network.allow", json(4000))).toBeUndefined();

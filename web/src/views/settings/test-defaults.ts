@@ -37,17 +37,23 @@ export const SAFETY_FIELDS: readonly ConfigField[] = [
   signed("sessions.sandbox.whenUnavailable", "enum", '"refuse"', { choices: ["refuse", "guard-only"] }),
   signed("sessions.sandbox.writable", "list", "[]"),
   signed("sessions.network.allow", "list", "[]"),
+  signed("runtimes.claude-code.command", "string", '"claude"'),
+  signed("runtimes.claude-code.permissionMode", "enum", "null", { nullable: true, choices: ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"] }),
+  signed("runtimes.claude-code.plugin", "boolean", "true"),
   signed("qualityGate.requiredScanners", "list", '["gitleaks"]', { choices: ["gitleaks", "osv-scanner", "semgrep"] }),
   signed("qualityGate.semgrepConfig", "string", '"p/default"'),
   signed("github.acceptedBypass", "list", "[]"),
   signed("github.checksApp.id", "integer", "null", { nullable: true, max: Number.MAX_SAFE_INTEGER }),
 ];
 
+/** The raw record All settings keeps for a second runtime. */
+const RUNTIMES = signed("runtimes", "object", "{}", { group: "general" });
+
 const JANITOR: ConfigField = { key: "janitor.intervalMinutes", group: "janitor", type: "integer", nullable: false, min: 10, max: 1440, value: "60", default: "60", set: false, signed: false };
 
-/** A config answer with the Safety keys and one key of All settings; `values` holds the saved values that are not the default, as JSON. */
+/** A config answer with the Safety keys and two keys of All settings; `values` holds the saved values that are not the default, as JSON. */
 export function configView(values: Readonly<Record<string, string>> = {}, passkey = true): ConfigView {
-  const fields = [...SAFETY_FIELDS, JANITOR].map((f) => {
+  const fields = [RUNTIMES, ...SAFETY_FIELDS, JANITOR].map((f) => {
     const value = values[f.key];
     return value === undefined ? f : { ...f, value, set: true };
   });

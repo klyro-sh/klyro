@@ -172,7 +172,7 @@ describe("runtime config", () => {
     const raw = { sessions: { claude: "/opt/claude" } };
     const keys = configFields(load(raw), raw).map((f) => f.key);
     for (const old of ["sessions.claude", "sessions.permissionMode", "sessions.plugin"]) expect(keys).not.toContain(old);
-    for (const key of ["defaultRuntime", "runtimes", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime"]) {
+    for (const key of ["defaultRuntime", "runtimes", "runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "runtimes.claude-code.plugin", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime"]) {
       expect(keys).toContain(key);
     }
     expect(keys).not.toContain("sessions.worker.small.runtime");

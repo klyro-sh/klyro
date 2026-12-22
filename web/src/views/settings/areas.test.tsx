@@ -17,13 +17,16 @@ describe("settings areas", () => {
     }
   });
 
-  it("holds exactly the nine signed keys of Safety", () => {
+  it("holds exactly the twelve signed keys of Safety", () => {
     const safety: readonly string[] = AREAS.find((area) => area.id === "safety")?.keys ?? [];
     expect(safety).toEqual([
       "sessions.sandbox.enabled",
       "sessions.sandbox.whenUnavailable",
       "sessions.sandbox.writable",
       "sessions.network.allow",
+      "runtimes.claude-code.plugin",
+      "runtimes.claude-code.permissionMode",
+      "runtimes.claude-code.command",
       "qualityGate.requiredScanners",
       "qualityGate.semgrepConfig",
       "github.checksApp.id",
@@ -45,6 +48,7 @@ describe("settingHref", () => {
   it("names the setting and its scope, encoded, and All settings for a key with no area", () => {
     expect(settingHref("track.autoMerge", "o/r#1")).toBe("/settings?setting=track.autoMerge&in=o%2Fr%231");
     expect(settingHref("sessions.network.allow")).toBe("/settings?setting=sessions.network.allow");
+    expect(settingHref("runtimes.claude-code.plugin")).toBe("/settings?setting=runtimes.claude-code.plugin");
     expect(settingHref("maxWorkingSessions")).toBe("/settings?setting=maxWorkingSessions");
     expect(settingHref("janitor.enabled")).toBe("/settings?section=advanced");
   });

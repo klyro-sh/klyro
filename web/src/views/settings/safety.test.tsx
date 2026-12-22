@@ -20,6 +20,9 @@ const NO_SANDBOX = "sessions.sandbox.whenUnavailable";
 const SCANNERS = "qualityGate.requiredScanners";
 const FOLDERS = "sessions.sandbox.writable";
 const PATHS = "sensitivePaths";
+const GUARD = "runtimes.claude-code.plugin";
+const MODE = "runtimes.claude-code.permissionMode";
+const COMMAND = "runtimes.claude-code.command";
 const HOST_COMMAND = `klyro config set ${HOSTS} '["a.example"]'`;
 
 const settingsView: SettingsView = {
@@ -37,6 +40,15 @@ const settingsView: SettingsView = {
   defaults: SETTINGS_DEFAULTS,
 };
 const remoteView = (registered: boolean): RemoteView => ({ enabled: true, login: "o@example.com", localUrl: "http://localhost:6767/now", httpsPort: 8443, keys: [], passkey: { registered }, full: true });
+
+/** A posted value as the config view holds it: text that is not JSON becomes a JSON string. */
+function asJson(value: string): string {
+  try {
+    return JSON.stringify(JSON.parse(value));
+  } catch {
+    return JSON.stringify(value);
+  }
+}
 
 let calls: Call[] = [];
 let routes: Record<string, unknown> = {};
@@ -57,7 +69,7 @@ beforeEach(() => {
     "GET /api/admin/config": configView(),
     "POST /api/admin/sign": { challenge: "abc" },
     "POST /api/admin/config": ({ key, value }: { key: string; value: string }) => {
-      values[key] = value === "guard-only" ? JSON.stringify(value) : value;
+      values[key] = asJson(value);
       return { command: configCommand(key, value), config: configView(values) };
     },
   };
@@ -136,7 +148,7 @@ describe("the Safety section", () => {
     const names = [...document.querySelectorAll("nav.settings-nav a")].map((a) => a.textContent);
     expect(names.slice(names.indexOf("Tracks"), names.indexOf("Access") + 1)).toEqual(["Tracks", "Safety", "Access"]);
     expect([...safety().querySelectorAll<HTMLElement>("[data-setting]")].map((r) => r.dataset.setting)).toEqual(KEYS);
-    expect([...safety().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(["Sandbox", "Before a merge"]);
+    expect([...safety().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(["Sandbox", "Claude Code", "Before a merge"]);
     for (const key of KEYS) {
       const help = SETTINGS_HELP[key]!;
       expect(rowOf(key).querySelector(".setting-help")?.textContent, key).toBe(`${help.what} ${help.when}`);
@@ -152,26 +164,32 @@ describe("the Safety section", () => {
     const extra = { key: "identity.signIn", group: "identity", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true } as const;
     await open("/settings?section=advanced", { ...view, fields: [...view.fields, extra] });
     const all = screen.getByRole("heading", { name: "All settings" }).closest("section") as HTMLElement;
-    expect([...all.querySelectorAll("[id^='config-']")].map((e) => e.id)).toEqual(["config-janitor.intervalMinutes", "config-identity.signIn"]);
+    expect([...all.querySelectorAll("[id^='config-']")].map((e) => e.id)).toEqual(["config-runtimes", "config-janitor.intervalMinutes", "config-identity.signIn"]);
     expect(within(all).getByText(/those under Safety/)).toBeTruthy();
     expect(findRow("identity.signIn")).toBeNull();
   });
 
-  it("says where the guard, the permission mode and the Claude Code command are set", async () => {
+  it("says which runtime its Claude Code settings are for, and where another's are set", async () => {
     await open();
     const note = safety().querySelector("h2 + p") as HTMLElement;
-    for (const text of ["guard", "permission mode", "Claude Code command", "All settings"]) expect(note.textContent).toContain(text);
-    expect([...note.querySelectorAll("code")].map((c) => c.textContent)).toEqual([
-      "runtimes",
-      "klyro config set runtimes.claude-code.plugin",
-      "klyro config set runtimes.claude-code.permissionMode",
-      "klyro config set runtimes.claude-code.command",
-    ]);
+    expect(note.textContent).toContain("All settings");
+    expect(note.textContent).not.toContain("not here yet");
+    expect([...note.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["claude-code", "runtimes"]);
+    const hint = (document.getElementById("config-runtimes")?.closest(".row") as HTMLElement).textContent;
+    for (const text of ["guard", "permission mode", "command", "claude-code", "Safety", "old key"]) expect(hint).toContain(text);
+  });
+
+  it("shows the guard off, and changed, when that is the value in use", async () => {
+    await open(undefined, configView({ [GUARD]: "false" }));
+    expect(field(GUARD).checked).toBe(false);
+    expect(within(rowOf(GUARD)).getByText("changed")).toBeTruthy();
   });
 
   it("shows a saved value as text, never as markup", async () => {
-    await open(undefined, configView({ [FOLDERS]: JSON.stringify(["/<img src=x>"]) }));
+    await open(undefined, configView({ [FOLDERS]: JSON.stringify(["/<img src=x>"]), [COMMAND]: '"/<img src=x>"' }));
     expect(items(FOLDERS)).toEqual(["/<img src=x>"]);
+    expect(field(COMMAND).value).toBe("/<img src=x>");
+    expect(within(rowOf(GUARD)).getByText(`klyro config set ${GUARD} false`)).toBeTruthy();
     expect(document.querySelector('img[src="x"]')).toBeNull();
   });
 });
@@ -267,6 +285,8 @@ describe("checking what is typed", () => {
     ["qualityGate.semgrepConfig", "", "Must be one ruleset, such as p/default."],
     ["qualityGate.semgrepConfig", "123", "Must be one ruleset, such as p/default."],
     ["qualityGate.semgrepConfig", "x".repeat(201), "At most 200 characters."],
+    [COMMAND, "", "Must be a name on PATH, such as claude, or an absolute path, such as /opt/claude."],
+    [COMMAND, "claude --x", "Must be a name on PATH, such as claude, or an absolute path, such as /opt/claude."],
     ["github.checksApp.id", "abc", "Must be a whole number, 1 or more."],
     ["github.checksApp.id", "15368", "must be your own Klyro GitHub App's id, not GitHub Actions' (15368)"],
   ];
@@ -380,6 +400,132 @@ describe("saving", () => {
   });
 });
 
+describe("the Claude Code rows", () => {
+  it.each([
+    ["the guard", GUARD, {}, "false", () => click(field(GUARD))],
+    ["the permission mode", MODE, {}, "plan", () => (type(MODE, "plan"), press(MODE))],
+    ["an unset permission mode", MODE, { [MODE]: '"plan"' }, "null", () => (type(MODE, ""), press(MODE))],
+    ["the command", COMMAND, {}, "/opt/claude", () => (type(COMMAND, "/opt/claude"), press(COMMAND))],
+    ["the command after Reset", COMMAND, { [COMMAND]: '"/opt/claude"' }, "claude", async () => (await click(resetOf(COMMAND)), await press(COMMAND))],
+  ] as ReadonlyArray<[string, string, Record<string, string>, string, () => Promise<unknown>]>)("asks, then signs and posts exactly the change of %s", async (_, key, values, value, change) => {
+    await open(undefined, configView(values));
+    await change();
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(question(key));
+    expect(sentBodies().map(({ path, body }) => [path, body])).toEqual([
+      ["/api/admin/sign", { action: { kind: "config", key, value } }],
+      ["/api/admin/config", { key, value, assertion: { id: "cred" } }],
+    ]);
+    expect(resultOf(key)?.textContent).toMatch(/^Ran: /);
+  });
+
+  it("shows an unset permission mode as Not set, with nothing to save", async () => {
+    await open();
+    const select = field(MODE) as unknown as HTMLSelectElement;
+    expect(select.selectedOptions[0]?.text).toBe("Not set");
+    expect([...select.options].map((o) => o.value)).toEqual(["", "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"]);
+    expect(saveOf(MODE)).toBeNull();
+  });
+
+  it("shows the guard as saved while the answer is held back, and after a refusal", async () => {
+    await open();
+    const answer = hold("POST /api/admin/config");
+    await click(field(GUARD));
+    expect(sentTo("/api/admin/config")).toHaveLength(1);
+    expect(field(GUARD).checked).toBe(true);
+    await answer({ command: "x", config: configView({ [GUARD]: "false" }) });
+    expect(field(GUARD).checked).toBe(false);
+    routes["POST /api/admin/config"] = fail(409, "the server says no");
+    await click(field(GUARD));
+    expect(field(GUARD).checked).toBe(false);
+    expect(resultOf(GUARD)?.textContent).toBe("Not changed: the server says no");
+  });
+
+  it("needs a passkey for each, and sends nothing without one", async () => {
+    routes["GET /api/admin/remote"] = remoteView(false);
+    await open(undefined, configView({}, false));
+    await click(field(GUARD));
+    type(MODE, "plan");
+    await press(MODE);
+    type(COMMAND, "/opt/claude");
+    await press(COMMAND);
+    expect(confirm).toHaveBeenCalledTimes(3);
+    for (const key of [GUARD, MODE, COMMAND]) expect(resultOf(key)?.textContent).toContain(`Not changed: ${key} needs your passkey`);
+    expect(sentBodies()).toEqual([]);
+  });
+});
+
+describe("All settings", () => {
+  const all = (key: string) => document.getElementById(`config-${key}`) as HTMLInputElement;
+  const allRow = (key: string) => within(all(key).closest(".row") as HTMLElement);
+  const saveAll = (key: string) => click(allRow(key).getByRole("button", { name: "Save", hidden: true }));
+  const status = () => screen.getByRole("heading", { name: "All settings", hidden: true }).closest("section")?.querySelector('p[role="status"]')?.textContent;
+  const RUNTIMES_VALUE = '{"second":{"kind":"claude-code"}}';
+  const more = (key: string, type: "string" | "boolean", value: string) => ({ key, group: "general", type, nullable: false, value, default: value, set: false, signed: true }) as const;
+  const openAll = (auto = "false") => {
+    const view = configView();
+    return open("/settings?section=advanced", { ...view, fields: [...view.fields, more("defaultRuntime", "string", '"claude-code"'), more("updates.auto", "boolean", auto)] });
+  };
+
+  it.each([
+    ["defaultRuntime", "second"],
+    ["runtimes", RUNTIMES_VALUE],
+  ])("asks before it saves %s: a no keeps the draft, a yes signs and posts it", async (key, value) => {
+    await openAll();
+    fireEvent.change(all(key), { target: { value } });
+    agree = false;
+    await saveAll(key);
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(question(key));
+    expect(sentBodies()).toEqual([]);
+    expect(all(key).value).toBe(value);
+    agree = true;
+    await saveAll(key);
+    expect(sentBodies().map(({ path, body }) => [path, body])).toEqual([
+      ["/api/admin/sign", { action: { kind: "config", key, value } }],
+      ["/api/admin/config", { key, value, assertion: { id: "cred" } }],
+    ]);
+  });
+
+  it.each([
+    ["true", "false", 1],
+    ["false", "true", 0],
+  ])("asks about auto update set to %s as the catalogue says", async (value, saved, asked) => {
+    await openAll(saved);
+    fireEvent.click(all("updates.auto"));
+    await saveAll("updates.auto");
+    expect(confirm).toHaveBeenCalledTimes(asked);
+    expect(sentTo("/api/admin/config")).toMatchObject([{ key: "updates.auto", value }]);
+  });
+
+  it("asks nothing for a key without a question", async () => {
+    await openAll();
+    fireEvent.change(all("janitor.intervalMinutes"), { target: { value: "120" } });
+    await saveAll("janitor.intervalMinutes");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(sentTo("/api/admin/config")).toHaveLength(1);
+  });
+
+  it("keeps the draft of runtimes and says why when the server refuses it", async () => {
+    await openAll();
+    routes["POST /api/admin/config"] = fail(400, "the server says no");
+    fireEvent.change(all("runtimes"), { target: { value: RUNTIMES_VALUE } });
+    await saveAll("runtimes");
+    expect(status()).toBe("Not changed: the server says no");
+    expect(all("runtimes").value).toBe(RUNTIMES_VALUE);
+  });
+
+  it("shares each save of the guard and of runtimes with the other", async () => {
+    await open();
+    const off = '{"claude-code":{"kind":"claude-code","plugin":false}}';
+    routes["POST /api/admin/config"] = { command: "x", config: configView({ [GUARD]: "false", runtimes: off }) };
+    await click(field(GUARD));
+    expect(all("runtimes").value).toBe(off);
+    routes["POST /api/admin/config"] = { command: "y", config: configView() };
+    fireEvent.change(all("runtimes"), { target: { value: "{}" } });
+    await saveAll("runtimes");
+    expect(field(GUARD).checked).toBe(true);
+  });
+});
+
 describe("the focus after a save", () => {
   /** Leaves the focus on nothing, as a browser does when the focused button is disabled; happy-dom keeps it there and will not blur it. */
   const loseFocus = () => {
@@ -432,6 +578,11 @@ describe("the focus after a save", () => {
 describe("the question before a change", () => {
   const cases: ReadonlyArray<[string, string, Record<string, string>, () => Promise<unknown>]> = [
     ["turning the sandbox off", SANDBOX, {}, () => click(field(SANDBOX))],
+    ["turning the guard off", GUARD, {}, () => click(field(GUARD))],
+    ["saving a permission mode", MODE, {}, () => (type(MODE, "plan"), press(MODE))],
+    ["saving Not set", MODE, { [MODE]: '"plan"' }, () => (type(MODE, ""), press(MODE))],
+    ["saving the command", COMMAND, {}, () => (type(COMMAND, "/opt/claude"), press(COMMAND))],
+    ["saving the command after Reset", COMMAND, { [COMMAND]: '"/opt/claude"' }, async () => (await click(resetOf(COMMAND)), await press(COMMAND))],
     [
       "saving a changed list",
       HOSTS,
@@ -468,17 +619,21 @@ describe("the question before a change", () => {
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question(key));
     expect(sentBodies()).toEqual([]);
     expect(resultOf(key)?.textContent).toBe("");
+    // A switch still shows the saved value.
+    if (key === SANDBOX || key === GUARD) expect(field(key).checked).toBe(true);
   });
 
   it.each([
-    ["a click", () => field(SANDBOX)],
-    ["Reset", () => resetOf(SANDBOX)],
-  ])("asks nothing when %s turns the sandbox on, and still signs it", async (_, control) => {
-    await open(undefined, configView({ [SANDBOX]: "false" }));
+    ["a click", SANDBOX, () => field(SANDBOX)],
+    ["Reset", SANDBOX, () => resetOf(SANDBOX)],
+    ["a click", GUARD, () => field(GUARD)],
+    ["Reset", GUARD, () => resetOf(GUARD)],
+  ])("asks nothing when %s turns %s on, and still signs it", async (_, key, control) => {
+    await open(undefined, configView({ [key]: "false" }));
     await click(control());
     expect(confirm).not.toHaveBeenCalled();
-    expect(sentTo("/api/admin/sign")).toEqual([{ action: { kind: "config", key: SANDBOX, value: "true" } }]);
-    expect(sentTo("/api/admin/config")).toEqual([{ key: SANDBOX, value: "true", assertion: { id: "cred" } }]);
+    expect(sentTo("/api/admin/sign")).toEqual([{ action: { kind: "config", key, value: "true" } }]);
+    expect(sentTo("/api/admin/config")).toEqual([{ key, value: "true", assertion: { id: "cred" } }]);
   });
 });
 
@@ -544,8 +699,10 @@ describe("a change that is refused", () => {
     render(<App remote />);
     await screen.findByLabelText("Session sandbox");
     expect(safety().querySelector("p.notice")?.textContent).toContain("only on the localhost page");
-    await click(field(SANDBOX));
-    expect(resultOf(SANDBOX)?.textContent).toBe(`Not changed: ${refusal}`);
+    for (const key of [SANDBOX, GUARD]) {
+      await click(field(key));
+      expect(resultOf(key)?.textContent).toBe(`Not changed: ${refusal}`);
+    }
     expect(sentTo("/api/admin/config")).toEqual([]);
   });
 });
@@ -553,6 +710,7 @@ describe("a change that is refused", () => {
 describe("links, search and drafts", () => {
   it.each([
     ["the add field of a list", HOSTS, {}, () => addField(HOSTS)],
+    ["the guard's switch", GUARD, {}, () => field(GUARD)],
     ["a Remove button when nothing can be added", SCANNERS, { [SCANNERS]: '["gitleaks","osv-scanner","semgrep"]' }, () => rowOf(SCANNERS).querySelector(".k-list-item button")],
   ] as ReadonlyArray<[string, string, Record<string, string>, () => Element | null]>)("focuses %s and changes nothing", async (_, key, values, target) => {
     await open(`/settings?setting=${key}`, configView(values));
@@ -560,6 +718,13 @@ describe("links, search and drafts", () => {
     await waitFor(() => expect(document.activeElement).toBe(target()));
     expect(sentBodies()).toEqual([]);
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("finds the guard by search", async () => {
+    await open("/settings");
+    fireEvent.change(screen.getByLabelText("Search settings"), { target: { value: "guard" } });
+    const link = within(screen.getByRole("region", { name: "Search results" })).getByRole("link", { name: "Klyro plugin" });
+    expect(within(link.closest("li") as HTMLElement).getByText("Safety")).toBeTruthy();
   });
 
   it("finds the sandbox by search and focuses its switch", async () => {

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadConfig, parseConfig } from "../src/config.js";
+import { loadConfig, parseConfig, PERMISSION_MODES, type RawConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { ownerKeyFile, PasskeyStore } from "../src/decisions/passkey.js";
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
@@ -422,7 +422,9 @@ describe("All settings", () => {
       typeof value === "object" && value !== null && !Array.isArray(value) && path.join(".") !== "sessions.agents" && path.join(".") !== "providers.repoCodeHosts" && path.join(".") !== "runtimes" && path.join(".") !== "awayHours"
         ? Object.entries(value).flatMap(([k, v]) => leaves(v, [...path, k]))
         : [path.join(".")];
-    expect(keys.sort()).toEqual(leaves(parseConfig({}), []).filter((k) => k !== "version").sort());
+    // The claude-code runtime's settings lie under the `runtimes` record, so the config's own leaves do not name them.
+    const claudeCode = ["runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "runtimes.claude-code.plugin"];
+    expect(keys.sort()).toEqual([...leaves(parseConfig({}), []).filter((k) => k !== "version"), ...claudeCode].sort());
     const byKey = new Map(fields.map((f) => [f.key, f]));
     expect(byKey.get("maxWorkingSessions")).toMatchObject({ type: "integer", min: 1, max: 20, group: "general", set: false, value: "3" });
     expect(byKey.get("timeZone")).toMatchObject({ type: "string", set: true, value: '"UTC"' });
@@ -462,6 +464,125 @@ describe("All settings", () => {
     expect(defaults.get("providers.tracker")).toMatchObject({ type: "enum", choices: ["github"], signed: true });
     expect(defaults.get("providers.codeHost")).toMatchObject({ type: "enum", choices: ["github"], signed: true });
     expect(defaults.get("providers.repoCodeHosts")).toMatchObject({ type: "object", default: "{}", signed: true });
+  });
+
+  describe("the claude-code runtime's settings", () => {
+    const COMMAND = "runtimes.claude-code.command";
+    const MODE = "runtimes.claude-code.permissionMode";
+    const PLUGIN = "runtimes.claude-code.plugin";
+    const fieldsOf = (raw: RawConfig) => configFields(parseConfig(raw), raw);
+    const shown = (raw: RawConfig) =>
+      Object.fromEntries(
+        fieldsOf(raw)
+          .filter((f) => f.key.startsWith("runtimes."))
+          .map((f) => [f.key, [f.value, f.default, f.set]]),
+      );
+
+    it("are listed straight after runtimes, at their defaults", () => {
+      const fields = fieldsOf({});
+      const at = fields.findIndex((f) => f.key === "runtimes");
+      const common = { group: "runtimes", set: false, signed: true };
+      expect(fields.slice(at + 1, at + 4)).toEqual([
+        { ...common, key: COMMAND, type: "string", nullable: false, value: '"claude"', default: '"claude"' },
+        { ...common, key: MODE, type: "enum", nullable: true, choices: [...PERMISSION_MODES], value: "null", default: "null" },
+        { ...common, key: PLUGIN, type: "boolean", nullable: false, value: "true", default: "true" },
+      ]);
+      expect(PERMISSION_MODES).toHaveLength(6);
+      expect(fields.filter((f) => f.key.startsWith("runtimes."))).toHaveLength(3);
+    });
+
+    it("show the value in use, whichever key sets it, and only for the id claude-code", () => {
+      const wanted = {
+        [COMMAND]: ['"/opt/claude"', '"claude"', true],
+        [MODE]: ['"plan"', "null", true],
+        [PLUGIN]: ["false", "true", true],
+      };
+      const settings = { command: "/opt/claude", permissionMode: "plan", plugin: false };
+      const old = { sessions: { claude: "/opt/claude", permissionMode: "plan", plugin: false } };
+      expect(shown(old)).toEqual(wanted);
+      expect(fieldsOf(old).find((f) => f.key === "runtimes")).toMatchObject({ value: "{}", set: false });
+      for (const key of ["sessions.claude", "sessions.permissionMode", "sessions.plugin"]) expect(fieldsOf(old).some((f) => f.key === key), key).toBe(false);
+      expect(shown({ runtimes: { "claude-code": { kind: "claude-code", ...settings } } })).toEqual(wanted);
+      // Another runtime's settings are neither listed nor taken for claude-code's.
+      expect(shown({ runtimes: { second: { kind: "claude-code", ...settings } } })).toEqual(shown({}));
+    });
+
+    it("show a null permission mode as set, from the new key and from the old one", () => {
+      for (const raw of [{ runtimes: { "claude-code": { kind: "claude-code", permissionMode: null } } }, { sessions: { permissionMode: null } }]) {
+        expect(shown(raw)[MODE], JSON.stringify(raw)).toEqual(["null", "null", true]);
+      }
+    });
+
+    it("are read from old keys without changing the file, and a signed write replaces only its own old key", async () => {
+      const s = await serve();
+      const before = JSON.stringify({ timeZone: "UTC", maxWorkingSessions: 4, sessions: { claude: "/opt/claude", plugin: false, worker: { model: "opus" } } });
+      await writeFile(s.configFile, before);
+      const valueOf = (body: unknown, key: string) => configViewSchema.parse(body).fields.find((f) => f.key === key)?.value;
+      expect(valueOf((await s.api("/api/admin/config")).body, PLUGIN)).toBe("false");
+      expect(await readFile(s.configFile, "utf8")).toBe(before);
+      const key = await s.register();
+      const change = { key: PLUGIN, value: "true" };
+      const answer = await s.api("/api/admin/config", { ...change, assertion: await s.sign(key, { kind: "config", ...change }) });
+      expect(answer.status).toBe(200);
+      expect(valueOf(answer.body.config, PLUGIN)).toBe("true");
+      expect(JSON.parse(await readFile(s.configFile, "utf8"))).toEqual({
+        timeZone: "UTC",
+        maxWorkingSessions: 4,
+        sessions: { claude: "/opt/claude", worker: { model: "opus" } },
+        runtimes: { "claude-code": { kind: "claude-code", plugin: true } },
+      });
+    });
+
+    it.each([
+      [COMMAND, "/opt/claude", "claude-next", "/opt/claude", MODE],
+      [MODE, "plan", "bypassPermissions", "plan", PLUGIN],
+      [PLUGIN, "false", "true", false, COMMAND],
+    ] as const)("change %s only with a passkey and a single-use signature over exactly it", async (name, value, otherValue, stored, otherKey) => {
+      const s = await serve();
+      const before = await readFile(s.configFile, "utf8");
+      const change = { key: name, value };
+      const post = (assertion?: unknown) => s.api("/api/admin/config", { ...change, ...(assertion === undefined ? {} : { assertion }) });
+      expect((await post()).status).toBe(409);
+      const key = await s.register();
+      expect((await post()).status).toBe(403);
+      for (const signed of [
+        { key: name, value: otherValue },
+        { key: otherKey, value },
+        { key: "runtimes", value },
+      ]) {
+        expect((await post(await s.sign(key, { kind: "config", ...signed }))).status, JSON.stringify(signed)).toBe(403);
+      }
+      expect(await readFile(s.configFile, "utf8")).toBe(before);
+      const assertion = await s.sign(key, { kind: "config", ...change });
+      expect((await post(assertion)).status).toBe(200);
+      const after = await readFile(s.configFile, "utf8");
+      expect(JSON.parse(after).runtimes).toEqual({ "claude-code": { kind: "claude-code", [name.slice("runtimes.claude-code.".length)]: stored } });
+      expect((await post(assertion)).status).toBe(403);
+      expect(await readFile(s.configFile, "utf8")).toBe(after);
+    });
+
+    it("open no neighbour key, parent or bad value, signed or not", async () => {
+      const s = await serve();
+      await writeFile(s.configFile, JSON.stringify({ timeZone: "UTC", runtimes: { second: { kind: "claude-code" } } }));
+      const before = await readFile(s.configFile, "utf8");
+      const key = await s.register();
+      const signed = async (change: { key: string; value: string }) => s.api("/api/admin/config", { ...change, assertion: await s.sign(key, { kind: "config", ...change }) });
+      const unlisted: Record<string, string> = {
+        "runtimes.claude-code": '{"kind":"claude-code","plugin":false}',
+        "runtimes.claude-code.kind": "claude-code",
+        "runtimes.second.plugin": "false",
+        "sessions.plugin": "false",
+        "sessions.permissionMode": "plan",
+        "sessions.claude": "/opt/claude",
+      };
+      for (const [name, value] of Object.entries(unlisted)) {
+        expect((await s.api("/api/admin/config", { key: name, value })).status, name).toBe(400);
+        expect((await signed({ key: name, value })).status, name).toBe(400);
+      }
+      expect((await signed({ key: MODE, value: "yolo" })).status).toBe(400);
+      expect((await signed({ key: COMMAND, value: '""' })).status).toBe(400);
+      expect(await readFile(s.configFile, "utf8")).toBe(before);
+    });
   });
 
   it("marks the keys that weaken a safety check", () => {

@@ -437,6 +437,22 @@ describe("remote.full on", () => {
     expect(await readFile(r.configFile, "utf8")).toBe(before);
   });
 
+  it.each([
+    ["runtimes.claude-code.plugin", "false"],
+    ["runtimes.claude-code.permissionMode", "plan"],
+    ["runtimes.claude-code.command", "/opt/claude"],
+  ])("refuses %s over Tailscale with no passkey and with one, and writes nothing", async (key, value) => {
+    const r = await serve({ full: true });
+    const before = await readFile(r.configFile, "utf8");
+    expect((await r.call("/api/v1/admin/config", { body: { key, value } })).status).toBe(409);
+    expect(await readFile(r.configFile, "utf8")).toBe(before);
+    await r.registerLocal();
+    const refused = await r.call("/api/v1/admin/config", { body: { key, value } });
+    expect(refused.status).toBe(403);
+    expect(refused.json().error).toContain("localhost page");
+    expect(await readFile(r.configFile, "utf8")).toBe(before);
+  });
+
   it("sends no path on Klyro's machine in an error", async () => {
     const r = await serve({ full: true });
     const failed = await r.call("/api/v1/sessions/send", { body: { session: "pathy", text: "hi" } });

@@ -17,17 +17,10 @@ import { type SettingHelp, SETTINGS_HELP, type SettingsHelp } from "../src/web/s
 const ROOT = join(import.meta.dirname, "..");
 /**
  * Keys configFields() does not list one by one: sessions.agents, shown
- * read-only through ELSEWHERE; the claude-code runtime's settings, set inside
- * the one `runtimes` field or with klyro config set; and the old keys they
- * replaced, still read but never set (LEGACY_RUNTIME_KEYS).
+ * read-only through ELSEWHERE, and the old keys that the claude-code runtime's
+ * settings replaced, still read but never set (LEGACY_RUNTIME_KEYS).
  */
-const EXTRA_CONFIG_KEYS = [
-  "sessions.agents",
-  "runtimes.claude-code.command",
-  "runtimes.claude-code.permissionMode",
-  "runtimes.claude-code.plugin",
-  ...Object.keys(LEGACY_RUNTIME_KEYS),
-];
+const EXTRA_CONFIG_KEYS = ["sessions.agents", ...Object.keys(LEGACY_RUNTIME_KEYS)];
 
 const fields: readonly ConfigField[] = configFields(parseConfig({ timeZone: "UTC" }), {});
 const fieldOf = new Map(fields.map((f) => [f.key, f]));
@@ -164,7 +157,9 @@ describe("settings help catalogue", () => {
     expect(badOptions(withEntry("qualityGate.requiredScanners", { ...scanners, options: [...(scanners.options ?? []), { value: "trivy", text: "x" }] }))).toHaveLength(1);
     const { options: _sandbox, ...sandbox } = entry("sessions.sandbox.enabled");
     expect(badOptions(withEntry("sessions.sandbox.enabled", sandbox))).toHaveLength(1);
-    // The claude-code runtime's settings are not fields of their own, so their choices are checked here.
+    // configFields() lists the claude-code runtime's settings, so badOptions checks their choices too.
+    const mode = entry("runtimes.claude-code.permissionMode");
+    expect(badOptions(withEntry("runtimes.claude-code.permissionMode", { ...mode, options: mode.options?.slice(1) ?? [] }))).toHaveLength(1);
     expect(entry("runtimes.claude-code.permissionMode").options?.map((o) => o.value)).toEqual([...PERMISSION_MODES]);
     expect(entry("runtimes.claude-code.plugin").options?.map((o) => o.value)).toEqual(["true", "false"]);
     const { options: _merge, ...merge } = entry("track.autoMerge");
@@ -197,6 +192,20 @@ describe("settings help catalogue", () => {
     expect(value).toBeUndefined();
     expect(text).toContain("guard-only");
     expect(text).toContain("refuse");
+  });
+
+  it("asks about the guard only when it is turned off, and about remote access, the full portal and auto update only when turned on", () => {
+    expect(entry("runtimes.claude-code.plugin").confirm?.value).toBe(false);
+    for (const key of ["remote.enabled", "remote.full", "updates.auto"]) expect(entry(key).confirm?.value, key).toBe(true);
+    for (const key of ["runtimes", "runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "selfImprovement.fixes"]) expect(entry(key).confirm?.value, key).toBeUndefined();
+  });
+
+  it("asks a question that is true for every value of the command, the runtimes and the triage's fixes", () => {
+    const command = entry("runtimes.claude-code.command").confirm?.text;
+    expect(command).toContain("Every new session will run the program named here, with your sign-in");
+    expect(command).not.toContain("instead of Claude Code");
+    expect(entry("runtimes").confirm?.text).toContain("guard");
+    expect(entry("selfImprovement.fixes").confirm?.text).toMatch(/\bprs\b.*\bissues\b/);
   });
 
   it("matches each field's range and default, and each switch's default, with readyFloor from 0 to 50", () => {

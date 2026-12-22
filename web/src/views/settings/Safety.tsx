@@ -8,8 +8,9 @@ import { confirmed, DraftRow, helpOf, optionText, type SettingResult, SettingRow
 import { invalidItem, invalidList } from "./validate";
 
 /**
- * The settings that hold the sandbox and the merge checks. Each change asks the
- * catalogue's question and is signed with the passkey. A row shows only what the
+ * The settings that hold the sandbox, Claude Code and the merge checks. A change
+ * asks the catalogue's question, if it has one for that value, and is signed with
+ * the passkey. A row shows only what the
  * server answered, never a default in place of a value the page could not read.
  */
 export function Safety({ config }: { config: ConfigSource }) {
@@ -19,8 +20,7 @@ export function Safety({ config }: { config: ConfigSource }) {
     <section aria-labelledby="safety">
       <h2 id="safety">Safety</h2>
       <p className="muted small setting-note">
-        The guard, the permission mode and the Claude Code command are not here yet. Set them in All settings under <code>runtimes</code>, or in a terminal with{" "}
-        <code>klyro config set runtimes.claude-code.plugin</code>, <code>klyro config set runtimes.claude-code.permissionMode</code> or <code>klyro config set runtimes.claude-code.command</code> and a value.
+        The Claude Code settings here are those of the runtime <code>claude-code</code>. Another runtime has its own, set in All settings under <code>runtimes</code>.
       </p>
       {onTailscale ? (
         <p className="notice">These settings change only on the localhost page on Klyro's machine.</p>
@@ -97,13 +97,14 @@ function ToggleRow({ field: { key }, saved, fallback, result, save }: RowProps) 
 
 /** A choice or a text. The App id is a text too: a number field's hint would show its range, up to 9007199254740991. */
 function FieldRow({ field: { key, type, nullable, choices = [] }, saved, fallback, result, save }: RowProps) {
+  const options = choices.map((value) => ({ value, label: value }));
   return (
     <DraftRow
       setting={key}
       saved={saved}
       fallback={fallback}
       nullable={nullable}
-      field={type === "enum" ? { kind: "select", options: choices.map((value) => ({ value, label: value })) } : { kind: "text", placeholder: nullable ? "None" : undefined }}
+      field={type === "enum" ? { kind: "select", options: nullable ? [{ value: "", label: "Not set" }, ...options] : options } : { kind: "text", placeholder: nullable ? "None" : undefined }}
       command={(value) => configCommand(key, value)}
       save={save}
       result={result}

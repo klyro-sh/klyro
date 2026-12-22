@@ -8,7 +8,7 @@ import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { type SectionId, useDraft } from "./Settings";
 import { areaOf } from "./settings/areas";
-import type { SettingResult as Result } from "./settings/SettingRow";
+import { confirmed, type SettingResult as Result } from "./settings/SettingRow";
 
 /** Loads the remote access view, which also says whether a passkey is registered; again when the passkeys or remote access change. */
 export function useRemote(): [RemoteView | undefined, (view: RemoteView) => void, () => Promise<void>] {
@@ -96,7 +96,9 @@ export function AdminSections({
 function AllSettings({ config }: { config: ConfigSource }) {
   const { view, error } = config;
   const [result, setResult] = useState<Result>();
-  const save = async (field: ConfigField, value: string) => setResult(await config.save(field, value));
+  const save = async (field: ConfigField, value: string) => {
+    if (confirmed(field.key, value)) setResult(await config.save(field, value));
+  };
 
   const groups = new Map<string, ConfigField[]>();
   for (const f of view?.fields ?? []) if (areaOf(f.key) !== "safety") groups.set(f.group, [...(groups.get(f.group) ?? []), f]);
@@ -231,6 +233,7 @@ function Field({ field, save }: { field: ConfigField; save: (field: ConfigField,
   const hints = [
     field.type === "list" ? `one per line${field.choices !== undefined ? `; any of ${field.choices.join(", ")}` : ""}` : "",
     field.type === "object" ? "JSON" : "",
+    field.key === "runtimes" ? "the guard, the permission mode and the command of claude-code are under Safety, which also shows the values an old key sets" : "",
     field.min !== undefined || field.max !== undefined ? `${field.min ?? ""}–${field.max ?? ""}` : "",
     field.default !== undefined ? `default ${field.default}` : "",
   ].filter((h) => h !== "");
