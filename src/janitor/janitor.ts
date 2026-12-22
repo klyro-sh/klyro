@@ -194,6 +194,32 @@ interface GitTarget {
 
 type Tickets = Pick<ClerkState, "tickets" | "pullHeads">;
 
+interface ReflogEntry {
+  readonly sha: string;
+  readonly subject: string;
+}
+
+/** A rebase's reflog subject, as `rebase (pick): …` or `pull --rebase origin main (finish): …`, with its step. */
+const REBASE_STEP = /^(?:rebase|pull)\b[^():]*\(([a-z]+)\): (.*)$/;
+
+/**
+ * HEAD's reflog, newest first, without the steps of each rebase that finished
+ * on `branch`. A commit made by hand while a rebase was stopped stays, and so
+ * does every step of a rebase that was aborted or never finished.
+ */
+export function withoutFinishedRebases(entries: readonly ReflogEntry[], branch: string | undefined): ReflogEntry[] {
+  let finished = false;
+  return entries.filter(({ subject }) => {
+    const [, step, detail] = REBASE_STEP.exec(subject) ?? [];
+    if (step === undefined) return true;
+    if (step === "finish") finished = branch !== undefined && detail === `returning to refs/heads/${branch}`;
+    else if (step === "abort") finished = false;
+    const drop = finished;
+    if (step === "start") finished = false;
+    return !drop;
+  });
+}
+
 /**
  * The janitor: removes what Klyro's workers leave behind once nothing needs
  * it, and only what Klyro made. Pure code, no model call.
@@ -201,7 +227,7 @@ type Tickets = Pick<ClerkState, "tickets" | "pullHeads">;
  * - Worktrees under `<state>/worktrees` with no live session whose ticket is
  *   not being worked on, when they hold no uncommitted change, no ignored file
  *   outside `janitor.disposableIgnored`, no commit made on a detached HEAD
- *   that nothing else holds, and every commit is on GitHub (a remote branch,
+ *   that nothing else holds (a finished rebase's steps aside), and every commit is on GitHub (a remote branch,
  *   a PR head the clerk saw, or one fetched into refs/klyro/pull/). Others are
  *   kept and reported.
  * - `klyro/<n>` branches in Klyro's own clones whose ticket is done or
@@ -482,14 +508,23 @@ export class Janitor {
     return Number.isFinite(count) ? count : Math.max(1, shas.length);
   }
 
-  /** Commits in HEAD's reflog but not its branch's (made while detached) that nothing else holds. */
+  /**
+   * Commits in HEAD's reflog but not its branch's (made while detached) that
+   * nothing else holds. A finished rebase's steps do not count: the branch
+   * went on from its result, and its own reflog keeps what was rebased.
+   */
   private async detachedCommits(at: GitTarget, branch: string | undefined, heads: readonly string[]): Promise<number> {
-    const log = async (ref: string) => {
-      const read = await this.git(at, ["log", "-g", "--format=%H", ref]);
-      return read.code === 0 ? read.stdout.split("\n").map((l) => l.trim()).filter(isSha) : [];
+    const log = async (ref: string): Promise<ReflogEntry[]> => {
+      const read = await this.git(at, ["log", "-g", "--format=%H%x09%gs", ref]);
+      if (read.code !== 0) return [];
+      return read.stdout.split("\n").flatMap((line) => {
+        const [sha = "", subject = ""] = line.trim().split("\t", 2);
+        return isSha(sha) ? [{ sha, subject }] : [];
+      });
     };
-    const onBranch = new Set(branch !== undefined ? await log(`refs/heads/${branch}`) : []);
-    const only = [...new Set(await log("HEAD"))].filter((sha) => !onBranch.has(sha)).slice(0, 500);
+    const onBranch = new Set(branch !== undefined ? (await log(`refs/heads/${branch}`)).map((e) => e.sha) : []);
+    const made = withoutFinishedRebases(await log("HEAD"), branch);
+    const only = [...new Set(made.map((e) => e.sha))].filter((sha) => !onBranch.has(sha)).slice(0, 500);
     if (only.length === 0) return 0;
     return this.notOnGitHub(at, only, heads, true);
   }

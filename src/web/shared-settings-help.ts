@@ -831,7 +831,7 @@ const CONFIG_HELP: SettingsHelp = {
     title: "Disposable ignored files",
     what: "Git-ignored folders and files a worktree may hold and still be removed: dependencies, builds and caches that come back. A name matches a path segment; *.ext matches a file name's end. Any other ignored file, such as .env, keeps the worktree.",
     when: "Add a build folder your repos make that is safe to lose.",
-    default: "node_modules, dist, build, out, .next, .nuxt, target, .venv, venv, __pycache__, coverage, .turbo, .cache, .parcel-cache, .pytest_cache, .mypy_cache, .gradle, .DS_Store, .eslintcache, .zuke, *.log, *.tsbuildinfo and *.pyc.",
+    default: "node_modules, dist, build, out, .next, .nuxt, target, .venv, venv, __pycache__, coverage, .turbo, .cache, .parcel-cache, .pytest_cache, .mypy_cache, .gradle, .DS_Store, .eslintcache, .zuke, .dart_tool, *.log, *.tsbuildinfo and *.pyc.",
     risk: "high",
     confirm: { text: "Worktrees holding these ignored files will be removed, and the files lost. Change the list?" },
     takesEffect: "now",
