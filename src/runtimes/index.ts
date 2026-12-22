@@ -93,7 +93,7 @@ export function runtimeScreenFor(config: KlyroConfig, role: "manager" | "worker"
 
 /** The session roles whose transcripts the cost reports read. */
 export type TranscriptRole = "manager" | "worker" | "triage";
-const TRANSCRIPT_ROLES: readonly TranscriptRole[] = ["manager", "worker", "triage"];
+export const TRANSCRIPT_ROLES: readonly TranscriptRole[] = ["manager", "worker", "triage"];
 
 /** The transcript sources of the session roles' runtimes, and the runtimes and roles whose spend is unknown. */
 export interface TranscriptSources {
@@ -121,7 +121,7 @@ export function transcriptSources(
   home: string,
   resolve: (id: string) => AgentRuntime = (id) => resolveRuntime(config, id),
 ): TranscriptSources {
-  const roleIds = { manager: roleRuntime(config, "manager"), worker: roleRuntime(config, "worker"), triage: roleRuntime(config, "triage") };
+  const roleIds = Object.fromEntries(TRANSCRIPT_ROLES.map((role) => [role, roleRuntime(config, role)])) as Record<TranscriptRole, string>;
   const ids = [...new Set(Object.values(roleIds))].sort();
   const sources = new Map<string, TranscriptSource>();
   const runtimeIds: Record<string, string[]> = {};

@@ -3,7 +3,7 @@ import { join, resolve, sep } from "node:path";
 import type { KlyroEvent } from "./events/bus.js";
 import { isNotFound } from "./fsutil.js";
 import { ticketFromPathSegments, ticketIdentity } from "./refs.js";
-import type { TranscriptRole, TranscriptSources } from "./runtimes/index.js";
+import { TRANSCRIPT_ROLES, type TranscriptRole, type TranscriptSources } from "./runtimes/index.js";
 import type { TranscriptFile, TranscriptSource } from "./runtimes/types.js";
 import { readSessionRuntimes, type SessionStart } from "./session-runtimes.js";
 import { safeText, tableText } from "./text.js";
@@ -13,7 +13,6 @@ const DAY = 24 * 60 * 60_000;
 /** The roles' rows, always shown and in this order. */
 const ROLES = ["Manager", "Worker", "Triage"] as const;
 export type Role = (typeof ROLES)[number];
-const TRANSCRIPT_ROLES: readonly TranscriptRole[] = ["manager", "worker", "triage"];
 const ROW: Readonly<Record<TranscriptRole, Role>> = { manager: "Manager", worker: "Worker", triage: "Triage" };
 
 export interface Spend {
