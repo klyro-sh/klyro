@@ -839,11 +839,12 @@ const CONFIG_HELP: SettingsHelp = {
     related: ["janitor.enabled"],
   },
 
-  // ---- Updates ----
+  // ---- Runner ----
+
   "runner.intervalMinutes": {
     title: "Runner interval",
     what: "How often the scheduled runner restores ended sessions and starts workers on ready tickets. Its job looks every 5 minutes and runs at the first look after this.",
-    when: "Lower it to start ready tickets sooner; each run makes about 50 GitHub requests with six tracks, and GitHub allows 5,000 an hour of each kind.",
+    when: "Lower it to start ready tickets sooner; each run reads every active track from GitHub, so a shorter interval uses more of its hourly budget.",
     default: "15 minutes.",
     units: "minutes",
     range: { min: 5, max: 60 },
@@ -852,6 +853,8 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/pipeline/runner-tick.ts",
     related: ["maxWorkingSessions", "github.budgetGuardPercent"],
   },
+
+  // ---- Updates ----
   "updates.auto": {
     title: "Auto update",
     what: "Updates Klyro on its own: when the clone is behind its tracked branch, a job runs the same update as klyro update, with no owner and no model.",
