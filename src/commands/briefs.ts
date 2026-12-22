@@ -12,7 +12,8 @@ import { sessionStartContext } from "../plugin/hooks.js";
 import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
 import type { HookEvent } from "../runtimes/types.js";
 import { GUARD_HOOKS, runGuardHook } from "../plugin/guard-hook.js";
-import { formatTicketRef, parseTicketRef } from "../refs.js";
+import { formatTicketRef, parseTicketRef, ticketPathSegments } from "../refs.js";
+import { SESSION_NAME, writeHandoff } from "../sessions/handoff.js";
 import { BriefError, briefHash, parseBrief, renderBrief, SECURITY_TEMPLATE } from "../tickets/brief.js";
 import type { BriefReview } from "../tracks/service.js";
 import { parseReviewRecord } from "../tickets/review.js";
@@ -65,25 +66,44 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .command("show <ticket>")
     .description("Print a ticket's brief")
     .option("--json", "print the parsed brief as JSON")
-    .action(async (ticket: string, options: { json?: boolean }) => {
+    .option("--save", "inside a Klyro session: write what it would print to a file of the session's own, for helper agents that have no shell, and print that file's path")
+    .action(async (ticket: string, options: { json?: boolean; save?: boolean }) => {
       const ref = parseTicketRef(ticket);
+      // Checked first: nothing is read for a call that cannot save.
+      const session = options.save === true ? deps.env.KLYRO_SESSION : undefined;
+      if (options.save === true && (session === undefined || !SESSION_NAME.test(session))) {
+        print("--save works only inside a Klyro session; outside one, redirect the output to a file.");
+        return io.fail();
+      }
       const result = await (await createTrackService(deps)).readBrief(ref);
       // A worker builds only the brief its manager reviewed: one changed since, or by someone else, is not handed over.
       if (deps.env.KLYRO_ROLE === "worker" && (result.review === "stale" || result.review === "untrusted")) {
         print(`${formatTicketRef(ref)}: brief changed after review; ask your manager with \`klyro worker ask\` before going on.`);
         return io.fail();
       }
-      if (options.json) return print(JSON.stringify(result, null, 2));
-      if (result.text === undefined) {
+      const lines: string[] = [];
+      let failed = false;
+      if (options.json) lines.push(JSON.stringify(result, null, 2));
+      else if (result.text === undefined) {
         print(`${formatTicketRef(ref)} has no brief yet.`);
         return io.fail();
+      } else {
+        lines.push(result.brief !== undefined ? renderBrief(result.brief) : result.text);
+        if (result.review !== undefined && result.review !== "current") lines.push(`\n! brief not reviewed${REVIEW_DETAIL[result.review]}`);
+        if (result.problem !== undefined) {
+          lines.push(`\n! ${result.problem}`);
+          failed = true;
+        }
       }
-      print(result.brief !== undefined ? renderBrief(result.brief) : result.text);
-      if (result.review !== undefined && result.review !== "current") print(`\n! brief not reviewed${REVIEW_DETAIL[result.review]}`);
-      if (result.problem !== undefined) {
-        print(`\n! ${result.problem}`);
-        io.fail();
+      if (session === undefined) for (const line of lines) print(line);
+      else {
+        const name = `brief-${ticketPathSegments(ref).join("-")}.${options.json ? "json" : "md"}`;
+        const file = await writeHandoff(deps.paths.stateDir, session, name, lines.map((line) => `${line}\n`).join(""));
+        print(`Wrote the brief of ${formatTicketRef(ref)} to ${file}`);
+        // The warnings stay on screen too: the session reads them, not only its helpers.
+        for (const line of lines.slice(1)) print(line);
       }
+      if (failed) io.fail();
     });
 
   brief

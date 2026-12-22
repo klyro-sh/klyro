@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -606,6 +606,39 @@ describe("klyro brief", () => {
     gh.issue("o/r#2").lastEditedBy = "owner";
     gh.issue("o/r#2").body = `${BRIEF_START}\n${GOOD}\n${BRIEF_END}`;
     expect(await worker.klyro("brief", "show", "o/r#2")).toContain("! brief not reviewed");
+  });
+
+  it("saves the brief to the session's own handoff file for the helpers, and only inside a session", async () => {
+    const gh = briefWorld();
+    const manager = await cli(gh);
+    const record = join(manager.paths.stateDir, "..", "review.json");
+    await writeFile(record, reviewRecord(WRITABLE));
+    manager.setInput(WRITABLE);
+    await manager.klyro("brief", "write", "o/r#2", "--file", "-", "--reviewed", record, "--ready");
+    const session = "klyro-worker-o-r-2-abc123";
+    const worker = await cli(gh, { GITHUB_TOKEN: "t", KLYRO_ROLE: "worker", KLYRO_SESSION: session });
+    const shown = await worker.klyro("brief", "show", "o/r#2");
+    const file = join(worker.paths.stateDir, "handoff", session, "brief-o-r-2.md");
+    expect(await worker.klyro("brief", "show", "o/r#2", "--save")).toBe(`Wrote the brief of o/r#2 to ${file}\n`);
+    expect(await readFile(file, "utf8")).toBe(shown);
+    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    // A second save replaces the first.
+    await writeFile(file, "old");
+    await worker.klyro("brief", "show", "o/r#2", "--save");
+    expect(await readFile(file, "utf8")).toBe(shown);
+
+    // Outside a session, or with a name Klyro never makes, it writes nothing.
+    expect(await manager.klyro("brief", "show", "o/r#2", "--save")).toBe("--save works only inside a Klyro session; outside one, redirect the output to a file.\n[failed]");
+    const odd = await cli(gh, { GITHUB_TOKEN: "t", KLYRO_SESSION: "../../x" });
+    expect(await odd.klyro("brief", "show", "o/r#2", "--save")).toContain("[failed]");
+    await expect(stat(join(odd.paths.stateDir, "handoff"))).rejects.toThrow(/ENOENT/);
+    expect(await readdir(join(worker.paths.stateDir, "handoff"))).toEqual([session]);
+
+    // A worker refused the brief gets no file.
+    await rm(file);
+    gh.issue("o/r#2").body = gh.issue("o/r#2").body.replace("Make the thing.", "Make it on GitHub.");
+    expect(await worker.klyro("brief", "show", "o/r#2", "--save")).toContain("brief changed after review");
+    await expect(stat(file)).rejects.toThrow(/ENOENT/);
   });
 
   it("keeps a brief from before Security readable, and check says what its next write needs", async () => {

@@ -254,6 +254,9 @@ describe("buildSessionSettings", () => {
       const outside = EXCLUDED_COMMANDS.some((pattern) => (pattern.endsWith(" *") ? `${command} `.startsWith(pattern.slice(0, -1)) : command === pattern));
       expect(outside, command).toBe(true);
     }
+    // The brief goes to a file for the reviewer helpers with --save, still as the excluded command.
+    expect(skill).toContain("klyro brief show <ticket> --save");
+    expect(EXCLUDED_COMMANDS.some((pattern) => "klyro brief show o/r#2 --save".startsWith(pattern.slice(0, -1)))).toBe(true);
   });
 
   it("gives a manager or the triage the deny rules and their role settings, without a sandbox", () => {

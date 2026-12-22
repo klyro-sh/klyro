@@ -1,11 +1,13 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { type Runner, runProcess } from "../src/exec.js";
 import { Workspaces } from "../src/sessions/git.js";
+import { writeHandoff } from "../src/sessions/handoff.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService, type SessionServiceDeps, TRIAGE_SESSION, type TmuxHost, type WorkspaceHost } from "../src/sessions/service.js";
 import { workerFetch, workerPush } from "../src/commands/sessions.js";
@@ -507,12 +509,15 @@ describe("SessionService", () => {
   });
 
   it("stops a worker and removes its worktree, or keeps it on request", async () => {
-    const { svc, tmux, workspaces } = await service();
+    const { svc, tmux, workspaces, stateDir } = await service();
     await svc.startWorker(ticket);
     await svc.stop("octo/app#12", { keepWorktree: true });
     expect(workspaces.removed).toEqual([]);
     await svc.startWorker(ticket);
+    // The brief it saved for its helpers goes with it.
+    const handoff = await writeHandoff(stateDir, W, "brief-octo-app-12.md", "x\n");
     await svc.stop("octo/app#12");
+    expect(existsSync(dirname(handoff))).toBe(false);
     expect(workspaces.removed).toEqual([{ path: "/wt/App/12", force: false }]);
     expect(tmux.sessions.size).toBe(0);
     expect(await svc.list()).toEqual([]);
