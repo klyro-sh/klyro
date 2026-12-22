@@ -47,26 +47,39 @@ const PATH_CHARS = /^[A-Za-z0-9_.@+\-/[\]()]+$/;
  * The repo path a code span names, or undefined when it names none: a
  * leading `./` and a trailing line reference (`:12`, `:12-30`) are dropped,
  * and what is left needs only path characters, a `/`, no leading `/`, no
- * empty, `.` or `..` segment, and a last segment with an extension.
+ * empty, `.` or `..` segment, no `...` (a git range), and a last segment
+ * with an extension.
  */
 export function repoPath(span: string): string | undefined {
   let path = span.trim();
   if (path.startsWith("./")) path = path.slice(2);
   path = path.replace(/:\d+(?:-\d+)?$/, "");
-  if (!PATH_CHARS.test(path) || !path.includes("/") || path.startsWith("/")) return undefined;
+  if (!PATH_CHARS.test(path) || !path.includes("/") || path.startsWith("/") || path.includes("...")) return undefined;
   const segments = path.split("/");
   if (segments.some((s) => s === "" || s === "." || s === "..")) return undefined;
   if (!/^.+\.[A-Za-z0-9]/.test(segments.at(-1) ?? "")) return undefined;
   return path;
 }
 
-/** The repo paths a brief's `## Goal` and `## Acceptance` name, each once, in order. */
+/**
+ * The repo paths a brief's `## Goal` and `## Acceptance` name in inline code,
+ * each once, in order: a span that is a path, or a path among the words of a
+ * span, such as a command's arguments (`rg x src/a.ts`), quotes and a
+ * trailing `,` or `;` dropped.
+ */
 export function briefFiles(brief: Brief): string[] {
   const files = new Set<string>();
   for (const section of [brief.sections.Goal, brief.sections.Acceptance]) {
     for (const span of codeSpans(section)) {
-      const path = repoPath(span);
-      if (path !== undefined) files.add(path);
+      const whole = repoPath(span);
+      if (whole !== undefined) {
+        files.add(whole);
+        continue;
+      }
+      for (const word of span.split(/\s+/)) {
+        const path = repoPath(word.replace(/^["']+/, "").replace(/["',;]+$/, ""));
+        if (path !== undefined) files.add(path);
+      }
     }
   }
   return [...files];
