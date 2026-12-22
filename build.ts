@@ -125,6 +125,8 @@ function approvalStands(pull: ReviewedPull, head: string): boolean {
   if (newest?.state !== "APPROVED" || newest.submittedAt === null || newest.commit?.oid !== head) return false;
   // After a clean merge of the base branch GitHub moves an older approval to
   // the new head; only the body still names the commit that was reviewed.
+  // The texts are those of @zuke/ai 2.19.1 (src/approval.js, src/hosts/github_pull_reviews.js):
+  // when a release rewords them, nothing matches and every run reviews until this follows.
   if (!newest.body.startsWith("<!-- zuke-ai-decision:APPROVE -->") || !newest.body.includes(`passed on \`${head}\``)) return false;
   const approvedAt = newest.submittedAt;
   // GitHub's times are whole seconds, so a comment in the approval's own second counts as newer.
