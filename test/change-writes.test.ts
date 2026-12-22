@@ -484,6 +484,18 @@ describe("closingReferences", () => {
     expect(read(text)).toEqual(expected);
   });
 
+  // What keeps the time linear, checked without a clock: each keyword reads at most 100 characters of a name.
+  it("reads names of up to 100 characters, and no longer ones", () => {
+    const [longest, longer] = ["a".repeat(100), "a".repeat(101)];
+    for (const at of ["", "https://github.com/"]) {
+      const number = at === "" ? "#9" : "/issues/9";
+      expect(read(`fixes ${at}${longest}/${longest}${number}`)).toEqual([`${longest}/${longest}#9`]);
+      expect(read(`fixes ${at}${longer}/b${number}`)).toEqual([]);
+      expect(read(`fixes ${at}b/${longer}${number}`)).toEqual([]);
+    }
+  });
+
+  // Only a coarse backstop: a quadratic read of these takes far longer, on any machine.
   it.each([
     ["closes and a space, repeated", "closes ".repeat(8_572)],
     ["closes and a dot, repeated", "closes.".repeat(8_572)],
