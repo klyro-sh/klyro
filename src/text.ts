@@ -20,6 +20,11 @@ export function safeText(text: string): string {
   return text.replace(UNSAFE, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
+/** `text` for a cell of a Markdown table: `safeText`, with `\` and `|` escaped. */
+export function tableText(text: string): string {
+  return safeText(text.replaceAll("\\", "\\\\").replaceAll("|", "\\|"));
+}
+
 /** `text` cut to `max` UTF-16 units, ending with U+2026 when cut, never in the middle of a surrogate pair. */
 export function cut(text: string, max: number): string {
   if (text.length <= max) return text;

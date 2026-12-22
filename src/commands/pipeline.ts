@@ -6,6 +6,7 @@ import { formatTicketRef, parseTicketRef } from "../refs.js";
 import { approveMerge, claimTicket, clerkLines, clerkOnce, runnerOnce } from "../pipeline/actions.js";
 import { safeText } from "../text.js";
 import { APPROVE_MERGE_OWNER_ONLY, refuseInSession } from "../owner-only.js";
+import { takeRunnerTick } from "../pipeline/runner-tick.js";
 import type { CommandIo } from "./tracks.js";
 
 export interface PipelineIo extends CommandIo {
@@ -21,8 +22,14 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
     .description("Claim the top startable ticket of each active track and start its worker")
     .option("--peek", "only show what would be claimed; change nothing")
     .option("--ticket <issue>", "claim this one ready ticket now and start its worker, with the checks a run makes")
+    .option("--scheduled", "run only when runner.intervalMinutes has passed since the last scheduled run; the runner job uses this")
     .option("--json", "print as JSON")
-    .action(async (options: { peek?: boolean; json?: boolean; ticket?: string }) => {
+    .action(async (options: { peek?: boolean; json?: boolean; ticket?: string; scheduled?: boolean }) => {
+      if (options.scheduled) {
+        if (options.peek || options.ticket !== undefined) throw new Error("--scheduled is the runner job's own run; it cannot be combined with --peek or --ticket");
+        // Not due: nothing printed, so the job's log holds only runs.
+        if (!(await takeRunnerTick(deps))) return;
+      }
       if (options.ticket !== undefined) {
         if (options.peek) throw new Error("--ticket claims a ticket; it cannot be combined with --peek");
         const ref = parseTicketRef(options.ticket);
@@ -106,7 +113,7 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
 
   program
     .command("install")
-    .description("Schedule the runner (every 15 minutes) and the clerk (every 10 minutes)")
+    .description("Schedule the runner (every runner.intervalMinutes) and the clerk (every 10 minutes)")
     .action(async () => {
       for (const line of await installJobs(io.install)) print(line);
     });

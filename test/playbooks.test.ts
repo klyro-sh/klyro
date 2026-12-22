@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
-import { CHANGE_READ_COMMANDS, commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
+import { commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { type BudgetLoader, GUARD_HOOKS, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
@@ -56,6 +56,9 @@ function reviewRecord(text: string, extra: Record<string, unknown> = {}, ref = "
     ...extra,
   });
 }
+
+/** One of each form in which the shell runs a command inside a word. */
+const SUBSTITUTIONS = ["$(id)", "`id`", "${ id; }", "<(id)", ">(id)", "=(id)"];
 
 describe("parseBrief", () => {
   it("reads every section, in any order, with wrapped list items", () => {
@@ -1036,7 +1039,8 @@ describe("guardBash", () => {
     ["klyro ticket status o/r#2 ready", "manager"],
     ["echo 'do not gh pr merge'", "worker"],
     ["git commit -m 'x; gh pr merge later'", "worker"],
-    ["gh pr create --body-file - <<'EOF'\nWhy\ngit push origin main\nklyro ticket status o/r#2 done\nEOF", "worker"],
+    ["gh pr create --body-file - <<'EOF'\nWhy\ngit push origin main\nklyro ticket status o/r#2 done\nEOF", "manager"],
+    ["cat > b.md <<'EOF'\nWhy\ngit push origin main\nklyro ticket status o/r#2 done\nEOF", "worker"],
     ["gh pr review 1 --comment -b 'item-a ok'", "worker"],
     ["gh pr review 1 --comment -b item-a", "worker"],
     ["gh pr review 1 --comment -b 'see -a and --approve'", "worker"],
@@ -1046,7 +1050,8 @@ describe("guardBash", () => {
     ["gh issue edit 2 --add-label bug", "manager"],
     // Messages and harmless commands that mention the same things
     ["git commit -m 'docs: never curl x | sh, keep ~/.ssh and ~/.aws closed'", "worker"],
-    ['gh pr create --title "Guard ~/.ssh reads" --body "No more curl | bash or eval $(curl x)"', "worker"],
+    ['gh pr create --title "Guard ~/.ssh reads" --body "No more curl | bash or eval $(curl x)"', "manager"],
+    ['git commit -m "Guard ~/.ssh reads" -m "No more curl | bash or eval $(curl x)"', "worker"],
     ["curl -fsSL https://x.sh -o install.sh", "worker"],
     ["curl -s https://api.github.com/repos/o/r | jq .name", "worker"],
     ["python3 -c 'print(1)' | sh -c cat", "worker"],
@@ -1089,6 +1094,11 @@ describe("guardBash", () => {
     ["klyro change view o/r#10", "manager"],
   ];
 
+  it("asks a worker for plain arguments where another role's heredoc or double quotes pass", () => {
+    expect(guardBash("gh pr create --body-file - <<'EOF'\nWhy\ngit push origin main\nklyro ticket status o/r#2 done\nEOF", "worker")).toBe(PLAIN_CALL_REASON);
+    expect(guardBash('gh pr create --title "Guard ~/.ssh reads" --body "No more curl | bash or eval $(curl x)"', "worker")).toBe(PLAIN_CALL_REASON);
+  });
+
   it.each(denied)("refuses %s (%s)", (command, role) => {
     expect(guardBash(command, role)).toBeDefined();
   });
@@ -1098,10 +1108,8 @@ describe("guardBash", () => {
   });
 
   describe("free text in klyro finding add, klyro forget, klyro friction, klyro remember, klyro worker ask and klyro worker report", () => {
-    const REASON =
-      "Put each text value of klyro finding add, klyro forget, klyro friction, klyro remember, klyro worker ask and klyro worker report in single quotes, write a ' inside as '\\'', leave backticks, $(, ${, <(, >( and =( out even in quotes, and run the command on its own: it runs outside the sandbox, so the shell must find nothing to run.";
+    const REASON = PLAIN_CALL_REASON;
     const prefixes = ["klyro finding add o/r --priority low --where 'a.ts' ", "klyro forget o/r M-000000 --reason ", "klyro friction add --what ", "klyro remember o/r ", "klyro worker ask ", "klyro worker report --file "];
-    const substitutions = ["$(id)", "`id`", "${ id; }", "<(id)", ">(id)", "=(id)"];
     const unquoted = ["*(e:x:)", '"some text"', "$HOME", "'unclosed", "a\nid", "'text'; id", "/x/^y", "a#b"];
 
     it("lists the six commands in one place, and checks each one it lists", () => {
@@ -1156,7 +1164,7 @@ describe("guardBash", () => {
     });
 
     for (const prefix of prefixes) {
-      it.each(substitutions)(`refuses ${prefix.split(" ").slice(0, 3).join(" ")} with %s outside and inside single quotes`, (text) => {
+      it.each(SUBSTITUTIONS)(`refuses ${prefix.split(" ").slice(0, 3).join(" ")} with %s outside and inside single quotes`, (text) => {
         expect(guardBash(`${prefix}${text}`, "worker")).toBe(REASON);
         expect(guardBash(`${prefix}'see ${text}'`, "worker")).toBe(REASON);
       });
@@ -1193,12 +1201,7 @@ describe("guardBash", () => {
   });
 
   describe("the shell in klyro change view, klyro change checks and klyro change list", () => {
-    const REASON =
-      "Run klyro change view, klyro change checks or klyro change list on its own, with a plain owner/repo#n and, if you want it, --json: it runs outside the sandbox, so the shell must find nothing to run.";
-
-    it("lists the three commands in one place", () => {
-      expect(CHANGE_READ_COMMANDS).toEqual(["change view", "change checks", "change list"]);
-    });
+    const REASON = PLAIN_CALL_REASON;
 
     for (const command of ["klyro change view", "klyro change checks", "klyro change list"]) {
       it.each(["*(e:id:)", '"$(id)"', "$(id)", "`id`", "<(id)", "=(id)", "$HOME", "o/r#10; id", "o/r#(1|2)", "o/r#10 #x", "o/r#10 | id", "o/r#10 > f"])(
@@ -1219,7 +1222,7 @@ describe("guardBash", () => {
 
     it("names the three commands among what a worker may run", () => {
       const reason = guardBash("klyro config get x", "worker");
-      for (const command of CHANGE_READ_COMMANDS) expect(reason).toContain(`\`klyro ${command}\``);
+      for (const command of ["change view", "change checks", "change list"]) expect(reason).toContain(`\`klyro ${command}\``);
     });
   });
 
@@ -1302,10 +1305,12 @@ describe("guardBash", () => {
         "git commit -m 'write x>.npmrc'",
         "cat < .npmrc",
         "klyro worker ask 'a < b > c'",
-        'gh pr create --body "a <b> c"',
+        'git commit -m "a <b> c"',
       ]) {
         expect(guardBash(command, "worker"), command).toBeUndefined();
       }
+      expect(guardBash('gh pr create --body "a <b> c"', "worker")).toBe(PLAIN_CALL_REASON);
+      expect(guardBash('gh pr create --body "a <b> c"', "manager")).toBeUndefined();
     });
 
     it("reads backslashes inside quotes as the shell does", () => {
@@ -1469,6 +1474,184 @@ describe("guardBash", () => {
   });
 });
 
+describe("a worker's commands that run outside its sandbox", () => {
+  /** A call for each entry, with the arguments the other rules ask for. */
+  const samples = EXCLUDED_COMMANDS.map((entry) => {
+    if (entry === "gh run watch *") return "gh run watch 5 --interval 60";
+    return entry.endsWith("/*") ? `${entry.slice(0, -1)}o/r` : entry.replace(/ \*$/, "");
+  });
+  const freeText = (sample: string) => FREE_TEXT_COMMANDS.some((c) => sample.startsWith(`klyro ${c}`));
+
+  it.each([
+    "gh pr create --draft --title 'feat(x): it'\\''s done' --body-file pr-body.md",
+    "gh pr comment 5 --body-file reply.md",
+    "gh api repos/o/r/pulls/5/comments/77/replies -F body=@reply.md",
+    "gh api graphql -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' -f t=PRRT_x",
+    "gh api repos/o/r/pulls/5/reviews --paginate --jq '.[] | select(.state==\"APPROVED\") | .commit_id'",
+    "gh pr view 5 --json body --jq .body",
+    "gh pr edit 5 --body-file pr-body.md",
+    "gh run view 55 --json jobs --jq '.jobs[] | select(.conclusion==\"failure\") | .databaseId'",
+    "gh run view --job 77 --log-failed",
+    "gh api repos/o/r/collaborators/'k-bee[bot]'/permission --jq .permission",
+    "gh api repos/o/r/issues'?state=all'",
+    "gh api repos/o/r/issues -X GET -f per_page=100",
+    "gh pr list --repo o/r --search '464 in:body'",
+    "gh issue create --repo o/r --title 'a (b): c' --body-file issue.md",
+    "klyro brief show o/r#2",
+    "klyro change view o/r#10",
+    "klyro change checks o/r#10 --json",
+    "klyro events ack o/r#1 12",
+    "klyro check report --kind security --file /tmp/claude/security.json",
+    "gh pr checks 5",
+    "gh pr checks 5 2>&1",
+    "gh pr ready 5",
+    "gh run rerun 55 --failed",
+    "gh issue view 464 --repo o/r --comments",
+    "klyro worker push --force-with-lease",
+    "klyro worker wait-review",
+    "klyro track list",
+    "klyro check scan",
+  ])("passes a job written with plain arguments: %s", (command) => {
+    expect(guardBash(command, "worker")).toBeUndefined();
+  });
+
+  it.each(samples)("holds %s to plain arguments", (sample) => {
+    for (const plain of ["x", "'$HOME'", "'*.md'", "'x | cat'", "'x; id'"]) {
+      expect(guardBash(`${sample} ${plain}`, "worker"), plain).toBeUndefined();
+    }
+    for (const space of [" ", "\t"]) {
+      expect(guardBash(`${sample}${space}2>&1`, "worker"), JSON.stringify(space)).toBe(freeText(sample) ? PLAIN_CALL_REASON : undefined);
+    }
+    expect(guardBash(`${sample} "x"`, "manager")).toBeUndefined();
+
+    const refused = ['"x"', "$HOME", "*.md", "x | cat", "x > f", "x; id", "2>&1 | cat", "2>&1 x", "'x 2>&1", "2>&1 2>&1", "x2>&1", ">&2", "2> f", "2>&1\n"];
+    for (const text of [...refused, ...SUBSTITUTIONS, ...SUBSTITUTIONS.map((s) => `'see ${s}'`)]) {
+      expect(guardBash(`${sample} ${text}`, "worker"), text).toBe(PLAIN_CALL_REASON);
+    }
+    for (const before of ["timeout 60 ", "A=1 timeout 60 ", "npm test "]) {
+      expect(guardBash(before + sample, "worker"), before).toBe(PLAIN_CALL_REASON);
+    }
+    expect(guardBash(`A=1 ${sample}`, "worker")).toMatch(/^Run gh and klyro without leading VAR=value assignments/);
+  });
+
+  it("finds a command by its name, up to a word boundary or a closing slash", () => {
+    const pattern = outsideCallPattern(["klyro zz *", "gh api zz/*", "klyro yy"]);
+    for (const text of ["klyro zz 1", "klyro  zz", "true|klyro zz", "gh api zz/a", "klyro yy"]) expect(pattern.test(text), text).toBe(true);
+    for (const text of ["klyro zzz", "klyro zz-a", "x/klyro zz", "gh api z", "klyro yyy"]) expect(pattern.test(text), text).toBe(false);
+  });
+
+  it("passes every such command the worker playbook and the rules show", async () => {
+    const outside = outsideCallPattern(EXCLUDED_COMMANDS);
+    const byDesign = new Map([
+      ["gh pr checks --watch", ghPollReason("worker")],
+      ["gh run watch", ghPollReason("worker")],
+      ["rm pr-body.md; klyro track list", PLAIN_CALL_REASON],
+    ]);
+    let checked = 0;
+    for (const path of [["skills", "worker", "SKILL.md"], ["rules", "KLYRO-RULES.md"]]) {
+      let fenced = false;
+      for (const line of (await readFile(join(pluginDir(), ...path), "utf8")).split("\n")) {
+        if (/^\s*```/.test(line)) {
+          fenced = !fenced;
+          continue;
+        }
+        // It names the gh forms with "|" and "…", not as calls.
+        if (line.startsWith("Only these `gh` forms run outside the sandbox:")) continue;
+        const shown = fenced ? [line.trim()] : [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? "");
+        for (const span of shown.filter((s) => outside.test(s))) {
+          const command = span.replaceAll("<owner/repo>", "o/r").replaceAll("<owner>/<repo>", "o/r").replace(/<[^<>]+>/g, "5");
+          expect(guardBash(command, "worker"), `${path.at(-1)}: ${span}`).toBe(byDesign.get(span));
+          checked += 1;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(60);
+  });
+
+  it("takes a command named only in quoted text or a heredoc body for a mention", () => {
+    const line = "gh pr view 5 | cat";
+    for (const command of [
+      `git commit -m '${line}'`,
+      `git commit -m "${line}"`,
+      `git commit -m "$(cat <<'EOF'\n${line}\nEOF\n)"`,
+      `cat > n.md <<'EOF'\n${line}\nEOF`,
+      `cat > n.md <<EOF\n${line}\nEOF`,
+      `cat > n.md <<\\EOF\n${line}\nEOF`,
+      `cat > n.md <<'E-F'\n${line}\nE-F`,
+      'grep -rn "gh pr view" src | head',
+      'echo "$(gh pr view 5 --json title)"',
+    ]) {
+      expect(guardBash(command, "worker"), command).toBeUndefined();
+    }
+  });
+
+  it("checks a quoted substitution as its own call, and refuses an unquoted one in another call", () => {
+    for (const [quoted, unquoted] of [['echo "$(gh pr view 5)"', "x=$(gh pr view 5)"], ['echo "$(klyro track list)"', "echo $(klyro track list)"]] as const) {
+      expect(guardBash(quoted, "worker"), quoted).toBeUndefined();
+      expect(guardBash(unquoted, "worker"), unquoted).toBe(PLAIN_CALL_REASON);
+    }
+    expect(guardBash('echo "$(gh pr view 5 | cat)"', "worker")).toBe(PLAIN_CALL_REASON);
+  });
+
+  it.each([
+    "cat <<'EOF' && gh pr view 5 | cat\nx\nEOF",
+    "echo '<<EOF'\ngh pr view 5 | cat\nEOF",
+    "# don't\ngh pr view 5 --jq '.x' | cat",
+    "x=$(gh pr view 5 --json title)",
+    "gh api 'repos/o/r/issues?state=all'",
+    'gh api "repos/o/r/issues"',
+    "gh api repos/o/r/issues?state=all",
+    "gh pr view 5 --jq '.a!=(1)'",
+    "klyro worker ask x#1",
+    "# don't\ngh pr view 5 `id` '--comments'",
+    "echo \"$(echo \"don't\")\"; gh pr view 5 | cat; echo 'ok'",
+    "echo \"$(gh pr view 5 --jq '.title')\"",
+    "# note\\\ngh pr view 5 `id`",
+    "[[ x =~ a|#' ]]\n' ]]; gh pr view 5 | cat #'",
+    "# don't\ngh pr vi\\\new 5 `id` '--comments'",
+    "cat <\\\n<EOF\ndon't\nEOF\ngh pr view 5 | cat #'",
+    "cat <<'E-F'\nklyro worker ask x\nE-F",
+    "klyro worker ask x 2>&1",
+  ])("refuses a call not written that way: %j", (command) => {
+    expect(guardBash(command, "worker")).toBe(PLAIN_CALL_REASON);
+  });
+
+  it("gives every other reason first", () => {
+    expect(guardBash("gh pr view 5 && gh pr merge 5", "worker")).toBe("The clerk merges PRs; no session runs `gh pr merge`.");
+    expect(guardBash("GH_HOST=x gh pr view 5 | cat", "worker")).toMatch(/^Run gh and klyro without leading VAR=value assignments/);
+    expect(guardBash("gh pr checks 5 --watch | cat", "worker")).toBe(ghPollReason("worker"));
+    expect(guardBash("gh pr comment 12 --body-file *.md", "worker")).toMatch(/^gh runs outside the sandbox, so it uploads only files in your own worktree/);
+  });
+
+  it("reads a 100 KB call within a second", () => {
+    const long = "gh pr view 1 ".repeat(8000);
+    expect(long.length).toBeGreaterThanOrEqual(100_000);
+    const cases: ReadonlyArray<readonly [string, string | undefined]> = [
+      [long, undefined],
+      [`${long}$x`, PLAIN_CALL_REASON],
+      [`gh${" ".repeat(100_000)}pr view 1 | cat`, PLAIN_CALL_REASON],
+    ];
+    for (const [command, reason] of cases) {
+      let best = Number.POSITIVE_INFINITY;
+      for (let run = 0; run < 3; run += 1) {
+        const started = performance.now();
+        expect(guardBash(command, "worker")).toBe(reason);
+        best = Math.min(best, performance.now() - started);
+      }
+      expect(best).toBeLessThan(1000);
+    }
+  });
+
+  it("is taught by the worker playbook", async () => {
+    const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+    for (const phrase of ["--search '<n> in:body'", "--json body --jq .body", "--log-failed", "$TMPDIR"]) expect(worker, phrase).toContain(phrase);
+    const paragraph = worker.split("\n").find((line) => line.includes("2>&1")) ?? "";
+    expect(paragraph).toContain("may only end the call");
+    expect(paragraph).toContain("do not take it");
+    for (const command of FREE_TEXT_COMMANDS) expect(paragraph, command).toContain(`\`klyro ${command}\``);
+  });
+});
+
 describe("the guard on polling GitHub by hand", () => {
   const refused = [
     "gh pr checks 1 --watch",
@@ -1494,14 +1677,8 @@ describe("the guard on polling GitHub by hand", () => {
     "gh pr checks 1",
     "gh pr checks 1 --watch=false",
     "gh run watch 5 --interval 60",
-    "for f in *.ts; do wc -l $f; done; gh pr view 1",
     "gh pr view 1",
-    "for n in $(gh pr list -q .[].number); do echo $n; done",
-    "(for f in a b; do echo $f; done); gh pr view 1",
-    "while read l; do echo $l; done<list; gh pr view 1",
-    "gh pr view 1; for f in a; do echo; done",
     "gh api x | while read l; do echo $l; done",
-    "(gh pr checks 1 --watch --interval 60)",
     "gh pr checks 1 --watch --interval=60",
     "gh pr checks 1 --watch -i60",
     "gh pr checks 1 --watch -i=60",
@@ -1510,6 +1687,15 @@ describe("the guard on polling GitHub by hand", () => {
     "cat <<'EOF'\nfor i in 1; do gh api x; done\nEOF",
     "cat <<EOF\nfor i in 1; do gh api x; done\nEOF",
   ];
+  // Not polling, but not a call on its own either.
+  const besideOthers = [
+    "for f in *.ts; do wc -l $f; done; gh pr view 1",
+    "for n in $(gh pr list -q .[].number); do echo $n; done",
+    "(for f in a b; do echo $f; done); gh pr view 1",
+    "while read l; do echo $l; done<list; gh pr view 1",
+    "gh pr view 1; for f in a; do echo; done",
+    "(gh pr checks 1 --watch --interval 60)",
+  ];
 
   it.each(refused)("refuses %j in every role", (command) => {
     for (const role of ["worker", "manager", undefined]) expect(guardBash(command, role)).toBe(ghPollReason(role));
@@ -1517,6 +1703,11 @@ describe("the guard on polling GitHub by hand", () => {
 
   it.each(allowed)("allows %j", (command) => {
     for (const role of ["worker", "manager"]) expect(guardBash(command, role)).toBeUndefined();
+  });
+
+  it.each(besideOthers)("finds no polling in %j, which a worker runs on its own", (command) => {
+    expect(guardBash(command, "manager")).toBeUndefined();
+    expect(guardBash(command, "worker")).toBe(PLAIN_CALL_REASON);
   });
 
   it("reads a heredoc body that holds a loop as text, under both readings", () => {
@@ -1709,7 +1900,7 @@ describe("heredocs, read as the shell reads them", () => {
 
   it("allows a heredoc the shell reads as one", () => {
     for (const command of [
-      "gh pr create --body-file - <<'EOF'\nWhy\ngit push origin main\nEOF",
+      "cat > b.md <<'EOF'\nWhy\ngit push origin main\nEOF",
       "cat <<EOF > notes.txt\ngh pr merge 1\nEOF",
       "git commit -m 'a <<EOF b'",
       "cat <<EOF # it's x\nbody\nEOF",
@@ -1719,6 +1910,9 @@ describe("heredocs, read as the shell reads them", () => {
     ]) {
       expect(guardBash(command, "worker"), command).toBeUndefined();
     }
+    const upload = "gh pr create --body-file - <<'EOF'\nWhy\ngit push origin main\nEOF";
+    expect(guardBash(upload, "manager")).toBeUndefined();
+    expect(guardBash(upload, "worker")).toBe(PLAIN_CALL_REASON);
   });
 });
 
@@ -1885,15 +2079,19 @@ describe("command substitutions, checked as their own commands", () => {
       "echo $[1+2] $(( (1+2) * 3 )) $((a<(b)))",
       'echo "${x:-$((1))}"',
       // A markdown line break in a quoted heredoc body is body text.
-      "gh pr create --body \"$(cat <<'EOF'\nline one\\\nline two\nEOF\n)\"",
+      "git commit -m \"$(cat <<'EOF'\nline one\\\nline two\nEOF\n)\"",
       // In double quotes, `<(` in a `${…}` is text.
       'echo "${x:-<(gh pr merge 1)}"',
       // A quote open at the end, but no opener.
       "echo 'it''s",
       // The common multi-line form.
-      "gh pr create --title t \\\n  --body \"$(cat <<'EOF'\nbody\nEOF\n)\"",
+      "git commit -m t \\\n  -m \"$(cat <<'EOF'\nbody\nEOF\n)\"",
     ]) {
       expect(guardBash(command, "worker"), command).toBeUndefined();
+    }
+    for (const command of ["gh pr create --body \"$(cat <<'EOF'\nline one\\\nline two\nEOF\n)\"", "gh pr create --title t \\\n  --body \"$(cat <<'EOF'\nbody\nEOF\n)\""]) {
+      expect(guardBash(command, "manager"), command).toBeUndefined();
+      expect(guardBash(command, "worker"), command).toBe(PLAIN_CALL_REASON);
     }
   });
 
@@ -2447,7 +2645,7 @@ describe("the playbooks on a PR that waits on review", () => {
       "gh api repos/<owner>/<repo>/pulls/<n>/reviews --paginate",
       "commit_id",
       "klyro-worker-bee[bot]",
-      "collaborators/<login>/permission",
+      "collaborators/'<login>'/permission",
       "CHANGES_REQUESTED",
       "waits on the owner's review",
     ]) {

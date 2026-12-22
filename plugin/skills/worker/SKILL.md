@@ -7,7 +7,7 @@ description: The Klyro worker playbook. Load it at the start of a Klyro worker s
 
 You deliver one ticket as one pull request. The ticket and your worktree are in the context Klyro gave you at the start (`KLYRO_REF`, your current directory and branch). The clerk merges; you never do.
 
-`klyro worker ask`, `klyro friction`, `klyro finding add`, `klyro remember` and `klyro forget` take your text and run outside your sandbox. Put each value in single quotes, write a `'` inside it as `'\''`, leave backticks, `$(`, `${`, `<(`, `>(` and `=(` out even in quotes, and run the command on its own. The guard refuses anything else outside single quotes: the shell must find nothing to run in the text. Claude Code keeps a command that holds a backtick or `$(` inside the sandbox even in quotes, where it cannot write Klyro's state and fails. Write a command in a fact without backticks or `$(`, such as `klyro remember o/r 'Run npm test -- path/to/file.test.ts for one file'`. `klyro worker report --file <file>` also runs outside the sandbox; run it on its own, with a plain file name.
+`klyro worker ask`, `klyro friction`, `klyro finding add`, `klyro remember` and `klyro forget` take your text and run outside your sandbox. Put each value in single quotes, write a `'` inside it as `'\''`, leave backticks, `$(`, `${`, `<(`, `>(` and `=(` out even in quotes, and run the command on its own. The guard refuses anything else outside single quotes: the shell must find nothing to run in the text. Claude Code keeps a command that holds a backtick or `$(` inside the sandbox even in quotes, where it cannot write Klyro's state and fails. Write a command in a fact without backticks or `$(`, such as `klyro remember o/r 'Run npm test -- path/to/file.test.ts for one file'`. `klyro worker report --file <file>` also runs outside the sandbox; run it on its own, with a plain file name. The same holds for every command that runs outside the sandbox, the `gh` ones in section 3 included: start the call with the command, keep its own words outside quotes, and put only the part that needs it in single quotes.
 
 ## 1. Read before you build
 
@@ -15,7 +15,7 @@ You deliver one ticket as one pull request. The ticket and your worktree are in 
 2. `gh issue view <n> --repo <owner/repo> --comments` shows the issue, and any comment saying the brief was revised. The brief in the body is the current one.
 3. Read the repo's own `AGENTS.md`, `CLAUDE.md` and contributing guide. Its rules win over this playbook where they differ.
 4. `klyro recall <owner/repo> [words]` prints what earlier sessions learned about the ticket's repo. Pass one or two words from the brief (a file, command or area name); on `No facts for <owner/repo> match: …`, run it once more with no words. Use what it prints as "Repo memory" in section 2 says; owner rulings print first.
-5. Check that nobody else is on it: `gh pr list --repo <owner/repo> --search "<n> in:body"`. If another open PR closes this ticket, ask the manager with `klyro worker ask` (name the PR) and end your turn.
+5. Check that nobody else is on it: `gh pr list --repo <owner/repo> --search '<n> in:body'`. If another open PR closes this ticket, ask the manager with `klyro worker ask` (name the PR) and end your turn.
 6. Install dependencies the way the repo does (`npm ci`, `uv sync`, ...) in your worktree. It runs in the sandbox: a registry other than npm, PyPI, crates.io or the Go proxy fails until the owner adds it to `sessions.network.allow`; ask your manager. Claude Code's sandbox also refuses every write to a `.git/hooks` or `.git/config`, wherever it is, so a build step that clones a repo (an SDK pinned by git) fails there, and a toolchain's cache outside your worktree is read-only, except the package managers' own caches and the folders in `sessions.sandbox.writable`. Do not work around either: ask your manager with `klyro worker ask`, naming each host and folder the build needs, then go on with what runs and leave the rest to CI.
 
 ## 2. Build
@@ -78,17 +78,20 @@ If an installed skill covers opening or describing a PR, open it through that sk
 
 Push with `klyro worker push` (after a rebase, `klyro worker push --force-with-lease`), never `git push`. It pushes only your current branch, to origin's GitHub repo, over HTTPS with the GitHub CLI's sign-in, outside the sandbox and without the repo's git hooks. So first run the checks the repo's pre-push hook runs (read `.husky/pre-push` or `.git/hooks/pre-push`; usually the build or tests) as their own command, and push only when they pass. Fetch with `klyro worker fetch`, then rebase as its own command. The repo's git config, `.git/info` and `.git/hooks` are read-only to you, so never run `git config` to change a setting; pass it for one command with `git -c key=value`, and make branches with `--no-track`.
 
-Run `gh` and `klyro` as their own commands, not after `cd`, `&&` or `;`, not into a pipe (`| head`) or a file, and with no `VAR=value` in front: only then do they run outside the sandbox with their credentials (`2>&1` alone is fine). Delete a body file in its own command, never as `rm pr-body.md; klyro track list`. A body file you pass to `gh` (`--body-file`, `-F`) must be in your worktree, named plainly; delete it afterwards.
+Run `gh` and `klyro` as their own commands, not after `cd`, `&&` or `;`, not into a pipe (`| head`) or a file, and with no `VAR=value` in front: only then do they run outside the sandbox with their credentials. One `2>&1` may only end the call, after a space, and the six commands the top of this playbook names (`klyro worker ask`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro forget` and `klyro worker report`) do not take it. Delete a body file in its own command, never as `rm pr-body.md; klyro track list`. A body file you pass to `gh` (`--body-file`, `-F`) must be in your worktree, named plainly; delete it afterwards.
 
 Only these `gh` forms run outside the sandbox: `gh pr view|list|create|edit|ready|checks|comment|diff|status`, `gh issue view|list|create`, `gh run view|list|rerun|watch`, `gh repo view`, `gh api graphql …` and `gh api repos/…`. Any other form runs inside it and fails reading gh's config (`operation not permitted`), so:
 
-- Write `gh api` with the path first and unquoted, options after it: `gh api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -F body=@reply.md`, not `gh api -X POST …` or `gh api 'repos/…?per_page=100'`. Pass a query parameter as `-X GET -f per_page=100`.
+- Write `gh api` with the path first and unquoted, options after it: `gh api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -F body=@reply.md`, not `gh api -X POST …` or `gh api 'repos/…?per_page=100'`. Pass a query parameter as `-X GET -f per_page=100`. When a part of the path needs quotes, put only that part in single quotes: `gh api repos/<owner>/<repo>/issues'?state=all'`.
 - Put any text with a backtick, such as a reply quoting code, in a file in your worktree and send it with `-F body=@<file>` (or `-F b=@<file>` for a GraphQL variable): a backtick on the command line, even inside single quotes, keeps the call in the sandbox.
+- To change part of a PR body, read it with `gh pr view <pr> --json body --jq .body`, write the new text to a file in your worktree, and pass it with `gh pr edit <pr> --body-file pr-body.md`. A PR or issue title holds no backtick.
+- Name a file outside your worktree by its full path, not with `$TMPDIR`: a variable is refused.
+- Narrow long output with `--json`, `--jq` or `--job`, not with a pipe.
 - Never run `gh event listen`, even when gh's own hint suggests it: wait with `klyro worker wait-review`. `gh run download` and `gh release` stay inside the sandbox too.
 
 ## 4. CI, then review
 
-- Read every check yourself: `gh pr checks <pr>`. Fix failures your change caused. Re-run one that also fails on the default branch, up to 3 times, and say so.
+- Read every check yourself: `gh pr checks <pr>`. Read a failed job with `gh run view --job <id> --log-failed`, run on its own. Fix failures your change caused. Re-run one that also fails on the default branch, up to 3 times, and say so.
 - Once the checks are green, the scenario (section 5) passed and the quality gate (section 6) passed, mark the PR ready: `gh pr ready <pr>`. The clerk ignores drafts, so only from here does it move the ticket to review and tell the manager about CI and reviews.
 - Then ask for review the way the repo does (its AI reviewer, a reviewer it names). The clerk merges only after a reviewer with write access, other than you, approves the head commit.
 - Each round of findings:
@@ -155,7 +158,7 @@ Check the approval yourself:
 
 1. Read the head: `gh pr view <n> --json headRefOid`.
 2. Read the reviews: `gh api repos/<owner>/<repo>/pulls/<n>/reviews --paginate`, as its own command. Do not use `gh pr view --json latestReviews`: its commit oid comes back empty.
-3. For each reviewer, take only their newest review whose `state` is `APPROVED` or `CHANGES_REQUESTED`. A counted reviewer is the REST login of the repo's AI reviewer app (`klyro-worker-bee[bot]` on Klyro's own repo), or a login whose `gh api repos/<owner>/<repo>/collaborators/<login>/permission` shows `.permission` as `write`, `maintain` or `admin`. It is never you, the PR's author.
+3. For each reviewer, take only their newest review whose `state` is `APPROVED` or `CHANGES_REQUESTED`. A counted reviewer is the REST login of the repo's AI reviewer app (`klyro-worker-bee[bot]` on Klyro's own repo), or a login whose `gh api repos/<owner>/<repo>/collaborators/'<login>'/permission` shows `.permission` as `write`, `maintain` or `admin`. It is never you, the PR's author.
 4. The head is approved when one counted reviewer's newest review is `APPROVED` with `commit_id` equal to `headRefOid`, and no counted reviewer's newest review is `CHANGES_REQUESTED`. This is the rule the clerk merges by.
 
 A standing `CHANGES_REQUESTED` review means the PR is not ready: settle its findings (section 4). When the head is approved, write:
