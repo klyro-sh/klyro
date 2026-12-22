@@ -193,9 +193,11 @@ export interface SwitchValues {
 }
 
 export interface RoleValues {
+  /** The configured `sessions.<role>.runtime`; null: the fallback (`defaultRuntime`, or for the triage the manager's). `choices.runtime` is the effective id. */
+  readonly runtime: string | null;
   readonly model: string | null;
   readonly effort: string | null;
-  /** Compact at this percentage of the window; null: Claude Code's own threshold. */
+  /** Compact at this percentage of the window; null: the runtime's own threshold. */
   readonly autoCompactPercent: number | null;
   /** Claude Code's Remote Control at start; "owner" follows the owner's own setting. */
   readonly remoteControl: RemoteControl;
@@ -218,6 +220,8 @@ export interface WebSettings {
   readonly worker: RoleValues & { readonly small: SmallWorkerValues };
   /** An unset model or effort uses the manager's; the other fields never do. */
   readonly triage: RoleValues;
+  /** The configured runtime ids, `claude-code` first; the default runtime; and the blind pick's own runtime (null: the default). */
+  readonly runtimes: { readonly ids: readonly string[]; readonly default: string; readonly blindPick: string | null };
 }
 
 export interface SettingsLogEntry {
@@ -232,10 +236,10 @@ export interface SettingsLogEntry {
 export interface RoleView {
   readonly name: string;
   readonly kind: "session" | "agent";
-  /** Sessions: model and effort (null: Claude Code's default; for these two the triage falls back to the manager's). */
+  /** Sessions: model and effort (null: the runtime's default; for these two the triage falls back to the manager's). */
   readonly model: string | null;
   readonly effort?: string | null;
-  /** Sessions: null is Claude Code's own threshold, for the triage too. */
+  /** Sessions: null is the runtime's own threshold, for the triage too. */
   readonly autoCompactPercent?: number | null;
   /** Sessions only. */
   readonly remoteControl?: RemoteControl;

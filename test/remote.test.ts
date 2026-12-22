@@ -54,8 +54,8 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
   await writeFile(configFile, JSON.stringify({ timeZone: "UTC" }));
   const settings = new SettingsService({ configFile, registry, logFile: join(dir, "settings.log"), clock });
   const CHOICES = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
-  const ROLE = { model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES } as const;
-  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE },
+  const ROLE = { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES } as const;
+  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE, runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null } },
     tracks: [],
     log: await settings.recent(),
     defaults: { config: Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, "null"])) as Record<(typeof WEB_CONFIG_KEYS)[number], string>, switches: DEFAULT_SWITCHES },

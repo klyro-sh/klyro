@@ -3,8 +3,8 @@ import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, Hea
 import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS, STALL_FIX_OUTCOME_LABELS } from "../../../src/web/shared-admin";
 import { ago, api } from "../api";
 import { Badge, type BadgeTone, Button, Card, ErrorState, LoadingState, Table } from "../components";
+import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
-import { saveConfig, signChange } from "./Admin";
 
 /** Actions that ask once more: they stop things. */
 const CONFIRM: Partial<Record<HealthAction, string>> = {

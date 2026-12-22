@@ -387,6 +387,14 @@ process.exit(r("src/a.txt") === "new" ? 0 : 1);
     await expect(prove({ dir: repo, base: "main", out: out() }, harness().deps)).rejects.toThrow("--base must be origin/<branch>");
     await expect(prove({ dir: repo, base: "origin/nope", out: out() }, harness().deps)).rejects.toThrow("origin/nope does not resolve");
     await expect(prove({ dir: repo, base, out: join(repo, "src", "r.json") }, harness().deps)).rejects.toThrow("inside the worktree");
+    // A shallow clone hides the merge base: the refusal says how to get the history back.
+    const shallow = join((await git(repo, "rev-parse", "--absolute-git-dir")).trim(), "shallow");
+    await writeFile(shallow, `${(await git(repo, "rev-parse", "HEAD")).trim()}\n`);
+    try {
+      await expect(prove({ dir: repo, base, out: out() }, harness().deps)).rejects.toThrow(`${base} and HEAD have no merge base; the clone is shallow: run \`klyro worker fetch\``);
+    } finally {
+      await unlink(shallow);
+    }
     expect(await status()).toBe("");
   });
 
@@ -675,7 +683,7 @@ describe("the worker's sandbox", () => {
     expect(EXCLUDED_COMMANDS.some((p) => p === "klyro *" || p.startsWith("klyro prove"))).toBe(false);
     // `klyro check *` is excluded, which is why the command is not `klyro check prove`.
     expect(EXCLUDED_COMMANDS.filter((p) => matches(p) || "klyro check prove --base origin/main".startsWith(p.slice(0, -1)))).toEqual(["klyro check *"]);
-    const denied = WORKER_DENY.map((rule) => rule.slice("Bash(".length, -1)).filter((p) => (p.endsWith("*") ? call.startsWith(p.slice(0, -1)) : call === p));
+    const denied = WORKER_DENY.filter((p) => (p.endsWith("*") ? call.startsWith(p.slice(0, -1)) : call === p));
     expect(denied).toEqual([]);
   });
 });

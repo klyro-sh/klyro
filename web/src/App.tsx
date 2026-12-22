@@ -62,7 +62,10 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
   const [known, setKnown] = useState(!remote);
   const views: ReadonlyArray<{ path: ViewPath; label: string }> = remote && !full ? REMOTE_VIEWS : VIEWS;
   const home = viewFor("/", remote, full);
-  const [path, setPath] = useState<ViewPath>(() => viewFor(location.pathname, remote, full));
+  // The address is state and the view is derived from it on each render, so a back or forward press that lands
+  // before React re-subscribes after `full` changes still opens the right view (a listener never holds a stale `full`).
+  const [address, setAddress] = useState(() => location.pathname);
+  const path = viewFor(address, remote, full);
 
   useEffect(() => {
     if (!remote) return;
@@ -72,7 +75,7 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
       .then((on) => {
         if (!live) return;
         setFull(on);
-        setPath(viewFor(location.pathname, remote, on));
+        setAddress(location.pathname);
         setKnown(true);
       });
     return () => {
@@ -81,10 +84,10 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
   }, [remote]);
 
   useEffect(() => {
-    const onPop = () => setPath(viewFor(location.pathname, remote, full));
+    const onPop = () => setAddress(location.pathname);
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
-  }, [remote, full]);
+  }, []);
 
   useEffect(() => {
     const label = path === DESIGN.path ? DESIGN.label : (views.find((v) => v.path === path)?.label ?? "");
@@ -98,7 +101,7 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
     if ((!remote || full) && (to === "/sessions" || path === "/sessions")) return;
     event.preventDefault();
     if (to !== path) history.pushState(null, "", to);
-    setPath(to);
+    setAddress(to);
   };
 
   return (
