@@ -119,7 +119,7 @@ export interface LinkedPull {
   readonly reviewThreads?: readonly ReviewThread[];
 }
 
-/** A review thread, by id only: Klyro never reads its text. */
+/** A review thread, by id only. Only `findingThreads` reads review thread text, for held findings (src/pipeline/held-findings.ts). */
 export interface ReviewThread {
   readonly id: string;
   readonly resolved: boolean;
@@ -127,6 +127,43 @@ export interface ReviewThread {
   readonly author: string;
   /** The author is a Bot, or a writer with a review on the PR. */
   readonly trusted: boolean;
+}
+
+/** One comment of a review thread, as `findingThreads` reads it: GitHub text, data only. */
+export interface FindingComment {
+  /** The author's login; "" when GitHub gives none. */
+  readonly author: string;
+  /** The author is a GitHub App (a Bot). */
+  readonly bot: boolean;
+  readonly body: string;
+  /** When it was posted, as GitHub gives it (ISO 8601). */
+  readonly at: string;
+  /** When it was last edited (ISO 8601). Only PR conversation comments set it. */
+  readonly editedAt?: string;
+  /** The login of its last editor. Only PR conversation comments set it. */
+  readonly editedBy?: string;
+  /** Its last editor is a GitHub App (a Bot). Only PR conversation comments set it. */
+  readonly editedByBot?: boolean;
+}
+
+/** A review thread with its comments, oldest first. */
+export interface FindingThread {
+  readonly id: string;
+  readonly path?: string;
+  readonly line?: number;
+  readonly comments: readonly FindingComment[];
+}
+
+/** What one read of a PR's review threads returns, for the held-finding check (src/pipeline/held-findings.ts). */
+export interface FindingThreadsRead {
+  /** The PR author's login. */
+  readonly author: string;
+  readonly headSha: string;
+  /** CHANGES_REQUESTED reviews, newest last: login, Bot or not, the commit, submittedAt. */
+  readonly changesReviews: readonly { readonly author: string; readonly bot: boolean; readonly commit: string; readonly at: string }[];
+  readonly threads: readonly FindingThread[];
+  /** The PR's conversation comments (its last 100), oldest first. */
+  readonly comments: readonly FindingComment[];
 }
 
 export type HeadChecks = "success" | "failure" | "pending" | "none";
@@ -198,6 +235,10 @@ export interface CodeHost {
   changeFiles(change: ChangeRef): Promise<PullFile[]>;
   readReview(change: ChangeRef): Promise<ReviewSnapshot>;
   writeChangeBody(change: ChangeRef, body: string): Promise<void>;
+  /** The PR's review threads with their comments, its head and its changes-requested reviews, in one read. */
+  findingThreads(change: ChangeRef): Promise<FindingThreadsRead>;
+  /** Posts a top-level comment on the change from the owner's login. */
+  commentOnChange(change: ChangeRef, body: string): Promise<void>;
   setStatus(change: ChangeRef, sha: string, status: StatusWrite): Promise<void>;
   /** Merges only while the head is still headSha. */
   merge(change: ChangeRef, headSha: string): Promise<void>;

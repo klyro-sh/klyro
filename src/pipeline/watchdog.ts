@@ -3,18 +3,23 @@ import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import { configSchema, type KlyroConfig } from "../config.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { MAX_FACT, type postSchema } from "../decisions/model.js";
+import { isClerkFindingQuestion, MAX_FACT, type postSchema } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { LockTimeoutError } from "../lock.js";
 import type { SessionActivity } from "../sessions/activity.js";
 import { API_ERRORS, type ApiErrorWord } from "../sessions/api-errors.js";
 import { restartPrompt, RETRY_WAITS_MS } from "../sessions/failures.js";
+import type { Role } from "../sessions/registry.js";
 import type { SessionRestore } from "../sessions/restore.js";
-import { plainScreen, screenRows, typedPromptText } from "../sessions/screen-redact.js";
+import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
+import type { RuntimeScreen, ScreenReader } from "../runtimes/types.js";
+import { plainScreen, screenRows } from "../sessions/screen-redact.js";
 import type { ResumeOutcome, SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
 import { parseTicketRef } from "../refs.js";
+import { errorReason } from "./errors.js";
+import { findingHeadTag, parseFindingQuestionId } from "./held-findings.js";
 import type { ClerkState, StallCause, StallEntry, StallFix } from "./state.js";
 
 /**
@@ -56,16 +61,16 @@ export interface StallInput {
   readonly ticket?: StallTicket | undefined;
   /** A manager's events after its cursor that are at least `MANAGER_EVENT_GRACE_MS` old. */
   readonly waiting: number;
+  /** The session's runtime's screen reader; unset, Claude Code's (`DEFAULT_SCREEN_READER`). */
+  readonly reader?: ScreenReader;
 }
 
-/** Claude Code's permission dialog. */
-const PERMISSION_PROMPT = /Do you want to (proceed|make this edit|create|allow)|needs your permission/i;
-const USAGE_LIMIT = /usage limit reached|you've hit your (usage )?limit|limit will reset at/i;
 const GH_LOGIN = /gh auth login|HTTP 401: Bad credentials|No GitHub token: set GITHUB_TOKEN/;
 /** Klyro's own refusal of an answer that must be signed (src/web/server.ts). */
 const PASSKEY = /needs your passkey/;
-/** Claude Code's own ask for a compaction, in the last lines of an idle worker's screen. */
-export const COMPACT_ASK = /run \/compact|context low|until auto-compact/i;
+
+/** Claude Code's, for a session whose runtime the caller does not name. */
+const DEFAULT_STALL_SCREEN: RuntimeScreen = { reader: DEFAULT_SCREEN_READER, runtimeName: "Claude Code" };
 
 /**
  * How long an event past a manager's cursor stands before the manager counts
@@ -109,32 +114,33 @@ function shouldWork(input: Omit<StallInput, "screen">): boolean {
 export function classifyStall(input: StallInput): Stall | undefined {
   if (!shouldWork(input)) return undefined;
   const { role, activity, screen, ticket } = input;
+  const reader = input.reader ?? DEFAULT_SCREEN_READER;
   const state = activity.state;
   if (state === "needs-trust") return { cause: "folder-trust", ownerOnly: true };
-  if (state === "waiting-permission" && (PERMISSION_PROMPT.test(bottom(screen, 25)) || /permission/i.test(activity.detail ?? ""))) {
+  if (state === "waiting-permission" && (reader.permissionPrompt(bottom(screen, 25)) || /permission/i.test(activity.detail ?? ""))) {
     return { cause: "permission-prompt", ownerOnly: true };
   }
   if (state === "waiting-permission" || state === "waiting-input") return { cause: "menu", ownerOnly: false };
   if (state === "stalled" && activity.failure?.ownerOnly === true) return { cause: "owner-error", ownerOnly: true };
   const tail = lastNonBlank(screen, 15);
-  if ((state === "stalled" || state === "idle") && USAGE_LIMIT.test(tail)) return { cause: "usage-limit", ownerOnly: true };
+  if ((state === "stalled" || state === "idle") && reader.usageLimit(tail)) return { cause: "usage-limit", ownerOnly: true };
   if (state === "stalled") return { cause: "api-error", ownerOnly: false };
   if (state === "idle") {
     if (GH_LOGIN.test(tail)) return { cause: "gh-login", ownerOnly: true };
     if (PASSKEY.test(tail)) return { cause: "passkey", ownerOnly: true };
-    if (screen !== undefined && typedPromptText(screen) !== undefined) return { cause: "unsent-prompt", ownerOnly: role === "manager" };
+    if (screen !== undefined && reader.typedText(screen) !== undefined) return { cause: "unsent-prompt", ownerOnly: role === "manager" };
     if (role === "worker" && ticket?.status === "review" && ticket.pull?.changesRequested === true) return { cause: "review-finding", ownerOnly: false };
   }
   return { cause: "unclassified", ownerOnly: false };
 }
 
-/** The owner's "Needs you" text for a cause only they can clear; fixed words, no screen text. */
-function needsYouText(cause: StallCause, session: string, minutes: number): string | undefined {
+/** The owner's "Needs you" text for a cause only they can clear; fixed words and the runtime's name, no screen text. */
+export function needsYouText(cause: StallCause, session: string, minutes: number, runtimeName: string): string | undefined {
   switch (cause) {
     case "permission-prompt":
-      return `${session} has waited ${minutes} min on a Claude Code permission prompt that only you can allow or refuse; open its terminal and answer it`;
+      return `${session} has waited ${minutes} min on a ${runtimeName} permission prompt that only you can allow or refuse; open its terminal and answer it`;
     case "usage-limit":
-      return `${session} stopped at the Claude usage limit, first seen ${minutes} min ago; once it resets, open its terminal and tell it to carry on`;
+      return `${session} stopped at the ${runtimeName} usage limit, first seen ${minutes} min ago; once it resets, open its terminal and tell it to carry on`;
     case "gh-login":
       return `${session} needs a GitHub login; run gh auth login in a terminal, then open its terminal and tell it to carry on`;
     case "passkey":
@@ -196,10 +202,12 @@ export interface WatchdogDeps {
   /** Builds a worker's restart command; without it, no worker is restarted. */
   readonly restorer?: Pick<SessionRestore, "resumeStart">;
   readonly events: Pick<EventBus, "read" | "cursor" | "append">;
-  readonly inbox?: Pick<Inbox, "post" | "store">;
+  readonly inbox?: Pick<Inbox, "post" | "store" | "viewOf">;
   readonly clock: Clock;
   readonly dryRun?: boolean;
   readonly watchdog?: KlyroConfig["watchdog"];
+  /** A role's runtime's screen reader and display name; unset, Claude Code's. */
+  readonly screens?: (role: Role) => RuntimeScreen;
 }
 
 export interface WatchdogReport {
@@ -274,6 +282,11 @@ class Watchdog {
     return this.deps.dryRun === true;
   }
 
+  /** A role's runtime's screen reader and display name. */
+  private screenFor(role: Role): RuntimeScreen {
+    return this.deps.screens?.(role) ?? DEFAULT_STALL_SCREEN;
+  }
+
   private act(line: string): void {
     this.report.actions.push(`${this.dry ? "would " : ""}${line}`);
   }
@@ -293,6 +306,29 @@ class Watchdog {
     for (const [key, entry] of Object.entries(this.state.watchdog)) {
       if (key.startsWith("track:") && this.track(entry.track) === undefined) await this.drop(key, entry, `${entry.track} is no longer registered`);
     }
+  }
+
+  /**
+   * Whether a held-finding question for the PR's current head waits: open, or
+   * answered with a signature and not yet acted on. An unsigned answer does
+   * not count. A failed read counts as none.
+   */
+  private async heldFindingWaits(session: string, pull: StallPull): Promise<boolean> {
+    const inbox = this.deps.inbox;
+    if (inbox === undefined) return false;
+    const tag = findingHeadTag(pull.pr, pull.head);
+    try {
+      for (const decision of await inbox.store.list({ pr: pull.pr })) {
+        if (!isClerkFindingQuestion(decision) || parseFindingQuestionId(decision.posted.id)?.headTag !== tag) continue;
+        if (decision.status === "open") return true;
+        if (decision.status !== "answered" || decision.acted !== undefined) continue;
+        const view = await inbox.viewOf(decision);
+        if (view.settled && view.signature.state === "signed") return true;
+      }
+    } catch (error) {
+      this.report.notes.push(`${session}: held-finding questions could not be read (${errorReason(error)})`);
+    }
+    return false;
   }
 
   /** Classifies one session, keeps its entry and acts once the threshold passed. Adds its key to `kept` while it has one. */
@@ -321,8 +357,11 @@ class Watchdog {
     if (!shouldWork(input)) return;
     // Read only for a session that should be working and is not.
     const screen = await this.deps.sessions.readScreen(record.name, { styles: true });
-    const stall = classifyStall({ ...input, screen });
+    const { reader, runtimeName } = this.screenFor(role);
+    const stall = classifyStall({ ...input, screen, reader });
     if (stall === undefined) return;
+    // The owner is asked about a held finding on this head: the worker waits on that answer, not on a message.
+    if (stall.cause === "review-finding" && ticket?.pull !== undefined && (await this.heldFindingWaits(record.name, ticket.pull))) return;
     kept.add(key);
     const head = stall.cause === "api-error" ? (activity.failure !== undefined ? String(activity.failure.runAt) : undefined) : ticket?.pull?.head;
     let entry = this.state.watchdog[key];
@@ -348,7 +387,7 @@ class Watchdog {
     if (this.now - entry.since < this.thresholdMs) return;
     // The Now page already shows such a manager at once.
     if (role === "manager" && MANAGER_SHOWN.has(activity.state)) return;
-    const text = stall.ownerOnly ? needsYouText(stall.cause, record.name, Math.floor((this.now - entry.since) / 60_000)) : undefined;
+    const text = stall.ownerOnly ? needsYouText(stall.cause, record.name, Math.floor((this.now - entry.since) / 60_000), runtimeName) : undefined;
     if (text !== undefined) return this.raise(entry, session, activity, text);
     if (role === "worker" && stall.cause === "review-finding" && ticket?.pull !== undefined) {
       // The clerk typed a carry-on line or a nudge into it this run: no message and no report until the next run.
@@ -368,7 +407,7 @@ class Watchdog {
       return;
     }
     // The same tail `classifyStall` reads, computed only for an idle worker's unclassified stall.
-    if (role === "worker" && stall.cause === "unclassified" && activity.state === "idle" && COMPACT_ASK.test(lastNonBlank(screen, 15))) {
+    if (role === "worker" && stall.cause === "unclassified" && activity.state === "idle" && reader.compactAsk(lastNonBlank(screen, 15))) {
       if (await this.compactWorker(entry, record.name, activity)) return;
     }
     if (stall.cause === "unclassified" && entry.health === undefined) {
@@ -543,7 +582,7 @@ class Watchdog {
     if (lastHour.length >= this.settings.capPerHour) return false;
     // Someone may have typed since the classification: the message would send their line with it.
     const screen = await this.deps.sessions.readScreen(name, { styles: true });
-    if (screen === undefined || typedPromptText(screen) !== undefined) {
+    if (screen === undefined || this.screenFor(session.record.role).reader.typedText(screen) !== undefined) {
       this.report.notes.push(`${name}: its screen could not be read or shows a typed line; no message sent`);
       return false;
     }
@@ -640,8 +679,9 @@ class Watchdog {
       this.report.notes.push(`${name}: its screen could not be read; not restarted`);
       return;
     }
-    if (typedPromptText(screen) !== undefined) {
-      const text = needsYouText("unsent-prompt", name, Math.floor((this.now - entry.since) / 60_000));
+    const { reader, runtimeName } = this.screenFor(session.record.role);
+    if (reader.typedText(screen) !== undefined) {
+      const text = needsYouText("unsent-prompt", name, Math.floor((this.now - entry.since) / 60_000), runtimeName);
       if (text !== undefined) this.raise(entry, session, activity, text);
       return;
     }

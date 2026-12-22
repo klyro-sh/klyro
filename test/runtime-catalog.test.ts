@@ -1,0 +1,142 @@
+import { describe, expect, it } from "vitest";
+import { parseConfig } from "../src/config.js";
+import { type CatalogInput, catalogProblem, effectiveCapabilitySettings, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS, type RuntimeOf } from "../src/runtimes/catalog.js";
+import { CLAUDE_CODE_CATALOG } from "../src/runtimes/claude-code/index.js";
+import { resolveRuntime, RUNTIME_CAPABILITIES, type RuntimeCapability } from "../src/runtimes/index.js";
+
+const config = (raw: Record<string, unknown> = {}) => parseConfig({ timeZone: "UTC", ...raw });
+
+/** A runtime id `fake` with one model, no effort levels, and no `auto-compact` or `remote-control`; any other id is claude-code. */
+const fakeRuntimeOf = (fakeCapabilities: readonly RuntimeCapability[] = []): RuntimeOf => {
+  return (id) =>
+    id === "fake"
+      ? { catalog: { models: ["m1"], acceptsOtherModels: false, effortLevels: [] }, capabilities: new Set(fakeCapabilities) }
+      : { catalog: RUNTIME_CATALOGS["claude-code"], capabilities: RUNTIME_CAPABILITY_SETS["claude-code"] };
+};
+
+type Sessions = CatalogInput["sessions"];
+type Role = Sessions["manager"];
+const role = (own: Partial<Role> = {}, defaults: Pick<Role, "autoCompactPercent" | "remoteControl"> = { autoCompactPercent: null, remoteControl: "off" }): Role => ({
+  runtime: null,
+  model: null,
+  effort: null,
+  ...defaults,
+  ...own,
+});
+
+/** catalogProblem on a config whose roles default as the schema does, with `fake` resolvable. */
+const problem = (
+  given: {
+    defaultRuntime?: string;
+    manager?: Partial<Role>;
+    worker?: Partial<Role> & { small?: Partial<Sessions["worker"]["small"]> };
+    triage?: Partial<Role>;
+    agents?: Record<string, string>;
+    inbox?: Partial<CatalogInput["inbox"]>;
+  },
+  runtimeOf: RuntimeOf = fakeRuntimeOf(),
+) => {
+  const { small, ...worker } = given.worker ?? {};
+  return catalogProblem({
+    defaultRuntime: given.defaultRuntime ?? "claude-code",
+    sessions: {
+      manager: role(given.manager, { autoCompactPercent: 50, remoteControl: "owner" }),
+      worker: { ...role(worker), small: { model: null, effort: null, ...small } },
+      triage: role(given.triage),
+      agents: given.agents ?? {},
+    },
+    inbox: { blindPickModel: null, blindPickRuntime: null, ...given.inbox },
+    runtimeOf,
+  });
+};
+
+describe("runtime catalogs", () => {
+  it("gives claude-code its catalog and capabilities, the same objects its runtime carries", () => {
+    expect(RUNTIME_CATALOGS["claude-code"]).toEqual(CLAUDE_CODE_CATALOG);
+    expect(resolveRuntime(config(), "claude-code").catalog).toBe(CLAUDE_CODE_CATALOG);
+    expect(RUNTIME_CAPABILITY_SETS["claude-code"]).toEqual(resolveRuntime(config(), "claude-code").capabilities);
+    expect([...RUNTIME_CAPABILITY_SETS["claude-code"]].sort()).toEqual([...RUNTIME_CAPABILITIES].sort());
+  });
+
+  it("finds no problem in the default config", () => {
+    expect(problem({})).toBeUndefined();
+    expect(problem({ manager: { runtime: "fake" } })).toBeUndefined();
+  });
+});
+
+describe("catalogProblem on a runtime with one model, no effort levels and neither capability", () => {
+  it("refuses a model outside its list, as it takes no other", () => {
+    expect(problem({ worker: { runtime: "fake", model: "m2" } })).toBe('sessions.worker.model: "m2" is not a model of runtime fake (m1)');
+    expect(problem({ worker: { runtime: "fake", model: "m1" } })).toBeUndefined();
+  });
+
+  it("refuses any effort, saying it has none", () => {
+    expect(problem({ worker: { runtime: "fake", effort: "high" } })).toBe('sessions.worker.effort: "high" is not an effort level of runtime fake (it has none)');
+  });
+
+  it("refuses a set auto-compact share, 50 on the worker too, since 50 is only the manager's default", () => {
+    const message = "sessions.worker.autoCompactPercent: runtime fake cannot compact at a set share; set it to null";
+    expect(problem({ worker: { runtime: "fake", autoCompactPercent: 40 } })).toBe(message);
+    expect(problem({ worker: { runtime: "fake", autoCompactPercent: 50 } })).toBe(message);
+    expect(problem({ manager: { runtime: "fake", autoCompactPercent: 40 } })).toBe("sessions.manager.autoCompactPercent: runtime fake cannot compact at a set share; set it to null");
+  });
+
+  it("refuses Remote Control other than off", () => {
+    expect(problem({ worker: { runtime: "fake", remoteControl: "owner" } })).toBe("sessions.worker.remoteControl: runtime fake has no Remote Control; set it to off");
+  });
+
+  it("allows the manager's own defaults, 50 and owner", () => {
+    expect(problem({ manager: { runtime: "fake" } })).toBeUndefined();
+  });
+
+  it("checks the triage's effort after its fallback to the manager's, naming the manager's key", () => {
+    expect(problem({ triage: { runtime: "fake" }, manager: { effort: "high" } })).toBe('sessions.manager.effort: "high" is not an effort level of runtime fake (it has none)');
+    expect(problem({ triage: { runtime: "fake", effort: "low" }, manager: { effort: "high" } })).toBe('sessions.triage.effort: "low" is not an effort level of runtime fake (it has none)');
+  });
+
+  it("checks a small worker against the worker's runtime, the worker's own model first", () => {
+    expect(problem({ worker: { runtime: "fake", model: "m2" } })).toBe('sessions.worker.model: "m2" is not a model of runtime fake (m1)');
+    expect(problem({ worker: { runtime: "fake", model: "m1", small: { model: "m2" } } })).toBe('sessions.worker.small.model: "m2" is not a model of runtime fake (m1)');
+    expect(problem({ worker: { runtime: "fake", model: "m1", small: { effort: "low" } } })).toBe('sessions.worker.small.effort: "low" is not an effort level of runtime fake (it has none)');
+  });
+
+  it("checks the blind pick's model against its own runtime", () => {
+    expect(problem({ inbox: { blindPickRuntime: "fake", blindPickModel: "m2" } })).toBe('inbox.blindPickModel: "m2" is not a model of runtime fake (m1)');
+    expect(problem({ inbox: { blindPickModel: "m2" } })).toBeUndefined();
+  });
+
+  it("checks a helper agent's model against every runtime that runs helpers, naming the first by id order that lacks it", () => {
+    const withHelpers = fakeRuntimeOf(["helper-agents"]);
+    expect(problem({ manager: { runtime: "fake" }, agents: { "klyro-lookup": "haiku" } }, withHelpers)).toBe('sessions.agents.klyro-lookup: "haiku" is not a model of runtime fake (m1)');
+    expect(problem({ manager: { runtime: "fake" }, agents: { "klyro-lookup": "m1" } }, withHelpers)).toBe(
+      'sessions.agents.klyro-lookup: "m1" is not a model of runtime claude-code (haiku, sonnet, opus, fable)',
+    );
+    // Without helper-agents, fake is not asked: claude-code alone decides.
+    expect(problem({ manager: { runtime: "fake" }, agents: { "klyro-lookup": "haiku" } })).toBeUndefined();
+  });
+
+  it("refuses every helper agent's model when no session role's runtime runs helpers", () => {
+    expect(problem({ defaultRuntime: "fake", agents: { "klyro-lookup": "m1" } })).toBe("sessions.agents.klyro-lookup: no session role's runtime runs helper agents");
+  });
+
+  it("reports a role's model problem before its effort problem", () => {
+    expect(problem({ worker: { runtime: "fake", model: "m2", effort: "high", autoCompactPercent: 40, remoteControl: "owner" } })).toBe('sessions.worker.model: "m2" is not a model of runtime fake (m1)');
+  });
+
+  it("reports the manager before the worker", () => {
+    expect(problem({ defaultRuntime: "fake", manager: { effort: "high" }, worker: { model: "m2" } })).toBe('sessions.manager.effort: "high" is not an effort level of runtime fake (it has none)');
+  });
+});
+
+describe("effectiveCapabilitySettings", () => {
+  it("drops auto-compact and Remote Control where the runtime lacks them", () => {
+    const loaded = { defaultRuntime: "fake", runtimes: {}, sessions: config().sessions };
+    expect(effectiveCapabilitySettings(loaded, "manager", fakeRuntimeOf())).toEqual({ autoCompactPercent: null, remoteControl: "off" });
+  });
+
+  it("keeps the configured values on claude-code", () => {
+    const loaded = config({ sessions: { manager: { autoCompactPercent: 70 }, worker: { remoteControl: "owner" } } });
+    expect(effectiveCapabilitySettings(loaded, "manager")).toEqual({ autoCompactPercent: 70, remoteControl: "owner" });
+    expect(effectiveCapabilitySettings(loaded, "worker")).toEqual({ autoCompactPercent: null, remoteControl: "owner" });
+  });
+});

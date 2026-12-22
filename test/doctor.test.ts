@@ -613,15 +613,32 @@ describe("doctor: disk and workers waiting to be restored", () => {
     const result = await diskCheck({ kept: [{ path: "/w/1", ticket: "o/r#1", reason: "reworded reason", untouchedSince: 0, waiting: true }] });
     expect(result?.status).toBe("ok");
     expect(result?.detail).toContain("; 1 waiting to be restored");
-    expect(result?.detail).not.toContain("kept with work not on GitHub");
+    expect(result?.detail).not.toContain("with work not on GitHub");
   });
 
   it("reads a janitor.json written before the waiting field, and counts its kept worktrees as work not on GitHub", async () => {
     // The field decides, not the text: an entry with the waiting reason but no field counts as work.
     const result = await diskCheck({ kept: [{ path: "/w/2", ticket: "o/r#2", reason: WAITING_REASON, bytes: 1000, untouchedSince: 0 }] });
     expect(result?.status).toBe("ok");
-    expect(result?.detail).toContain("; 1 kept with work not on GitHub");
+    expect(result?.detail).toContain("; kept 1 with work not on GitHub (1.0 KB)");
     expect(result?.detail).not.toContain("waiting to be restored");
+  });
+
+  it("counts worktrees kept for ignored files apart from work not on GitHub, naming the folders", async () => {
+    const entry = (n: number, ignored?: string[]) => ({ path: `/w/${n}`, ticket: `o/r#${n}`, reason: "r", bytes: 6e9, untouchedSince: 0, ...(ignored ? { ignored } : {}) });
+    const result = await diskCheck({
+      kept: [entry(1, ["observability/"]), entry(2, ["observability/", ".impeccable/"]), entry(3, ["observability/", ".impeccable/"]), entry(4)],
+    });
+    expect(result?.status).toBe("warn");
+    expect(result?.detail).toMatch(
+      /^4 kept worktrees hold 24 GB \(over janitor\.warnGb\): 1 with work not on GitHub \(6\.0 GB\), 3 for ignored files outside janitor\.disposableIgnored, commits not checked \(18 GB; observability\/ in 3, \.impeccable\/ in 2\)\. /,
+    );
+  });
+
+  it("names at most three ignored folders and counts the rest", async () => {
+    const result = await diskCheck({ kept: [{ path: "/w/1", ticket: "o/r#1", reason: "r", bytes: 1, untouchedSince: 0, ignored: ["a/", "b/", "c/", "d/", "e"], ignoredMore: 4 }] });
+    expect(result?.status).toBe("ok");
+    expect(result?.detail).toContain("; kept 1 for ignored files outside janitor.disposableIgnored, commits not checked (1 B; a/ in 1, b/ in 1, c/ in 1 and 6 more)");
   });
 
   it("warns while the last sweep skipped worktrees and Docker, and is ok once a sweep reads the tracks", async () => {

@@ -99,6 +99,44 @@ describe("repoAccess.github sandbox hosts, origin repo and changes", () => {
     expect(change).toEqual(parseChangeRef("o/r#18"));
     expect(changeUrl(change)).toBe("https://github.com/o/r/pull/18");
   });
+
+  it("builds a commit page for a 40 or 64 hex commit id, keeping the names' case", () => {
+    expect(github.commitUrl("o", "r", "a".repeat(40))).toBe("https://github.com/o/r/commit/" + "a".repeat(40));
+    expect(github.commitUrl("Octo", "my.repo", "b".repeat(64))).toBe("https://github.com/Octo/my.repo/commit/" + "b".repeat(64));
+  });
+
+  it.each(["A".repeat(40), "a".repeat(39), "a".repeat(41), "", "HEAD", "../../evil", "a".repeat(40) + "\n", "a".repeat(40) + "?x=1", "a".repeat(40) + "/../../evil", "javascript:alert(1)"])(
+    "refuses the commit id %j, without echoing it",
+    (sha) => {
+      let message = "";
+      expect(() => {
+        try {
+          github.commitUrl("o", "r", sha);
+        } catch (error) {
+          message = (error as Error).message;
+          throw error;
+        }
+      }).toThrow();
+      expect(message).not.toContain("evil");
+      expect(message).not.toContain("javascript");
+    },
+  );
+
+  it.each([
+    ["-o", "r"],
+    ["..", "r"],
+    ["o", ".."],
+    ["o/x", "r"],
+    ["evil.example/o", "r"],
+    ["o", "r/../../x"],
+    ["", "r"],
+    ["o", "r?x=1"],
+    [" o", "r"],
+    ["o", "r\n"],
+    ["o", "r "],
+  ])("refuses the repo %j/%j for a commit page", (owner, repo) => {
+    expect(() => github.commitUrl(owner, repo, "a".repeat(40))).toThrow();
+  });
 });
 
 describe("printableOrigin", () => {

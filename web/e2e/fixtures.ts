@@ -23,6 +23,8 @@ import type { ConfigView, HealthView, ImproveView, JobsRun, MemoryDigestView, Me
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
+/** The time every webcheck page reads as now (check.ts sets it), half an hour after AT, so relative times never change between runs. */
+export const CLOCK = "2026-12-14T10:00:00.000Z";
 
 /** An unbroken 60-character token, for refs and branch names that cannot wrap at a space. */
 const TOKEN = "an-unbroken-repository-name-that-never-gives-the-line-a-break";
@@ -244,7 +246,9 @@ export const shipped = {
   unread: [LONG_REF, TRACK],
 } satisfies ShippedView;
 
-const role = { model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off" } as const;
+/** A `claude-code` role's choices, as the server sends them with the default config. */
+const choices = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
+const role = { model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off", choices } as const;
 const switches = {
   autoMerge: false,
   requireSignature: true,
@@ -273,17 +277,28 @@ export const settings = {
     { at: AT, by: "page", command: `klyro track set ${LONG_REF} qualityGate true`, note: LONG_TITLE },
     { at: EARLIER, by: "cli", command: "klyro config set maxWorkingSessions 3" },
   ],
+  defaults: {
+    config: {
+      maxWorkingSessions: "3", timeZone: "UTC", awayHours: "null",
+      "sessions.manager.model": "null", "sessions.manager.effort": "null", "sessions.manager.autoCompactPercent": "50", "sessions.manager.remoteControl": "owner",
+      "sessions.worker.model": "null", "sessions.worker.effort": "null", "sessions.worker.autoCompactPercent": "null", "sessions.worker.remoteControl": "off",
+      "sessions.worker.small.model": "null", "sessions.worker.small.effort": "null",
+      "sessions.triage.model": "null", "sessions.triage.effort": "null", "sessions.triage.autoCompactPercent": "null", "sessions.triage.remoteControl": "off",
+    },
+    switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true },
+  },
 } satisfies SettingsView;
 
 export const roles = {
   roles: [
-    { name: "manager", kind: "session", model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off", shipped: LONG_TITLE, additions: "" },
+    { name: "manager", kind: "session", model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off", choices, shipped: LONG_TITLE, additions: "" },
     {
       name: "klyro-code-reviewer",
       kind: "agent",
       model: null,
       shippedModel: "opus",
       tools: "Read, Grep, Glob",
+      choices: { ...choices, acceptsOtherModels: false, effortLevels: [], autoCompact: false, remoteControl: false },
       shipped: "Reviews one diff.",
       additions: `Name the file and line, such as ${LONG_BRANCH}.`,
     },

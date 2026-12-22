@@ -38,7 +38,7 @@ export const errorSchema = z.strictObject({ error: z.string() }).meta({ id: "Err
 const activity = z.strictObject({ state: z.string(), since: iso.optional(), detail: z.string().optional() }).meta({ id: "Activity" });
 const related = z
   .strictObject({
-    kind: z.enum(["track", "ticket", "worker-session", "manager-session", "change", "decision", "finding"]),
+    kind: z.enum(["track", "ticket", "worker-session", "manager-session", "change", "decision", "finding", "ci-run", "commit"]),
     label: z.string(),
     href: z.string().optional(),
     missing: z.string().optional(),
@@ -139,8 +139,18 @@ const switches = z
 /** The same bounds as the config schema (src/config.ts). */
 const autoCompactPercent = z.number().int().min(1).max(100).nullable();
 const remoteControl = z.enum(REMOTE_CONTROL);
+const roleChoices = z
+  .strictObject({
+    runtime: z.string(),
+    models: z.array(z.string()).readonly(),
+    acceptsOtherModels: z.boolean(),
+    effortLevels: z.array(z.string()).readonly(),
+    autoCompact: z.boolean(),
+    remoteControl: z.boolean(),
+  })
+  .meta({ id: "RoleChoices" });
 const role = z
-  .strictObject({ model: z.string().nullable(), effort: z.string().nullable(), autoCompactPercent, remoteControl })
+  .strictObject({ model: z.string().nullable(), effort: z.string().nullable(), autoCompactPercent, remoteControl, choices: roleChoices })
   .meta({ id: "RoleValues" });
 /** The worker's settings, and the model and effort of a worker on a `size: small` brief (null uses the worker's). */
 const workerRole = z
@@ -149,6 +159,7 @@ const workerRole = z
     effort: z.string().nullable(),
     autoCompactPercent,
     remoteControl,
+    choices: roleChoices,
     small: z.strictObject({ model: z.string().nullable(), effort: z.string().nullable() }).meta({ id: "SmallWorkerValues" }),
   })
   .meta({ id: "WorkerValues" });
@@ -164,6 +175,10 @@ export const settingsSchema = z
     }),
     tracks: z.array(z.strictObject({ ref: z.string(), switches })),
     log: z.array(z.strictObject({ at: iso, by: z.enum(["page", "cli", "remote"]), command: z.string(), note: z.string().optional() })),
+    defaults: z.strictObject({
+      config: z.strictObject(Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, z.string()])) as Record<(typeof WEB_CONFIG_KEYS)[number], z.ZodString>),
+      switches,
+    }),
   })
   .meta({ id: "SettingsView" });
 
@@ -177,6 +192,7 @@ const roleView = z
     remoteControl: remoteControl.optional(),
     shippedModel: z.string().optional(),
     tools: z.string().optional(),
+    choices: roleChoices,
     shipped: z.string(),
     additions: z.string(),
   })
@@ -194,6 +210,7 @@ const changeEntry = z
     date: iso,
     pr: z.number().int().optional(),
     prUrl: z.string().startsWith("https://").optional(),
+    related: z.array(related).optional(),
   })
   .meta({ id: "ChangeEntry" });
 const updateStatus = z

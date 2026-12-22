@@ -1,0 +1,169 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { parseConfig } from "../src/config.js";
+import { claudeTranscripts, projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
+import { resolveRuntime, transcriptSources } from "../src/runtimes/index.js";
+import type { AgentRuntime } from "../src/runtimes/types.js";
+import { tempDir } from "./helpers.js";
+
+const NOT_A_CONVERSATION = "its transcript is not a Claude Code conversation";
+
+describe("the Claude Code transcript source", () => {
+  it("is under CLAUDE_CONFIG_DIR, else the home folder's .claude", () => {
+    expect(claudeTranscripts({ CLAUDE_CONFIG_DIR: "/c" }, "/h").location).toBe("/c/projects");
+    expect(claudeTranscripts({}, "/h").location).toBe("/h/.claude/projects");
+  });
+
+  it("says why the folders cannot be listed when there is no projects folder", async () => {
+    const config = join(await tempDir(), "missing");
+    const folders = await claudeTranscripts({ CLAUDE_CONFIG_DIR: config }, "/h").folders();
+    expect(folders).toEqual({
+      unavailable: `there is no Claude Code transcripts folder at ${join(config, "projects")} (ENOENT); check CLAUDE_CONFIG_DIR if Claude Code keeps its files elsewhere`,
+    });
+  });
+
+  it("lists the project folders, not the files beside them", async () => {
+    const config = await tempDir();
+    await mkdir(join(config, "projects", "-a-b"), { recursive: true });
+    await writeFile(join(config, "projects", "stray.txt"), "");
+    expect(await claudeTranscripts({ CLAUDE_CONFIG_DIR: config }, "/h").folders()).toEqual({ names: ["-a-b"] });
+  });
+
+  it("gives only the typed fields of each JSON line", () => {
+    const source = claudeTranscripts({}, "/h");
+    const at = "2026-12-10T12:00:00.000Z";
+    const reply = JSON.stringify({
+      type: "assistant",
+      timestamp: at,
+      requestId: "req-1",
+      cwd: "/w",
+      message: { id: "msg-1", content: [{ type: "text", text: "secret" }], usage: { input_tokens: 1, cache_creation_input_tokens: 2, cache_read_input_tokens: 3, output_tokens: 4 } },
+    });
+    const user = JSON.stringify({ type: "user", timestamp: at, message: { content: "hello", usage: { input_tokens: 9 } } });
+    const lines = source.usageLines([reply, "not json", user, "[1]"].join("\n"));
+    expect(lines).toEqual([
+      { at: Date.parse(at), cwd: "/w", requestId: "req-1", messageId: "msg-1", length: reply.length, usage: { input: 1, cacheCreation: 2, cacheRead: 3, output: 4 } },
+      { at: Date.parse(at), length: user.length },
+    ]);
+  });
+
+  it("counts a usage field that is not a safe non-negative integer as 0", () => {
+    const source = claudeTranscripts({}, "/h");
+    for (const input of [-5, 1.5, "7", null]) {
+      const [line] = source.usageLines(JSON.stringify({ type: "assistant", message: { usage: { input_tokens: input, output_tokens: 2 } } }));
+      expect(line?.usage, String(input)).toEqual({ input: 0, cacheCreation: 0, cacheRead: 0, output: 2 });
+      expect(line?.at).toBeUndefined();
+    }
+    expect(source.usageLines(JSON.stringify({ type: "assistant", message: { usage: null } }))[0]?.usage).toBeUndefined();
+    const odd = JSON.stringify({ type: "assistant", requestId: 5, message: { id: 6, usage: 5 } });
+    expect(source.usageLines(odd)).toEqual([{ length: odd.length }]);
+  });
+
+  describe("the conversation a session may resume", () => {
+    async function world() {
+      const config = await realpath(await tempDir());
+      const projects = join(config, "projects");
+      const cwd = await realpath(await tempDir());
+      const source = claudeTranscripts({ CLAUDE_CONFIG_DIR: config }, "/h");
+      const own = join(projects, projectFolderName(cwd));
+      await mkdir(own, { recursive: true });
+      const write = async (folder: string, id: string, text = "") => {
+        await mkdir(join(projects, folder), { recursive: true });
+        const file = join(projects, folder, `${id}.jsonl`);
+        await writeFile(file, text);
+        return file;
+      };
+      return { projects, cwd, source, own, write };
+    }
+
+    it("gives the id of the session's own transcript", async () => {
+      const w = await world();
+      const id = randomUUID();
+      expect(await w.source.conversation(await w.write(projectFolderName(w.cwd), id), w.cwd)).toEqual({ id });
+    });
+
+    it("refuses a path holding ..", async () => {
+      const w = await world();
+      const id = randomUUID();
+      await w.write(projectFolderName(w.cwd), id);
+      expect(await w.source.conversation(`${w.projects}/x/../${projectFolderName(w.cwd)}/${id}.jsonl`, w.cwd)).toEqual({ fail: NOT_A_CONVERSATION });
+    });
+
+    it("refuses a folder outside the projects folder", async () => {
+      const w = await world();
+      const elsewhere = join(await realpath(await tempDir()), projectFolderName(w.cwd));
+      await mkdir(elsewhere);
+      const id = randomUUID();
+      await writeFile(join(elsewhere, `${id}.jsonl`), "");
+      expect(await w.source.conversation(join(elsewhere, `${id}.jsonl`), w.cwd)).toEqual({ fail: NOT_A_CONVERSATION });
+    });
+
+    it("refuses a name that is not a UUID", async () => {
+      const w = await world();
+      expect(await w.source.conversation(await w.write(projectFolderName(w.cwd), "x;rm -rf ~"), w.cwd)).toEqual({ fail: NOT_A_CONVERSATION });
+    });
+
+    it("says when the transcript is gone", async () => {
+      const w = await world();
+      expect(await w.source.conversation(join(w.own, `${randomUUID()}.jsonl`), w.cwd)).toEqual({ fail: "its transcript is gone" });
+    });
+
+    it("refuses a symlink", async () => {
+      const w = await world();
+      const target = await w.write("-other", randomUUID());
+      const link = join(w.own, `${randomUUID()}.jsonl`);
+      await symlink(target, link);
+      expect(await w.source.conversation(link, w.cwd)).toEqual({ fail: NOT_A_CONVERSATION });
+    });
+
+    it("refuses another folder's transcript", async () => {
+      const w = await world();
+      const id = randomUUID();
+      const file = await w.write("-other", id, `${JSON.stringify({ cwd: "/somewhere/else", sessionId: id })}\n`);
+      expect(await w.source.conversation(file, w.cwd)).toEqual({ fail: "its transcript belongs to another folder" });
+    });
+
+    it("takes another folder's transcript whose first cwd line names the session's folder and the id", async () => {
+      const w = await world();
+      const id = randomUUID();
+      const text = [JSON.stringify({ type: "summary" }), JSON.stringify({ cwd: w.cwd, sessionId: id }), JSON.stringify({ cwd: "/later" })].join("\n");
+      expect(await w.source.conversation(await w.write("-renamed", id, `${text}\n`), w.cwd)).toEqual({ id });
+      const other = randomUUID();
+      const wrongId = JSON.stringify({ cwd: w.cwd, sessionId: randomUUID() });
+      expect(await w.source.conversation(await w.write("-renamed", other, `${wrongId}\n`), w.cwd)).toEqual({ fail: "its transcript belongs to another folder" });
+    });
+  });
+});
+
+describe("the roles' transcript sources", () => {
+  const withoutTranscripts = (runtime: AgentRuntime): AgentRuntime => {
+    const { transcripts: _transcripts, ...rest } = runtime;
+    return rest;
+  };
+
+  it("gives one Claude source for the default config", () => {
+    const config = parseConfig({});
+    const found = transcriptSources(config, { CLAUDE_CONFIG_DIR: "/c" }, "/h");
+    expect(found.sources.map((s) => s.location)).toEqual(["/c/projects"]);
+    expect(found.noUsage).toEqual([]);
+    expect(found.unknownRoles).toEqual([]);
+  });
+
+  it("reads a folder two claude-code ids share once", () => {
+    const config = parseConfig({ runtimes: { second: { kind: "claude-code" } }, sessions: { worker: { runtime: "second" } } });
+    const found = transcriptSources(config, {}, "/h");
+    expect(found.sources.map((s) => s.location)).toEqual(["/h/.claude/projects"]);
+    expect(found.noUsage).toEqual([]);
+  });
+
+  it("lists a runtime without transcripts as reporting no usage, with the roles bound to it", () => {
+    const config = parseConfig({ runtimes: { fake: { kind: "claude-code" } }, sessions: { worker: { runtime: "fake" } } });
+    const resolve = (id: string) => (id === "fake" ? withoutTranscripts(resolveRuntime(config, id)) : resolveRuntime(config, id));
+    const found = transcriptSources(config, {}, "/h", resolve);
+    expect(found.sources).toHaveLength(1);
+    expect(found.noUsage).toEqual(["fake"]);
+    expect(found.unknownRoles).toEqual(["worker"]);
+  });
+});

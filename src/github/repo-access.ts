@@ -1,5 +1,5 @@
 import type { RepoAccess } from "../codehost/access.js";
-import { changeFromParts } from "./refs.js";
+import { changeFromParts, parseRepo } from "./refs.js";
 
 /** origin as Klyro may print it: userinfo that can hold a password becomes `***`, control and invisible characters become `?`, and it is cut to 200 characters. */
 export function printableOrigin(origin: string): string {
@@ -34,6 +34,12 @@ export const githubRepoAccess: RepoAccess = {
   },
   change(owner, repo, number) {
     return changeFromParts({ owner, repo, number });
+  },
+  commitUrl(owner, repo, sha) {
+    const checked = parseRepo(`${owner}/${repo}`);
+    if (checked.owner !== owner || checked.repo !== repo) throw new Error("not a repository name");
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) throw new Error("not a commit id");
+    return `https://github.com/${checked.owner}/${checked.repo}/commit/${sha}`;
   },
   clone(run, owner, repo, dir) {
     return run("gh", ["repo", "clone", `${owner}/${repo}`, dir], { timeoutMs: 600_000 });

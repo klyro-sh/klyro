@@ -3027,6 +3027,12 @@
             "type": "string",
             "format": "starts_with",
             "pattern": "^https:\\/\\/.*"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedLink"
+            }
           }
         },
         "required": [
@@ -5058,7 +5064,9 @@
               "manager-session",
               "change",
               "decision",
-              "finding"
+              "finding",
+              "ci-run",
+              "commit"
             ]
           },
           "label": {
@@ -5162,6 +5170,46 @@
         ],
         "additionalProperties": false
       },
+      "RoleChoices": {
+        "type": "object",
+        "properties": {
+          "runtime": {
+            "type": "string"
+          },
+          "models": {
+            "readOnly": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "acceptsOtherModels": {
+            "type": "boolean"
+          },
+          "effortLevels": {
+            "readOnly": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "autoCompact": {
+            "type": "boolean"
+          },
+          "remoteControl": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "runtime",
+          "models",
+          "acceptsOtherModels",
+          "effortLevels",
+          "autoCompact",
+          "remoteControl"
+        ],
+        "additionalProperties": false
+      },
       "RoleSetRequest": {
         "type": "object",
         "properties": {
@@ -5244,13 +5292,17 @@
               "off",
               "owner"
             ]
+          },
+          "choices": {
+            "$ref": "#/components/schemas/RoleChoices"
           }
         },
         "required": [
           "model",
           "effort",
           "autoCompactPercent",
-          "remoteControl"
+          "remoteControl",
+          "choices"
         ],
         "additionalProperties": false
       },
@@ -5304,6 +5356,9 @@
           "tools": {
             "type": "string"
           },
+          "choices": {
+            "$ref": "#/components/schemas/RoleChoices"
+          },
           "shipped": {
             "type": "string"
           },
@@ -5315,6 +5370,7 @@
           "name",
           "kind",
           "model",
+          "choices",
           "shipped",
           "additions"
         ],
@@ -5955,12 +6011,102 @@
               ],
               "additionalProperties": false
             }
+          },
+          "defaults": {
+            "type": "object",
+            "properties": {
+              "config": {
+                "type": "object",
+                "properties": {
+                  "maxWorkingSessions": {
+                    "type": "string"
+                  },
+                  "timeZone": {
+                    "type": "string"
+                  },
+                  "awayHours": {
+                    "type": "string"
+                  },
+                  "sessions.manager.model": {
+                    "type": "string"
+                  },
+                  "sessions.manager.effort": {
+                    "type": "string"
+                  },
+                  "sessions.manager.autoCompactPercent": {
+                    "type": "string"
+                  },
+                  "sessions.manager.remoteControl": {
+                    "type": "string"
+                  },
+                  "sessions.worker.model": {
+                    "type": "string"
+                  },
+                  "sessions.worker.effort": {
+                    "type": "string"
+                  },
+                  "sessions.worker.autoCompactPercent": {
+                    "type": "string"
+                  },
+                  "sessions.worker.remoteControl": {
+                    "type": "string"
+                  },
+                  "sessions.worker.small.model": {
+                    "type": "string"
+                  },
+                  "sessions.worker.small.effort": {
+                    "type": "string"
+                  },
+                  "sessions.triage.model": {
+                    "type": "string"
+                  },
+                  "sessions.triage.effort": {
+                    "type": "string"
+                  },
+                  "sessions.triage.autoCompactPercent": {
+                    "type": "string"
+                  },
+                  "sessions.triage.remoteControl": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "maxWorkingSessions",
+                  "timeZone",
+                  "awayHours",
+                  "sessions.manager.model",
+                  "sessions.manager.effort",
+                  "sessions.manager.autoCompactPercent",
+                  "sessions.manager.remoteControl",
+                  "sessions.worker.model",
+                  "sessions.worker.effort",
+                  "sessions.worker.autoCompactPercent",
+                  "sessions.worker.remoteControl",
+                  "sessions.worker.small.model",
+                  "sessions.worker.small.effort",
+                  "sessions.triage.model",
+                  "sessions.triage.effort",
+                  "sessions.triage.autoCompactPercent",
+                  "sessions.triage.remoteControl"
+                ],
+                "additionalProperties": false
+              },
+              "switches": {
+                "$ref": "#/components/schemas/SwitchValues"
+              }
+            },
+            "required": [
+              "config",
+              "switches"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
           "settings",
           "tracks",
-          "log"
+          "log",
+          "defaults"
         ],
         "additionalProperties": false
       },
@@ -6696,6 +6842,9 @@
               "owner"
             ]
           },
+          "choices": {
+            "$ref": "#/components/schemas/RoleChoices"
+          },
           "small": {
             "$ref": "#/components/schemas/SmallWorkerValues"
           }
@@ -6705,6 +6854,7 @@
           "effort",
           "autoCompactPercent",
           "remoteControl",
+          "choices",
           "small"
         ],
         "additionalProperties": false

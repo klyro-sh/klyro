@@ -9,7 +9,7 @@ import { SessionRegistry } from "../src/sessions/registry.js";
 import { safeGitEnv } from "../src/sessions/safe-git.js";
 import { COMPACT_DONE_LINE, deleteWait, readWait, recordWait, WAIT_LOCK_MS, waitFile, waitLock } from "../src/sessions/wait.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
-import { EMPTY_SCREEN, TYPED_SCREEN } from "./screen-fixtures.js";
+import { EMPTY_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
 const T0 = Date.UTC(2026, 11, 10, 12, 0, 0);
 const SEC = 1000;

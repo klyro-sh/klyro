@@ -23,6 +23,8 @@ export interface RepoAccess {
   originRepo(origin: string): { owner: string; repo: string } | undefined;
   /** The change (pull request) `number` of the host's repo `owner/repo`. */
   change(owner: string, repo: string, number: number): ChangeRef;
+  /** The host's page for commit `sha` of `owner/repo`; throws on a name or a commit id the host would refuse. */
+  commitUrl(owner: string, repo: string, sha: string): string;
   /** Clones `owner/repo` into `dir` with the host's CLI. */
   clone(run: Runner, owner: string, repo: string, dir: string): Promise<RunResult>;
   /** Whether the owner's sign-in may push to `repo` (`owner/repo`); false when the CLI cannot say. */

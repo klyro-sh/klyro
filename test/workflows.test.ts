@@ -354,6 +354,57 @@ describe("the repository's workflows", () => {
     expect(steps.map((s) => scalarValue(s.entries.get("run")))).toContain("./zuke webcheck");
   });
 
+  it("uploads ci.yml's web job screenshots last, on failure only, with a pinned upload-artifact and no write grant", () => {
+    const root = readYamlSubset(readFileSync(new URL("ci.yml", WORKFLOWS), "utf8"));
+    expect(triggersOf(root.entries.get("on"))).toEqual(["push", "pull_request"]);
+    const web = asMap(asMap(root.entries.get("jobs"))?.entries.get("web"));
+    const permissions = asMap(web?.entries.get("permissions"));
+    expect([...(permissions?.entries ?? [])]).toEqual([["contents", scalar("read")]]);
+    const steps = stepsOf(web ?? { kind: "map", entries: new Map() });
+    expect(steps).toHaveLength(3);
+    expect(scalarValue(steps[0]?.entries.get("uses"))?.startsWith("zuke-build/zuke@")).toBe(true);
+    expect(scalarValue(steps[1]?.entries.get("run"))).toBe("./zuke webcheck");
+    const upload = steps[2];
+    const uses = upload?.entries.get("uses");
+    expect(uses?.kind).toBe("scalar");
+    const ref = scalarValue(uses) ?? "";
+    expect(ref.startsWith("actions/upload-artifact@")).toBe(true);
+    expect(ref).toMatch(PINNED_USES);
+    expect(uses?.kind === "scalar" ? uses.comment : undefined).toMatch(/^v/);
+    expect(scalarValue(upload?.entries.get("if"))).toBe("failure()");
+    const inputs = asMap(upload?.entries.get("with"));
+    expect([...(inputs?.entries ?? [])].map(([k, v]) => [k, scalarValue(v)])).toEqual([
+      ["name", "webshots"],
+      ["path", "dist/webshots/"],
+      ["if-no-files-found", "ignore"],
+      ["retention-days", "7"],
+      ["overwrite", "true"],
+    ]);
+    expect(inputs?.entries.has("ref")).toBe(false);
+  });
+
+  it("has no workflow that consumes a pull request's artifact with privilege", () => {
+    for (const file of workflowFiles) {
+      const root = readYamlSubset(readFileSync(new URL(file, WORKFLOWS), "utf8"));
+      const triggers = triggersOf(root.entries.get("on"));
+      expect(triggers, file).not.toContain("workflow_run");
+      // workflow_run is refused outright above, so pull_request_target is the privileged trigger left.
+      const privileged = triggers.includes("pull_request_target");
+      const jobs = asMap(root.entries.get("jobs"));
+      for (const [name, node] of jobs?.entries ?? []) {
+        for (const step of stepsOf(asMap(node) ?? { kind: "map", entries: new Map() })) {
+          const where = `${file} job ${name}`;
+          const uses = scalarValue(step.entries.get("uses")) ?? "";
+          const run = scalarValue(step.entries.get("run")) ?? "";
+          expect(uses.startsWith("actions/download-artifact@"), where).toBe(false);
+          expect(run, where).not.toContain("gh run download");
+          expect(run, where).not.toContain("/actions/artifacts");
+          if (privileged) expect(uses.startsWith("actions/github-script@"), where).toBe(false);
+        }
+      }
+    }
+  });
+
   it("reads scorecard.yml's analysis job: two pinned steps, contents: read and id-token: write", () => {
     const root = readYamlSubset(readFileSync(new URL("scorecard.yml", WORKFLOWS), "utf8"));
     const jobs = asMap(root.entries.get("jobs"));

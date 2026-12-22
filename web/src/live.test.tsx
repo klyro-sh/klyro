@@ -6,6 +6,7 @@ import type { SettingsView } from "../../src/web/shared";
 import { App } from "./App";
 import { topicOf } from "./live";
 import { released } from "./usePoll";
+import { SETTINGS_DEFAULTS } from "./views/settings/test-defaults";
 
 /** The paths the page fetched, in order. */
 let calls: string[] = [];
@@ -16,11 +17,13 @@ let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
 let hidden = false;
 let nextId = 1;
 
-const ROLE = { model: null, effort: null, autoCompactPercent: null, remoteControl: "off" } as const;
+const CHOICES = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
+const ROLE = { model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES } as const;
 const settingsView: SettingsView = {
   settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE },
   tracks: [],
   log: [],
+  defaults: SETTINGS_DEFAULTS,
 };
 
 beforeEach(() => {

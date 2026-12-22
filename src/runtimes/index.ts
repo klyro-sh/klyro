@@ -1,6 +1,8 @@
 import { type KlyroConfig, runtimeEntries } from "../config.js";
 import { CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeRuntime, type ClaudeCodeSettings, claudeCodeRuntime } from "./claude-code/index.js";
-import type { RuntimeKind } from "./types.js";
+import { inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
+import type { Env } from "../paths.js";
+import type { AgentRuntime, RuntimeKind, RuntimeScreen, ScreenReader, TranscriptSource } from "./types.js";
 
 export {
   DEFAULT_RUNTIME_ID,
@@ -9,10 +11,20 @@ export {
   type AgentRuntime,
   type AskInput,
   type AskResult,
+  type DeliveryInput,
   type LaunchInput,
   type ParsedLaunch,
   type RuntimeCapability,
+  type RuntimeDelivery,
   type RuntimeKind,
+  type RuntimeScreen,
+  type ScreenReader,
+  type ScreenState,
+  type TrustProblem,
+  type TranscriptFile,
+  type TranscriptSource,
+  type TrustPromptReader,
+  type UsageLine,
 } from "./types.js";
 export type { HookAdapter, HookEvent, HookReply, NotificationNeed, ToolCall } from "./types.js";
 
@@ -55,12 +67,61 @@ export function resolveRuntime(config: KlyroConfig, id: string): KnownRuntime {
  *   runtime of its own and runs on the worker's.
  */
 export function roleRuntime(config: KlyroConfig, role: "manager" | "worker" | "triage", _size?: "small"): string {
-  const { sessions } = config;
-  if (role === "triage") return sessions.triage.runtime ?? sessions.manager.runtime ?? config.defaultRuntime;
-  return sessions[role].runtime ?? config.defaultRuntime;
+  return sessionRoleRuntime(config, role);
 }
 
 /** The runtime id the decision inbox's blind pick runs on: `inbox.blindPickRuntime`, else `defaultRuntime`. */
 export function blindPickRuntime(config: KlyroConfig): string {
-  return config.inbox.blindPickRuntime ?? config.defaultRuntime;
+  return inboxBlindPickRuntime(config);
 }
+
+/** The screen reader of the runtime a session role uses (`roleRuntime`). */
+export function screenReaderFor(config: KlyroConfig, role: "manager" | "worker" | "triage"): ScreenReader {
+  return runtimeScreenFor(config, role).reader;
+}
+
+/** The screen reader and display name of the runtime a session role uses, resolved once: the one place both are picked. */
+export function runtimeScreenFor(config: KlyroConfig, role: "manager" | "worker" | "triage"): RuntimeScreen {
+  const runtime = resolveRuntime(config, roleRuntime(config, role));
+  return { reader: runtime.screen, runtimeName: runtime.displayName };
+}
+
+/** The session roles whose transcripts the cost reports read. */
+export type TranscriptRole = "manager" | "worker" | "triage";
+const TRANSCRIPT_ROLES: readonly TranscriptRole[] = ["manager", "worker", "triage"];
+
+/** The transcript sources of the session roles' runtimes, and the runtimes and roles whose spend is unknown. */
+export interface TranscriptSources {
+  /** One per distinct `location`, by runtime id order. */
+  readonly sources: readonly TranscriptSource[];
+  /** The ids, sorted, of the roles' runtimes that have no transcript source. */
+  readonly noUsage: readonly string[];
+  /** The roles bound to those runtimes. */
+  readonly unknownRoles: readonly TranscriptRole[];
+}
+
+/**
+ * The transcript sources of the runtimes the manager, worker and triage
+ * roles use (`roleRuntime`). Two ids whose sources share a folder are read
+ * once. A runtime without `transcripts` reports no usage: its roles' spend is
+ * unknown, never zero.
+ */
+export function transcriptSources(
+  config: KlyroConfig,
+  env: Env,
+  home: string,
+  resolve: (id: string) => AgentRuntime = (id) => resolveRuntime(config, id),
+): TranscriptSources {
+  const byRole = TRANSCRIPT_ROLES.map((role) => ({ role, id: roleRuntime(config, role) }));
+  const ids = [...new Set(byRole.map((r) => r.id))].sort();
+  const sources = new Map<string, TranscriptSource>();
+  const noUsage: string[] = [];
+  for (const id of ids) {
+    const source = resolve(id).transcripts?.(env, home);
+    if (source === undefined) noUsage.push(id);
+    else if (!sources.has(source.location)) sources.set(source.location, source);
+  }
+  return { sources: [...sources.values()], noUsage, unknownRoles: byRole.filter((r) => noUsage.includes(r.id)).map((r) => r.role) };
+}
+
+export { DEFAULT_SCREEN_READER } from "./default-screen.js";

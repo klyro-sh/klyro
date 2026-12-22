@@ -52,6 +52,94 @@ async function sources(dir: string): Promise<string[]> {
   return nested.flat();
 }
 
+/**
+ * Claude Code's own screen text (SPEC "AI runtime": read a session's state
+ * from its screen, and answer the folder-trust prompt): its prompts, menus,
+ * busy line, usage-limit and compaction texts, and its box glyphs, as a
+ * case-sensitive substring of a non-comment line. The last four are the
+ * glyphs U+276F and U+2500 and their escape texts as they appear in source.
+ */
+const SCREEN_STRINGS = [
+  "esc to interrupt", "Do you want to", "Enter to confirm", "I trust this folder", "Do you trust the files",
+  "Accessing workspace", "No, exit", "usage limit reached", "you've hit your", "limit will reset at",
+  "until auto-compact", "context low", "run /compact", "needs your permission", 'Try "',
+  "❯", "─", "\\u276f", "\\u2500",
+];
+
+/**
+ * The only exemption: src/pipeline/trust.ts's action and decision texts name
+ * Claude Code's trust option until klyro-sh/klyro#265, so its lines may
+ * contain "I trust this folder" and no other entry.
+ */
+const SCREEN_EXEMPT: Readonly<Record<string, readonly string[]>> = {
+  "src/pipeline/trust.ts": ["I trust this folder"],
+};
+
+/** The non-comment lines of `text` that hold Claude Code's screen text, as `<path>:<line> <entry>`, unless the file may. */
+function screenHits(path: string, text: string): string[] {
+  if (path.startsWith(OWN_FOLDER)) return [];
+  const exempt = SCREEN_EXEMPT[path] ?? [];
+  return text.split("\n").flatMap((line, i) =>
+    isComment(line) ? [] : SCREEN_STRINGS.filter((s) => !exempt.includes(s) && line.includes(s)).map((s) => `${path}:${i + 1} ${s}`),
+  );
+}
+
+/**
+ * Claude Code's screen and folder-trust modules: outside src/runtimes/, code
+ * reads a screen only through the role's runtime's `ScreenReader`
+ * (`screenReaderFor`, `DEFAULT_SCREEN_READER`). The hook adapter
+ * (`claude-code/hooks.ts`, klyro-sh/klyro#258) has its own rules below.
+ */
+const SCREEN_MODULE = /from\s+["'][^"']*runtimes\/claude-code\/(screen|trust-prompt)\.js["']/;
+
+/** The lines of `text` that import Claude Code's screen or trust-prompt module, as `<path>:<line>`, outside src/runtimes/. */
+function importHits(path: string, text: string): string[] {
+  if (path.startsWith("src/runtimes/")) return [];
+  return text.split("\n").flatMap((line, i) => (!isComment(line) && SCREEN_MODULE.test(line) ? [`${path}:${i + 1}`] : []));
+}
+
+describe("Claude Code's screen modules stay behind the runtime seam", () => {
+  it("are imported only under src/runtimes/", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) hits.push(...importHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    expect(hits).toEqual([]);
+  });
+
+  it("fails on an import of the screen or trust-prompt module from outside, and passes the registry and other claude-code modules", () => {
+    expect(importHits("src/pipeline/trust.ts", 'import { NO_OPTION } from "../runtimes/claude-code/trust-prompt.js";')).toEqual(["src/pipeline/trust.ts:1"]);
+    expect(importHits("src/commands/sessions.ts", 'import { peekText } from "../runtimes/claude-code/screen.js";')).toEqual(["src/commands/sessions.ts:1"]);
+    expect(importHits("src/runtimes/index.ts", 'import { CLAUDE_CODE_SCREEN } from "./claude-code/screen.js";')).toEqual([]);
+    expect(importHits("src/config.ts", 'import { CLAUDE_CODE_DEFAULTS } from "./runtimes/claude-code/index.js";')).toEqual([]);
+    expect(importHits("src/plugin/guard-hook.ts", 'import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";')).toEqual([]);
+  });
+});
+
+describe("Claude Code's screen text stays behind the runtime seam", () => {
+  it("is named in src/ only under src/runtimes/claude-code/, and in src/pipeline/trust.ts only as the trust option", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) {
+      hits.push(...screenHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("fails on another entry in src/pipeline/trust.ts", () => {
+    expect(screenHits("src/pipeline/trust.ts", "const X = /esc to interrupt/;")).toEqual(["src/pipeline/trust.ts:1 esc to interrupt"]);
+  });
+
+  it("passes the same text in a comment, and the trust option in src/pipeline/trust.ts", () => {
+    expect(screenHits("src/pipeline/trust.ts", "// const X = /esc to interrupt/;\n * esc to interrupt")).toEqual([]);
+    expect(screenHits("src/pipeline/trust.ts", 'this.act(`press "Yes, I trust this folder"`);')).toEqual([]);
+    expect(screenHits("src/runtimes/claude-code/screen.ts", "const X = /esc to interrupt/;")).toEqual([]);
+  });
+
+  it("fails on the prompt glyph, and on its escape text, outside the runtime's folder", () => {
+    expect(screenHits("src/sessions/service.ts", "const mark = '❯';")).toEqual(["src/sessions/service.ts:1 ❯"]);
+    expect(screenHits("src/sessions/service.ts", "const RULE = /^\\u2500{10,}$/;")).toEqual(["src/sessions/service.ts:1 \\u2500"]);
+    expect(screenHits("src/pipeline/trust.ts", 'cursor: \'the cursor is not on "No, exit"\',')).toEqual(["src/pipeline/trust.ts:1 No, exit"]);
+  });
+});
+
 describe("the claude command stays behind the runtime seam", () => {
   it("is named in src/ only under src/runtimes/claude-code/ and the allowlist", async () => {
     const hits: string[] = [];
@@ -147,5 +235,96 @@ describe("Claude Code's hook fields stay behind the runtime seam", () => {
   it("passes a comment line and the runtime's own folder", () => {
     expect(hookFieldHits("src/elsewhere.ts", "// const c = input.tool_input.command;\n * tool_input.command\n/* tool_input.command */")).toEqual([]);
     expect(hookFieldHits("src/runtimes/claude-code/hooks.ts", "const c = input.tool_input.command;")).toEqual([]);
+  });
+});
+
+// Delivery (klyro-sh/klyro#261): the plugin copy's hook-path and agent-model rewrites stay in src/runtimes/claude-code/.
+
+/** Claude Code's plugin root variable, or a `model:` frontmatter rewrite. */
+const DELIVERY = /\bCLAUDE_PLUGIN_ROOT\b|replace\(\/\^model:/;
+
+/** The non-comment lines of `text` that rewrite Claude Code's plugin, as `<path>:<line>`, outside its own folder. */
+function deliveryHits(path: string, text: string): string[] {
+  if (path.startsWith(OWN_FOLDER)) return [];
+  return text.split("\n").flatMap((line, i) => (!isComment(line) && DELIVERY.test(line) ? [`${path}:${i + 1}`] : []));
+}
+
+describe("Claude Code's plugin delivery stays behind the runtime seam", () => {
+  it("names CLAUDE_PLUGIN_ROOT or rewrites a model: line in src/ only under src/runtimes/claude-code/", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) {
+      hits.push(...deliveryHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("fails on the plugin root variable or a model: rewrite outside the runtime's folder", () => {
+    expect(deliveryHits("src/elsewhere.ts", "const bin = \"${CLAUDE_PLUGIN_ROOT}/../dist/bin.js\";")).toEqual(["src/elsewhere.ts:1"]);
+    expect(deliveryHits("src/elsewhere.ts", "a\ntext = front.replace(/^model:.*$/m, next);")).toEqual(["src/elsewhere.ts:2"]);
+  });
+
+  it("passes a comment line, the runtime's own folder and other words", () => {
+    expect(deliveryHits("src/elsewhere.ts", "// const bin = \"${CLAUDE_PLUGIN_ROOT}/../dist/bin.js\";")).toEqual([]);
+    expect(deliveryHits("src/runtimes/claude-code/plugin.ts", "const bin = \"${CLAUDE_PLUGIN_ROOT}/../dist/bin.js\";")).toEqual([]);
+    expect(deliveryHits("src/elsewhere.ts", "const model = /^model:\\s*(\\S+)/m.exec(front);")).toEqual([]);
+  });
+});
+
+describe("the shared rules", () => {
+  it("name no Claude Code tool, sandbox, command or model; its appendix does", async () => {
+    const rules = await readFile(join(ROOT, "plugin", "rules", "KLYRO-RULES.md"), "utf8");
+    for (const word of ["Bash sandbox", "AskUserQuestion", "Claude Code", "`claude`", "opus", "Haiku", "Sonnet"]) expect(rules, word).not.toContain(word);
+    const appendix = await readFile(join(ROOT, "plugin", "rules", "claude-code.md"), "utf8");
+    expect(appendix.startsWith("## Claude Code\n")).toBe(true);
+    for (const word of ["AskUserQuestion", "Bash sandbox", "`claude`", 'model: "opus"']) expect(appendix, word).toContain(word);
+    const line = (name: string) => appendix.split("\n").find((l) => l.includes(name)) ?? "";
+    expect(line("`klyro-lookup`")).toMatch(/`klyro-lookup` runs on Haiku/);
+    expect(line("`klyro-gatherer`")).toMatch(/`klyro-gatherer` and `klyro-editor` on Sonnet/);
+  });
+});
+
+// Transcripts (klyro-sh/klyro#259): Claude Code's config folder, its `.claude` folder and its helpers' `subagents` folder stay in its transcript source.
+
+/** CLAUDE_CONFIG_DIR, a quoted `.claude`, or a quoted `subagents`. */
+const TRANSCRIPT_NAMES = /CLAUDE_CONFIG_DIR|(["'])\.claude\1|(["'])subagents\2/;
+
+/**
+ * The one exemption: src/platform/index.ts passes CLAUDE_CONFIG_DIR through
+ * to tmux, so a session finds its own config, and reads nothing from it.
+ */
+const TRANSCRIPT_EXEMPT = new Set(["src/platform/index.ts"]);
+
+/** The non-comment lines of `text` that name where Claude Code keeps its transcripts, as `<path>:<line>`, outside its own folder. */
+function transcriptHits(path: string, text: string): string[] {
+  if (path.startsWith(OWN_FOLDER) || TRANSCRIPT_EXEMPT.has(path)) return [];
+  return text.split("\n").flatMap((line, i) => (!isComment(line) && TRANSCRIPT_NAMES.test(line) ? [`${path}:${i + 1}`] : []));
+}
+
+describe("Claude Code's transcript folders stay behind the runtime seam", () => {
+  it("are named in src/ only under src/runtimes/claude-code/ and src/platform/index.ts", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) {
+      hits.push(...transcriptHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("fails on each name outside the runtime's folder", () => {
+    expect(transcriptHits("src/elsewhere.ts", 'const x = ".claude";')).toEqual(["src/elsewhere.ts:1"]);
+    expect(transcriptHits("src/elsewhere.ts", "const x = '.claude';")).toEqual(["src/elsewhere.ts:1"]);
+    expect(transcriptHits("src/elsewhere.ts", "const dir = env.CLAUDE_CONFIG_DIR;")).toEqual(["src/elsewhere.ts:1"]);
+    expect(transcriptHits("src/elsewhere.ts", 'a\nconst sub = join(dir, "subagents");')).toEqual(["src/elsewhere.ts:2"]);
+  });
+
+  it("passes a comment line and the runtime's own folder", () => {
+    expect(transcriptHits("src/elsewhere.ts", "// CLAUDE_CONFIG_DIR\n * \".claude\" and \"subagents\"")).toEqual([]);
+    for (const line of ['const x = ".claude";', "const dir = env.CLAUDE_CONFIG_DIR;", 'const sub = join(dir, "subagents");']) {
+      expect(transcriptHits("src/runtimes/claude-code/transcripts.ts", line)).toEqual([]);
+    }
+  });
+
+  it("exempts only a file that still exists", async () => {
+    const all = new Set((await sources(join(ROOT, "src"))).map((f) => relative(ROOT, f).split(sep).join("/")));
+    for (const path of TRANSCRIPT_EXEMPT) expect(all.has(path), path).toBe(true);
   });
 });

@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import type { RoleChange, RoleView, RolesView, WebSettings } from "../../../src/web/shared";
-import { AGENT_MODEL_CHOICES, effectivePrompt, roleCommand } from "../../../src/web/shared";
+import { effectivePrompt, roleCommand } from "../../../src/web/shared";
 import { api } from "../api";
+import { Badge, Button, Card, ErrorState, TextField } from "../components";
 import { signWithPasskey } from "../passkey";
 import { usePoll } from "../usePoll";
-import { type Apply, RoleSettings, Row, useDraft } from "./Settings";
+import { type Apply, type Defaults, RoleSettings } from "./Settings";
+import { DraftRow, useDraft } from "./settings/SettingRow";
 
 interface Result {
   readonly text: string;
@@ -16,7 +18,7 @@ interface Result {
  * prompt (read-only) and the owner's additions. The shipped prompts live in
  * the repo and never change here; only the additions do.
  */
-export function Roles({ settings, apply }: { settings: WebSettings; apply: Apply }) {
+export function Roles({ settings, defaults, apply }: { settings: WebSettings; defaults: Defaults; apply: Apply }) {
   // Read again when the config or a prompt file changes.
   const polled = usePoll(() => api<RolesView>("/api/roles"), 60_000, { on: ["config"] });
   const [view, setView] = useState<RolesView>();
@@ -59,7 +61,7 @@ export function Roles({ settings, apply }: { settings: WebSettings; apply: Apply
   const byName = new Map((view?.roles ?? []).map((r) => [r.name, r]));
   return (
     <section aria-labelledby="roles">
-      <h2 id="roles">Roles</h2>
+      <h2 id="roles">Sessions &amp; roles</h2>
       <p className="muted small">
         Changes apply to sessions started after them; running sessions keep what they started with. Your additions never override Klyro's rules or its guard.
         {view?.passkey === true && " Changing a prompt needs your passkey."}
@@ -67,35 +69,38 @@ export function Roles({ settings, apply }: { settings: WebSettings; apply: Apply
       <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
         {result?.text ?? ""}
       </p>
-      {error !== undefined && <p className="status error">Could not load the prompts: {error}</p>}
+      {error !== undefined && <ErrorState title="Could not load the prompts" message={error} />}
       <h3>Sessions</h3>
       {(["manager", "worker", "triage"] as const).map((name) => {
         const role = byName.get(name);
         return (
-          <details className="card role" key={name}>
-            <RoleSummary name={name} says={[sessionValues[name].model ?? "default model", ...(sessionValues[name].effort !== null ? [`${sessionValues[name].effort} effort`] : [])]} edited={role !== undefined && role.additions !== ""} />
-            <div className="form">
-              <RoleSettings role={name} values={sessionValues[name]} apply={apply} />
-            </div>
-            {role !== undefined && view !== undefined && <Prompt role={role} max={view.maxAdditions} save={savePrompt} />}
-          </details>
+          <Card className="setting-role" key={name}>
+            <details>
+              <RoleSummary name={name} says={[sessionValues[name].model ?? "default model", ...(sessionValues[name].effort !== null ? [`${sessionValues[name].effort} effort`] : [])]} edited={role !== undefined && role.additions !== ""} />
+              <div className="setting-list">
+                <RoleSettings role={name} values={sessionValues[name]} defaults={defaults} apply={apply} />
+              </div>
+              {role !== undefined && view !== undefined && <Prompt role={role} max={view.maxAdditions} save={savePrompt} />}
+            </details>
+          </Card>
         );
       })}
       {view?.roles.some((r) => r.kind === "agent") && <h3>Helper agents</h3>}
       {(view?.roles ?? [])
         .filter((r) => r.kind === "agent")
         .map((role) => (
-          <details className="card role" key={role.name}>
-            <RoleSummary name={role.name} says={[role.model ?? role.shippedModel ?? "default model"]} edited={role.additions !== ""} />
-            <div className="form">
-              <AgentModel role={role} save={setModel} />
-              <div className="row">
-                <span>Tools</span>
-                <code>{role.tools ?? "all"}</code>
+          <Card className="setting-role" key={role.name}>
+            <details>
+              <RoleSummary name={role.name} says={[role.model ?? role.shippedModel ?? "default model"]} edited={role.additions !== ""} />
+              <div className="setting-list">
+                <AgentModel role={role} save={setModel} />
+                <p className="setting-tools">
+                  <span>Tools</span> <code>{role.tools ?? "all"}</code>
+                </p>
               </div>
-            </div>
-            <Prompt role={role} max={view?.maxAdditions ?? 0} save={savePrompt} />
-          </details>
+              <Prompt role={role} max={view?.maxAdditions ?? 0} save={savePrompt} />
+            </details>
+          </Card>
         ))}
     </section>
   );
@@ -107,44 +112,29 @@ function RoleSummary({ name, says, edited }: { name: string; says: readonly stri
     <summary>
       <strong>{name}</strong>
       <span className="muted small">{says.join(", ")}</span>
-      {edited && <span className="badge">prompt additions</span>}
+      {edited && <Badge>prompt additions</Badge>}
     </summary>
   );
 }
 
+/** A helper agent's model: "default" keeps the one its file ships with. */
 function AgentModel({ role, save }: { role: RoleView; save: (change: Extract<RoleChange, { kind: "set" }>) => Promise<void> }) {
-  const [model, setModel] = useDraft(role.model ?? "default");
-  const change: Extract<RoleChange, { kind: "set" }> | undefined =
-    model !== (role.model ?? "default") ? { kind: "set", role: role.name, key: "model", value: model } : undefined;
-  const id = `role-${role.name}-model`;
+  const change = (value: string): Extract<RoleChange, { kind: "set" }> => ({ kind: "set", role: role.name, key: "model", value });
   return (
-    <div className="row">
-      <label htmlFor={id}>Model</label>
-      <div className="control">
-        <select id={id} aria-label={`${role.name} model`} value={model} onChange={(e) => setModel(e.target.value)}>
-          <option value="default">{`As shipped (${role.shippedModel ?? "default"})`}</option>
-          {AGENT_MODEL_CHOICES.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
-        {change !== undefined && (
-          <div className="pending">
-            <code>{roleCommand(change)}</code>
-            <button type="button" onClick={() => void save(change)}>
-              Save
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
+    <DraftRow
+      setting="sessions.agents"
+      scope={role.name}
+      saved={role.model ?? "default"}
+      fallback="default"
+      field={{ kind: "select", options: [{ value: "default", label: `As shipped (${role.shippedModel ?? "default"})` }, ...role.choices.models.map((m) => ({ value: m, label: m }))] }}
+      command={(value) => roleCommand(change(value))}
+      save={(value) => void save(change(value))}
+    />
   );
 }
 
 function Prompt({ role, max, save }: { role: RoleView; max: number; save: (role: string, text: string) => Promise<void> }) {
   const [draft, setDraft] = useDraft(role.additions);
-  const id = `role-${role.name}-additions`;
   const changed = draft.trim() !== role.additions;
   const change: RoleChange = { kind: "prompt", role: role.name, clear: draft.trim() === "" };
   return (
@@ -153,21 +143,18 @@ function Prompt({ role, max, save }: { role: RoleView; max: number; save: (role:
         <summary>Effective prompt</summary>
         <pre className="prompt">{effectivePrompt(role.shipped, role.name, role.additions)}</pre>
       </details>
-      <Row label="Your additions" htmlFor={id} onSave={() => undefined}>
-        <textarea id={id} aria-label={`${role.name} additions`} value={draft} maxLength={max} onChange={(e) => setDraft(e.target.value)} />
-        <span className="muted small">
-          {draft.trim().length} / {max} characters
-        </span>
+      <div className="setting-prompt">
+        <TextField multiline label={`${role.name} additions`} hint={`${draft.trim().length} / ${max} characters`} value={draft} maxLength={max} onChange={(e) => setDraft(e.target.value)} />
         <div className="pending">
           {changed && <code>{roleCommand(change)}</code>}
-          <button type="button" disabled={!changed} onClick={() => void save(role.name, draft)}>
+          <Button disabled={!changed} onClick={() => void save(role.name, draft)}>
             Save additions
-          </button>
-          <button type="button" className="secondary" disabled={role.additions === ""} onClick={() => void save(role.name, "")}>
+          </Button>
+          <Button variant="secondary" disabled={role.additions === ""} onClick={() => void save(role.name, "")}>
             Clear
-          </button>
+          </Button>
         </div>
-      </Row>
+      </div>
     </>
   );
 }

@@ -279,6 +279,10 @@ describe("trust-folder decisions", () => {
     const repoTrust = { posted: { askFirst: "loosen-access", repoTrust: { repo: "o/r", expiresAt: "2026-01-31T00:00:00.000Z" } } } as unknown as Decision;
     expect(needsSignature(repoTrust, false)).toBe(true);
     expect(needsSignature({ posted: { askFirst: "loosen-access" } } as unknown as Decision, false)).toBe(false);
+    // The clerk's held-finding question posts an accept from the owner's login: signed whatever the switch says.
+    const held = { posted: { id: "finding-abc-0123456789", session: "clerk", kind: "approval", askFirst: "merge" } } as unknown as Decision;
+    expect(needsSignature(held, false)).toBe(true);
+    expect(needsSignature({ posted: { ...held.posted, session: "klyro-worker-o-r-2" } } as unknown as Decision, false)).toBe(false);
   });
 
   it("accepts a complete trust decision and refuses each broken one", () => {
@@ -332,6 +336,9 @@ describe("trust-folder decisions", () => {
     expect((await w.store.get("accept-1-x")).posted.id).toBe(decision.posted.id);
     // Another id is posted as before.
     expect((await inbox.post({ ...sampleDecision(), id: "accepted-1" })).created).toBe(true);
+    // A held-finding question is the clerk's too.
+    await expect(inbox.post({ ...sampleDecision(), id: "finding-x-0123456789" })).rejects.toThrow('a session cannot post a decision whose id starts with "finding-"');
+    expect((await inbox.post({ ...sampleDecision(), id: "finding-x-0123456789" }, { clerk: true })).created).toBe(true);
   });
 
   it("stops counting as signed when the file is edited after signing, for every kind", async () => {

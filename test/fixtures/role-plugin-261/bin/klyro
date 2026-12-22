@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "${KLYRO_NODE:-node}" "$(dirname "$0")/../../dist/bin.js" "$@"

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { configSchema, getConfigValue, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, type RawConfig } from "../config.js";
+import { configRuntimeOf, inboxBlindPickRuntime, type RuntimeOf, sessionRoleRuntime } from "../runtimes/catalog.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.js";
 import type { FindingStore, LoggedFinding } from "../findings.js";
@@ -570,8 +571,9 @@ const ELSEWHERE: Readonly<Record<string, string>> = { "sessions.agents": "Set ea
  * the type, choices and range the schema allows: the All settings section
  * builds its inputs from these, so a new setting shows up without page work.
  */
-export function configFields(config: KlyroConfig, raw: RawConfig): ConfigField[] {
+export function configFields(config: KlyroConfig, raw: RawConfig, runtimeOf: RuntimeOf = configRuntimeOf(config)): ConfigField[] {
   const root = z.toJSONSchema(configSchema, { io: "input", unrepresentable: "any" }) as JsonSchema;
+  const catalog = catalogChoices(config, runtimeOf);
   const fields: ConfigField[] = [];
   const walk = (schema: JsonSchema, path: readonly string[]) => {
     for (const [name, child] of Object.entries(schema.properties ?? {})) {
@@ -584,20 +586,45 @@ export function configFields(config: KlyroConfig, raw: RawConfig): ConfigField[]
         walk(child, keyPath);
         continue;
       }
-      fields.push(field(key, keyPath, child, config, raw));
+      fields.push(field(key, keyPath, child, config, raw, catalog[key]));
     }
   };
   walk(root, []);
   return fields;
 }
 
-function field(key: string, path: readonly string[], schema: JsonSchema, config: KlyroConfig, raw: RawConfig): ConfigField {
+/**
+ * The choices of the keys the schema holds as plain strings because the
+ * role's runtime decides them: each effort, from that runtime's catalog, and
+ * each model where the runtime takes no model outside its list.
+ */
+function catalogChoices(config: KlyroConfig, runtimeOf: RuntimeOf): Readonly<Record<string, readonly string[]>> {
+  const catalog = (id: string) => runtimeOf(id).catalog;
+  const choices: Record<string, readonly string[]> = {};
+  const add = (prefix: string, id: string, keys: readonly ("model" | "effort")[]) => {
+    const { models, acceptsOtherModels, effortLevels } = catalog(id);
+    for (const key of keys) {
+      if (key === "effort") choices[`${prefix}.effort`] = effortLevels;
+      else if (!acceptsOtherModels) choices[`${prefix}.model`] = models;
+    }
+  };
+  for (const role of ["manager", "worker", "triage"] as const) add(`sessions.${role}`, sessionRoleRuntime(config, role), ["model", "effort"]);
+  add("sessions.worker.small", sessionRoleRuntime(config, "worker"), ["model", "effort"]);
+  const blind = catalog(inboxBlindPickRuntime(config));
+  if (!blind.acceptsOtherModels) choices["inbox.blindPickModel"] = blind.models;
+  return choices;
+}
+
+function field(key: string, path: readonly string[], schema: JsonSchema, config: KlyroConfig, raw: RawConfig, catalog?: readonly string[]): ConfigField {
   const options = schema.anyOf ?? [schema];
   const nullable = options.some((o) => o.type === "null");
   const main = options.find((o) => o.type !== "null") ?? schema;
   let type: ConfigFieldType;
   let choices: readonly string[] | undefined;
-  if (main.enum !== undefined) {
+  if (catalog !== undefined) {
+    type = "enum";
+    choices = catalog;
+  } else if (main.enum !== undefined) {
     type = "enum";
     choices = main.enum.map(String);
   } else if (main.type === "boolean") type = "boolean";
@@ -608,7 +635,8 @@ function field(key: string, path: readonly string[], schema: JsonSchema, config:
     type = "list";
     if (main.items?.enum !== undefined) choices = main.items.enum.map(String);
   } else type = "object";
-  const readOnly = ELSEWHERE[key];
+  // A runtime with no effort setting has nothing to pick: the Settings and Roles pages hide that row, so here it is read-only.
+  const readOnly = ELSEWHERE[key] ?? (catalog?.length === 0 && key.endsWith(".effort") ? "This role's runtime has no effort setting." : undefined);
   return {
     key,
     group: path.length === 1 ? "general" : (path[0] ?? "general"),

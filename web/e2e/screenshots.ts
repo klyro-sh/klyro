@@ -1,0 +1,269 @@
+/**
+ * The webcheck screenshots: which views and sizes are shot, where baselines
+ * live, how two shots compare, and what a failed run leaves for
+ * `./zuke webshots`.
+ *
+ * Node runs this file with type stripping, so relative imports use `.ts`.
+ */
+
+import { constants } from "node:fs";
+import { appendFile, lstat, open, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { decodePng, encodePng } from "./png.ts";
+
+export const THEMES = ["light", "dark"] as const;
+export const WIDTHS = [360, 768, 1280] as const;
+export type Theme = (typeof THEMES)[number];
+
+/** The views shot and compared; part b of #205 widens this to every checked view. */
+export const SHOT_PATHS = ["/now"] as const;
+
+const ROOT = new URL("../../", import.meta.url);
+/** The committed baselines. */
+export const SHOTS_DIR = fileURLToPath(new URL("web/e2e/screenshots/", ROOT));
+/** What a failed run leaves for CI's `webshots` artifact. */
+export const OUT_DIR = fileURLToPath(new URL("dist/webshots/", ROOT));
+
+/** A pixel differs when any of R, G, B or A differs by more than this. */
+export const CHANNEL_TOLERANCE = 2;
+/** A shot matches when no more than this many pixels differ: room for antialiasing noise, less than one changed glyph. */
+export const MAX_DIFF_PIXELS = 20;
+/** The largest screenshot file `./zuke webshots` takes. */
+export const MAX_SHOT_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Regions whose look depends on timing, painted over in every shot: the live
+ * indicator (App.tsx:151), whose state follows the event stream the run
+ * answers with 204.
+ */
+export const SHOT_MASK = [".live"] as const;
+
+/** `/now`, `dark`, 768 gives `now-dark-768`. */
+export function shotName(path: string, theme: Theme, width: number): string {
+  return `${path.replace(/^\//, "")}-${theme}-${width}`;
+}
+
+/** Every shot name for `paths` in each theme and width, sorted. */
+export function expectedShots(paths: readonly string[]): string[] {
+  return paths.flatMap((p) => THEMES.flatMap((t) => WIDTHS.map((w) => shotName(p, t, w)))).sort();
+}
+
+/** Screenshots are taken and compared only on Linux in GitHub Actions: fonts render differently elsewhere. */
+export function screenshotsCompared(platform: string, env: Record<string, string | undefined>): boolean {
+  return platform === "linux" && env.GITHUB_ACTIONS === "true";
+}
+
+export type Comparison =
+  | { kind: "same" }
+  | { kind: "size"; actual: { width: number; height: number }; expected: { width: number; height: number } }
+  | { kind: "differs"; pixels: number; maxDelta: number; diff: Buffer };
+
+/**
+ * Compares two PNGs pixel by pixel. More than MAX_DIFF_PIXELS pixels off by
+ * more than CHANNEL_TOLERANCE in a channel is `differs`, with a diff image:
+ * each differing pixel red, every other the expected one faded towards white.
+ */
+export function comparePng(actual: Uint8Array, expected: Uint8Array): Comparison {
+  if (Buffer.from(actual.buffer, actual.byteOffset, actual.byteLength).equals(Buffer.from(expected.buffer, expected.byteOffset, expected.byteLength))) {
+    return { kind: "same" };
+  }
+  const a = decodePng(actual);
+  const e = decodePng(expected);
+  if (a.width !== e.width || a.height !== e.height) {
+    return { kind: "size", actual: { width: a.width, height: a.height }, expected: { width: e.width, height: e.height } };
+  }
+  let pixels = 0;
+  let maxDelta = 0;
+  const out = new Uint8Array(e.data.length);
+  for (let i = 0; i < e.data.length; i += 4) {
+    let delta = 0;
+    for (let c = 0; c < 4; c++) delta = Math.max(delta, Math.abs((a.data[i + c] ?? 0) - (e.data[i + c] ?? 0)));
+    maxDelta = Math.max(maxDelta, delta);
+    if (delta > CHANNEL_TOLERANCE) {
+      pixels++;
+      out[i] = 255;
+      out[i + 1] = 0;
+      out[i + 2] = 0;
+    } else {
+      for (let c = 0; c < 3; c++) {
+        const v = e.data[i + c] ?? 0;
+        out[i + c] = v + Math.round((255 - v) * 0.75);
+      }
+    }
+    out[i + 3] = 255;
+  }
+  if (pixels <= MAX_DIFF_PIXELS) return { kind: "same" };
+  return { kind: "differs", pixels, maxDelta, diff: encodePng({ width: e.width, height: e.height, data: out }) };
+}
+
+export type Outcome = "same" | "differs" | "size" | "missing" | "unstable" | "stale";
+
+export interface ShotResult {
+  readonly name: string;
+  readonly outcome: Outcome;
+  readonly detail: string;
+}
+
+/** The job summary of a run's screenshots: "" when every one matched. */
+export function summaryMarkdown(results: readonly ShotResult[], chrome: string): string {
+  const bad = results.filter((r) => r.outcome !== "same");
+  if (bad.length === 0) return "";
+  return [
+    "## Screenshots",
+    "",
+    `Chrome ${chrome}. ${bad.length} of ${results.length} screenshots do not match web/e2e/screenshots/.`,
+    "",
+    "| Screenshot | Result |",
+    "| --- | --- |",
+    ...bad.map((r) => `| ${r.name} | ${r.detail} |`),
+    "",
+    "The run's `webshots` artifact holds each new image (`<name>.png`), its baseline (`<name>.expected.png`) and the changed pixels in red (`<name>.diff.png`). To accept them, run `./zuke webshots` on the PR branch and commit web/e2e/screenshots/.",
+    "",
+  ].join("\n");
+}
+
+/** The error that names a baseline which does not decode, so the run says which file to fix; undefined when it decodes. */
+export function baselineError(rel: string, bytes: Uint8Array): string | undefined {
+  try {
+    decodePng(bytes);
+    return undefined;
+  } catch (error) {
+    return `webcheck: ${rel} is not a usable PNG (${error instanceof Error ? error.message : String(error)}); delete it or replace it with ./zuke webshots`;
+  }
+}
+
+/** The width a shot name ends in, such as 768 for `now-dark-768`. */
+function nameWidth(name: string): number {
+  return Number(/-(\d+)$/.exec(name)?.[1] ?? Number.NaN);
+}
+
+/** Why `bytes` is not a usable `entry` (`<name>.png`): not a PNG, or not as wide as its name says; undefined when it is usable. */
+export function shotProblem(entry: string, bytes: Uint8Array): string | undefined {
+  try {
+    const image = decodePng(bytes);
+    const width = nameWidth(entry.slice(0, -".png".length));
+    return image.width === width ? undefined : `${image.width}px wide, not ${width}px`;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/**
+ * Reads one file without following a symlink, refusing anything but a regular
+ * file of at most `maxBytes`.
+ */
+export async function readShotFile(file: string, maxBytes: number): Promise<Buffer> {
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw new Error("not a regular file");
+    if (stat.size > maxBytes) throw new Error(`larger than ${maxBytes} bytes`);
+    return await handle.readFile();
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * A file name as it may be printed: plain names as they are, any other quoted
+ * with every character outside printable ASCII escaped, so a name cannot carry
+ * a line break, a terminal escape or a bidi control.
+ */
+export function printableName(entry: string): string {
+  if (/^[A-Za-z0-9._-]+$/.test(entry)) return entry;
+  return JSON.stringify(entry).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/**
+ * Picks the usable screenshots in `dir` (not recursively): `<name>.png` for a
+ * name in `names`, a regular file (no symlink, no directory) of at most
+ * `maxBytes`, a PNG that decodes, as wide as its name says. Every other entry
+ * is refused with its reason; `.expected.png` and `.diff.png` files are
+ * passed over quietly.
+ */
+export async function pickShots(dir: string, names: readonly string[], maxBytes = MAX_SHOT_BYTES): Promise<{ picked: string[]; refused: string[] }> {
+  const picked: string[] = [];
+  const refused: string[] = [];
+  const wanted = new Set(names.map((n) => `${n}.png`));
+  for (const entry of (await readdir(dir)).sort()) {
+    if (entry.endsWith(".expected.png") || entry.endsWith(".diff.png")) continue;
+    const shown = printableName(entry);
+    if (!wanted.has(entry)) {
+      refused.push(`${shown}: not an expected screenshot name`);
+      continue;
+    }
+    const file = join(dir, entry);
+    const stat = await lstat(file);
+    if (!stat.isFile()) {
+      refused.push(`${shown}: not a regular file`);
+      continue;
+    }
+    if (stat.size > maxBytes) {
+      refused.push(`${shown}: larger than ${maxBytes} bytes`);
+      continue;
+    }
+    let problem: string | undefined;
+    try {
+      problem = shotProblem(entry, await readShotFile(file, maxBytes));
+    } catch (error) {
+      problem = error instanceof Error ? error.message : String(error);
+    }
+    if (problem !== undefined) {
+      refused.push(`${shown}: ${problem}`);
+      continue;
+    }
+    picked.push(entry);
+  }
+  return { picked, refused };
+}
+
+/**
+ * Takes shots until two in a row compare `same`, at most 3: a page still
+ * moving gives `stable: false` and the last shot.
+ */
+export async function stableShot(take: () => Promise<Uint8Array>): Promise<{ shot: Uint8Array; stable: boolean }> {
+  let previous = await take();
+  for (let i = 1; i < 3; i++) {
+    const shot = await take();
+    if (comparePng(shot, previous).kind === "same") return { shot, stable: true };
+    previous = shot;
+  }
+  return { shot: previous, stable: false };
+}
+
+/** The entries of the baseline folder no shot makes, sorted; no folder gives none. */
+export function staleShots(entries: readonly string[] | undefined, names: readonly string[]): string[] {
+  if (entries === undefined) return [];
+  const wanted = new Set(names.map((n) => `${n}.png`));
+  return entries.filter((e) => !wanted.has(e)).sort();
+}
+
+/** The files a shot with `outcome` leaves in OUT_DIR. */
+export function outFiles(name: string, outcome: Outcome): string[] {
+  switch (outcome) {
+    case "differs":
+      return [`${name}.png`, `${name}.expected.png`, `${name}.diff.png`];
+    case "size":
+      return [`${name}.png`, `${name}.expected.png`];
+    case "missing":
+    case "unstable":
+      return [`${name}.png`];
+    case "same":
+    case "stale":
+      return [];
+  }
+}
+
+/** One problem line per shot path the run does not check. */
+export function unshotPaths(shotPaths: readonly string[], checked: readonly string[]): string[] {
+  return shotPaths.filter((p) => !checked.includes(p)).map((p) => `webcheck screenshots: ${p} is not a checked view`);
+}
+
+/** Appends `markdown` to GitHub's job summary file, when there is one and something to say. */
+export async function appendSummary(env: Record<string, string | undefined>, markdown: string): Promise<boolean> {
+  const file = env.GITHUB_STEP_SUMMARY;
+  if (file === undefined || file === "" || markdown === "") return false;
+  await appendFile(file, markdown);
+  return true;
+}

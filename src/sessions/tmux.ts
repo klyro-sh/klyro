@@ -3,6 +3,7 @@ import type { Clock } from "../clock.js";
 import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
 import { INHERITED_ENV_PREFIXES } from "../runtimes/index.js";
+import { NAMED_KEYS, type NamedKey } from "../runtimes/types.js";
 
 /** The owner's tmux pointers, by exact name: `TMUX_TMPDIR` and the like stay. */
 const TMUX_POINTERS: ReadonlySet<string> = new Set(["TMUX", "TMUX_PANE"]);
@@ -29,9 +30,9 @@ export function sessionEnv(env: Env): NodeJS.ProcessEnv {
  */
 export const TMUX_SOCKET = "klyro";
 
-/** The only key names `sendNamedKey` presses. */
-export const NAMED_KEYS = ["Down", "Enter"] as const;
-export type NamedKey = (typeof NAMED_KEYS)[number];
+// The only key names `sendNamedKey` presses: in src/runtimes/types.ts, so a
+// runtime's trust keys name them without loading tmux (or, through it, the config).
+export { NAMED_KEYS, type NamedKey } from "../runtimes/types.js";
 
 export class TmuxError extends Error {
   constructor(action: string, stderr: string) {

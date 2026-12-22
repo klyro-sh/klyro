@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { SessionActivity } from "../src/sessions/activity.js";
 import { classifyStall } from "../src/pipeline/watchdog.js";
-import { boxShowsMenu, peekText, plainScreen, promptBox, screenRows, typedPromptText, visibleRows } from "../src/sessions/screen-redact.js";
+import { boxShowsMenu, peekText, promptBox, typedPromptText, visibleRows } from "../src/runtimes/claude-code/screen.js";
+import { plainScreen, screenRows } from "../src/sessions/screen-redact.js";
 import {
   DIM_NUMBERED_SCREEN,
   DIM_PREFIX_SCREEN,
@@ -14,7 +15,7 @@ import {
   R,
   SUGGESTION,
   TYPED_SCREEN,
-} from "./screen-fixtures.js";
+} from "./fixtures/claude-code/screens-2.1.346.js";
 
 const FIXTURES = {
   DIM_SCREEN,

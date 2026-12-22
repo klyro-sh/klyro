@@ -1,16 +1,17 @@
 /**
  * Types and helpers shared by the server and the web app. This file imports
- * only the import-free shared-actions.ts, so the browser bundle can use it as it is.
+ * only the import-free shared-actions.ts and src/runtimes/choices.ts, so the
+ * browser bundle can use it as it is.
  */
 
+import type { RoleChoices } from "../runtimes/choices.js";
 import type { OwnerAction } from "./shared-actions.js";
+
+export type { RoleChoices };
 
 export type CheckStatus = "ok" | "warn" | "fail";
 export const TICKET_STATUSES = ["new", "ready", "working", "review", "held", "done"] as const;
 export type TicketStatusName = (typeof TICKET_STATUSES)[number];
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
-/** Models a helper agent can be switched to; "default" keeps its file's. */
-export const AGENT_MODEL_CHOICES = ["haiku", "sonnet", "opus", "fable"] as const;
 /** A session role's `remoteControl`: "owner" leaves Claude Code's Remote Control to the owner's own setting. */
 export const REMOTE_CONTROL = ["off", "owner"] as const;
 export type RemoteControl = (typeof REMOTE_CONTROL)[number];
@@ -47,9 +48,9 @@ export interface NeedItem {
   readonly related?: readonly RelatedLink[];
 }
 
-/** One thing a ticket, session, decision, finding, Needs-you item or shipped item links to, or why that link is missing. */
+/** One thing a ticket, session, decision, finding, Needs-you item, shipped item or changelog entry links to, such as a failed CI run, or why that link is missing. */
 export interface RelatedLink {
-  readonly kind: "track" | "ticket" | "worker-session" | "manager-session" | "change" | "decision" | "finding";
+  readonly kind: "track" | "ticket" | "worker-session" | "manager-session" | "change" | "decision" | "finding" | "ci-run" | "commit";
   readonly label: string;
   /** A Klyro route (starts with one `/`) or an https URL from the tracker or code host. Exactly one of `href` and `missing` is set. */
   readonly href?: string;
@@ -198,6 +199,8 @@ export interface RoleValues {
   readonly autoCompactPercent: number | null;
   /** Claude Code's Remote Control at start; "owner" follows the owner's own setting. */
   readonly remoteControl: RemoteControl;
+  /** What the page offers this role, from its runtime; `worker.small` uses the worker's. */
+  readonly choices: RoleChoices;
 }
 
 /** The model and effort of a worker started on a `size: small` brief; null uses the worker's. */
@@ -240,6 +243,8 @@ export interface RoleView {
   readonly shippedModel?: string;
   /** Agents: the tools its file allows, shown and never editable. */
   readonly tools?: string;
+  /** What the page offers this role, from its runtime. */
+  readonly choices: RoleChoices;
   readonly shipped: string;
   readonly additions: string;
 }
@@ -289,6 +294,8 @@ export interface SettingsView {
   readonly settings: WebSettings;
   readonly tracks: ReadonlyArray<{ readonly ref: string; readonly switches: SwitchValues }>;
   readonly log: readonly SettingsLogEntry[];
+  /** Each setting's default, in the form the page sends it: config values as `klyro config set` takes them, and the track switches. */
+  readonly defaults: { readonly config: Readonly<Record<WebConfigKey, string>>; readonly switches: SwitchValues };
 }
 
 /** The config keys the page may change; the CLI can change any. */
@@ -410,6 +417,8 @@ export interface ChangeEntry {
   readonly pr?: number;
   /** The PR's page on the code host; absent when origin is not the code host's repo or the entry has no PR. */
   readonly prUrl?: string;
+  /** Its PR, or for a direct push its commit, on the code host; GET /updates always sets it, empty when origin is not the code host's repo. */
+  readonly related?: readonly RelatedLink[];
 }
 
 export type UpdateState = "running" | "succeeded" | "failed" | "interrupted";
@@ -505,4 +514,9 @@ export interface SessionScreen {
   readonly screen: string;
   readonly ansi: boolean;
   readonly at: string;
+}
+
+/** A setting's value as the Settings page sends it: null as "null", text as it is, anything else as JSON. */
+export function sentValue(value: unknown): string {
+  return value === null ? "null" : typeof value === "string" ? value : JSON.stringify(value);
 }

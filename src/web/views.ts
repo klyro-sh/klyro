@@ -1,21 +1,23 @@
 import type { Clock } from "../clock.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
-import type { KlyroConfig } from "../config.js";
+import { getConfigValue, type KlyroConfig, parseConfig } from "../config.js";
 import { optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, errorReason, failedQuestionPull, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
+import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import type { EventBus } from "../events/bus.js";
 import type { Escalation, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
 import { loginOf, severityOf, shown, type ReviewDetail } from "../github/review-panel.js";
+import { configRuntimeOf, runtimeChoices, sessionRoleRuntime } from "../runtimes/catalog.js";
 import { cut, safeText } from "../text.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
-import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
-import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
+import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
+import { DEFAULT_SWITCHES, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
 import {
   activityText,
@@ -26,12 +28,15 @@ import {
   type RelatedLink,
   type SessionRow,
   type SettingsView,
+  sentValue,
   type ShippedItem,
   type ShippedView,
   TICKET_STATUSES,
   type TicketCard,
   type TicketStatusName,
   type TrackBoard,
+  WEB_CONFIG_KEYS,
+  type WebConfigKey,
 } from "./shared.js";
 import type { OwnerAction } from "./shared-actions.js";
 import type { HealthCheck } from "./shared-admin.js";
@@ -66,6 +71,8 @@ export interface WebViewDeps {
   readonly mergeHolds?: () => Promise<ReadonlyMap<string, string | undefined>>;
   /** Each ticket's open PR as clerk.json last recorded it: lowercased ticket ref to PR ref. */
   readonly openPulls?: () => Promise<ReadonlyMap<string, string>>;
+  /** Each ticket's failed CI run on its PR's current head (ci-runs.json matched against clerk.json): lowercased ticket ref to its GitHub Actions run URL. */
+  readonly ciRuns?: () => Promise<ReadonlyMap<string, string>>;
   /** A stuck PR's title, change request and the AI reviewer's open findings, read from GitHub when the page is built. */
   readonly reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail>;
 }
@@ -88,13 +95,14 @@ export class WebViews {
 
   async now(options: { refresh?: boolean } = {}): Promise<NowView> {
     const entries = await this.deps.registry.list();
-    const [boards, sessions, health, decisions, holdsRead, pulls] = await Promise.all([
+    const [boards, sessions, health, decisions, holdsRead, pulls, runs] = await Promise.all([
       Promise.all(entries.map((entry) => this.board(entry, options.refresh === true))),
       this.listSessions(),
       this.checks(options.refresh === true).then((checks) => checks.map(({ name, status, detail }): HealthItem => ({ name, status, detail }))),
       this.deps.store.list(),
       this.mergeHolds(),
       this.relatedPulls(entries),
+      this.ciRunLinks(),
     ]);
     const holds = holdsRead.map;
     const open = decisions.filter((d) => d.status === "open");
@@ -124,17 +132,17 @@ export class WebViews {
       }
     }
     const now = this.deps.clock.now();
-    const tracks = boards.map((board) => withRelated(withHeldReasons(withActivity(board, sessions.rows), waits, decisions), sessions.rows, pulls));
+    const tracks = boards.map((board) => withRelated(withHeldReasons(withActivity(board, sessions.rows), waits, decisions), sessions.rows, pulls, runs));
 
     const needsYou: NeedItem[] = [];
     for (const d of open) {
-      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions", related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, d.posted.pr), decisionLink(d.posted.id)] });
+      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions", related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, runs, d.posted.pr), decisionLink(d.posted.id)] });
     }
     // Ready tickets the runner holds behind a stalled worker are not items of their own: the
     // manager has an `overlap` event for each, and the stall clears or escalates by itself.
     // The stalled session's own item names them. None when the waits cannot be read.
     const runnerWaits = await (this.deps.waits?.() ?? Promise.resolve([])).catch((): readonly RunnerWait[] => []);
-    for (const item of await this.stillStuck(sessions.rows, pulls, boards, options.refresh === true, runnerWaits)) needsYou.push(item);
+    for (const item of await this.stillStuck(sessions.rows, pulls, runs, boards, options.refresh === true, runnerWaits)) needsYou.push(item);
     // One short line per stalled session, with no screen text; it replaces the `stalls` check's item.
     // When the stalled sessions cannot be read, the check's own item stays, so the warning is not lost.
     const stalls = await (this.deps.stalls?.() ?? Promise.resolve([])).then(
@@ -256,10 +264,12 @@ export class WebViews {
 
   async settings(): Promise<SettingsView> {
     const [config, entries, log] = await Promise.all([this.deps.config(), this.deps.registry.list(), this.deps.settings.recent()]);
-    // A role's runtime is not part of this view yet: the Roles page's runtime picker (klyro-sh/klyro#262) adds it.
-    const { runtime: _manager, ...manager } = config.sessions.manager;
-    const { runtime: _worker, ...worker } = config.sessions.worker;
-    const { runtime: _triage, ...triage } = config.sessions.triage;
+    // A role's runtime id is in its choices only: the Roles page's runtime picker (klyro-sh/klyro#384) shows and changes it.
+    const runtimeOf = configRuntimeOf(config);
+    const choices = (role: "manager" | "worker" | "triage") => runtimeChoices(sessionRoleRuntime(config, role), runtimeOf);
+    const { runtime: _manager, ...manager } = { ...config.sessions.manager, choices: choices("manager") };
+    const { runtime: _worker, ...worker } = { ...config.sessions.worker, choices: choices("worker") };
+    const { runtime: _triage, ...triage } = { ...config.sessions.triage, choices: choices("triage") };
     return {
       settings: {
         maxWorkingSessions: config.maxWorkingSessions,
@@ -271,6 +281,7 @@ export class WebViews {
       },
       tracks: entries.map((entry) => ({ ref: formatTicketRef(entry.ref), switches: entry.switches })),
       log,
+      defaults: { config: configDefaults(), switches: DEFAULT_SWITCHES },
     };
   }
 
@@ -337,6 +348,7 @@ export class WebViews {
   private async stillStuck(
     rows: readonly SessionRow[],
     pulls: ReadonlyMap<string, string>,
+    runs: ReadonlyMap<string, string>,
     boards: readonly TrackBoard[],
     refresh: boolean,
     waits: readonly RunnerWait[],
@@ -350,13 +362,25 @@ export class WebViews {
     // A clerk item may wait on a GitHub read: start them all, then keep the escalations' order.
     const items: Array<NeedItem | Promise<NeedItem>> = [];
     for (const e of raised) {
+      if (e.session === CLERK_SESSION && e.state === FINDING_ACTION_FAILED) {
+        // An accept of a held finding the clerk could not finish: its text says what to do.
+        const pull = findingStuckPull(e.text);
+        const link = pull === undefined ? undefined : changeUrl(pull);
+        items.push({
+          kind: "ticket",
+          text: `${e.text} (raised ${duration(now - e.at)} ago).`,
+          ...(link !== undefined ? { link } : {}),
+          related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, pull === undefined ? undefined : formatChangeRef(pull)),
+        });
+        continue;
+      }
       if (e.session === CLERK_SESSION) {
         const stuck = e.state === "review-stuck";
         const pull = stuck ? reviewStuckPull(e.text) : failedQuestionPull(e.text);
         const ticket = ticketOf(e.ticket);
         // A failed question's reason comes from its own field; an entry an older clerk wrote has none and keeps its text.
         if (pull !== undefined && ticket !== undefined && (stuck || e.reason !== undefined)) {
-          items.push(this.clerkItem(e, stuck, pull, ticket, { titles, rows, pulls, refresh }));
+          items.push(this.clerkItem(e, stuck, pull, ticket, { titles, rows, pulls, runs, refresh }));
           continue;
         }
         const link = pull === undefined ? undefined : changeUrl(pull);
@@ -366,7 +390,7 @@ export class WebViews {
             ? `${e.text} (raised ${duration(now - e.at)} ago). Read the PR's review, then tell the track's manager what the worker should do.`
             : `${e.text} (raised ${duration(now - e.at)} ago). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
           ...(link !== undefined ? { link } : {}),
-          related: ticketNeedRelated(e.track, e.ticket, rows, pulls, pull === undefined ? undefined : formatChangeRef(pull)),
+          related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, pull === undefined ? undefined : formatChangeRef(pull)),
         });
         continue;
       }
@@ -389,9 +413,9 @@ export class WebViews {
     stuck: boolean,
     pull: ChangeRef,
     ticket: TicketRef,
-    page: { readonly titles: ReadonlyMap<string, string>; readonly rows: readonly SessionRow[]; readonly pulls: ReadonlyMap<string, string>; readonly refresh: boolean },
+    page: { readonly titles: ReadonlyMap<string, string>; readonly rows: readonly SessionRow[]; readonly pulls: ReadonlyMap<string, string>; readonly runs: ReadonlyMap<string, string>; readonly refresh: boolean },
   ): Promise<NeedItem> {
-    const { titles, rows, pulls, refresh } = page;
+    const { titles, rows, pulls, runs, refresh } = page;
     const ref = formatTicketRef(ticket).toLowerCase();
     const title = titles.get(ref);
     const lead = title !== undefined && title !== "" ? `${shown(title)} (${shortRef(formatTicketRef(ticket))})` : shortRef(formatTicketRef(ticket));
@@ -401,7 +425,7 @@ export class WebViews {
     const extra = {
       link: changeUrl(pull),
       ...(worker !== undefined ? { actions: sessionActions(worker, ["open-terminal", "peek"]) } : {}),
-      related: ticketNeedRelated(e.track, e.ticket, rows, pulls, formatChangeRef(pull)),
+      related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, formatChangeRef(pull)),
     };
     // Every form shares the header's start and the PR ref; `after` is the age, with the PR's title first once it was read.
     const item = (reason: readonly string[], after = `, ${ago}.`): NeedItem => ({ ...laidOut(`${lead}: PR `, shortPr, after, reason), ...extra });
@@ -456,6 +480,11 @@ export class WebViews {
     const open = await (this.deps.openPulls?.() ?? Promise.resolve(new Map<string, string>())).catch(() => new Map<string, string>());
     for (const [ticket, pr] of open) pulls.set(ticket.toLowerCase(), pr);
     return pulls;
+  }
+
+  /** Each ticket's CI run link from `ciRuns`; a failed read adds nothing, so this never throws. */
+  private async ciRunLinks(): Promise<ReadonlyMap<string, string>> {
+    return (this.deps.ciRuns?.() ?? Promise.resolve(new Map<string, string>())).catch(() => new Map<string, string>());
   }
 
   /** The setup checks, kept for HEALTH_TTL_MS unless `refresh`; the Now and Health views share them. */
@@ -783,14 +812,28 @@ function workerLink(ref: string, rows: readonly SessionRow[]): RelatedLink {
     : { kind: "worker-session", label: "Worker session", missing: "no worker running" };
 }
 
-/** A Needs-you item's links for a ticket: its track, issue, worker session and PR; only the track when it names no ticket. */
-function ticketNeedRelated(track: string, ticket: string | undefined, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>, pr?: string): RelatedLink[] {
+/** A ticket's failed CI run on its PR's current head: one entry when `runs` holds a URL for it, none otherwise; anything but a CI run page on the ticket's code host (checked by its ref codec; the PR may be in another repository) is never an href. */
+function ciRunEntry(ticket: string, runs: ReadonlyMap<string, string>): RelatedLink[] {
+  const value = runs.get(ticket.toLowerCase());
+  if (value === undefined) return [];
+  let href: string | undefined;
+  try {
+    href = ticketHostRunUrl(parseTicketRef(ticket), value);
+  } catch {
+    href = undefined;
+  }
+  return [href !== undefined ? link("ci-run", "CI run", href) : { kind: "ci-run", label: "CI run", missing: "not a GitHub Actions run" }];
+}
+
+/** A Needs-you item's links for a ticket: its track, issue, worker session, PR and failed CI run; only the track when it names no ticket. */
+function ticketNeedRelated(track: string, ticket: string | undefined, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>, runs: ReadonlyMap<string, string>, pr?: string): RelatedLink[] {
   if (ticket === undefined) return [refLink("track", track, "Track")];
   return [
     refLink("track", track, "Track"),
     refLink("ticket", ticket, "Ticket"),
     workerLink(ticket, rows),
     pr !== undefined ? prLink(pr, "no PR known to Klyro") : pullLink(ticket, pulls, "no PR known to Klyro"),
+    ...ciRunEntry(ticket, runs),
   ];
 }
 
@@ -811,8 +854,8 @@ function withSessionRelated(rows: readonly SessionRow[], pulls: ReadonlyMap<stri
   return rows.map((row) => ({ ...row, related: sessionRelated(row, rows, pulls) }));
 }
 
-/** Puts each card's related links on it, in new board objects: its track, its issue, its worker session and its PR. */
-function withRelated(board: TrackBoard, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>): TrackBoard {
+/** Puts each card's related links on it, in new board objects: its track, its issue, its worker session, its PR and its failed CI run. */
+function withRelated(board: TrackBoard, rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>, runs: ReadonlyMap<string, string>): TrackBoard {
   const columns: Record<TicketStatusName, readonly TicketCard[]> = { ...board.columns };
   for (const status of TICKET_STATUSES) {
     columns[status] = board.columns[status].map((card): TicketCard => {
@@ -821,6 +864,7 @@ function withRelated(board: TrackBoard, rows: readonly SessionRow[], pulls: Read
         link("ticket", card.ref, card.url),
         workerLink(card.ref, rows),
         changeLink(card, status, pulls),
+        ...ciRunEntry(card.ref, runs),
       ];
       return { ...card, related };
     });
@@ -943,4 +987,13 @@ function emptyBoard(entry: TrackEntry, error: string): TrackBoard {
 function trackOf(record: { readonly role: string; readonly ref: string; readonly track?: string | undefined }): { track?: string } {
   const track = record.role === "manager" ? record.ref : record.track;
   return track !== undefined ? { track } : {};
+}
+
+/**
+ * Each page setting's default, written as the page sends a value: null as "null",
+ * a string as it is, anything else as JSON. timeZone's default is the server's own zone.
+ */
+function configDefaults(): Record<WebConfigKey, string> {
+  const defaults = parseConfig({});
+  return Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, sentValue(getConfigValue(defaults, key))])) as Record<WebConfigKey, string>;
 }

@@ -434,6 +434,24 @@ describe("All settings", () => {
     expect(byKey.get("qualityGate.requiredScanners")).toMatchObject({ type: "list", choices: ["gitleaks", "osv-scanner", "semgrep"], signed: true });
     expect(byKey.get("awayHours")).toMatchObject({ type: "object", nullable: true, signed: false });
     expect(byKey.get("sessions.agents")?.readOnly).toBeDefined();
+    // Each effort is a select of its role's runtime's levels, as it was while the schema held them as an enum.
+    for (const key of ["sessions.manager.effort", "sessions.worker.effort", "sessions.worker.small.effort", "sessions.triage.effort"]) {
+      expect(byKey.get(key), key).toMatchObject({ type: "enum", nullable: true, choices: ["low", "medium", "high", "xhigh", "max"] });
+    }
+    // A runtime that takes only listed models makes each of its models a select too; claude-code keeps the effort levels.
+    const fake = configFields(parseConfig({ timeZone: "UTC" }), { timeZone: "UTC" }, (id) =>
+      id === "claude-code"
+        ? { catalog: { models: ["m1"], acceptsOtherModels: false, effortLevels: [] }, capabilities: new Set() }
+        : { catalog: { models: [], acceptsOtherModels: true, effortLevels: [] }, capabilities: new Set() },
+    );
+    const fakeKey = new Map(fake.map((f) => [f.key, f]));
+    for (const key of ["sessions.manager.model", "sessions.worker.small.model", "inbox.blindPickModel"]) expect(fakeKey.get(key), key).toMatchObject({ type: "enum", choices: ["m1"] });
+    expect(fakeKey.get("sessions.worker.effort")).toMatchObject({ type: "enum", choices: [], readOnly: "This role's runtime has no effort setting." });
+    expect(byKey.get("sessions.worker.effort")?.readOnly).toBeUndefined();
+    // claude-code takes any model id, so each model stays free text.
+    for (const key of ["sessions.manager.model", "sessions.worker.model", "sessions.worker.small.model", "sessions.triage.model", "inbox.blindPickModel"]) {
+      expect(byKey.get(key), key).toMatchObject({ type: "string", nullable: true });
+    }
     expect(byKey.get("janitor.warnGb")).toMatchObject({ type: "number", group: "janitor" });
     expect(byKey.get("watchdog.autoFix")).toMatchObject({ type: "boolean", set: false, value: "true" });
     expect(byKey.get("watchdog.capPerHour")).toMatchObject({ type: "integer", min: 1, max: 6, set: false, value: "1" });

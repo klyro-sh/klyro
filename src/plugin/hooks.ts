@@ -6,6 +6,7 @@ import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { readHeredocs, readHeredocsExactly } from "./heredocs.js";
 import { readSubstitutions } from "./substitutions.js";
+import { CLAUDE_CODE_CONTEXT_LIMIT, CLAUDE_CODE_RULES_APPENDIX } from "../runtimes/claude-code/rules.js";
 
 export { readHeredocs, readHeredocsExactly, type HeredocBody, type HeredocResult } from "./heredocs.js";
 export { readSubstitutions } from "./substitutions.js";
@@ -15,26 +16,27 @@ export function pluginDir(): string {
   return fileURLToPath(new URL("../../plugin", import.meta.url));
 }
 
-/** Claude Code caps the context a SessionStart hook may add. */
-const CONTEXT_LIMIT = 10_000;
-
 export interface SessionStartInput {
   /** startup, resume, clear or compact. */
   readonly source?: string;
 }
 
 /**
- * What a Klyro session learns when it starts or resumes: the rules, its role,
- * its issue, and which playbook skill to load. It reads only the environment
- * Klyro set and the rules file, so it is fast and needs no network.
+ * What a Klyro session learns when it starts or resumes: the shared rules,
+ * Claude Code's appendix to them, its role, its issue, and which playbook
+ * skill to load. This is Claude Code's plugin hook, so its appendix and cap
+ * come from src/runtimes/claude-code/rules.ts, which imports nothing: it
+ * reads no config. It reads only the environment Klyro set and the two
+ * rules files, so it is fast and needs no network.
  */
 export async function sessionStartContext(
   env: Env,
   input: SessionStartInput,
   rulesFile = join(pluginDir(), "rules", "KLYRO-RULES.md"),
   away = false,
+  appendixFile = join(pluginDir(), "rules", CLAUDE_CODE_RULES_APPENDIX),
 ): Promise<string> {
-  const rules = await readFile(rulesFile, "utf8");
+  const rules = `${(await readFile(rulesFile, "utf8")).trim()}\n\n${(await readFile(appendixFile, "utf8")).trim()}`;
   const role = env.KLYRO_ROLE === "manager" ? "manager" : env.KLYRO_ROLE === "triage" ? "triage" : "worker";
   const ref = env.KLYRO_REF ?? "(unknown)";
   const lines = [
@@ -46,7 +48,7 @@ export async function sessionStartContext(
     role === "manager" ? `- Track: ${ref}.` : role === "triage" ? "- You triage the friction log." : `- Ticket: ${ref}.`,
     `- Before anything else, load the \`klyro:${role}\` skill and follow it.`,
   ];
-  if (away) lines.push("- The owner is away now: never ask in chat. Decide where the evidence decides it, and post anything else to the decision inbox.");
+  if (away) lines.push("- The owner is away now: never ask in chat. Decide what the evidence decides, and post the rest to the decision inbox.");
   if (input.source === "compact") {
     lines.push(
       role === "manager"
@@ -55,7 +57,7 @@ export async function sessionStartContext(
     );
   }
   const text = lines.join("\n");
-  return text.length > CONTEXT_LIMIT ? `${text.slice(0, CONTEXT_LIMIT - 40)}\n\n(rules cut short at the size limit)` : text;
+  return text.length > CLAUDE_CODE_CONTEXT_LIMIT ? `${text.slice(0, CLAUDE_CODE_CONTEXT_LIMIT - 40)}\n\n(rules cut short at the size limit)` : text;
 }
 
 /** Where the guard resolves paths: the owner's home, Klyro's state, and the folder the session started in. */

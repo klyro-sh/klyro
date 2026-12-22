@@ -8,7 +8,7 @@ import { loadConfig } from "../config.js";
 import { type ContextDeps, createInbox, identityStore, createWebViews, enrollmentStore, eventBus, feedWatch, rolesSource, serveRecordStore, sessionTerminals, settingsService, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
 import type { DecisionView } from "../decisions/inbox.js";
-import { isTrustDecision, optionLabel } from "../decisions/model.js";
+import { isClerkFindingQuestion, isTrustDecision, optionLabel } from "../decisions/model.js";
 import { startInboxServer, TRUST_ONLY_CLERK, withdraw } from "../web/server.js";
 import { awayControl, portalActions } from "../web/actions.js";
 import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
@@ -108,6 +108,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const box = await inbox();
       const view = await box.view(id);
       if (isTrustDecision(view.decision)) throw new Error(TRUST_ONLY_CLERK(id));
+      if (isClerkFindingQuestion(view.decision)) throw new Error(`${id} is the clerk's held-finding question; only Klyro's clerk acts on it`);
       if (!view.settled) throw new Error(`${id} has no answer you may act on: ${formatState(view)}`);
       await box.store.acted(id, option);
       print(`Recorded: ${id} acted on with ${option}.`);
@@ -118,7 +119,12 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
     .description("Take a decision back, so a late answer is refused")
     .requiredOption("--reason <text>", "why it is no longer needed")
     .action(async (id: string, options: { reason: string }) => {
-      print((await withdraw(await inbox(), id, options.reason)).text);
+      const box = await inbox();
+      // Only the owner's Decisions page (which calls withdraw() directly) or the clerk takes one back: a session must not withdraw the owner's signed answer.
+      if (isClerkFindingQuestion(await box.store.get(id))) {
+        throw new Error(`${id} is the clerk's held-finding question; only the owner on the Decisions page, or Klyro's clerk, withdraws it`);
+      }
+      print((await withdraw(box, id, options.reason)).text);
     });
 
   decision

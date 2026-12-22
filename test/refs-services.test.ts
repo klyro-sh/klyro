@@ -217,7 +217,7 @@ async function trustWorld() {
     config: parseConfig({}),
     stateDir,
     clock,
-    claudeProjectsDir: join(dir, "projects"),
+    env: { CLAUDE_CONFIG_DIR: dir },
     home: "/home/owner",
   });
   const tracks = new TrackRegistry(join(dir, "tracks.json"));
@@ -263,7 +263,7 @@ async function trustWorld() {
     worktree: { repoDir: join(stateDir, "repos", "zed", "app"), path: folder, branch: "klyro/10" },
   });
   tmux.sessions.set(WORKER, { name: WORKER, alive: true, createdAt: "" });
-  const prompt = await readFile(join(import.meta.dirname, "fixtures", "trust-prompt-2.1.346.txt"), "utf8");
+  const prompt = await readFile(join(import.meta.dirname, "fixtures", "claude-code", "trust-prompt-2.1.346.txt"), "utf8");
   tmux.screens.set(WORKER, prompt.replace("/tmp/klyro-trust-fixture", folder));
 
   const clerk = new Clerk({

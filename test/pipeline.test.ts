@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
-import { createClerk } from "../src/context.js";
+import { clerkScreens, createClerk } from "../src/context.js";
 import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { closeIssue } from "../src/github/issues.js";
@@ -19,14 +19,17 @@ import { digestOf, MAX_EVIDENCE, MAX_FACT } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
-import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, MACOS_WAIT_MS, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
+import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, type ClerkDeps, MACOS_WAIT_MS, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
+import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
+import type { ScreenReader } from "../src/runtimes/types.js";
 import { QUIET_MS } from "../src/sessions/activity.js";
 import { readWait, recordWait, updateWait, type Wait, waitFile } from "../src/sessions/wait.js";
-import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./screen-fixtures.js";
+import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
 import { outcomeLines } from "../src/pipeline/actions.js";
 import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
+import { CiRunStore, ciRunsFile } from "../src/pipeline/ci-runs.js";
 import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
@@ -78,6 +81,8 @@ async function world(
     checksApp?: number | null;
     /** The CI jobs reads and re-runs the clerk makes for the macOS re-run; without it, the clerk has neither. */
     ci?: Pick<PullHost, "ciJobs" | "rerunFailedJobs">;
+    /** A role's runtime's screen reader and name; without it, Claude Code's. */
+    screens?: ClerkDeps["screens"];
   } = {},
 ) {
   const gh = new FakeGitHub();
@@ -215,6 +220,7 @@ async function world(
       dryRun,
       ...(options.inbox === true ? { inbox } : {}),
       ...(options.checksApp !== undefined ? { checksApp: options.checksApp } : {}),
+      ...(options.screens !== undefined ? { screens: options.screens } : {}),
       // These suites test the session watch; test/watchdog.test.ts covers the stall watchdog, kept out of the way here.
       watchdog: parseConfig({ watchdog: { thresholdMinutes: 240 } }).watchdog,
       budgetGuardPercent: 20,
@@ -2364,6 +2370,86 @@ describe("clerk", () => {
       expect(await sent()).toHaveProperty([readKey(1)]);
       expect(await failed()).toHaveLength(1);
     });
+
+    const FAILED = () => run([job("Full check (ubuntu-latest)", { conclusion: "failure" }), job(MACOS_JOB)]);
+    const ciRunsOf = async (dir: string) => [...(await new CiRunStore({ stateDir: dir }).read())];
+
+    it("records the read run's URL in ci-runs.json with ci-failed, never on the event, and once per head", async () => {
+      const { w, once, failed } = await ciWorld(FAILED());
+      const at = w.clock.now();
+      await once();
+      const expected = [["o/r#2", { pr: "o/r#10", head: HEAD, url: RUN_URL, at }]];
+      expect(await ciRunsOf(w.dir)).toEqual(expected);
+      const events = await failed();
+      expect(events).toHaveLength(1);
+      expect(events[0]).not.toHaveProperty("url");
+      expect(JSON.stringify(events)).not.toContain("actions/runs");
+      await once();
+      expect(await ciRunsOf(w.dir)).toEqual(expected);
+    });
+
+    it("records the run of a second macOS loss", async () => {
+      const { w, ci, once } = await ciWorld(LOST);
+      await once();
+      ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 2 });
+      const at = w.clock.now();
+      await once();
+      expect(await ciRunsOf(w.dir)).toEqual([["o/r#2", { pr: "o/r#10", head: HEAD, url: RUN_URL, at }]]);
+    });
+
+    it("records the run when the clerk gave up waiting for it to complete", async () => {
+      const { w, once, failed } = await ciWorld(run([job("Full check (ubuntu-latest)", { conclusion: "failure" }), job(MACOS_JOB)], { status: "in_progress" }));
+      await once();
+      w.clock.advance(MACOS_WAIT_MS);
+      const at = w.clock.now();
+      await once();
+      expect(await failed()).toHaveLength(1);
+      expect(await ciRunsOf(w.dir)).toEqual([["o/r#2", { pr: "o/r#10", head: HEAD, url: RUN_URL, at }]]);
+    });
+
+    it("records the run when GitHub refused the macOS re-run", async () => {
+      const { w, ci, once, failed } = await ciWorld(LOST);
+      ci.rerunError = new Error("Server Error");
+      const at = w.clock.now();
+      await once();
+      expect(await failed()).toHaveLength(1);
+      expect(await ciRunsOf(w.dir)).toEqual([["o/r#2", { pr: "o/r#10", head: HEAD, url: RUN_URL, at }]]);
+    });
+
+    it("records no run whose URL is not an Actions run of the PR's own repo", async () => {
+      for (const url of ["https://github.com/evil/r/actions/runs/7", "https://github.com.evil.example/o/r/actions/runs/7", "javascript:alert(1)", "https://github.com/o/r/actions/runs/7?x=1", "/Users/someone/.local/state/klyro/ci-runs.json"]) {
+        const { w, once, failed } = await ciWorld(run([job("Full check (ubuntu-latest)", { conclusion: "failure" }), job(MACOS_JOB)], { url }));
+        await once();
+        expect(await failed(), url).toHaveLength(1);
+        expect(() => statSync(ciRunsFile(w.dir)), url).toThrow();
+      }
+    });
+
+    it("writes no ci-runs.json when no run was read, with no CI host, or in a dry run", async () => {
+      for (const answer of [undefined, new Error("Server Error")]) {
+        const { w, once, failed } = await ciWorld(answer);
+        await once();
+        expect(await failed(), String(answer)).toHaveLength(1);
+        expect(() => statSync(ciRunsFile(w.dir))).toThrow();
+      }
+      const host = await world({ "o/r#2": ["klyro:review"] });
+      host.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "FAILURE" });
+      await host.clerk().run();
+      expect((await host.log()).filter((e) => e.type === "ci-failed")).toHaveLength(1);
+      expect(() => statSync(ciRunsFile(host.dir))).toThrow();
+      const dry = await ciWorld(FAILED(), "FAILURE", true);
+      await dry.once();
+      expect(() => statSync(ciRunsFile(dry.w.dir))).toThrow();
+    });
+
+    it("notes a ci-runs.json it cannot write by its error code only, and still sends ci-failed", async () => {
+      const { w, once, failed } = await ciWorld(FAILED());
+      await mkdir(ciRunsFile(w.dir), { recursive: true });
+      const report = await once();
+      expect(report.notes.some((n) => /^ci-runs\.json could not be written \(E[A-Z]+\); those CI runs get no link$/.test(n))).toBe(true);
+      expect(report.notes.some((n) => n.includes(w.dir))).toBe(false);
+      expect(await failed()).toHaveLength(1);
+    });
   });
 
   it("ignores a PR someone else opened, even a newer one, and merges the owner's", async () => {
@@ -4320,6 +4406,11 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       }
     });
 
+    it("maps each role to its runtime's screen reader and name, as createClerk passes them (screens: clerkScreens(config))", () => {
+      const screens = clerkScreens(parseConfig({}));
+      for (const role of ["worker", "manager", "triage"] as const) expect(screens(role)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code" });
+    });
+
     it("reads the App's runs from github.checksApp.id when createClerk builds it", async () => {
       for (const [id, expected] of [
         [APP, { withChecks: true, checksApp: APP }],
@@ -4869,6 +4960,19 @@ describe("clerk: carry-on lines and the nudge", () => {
     w.clock.advance(10 * 60_000);
     await w.clerk().run();
     expect(await idleEvents(w)).toEqual([]);
+  });
+
+  it("nudges no worker whose runtime's reader sees a typed line on an empty box", async () => {
+    const reader: ScreenReader = { ...CLAUDE_CODE_SCREEN, typedText: () => "x" };
+    const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" }, { screens: () => ({ reader, runtimeName: "Other AI" }) });
+    w.typing.screen = EMPTY_SCREEN;
+    w.sessions.push(manager, worker(W, "o/r#2", w.clock.now() - 3 * 60_000));
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([]);
+    // The same world with Claude Code's reader nudges it.
+    const plain = await idleWorld();
+    await plain.clerk().run();
+    expect(plain.typing.sent).toEqual([[W, NUDGE(3)]]);
   });
 
   it("nudges a worker whose compaction is done, and one whose screen shows only the grey suggestion", async () => {

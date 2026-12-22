@@ -1,4 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
@@ -10,7 +11,8 @@ import { memoryDigest } from "../memory-digest.js";
 import { writeScorecard } from "../scorecard.js";
 import { TRIAGE_SESSION } from "../sessions/service.js";
 import { readTokenCost, tokenCostLines } from "../token-cost.js";
-import { claudeProjectsDir, forcedStartsToday, newestTriageStart, readResumedAt, readTriageRuns, recordTriageStart, resumeTriage, triagePause } from "../triage-cost.js";
+import { transcriptSources } from "../runtimes/index.js";
+import { forcedStartsToday, newestTriageStart, readResumedAt, readTriageRuns, recordTriageStart, resumeTriage, triagePause } from "../triage-cost.js";
 import { InvalidRequest } from "../refusal.js";
 import { localDate, takeSnapshot } from "../snapshot.js";
 import { pluginDir } from "../plugin/hooks.js";
@@ -44,14 +46,15 @@ export async function snapshotIfDue(deps: ContextDeps, ifDue: boolean): Promise<
 
 /** The stop rule's state, from the recorded runs and the friction log. */
 export async function triageState(deps: ContextDeps, stopAfter: number, options: { usageSince?: number } = {}) {
+  const sessions = await createSessionService(deps);
+  const transcripts = options.usageSince !== undefined ? sessions.transcriptsFor("triage") : undefined;
   const runs = await readTriageRuns({
     stateDir: deps.paths.stateDir,
     friction: await friction(deps).read(),
-    projectsDir: claudeProjectsDir(deps.env),
+    ...(transcripts !== undefined ? { transcripts } : {}),
     usage: options.usageSince !== undefined,
     ...(options.usageSince !== undefined ? { usageSince: options.usageSince } : {}),
   });
-  const sessions = await createSessionService(deps);
   const inFlight = (await sessions.list()).some((v) => v.record.name === TRIAGE_SESSION && v.state !== "exited" && v.state !== "gone");
   return { runs, inFlight, ...triagePause(runs, stopAfter, await readResumedAt(deps.paths.stateDir), inFlight) };
 }
@@ -206,7 +209,7 @@ export async function scorecardIfDue(deps: ContextDeps, ifDue: boolean, days = 7
       stateDir: deps.paths.stateDir,
       timeZone: config.timeZone,
       triage: () => triageState(deps, config.selfImprovement.triageStopAfter, { usageSince: clock.now() - days * 24 * 60 * 60_000 }),
-      projectsDir: claudeProjectsDir(deps.env),
+      transcripts: transcriptSources(config, deps.env, deps.home ?? homedir()),
     },
     { days, ifDue },
   );
@@ -238,7 +241,9 @@ async function tokenCostReport(deps: ContextDeps, days: number): Promise<string[
   const events = [];
   // A log that cannot be read fails the command: without its events the ticket numbers would be wrong.
   for (const entry of await registry.list()) events.push(...(await bus.read(entry.ref)));
-  const cost = await readTokenCost({ projectsDir: claudeProjectsDir(deps.env), stateDir: deps.paths.stateDir, events, now: (deps.clock ?? systemClock).now(), days });
+  const { config } = await loadConfig(deps.paths.configFile);
+  const transcripts = transcriptSources(config, deps.env, deps.home ?? homedir());
+  const cost = await readTokenCost({ transcripts, stateDir: deps.paths.stateDir, events, now: (deps.clock ?? systemClock).now(), days });
   if ("unavailable" in cost) throw new Error(`the token cost is not available: ${cost.unavailable}`);
   return [`The last ${days} days, against the ${days} days before.`, "", ...tokenCostLines(cost)];
 }

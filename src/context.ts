@@ -17,11 +17,12 @@ import { budgetTarget } from "./github/budget.js";
 import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
 import { putLinked } from "./github/linked-cache.js";
 import { fetchReviewDetail } from "./github/review-panel.js";
-import { Clerk } from "./pipeline/clerk.js";
+import { Clerk, type ClerkDeps } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
 import { ClerkStateStore, healthStalls } from "./pipeline/state.js";
 import { liveWaits, RunnerWaitsStore } from "./pipeline/waits.js";
+import { ciRunLinks } from "./pipeline/ci-runs.js";
 import { Workspaces } from "./sessions/git.js";
 import { SessionRegistry } from "./sessions/registry.js";
 import { SessionRestore } from "./sessions/restore.js";
@@ -39,13 +40,13 @@ import { AwayMode, awayFile } from "./away.js";
 import { detectPlatform, type Platform } from "./platform/index.js";
 import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
-import { blindPickRuntime, resolveRuntime, roleRuntime } from "./runtimes/index.js";
+import { blindPickRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "./runtimes/index.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
 import { WebViews } from "./web/views.js";
 import { SessionTerminals } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
-import { claudeProjectsDir, triageResumedFile, triageRunsFile } from "./triage-cost.js";
+import { triageResumedFile, triageRunsFile } from "./triage-cost.js";
 import { FindingStore, findingsFile } from "./findings.js";
 import { MemoryStore } from "./memory.js";
 import type { PromoteDeps } from "./findings-promote.js";
@@ -272,6 +273,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       }
       return pulls;
     },
+    ciRuns: () => ciRunLinks(deps.paths.stateDir, clerkStateStore(deps)),
     reviewDetail: async (pr) => {
       github ??= signIn(deps);
       // A failed sign-in is tried again on the next view.
@@ -351,7 +353,7 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
     stateDir: deps.paths.stateDir,
     clock,
     home,
-    claudeProjectsDir: claudeProjectsDir(deps.env, home),
+    env: deps.env,
     pluginDir: deps.pluginDir ?? pluginDir(),
     node: process.execPath,
     roles: { configDir: deps.paths.configDir, bin: fileURLToPath(new URL("./bin.js", import.meta.url)) },
@@ -503,6 +505,9 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
       closeIssue: (ref) => trackerFor(trackers, ref).closeTicket(ref),
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
       body: (pull) => codeHostFor(hosts, pull).readChange(pull).then((p) => p.body),
+      findingThreads: (pull) => codeHostFor(hosts, pull).findingThreads(pull),
+      comment: (pull, body) => codeHostFor(hosts, pull).commentOnChange(pull, body),
+      writeBody: (pull, body) => codeHostFor(hosts, pull).writeChangeBody(pull, body),
       // A host that cannot both read CI jobs and re-run them has no runs to act on, so the macOS re-run skips it quietly.
       ciJobs: async (pull, sha) => {
         const host = codeHostFor(hosts, pull);
@@ -521,11 +526,18 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     stateDir: deps.paths.stateDir,
     clock,
     watchdog: config.watchdog,
+    // Each role's runtime reads its sessions' screens and names itself in owner texts.
+    screens: clerkScreens(config),
     checksApp: config.github.checksApp.id,
     sensitivePaths: config.sensitivePaths,
     budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),
   });
+}
+
+/** Each role's runtime's screen reader and display name, as the clerk and its stall watchdog read sessions with them. */
+export function clerkScreens(config: KlyroConfig): NonNullable<ClerkDeps["screens"]> {
+  return (role) => runtimeScreenFor(config, role);
 }
 
 /** The janitor, with the sessions and the clerk's last read of the tickets; it needs no GitHub sign-in. */

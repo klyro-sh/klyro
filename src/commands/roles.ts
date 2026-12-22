@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import type { Command } from "commander";
-import { loadConfig } from "../config.js";
+import { loadConfig, parseConfig } from "../config.js";
 import { type ContextDeps, settingsService } from "../context.js";
 import { pluginDir } from "../plugin/hooks.js";
-import { checkRole, effectivePrompt, readAdditions, RoleError, rolesView, shippedPrompt, SMALL_WORKER } from "../roles.js";
+import { checkRole, effectivePrompt, isSessionRole, readAdditions, RoleError, rolesView, rulesAppendix, shippedPrompt, SMALL_WORKER } from "../roles.js";
 import type { CommandIo } from "./tracks.js";
 
 /** `klyro role …`: each role's settings and the owner's prompt additions (SPEC "Roles"). */
@@ -37,7 +37,11 @@ export function registerRoleCommands(program: Command, deps: ContextDeps, io: Co
     .description("Print a role's effective prompt: what Klyro ships, then your additions")
     .action(async (name: string) => {
       await checkRole(plugin, name);
-      print(effectivePrompt(await shippedPrompt(plugin, name), name, await readAdditions(deps.paths.configDir, name)));
+      // A session role's rules end with its runtime's appendix; a helper agent's file has none.
+      // A config that does not load falls back to the default runtime's, so the prompt still shows.
+      const config = isSessionRole(name) ? await loadConfig(deps.paths.configFile).then((c) => c.config, () => parseConfig({})) : undefined;
+      const appendix = config !== undefined && isSessionRole(name) ? rulesAppendix(config, name) : null;
+      print(effectivePrompt(await shippedPrompt(plugin, name, appendix), name, await readAdditions(deps.paths.configDir, name)));
     });
 
   role

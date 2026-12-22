@@ -9,27 +9,14 @@ import { ActionHost } from "./action-dialog";
 import { App, isRemote, viewFor } from "./App";
 import { Markdown } from "./views/Improve";
 import { Now, needHref } from "./views/Now";
-
-interface Call {
-  readonly path: string;
-  readonly body?: unknown;
-  readonly headers: Record<string, string>;
-}
+import { CHOICES, SETTINGS_DEFAULTS } from "./views/settings/test-defaults";
+import { at, type Call, fail, stubFetch } from "./test-fetch";
 
 // xterm.js needs a real browser's layout; which terminal the Sessions page picks is what is tested here.
 vi.mock("./views/terminal/LiveTerminal", async (original) => ({
   ...(await original<typeof import("./views/terminal/LiveTerminal")>()),
   LiveTerminal: ({ name }: { name: string }) => <div data-testid="terminal">{`${name} live`}</div>,
 }));
-
-/** A route that answers an error status with `{ error }`, as the server does. */
-class Failure {
-  constructor(
-    readonly status: number,
-    readonly error: string,
-  ) {}
-}
-const fail = (status: number, error: string) => new Failure(status, error);
 
 // The suite runs files in parallel; under load a first render can take over the default second.
 configure({ asyncUtilTimeout: 3_000 });
@@ -40,26 +27,16 @@ let routes: Record<string, unknown> = {};
 beforeEach(() => {
   calls = [];
   routes = {};
-  vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
-    const body = typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
-    calls.push({ path, headers: init.headers as Record<string, string>, ...(body !== undefined ? { body } : {}) });
-    const key = `${init.method ?? "GET"} ${path}`;
-    const answer = routes[key];
-    if (answer === undefined) return new Response(JSON.stringify({ error: `no route ${key}` }), { status: 404 });
-    if (answer instanceof Failure) return new Response(JSON.stringify({ error: answer.error }), { status: answer.status });
-    // A route's function may answer a promise, to hold the answer back.
-    return new Response(JSON.stringify(typeof answer === "function" ? await (answer as (b: unknown) => unknown)(body) : answer), { status: 200 });
-  });
+  stubFetch(
+    () => routes,
+    () => calls,
+  );
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-
-function at(path: string) {
-  history.replaceState(null, "", path);
-}
 
 function decision(id: string, extra: { askFirst?: string; needsSignature?: boolean } = {}): DecisionViewJson {
   return {
@@ -394,7 +371,7 @@ describe("over Tailscale with remote.full", () => {
       render(<App remote />);
       const additions = await screen.findByLabelText("manager additions");
       fireEvent.change(additions, { target: { value: "Be brief." } });
-      const card = (additions as HTMLElement).closest(".card") as HTMLElement;
+      const card = (additions as HTMLElement).closest(".k-card") as HTMLElement;
       await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Save additions" })));
       expect(await screen.findByText(`Not changed: ${NOT_SERVED}`)).toBeTruthy();
       expect(calls.some((c) => c.path === "/api/roles/prompt")).toBe(false);
@@ -443,7 +420,7 @@ describe("over Tailscale with remote.full", () => {
     routes["POST /api/sign/challenge"] = { challenge: "abc" };
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App remote />);
-    const box = await screen.findByLabelText("o/r#1 merge without asking");
+    const box = await screen.findByLabelText("o/r#1 Auto merge");
     // Wait for the remote view, so the local passkey would have been asked for were this the localhost page.
     await waitFor(() => expect(calls.some((c) => c.path === "/api/admin/remote")).toBe(true));
     await act(async () => fireEvent.click(box));
@@ -461,7 +438,7 @@ describe("over Tailscale with remote.full", () => {
     try {
       render(<App remote />);
       const group = await screen.findByRole("radiogroup", { name: "Theme" });
-      const field = screen.getByLabelText("Most working sessions");
+      const field = screen.getByLabelText("Most workers at once");
       expect(group.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       await act(async () => fireEvent.click(within(group).getByRole("radio", { name: "Dark" })));
       expect(document.documentElement.dataset.theme).toBe("dark");
@@ -887,10 +864,19 @@ describe("Shipped", () => {
   });
 });
 
+/** A `claude-code` role's choices, as the server sends them with the default config. */
 const settingsView: SettingsView = {
-  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: { model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner" }, worker: { model: null, effort: "high", autoCompactPercent: null, remoteControl: "off", small: { model: null, effort: null } }, triage: { model: null, effort: null, autoCompactPercent: null, remoteControl: "off" } },
+  settings: {
+    maxWorkingSessions: 3,
+    timeZone: "UTC",
+    awayHours: null,
+    manager: { model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
+    worker: { model: null, effort: "high", autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
+    triage: { model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
+  },
   tracks: [{ ref: "o/r#1", switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true } }],
   log: [],
+  defaults: SETTINGS_DEFAULTS,
 };
 
 describe("Settings", () => {
@@ -933,8 +919,8 @@ describe("Settings", () => {
     routes["POST /api/settings"] = () => ({ command: "klyro config set timeZone Europe/London", settings: structuredClone(settingsView) });
     render(<App />);
     fireEvent.change(await screen.findByLabelText("Worker model"), { target: { value: "claude-opus-5-5" } });
-    fireEvent.change(screen.getByLabelText("Away hours on"), { target: { checked: true } });
-    fireEvent.click(screen.getByLabelText("Away hours on"));
+    fireEvent.change(screen.getByLabelText("Away hours"), { target: { checked: true } });
+    fireEvent.click(screen.getByLabelText("Away hours"));
     fireEvent.change(screen.getByLabelText("Time zone"), { target: { value: "Europe/London" } });
     const saves = screen.getAllByRole("button", { name: "Save" });
     await act(async () => fireEvent.click(saves.at(-1) as HTMLElement));
@@ -963,7 +949,7 @@ describe("Settings", () => {
     routes["GET /api/settings"] = settingsView;
     routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.worker.small.model haiku", settings: settingsView });
     render(<App />);
-    const model = (await screen.findByLabelText("Small tickets model")) as HTMLInputElement;
+    const model = (await screen.findByLabelText("Small-ticket worker model")) as HTMLInputElement;
     expect(model.placeholder).toBe("The worker's");
     const headings = screen.getAllByRole("heading", { name: "Small tickets" });
     expect(headings).toHaveLength(1);
@@ -974,13 +960,13 @@ describe("Settings", () => {
     const posted = () => calls.filter((c) => c.path === "/api/settings" && c.body !== undefined).map((c) => c.body);
 
     fireEvent.change(model, { target: { value: "haiku" } });
-    await act(async () => fireEvent.click(within(model.closest(".row") as HTMLElement).getByRole("button", { name: "Save" })));
+    await act(async () => fireEvent.click(within(model.closest("[data-setting]") as HTMLElement).getByRole("button", { name: "Save" })));
     expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.model", value: "haiku" });
 
-    const effort = screen.getByLabelText("Small tickets effort") as HTMLSelectElement;
+    const effort = screen.getByLabelText("Small-ticket worker effort") as HTMLSelectElement;
     expect(effort.options[0]?.textContent).toBe("The worker's");
     fireEvent.change(effort, { target: { value: "low" } });
-    await act(async () => fireEvent.click(within(effort.closest(".row") as HTMLElement).getByRole("button", { name: "Save" })));
+    await act(async () => fireEvent.click(within(effort.closest("[data-setting]") as HTMLElement).getByRole("button", { name: "Save" })));
     expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.effort", value: "low" });
   });
 
@@ -990,15 +976,15 @@ describe("Settings", () => {
     routes["GET /api/settings"] = set;
     routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.worker.small.model null", settings: set });
     render(<App />);
-    const model = (await screen.findByLabelText("Small tickets model")) as HTMLInputElement;
+    const model = (await screen.findByLabelText("Small-ticket worker model")) as HTMLInputElement;
     expect(model.value).toBe("haiku");
     const posted = () => calls.filter((c) => c.path === "/api/settings" && c.body !== undefined).map((c) => c.body);
     fireEvent.change(model, { target: { value: "" } });
-    await act(async () => fireEvent.click(within(model.closest(".row") as HTMLElement).getByRole("button", { name: "Save" })));
+    await act(async () => fireEvent.click(within(model.closest("[data-setting]") as HTMLElement).getByRole("button", { name: "Save" })));
     expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.model", value: "null" });
-    const effort = screen.getByLabelText("Small tickets effort") as HTMLSelectElement;
+    const effort = screen.getByLabelText("Small-ticket worker effort") as HTMLSelectElement;
     fireEvent.change(effort, { target: { value: "" } });
-    await act(async () => fireEvent.click(within(effort.closest(".row") as HTMLElement).getByRole("button", { name: "Save" })));
+    await act(async () => fireEvent.click(within(effort.closest("[data-setting]") as HTMLElement).getByRole("button", { name: "Save" })));
     expect(posted().at(-1)).toEqual({ kind: "config", key: "sessions.worker.small.effort", value: "null" });
   });
 
@@ -1007,11 +993,11 @@ describe("Settings", () => {
     routes["GET /api/settings"] = settingsView;
     routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.manager.autoCompactPercent null", settings: settingsView });
     render(<App />);
-    const compact = (await screen.findByLabelText("Manager auto-compact at (%)")) as HTMLInputElement;
+    const compact = (await screen.findByLabelText("Manager auto-compact point")) as HTMLInputElement;
     expect(compact.value).toBe("50");
     const remote = screen.getByLabelText("Worker Remote Control") as HTMLSelectElement;
     expect(remote.selectedOptions[0]?.textContent).toBe("Off");
-    const triage = screen.getByLabelText("Triage auto-compact at (%)") as HTMLInputElement;
+    const triage = screen.getByLabelText("Triage auto-compact point") as HTMLInputElement;
     expect(triage.value).toBe("");
     expect(triage.placeholder).toBe("Claude Code's default");
     fireEvent.change(remote, { target: { value: "owner" } });
@@ -1020,9 +1006,59 @@ describe("Settings", () => {
     expect(screen.getByText("klyro config set sessions.manager.autoCompactPercent 60")).toBeTruthy();
     // Empty is Claude Code's own threshold, not Klyro's default.
     fireEvent.change(compact, { target: { value: "" } });
-    const row = compact.closest(".row") as HTMLElement;
+    const row = compact.closest("[data-setting]") as HTMLElement;
     await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
     expect(calls.find((c) => c.path === "/api/settings" && c.body !== undefined)?.body).toEqual({ kind: "config", key: "sessions.manager.autoCompactPercent", value: "null" });
+  });
+
+  it("offers each role the effort levels and helper-agent models its runtime lists, after the fallback option", async () => {
+    at("/settings?section=roles");
+    routes["GET /api/settings"] = settingsView;
+    routes["GET /api/roles"] = rolesView;
+    render(<App />);
+    const texts = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.textContent);
+    await screen.findByLabelText("Manager effort");
+    for (const [label, fallback] of [
+      ["Manager", "Claude Code's default"],
+      ["Worker", "Claude Code's default"],
+      ["Triage", "The manager's"],
+      ["Small-ticket worker", "The worker's"],
+    ] as const) {
+      expect(texts(screen.getByLabelText(`${label} effort`))).toEqual([fallback, "low", "medium", "high", "xhigh", "max"]);
+      expect((screen.getByLabelText(`${label} model`) as HTMLInputElement).placeholder).toBe(fallback);
+    }
+    expect(texts(await screen.findByLabelText("klyro-lookup Model"))).toEqual(["As shipped (haiku)", "haiku", "sonnet", "opus", "fable"]);
+  });
+
+  it("follows the worker's runtime choices: a model select, its own effort levels, no auto-compact or Remote Control", async () => {
+    at("/settings?section=roles");
+    const choices = { runtime: "fake", models: ["m1"], acceptsOtherModels: false, effortLevels: ["fast"], autoCompact: false, remoteControl: false };
+    const worker = { ...settingsView.settings.worker, effort: null, choices };
+    routes["GET /api/settings"] = { ...settingsView, settings: { ...settingsView.settings, worker } };
+    render(<App />);
+    const texts = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.textContent);
+    const model = await screen.findByLabelText("Worker model");
+    expect(model.tagName).toBe("SELECT");
+    expect(texts(model)).toEqual(["Claude Code's default", "m1"]);
+    expect(texts(screen.getByLabelText("Worker effort"))).toEqual(["Claude Code's default", "fast"]);
+    expect(texts(screen.getByLabelText("Small-ticket worker model"))).toEqual(["The worker's", "m1"]);
+    expect(texts(screen.getByLabelText("Small-ticket worker effort"))).toEqual(["The worker's", "fast"]);
+    expect(screen.queryByLabelText("Worker auto-compact point")).toBeNull();
+    expect(screen.queryByLabelText("Worker Remote Control")).toBeNull();
+    // The manager's runtime still has both.
+    expect(screen.getByLabelText("Manager auto-compact point")).toBeTruthy();
+    expect(screen.getByLabelText("Manager Remote Control")).toBeTruthy();
+  });
+
+  it("shows no effort row for a runtime without effort levels", async () => {
+    at("/settings?section=roles");
+    const worker = { ...settingsView.settings.worker, effort: null, choices: { ...settingsView.settings.worker.choices, effortLevels: [] } };
+    routes["GET /api/settings"] = { ...settingsView, settings: { ...settingsView.settings, worker } };
+    render(<App />);
+    await screen.findByLabelText("Worker model");
+    expect(screen.queryByLabelText("Worker effort")).toBeNull();
+    expect(screen.queryByLabelText("Small-ticket worker effort")).toBeNull();
+    expect(screen.getByLabelText("Manager effort")).toBeTruthy();
   });
 
   it("asks before letting a track merge without asking, and runs it once the owner agrees", async () => {
@@ -1033,7 +1069,7 @@ describe("Settings", () => {
     vi.stubGlobal("confirm", confirm);
     render(<App />);
     // Found before act(): act holds back renders until it ends, so a find inside it never sees the page.
-    const box = await screen.findByLabelText("o/r#1 merge without asking");
+    const box = await screen.findByLabelText("o/r#1 Auto merge");
     await act(async () => fireEvent.click(box));
     expect(confirm).toHaveBeenCalledOnce();
     // The question is the catalogue's, word for word.
@@ -1048,8 +1084,7 @@ describe("Settings", () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
     render(<App />);
-    const box = await screen.findByLabelText("o/r#1 passkey for ask-first");
-    expect(box.getAttribute("title")).toBe("klyro track set o/r#1 requireSignature false");
+    const box = await screen.findByLabelText("o/r#1 Passkey for ask-first answers");
     fireEvent.click(box);
     expect(confirm).toHaveBeenCalledOnce();
     expect(confirm).toHaveBeenCalledWith(`o/r#1: ${SETTINGS_HELP["track.requireSignature"]?.confirm?.text}`);
@@ -1063,7 +1098,7 @@ describe("Settings", () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
     render(<App />);
-    const box = await screen.findByLabelText("o/r#1 merge without asking");
+    const box = await screen.findByLabelText("o/r#1 Auto merge");
     fireEvent.click(box);
     expect(confirm).toHaveBeenCalledWith(`o/r#1: ${SETTINGS_HELP["track.autoMerge"]?.confirm?.text}`);
     expect(calls.filter((c) => c.body !== undefined)).toEqual([]);
@@ -1072,10 +1107,10 @@ describe("Settings", () => {
 
 const rolesView: RolesView = {
   roles: [
-    { name: "manager", kind: "session", model: null, effort: null, shipped: "# Klyro rules\n\nManager skill.", additions: "" },
-    { name: "worker", kind: "session", model: null, effort: "high", shipped: "# Klyro rules\n\nWorker skill.", additions: "Prefer small commits." },
-    { name: "triage", kind: "session", model: null, effort: null, shipped: "# Klyro rules\n\nTriage skill.", additions: "" },
-    { name: "klyro-lookup", kind: "agent", model: null, shippedModel: "haiku", tools: "Read, Grep, Glob, Bash", shipped: "You run one lookup.", additions: "" },
+    { name: "manager", kind: "session", model: null, effort: null, choices: CHOICES, shipped: "# Klyro rules\n\nManager skill.", additions: "" },
+    { name: "worker", kind: "session", model: null, effort: "high", choices: CHOICES, shipped: "# Klyro rules\n\nWorker skill.", additions: "Prefer small commits." },
+    { name: "triage", kind: "session", model: null, effort: null, choices: CHOICES, shipped: "# Klyro rules\n\nTriage skill.", additions: "" },
+    { name: "klyro-lookup", kind: "agent", model: null, shippedModel: "haiku", tools: "Read, Grep, Glob, Bash", choices: { ...CHOICES, acceptsOtherModels: false, effortLevels: [], autoCompact: false, remoteControl: false }, shipped: "You run one lookup.", additions: "" },
   ],
   maxAdditions: 4000,
   passkey: false,
@@ -1097,7 +1132,7 @@ describe("Settings roles", () => {
     expect(screen.getByLabelText("Triage model")).toBeTruthy();
     fireEvent.change(additions, { target: { value: "Prefer small commits. Rebase often." } });
     expect(screen.getByText("klyro role prompt worker --file <file>")).toBeTruthy();
-    const card = additions.closest(".card") as HTMLElement;
+    const card = additions.closest(".k-card") as HTMLElement;
     await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Save additions" })));
     expect(confirm).toHaveBeenCalledOnce();
     expect(calls.find((c) => c.path === "/api/roles/prompt")?.body).toEqual({ role: "worker", text: "Prefer small commits. Rebase often." });
@@ -1112,17 +1147,17 @@ describe("Settings roles", () => {
     routes["POST /api/roles/prompt/challenge"] = { challenge: "abc" };
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App />);
-    const model = await screen.findByLabelText("klyro-lookup model");
+    const model = await screen.findByLabelText("klyro-lookup Model");
     fireEvent.change(model, { target: { value: "sonnet" } });
     expect(screen.getByText("klyro role set klyro-lookup model sonnet")).toBeTruthy();
-    const card = model.closest(".card") as HTMLElement;
+    const card = model.closest(".k-card") as HTMLElement;
     await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Save" })));
     expect(calls.find((c) => c.path === "/api/roles" && c.body !== undefined)?.body).toEqual({ kind: "set", role: "klyro-lookup", key: "model", value: "sonnet" });
     expect(await screen.findByText("Ran: klyro role set klyro-lookup model sonnet")).toBeTruthy();
 
     // This browser has no passkeys: nothing is sent.
     fireEvent.change(screen.getByLabelText("manager additions"), { target: { value: "Be brief." } });
-    const manager = (screen.getByLabelText("manager additions") as HTMLElement).closest(".card") as HTMLElement;
+    const manager = (screen.getByLabelText("manager additions") as HTMLElement).closest(".k-card") as HTMLElement;
     await act(async () => fireEvent.click(within(manager).getByRole("button", { name: "Save additions" })));
     expect(await screen.findByText(/^Not changed: .*passkeys/)).toBeTruthy();
     expect(calls.some((c) => c.path === "/api/roles/prompt")).toBe(false);
@@ -1500,6 +1535,56 @@ describe("Updates", () => {
     render(<App />);
     expect((await screen.findByText(paragraph("Auto update:"))).textContent).toBe("Auto update: on, every 30 minutes; next check within 10 minutes.");
     expect(screen.getByText(/^Last check: the update to abc1234 failed/).closest(".k-error-state")).not.toBeNull();
+  });
+
+  it("shows a Related row per change: its PR, or for a direct push its commit", async () => {
+    at("/updates");
+    routes["GET /api/updates"] = {
+      ...updatesView,
+      available: [
+        { type: "fix", text: "Linked work.", file: "changes/linked.md", commit: "1".repeat(40), date: "2026-12-10T10:00:00Z", pr: 19, prUrl: "https://github.com/o/r/pull/19", related: [{ kind: "change", label: "PR 19", href: "https://github.com/o/r/pull/19" }] },
+        { type: "fix", text: "Pushed work.", file: "changes/pushed.md", commit: "2".repeat(40), date: "2026-12-10T10:00:00Z", related: [{ kind: "commit", label: "Commit 2222222", href: "https://github.com/o/r/commit/" + "2".repeat(40) }] },
+      ],
+    };
+    render(<App />);
+    const prList = await screen.findByRole("list", { name: "Related to PR 19" });
+    const prLinks = within(prList).getAllByRole("link");
+    expect(prLinks).toHaveLength(1);
+    expect(prLinks[0]!.getAttribute("href")).toBe("https://github.com/o/r/pull/19");
+    expect(prLinks[0]!.getAttribute("target")).toBe("_blank");
+    expect(screen.getAllByRole("link", { name: "PR 19" })).toHaveLength(1);
+    expect(prList.parentElement?.textContent).toContain(new Date("2026-12-10T10:00:00Z").toLocaleDateString());
+    const commitList = screen.getByRole("list", { name: "Related to 2222222" });
+    const commitLinks = within(commitList).getAllByRole("link");
+    expect(commitLinks).toHaveLength(1);
+    expect(commitLinks[0]!.textContent).toBe("Commit 2222222");
+    expect(commitLinks[0]!.getAttribute("href")).toBe("https://github.com/o/r/commit/" + "2".repeat(40));
+    expect(commitLinks[0]!.getAttribute("target")).toBe("_blank");
+  });
+
+  it("shows a hostile commit href as text, never as a link", async () => {
+    at("/updates");
+    routes["GET /api/updates"] = {
+      ...updatesView,
+      available: [{ type: "fix", text: "Hostile work.", file: "changes/hostile.md", commit: "3".repeat(40), date: "2026-12-10T10:00:00Z", related: [{ kind: "commit", label: "Commit 3333333", href: "javascript:alert(1)" }] }],
+    };
+    render(<App />);
+    const list = await screen.findByRole("list", { name: "Related to 3333333" });
+    expect(within(list).getByText("Commit 3333333 (link is not safe)")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Commit 3333333" })).toBeNull();
+    expect([...document.querySelectorAll("[href]")].some((el) => /^\s*(?:javascript|data|vbscript):/i.test(el.getAttribute("href") ?? ""))).toBe(false);
+  });
+
+  it("keeps the Source cell as it was when an entry has no related links", async () => {
+    at("/updates");
+    routes["GET /api/updates"] = {
+      ...updatesView,
+      available: [{ type: "feature", text: "Local work.", file: "changes/local.md", commit: "4".repeat(40), date: "2026-12-10T10:00:00Z", pr: 17, related: [] }],
+    };
+    render(<App />);
+    expect(await screen.findByText(/^PR 17 /)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "PR 17" })).toBeNull();
+    expect(screen.queryAllByRole("list").filter((l) => (l.getAttribute("aria-label") ?? "").startsWith("Related to"))).toEqual([]);
   });
 });
 

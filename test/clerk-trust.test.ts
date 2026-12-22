@@ -20,7 +20,7 @@ import type { NamedKey, NewSessionOptions, TmuxSession } from "../src/sessions/t
 import { parseGitHubRef } from "../src/github/refs.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
-import { projectFolderName } from "../src/transcripts.js";
+import { projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
 import { FakeClock, tempDir } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -37,7 +37,7 @@ const DAY = 24 * 60 * MIN;
 
 let fixture = "";
 beforeAll(async () => {
-  fixture = await readFile(join(import.meta.dirname, "fixtures", "trust-prompt-2.1.346.txt"), "utf8");
+  fixture = await readFile(join(import.meta.dirname, "fixtures", "claude-code", "trust-prompt-2.1.346.txt"), "utf8");
 });
 
 /** A fake tmux with one screen per session; `Down` moves the cursor to the trust option unless `stuck` is set. */
@@ -89,7 +89,7 @@ async function world(options: { home?: string } = {}) {
     config: parseConfig({}),
     stateDir,
     clock,
-    claudeProjectsDir: projects,
+    env: { CLAUDE_CONFIG_DIR: dirname(projects) },
     home: options.home ?? "/home/owner",
   });
   const tracks = new TrackRegistry(join(dir, "tracks.json"));

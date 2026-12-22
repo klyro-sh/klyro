@@ -11,23 +11,25 @@ import {
   type ActivityRecord,
   activityFile,
   deriveActivity,
-  menuOptions,
   QUIET_MS,
   RECORD_TOLERANCE_MS,
   readActivity,
   recordActivity,
   screenChangedAt,
   screenDigest,
-  transcriptWrittenAt,
 } from "../src/sessions/activity.js";
+import { menuOptions } from "../src/runtimes/claude-code/screen.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService } from "../src/sessions/service.js";
 import type { TmuxSession } from "../src/sessions/tmux.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
-import { lastEntryAt, TRANSCRIPT_SCAN_BYTES, type TranscriptFileSystem } from "../src/transcripts.js";
+import { claudeTranscripts, lastEntryAt, TRANSCRIPT_SCAN_BYTES, type TranscriptFileSystem } from "../src/runtimes/claude-code/transcripts.js";
 import { activityText, duration } from "../src/web/shared.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+
+/** The Claude source's `lastWorkAt`: the session's own transcript and its helpers'. */
+const transcriptWrittenAt = (path: string) => claudeTranscripts({}, "/home/owner").lastWorkAt(path);
 
 const T0 = Date.parse("2026-12-10T12:00:00Z");
 const MIN = 60_000;

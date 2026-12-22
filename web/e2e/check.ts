@@ -12,27 +12,49 @@
  * headers and the API from fixtures.ts. Before the views, a self-test page
  * (broken.html) proves that each check fires.
  *
+ * On Linux in GitHub Actions it also shoots each view of SHOT_PATHS and
+ * compares it with its baseline in web/e2e/screenshots/ (screenshots.ts).
+ *
  * Node runs this file with type stripping, so relative imports use `.ts`.
  */
 
-import { readFile } from "node:fs/promises";
-import { extname } from "node:path";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import axeCore from "axe-core";
 import { type Browser, type BrowserContext, chromium, type Page, type Route } from "playwright-core";
 import { z } from "zod";
-import { FIXTURES } from "./fixtures.ts";
+import { CLOCK, FIXTURES } from "./fixtures.ts";
 import { axeCheck, clipped, escapes, headerWraps, overlap, pageScroll, type Problem } from "./page-checks.ts";
+import {
+  appendSummary,
+  baselineError,
+  comparePng,
+  expectedShots,
+  OUT_DIR,
+  outFiles,
+  type Outcome,
+  SHOT_MASK,
+  SHOT_PATHS,
+  SHOTS_DIR,
+  type ShotResult,
+  screenshotsCompared,
+  shotName,
+  stableShot,
+  staleShots,
+  summaryMarkdown,
+  THEMES,
+  type Theme,
+  unshotPaths,
+  WIDTHS,
+} from "./screenshots.ts";
 
 const ROOT = new URL("../../", import.meta.url);
 const UI_DIR = fileURLToPath(new URL("dist/ui/", ROOT));
 const E2E_DIR = fileURLToPath(new URL("./", import.meta.url));
 const ORIGIN = "http://localhost";
 
-const THEMES = ["light", "dark"] as const;
-const WIDTHS = [360, 768, 1280] as const;
 const HEIGHT = 900;
-type Theme = (typeof THEMES)[number];
 
 const CHECKS = ["page-scroll", "escapes", "clipped", "overlap", "axe", "console"] as const;
 type CheckName = (typeof CHECKS)[number];
@@ -192,6 +214,8 @@ async function launch(): Promise<Browser> {
 async function open(browser: Browser, theme: Theme, width: number): Promise<{ context: BrowserContext; page: Page; errors: string[] }> {
   // A fixed locale and time zone, so dates the views format, and selectors that quote them, match on any machine.
   const context = await browser.newContext({ colorScheme: theme, reducedMotion: "reduce", viewport: { width, height: HEIGHT }, locale: "en-US", timezoneId: "UTC" });
+  // A fixed clock, so relative times such as "5 min ago" read the same on every run.
+  await context.clock.setFixedTime(CLOCK);
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
@@ -209,14 +233,21 @@ async function settle(page: Page): Promise<void> {
   });
 }
 
-/** Loads `path`, waits for it to settle, and runs every check. */
-async function checkPage(browser: Browser, path: string, theme: Theme, width: number): Promise<Failure[]> {
+/** Loads `path`, waits for it to settle, runs `afterSettle` (the screenshot) before anything reads the page, and runs every check. */
+async function checkPage(
+  browser: Browser,
+  path: string,
+  theme: Theme,
+  width: number,
+  afterSettle?: (page: Page) => Promise<void>,
+): Promise<Failure[]> {
   const { context, page, errors } = await open(browser, theme, width);
   try {
     const label = `${path} ${theme} ${width}`;
     await context.route(`${ORIGIN}/**`, (route) => answer(route, label));
     await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
     await settle(page);
+    if (afterSettle !== undefined) await afterSettle(page);
     const found: Array<[CheckName, Problem[]]> = [
       ["page-scroll", await page.evaluate(pageScroll)],
       ["escapes", await page.evaluate(escapes)],
@@ -289,6 +320,70 @@ async function selfTest(browser: Browser): Promise<string[]> {
   return missed;
 }
 
+/** One shot's outcome: its summary row, and the problem line a failed one adds. */
+async function recordShot(path: string, theme: Theme, width: number, taken: { shot: Uint8Array; stable: boolean }): Promise<{ result: ShotResult; problem?: string }> {
+  const name = shotName(path, theme, width);
+  const rel = `web/e2e/screenshots/${name}.png`;
+  let outcome: Outcome;
+  let detail: string;
+  let problem: string;
+  let baseline: Buffer | undefined;
+  let diff: Buffer | undefined;
+  if (!taken.stable) {
+    outcome = "unstable";
+    detail = "unstable: two shots in a row differ";
+    problem = detail;
+  } else {
+    try {
+      baseline = await readFile(join(SHOTS_DIR, `${name}.png`));
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+    }
+    if (baseline === undefined) {
+      outcome = "missing";
+      detail = "no baseline";
+      problem = `no baseline ${rel}`;
+    } else {
+      const unusable = baselineError(rel, baseline);
+      if (unusable !== undefined) throw new Error(unusable);
+      const result = comparePng(taken.shot, baseline);
+      if (result.kind === "same") {
+        outcome = "same";
+        detail = "";
+        problem = "";
+      } else if (result.kind === "size") {
+        const a = `${result.actual.width}x${result.actual.height}`;
+        const e = `${result.expected.width}x${result.expected.height}`;
+        outcome = "size";
+        detail = `is ${a}, the baseline ${e}`;
+        problem = `is ${a}, ${rel} is ${e}`;
+      } else {
+        outcome = "differs";
+        detail = `${result.pixels} pixels differ (max delta ${result.maxDelta})`;
+        problem = `differs from ${rel}: ${detail}`;
+        diff = result.diff;
+      }
+    }
+  }
+  const bytes: Record<string, Uint8Array | undefined> = { [`${name}.png`]: taken.shot, [`${name}.expected.png`]: baseline, [`${name}.diff.png`]: diff };
+  for (const file of outFiles(name, outcome)) {
+    const data = bytes[file];
+    if (data !== undefined) await writeFile(join(OUT_DIR, file), data);
+  }
+  const result = { name, outcome, detail };
+  return outcome === "same" ? { result } : { result, problem: `${path} ${theme} ${width} screenshot ${problem}` };
+}
+
+/** The entries of the baseline folder, or undefined when there is none. */
+async function baselineEntries(): Promise<string[] | undefined> {
+  try {
+    return await readdir(SHOTS_DIR);
+  } catch (error) {
+    if (isNotFound(error)) return undefined;
+    throw error;
+  }
+}
+
 /** Views the address reaches that the header does not link to. */
 export const UNLISTED_VIEWS = ["/design"] as const;
 
@@ -325,13 +420,41 @@ async function main(): Promise<number> {
     }
     console.log("webcheck self-test: every check fired");
 
+    const compared = screenshotsCompared(process.platform, process.env);
+    const shots: ShotResult[] = [];
+    if (compared) {
+      await rm(OUT_DIR, { recursive: true, force: true });
+      await mkdir(OUT_DIR, { recursive: true });
+    } else {
+      console.log("webcheck screenshots: skipped (compared on Linux in GitHub Actions only)");
+    }
+    const shotPaths: readonly string[] = SHOT_PATHS;
+
     const nav = await views(browser);
     if (nav.length === 0) problems.push('webcheck: found no views under nav[aria-label="Views"]');
     const paths = checkedPaths(nav);
+    if (compared) problems.push(...unshotPaths(SHOT_PATHS, paths));
     for (const path of paths) {
       for (const theme of THEMES) {
         for (const width of WIDTHS) {
-          const failures = await checkPage(browser, path, theme, width);
+          const taken: { value?: { shot: Uint8Array; stable: boolean } } = {};
+          const shoot =
+            compared && shotPaths.includes(path)
+              ? async (page: Page) => {
+                  taken.value = await stableShot(() =>
+                    page.screenshot({ fullPage: true, animations: "disabled", caret: "hide", scale: "css", mask: SHOT_MASK.map((s) => page.locator(s)) }),
+                  );
+                }
+              : undefined;
+          const failures = await checkPage(browser, path, theme, width, shoot);
+          if (taken.value !== undefined) {
+            const { result, problem } = await recordShot(path, theme, width, taken.value);
+            shots.push(result);
+            if (problem !== undefined) {
+              problems.push(problem);
+              console.error(problem);
+            }
+          }
           const { fresh, allowed, matched } = matchKnownIssues(failures, known);
           for (const entry of matched) used.add(entry);
           for (const f of fresh) {
@@ -349,6 +472,17 @@ async function main(): Promise<number> {
         console.error(l);
       }
       console.log(`header /now ${theme} 1280: ${lines.length === 0 ? "ok" : `${lines.length} failed`}`);
+    }
+
+    if (compared) {
+      for (const file of staleShots(await baselineEntries(), expectedShots(SHOT_PATHS))) {
+        shots.push({ name: file, outcome: "stale", detail: "stale baseline: no view makes it" });
+        const l = `stale screenshot: web/e2e/screenshots/${file}`;
+        problems.push(l);
+        console.error(l);
+      }
+      await appendSummary(process.env, summaryMarkdown(shots, browser.version()));
+      console.log(`webcheck screenshots: ${shots.filter((s) => s.outcome === "same").length} of ${shots.length} match`);
     }
   } finally {
     await browser.close();

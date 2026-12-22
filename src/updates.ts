@@ -1,14 +1,14 @@
 import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readChanges } from "./changelog.js";
-import { repoAccess } from "./codehost/access.js";
+import { type RepoAccess, repoAccess } from "./codehost/access.js";
 import { configSchema } from "./config.js";
 import type { Clock } from "./clock.js";
 import type { Runner } from "./exec.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { changeUrl } from "./refs.js";
 import { readBuildStamp, short } from "./update.js";
-import type { AutoUpdateView, ChangeEntry, UpdateStatus, UpdatesView } from "./web/shared.js";
+import type { AutoUpdateView, ChangeEntry, RelatedLink, UpdateStatus, UpdatesView } from "./web/shared.js";
 
 export type { AutoUpdateView, UpdateStatus, UpdatesView };
 
@@ -177,6 +177,17 @@ export class UpdateRefused extends Error {
 
 const INSTALLED_SHOWN = 15;
 
+/** A changelog entry's link: its PR when `prUrl` is set, its commit for a direct push (no PR); none when origin is not GitHub's repo, for a PR without `prUrl`, or for an id or repo name GitHub would refuse. `access` is the code host whose commit page it links, GitHub's unless a caller names another. */
+export function changeRelated(entry: ChangeEntry, origin: { readonly owner: string; readonly repo: string } | undefined, access: RepoAccess = repoAccess.github): RelatedLink[] {
+  if (origin === undefined) return [];
+  if (entry.pr !== undefined) return entry.prUrl !== undefined ? [{ kind: "change", label: `PR ${entry.pr}`, href: entry.prUrl }] : [];
+  try {
+    return [{ kind: "commit", label: `Commit ${short(entry.commit)}`, href: access.commitUrl(origin.owner, origin.repo, entry.commit) }];
+  } catch {
+    return []; // a name or commit id GitHub would refuse: no link
+  }
+}
+
 /** What the Updates page reads and does. */
 export class UpdatesService {
   constructor(private readonly deps: UpdatesDeps) {}
@@ -204,7 +215,8 @@ export class UpdatesService {
     const linked = (entries: readonly ChangeEntry[]): ChangeEntry[] =>
       entries.map((e) => {
         const url = e.pr === undefined ? undefined : prUrl(e.pr);
-        return url === undefined ? e : { ...e, prUrl: url };
+        const withUrl = url === undefined ? e : { ...e, prUrl: url };
+        return { ...withUrl, related: changeRelated(withUrl, origin) };
       });
     const installed = linked(await readChanges({ root: this.deps.root, run: this.deps.run, range: "HEAD", limit: INSTALLED_SHOWN }).catch(() => []));
     const here = { ...base, commit, installed, ...(stamp !== undefined ? { built: stamp.commit } : {}) };

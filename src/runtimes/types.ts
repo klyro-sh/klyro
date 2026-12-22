@@ -8,6 +8,7 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
  */
 
 import type { Runner } from "../exec.js";
+import type { Env } from "../paths.js";
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
 export const RUNTIME_KINDS = ["claude-code"] as const;
@@ -30,6 +31,16 @@ export const RUNTIME_CAPABILITIES = [
 ] as const;
 export type RuntimeCapability = (typeof RUNTIME_CAPABILITIES)[number];
 
+/** The models and effort levels a runtime offers (SPEC "AI runtime": list its models and effort levels). */
+export interface RuntimeCatalog {
+  /** The model names a helper agent may use, and the ones the pages offer. */
+  readonly models: readonly string[];
+  /** True when a session role or one-shot call may also name a model outside `models`, such as a full model id. */
+  readonly acceptsOtherModels: boolean;
+  /** The effort levels it takes; empty when it has no effort setting. */
+  readonly effortLevels: readonly string[];
+}
+
 /** One configured runtime: a kind under an id, with its settings resolved. */
 export interface AgentRuntime extends RuntimeCommandLines {
   /** The id config names it by, such as `claude-code`. */
@@ -40,6 +51,64 @@ export interface AgentRuntime extends RuntimeCommandLines {
   readonly command: string;
   /** Reads its hook calls as Klyro's events and writes Klyro's replies in its own shape. */
   readonly hooks: HookAdapter;
+  /** Its models and effort levels (src/runtimes/catalog.ts). */
+  readonly catalog: RuntimeCatalog;
+  // klyro-sh/klyro#257: the screen reader and the name owner texts use.
+  /** The name owner texts call it by, such as `Claude Code`. */
+  readonly displayName: string;
+  /** Reads a session's state off its terminal screen, and the folder-trust prompt. */
+  readonly screen: ScreenReader;
+  /** How a session gets the role's rules, skill, the owner's additions and the helper agents (klyro-sh/klyro#261). */
+  readonly delivery: RuntimeDelivery;
+  // klyro-sh/klyro#259: where its transcripts are and what Klyro reads from them.
+  /** Its transcripts, read from `env` and `home`; a runtime without one reports its spend as unknown, never as zero. */
+  transcripts?(env: Env, home: string): TranscriptSource;
+}
+
+// Transcripts (klyro-sh/klyro#259): a runtime's own session records, as Klyro reads them.
+
+/** One transcript file in a project folder. */
+export interface TranscriptFile {
+  readonly file: string;
+  /** The id of the session that wrote it, or that started the helper that did. */
+  readonly session: string;
+  /** Written by a helper agent the session started. */
+  readonly helper: boolean;
+}
+
+/** What one parsed transcript line gives a consumer, and nothing more. */
+export interface UsageLine {
+  /** The line's timestamp, when it parses. */
+  readonly at?: number;
+  readonly cwd?: string;
+  readonly requestId?: string;
+  readonly messageId?: string;
+  /** The raw line's length. */
+  readonly length: number;
+  /** Only on a model reply with a usage record; each field a safe non-negative integer, else 0. */
+  readonly usage?: { readonly input: number; readonly cacheCreation: number; readonly cacheRead: number; readonly output: number };
+}
+
+/** Where a runtime keeps its transcripts, and how Klyro reads them. */
+export interface TranscriptSource {
+  /** The folder, for messages. */
+  readonly location: string;
+  /** The project folders, or why they cannot be listed. */
+  folders(): Promise<{ readonly names: readonly string[] } | { readonly unavailable: string }>;
+  /** The folder name a session working in `path` writes to. */
+  folderOf(path: string): string;
+  /** A folder's transcripts, the session's own and its helpers'. A folder that cannot be listed counts as empty; `onError` hears why. */
+  list(folder: string, onError?: (error: unknown) => void): Promise<TranscriptFile[]>;
+  /** Every line of a transcript's text that parses as a JSON object, in order. */
+  usageLines(text: string): UsageLine[];
+  /** A helper transcript's agent type, cut and escaped for a Markdown table. */
+  helperType(file: string): Promise<string | undefined>;
+  /** When the session last did work, in its own transcript or its helpers'. */
+  lastWorkAt(transcriptPath: string): Promise<number | undefined>;
+  /** Whether any transcript in the folders of `paths` changed after `since`. */
+  writtenAfter(paths: readonly string[], since: number): Promise<boolean>;
+  /** The id of the conversation in `path` that a session working in `cwd` may resume, or why not. */
+  conversation(path: string, cwd: string): Promise<{ readonly fail: string } | { readonly id: string }>;
 }
 
 // Hook events (klyro-sh/klyro#258): what a runtime's hooks tell Klyro, and what Klyro answers, in Klyro's own words.
@@ -77,6 +146,70 @@ export interface HookAdapter {
   event(hook: string, stdin: string): HookEvent | undefined;
   /** What the hook prints for a reply; "" for `none`. */
   reply(hook: string, reply: HookReply): string;
+}
+
+/** What a running session's screen shows at its bottom: the folder-trust prompt, another menu, or neither. */
+export type ScreenState = "needs-trust" | "menu" | "running";
+
+/** One failed check of `trustProblems`; `text` names its letter. */
+export interface TrustProblem {
+  readonly check: "a" | "b" | "c" | "d" | "e" | "f" | "g";
+  readonly text: string;
+  /** Only on (g) when the cursor was expected on the trust option and is on `No, exit` alone. */
+  readonly cursorStillOnNo?: true;
+}
+
+/** The only key names tmux's `sendNamedKey` presses, and so the only keys a runtime's trust prompt may name. */
+export const NAMED_KEYS = ["Down", "Enter"] as const;
+export type NamedKey = (typeof NAMED_KEYS)[number];
+
+/** Reads a runtime's folder-trust prompt and names the keys that answer it. */
+export interface TrustPromptReader {
+  /** Checks (d), (f) and (g) on one screen, as readTrustPrompt does today. */
+  read(screen: string, folder: string, home: string, cursorOn: "no" | "trust"): TrustProblem[];
+  /** The option that trusts the folder, as the screen shows it; used only in the (g) timeout text. */
+  readonly option: string;
+  /** The option the cursor starts on, which does not trust the folder, as the screen shows it. */
+  readonly noOption: string;
+  /** The keys answerTrust presses: one to move the cursor to `option`, one to confirm. */
+  readonly keys: { readonly toTrust: NamedKey; readonly confirm: NamedKey };
+}
+
+/** A runtime's screen reader with the name owner texts give it, as one pair so both come from one runtime. */
+export interface RuntimeScreen {
+  readonly reader: ScreenReader;
+  /** Such as `Claude Code`: the runtime's `displayName`. */
+  readonly runtimeName: string;
+}
+
+/** Reads a runtime's terminal screen: pure text checks, no tmux and no files. */
+export interface ScreenReader {
+  /** What the bottom of a plain or styled screen shows. */
+  state(screen: string): ScreenState;
+  /** The option numbers of the menu at the bottom of the screen, or none. */
+  menuOptions(screen: string): number[];
+  /**
+   * The text typed and not sent in the input box (styled screen); never stored, shown or sent.
+   * Returns undefined when the input box holds nothing typed, and when the reader is sure
+   * no input box can hold typed text on this screen. A reader that cannot tell returns a
+   * non-empty string, so every guarded path holds back. The claude-code reader returns
+   * undefined when it finds no box: Claude Code always draws the box on a running session
+   * (see `typedPromptText` in src/runtimes/claude-code/screen.ts).
+   */
+  typedText(screen: string): string | undefined;
+  /** Whether the input box shows a menu, not typed text. */
+  boxShowsMenu(screen: string): boolean;
+  /** The screen for `klyro session peek`, with hidden text in the input box left out. */
+  peek(screen: string): string;
+  /** Whether the bottom of the screen shows the runtime's permission dialog. */
+  permissionPrompt(bottom: string): boolean;
+  /** Whether the screen's last lines show the runtime's usage limit. */
+  usageLimit(tail: string): boolean;
+  /** Whether the screen's last lines show the runtime asking for a compaction. */
+  compactAsk(tail: string): boolean;
+  /** Whether one line is the runtime's busy status line, which changes while nothing happens. */
+  statusLine(line: string): boolean;
+  readonly trust: TrustPromptReader;
 }
 
 // Command lines (klyro-sh/klyro#256): a session's start and resume, and the one-shot ask.
@@ -129,4 +262,57 @@ export interface RuntimeCommandLines {
   ask(run: Runner, input: AskInput): Promise<AskResult>;
   /** The runtime's own settings its argv carries, as `parseLaunchArgs` returns them in `options`. */
   launchOptions(): Readonly<Record<string, string | null>>;
+}
+
+// Delivery (klyro-sh/klyro#261): the role's rules, skill, additions and helper agents.
+
+/**
+ * One shipped helper agent as a delivery reads it; `AgentFile` in src/roles.ts
+ * is this type. Declared here so no runtime module imports roles.ts, which
+ * loads the config: the guard path reaches this file through
+ * src/runtimes/claude-code/hooks.ts.
+ */
+export interface DeliveryAgent {
+  readonly name: string;
+  /** Its file name in `agents/`. */
+  readonly file: string;
+  readonly model?: string;
+  readonly tools?: string;
+  readonly text: string;
+}
+
+/** What the owner changes for one helper agent; `AgentOverride` in src/roles.ts is this type. */
+export interface DeliveryOverride {
+  readonly model?: string;
+  readonly additions?: string;
+}
+
+/** What a delivery reads: the shipped plugin, where generated copies go, the CLI they run, and each helper agent's change. */
+export interface DeliveryInput {
+  /** The shipped plugin in the clone. */
+  readonly pluginDir: string;
+  readonly stateDir: string;
+  /** The CLI the plugin's hooks and `klyro` shim run: the clone's dist/bin.js. */
+  readonly bin: string;
+  /** The shipped helper agents (`readAgents`). */
+  readonly agents: readonly DeliveryAgent[];
+  /** Each helper agent's model and additions (`agentOverrides`), by name. */
+  readonly overrides: ReadonlyMap<string, DeliveryOverride>;
+}
+
+/** How a runtime delivers a role's rules and helpers to a session (SPEC "AI runtime": deliver the role's rules). */
+export interface RuntimeDelivery {
+  /** The file under `plugin/rules/` appended to the shared rules for this runtime, or null. */
+  readonly rulesAppendix: string | null;
+  /**
+   * What a session would load, writing nothing; `generated` when that is a copy Klyro builds.
+   * `input` is called only when the delivery needs it: a runtime that loads no
+   * plugin returns `{ pluginDir: null }` without reading helper agents or additions.
+   */
+  plan(input: () => Promise<DeliveryInput>): Promise<{ pluginDir: string | null; generated: boolean }>;
+  /** Builds what a new session loads, calling `input` as `plan` does. `inUse` lists generated folders a running session still uses; `now` is in ms. */
+  prepare(
+    input: () => Promise<DeliveryInput>,
+    options: { readonly inUse: readonly string[]; readonly now: number },
+  ): Promise<{ pluginDir: string | null }>;
 }

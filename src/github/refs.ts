@@ -13,6 +13,8 @@ const NAME_ONLY = new RegExp(`^${NAME}$`);
 const SHORT = new RegExp(`^(${NAME})/(${NAME})#(\\d+)$`);
 const REPO = new RegExp(`^${NAME}/${NAME}$`);
 const URL_FORM = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/issues/(\\d+)/?(?:[?#].*)?$`);
+/** A GitHub Actions run page: no query, fragment, attempt or job suffix, a run id of 1 to 16 digits. */
+const RUN_URL = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/actions/runs/[1-9]\\d{0,15}$`);
 /** A number as Klyro writes it in a folder name: decimal, no leading zero. */
 const NUMBER_SEGMENT = /^[1-9]\d*$/;
 
@@ -141,4 +143,15 @@ export const githubRefs: RefCodec = {
   },
   ticketUrl: (key) => `${repoBase(key)}/issues/${parts(key).number}`,
   changeUrl: (key) => `${repoBase(key)}/pull/${parts(key).number}`,
+  runUrl: (key, url) => {
+    const match = RUN_URL.exec(url);
+    if (match === null) return undefined;
+    const { owner, repo } = parts(key);
+    return `${match[1]}/${match[2]}`.toLowerCase() === `${owner}/${repo}`.toLowerCase() ? url : undefined;
+  },
+  hostRunUrl: (url) => {
+    const match = RUN_URL.exec(url);
+    // "." and ".." are not repository names: a URL with them would leave the run page.
+    return match !== null && validName(match[1] ?? "") && validName(match[2] ?? "") ? url : undefined;
+  },
 };
