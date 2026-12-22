@@ -463,6 +463,22 @@ describe("recordActivity", () => {
     });
   });
 
+  it("keeps a Stop through a notification that asks for nothing, so the turn end never reads as quiet (#58)", async () => {
+    const dir = await tempDir();
+    await recordActivity(dir, "s", { event: "stop", transcriptPath: "/t.jsonl" }, T0);
+    for (const notificationType of ["idle_prompt", "auth_success", "other", undefined]) {
+      await recordActivity(dir, "s", { event: "notification", ...(notificationType !== undefined ? { notificationType } : {}) }, T0 + 20 * MIN);
+      expect(await readActivity(dir, "s")).toEqual({ event: "stop", at: new Date(T0).toISOString(), transcriptPath: "/t.jsonl" });
+    }
+    const record = await readActivity(dir, "s");
+    if (record === undefined) throw new Error("no record");
+    // Half an hour after the turn ended, the session is idle since the Stop, never working or quiet.
+    expect(deriveActivity({ tmux: "running", record, transcriptAt: T0, screenChangedAt: T0 + 20 * MIN, startedAt: T0 - HOUR, now: T0 + 35 * MIN })).toEqual({ state: "idle", since: T0 });
+    // A notification that asks for something still replaces it.
+    await recordActivity(dir, "s", { event: "notification", notificationType: "elicitation_dialog", message: "Pick one" }, T0 + 40 * MIN);
+    expect(await readActivity(dir, "s")).toMatchObject({ event: "notification", notificationType: "elicitation_dialog" });
+  });
+
   it("never uses a name that is not a session's as a path", () => {
     expect(() => activityFile("/s", "../../etc")).toThrow(/not a Klyro session name/);
   });

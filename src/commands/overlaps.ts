@@ -44,7 +44,12 @@ export function registerOverlapCommands(program: Command, deps: ContextDeps, io:
         const { checker, tracks } = await createOverlapChecker(deps);
         const { ticket } = await tracks.readTicket(ref);
         if (ticket.closed) throw new Error(`${formatTicketRef(ref)} is closed`);
-        return show(await checker.check({ draft: { ticket, files } }), options.json === true);
+        const report = await checker.check({ draft: { ticket, files } });
+        if (files.length === 0) {
+          // "No overlaps" alone would read as a clean result; with no file there was nothing to compare.
+          report.notes.unshift(`${formatTicketRef(ref)}: the brief names no file to compare: name each file it changes in inline code (a repo path with a / and an extension) in ## Goal or ## Acceptance`);
+        }
+        return show(report, options.json === true);
       }
       const { checker } = await createOverlapChecker(deps);
       return show(await checker.check(trackRef !== undefined ? { track: trackRef } : {}), options.json === true);

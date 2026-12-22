@@ -1,6 +1,7 @@
 import { appendBudget } from "../github/budget.js";
 import { configFileIn, type Env } from "../paths.js";
 import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
+import type { Realpath } from "./helper-guard.js";
 import { type GuardContext, ghCallCounts, ghReadCount, guardBash, guardFile } from "./hooks.js";
 
 /** What the budget step needs, loaded only for a command with a gh read. */
@@ -26,7 +27,7 @@ const loadBudgetGuard: BudgetLoader = async () => {
  * `bin.ts` runs them without loading the whole CLI; `klyro hook guard-*`
  * runs the same code.
  */
-export const GUARD_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-file"]);
+export const GUARD_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-file", "guard-helper"]);
 
 /**
  * The hook's stdout: a deny decision as JSON, or "" when the call may run. Unreadable input counts as empty.
@@ -34,6 +35,7 @@ export const GUARD_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-fi
  * A Klyro session's gh read is refused while the owner's budget is below the
  * budget guard's share (src/github/budget-guard.ts); that step runs only after
  * guardBash allowed the call, and any error in it allows the call.
+ * `guard-helper` is the one guard that fails closed (helperReply).
  */
 export async function runGuardHook(
   hook: string,
@@ -43,7 +45,9 @@ export async function runGuardHook(
   configDir: string,
   now: () => number = Date.now,
   loadBudget: BudgetLoader = loadBudgetGuard,
+  realpath?: Realpath,
 ): Promise<string> {
+  if (hook === "guard-helper") return helperReply(env, stdin, stateDir, configDir, realpath);
   const event = CLAUDE_CODE_HOOKS.event(hook, stdin);
   if (event?.kind !== "tool-call") return "";
   const context = guardContext(env, event.cwd, stateDir, configDir);
@@ -59,6 +63,25 @@ export async function runGuardHook(
     if (reason === undefined) recordGhCalls(command, env, stateDir, now);
   } else if (event.tool === "read" || event.tool === "write") {
     reason = event.path !== undefined ? guardFile(event.path, context) : undefined;
+  }
+  return CLAUDE_CODE_HOOKS.reply(hook, reason === undefined ? { kind: "none" } : { kind: "deny", reason });
+}
+
+/**
+ * `guard-helper`'s answer for one Read, Grep or Glob of a helper run as its
+ * own process (src/helper.ts). It refuses what it cannot judge and on any
+ * error: such a run may have no deny rules, so this check may be all that
+ * keeps the helper inside its session's folder.
+ */
+async function helperReply(env: Env, stdin: string, stateDir: string, configDir: string, realpath: Realpath | undefined): Promise<string> {
+  const hook = "guard-helper";
+  let reason: string | undefined;
+  try {
+    const event = CLAUDE_CODE_HOOKS.event(hook, stdin);
+    const { helperReadReason } = await import("./helper-guard.js");
+    reason = await helperReadReason(event, guardContext(env, env.KLYRO_ROOT, stateDir, configDir), realpath);
+  } catch (error) {
+    reason = `this read could not be checked (${error instanceof Error ? error.message : String(error)}), so it is refused.`;
   }
   return CLAUDE_CODE_HOOKS.reply(hook, reason === undefined ? { kind: "none" } : { kind: "deny", reason });
 }

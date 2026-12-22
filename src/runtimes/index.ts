@@ -13,6 +13,7 @@ export {
   type AskInput,
   type AskResult,
   type DeliveryInput,
+  type HelperInput,
   type LaunchInput,
   type ParsedLaunch,
   type ProbeRun,
