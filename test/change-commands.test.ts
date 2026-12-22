@@ -73,6 +73,8 @@ const sent: Seen[] = [];
 function world(answers: { reviewHead?: string; checks?: unknown; env?: Record<string, string> } = {}) {
   const gh = new FakeGitHub();
   const seen: Seen[] = [];
+  /** What each run printed, a failed one included. */
+  const printed: string[] = [];
   const { run: runner, calls } = fakeRunner(() => undefined);
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
@@ -104,12 +106,13 @@ function world(answers: { reviewHead?: string; checks?: unknown; env?: Record<st
     try {
       await program.parseAsync(["node", "klyro", "change", ...args]);
     } finally {
+      printed.push(out);
       // A run that fails is checked too.
       expect(out).not.toContain(TOKEN);
     }
     return out;
   };
-  return { gh, seen, calls, klyro };
+  return { gh, seen, printed, calls, klyro };
 }
 
 const checksWorld = (statusCheckRollup: Rollup | null, oid = HEAD) => world({ checks: { data: checksAnswer(statusCheckRollup, oid) } });
@@ -132,7 +135,7 @@ afterEach(() => {
     if (request.method === "GET") continue;
     expect(request).toMatchObject({ method: "POST", url: "https://api.github.com/graphql" });
     expect(request.query?.startsWith("query "), request.query).toBe(true);
-    expect(["KlyroWaitReview", "KlyroChangeChecks", "KlyroLinkedPulls"]).toContain(request.operation);
+    expect(["KlyroWaitReview", "KlyroChangeChecks", "KlyroLinkedChanges"]).toContain(request.operation);
   }
 });
 
@@ -271,6 +274,24 @@ describe("klyro change list", () => {
     ]);
     expect(await w.klyro("list", "o/r#3")).toBe("no change closes o/r#3\n");
     expect(JSON.parse(await w.klyro("list", "o/r#3", "--json"))).toEqual([]);
+    // One request each, however many changes are open.
+    expect(w.seen.map((r) => r.operation)).toEqual(Array(4).fill("KlyroLinkedChanges"));
+  });
+
+  it.each([[[]], [["--json"]]])("fails with the read's own error when the ticket cannot be read, and prints nothing: %j", async (options) => {
+    const w = world();
+    w.gh.addIssue("o/r#2");
+    w.gh.failBatched.set("o/r#2", "zz-list-error");
+    for (const [ticket, message] of [
+      ["o/r#2", "zz-list-error"],
+      ["o/r#4", "o/r#4 was not found, or this token cannot read it"],
+    ] as const) {
+      const error = await w.klyro("list", ticket, ...options).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain(message);
+      expect((error as Error).message).not.toContain(TOKEN);
+    }
+    expect(w.printed).toEqual(["", ""]);
   });
 });
 

@@ -76,11 +76,14 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
     .allowExcessArguments(false)
     .action(async (text: string, options: JsonOption) => {
       const ticket = parseTicketRef(text);
-      const pulls = await codeHostFor(await signInCodeHosts(deps), ticket).changesClosing(ticket);
+      const [listed] = await codeHostFor(await signInCodeHosts(deps), ticket).changesClosingEach([ticket]);
+      // The read never rejects as a whole: a ticket it could not read must not look like one no change closes.
+      if (listed === undefined) throw new Error(`${formatTicketRef(ticket)} was not read`);
+      if (listed.status === "rejected") throw listed.reason;
       if (options.json === true) {
-        return printJson(pulls.map((p) => ({ ref: formatChangeRef(p.ref), url: changeUrl(p.ref), state: p.state, draft: p.draft, author: p.author })));
+        return printJson(listed.value.map((p) => ({ ref: formatChangeRef(p.ref), url: changeUrl(p.ref), state: p.state, draft: p.draft, author: p.author })));
       }
-      if (pulls.length === 0) return print(`no change closes ${formatTicketRef(ticket)}`);
-      for (const p of pulls) print(`${formatChangeRef(p.ref)}  ${p.state}${p.draft ? " draft" : ""}  ${p.author}  ${changeUrl(p.ref)}`);
+      if (listed.value.length === 0) return print(`no change closes ${formatTicketRef(ticket)}`);
+      for (const p of listed.value) print(`${formatChangeRef(p.ref)}  ${p.state}${p.draft ? " draft" : ""}  ${p.author}  ${changeUrl(p.ref)}`);
     });
 }
