@@ -3,9 +3,9 @@ import type { z } from "zod";
 import { SignatureError } from "../decisions/passkey.js";
 import type { Device } from "../identity/store.js";
 import { Refusal } from "../refusal.js";
-import { apiPath, type Handlers, matchRoute, OPEN_ROUTE_IDS } from "./api.js";
+import { apiPath, type Handlers, HttpError, matchRoute, OPEN_ROUTE_IDS } from "./api.js";
 import type { signInBody } from "./schemas.js";
-import { type Handling, HttpError, type InboxServerDeps } from "./server.js";
+import type { Handling, InboxServerDeps } from "./server.js";
 import { SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING } from "./shared-admin.js";
 
 /** What the server asks the config on each request (`signInConfig` in src/context.ts). */

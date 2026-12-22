@@ -286,6 +286,16 @@ export interface RouteContext {
   readonly body: unknown;
 }
 
+/** What a handler throws to answer with this status and message. */
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 /** A handler answers JSON, or "streamed" when it wrote the response itself (server-sent events). */
 export type RouteHandler = (ctx: RouteContext) => Promise<unknown>;
 export const STREAMED: unique symbol = Symbol("streamed");

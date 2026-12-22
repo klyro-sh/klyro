@@ -17,7 +17,7 @@ import { RegistryError } from "../tracks/registry.js";
 import { TicketRefError } from "../refs.js";
 import { checkAdditions, RoleError } from "../roles.js";
 import type { RolesView } from "./shared.js";
-import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, matchRoute, openApiText, type RouteHandler, type ServerSide, servesRoute, STREAMED } from "./api.js";
+import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, openApiText, type RouteHandler, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { withoutPaths } from "./paths-text.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
@@ -62,7 +62,7 @@ import { adminCommand, configChangeSigned, type ImproveView, switchChangeSigned 
 import { SETTINGS_HELP } from "./shared-settings-help.js";
 import { addBrowser, NEEDS_CODE, needLocalhost, openRoute, type SignInConfig, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 
-export type { SignInConfig };
+export { HttpError, type SignInConfig };
 
 /** Where Vite writes the web app: dist/ui beside the compiled dist/web/server.js. */
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
@@ -134,15 +134,6 @@ export interface RunningInboxServer {
   /** The handlers of the local-only routes for the Tailscale listener while `remote.full` is on (fullRemoteHandlers). */
   readonly fullRemote: Handlers;
   close(): Promise<void>;
-}
-
-export class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
 }
 
 /**
