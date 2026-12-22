@@ -1,0 +1,188 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { buildProgram } from "../src/cli.js";
+import { parseConfig } from "../src/config.js";
+import { MIN_CLAUDE_VERSION } from "../src/runtimes/claude-code/sandbox.js";
+import { resolveRuntime, RUNTIME_KINDS } from "../src/runtimes/index.js";
+
+/**
+ * Keeps the texts that say what Klyro is the same, and true of what ships
+ * today. Each check returns its problems, so a case can show that it fails on
+ * a wrong text.
+ */
+
+const TAGLINE = "An AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers.";
+const INTRO = `Klyro is ${TAGLINE.replace(/^An/, "an")} Today it runs Claude Code sessions and takes GitHub issues from a brief to a merged pull request.`;
+const DESCRIPTION = `${TAGLINE} It takes tickets from a brief to a merged change.`;
+const PLANNED = "Codex, Gemini CLI and local models are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.";
+
+const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
+const readme = read("README.md");
+const spec = read("SPEC.md");
+const agents = read("AGENTS.md");
+const packageJson = read("package.json");
+
+/** `text` with every `from` replaced; fails when it holds none, so a wrong text differs from the page. */
+function change(text: string, from: string, to: string): string {
+  expect(text).toContain(from);
+  return text.replaceAll(from, to);
+}
+
+/** The text of the `## ` section under `heading`, or "" when there is none. */
+function section(text: string, heading: string): string {
+  const start = `## ${heading}\n`;
+  return text.split(/^(?=## )/m).find((part) => part.startsWith(start))?.slice(start.length) ?? "";
+}
+
+const taglineProblems = (text: string) => {
+  const strong = [...text.matchAll(/<strong>([\s\S]*?)<\/strong>/g)].map((match) => match[1]);
+  return strong.length === 1 && strong[0] === TAGLINE ? [] : ["the <strong> line is not the tagline"];
+};
+
+/** The first paragraph under the page's title must start with the two sentences. */
+const introProblems = (text: string) => (/^# .+\n\n(.*)/.exec(text)?.[1]?.startsWith(`${INTRO} `) ? [] : ["the first paragraph does not start with the two sentences"]);
+
+const descriptionProblems = (description: unknown) => (description === DESCRIPTION ? [] : ["not the description"]);
+
+const oldNameProblems = (text: string) => (/software\s+factory/i.test(text) ? ["software factory"] : []);
+
+/** Each provider's row in the README's table: its first cell and the links it holds. */
+const ROWS: Readonly<Record<string, readonly string[]>> = {
+  "AI runtime": ["docs/runtimes/claude-code.md", "docs/runtimes.md"],
+  Tracker: ["docs/providers.md"],
+  "Code host": ["docs/providers.md"],
+};
+
+function providersProblems(text: string): string[] {
+  const body = section(text, "Providers");
+  const [header, , ...rows] = body
+    .split("\n")
+    .filter((line) => line.startsWith("|"))
+    .map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim()));
+  const problems: string[] = [];
+  if (header?.join("|") !== "Provider|What it does|Ships today|Add one") problems.push("columns");
+  if (rows.map(([name]) => name).join("|") !== Object.keys(ROWS).join("|")) problems.push("rows");
+  for (const [name, links] of Object.entries(ROWS)) {
+    const row = rows.find(([first]) => first === name)?.join(" ") ?? "";
+    problems.push(...links.filter((link) => !row.includes(`](${link})`)).map((link) => `${name}: ${link}`));
+  }
+  if (!body.includes("](SPEC.md#providers)")) problems.push("SPEC.md#providers");
+  if (!body.includes(PLANNED)) problems.push("planned sentence");
+  return problems;
+}
+
+/** The display name of every runtime kind Klyro has. */
+const config = parseConfig({ runtimes: Object.fromEntries(RUNTIME_KINDS.map((kind) => [kind, { kind }])) });
+const DISPLAY_NAMES = RUNTIME_KINDS.map((kind) => resolveRuntime(config, kind).displayName);
+
+/** The names the "Providers" section leaves out; the planned sentence does not count. */
+const unnamedRuntimes = (text: string, names: readonly string[]) => {
+  const shipped = section(text, "Providers").replace(PLANNED, "");
+  return names.filter((name) => !shipped.includes(name));
+};
+
+/** The names of runtimes that ship and still stand in the planned sentence. */
+const plannedButShipped = (names: readonly string[]) => names.filter((name) => PLANNED.includes(name));
+
+const versionProblems = (text: string) => {
+  const version = MIN_CLAUDE_VERSION.join(".");
+  return section(text, "Requirements").includes(` ${version} or newer`) ? [] : [version];
+};
+
+const oldWordingProblems = (text: string, wordings: readonly string[]) => wordings.filter((wording) => text.includes(wording));
+const README_OLD = ["Claude Code under tmux", "your Claude Code sign-in"];
+const SPEC_OLD = ["One Claude Code session"];
+
+const ONLY_RUNTIME = "Claude Code is the only AI runtime implementation";
+const onlyRuntimeProblems = (text: string) => (section(text, "What Klyro is").includes(ONLY_RUNTIME) ? [] : [ONLY_RUNTIME]);
+
+describe("the tagline", () => {
+  it("is the README's bold line", () => {
+    expect(taglineProblems(readme)).toEqual([]);
+    expect(taglineProblems(change(readme, TAGLINE, `${TAGLINE} More.`))).toHaveLength(1);
+    expect(taglineProblems(change(readme, "<strong>", "<b>"))).toHaveLength(1);
+  });
+
+  it.each([
+    ["SPEC.md", spec],
+    ["AGENTS.md", agents],
+  ])("starts %s, with what ships today", (_page, text) => {
+    expect(introProblems(text)).toEqual([]);
+    expect(introProblems(change(text, INTRO, INTRO.replace("coding", "software")))).toHaveLength(1);
+    expect(introProblems(change(text, INTRO, INTRO.replace("Today it runs", "It runs")))).toHaveLength(1);
+    expect(introProblems(change(text, INTRO, `Hello. ${INTRO}`))).toHaveLength(1);
+  });
+
+  it("is the whole description of package.json and of klyro, with its second sentence", () => {
+    expect(descriptionProblems(JSON.parse(packageJson).description)).toEqual([]);
+    expect(descriptionProblems(buildProgram().description())).toEqual([]);
+    for (const wrong of [TAGLINE, `${DESCRIPTION} More.`, undefined]) expect(descriptionProblems(wrong)).toHaveLength(1);
+  });
+
+  it.each([
+    ["README.md", readme],
+    ["SPEC.md", spec],
+    ["AGENTS.md", agents],
+    ["package.json", packageJson],
+  ])("has replaced the old name in %s", (_page, text) => {
+    expect(oldNameProblems(text)).toEqual([]);
+    expect(oldNameProblems(change(text, "coding factory", "software factory"))).toEqual(["software factory"]);
+  });
+});
+
+describe('the README\'s "Providers"', () => {
+  it("has the table, its links and the planned sentence", () => {
+    expect(providersProblems(readme)).toEqual([]);
+  });
+
+  it.each([
+    ["columns", "| Ships today |", "| Today |"],
+    ["rows", "| Tracker |", "| Tracker | x |\n| Other |"],
+    ["AI runtime: docs/runtimes/claude-code.md", "| [Claude Code](docs/runtimes/claude-code.md) |", "| Claude Code |"],
+    ["AI runtime: docs/runtimes.md", "| [docs/runtimes.md](docs/runtimes.md) |\n| Tracker", "| docs/runtimes.md |\n| Tracker"],
+    ["Tracker: docs/providers.md", "| GitHub Issues | [docs/providers.md](docs/providers.md) |", "| GitHub Issues | docs/providers.md |"],
+    ["Code host: docs/providers.md", "| GitHub | [docs/providers.md](docs/providers.md) |", "| GitHub | docs/providers.md |"],
+    ["SPEC.md#providers", "(SPEC.md#providers)", "(SPEC.md)"],
+    ["planned sentence", "and not supported yet.", "and supported."],
+  ])("fails on wrong %s", (problem, from, to) => {
+    expect(providersProblems(change(readme, from, to))).toContain(problem);
+  });
+
+  it("fails without a row, and without the section", () => {
+    expect(providersProblems(readme.replace(/^\| Code host \|.*\n/m, ""))).toEqual(["rows", "Code host: docs/providers.md"]);
+    expect(providersProblems(change(readme, "## Providers\n", "## Parts\n"))).toContain("columns");
+  });
+
+  it("names every runtime that ships, and plans none of them", () => {
+    expect(DISPLAY_NAMES).toContain("Claude Code");
+    expect(unnamedRuntimes(readme, DISPLAY_NAMES)).toEqual([]);
+    expect(plannedButShipped(DISPLAY_NAMES)).toEqual([]);
+  });
+
+  it("fails on a runtime it does not name, or names only as planned", () => {
+    expect(unnamedRuntimes(readme, [...DISPLAY_NAMES, "Made Up", "Codex"])).toEqual(["Made Up", "Codex"]);
+    expect(unnamedRuntimes(change(readme, "Claude Code", "It"), DISPLAY_NAMES)).toContain("Claude Code");
+    expect(plannedButShipped([...DISPLAY_NAMES, "Codex"])).toEqual(["Codex"]);
+  });
+});
+
+describe("what ships today", () => {
+  it("gives the minimum Claude Code version in the README's Requirements", () => {
+    expect(versionProblems(readme)).toEqual([]);
+    expect(versionProblems(change(readme, MIN_CLAUDE_VERSION.join("."), "1.0.0"))).toHaveLength(1);
+  });
+
+  it("has no wording that ties the sessions to one runtime", () => {
+    expect(oldWordingProblems(readme, README_OLD)).toEqual([]);
+    expect(oldWordingProblems(spec, SPEC_OLD)).toEqual([]);
+    expect(oldWordingProblems(change(readme, "An AI session under tmux", "Claude Code under tmux"), README_OLD)).toEqual(["Claude Code under tmux"]);
+    expect(oldWordingProblems(change(readme, "your AI's sign-in", "your Claude Code sign-in"), README_OLD)).toEqual(["your Claude Code sign-in"]);
+    expect(oldWordingProblems(change(spec, "One AI session", "One Claude Code session"), SPEC_OLD)).toEqual(SPEC_OLD);
+  });
+
+  it('says in AGENTS.md\'s "What Klyro is" that Claude Code is the only AI runtime', () => {
+    expect(onlyRuntimeProblems(agents)).toEqual([]);
+    expect(onlyRuntimeProblems(change(agents, ONLY_RUNTIME, "Claude Code is an AI runtime"))).toHaveLength(1);
+  });
+});

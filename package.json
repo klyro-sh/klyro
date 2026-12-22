@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "An AI software factory on your own machine, run with Claude Code: tickets go in, merged changes come out.",
+  "description": "An AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers. It takes tickets from a brief to a merged change.",
   "type": "module",
   "bin": {
     "klyro": "dist/bin.js"

@@ -1,6 +1,6 @@
 # Klyro specification
 
-Klyro is an AI software factory on your own machine: it runs Claude Code sessions and takes tickets from a brief to a merged change, today GitHub issues to GitHub pull requests. Scripts handle the routine steps. Only the decisions that need you reach you, and they wait in one local decision inbox.
+Klyro is an AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers. Today it runs Claude Code sessions and takes GitHub issues from a brief to a merged pull request. Scripts handle the routine steps. Only the decisions that need you reach you, and they wait in one local decision inbox.
 
 This document records what v1 is and why. It is the source of truth for scope. A change that goes beyond it updates this file first.
 
@@ -30,8 +30,8 @@ This document records what v1 is and why. It is the source of truth for scope. A
 | Ticket | One item of a track, in the same tracker, keyed by the tracker and resolved to exactly one repo. One ticket becomes one change. | A sub-issue of the track, keyed `owner/repo#number`. |
 | Change | A proposed set of commits on a branch, opened on the code host for review, checks and merge. | A pull request. |
 | Brief | What a ticket must do and how it is checked, kept in the ticket's body. | A section of the issue body. |
-| Manager | One Claude Code session per track. It writes briefs, answers what it can, and starts workers. | |
-| Worker | One Claude Code session per ticket. It delivers one change and works through review findings. | |
+| Manager | One AI session per track. It writes briefs, answers what it can, and starts workers. | |
+| Worker | One AI session per ticket. It delivers one change and works through review findings. | |
 | Runner | A scheduled job that first restores the sessions a reboot or a tmux crash ended, then claims the top ready ticket and starts a worker for it. | |
 | Clerk | A scheduled job that follows changes and checks, merges what is green and approved, and wakes managers. | |
 | Decision inbox | A local page where questions for the owner wait, so no session blocks on chat. | |

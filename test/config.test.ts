@@ -386,7 +386,7 @@ describe("config against the runtime catalog", () => {
   });
 
   it("names no single runtime in klyro --help", () => {
-    expect(buildProgram().helpInformation().replace(/\s+/g, " ")).toContain("Takes GitHub issues from a brief to a merged pull request with AI coding sessions.");
+    expect(buildProgram().helpInformation().replace(/\s+/g, " ")).toContain("An AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers. It takes tickets from a brief to a merged change.");
   });
 
   it("clears a role's runtime to null with the value the Roles page sends for its empty option", async () => {
