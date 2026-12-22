@@ -1889,9 +1889,9 @@ describe("openWorktree", () => {
       seen.length = 0;
       await git(["version"]);
       await git(["version"], 5_000);
-      await git(["version"], 5_000, 123_456);
+      await git(["version"], 5_000, 5 * 1024 * 1024);
       expect(seen.map((options) => options !== undefined && "maxOutputBytes" in options)).toEqual([false, false, true]);
-      expect(seen[2]).toMatchObject({ timeoutMs: 5_000, maxOutputBytes: 123_456 });
+      expect(seen[2]).toMatchObject({ timeoutMs: 5_000, maxOutputBytes: 5 * 1024 * 1024 });
     }
   });
 

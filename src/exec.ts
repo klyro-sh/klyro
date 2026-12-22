@@ -16,7 +16,7 @@ export interface RunOptions {
   readonly cwd?: string;
   /** Kills the program when it aborts; the run then resolves with code 1, never the timeout's 124. */
   readonly signal?: AbortSignal;
-  /** Most output the program may print to stdout, and to stderr, counted after decoding as UTF-8; 16 MB when omitted. */
+  /** Most output the program may print to stdout, and to stderr, counted after decoding as UTF-8; 16 MB when omitted. A whole number of MB, since the error text names it in MB. */
   readonly maxOutputBytes?: number;
 }
 
