@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GATE_NAMES } from "../config.js";
 import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
 import {
   AUTO_OUTCOMES,
@@ -176,7 +177,7 @@ export const settingsSchema = z
       triage: role,
       runtimes: z.strictObject({ ids: z.array(z.string()).readonly(), default: z.string(), blindPick: z.string().nullable() }).meta({ id: "RuntimeValues" }),
     }),
-    tracks: z.array(z.strictObject({ ref: z.string(), switches, looser: z.array(z.strictObject({ name: z.string(), from: z.enum(["track", "gates"]) })) })),
+    tracks: z.array(z.strictObject({ ref: z.string(), switches, looser: z.array(z.strictObject({ name: z.enum(GATE_NAMES), from: z.enum(["track", "gates"]) })) })),
     log: z.array(z.strictObject({ at: iso, by: z.enum(["page", "cli", "remote"]), command: z.string(), note: z.string().optional() })),
     defaults: z.strictObject({
       config: z.strictObject(Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, z.string()])) as Record<(typeof WEB_CONFIG_KEYS)[number], z.ZodString>),

@@ -6211,7 +6211,12 @@
                     "type": "object",
                     "properties": {
                       "name": {
-                        "type": "string"
+                        "type": "string",
+                        "enum": [
+                          "autoMerge",
+                          "holdNewDependencies",
+                          "requireSignature"
+                        ]
                       },
                       "from": {
                         "type": "string",

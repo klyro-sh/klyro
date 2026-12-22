@@ -296,7 +296,8 @@ export function roleCommand(change: RoleChange): string {
 
 /** A track's gate that is looser than its default, and what loosens it: the track's own switch or the config's `gates`. */
 export interface LooserGate {
-  readonly name: string;
+  /** One of config.ts's GATE_NAMES: schemas.ts's check fails to compile when the two differ. */
+  readonly name: Extract<SwitchKey, "autoMerge" | "holdNewDependencies" | "requireSignature">;
   readonly from: "track" | "gates";
 }
 
