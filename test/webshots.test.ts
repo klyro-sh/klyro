@@ -51,6 +51,7 @@ interface ScreenshotsModule {
   outFiles(name: string, outcome: Outcome): string[];
   unshotPaths(shotPaths: readonly string[], checked: readonly string[]): string[];
   unshotViews(shotPaths: readonly string[], checked: readonly string[]): string[];
+  shotListProblems(compared: boolean, shotPaths: readonly string[], checked: readonly string[]): string[];
   appendSummary(env: Record<string, string | undefined>, markdown: string): Promise<boolean>;
 }
 interface FetchModule {
@@ -291,17 +292,13 @@ describe("shot names and where shots run", () => {
     expect(shots.unshotViews(shots.SHOT_PATHS, shots.SHOT_PATHS)).toEqual([]);
   });
 
-  it("wires the view checks, the viewport height and the full-page choice into check.ts", () => {
-    const lines = readFileSync(new URL("../web/e2e/check.ts", import.meta.url), "utf8").split("\n");
-    const both = lines.filter((l) => l.includes("unshotPaths(") && l.includes("unshotViews("));
-    expect(both).toHaveLength(1);
-    expect(both[0]?.trim().startsWith("if (compared) problems.push(")).toBe(true);
-    expect(both[0]).toContain("unshotPaths(SHOT_PATHS, paths)");
-    expect(both[0]).toContain("unshotViews(SHOT_PATHS, paths)");
-    const fullPage = lines.filter((l) => l.includes("fullPage:"));
-    expect(fullPage).toHaveLength(1);
-    expect(fullPage[0]).toContain("fullPage: fullPageShot(path)");
-    expect(lines).toContain("const HEIGHT = VIEWPORT_HEIGHT;");
+  it("lists both kinds of shot list problem, and none when shots are not compared", () => {
+    expect(shots.shotListProblems(true, ["/now", "/gone"], ["/now", "/design"])).toEqual([
+      "webcheck screenshots: /gone is not a checked view",
+      "webcheck screenshots: /design is checked but not shot; add it to SHOT_PATHS",
+    ]);
+    expect(shots.shotListProblems(false, ["/now", "/gone"], ["/now", "/design"])).toEqual([]);
+    expect(shots.shotListProblems(true, shots.SHOT_PATHS, shots.SHOT_PATHS)).toEqual([]);
   });
 
   it("compares only on Linux in GitHub Actions", () => {

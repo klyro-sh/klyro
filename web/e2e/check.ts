@@ -40,14 +40,13 @@ import {
   SHOTS_DIR,
   type ShotResult,
   screenshotsCompared,
+  shotListProblems,
   shotName,
   stableShot,
   staleShots,
   summaryMarkdown,
   THEMES,
   type Theme,
-  unshotPaths,
-  unshotViews,
   VIEWPORT_HEIGHT,
   WIDTHS,
 } from "./screenshots.ts";
@@ -436,7 +435,7 @@ async function main(): Promise<number> {
     const nav = await views(browser);
     if (nav.length === 0) problems.push('webcheck: found no views under nav[aria-label="Views"]');
     const paths = checkedPaths(nav);
-    if (compared) problems.push(...unshotPaths(SHOT_PATHS, paths), ...unshotViews(SHOT_PATHS, paths));
+    problems.push(...shotListProblems(compared, SHOT_PATHS, paths));
     for (const path of paths) {
       for (const theme of THEMES) {
         for (const width of WIDTHS) {

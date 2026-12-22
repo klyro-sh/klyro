@@ -299,6 +299,11 @@ export function unshotViews(shotPaths: readonly string[], checked: readonly stri
   return checked.filter((p) => !shotPaths.includes(p)).map((p) => `webcheck screenshots: ${p} is checked but not shot; add it to SHOT_PATHS`);
 }
 
+/** Every mismatch between the shot paths and the checked views, both ways; none in a run that does not compare screenshots. */
+export function shotListProblems(compared: boolean, shotPaths: readonly string[], checked: readonly string[]): string[] {
+  return compared ? [...unshotPaths(shotPaths, checked), ...unshotViews(shotPaths, checked)] : [];
+}
+
 /** Appends `markdown` to GitHub's job summary file, when there is one and something to say. */
 export async function appendSummary(env: Record<string, string | undefined>, markdown: string): Promise<boolean> {
   const file = env.GITHUB_STEP_SUMMARY;
