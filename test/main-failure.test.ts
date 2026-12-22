@@ -6,7 +6,7 @@ const gh = vi.hoisted(() => ({
   endpoints: [] as string[],
   writes: [] as string[][],
   jobs: [] as unknown[],
-  labels: [] as string[],
+  urgentLabel: true,
   open: [] as Array<{ number: number; title: string; author: string }>,
 }));
 
@@ -23,7 +23,11 @@ vi.mock("@zuke/gh", async (importOriginal) => {
       ...original.GhTasks,
       api: async (endpoint: string) => {
         gh.endpoints.push(endpoint);
-        return { stdout: JSON.stringify(endpoint.includes("/labels") ? gh.labels.map((name) => ({ name })) : { jobs: gh.jobs }) };
+        if (endpoint.includes("/labels/")) {
+          if (!gh.urgentLabel) throw new Error("gh: Not Found (HTTP 404)");
+          return { stdout: "{}" };
+        }
+        return { stdout: JSON.stringify({ jobs: gh.jobs }) };
       },
       issueListEntries: async () => gh.open,
       issueCreate: async (configure: (s: GhIssueCreateSettings) => unknown) => {
@@ -49,14 +53,14 @@ describe("reportMainFailure", () => {
     gh.endpoints = [];
     gh.writes = [];
     gh.open = [];
-    gh.labels = ["klyro:new", "klyro:urgent"];
+    gh.urgentLabel = true;
     vi.spyOn(console, "log").mockImplementation(() => {});
   });
 
   it("files a new ticket on the track, naming the failed and timed-out jobs and leaving out the rest", async () => {
     gh.jobs = [job("ubuntu", "success"), job("macos", "failure"), job("web", "cancelled"), job("scan", "timed_out"), job("lint", "cancelled", null), job("report", null)];
     await report();
-    expect(gh.endpoints).toEqual(["repos/klyro-sh/klyro/actions/runs/7/attempts/2/jobs?per_page=100", "repos/klyro-sh/klyro/labels?per_page=100"]);
+    expect(gh.endpoints).toEqual(["repos/klyro-sh/klyro/actions/runs/7/attempts/2/jobs?per_page=100", "repos/klyro-sh/klyro/labels/klyro%3Aurgent"]);
     expect(gh.writes).toHaveLength(1);
     const argv = gh.writes[0] ?? [];
     expect(argv.slice(0, 2)).toEqual(["issue", "create"]);
@@ -78,9 +82,9 @@ describe("reportMainFailure", () => {
     expect(gh.writes).toEqual([]);
   });
 
-  it("still files the issue when the repo has no urgent label yet", async () => {
+  it("still files the issue when the urgent label is missing or cannot be read", async () => {
     gh.jobs = [job("macos", "failure")];
-    gh.labels = ["klyro:new"];
+    gh.urgentLabel = false;
     await report();
     expect(gh.writes).toHaveLength(1);
     expect(gh.writes[0]?.join(" ")).toContain("klyro:new");
