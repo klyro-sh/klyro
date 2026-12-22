@@ -618,7 +618,7 @@ describe("klyro overlaps", () => {
 
 describe("who may run klyro overlaps", () => {
   it("denies the whole command to a worker, in its settings and its guard", () => {
-    expect(WORKER_DENY).toContain("Bash(klyro overlaps*)");
+    expect(WORKER_DENY).toContain("klyro overlaps*");
     for (const command of ["klyro overlaps", "klyro overlaps accept o/r#1 o/r#2 --reason x", "klyro overlaps --json accept o/r#1 o/r#2 --reason x"]) {
       expect(guardBash(command, "worker")).toBeDefined();
     }

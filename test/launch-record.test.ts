@@ -18,7 +18,7 @@ import {
   SETTINGS_CHANGED,
 } from "../src/sessions/launch-record.js";
 import { type SessionRecord, SessionRegistry } from "../src/sessions/registry.js";
-import { buildBaseSettings, settingsFile } from "../src/sessions/sandbox.js";
+import { settingsFile } from "../src/sessions/sandbox.js";
 import {
   launchRecordFile,
   SessionService,
@@ -129,7 +129,8 @@ describe("launch.json", () => {
     await svc.startWorker(ticket, { prompt: "go" });
     const record = await readRecord(stateDir, W);
     expect(record.sandbox).toBe(false);
-    expect(record.settingsSha256).toBe(sha256(settingsBytes(buildBaseSettings(parseConfig({}).sessions.worker))));
+    // The base-only worker settings' hash, from the builders at commit 2625d09 (before klyro-sh/klyro#260): a session started then still restores.
+    expect(record.settingsSha256).toBe("2312bab4dd62e770195d26c9eed2d0a161f70b3de2af484cd4be585ef0dd63c8");
     expect(record.settingsSha256).toBe(sha256(await readFile(settingsFile(stateDir, W))));
   });
 
