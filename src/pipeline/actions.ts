@@ -146,12 +146,13 @@ export async function startWorkerByHand(
       ...(track !== undefined ? { track } : {}),
     });
   } catch (error) {
-    if (ready && error instanceof Error) {
-      // The error keeps its kind, so the page answers as before; its message says where the ticket is left.
-      error.message += await tracks.setStatus(ref, "ready", { from: ["working"] }).then(
+    if (ready) {
+      const left = await tracks.setStatus(ref, "ready", { from: ["working"] }).then(
         () => `; ${name} is ready again`,
         (e: unknown) => `; ${name} could not be set back to ready (${(e as Error).message}); fix its label`,
       );
+      // The error keeps its kind, so the page answers as before; its message says where the ticket is left.
+      if (error instanceof Error) error.message += left;
     }
     throw error;
   }

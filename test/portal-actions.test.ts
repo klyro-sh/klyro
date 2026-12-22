@@ -420,7 +420,7 @@ describe("the real owner actions, on a fake GitHub", () => {
 
 describe("a worker started by hand, on a fake GitHub", () => {
   /** Track o/r#1 with ticket o/r#2 in `status`; the session service's start is faked, so no worktree or tmux runs. */
-  async function hand(status: string, startError?: Error) {
+  async function hand(status: string, startError?: unknown) {
     const gh = new FakeGitHub();
     gh.addIssue("o/r#1", { title: "Track", subIssues: ["o/r#2"] });
     gh.addIssue("o/r#2", { title: "Ticket", labels: [`klyro:${status}`] });
@@ -462,6 +462,12 @@ describe("a worker started by hand, on a fake GitHub", () => {
     await expect(actions.startSession("worker", "o/r#2")).rejects.toThrow("the most maxWorkingSessions allows (3); o/r#2 is ready again");
     expect(gh.issue("o/r#2").labels).toEqual(["klyro:ready"]);
     expect(await events()).toEqual([]);
+  });
+
+  it("gives a ready ticket back when the start fails with something other than an Error", async () => {
+    const { gh, actions } = await hand("ready", "no Error");
+    await expect(actions.startSession("worker", "o/r#2")).rejects.toBe("no Error");
+    expect(gh.issue("o/r#2").labels).toEqual(["klyro:ready"]);
   });
 
   it("starts no worker when a ready ticket cannot be moved to working", async () => {
