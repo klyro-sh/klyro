@@ -12,7 +12,7 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
 import { safeText } from "../text.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
-import { refuseInSession, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "./owner-only.js";
+import { refuseInSession, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 
 export interface CommandIo {
   readonly out: (text: string) => void;

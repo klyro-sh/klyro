@@ -15,7 +15,7 @@ import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
 import { createAdminService } from "./admin.js";
-import { DECISION_ANSWER_OWNER_ONLY, refuseInSession } from "./owner-only.js";
+import { DECISION_ANSWER_OWNER_ONLY, refuseInSession } from "../owner-only.js";
 
 export interface DecisionIo extends BriefIo {
   /** Keeps `klyro inbox serve` running until the process is stopped; tests resolve it at once. */

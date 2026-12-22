@@ -65,6 +65,7 @@ flowchart LR
 | `src/mcp/` | `klyro mcp`'s MCP server over stdio for the owner's own client (`server.ts`): five read tools over the track and inbox services, with untrusted text escaped, and two write tools (a finding, a friction entry). |
 | `src/refusal.ts` | `Refusal` and `InvalidRequest`: errors the CLI prints and the server answers with 409 and 400. |
 | `src/gates.ts` | The texts of the record Klyro leaves when a gate the owner loosened (`autoMerge` on, `requireSignature` off) lets a merge or an answer go ahead. |
+| `src/owner-only.ts` | `refuseInSession`, the check that keeps a command the owner's, and the texts the four owner-only commands and the guard share. |
 | `src/context.ts` | Builds services from `ContextDeps`; the one place commands and the server get them. |
 | `src/config.ts`, `src/settings.ts`, `src/paths.ts` | The zod config schema, the settings service the CLI and the page share (lock and `settings.log`), and the XDG paths. |
 | `src/github/` | Octokit client: issues and sub-issues (GraphQL), pulls, and the request modules behind the code host and tracker; `labels.ts` holds the label names (`klyro:new` … `klyro:done`, `klyro:track`, `klyro:ask-before-merge`), the only place they are spelt. |

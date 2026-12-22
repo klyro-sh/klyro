@@ -7,7 +7,7 @@ import { resolveRuntime } from "../runtimes/index.js";
 import { createMcpServer, type McpWriteServices, runMcpServer } from "../mcp/server.js";
 import { addFriction } from "./extras.js";
 import { addFinding } from "./findings.js";
-import { refuseInSession } from "./owner-only.js";
+import { refuseInSession } from "../owner-only.js";
 import type { CommandIo } from "./tracks.js";
 
 const SESSION_REFUSAL = "klyro mcp is for the owner's own MCP client; a Klyro session reads with the klyro CLI";

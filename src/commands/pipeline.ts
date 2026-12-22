@@ -5,7 +5,7 @@ import { installJobs, uninstallJobs, type InstallDeps } from "../install.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
 import { approveMerge, claimTicket, clerkLines, clerkOnce, runnerOnce } from "../pipeline/actions.js";
 import { safeText } from "../text.js";
-import { APPROVE_MERGE_OWNER_ONLY, refuseInSession } from "./owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, refuseInSession } from "../owner-only.js";
 import type { CommandIo } from "./tracks.js";
 
 export interface PipelineIo extends CommandIo {

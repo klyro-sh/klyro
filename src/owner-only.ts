@@ -1,5 +1,5 @@
-import type { Env } from "../paths.js";
-import { Refusal } from "../refusal.js";
+import type { Env } from "./paths.js";
+import { Refusal } from "./refusal.js";
 
 /** Why each of the owner's four commands is refused in a session. The guard (src/plugin/hooks.ts) refuses the calls with the same texts. */
 export const TRACK_SET_OWNER_ONLY = "Only the owner changes a track switch, in a terminal or on the Settings page; a Klyro session never does.";

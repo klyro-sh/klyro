@@ -2,7 +2,7 @@ import type { Command } from "commander";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, identityCodes, identityStore } from "../context.js";
 import { Refusal } from "../refusal.js";
-import { refuseInSession } from "./owner-only.js";
+import { refuseInSession } from "../owner-only.js";
 import type { CommandIo } from "./tracks.js";
 
 const OWNER_ONLY = "run `klyro identity` yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";
