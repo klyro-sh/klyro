@@ -1,4 +1,4 @@
-import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
+import { isLoginError, LOGIN_PROBLEM } from "../sessions/api-errors.js";
 import type { Clock } from "../clock.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
@@ -150,20 +150,20 @@ export class WebViews {
     // The stalled session's own item names them. None when the waits cannot be read.
     const runnerWaits = await (this.deps.waits?.() ?? Promise.resolve([])).catch((): readonly RunnerWait[] => []);
     // One sign-in clears every session that stopped on a login problem, so they share one item.
+    const stoppedOnLogin = (row: SessionRow): boolean => sessions.signedOut.has(row.name);
     const signedOut = sessions.rows.filter(stoppedOnLogin);
     if (signedOut.length > 0) needsYou.push(loginItem(signedOut));
     // Only a manager can help most stuck workers: they are no item here. A stuck manager's own item counts them.
     const stuckManagers = new Set(
       entries.filter((e) => !e.switches.paused && managerStuck(managerOf(e, sessions.rows))).map((e) => formatTicketRef(e.ref).toLowerCase()),
     );
-    const held: RaisedItem[] = [];
-    const skip = (e: RaisedItem, row: SessionRow): boolean => {
-      if (stoppedOnLogin(row)) return true;
-      if (e.forManager !== true) return false;
-      if (stuckManagers.has(e.track.toLowerCase())) held.push(e);
-      return true;
-    };
-    for (const item of await this.stillStuck(sessions.rows, pulls, runs, boards, options.refresh === true, runnerWaits, skip)) needsYou.push(item);
+    const raised = await (this.deps.escalations?.() ?? Promise.resolve([])).catch((): readonly RaisedItem[] => []);
+    const covered = (e: RaisedItem, row: SessionRow): boolean => stoppedOnLogin(row) || e.forManager === true;
+    const held = raised.filter((e) => {
+      const row = stillStuckRow(e, sessions.rows);
+      return e.forManager === true && row !== undefined && !stoppedOnLogin(row) && stuckManagers.has(e.track.toLowerCase());
+    });
+    for (const item of await this.raisedItems(raised, sessions.rows, pulls, runs, boards, options.refresh === true, runnerWaits, covered)) needsYou.push(item);
     // One short line per stalled session, with no screen text; it replaces the `stalls` check's item.
     // When the stalled sessions cannot be read, the check's own item stays, so the warning is not lost.
     const stalls = await (this.deps.stalls?.() ?? Promise.resolve([])).then(
@@ -337,13 +337,15 @@ export class WebViews {
         .then((entries) => this.relatedPulls(entries))
         .catch(() => new Map<string, string>()),
     ]);
-    return { ...listed, rows: withSessionRelated(listed.rows, pulls) };
+    return { rows: withSessionRelated(listed.rows, pulls), ...(listed.error !== undefined ? { error: listed.error } : {}) };
   }
 
-  private async listSessions(): Promise<{ rows: SessionRow[]; error?: string }> {
+  /** The sessions, and the names of the live ones whose turn ended on a login problem and that nothing resumed yet. */
+  private async listSessions(): Promise<{ rows: SessionRow[]; signedOut: ReadonlySet<string>; error?: string }> {
     try {
       const views = await (await this.deps.sessions()).list();
       return {
+        signedOut: new Set(views.filter((v) => isLive(v) && v.activity?.state === "stalled" && isLoginError(v.activity.failure?.error)).map((v) => v.record.name)),
         rows: views.map((v) => ({
           name: v.record.name,
           role: v.record.role,
@@ -356,7 +358,7 @@ export class WebViews {
         })),
       };
     } catch (error) {
-      return { rows: [], error: (error as Error).message };
+      return { rows: [], signedOut: new Set(), error: (error as Error).message };
     }
   }
 
@@ -373,7 +375,8 @@ export class WebViews {
    * Each item names the ticket and PR by title; a review-stuck one also says
    * who holds the change request and what is open, read from GitHub now.
    */
-  private async stillStuck(
+  private async raisedItems(
+    raised: readonly RaisedItem[],
     rows: readonly SessionRow[],
     pulls: ReadonlyMap<string, string>,
     runs: ReadonlyMap<string, string>,
@@ -381,10 +384,9 @@ export class WebViews {
     refresh: boolean,
     waits: readonly RunnerWait[],
     /** Whether another item already covers this worker. */
-    skip: (e: RaisedItem, row: SessionRow) => boolean,
+    covered: (e: RaisedItem, row: SessionRow) => boolean,
   ): Promise<NeedItem[]> {
     const now = this.deps.clock.now();
-    const raised = await (this.deps.escalations?.() ?? Promise.resolve([])).catch((): readonly RaisedItem[] => []);
     const titles = new Map<string, string>();
     for (const board of boards) {
       for (const status of TICKET_STATUSES) for (const t of board.columns[status]) titles.set(t.ref.toLowerCase(), t.title);
@@ -424,9 +426,8 @@ export class WebViews {
         });
         continue;
       }
-      const row = rows.find((r) => r.name === e.session);
-      if (row?.activity === undefined || row.activity.state !== e.state || row.activity.since !== new Date(e.since).toISOString()) continue;
-      if (skip(e, row)) continue;
+      const row = stillStuckRow(e, rows);
+      if (row === undefined || covered(e, row)) continue;
       // The stall watchdog's fixed text already says what to do.
       if (e.kind === "stall") {
         items.push({ kind: "session", text: `${e.text}${waitingOn(waits, e.session)}`, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, rows, pulls) });
@@ -674,9 +675,10 @@ function managerStuck(manager: SessionRow | undefined): boolean {
   return manager === undefined || manager.state !== "running" || (manager.activity !== undefined && OWNER_NOW.has(manager.activity.state));
 }
 
-/** A live session whose turn ended on a login problem and that nothing resumed yet. */
-function stoppedOnLogin(row: SessionRow): boolean {
-  return isLive(row) && row.activity?.state === "stalled" && row.activity.detail === LOGIN_PROBLEM;
+/** The session a raised item is about, while it is still in the same state since the same time. */
+function stillStuckRow(e: RaisedItem, rows: readonly SessionRow[]): SessionRow | undefined {
+  const row = rows.find((r) => r.name === e.session);
+  return row?.activity?.state === e.state && row.activity.since === new Date(e.since).toISOString() ? row : undefined;
 }
 
 /** The one item for every session that stopped on a login problem. */
@@ -733,7 +735,7 @@ export function safeHref(href: string): string | undefined {
 }
 
 /** Whether a session row is still running: not exited and not gone. */
-function isLive(row: SessionRow): boolean {
+function isLive(row: Pick<SessionRow, "state">): boolean {
   return row.state !== "exited" && row.state !== "gone";
 }
 

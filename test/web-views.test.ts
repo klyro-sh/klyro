@@ -529,7 +529,7 @@ describe("Now view", () => {
 
   it("shows a manager and a triage session that stalled on an API error at once", async () => {
     const w = await world();
-    const activity = { state: "stalled" as const, since: w.clock.now() - 60_000, detail: "a login problem", failure: { retries: 0, runAt: w.clock.now() - 60_000, ownerOnly: true } };
+    const activity = { state: "stalled" as const, since: w.clock.now() - 60_000, detail: "a login problem", failure: { retries: 0, runAt: w.clock.now() - 60_000, ownerOnly: true, error: "authentication_failed" as const } };
     w.setSessions([
       { ...session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), activity },
       { record: { name: "klyro-triage", role: "triage", ref: "friction", cwd: "/tmp", startedAt: new Date(0).toISOString() }, state: "running", activity },
@@ -573,7 +573,7 @@ describe("Now view", () => {
     w.setSessions([worker]);
     expect(await texts()).toEqual(["manager o/r#1: no manager is running; 1 stuck worker waits on it"]);
     // Stopped on a login problem, the manager is on the shared item.
-    w.setSessions([worker, manager({ state: "stalled", since, detail: "a login problem" })]);
+    w.setSessions([worker, manager({ state: "stalled", since, detail: "a login problem", failure: { retries: 0, runAt: since, ownerOnly: true, error: "authentication_failed" } })]);
     expect(await texts()).toEqual([expect.stringMatching(/^1 session stopped on a login problem\. Sign in again in its terminal;/)]);
     // A manager that listens: the Health page names the worker, and Now shows nothing.
     w.setSessions([worker, manager({ state: "idle", since })]);
