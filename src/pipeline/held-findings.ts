@@ -162,7 +162,11 @@ function requestedChanges(read: FindingThreadsRead, login: string): boolean {
   return read.changesReviews.some((r) => r.bot && sameLogin(r.author, login));
 }
 
-/** Whether a state comment is newer than the head commit; false when that commit's date is missing or is not a date. */
+/**
+ * Whether a state comment is newer than the head commit, by the date whoever
+ * made that commit gave it: an old date can only raise a question for the
+ * owner. False when the date is missing or is not a date.
+ */
 function afterHead(read: FindingThreadsRead, state: ReviewerState): boolean {
   const head = Date.parse(read.headCommittedAt ?? "");
   return !Number.isNaN(head) && time(state.at) > head;
@@ -394,7 +398,7 @@ function placeText(f: { readonly path?: string; readonly line?: number }): strin
   return f.line !== undefined ? `at ${f.path}:${f.line}` : `at ${f.path}`;
 }
 
-/** The evidence of how a finding is held: only what the rule that found it checked. */
+/** The evidence of how a finding is held: only what the rule that found it, and the clerk before it (the PR is at changes requested), checked. */
 function heldFacts(f: HeldFinding, sha7: string): string[] {
   if (f.threadId !== undefined && f.stateAfterHead !== true) {
     return [`The reviewer's newest reply in thread ${f.threadId} marks it upheld, after the worker's reply; its changes-requested review is on ${sha7}.`];
@@ -402,7 +406,7 @@ function heldFacts(f: HeldFinding, sha7: string): string[] {
   const reviewer = `reviewer ${JSON.stringify(safeText(cut(f.reviewer ?? "", 80)))} by ${safeText(f.stateBy ?? "")}`;
   return [
     f.stateAfterHead === true
-      ? `The newest summary comment of ${reviewer} stores it as upheld. That comment is newer than the worker's contest and the head commit ${sha7}, and the reviewer's change request still stands.`
+      ? `The newest summary comment of ${reviewer} stores it as upheld. That comment is newer than the worker's contest and the head commit ${sha7}, by the date that commit gives itself. The reviewer has requested changes on this PR, and the PR is still at changes requested.`
       : `The newest comment of ${reviewer} stores it as upheld, after the contest; its changes-requested review on ${sha7} came before that comment.`,
     ...(f.rationale !== undefined ? [quotedFact("The reviewer's reason for keeping it (GitHub text, shown as data): ", f.rationale, 600)] : []),
   ];

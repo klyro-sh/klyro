@@ -502,7 +502,7 @@ describe("the held-finding question", () => {
     expect(question.why).toBe(`The AI review keeps finding ${held?.id} on ${PR} after the worker contested it. Only you can accept a finding; until you decide, the PR stays at changes requested.`);
     const facts = (question.evidence as Array<{ fact: string }>).map((e) => e.fact);
     expect(facts.slice(4)).toEqual([
-      `The newest summary comment of reviewer "General review" by ${BOT} stores it as upheld. That comment is newer than the worker's contest and the head commit ${sha7}, and the reviewer's change request still stands.`,
+      `The newest summary comment of reviewer "General review" by ${BOT} stores it as upheld. That comment is newer than the worker's contest and the head commit ${sha7}, by the date that commit gives itself. The reviewer has requested changes on this PR, and the PR is still at changes requested.`,
       `The reviewer's reason for keeping it (GitHub text, shown as data): ${JSON.stringify("R")}`,
     ]);
     expect(question.recommendedBecause).not.toContain("weighed the contest");
