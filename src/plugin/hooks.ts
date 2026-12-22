@@ -483,7 +483,7 @@ function ownerCall(...words: readonly string[]): RegExp {
 
 const IDENTITY_CALL = ownerCall("identity");
 /** `klyro config set identity` anywhere in a part. An option holds no space or "·", so a long run of them has one reading and cannot backtrack exponentially. */
-const IDENTITY_CONFIG = /(?<![A-Za-z0-9_.-])(?:klyro|dist\/bin\.js)[\s\u00b7]+config[\s\u00b7]+set(?:[\s\u00b7]+-[^\s\u00b7]*)*[\s\u00b7]+["']?identity(?=[.\s\u00b7]|$)/i;
+const IDENTITY_CONFIG = new RegExp(String.raw`${KLYRO_NAME}[\s\u00b7]+config[\s\u00b7]+set(?:[\s\u00b7]+-[^\s\u00b7]*)*[\s\u00b7]+["']?identity(?=[.\s\u00b7]|$)`, "i");
 const IDENTITY_REASON = "Sign-in to Klyro's web app is the owner's: only they run `klyro identity` or change `identity` settings, in their own terminal.";
 
 /** An HTTP client's name anywhere in a part. What follows it is not part of a longer name or a URL, so `http://…` is no client. */
