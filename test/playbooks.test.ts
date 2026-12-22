@@ -2675,3 +2675,15 @@ describe("the guard hook's budget step", () => {
     expect(hookLines).toEqual([]);
   });
 });
+
+describe("the playbook text on what a worker's sandbox refuses", () => {
+  const read = (...path: string[]) => readFile(join(pluginDir(), ...path), "utf8");
+
+  it("has a worker ask its manager, and the manager ask the owner, for a host or folder a build needs", async () => {
+    const line = (text: string, start: string) => text.split("\n").find((l) => l.startsWith(start)) ?? "";
+    const install = line(await read("skills", "worker", "SKILL.md"), "6. Install dependencies");
+    for (const token of [".git/hooks", ".git/config", "klyro worker ask", "sessions.network.allow", "sessions.sandbox.writable"]) expect(install).toContain(token);
+    const refused = line(await read("skills", "manager", "SKILL.md"), "- **A host or folder the sandbox refuses**");
+    for (const token of ["sessions.network.allow", "sessions.sandbox.writable", "klyro:decision-brief", "git clone"]) expect(refused).toContain(token);
+  });
+});

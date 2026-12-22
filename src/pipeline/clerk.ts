@@ -17,8 +17,9 @@ import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
 import { safeText } from "../text.js";
+import { mergeRecordDetail, mergeRecordLine, type SkippedGate } from "../gates.js";
 import { errorReason } from "./errors.js";
-import { approvalKey, type ClerkState, type ClerkStateStore, mergeQuestionKey } from "./state.js";
+import { approvalKey, type ClerkState, type ClerkStateStore, type GateRecord, mergeQuestionKey, SENT_RETENTION_MS } from "./state.js";
 import { dependencyChanges, dependencyCount, markedFirst, markerTail, moreLine, type PullFile, splitChanges } from "./dependencies.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
@@ -152,7 +153,10 @@ export interface PullHost {
   rerunFailedJobs?(pull: ChangeRef, runId: number): Promise<void>;
   /** The PR's review threads with their text, for held findings (src/pipeline/held-findings.ts). Without it and the two below, that flow is off. */
   findingThreads?(pull: ChangeRef): Promise<FindingThreadsRead>;
-  /** Posts a top-level comment on the PR from the owner's login: only the accept of a held finding the owner signed. */
+  /**
+   * Posts a top-level comment on the PR from the owner's login: only the accept of a held finding the owner signed,
+   * and the record of a merge that skipped a gate the owner loosened (src/gates.ts).
+   */
   comment?(pull: ChangeRef, body: string): Promise<void>;
   /** Replaces the PR's body: only to record an accepted held finding. */
   writeBody?(pull: ChangeRef, body: string): Promise<void>;
@@ -283,6 +287,7 @@ export class Clerk {
     const workers = sessions.filter((v) => v.record.role === "worker" && LIVE.has(v.state));
     const stopped = new Set<string>();
     const entries = await this.deps.registry.list();
+    if (this.deps.dryRun !== true) this.dropGateRecords(state, report, new Set(entries.map((e) => formatTicketRef(e.ref).toLowerCase())));
     let viewer: string | undefined;
     try {
       viewer = await this.deps.pulls.viewer();
@@ -368,12 +373,14 @@ export class Clerk {
         floor: entry.switches.readyFloor ?? DEFAULT_SWITCHES.readyFloor,
         briefable: view.track.tickets.filter(isBriefable).map((t) => ({ ref: formatTicketRef(t.ref), title: t.title })),
       });
+      await run.postGateRecords();
       try {
         await run.flush();
       } catch (error) {
         // Kept in the outbox: the next run writes them before anything else.
         report.notes.push(`${name}: events could not be written (${(error as Error).message}); retried next run`);
       }
+      await run.dropPostedRecords();
       ciRuns.push(...run.ciRunsFound);
     }
     // A PR held, made a draft, retargeted or closed was not waiting on review this run:
@@ -399,6 +406,19 @@ export class Clerk {
     }
     if (this.deps.dryRun !== true) await this.deps.state.write(state, this.deps.clock.now());
     return report;
+  }
+
+  /** Drops the gate records no run can settle or post any more: older than the event keys are kept, or of a track that is gone. */
+  private dropGateRecords(state: ClerkState, report: ClerkReport, tracks: ReadonlySet<string>): void {
+    for (const [key, record] of Object.entries(state.gateRecords ?? {})) {
+      if (this.deps.clock.now() - record.at <= SENT_RETENTION_MS && tracks.has(record.track.toLowerCase())) continue;
+      delete state.gateRecords?.[key];
+      report.notes.push(
+        record.confirmed
+          ? `${record.pr}: the gate record comment was never posted; dropped`
+          : `${record.pr}: whether Klyro merged it was never learned; its gate record was dropped`,
+      );
+    }
   }
 
   /**
@@ -655,6 +675,8 @@ export class TrackRun {
   /** The failed CI runs this run sent ci-failed for, with a run URL; the clerk writes them to ci-runs.json once the run ends. */
   readonly ciRunsFound: CiRunFound[] = [];
   private readonly pending: Array<{ key: string; event: NewEvent }> = [];
+  /** The gate records whose comment this run posted; dropped once their events are written or in the outbox. */
+  private readonly postedRecords: string[] = [];
   /** Each ticket's brief, read at most once per run and shared by the ships, scenario, risk and acceptance checks; a failed read fails them all. */
   private readonly briefs = new Map<string, ReturnType<TrackService["readBrief"]>>();
   /** The `ships: none` acceptance flow, sharing this run's brief reads, events and report. */
@@ -749,6 +771,72 @@ export class TrackRun {
     }
   }
 
+  /**
+   * Writes this track's confirmed gate records: the event, then the comment on
+   * the PR. A comment that fails keeps its record for the next run, and the
+   * event's key keeps that run from writing the event twice.
+   */
+  async postGateRecords(): Promise<void> {
+    const track = formatTicketRef(this.track).toLowerCase();
+    for (const [key, record] of Object.entries(this.state.gateRecords ?? {})) {
+      if (!record.confirmed || record.track.toLowerCase() !== track) continue;
+      const { pr } = record;
+      this.emit(`gate-skipped:${record.gate}:${key}:${record.head}`, { type: "gate-skipped", ticket: record.ticket, pr, detail: mergeRecordDetail(pr, record.line) });
+      if (this.dry) {
+        this.act(`post the gate record comment on ${pr}`);
+        continue;
+      }
+      try {
+        if (this.deps.pulls.comment === undefined) throw new Error("this code host cannot post comments");
+        await this.deps.pulls.comment(parseChangeRef(pr), record.line);
+        this.postedRecords.push(key);
+      } catch (error) {
+        this.report.notes.push(`${pr}: the gate record comment could not be posted (${errorReason(error)}); posted again next run`);
+      }
+    }
+  }
+
+  /**
+   * Forgets the gate records whose comment was posted; called once `flush` wrote their events or put them in the outbox.
+   * Saved at once, so a stop later in the run does not make the next one post the comment again.
+   */
+  async dropPostedRecords(): Promise<void> {
+    if (this.postedRecords.length === 0) return;
+    for (const key of this.postedRecords) delete this.state.gateRecords?.[key];
+    try {
+      await this.save();
+    } catch (error) {
+      this.report.notes.push(`${formatTicketRef(this.track)}: the posted gate records could not be saved as posted (${errorReason(error)}); saved again at the end of the run`);
+    }
+  }
+
+  /**
+   * Marks a gate record's merge as real, and saves it before anything else
+   * happens to the ticket. When the save fails it throws with the record as it
+   * was, so nothing is posted or moved on a state the next run cannot see.
+   */
+  private async confirmRecord(record: GateRecord): Promise<void> {
+    record.confirmed = true;
+    try {
+      await this.save();
+    } catch (error) {
+      record.confirmed = false;
+      throw error;
+    }
+  }
+
+  /** Settles the gate records of merges whose outcome an earlier run never learned, from the ticket's PRs as just read. */
+  private async settleRecords(pulls: readonly LinkedPull[]): Promise<void> {
+    if (this.dry) return;
+    for (const pull of pulls) {
+      const key = formatChangeRef(pull.ref).toLowerCase();
+      const record = this.state.gateRecords?.[key];
+      if (record === undefined || record.confirmed) continue;
+      if (pull.state === "merged" && pull.headSha === record.head) await this.confirmRecord(record);
+      else delete this.state.gateRecords?.[key];
+    }
+  }
+
   /** `workerActivity` is the live worker's activity state, when its hooks recorded one; `workerName` its session name. */
   async ticket(ticket: Ticket, workerLive: boolean, workerActivity?: string, workerName?: string): Promise<void> {
     const t = formatTicketRef(ticket.ref);
@@ -769,6 +857,7 @@ export class TrackRun {
         this.report.notes.push(`${t}: ignored ${formatChangeRef(p.ref)} by ${p.author || "an unknown account"}; only your own PRs count`);
       }
     }
+    await this.settleRecords(pulls);
     // The janitor reads these to tell a pushed branch after GitHub deletes it.
     if (pulls.length > 0) this.state.pullHeads[t.toLowerCase()] = { at: this.now, heads: pulls.map((p) => p.headSha) };
     const open = pulls.find((p) => p.state === "open");
@@ -1064,17 +1153,24 @@ export class TrackRun {
     const asked = ticket.status === "held" && this.state.sent[mergeQuestionKey(pr, pull.headSha)] !== undefined;
     const beforeQuestion = asked ? scenario : await this.recheckScenario(ticket, pull, workerBusy);
     if (!letsMerge(beforeQuestion)) return;
+    // The gate this merge skips, for its record: nobody is asked with autoMerge on, unless something else holds the PR.
+    let skipped: SkippedGate | undefined = "autoMerge";
     if (!this.switches.autoMerge || ticket.askBeforeMerge || filesHold(files)) {
       // `klyro ticket approve-merge` is an unsigned go-ahead: it counts only where the track does not require signatures.
       const cliApproved =
         this.state.approvals[approvalKey(pr, pull.headSha)] !== undefined && (this.deps.inbox === undefined || !this.switches.requireSignature);
-      if (!cliApproved) {
+      if (cliApproved) {
+        // Without an inbox no answer can be signed, so there is no signature to skip.
+        skipped = this.deps.inbox === undefined ? undefined : "requireSignature";
+      } else {
         if (this.deps.inbox === undefined) return this.askOwner(ticket, pull, undefined, files);
-        if (!(await this.askInbox(ticket, pull, files, beforeQuestion.state === "passed"))) return;
+        const answer = await this.askInbox(ticket, pull, files, beforeQuestion.state === "passed");
+        if (answer === undefined) return;
+        skipped = answer === "signed" ? undefined : "requireSignature";
       }
     }
     if (asked && !letsMerge(await this.recheckScenario(ticket, pull, workerBusy))) return;
-    await this.merge(ticket, pull);
+    await this.merge(ticket, pull, skipped);
   }
 
   /**
@@ -1192,14 +1288,15 @@ export class TrackRun {
 
   /**
    * Asks the owner in the inbox whether to merge this PR at this head, and
-   * reads the answer. Returns true when a settled answer says merge (signed,
-   * where the track requires it); otherwise the ticket is held and waits.
+   * reads the answer. Returns whether the answer is signed when a settled one
+   * says merge (always signed where the track requires it); otherwise
+   * undefined, and the ticket is held and waits.
    * A question the inbox refuses is raised to the owner (the Now page) and to
    * the manager, and is asked again next run; the ticket is then not held.
    */
-  private async askInbox(ticket: Ticket, pull: LinkedPull, files: FileChecks, scenarioPassed: boolean): Promise<boolean> {
+  private async askInbox(ticket: Ticket, pull: LinkedPull, files: FileChecks, scenarioPassed: boolean): Promise<"signed" | "unsigned" | undefined> {
     const inbox = this.deps.inbox;
-    if (inbox === undefined) return false;
+    if (inbox === undefined) return undefined;
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
     const base = mergeQuestionId(pull);
@@ -1217,14 +1314,14 @@ export class TrackRun {
       } else if (chosen === "merge") {
         // Marked before the merge: a merge that fails is tried again on the same answer.
         if (!this.dry && decision.acted === undefined) await inbox.store.acted(decision.posted.id, "merge");
-        return true;
+        return view.signature.state === "signed" ? "signed" : "unsigned";
       } else if (decision.acted === undefined) {
         this.act(`keep ${t} held: you answered ${decision.posted.id} with "${chosen}"`);
         if (!this.dry) await inbox.store.acted(decision.posted.id, chosen);
       } else if (ticket.status === "held") {
         // A hold from before questions were recorded learns its own here, so the Now page knows the owner answered it.
         if (decision.posted.id === base) await this.recordQuestion(t, base);
-        return false;
+        return undefined;
       } else {
         // The owner set a held ticket back to review: ask again.
         askAgain = true;
@@ -1237,7 +1334,7 @@ export class TrackRun {
       let risk: RiskOutcome;
       if (!this.dry) {
         const read = await this.readRisk(ticket, pull);
-        if (read === "unread") return false;
+        if (read === "unread") return undefined;
         risk = read;
       }
       this.act(`ask in the inbox whether to merge ${pr}`);
@@ -1249,11 +1346,11 @@ export class TrackRun {
         }
       } catch (error) {
         this.questionFailed(t, pr, pull, errorReason(error));
-        return false;
+        return undefined;
       }
     }
     await this.askOwner(ticket, pull, decision?.posted.id, files, question);
-    return false;
+    return undefined;
   }
 
   /**
@@ -1621,9 +1718,22 @@ export class TrackRun {
     });
   }
 
-  private async merge(ticket: Ticket, pull: LinkedPull): Promise<void> {
+  /** `skipped`: the loosened gate that lets this merge go ahead, which leaves a record. */
+  private async merge(ticket: Ticket, pull: LinkedPull, skipped: SkippedGate | undefined): Promise<void> {
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
+    if (skipped !== undefined && !this.dry) {
+      // Saved before the merge: a stop or a lost reply right after it must still leave the record.
+      const records = (this.state.gateRecords ??= {});
+      records[pr.toLowerCase()] = { at: this.now, track: formatTicketRef(this.track), ticket: t, pr, head: pull.headSha, gate: skipped, line: mergeRecordLine(skipped), confirmed: false };
+      try {
+        await this.save();
+      } catch (error) {
+        delete records[pr.toLowerCase()];
+        this.report.notes.push(`${pr}: the record of this merge could not be saved (${errorReason(error)}); not merged this run`);
+        return;
+      }
+    }
     this.act(`squash-merge ${pr} at ${pull.headSha.slice(0, 7)}`);
     if (this.dry) return;
     try {
@@ -1636,15 +1746,33 @@ export class TrackRun {
         detail: `${pr} did not merge: ${(error as Error).message}`,
       });
       delete this.state.readySince[pr.toLowerCase()];
+      await this.recheckRecord(ticket, pr.toLowerCase());
       return;
     }
     await this.finishMerged(ticket, { ...pull, state: "merged" });
+  }
+
+  /**
+   * After a merge call that failed: forgets its gate record when the PR is
+   * still open. GitHub may have merged it and lost the reply, so on any other
+   * answer, or none, the next run settles the record.
+   */
+  private async recheckRecord(ticket: Ticket, key: string): Promise<void> {
+    if (this.state.gateRecords?.[key] === undefined) return;
+    try {
+      const pull = (await this.deps.pulls.linked(ticket.ref)).find((p) => formatChangeRef(p.ref).toLowerCase() === key);
+      if (pull?.state === "open") delete this.state.gateRecords[key];
+    } catch {
+      // Not read: the next run settles it.
+    }
   }
 
   /** The PR merged: make sure the ticket is closed and done, and tell the manager. */
   private async finishMerged(ticket: Ticket, pull: LinkedPull): Promise<void> {
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
+    const record = this.state.gateRecords?.[pr.toLowerCase()];
+    if (record !== undefined && !record.confirmed && !this.dry) await this.confirmRecord(record);
     await this.withdrawStaleMergeQuestions(pull, `${pr} merged`, true);
     await this.held.withdraw(pull.ref, `${pr} merged`);
     if (!ticket.closed) {
