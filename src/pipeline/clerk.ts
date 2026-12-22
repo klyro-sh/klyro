@@ -1216,6 +1216,8 @@ export class TrackRun {
       }
     }
 
+    // Any session can post under the next suffix of this chain, so only the id itself or a post made here is recorded.
+    let question = decision?.posted.id === base ? base : undefined;
     if (decision === undefined || askAgain) {
       let risk: RiskOutcome;
       if (!this.dry) {
@@ -1225,13 +1227,17 @@ export class TrackRun {
       }
       this.act(`ask in the inbox whether to merge ${pr}`);
       try {
-        if (!this.dry) decision = (await inbox.post(this.mergeQuestion(ticket, pull, base, files, scenarioPassed, risk), { fresh: askAgain })).decision;
+        if (!this.dry) {
+          const post = await inbox.post(this.mergeQuestion(ticket, pull, base, files, scenarioPassed, risk), { fresh: askAgain });
+          decision = post.decision;
+          question = post.created || decision.posted.id === base ? decision.posted.id : undefined;
+        }
       } catch (error) {
         this.questionFailed(t, pr, pull, errorReason(error));
         return false;
       }
     }
-    await this.askOwner(ticket, pull, decision?.posted.id, files);
+    await this.askOwner(ticket, pull, decision?.posted.id, files, question);
     return false;
   }
 
@@ -1561,7 +1567,8 @@ export class TrackRun {
     }
   }
 
-  private async askOwner(ticket: Ticket, pull: LinkedPull, decisionId: string | undefined, files: FileChecks): Promise<void> {
+  /** `question`: the merge question to record on the hold, only when the clerk can tell it is its own. */
+  private async askOwner(ticket: Ticket, pull: LinkedPull, decisionId: string | undefined, files: FileChecks, question?: string): Promise<void> {
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
     if (ticket.status !== "held") {
@@ -1569,11 +1576,18 @@ export class TrackRun {
       if (!this.dry) {
         // Recorded before the label moves, and saved at once: a held ticket
         // the clerk forgot would look like the owner's hold and stay put.
-        this.state.heldForMerge[t.toLowerCase()] = this.now;
+        this.state.heldForMerge[t.toLowerCase()] = { at: this.now, ...(question !== undefined ? { question } : {}) };
         await this.save();
         // Kept if this fails: a label half moved still reads as held, and a
         // ticket still in review clears the record on the next run.
         await this.deps.tracks.setStatus(ticket.ref, "held", { from: ["review"] });
+      }
+    } else if (!this.dry && question !== undefined) {
+      const hold = this.state.heldForMerge[t.toLowerCase()];
+      if (hold !== undefined && hold.question !== question) {
+        hold.question = question;
+        // Saved at once: a later run could not tell a suffixed id is the clerk's own.
+        await this.save();
       }
     }
     const why = this.holdReason(ticket, files);

@@ -144,6 +144,16 @@ const reviewSeenSchema = z.strictObject({
   markAt: z.number(),
 });
 
+const mergeHoldSchema = z.strictObject({
+  /** When the clerk held the ticket (epoch ms). */
+  at: z.number(),
+  /** The id of the merge question the clerk posted for this hold; the Now page trusts only this id. */
+  question: z.string().optional(),
+});
+
+/** A ticket the clerk holds for the owner's merge approval. */
+export type MergeHold = z.infer<typeof mergeHoldSchema>;
+
 const stateSchema = z.strictObject({
   version: z.literal(1),
   /** Dedupe keys of events already written, with when, so each is sent once. */
@@ -154,8 +164,8 @@ const stateSchema = z.strictObject({
   blockedSince: z.record(z.string(), headSince).default({}),
   /** Per PR: since when its head has been green without passing the quality gate or, under `<pr>#scenario`, the scenario, or, under `<pr>#review`, since when it has waited in review with no approval on its head. */
   gateMissingSince: z.record(z.string(), headSince).default({}),
-  /** Tickets the clerk moved to held to ask the owner about a merge. */
-  heldForMerge: z.record(z.string(), z.number()).default({}),
+  /** Tickets the clerk moved to held to ask the owner about a merge. An older file holds only the time, as a plain number. */
+  heldForMerge: z.record(z.string(), z.union([mergeHoldSchema, z.number().transform((at): MergeHold => ({ at }))])).default({}),
   /** Per working ticket: when the clerk first saw it without a live worker or a PR. */
   workerMissing: z.record(z.string(), z.number()).default({}),
   /** Events that could not be written yet, per track; written first on the next run. */

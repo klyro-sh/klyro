@@ -263,7 +263,12 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     waits: async () => liveWaits(await new RunnerWaitsStore({ stateDir: deps.paths.stateDir }).read(), Object.values((await clerkStateStore(deps).read()).watchdog)),
     mergeHolds: async () => {
       const state = await clerkStateStore(deps).read();
-      return new Map(Object.keys(state.heldForMerge).map((key) => [key.toLowerCase(), state.tickets[key]?.pull?.pr]));
+      return new Map(
+        Object.entries(state.heldForMerge).map(([key, { question }]) => {
+          const pr = state.tickets[key]?.pull?.pr;
+          return [key.toLowerCase(), { ...(pr !== undefined ? { pr } : {}), ...(question !== undefined ? { question } : {}) }];
+        }),
+      );
     },
     openPulls: async () => {
       const state = await clerkStateStore(deps).read();
