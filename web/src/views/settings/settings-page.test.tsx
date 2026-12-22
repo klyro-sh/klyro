@@ -6,7 +6,7 @@ import type { RolesView, SettingsView } from "../../../../src/web/shared";
 import type { RemoteView } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
-import { AREAS } from "./areas";
+import { AREAS, areaOf, settingHref } from "./areas";
 import { CHOICES, SETTINGS_DEFAULTS } from "./test-defaults";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { confirmed, settingLabel } from "./SettingRow";
@@ -285,5 +285,297 @@ describe("Settings over Tailscale", () => {
     await act(async () => fireEvent.click(box));
     expect(calls.some((c) => c.path === "/api/sign/challenge")).toBe(false);
     expect(posted("/api/settings")).toEqual([]);
+  });
+});
+
+describe("Settings links and search", () => {
+  const AUTO_MERGE = "/settings?setting=track.autoMerge&in=o%2Fr%231";
+  const autoMergeOff: SettingsView = {
+    ...settingsView,
+    tracks: ["o/r#1", "o/r#2"].map((ref) => ({ ref, switches: { ...SWITCHES, autoMerge: false } })),
+  };
+  let scrolled: ReturnType<typeof vi.fn>;
+  let confirm: ReturnType<typeof vi.fn>;
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+
+  beforeEach(() => {
+    routes["GET /api/settings"] = autoMergeOff;
+    routes["GET /api/roles"] = rolesView;
+    scrolled = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", { value: scrolled, configurable: true, writable: true });
+    confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (original === undefined) Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    else Object.defineProperty(Element.prototype, "scrollIntoView", original);
+  });
+
+  /** Opens an address and waits until the settings and the helper agents have loaded. */
+  async function open(path: string) {
+    at(path);
+    render(<App />);
+    await screen.findByLabelText("klyro-lookup Model");
+  }
+  const section = () => document.querySelector('nav.settings-nav a[aria-current="page"]')?.textContent;
+  const sectionLink = (name: string) => within(screen.getByRole("navigation", { name: "Settings sections", hidden: true })).getByRole("link", { name, hidden: true });
+  const focused = () => document.activeElement;
+  const search = () => screen.getByLabelText("Search settings") as HTMLInputElement;
+  const type = (value: string) => fireEvent.change(search(), { target: { value } });
+  const results = () => screen.getByRole("region", { name: "Search results" });
+  const changedNothing = () => {
+    expect(sentBodies()).toEqual([]);
+    expect(confirm).not.toHaveBeenCalled();
+  };
+
+  it("gives every row a Link to its own address", async () => {
+    await open("/settings");
+    const rows = [...document.querySelectorAll<HTMLElement>("[data-setting]")];
+    expect(rows.length).toBeGreaterThan(AREAS.flatMap((area) => [...area.keys]).length);
+    for (const row of rows) {
+      const { setting = "", scope } = row.dataset;
+      expect(areaOf(setting), setting).toBeDefined();
+      const link = within(row).getByRole("link", { name: `Link to ${settingLabel(setting, scope)}`, hidden: true });
+      expect(link.getAttribute("href")).toBe(settingHref(setting, scope));
+    }
+  });
+
+  it("opens at a setting of General", async () => {
+    await open("/settings?setting=maxWorkingSessions");
+    expect(section()).toBe("General");
+    expect(focused()).toBe(screen.getByLabelText("Most workers at once"));
+    expect(scrolled).toHaveBeenCalledExactlyOnceWith({ block: "center" });
+    changedNothing();
+  });
+
+  it("opens the closed card a setting is in", async () => {
+    await open("/settings?setting=sessions.worker.model");
+    const input = screen.getByLabelText("Worker model");
+    expect(section()).toBe("Sessions & roles");
+    expect(input.closest("details")!.open).toBe(true);
+    expect(screen.getByLabelText("Manager model").closest("details")!.open).toBe(false);
+    expect(focused()).toBe(input);
+    changedNothing();
+  });
+
+  it("opens the track the address names", async () => {
+    await open("/settings?setting=track.qualityGate&in=o%2Fr%232");
+    const input = screen.getByLabelText("o/r#2 Quality gate");
+    expect(section()).toBe("Tracks");
+    expect(input.closest("details")!.open).toBe(true);
+    expect(focused()).toBe(input);
+    changedNothing();
+  });
+
+  it("opens the first track when the address names none", async () => {
+    await open("/settings?setting=track.qualityGate");
+    expect(focused()).toBe(screen.getByLabelText("o/r#1 Quality gate"));
+    expect(screen.getByLabelText("o/r#2 Quality gate").closest("details")!.open).toBe(false);
+    changedNothing();
+  });
+
+  it("focuses nothing when the track the address names is gone", async () => {
+    await open("/settings?setting=track.qualityGate&in=o%2Fr%239");
+    expect(section()).toBe("Tracks");
+    expect(focused()).toBe(document.body);
+    expect(scrolled).not.toHaveBeenCalled();
+    changedNothing();
+  });
+
+  describe("a row that comes late", () => {
+    /** Opens a helper agent's address with the roles held back; the answer is sent by the function it returns. */
+    async function openHeld() {
+      let answer: (view: RolesView) => void = () => {};
+      const held = new Promise<RolesView>((resolve) => (answer = resolve));
+      routes["GET /api/roles"] = () => held;
+      at("/settings?setting=sessions.agents&in=klyro-lookup");
+      render(<App />);
+      await screen.findByLabelText("Most workers at once");
+      expect(section()).toBe("Sessions & roles");
+      return async () => {
+        answer(rolesView);
+        return screen.findByLabelText("klyro-lookup Model");
+      };
+    }
+
+    it("is shown once it is there", async () => {
+      const release = await openHeld();
+      const input = await release();
+      await waitFor(() => expect(focused()).toBe(input));
+      expect(input.closest("details")!.open).toBe(true);
+      expect(scrolled).toHaveBeenCalledOnce();
+      changedNothing();
+    });
+
+    it.each([
+      ["a pointer press", () => fireEvent.pointerDown(document.body)],
+      ["a key press", () => fireEvent.keyDown(document.body)],
+      ["the wheel", () => fireEvent.wheel(document.body)],
+      ["another section", () => fireEvent.click(sectionLink("General"))],
+    ])("leaves the focus alone after %s", async (_, ownerActs) => {
+      const release = await openHeld();
+      ownerActs();
+      const input = await release();
+      await act(async () => {});
+      expect(focused()).not.toBe(input);
+      expect(scrolled).not.toHaveBeenCalled();
+      changedNothing();
+    });
+  });
+
+  it("shows the row once: a later save neither scrolls nor focuses it again", async () => {
+    const saved = { ...autoMergeOff, settings: { ...autoMergeOff.settings, timeZone: "Europe/Sofia" } };
+    routes["POST /api/settings"] = () => ({ command: "klyro config set timeZone Europe/Sofia", settings: saved });
+    await open("/settings?setting=maxWorkingSessions");
+    const first = screen.getByLabelText("Most workers at once");
+    expect(focused()).toBe(first);
+    const zone = screen.getByLabelText("Time zone");
+    act(() => zone.focus());
+    fireEvent.change(zone, { target: { value: "Europe/Sofia" } });
+    await act(async () => fireEvent.click(within(rowOf("Time zone")).getByRole("button", { name: "Save" })));
+    expect(await screen.findByText("Ran: klyro config set timeZone Europe/Sofia")).toBeTruthy();
+    expect(posted("/api/settings")).toHaveLength(1);
+    expect(scrolled).toHaveBeenCalledOnce();
+    expect(focused()).not.toBe(first);
+  });
+
+  it.each([
+    ["markup as the setting", `/settings?setting=${encodeURIComponent("<img src=x onerror=1>")}`, "General"],
+    ["markup and a quote as the track", `/settings?setting=track.qualityGate&in=${encodeURIComponent('"]<img src=x>')}`, "Tracks"],
+    ["a selector as the setting", `/settings?setting=${encodeURIComponent('"],[data-setting')}`, "General"],
+    ["a broken escape", "/settings?setting=%E0%A4%A", "General"],
+    ["an unknown setting with a section", "/settings?setting=nonsense&section=tracks", "Tracks"],
+    ["a setting with no area", "/settings?setting=janitor.enabled", "General"],
+  ])("takes %s as plain text", async (_, path, shown) => {
+    await open(path);
+    expect(section()).toBe(shown);
+    expect(focused()).toBe(document.body);
+    expect(scrolled).not.toHaveBeenCalled();
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+    changedNothing();
+  });
+
+  it("leaves a switch as saved, and still asks before the owner's own click changes it", async () => {
+    await open(AUTO_MERGE);
+    const box = screen.getByLabelText("o/r#1 Auto merge") as HTMLInputElement;
+    expect(focused()).toBe(box);
+    expect(box.checked).toBe(false);
+    changedNothing();
+    await act(async () => fireEvent.click(box));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(sentBodies()).toEqual([]);
+    expect(box.checked).toBe(false);
+  });
+
+  it("follows a row's Link in place, once per address, and leaves a modified click to the browser", async () => {
+    await open("/settings?section=tracks");
+    const pushed = vi.spyOn(history, "pushState");
+    const link = screen.getByRole("link", { name: "Link to o/r#1 Auto merge" });
+    // On window, so it runs after React's handlers and sees whether they prevented the click.
+    let prevented: boolean | undefined;
+    const last = (e: Event) => {
+      prevented = e.defaultPrevented;
+      e.preventDefault();
+    };
+    addEventListener("click", last);
+    try {
+      fireEvent.click(link, { metaKey: true });
+      expect(prevented).toBe(false);
+      expect(location.search).toBe("?section=tracks");
+      expect(pushed).not.toHaveBeenCalled();
+
+      fireEvent.click(link);
+      expect(prevented).toBe(true);
+    } finally {
+      removeEventListener("click", last);
+    }
+    expect(location.search).toBe("?setting=track.autoMerge&in=o%2Fr%231");
+    expect(focused()).toBe(screen.getByLabelText("o/r#1 Auto merge"));
+    act(() => link.focus());
+    fireEvent.click(link);
+    expect(pushed).toHaveBeenCalledOnce();
+    expect(focused()).toBe(screen.getByLabelText("o/r#1 Auto merge"));
+    changedNothing();
+  });
+
+  it("follows the address back to the setting", async () => {
+    await open("/settings?setting=track.autoMerge");
+    fireEvent.click(sectionLink("General"));
+    expect(section()).toBe("General");
+    expect(location.search).toBe("?section=general");
+    act(() => (focused() as HTMLElement).blur());
+    history.replaceState(null, "", "/settings?setting=track.autoMerge");
+    act(() => void dispatchEvent(new PopStateEvent("popstate")));
+    expect(section()).toBe("Tracks");
+    expect(focused()).toBe(screen.getByLabelText("o/r#1 Auto merge"));
+    changedNothing();
+  });
+
+  it("lists what matches in place of the sections, and a result opens its setting", async () => {
+    await open("/settings");
+    type("merge");
+    const link = within(results()).getByRole("link", { name: "Auto merge" });
+    expect(link.getAttribute("href")).toBe("/settings?setting=track.autoMerge");
+    expect(within(link.closest("li")!).getByText("Tracks")).toBeTruthy();
+    const wrapper = document.querySelector(".settings-layout")!.parentElement!;
+    expect(wrapper.hasAttribute("hidden")).toBe(true);
+    expect(wrapper.className).toBe("");
+    fireEvent.click(link);
+    expect(search().value).toBe("");
+    expect(screen.queryByRole("region", { name: "Search results" })).toBeNull();
+    expect(wrapper.hasAttribute("hidden")).toBe(false);
+    expect(section()).toBe("Tracks");
+    expect(focused()).toBe(screen.getByLabelText("o/r#1 Auto merge"));
+    changedNothing();
+  });
+
+  it("opens All settings for a result with no area, and focuses its section link", async () => {
+    await open("/settings");
+    type("janitor");
+    const link = within(results()).getByRole("link", { name: "Janitor" });
+    expect(link.getAttribute("href")).toBe("/settings?section=advanced");
+    expect(within(link.closest("li")!).getByText("All settings")).toBeTruthy();
+    fireEvent.click(link);
+    expect(section()).toBe("All settings");
+    expect(focused()).toBe(sectionLink("All settings"));
+  });
+
+  it("focuses the section link for a track setting when there is no track", async () => {
+    routes["GET /api/settings"] = { ...settingsView, tracks: [] };
+    await open("/settings");
+    type("merge");
+    fireEvent.click(within(results()).getByRole("link", { name: "Auto merge" }));
+    expect(section()).toBe("Tracks");
+    expect(focused()).toBe(sectionLink("Tracks"));
+  });
+
+  it("says how many settings match", async () => {
+    await open("/settings");
+    const said = () => document.querySelector('p.k-sr-only[role="status"]')?.textContent;
+    expect(said()).toBe("");
+    type("zzzz");
+    expect(within(results()).getByText("No setting matches.")).toBeTruthy();
+    expect(said()).toBe("0 settings match.");
+    type("merge");
+    expect(said()).toBe(`${within(results()).getAllByRole("listitem").length} settings match.`);
+    type("maxWorkingSessions");
+    expect(within(results()).getAllByRole("listitem")).toHaveLength(1);
+    expect(said()).toBe("1 setting matches.");
+    type("<img src=x>");
+    expect(within(results()).getByText("No setting matches.")).toBeTruthy();
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+    type("   ");
+    expect(screen.queryByRole("region", { name: "Search results" })).toBeNull();
+    expect(said()).toBe("");
+  });
+
+  it("keeps a draft through a search", async () => {
+    await open("/settings");
+    fireEvent.change(screen.getByLabelText("Time zone"), { target: { value: "Europe/So" } });
+    type("merge");
+    type("");
+    expect((screen.getByLabelText("Time zone") as HTMLInputElement).value).toBe("Europe/So");
+    expect(sentBodies()).toEqual([]);
   });
 });
