@@ -2,12 +2,13 @@ import { execFileSync } from "node:child_process";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type GuardContext, type GuardFileRead, FREE_TEXT_COMMANDS, guardBash, readGuardFile } from "../src/plugin/hooks.js";
+import { type GuardContext, type GuardFileRead, FREE_TEXT_COMMANDS, GH_UNCHECKED_REASON, guardBash, readGuardFile } from "../src/plugin/hooks.js";
 import { RESULT_MARKER } from "../src/tickets/brief.js";
 import { tempDir } from "./helpers.js";
 
 const M = RESULT_MARKER;
 const REASON = 'A worker posts its result only with klyro worker report (write "klyro result" to mention the marker).';
+const UNCHECKED = GH_UNCHECKED_REASON;
 const ASSIGNMENT = "Run gh and klyro without leading VAR=value assignments";
 
 describe("the guard keeps the result marker to klyro worker report", () => {
@@ -29,7 +30,7 @@ describe("the guard keeps the result marker to klyro worker report", () => {
     await writeFile(join(root, "plain.graphql"), "query { viewer { login } }");
   });
 
-  const refusedCalls = (): string[] => [
+  const markerCalls = (): string[] => [
     `gh pr comment 5 --body '${M} x'`,
     `gh api repos/o/r/issues/2/comments -f body='${M} x'`,
     `gh pr comment 5 --body-file - <<'EOF'\n${M}\nEOF`,
@@ -38,6 +39,10 @@ describe("the guard keeps the result marker to klyro worker report", () => {
     "gh api repos/o/r/issues/2/comments --input r.json",
     `gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "${M}"}) { clientMutationId } }'`,
     "gh api graphql -F query=@q.graphql",
+    `gh pr comment 5 --body '${M.slice(0, 10)}''${M.slice(10)}'`,
+  ];
+  /** Comment-posting calls whose body comes from stdin the guard cannot read. */
+  const stdinCalls = (): string[] => [
     "gh pr comment 5 --body-file -",
     "gh issue comment 2 --body-file -",
     "gh api repos/o/r/issues/2/comments --input -",
@@ -47,11 +52,15 @@ describe("the guard keeps the result marker to klyro worker report", () => {
     "cat r.md |& gh pr comment 5 --body-file -",
     "gh api graphql --input -",
     "gh api graphql -F query=@-",
-    `gh pr comment 5 --body '${M.slice(0, 10)}''${M.slice(10)}'`,
   ];
+  const refusedCalls = (): string[] => [...markerCalls(), ...stdinCalls()];
 
-  it("refuses a worker's gh call that sends the marker, or stdin it cannot read", () => {
-    for (const command of refusedCalls()) expect(guardBash(command, "worker", context), command).toBe(REASON);
+  it("refuses a worker's gh call that sends the marker", () => {
+    for (const command of markerCalls()) expect(guardBash(command, "worker", context), command).toBe(REASON);
+  });
+
+  it("refuses stdin it cannot read, saying how to post the comment instead", () => {
+    for (const command of stdinCalls()) expect(guardBash(command, "worker", context), command).toBe(UNCHECKED);
   });
 
   it("reads a -F body file written straight after the flag", () => {
@@ -61,12 +70,19 @@ describe("the guard keeps the result marker to klyro worker report", () => {
     expect(guardBash("gh pr comment 5 -F/etc/hosts", "worker", context)).toMatch(/uploads only files in your own worktree/);
   });
 
-  it("refuses a file it cannot check on a comment-posting call", () => {
-    expect(guardBash("gh pr comment 5 --body-file f", "worker", special())).toBe(REASON);
-    expect(guardBash("gh pr comment 5 --body-file big.md", "worker", special())).toBe(REASON);
+  it("refuses a file it cannot check on a comment-posting call, saying how to post it instead", () => {
+    expect(guardBash("gh pr comment 5 --body-file f", "worker", special())).toBe(UNCHECKED);
+    expect(guardBash("gh pr comment 5 --body-file big.md", "worker", special())).toBe(UNCHECKED);
     // A file the same call writes does not exist yet when the hook reads it.
-    expect(guardBash("cp r.md post.md && gh issue comment 2 --body-file post.md", "worker", context)).toBe(REASON);
-    expect(guardBash("gh api repos/o/r/issues/2/comments -F body=@later.md", "worker", context)).toBe(REASON);
+    expect(guardBash("cp r.md post.md && gh issue comment 2 --body-file post.md", "worker", context)).toBe(UNCHECKED);
+    expect(guardBash("cat <<'EOF' > contest.md\nFinding F1 is wrong\nEOF\ngh pr comment 5 --body-file contest.md", "worker", context)).toBe(UNCHECKED);
+    expect(guardBash("gh api repos/o/r/issues/2/comments -F body=@later.md", "worker", context)).toBe(UNCHECKED);
+    expect(UNCHECKED).toMatch(/Write the body to a file in your worktree first, in its own command/);
+  });
+
+  it("posts a contest comment from a body file written by an earlier command", async () => {
+    await writeFile(join(root, "contest.md"), "Contesting finding F1: the input is validated in parse().\n");
+    expect(guardBash("gh pr comment 5 --body-file contest.md", "worker", context)).toBeUndefined();
   });
 
   it("never reads through a symlink that leaves the worktree", async () => {
@@ -92,14 +108,14 @@ describe("the guard keeps the result marker to klyro worker report", () => {
       "cp r.md r2.md && gh api graphql -f query='mutation($b:String!){addComment(input:{subjectId:\"x\",body:$b}){clientMutationId}}' -F b=@r2.md",
       "cp r.md r2.md && gh api 'repos/o/r/issues/2/comments' -F body=@r2.md",
     ]) {
-      expect(guardBash(command, "worker", context), command).toBe(REASON);
+      expect(guardBash(command, "worker", context), command).toBe(UNCHECKED);
     }
   });
 
   it("refuses a real FIFO without blocking", async () => {
     const dir = await tempDir();
     execFileSync("mkfifo", [join(dir, "f")]);
-    expect(guardBash("gh pr comment 5 --body-file f", "worker", { root: dir })).toBe(REASON);
+    expect(guardBash("gh pr comment 5 --body-file f", "worker", { root: dir })).toBe(UNCHECKED);
   }, 5000);
 
   it("allows ordinary comments and reads", () => {

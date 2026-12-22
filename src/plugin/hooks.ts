@@ -542,6 +542,9 @@ function ghSentFiles(part: string): string[] {
 /** The text a result comment starts with, without its comment brackets. */
 const RESULT_TEXT = "klyro:result";
 export const GH_RESULT_REASON = 'A worker posts its result only with klyro worker report (write "klyro result" to mention the marker).';
+/** A comment body the guard cannot read before gh sends it: the fix differs from a body that holds the marker. */
+export const GH_UNCHECKED_REASON =
+  "The guard reads a comment's body before gh sends it, and it cannot read this one (a file this same command writes, a file that is not a plain small file, or stdin from a pipe or redirect). Write the body to a file in your worktree first, in its own command or with the Write tool, then post it with --body-file; or pass a short body with --body. A worker's result still goes only through klyro worker report.";
 
 /** Where a file's real path is against the session's real root; `missing` when it cannot be resolved (it may not exist yet). */
 function realPlace(path: string, root: string | undefined): "inside" | "outside" | "missing" {
@@ -590,7 +593,7 @@ function ghResultReason(command: string, stripped: string, part: string, afterPi
   for (const file of ghSentFiles(part)) {
     if (file === "") continue;
     if (file === "-") {
-      if (comment && hiddenStdin(part, afterPipe)) return GH_RESULT_REASON;
+      if (comment && hiddenStdin(part, afterPipe)) return GH_UNCHECKED_REASON;
       continue;
     }
     if (!isAbsolute(file) && base === undefined) continue;
@@ -606,7 +609,7 @@ function ghResultReason(command: string, stripped: string, part: string, afterPi
     } else if (comment) {
       // Not a regular file, too big, or not readable yet: the same call may
       // write it before gh reads it.
-      return GH_RESULT_REASON;
+      return GH_UNCHECKED_REASON;
     }
   }
   return undefined;
