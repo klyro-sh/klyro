@@ -48,12 +48,21 @@ export const KLYRO_REPO = "klyro-sh/klyro";
 
 /**
  * Sensitive in Klyro's own repo too: the update path, the guard and plugin
- * hooks, the sandbox and safe git, and the code that decides this list.
+ * hooks, the sandbox (its policy, OS probe and each runtime's rendering of
+ * it) and safe git, and the code that decides this list.
  */
 export const KLYRO_EXTRAS: readonly string[] = [
   "src/update.ts",
   "src/plugin/**",
   "src/sessions/sandbox.ts",
+  // The session security policy's OS probe, its renderer, the file that wires the renderer and probe into
+  // Claude Code's runtime, and the runtimes' credential files (klyro-sh/klyro#260).
+  "src/sessions/os-sandbox.ts",
+  "src/runtimes/credentials.ts",
+  "src/runtimes/claude-code/index.ts",
+  "src/runtimes/claude-code/settings.ts",
+  "src/runtimes/claude-code/sandbox.ts",
+  "src/runtimes/claude-code/credentials.ts",
   "src/sessions/safe-git.ts",
   "plugin/hooks/**",
   "plugin/bin/**",

@@ -616,7 +616,9 @@ describe("klyro brief", () => {
     manager.setInput(WRITABLE);
     await manager.klyro("brief", "write", "o/r#2", "--file", "-", "--reviewed", record, "--ready");
     const session = "klyro-worker-o-r-2-abc123";
-    const worker = await cli(gh, { GITHUB_TOKEN: "t", KLYRO_ROLE: "worker", KLYRO_SESSION: session });
+    const env: Record<string, string> = { GITHUB_TOKEN: "t", KLYRO_ROLE: "worker", KLYRO_SESSION: session, KLYRO_REF: "o/r#2" };
+    const worker = await cli(gh, env);
+    await new SessionRegistry(join(worker.paths.stateDir, "sessions.json")).put({ name: session, role: "worker", ref: "o/r#2", cwd: "/wt/r/2", startedAt: "2026-07-01T10:00:00.000Z" });
     const shown = await worker.klyro("brief", "show", "o/r#2");
     const file = join(worker.paths.stateDir, "handoff", session, "brief-o-r-2.md");
     expect(await worker.klyro("brief", "show", "o/r#2", "--save")).toBe(`Wrote the brief of o/r#2 to ${file}\n`);
@@ -633,9 +635,18 @@ describe("klyro brief", () => {
     expect(await odd.klyro("brief", "show", "o/r#2", "--save")).toContain("[failed]");
     await expect(stat(join(odd.paths.stateDir, "handoff"))).rejects.toThrow(/ENOENT/);
     expect(await readdir(join(worker.paths.stateDir, "handoff"))).toEqual([session]);
-
-    // A worker refused the brief gets no file.
     await rm(file);
+
+    // Nor for a session Klyro has no record of, or one whose record names another ticket.
+    env.KLYRO_SESSION = "klyro-worker-o-r-9-abc123";
+    expect(await worker.klyro("brief", "show", "o/r#2", "--save")).toContain("--save works only inside a Klyro session");
+    Object.assign(env, { KLYRO_SESSION: session, KLYRO_REF: "o/r#9" });
+    expect(await worker.klyro("brief", "show", "o/r#2", "--save")).toContain("--save works only inside a Klyro session");
+    env.KLYRO_REF = "o/r#2";
+    expect(await readdir(join(worker.paths.stateDir, "handoff", session))).toEqual([]);
+
+    // A worker refused the brief gets no file, whatever KLYRO_ROLE says: its record makes it a worker.
+    delete env.KLYRO_ROLE;
     gh.issue("o/r#2").body = gh.issue("o/r#2").body.replace("Make the thing.", "Make it on GitHub.");
     expect(await worker.klyro("brief", "show", "o/r#2", "--save")).toContain("brief changed after review");
     await expect(stat(file)).rejects.toThrow(/ENOENT/);

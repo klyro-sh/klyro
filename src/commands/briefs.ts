@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Command } from "commander";
 import { AWAY_ASK_REASON, wasSentByKlyro } from "../away.js";
 import { systemClock } from "../clock.js";
@@ -14,6 +15,7 @@ import type { HookEvent } from "../runtimes/types.js";
 import { GUARD_HOOKS, runGuardHook } from "../plugin/guard-hook.js";
 import { formatTicketRef, parseTicketRef, ticketPathSegments } from "../refs.js";
 import { SESSION_NAME, writeHandoff } from "../sessions/handoff.js";
+import { type SessionRecord, SessionRegistry } from "../sessions/registry.js";
 import { BriefError, briefHash, parseBrief, renderBrief, SECURITY_TEMPLATE } from "../tickets/brief.js";
 import type { BriefReview } from "../tracks/service.js";
 import { parseReviewRecord } from "../tickets/review.js";
@@ -51,6 +53,18 @@ None.
 None.
 `;
 
+/**
+ * The session that calls `klyro brief show --save`, as its registry record:
+ * the one `KLYRO_SESSION` names, whose ticket or track `KLYRO_REF` must match.
+ * Undefined outside a session Klyro has on record.
+ */
+async function savingSession(deps: ContextDeps): Promise<SessionRecord | undefined> {
+  const { KLYRO_SESSION: name, KLYRO_REF: ref } = deps.env;
+  if (name === undefined || !SESSION_NAME.test(name)) return undefined;
+  const record = await new SessionRegistry(join(deps.paths.stateDir, "sessions.json")).get(name);
+  return record !== undefined && record.ref === ref ? record : undefined;
+}
+
 /** `klyro brief …` and `klyro hook …`. */
 export function registerBriefCommands(program: Command, deps: ContextDeps, io: BriefIo): void {
   const print = (text: string) => io.out(`${text}\n`);
@@ -70,14 +84,14 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .action(async (ticket: string, options: { json?: boolean; save?: boolean }) => {
       const ref = parseTicketRef(ticket);
       // Checked first: nothing is read for a call that cannot save.
-      const session = options.save === true ? deps.env.KLYRO_SESSION : undefined;
-      if (options.save === true && (session === undefined || !SESSION_NAME.test(session))) {
+      const session = options.save === true ? await savingSession(deps) : undefined;
+      if (options.save === true && session === undefined) {
         print("--save works only inside a Klyro session; outside one, redirect the output to a file.");
         return io.fail();
       }
       const result = await (await createTrackService(deps)).readBrief(ref);
       // A worker builds only the brief its manager reviewed: one changed since, or by someone else, is not handed over.
-      if (deps.env.KLYRO_ROLE === "worker" && (result.review === "stale" || result.review === "untrusted")) {
+      if ((deps.env.KLYRO_ROLE === "worker" || session?.role === "worker") && (result.review === "stale" || result.review === "untrusted")) {
         print(`${formatTicketRef(ref)}: brief changed after review; ask your manager with \`klyro worker ask\` before going on.`);
         return io.fail();
       }
@@ -98,7 +112,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       if (session === undefined) for (const line of lines) print(line);
       else {
         const name = `brief-${ticketPathSegments(ref).join("-")}.${options.json ? "json" : "md"}`;
-        const file = await writeHandoff(deps.paths.stateDir, session, name, lines.map((line) => `${line}\n`).join(""));
+        const file = await writeHandoff(deps.paths.stateDir, session.name, name, lines.map((line) => `${line}\n`).join(""));
         print(`Wrote the brief of ${formatTicketRef(ref)} to ${file}`);
         // The warnings stay on screen too: the session reads them, not only its helpers.
         for (const line of lines.slice(1)) print(line);

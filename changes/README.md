@@ -1,6 +1,6 @@
 # Changelog entries
 
-Every pull request adds one file here, named after its branch: `changes/<branch-name>.md`. The `changelog` target fails a pull request that adds none, and the test suite checks each entry's format.
+Every pull request adds one file here, named after its branch: `changes/<branch-name>.md`. The `changelog` target fails a pull request that adds none, except one Dependabot opened, and the test suite checks each entry's format.
 
 ```
 ---

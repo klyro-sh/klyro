@@ -508,6 +508,15 @@ describe("SessionService", () => {
     await expect(svc.find("octo/app#12")).rejects.toThrow(/several sessions/);
   });
 
+  it("finishes a stop when the session's name has no handoff folder", async () => {
+    const ended = vi.fn(async () => undefined);
+    const { svc, stateDir } = await service({}, { ended });
+    await new SessionRegistry(join(stateDir, "sessions.json")).put({ name: "odd.name", role: "worker", ref: "octo/app#12", cwd: "/wt/App/12", startedAt: "2026-07-01T10:00:00.000Z" });
+    await svc.stop("odd.name");
+    expect(ended).toHaveBeenCalledOnce();
+    expect(await svc.list()).toEqual([]);
+  });
+
   it("stops a worker and removes its worktree, or keeps it on request", async () => {
     const { svc, tmux, workspaces, stateDir } = await service();
     await svc.startWorker(ticket);
