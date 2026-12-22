@@ -803,7 +803,7 @@ describe("runner overlap hold", () => {
     w.gh.issue(B).body = naming(B, "src/a.ts");
     await secondTrack(w, T2, [["o/r#52", "ready", ["src/a.ts"]]]);
     const peek = await w.runner().peek({ overlaps: true });
-    expect(peek.held.map((h) => [formatTicketRef(h.ticket), formatTicketRef(h.other), h.picked])).toEqual([["o/r#52", B, true]]);
+    expect(peek.held.map((h) => [formatTicketRef(h.ticket), formatTicketRef(h.other), h.kind])).toEqual([["o/r#52", B, "picked"]]);
     const outcome = await w.runner().run();
     expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
     expect(notesOf(outcome)).toContain(`o/r#52: not claimed: it changes the same files as ${B} (picked in this run): src/a.ts`);
@@ -840,53 +840,50 @@ describe("runner overlap hold", () => {
     expect(w.labels(D)).toEqual(["klyro:ready"]);
   });
 
-  it("holds a newer ticket of an earlier track behind an older held one of a later track", async () => {
-    // Both ready tickets wait for the ticket in flight; neither is claimed.
-    const w = await world({ ["o/r#70"]: ["klyro:ready"] });
-    w.gh.issue("o/r#70").body = naming("o/r#70", "src/a.ts");
-    await secondTrack(w, T2, [
-      ["o/r#51", "working", ["src/a.ts", "src/b.ts"]],
-      ["o/r#52", "ready", ["src/b.ts", "src/a.ts"]],
-    ]);
+  /** `first` ready on o/r#1 with `files`, against T2: o/r#51 working on src/a.ts holds the ready o/r#52 (src/a.ts, src/b.ts). */
+  async function acrossTracks(first: string, files: string[], above: Array<[string, string, string[]]> = []) {
+    const w = await world({ [first]: ["klyro:ready"] });
+    w.gh.issue(first).body = naming(first, ...files);
+    await secondTrack(w, T2, [["o/r#51", "working", ["src/a.ts"]], ...above, ["o/r#52", "ready", ["src/a.ts", "src/b.ts"]]]);
+    return w;
+  }
+
+  it("claims neither of two ready tickets on two tracks that wait for the same ticket in flight, and keeps each track's notes together", async () => {
+    const w = await acrossTracks("o/r#70", ["src/a.ts"]);
     const outcome = await w.runner().run();
     expect(outcome).toMatchObject({ kind: "nothing" });
-    expect(notesOf(outcome)).toEqual(
-      expect.arrayContaining([
-        "o/r#70: not claimed: it changes the same files as o/r#51 (working): src/a.ts",
-        "o/r#52: not claimed: it changes the same files as o/r#51 (working): src/a.ts, src/b.ts",
-      ]),
-    );
-
-    // A newer ticket on the first track that shares a file only with the held, older o/r#52 waits for it.
-    const v = await world({ ["o/r#71"]: ["klyro:ready"] });
-    v.gh.issue("o/r#71").body = naming("o/r#71", "src/b.ts");
-    await secondTrack(v, T2, [
-      ["o/r#51", "working", ["src/a.ts"]],
-      ["o/r#52", "ready", ["src/a.ts", "src/b.ts"]],
+    expect(notesOf(outcome)).toEqual([
+      "o/r#70: not claimed: it changes the same files as o/r#51 (working): src/a.ts",
+      "o/r#1: nothing startable",
+      "o/r#52: not claimed: it changes the same files as o/r#51 (working): src/a.ts",
+      `${T2}: nothing startable`,
     ]);
-    const held = await v.runner().run();
-    expect(held).toMatchObject({ kind: "nothing" });
-    expect(notesOf(held)).toContain("o/r#71: not claimed: it changes the same files as o/r#52 (ready, waiting first): src/b.ts");
-    expect(v.labels("o/r#71")).toEqual(["klyro:ready"]);
+  });
 
-    // An older ticket is not held behind a newer held one of another track.
-    const u = await world({ ["o/r#40"]: ["klyro:ready"] });
-    u.gh.issue("o/r#40").body = naming("o/r#40", "src/b.ts");
-    await secondTrack(u, T2, [
-      ["o/r#51", "working", ["src/a.ts"]],
-      ["o/r#52", "ready", ["src/a.ts", "src/b.ts"]],
-    ]);
-    expect(await u.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#40")] });
+  it("holds a newer ticket of an earlier track behind an older held one of a later track", async () => {
+    const w = await acrossTracks("o/r#71", ["src/b.ts"]);
+    const outcome = await w.runner().run();
+    expect(outcome).toMatchObject({ kind: "nothing" });
+    expect(notesOf(outcome)).toContain("o/r#71: not claimed: it changes the same files as o/r#52 (ready, waiting first): src/b.ts");
+    expect(w.labels("o/r#71")).toEqual(["klyro:ready"]);
+  });
 
-    // An accepted pair does not wait.
-    const a = await world({ ["o/r#71"]: ["klyro:ready"] });
-    a.gh.issue("o/r#71").body = naming("o/r#71", "src/b.ts");
-    await secondTrack(a, T2, [
-      ["o/r#51", "working", ["src/a.ts"]],
-      ["o/r#52", "ready", ["src/a.ts", "src/b.ts"]],
-    ]);
-    await new OverlapStore({ stateDir: a.dir, clock: a.clock }).accept(parseTicketRef("o/r#71"), parseTicketRef("o/r#52"), "separate functions");
-    expect(await a.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#71")] });
+  it("does not hold an older ticket behind a newer held one of another track", async () => {
+    const w = await acrossTracks("o/r#40", ["src/b.ts"]);
+    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#40")] });
+  });
+
+  it("does not hold a ticket behind a held one it is accepted to run with", async () => {
+    const w = await acrossTracks("o/r#71", ["src/b.ts"]);
+    await new OverlapStore({ stateDir: w.dir, clock: w.clock }).accept(parseTicketRef("o/r#71"), parseTicketRef("o/r#52"), "separate functions");
+    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#71")] });
+  });
+
+  it("does not look for a held ticket below another track's first free one", async () => {
+    // o/r#53 is T2's first free ticket, so o/r#52 below it is not read this run and o/r#71 passes it.
+    const w = await acrossTracks("o/r#71", ["src/b.ts"], [["o/r#53", "ready", ["src/c.ts"]]]);
+    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#71"), parseTicketRef("o/r#53")] });
+    expect(w.labels("o/r#52")).toEqual(["klyro:ready"]);
   });
 
   /** A (o/r#51) working on T2 with the owner's PR o/r#60 on src/a.ts; B (src/a.ts) and C (src/c.ts) ready on o/r#1. */
