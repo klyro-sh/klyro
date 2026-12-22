@@ -995,7 +995,7 @@ describe("workers never restore or write another session's activity", () => {
   });
 
   it("denies klyro hook to a worker's Bash", () => {
-    expect(WORKER_DENY).toContain("Bash(klyro hook*)");
+    expect(WORKER_DENY).toContain("klyro hook*");
   });
 });
 

@@ -221,6 +221,6 @@ describe("klyro session compact", () => {
   });
 
   it("leaves workers unable to run any klyro session command", () => {
-    expect(WORKER_DENY).toContain("Bash(klyro session *)");
+    expect(WORKER_DENY).toContain("klyro session *");
   });
 });

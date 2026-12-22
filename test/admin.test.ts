@@ -591,6 +591,25 @@ describe("All settings", () => {
     }
   });
 
+  it("changes a role's runtime only through the signed config path", async () => {
+    const s = await serve();
+    await writeFile(s.configFile, JSON.stringify({ timeZone: "UTC", runtimes: { second: { kind: "claude-code" } } }));
+    const before = await readFile(s.configFile, "utf8");
+    const body = { key: "sessions.manager.runtime", value: "second" };
+    // Not a key the Settings page's own route takes.
+    expect((await s.api("/api/settings", { kind: "config", ...body })).status).toBe(400);
+    // No passkey yet: refused, as for every signed key.
+    expect((await s.api("/api/admin/config", body)).status).toBe(409);
+    expect(await readFile(s.configFile, "utf8")).toBe(before);
+    // With a passkey: refused without its signature, written with it.
+    const key = await s.register();
+    expect((await s.api("/api/admin/config", body)).status).toBe(403);
+    expect(await readFile(s.configFile, "utf8")).toBe(before);
+    const assertion = await s.sign(key, { kind: "config", ...body });
+    expect((await s.api("/api/admin/config", { ...body, assertion })).status).toBe(200);
+    expect(JSON.parse(await readFile(s.configFile, "utf8")).sessions).toEqual({ manager: { runtime: "second" } });
+  });
+
   it("signs every config write and uninstalling the jobs once a passkey exists", async () => {
     const s = await serve();
     expect(healthSchema.parse((await s.api("/api/health")).body).passkey).toBe(false);

@@ -391,7 +391,7 @@ describe("the answer's event", () => {
 
 describe("who may run it", () => {
   it("denies it to a worker, in its settings and its guard", () => {
-    expect(WORKER_DENY).toContain("Bash(klyro repo-trust *)");
+    expect(WORKER_DENY).toContain("klyro repo-trust *");
     for (const command of ["klyro repo-trust ask o/r", "klyro repo-trust revoke o/r", "klyro repo-trust list"]) {
       expect(guardBash(command, "worker")).toBeDefined();
     }
