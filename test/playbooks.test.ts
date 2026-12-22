@@ -1876,6 +1876,7 @@ describe("plugin files", () => {
     const checker = await readFile(join(root, "agents", "klyro-premise-checker.md"), "utf8");
     expect(checker).toContain("verdict: TRUE | FALSE | UNCLEAR");
     expect(checker).toContain("<path>:<line>");
+    expect(checker).toContain("against the checkout whose path the prompt gives");
     const reviewer = await readFile(join(root, "agents", "klyro-brief-reviewer.md"), "utf8");
     for (const phrase of ["one PR's worth", "**Acceptance.**", "**Scope.**", "**Security.**", "[high|medium|low]", "fix:"]) expect(reviewer).toContain(phrase);
   });
@@ -1893,6 +1894,9 @@ describe("plugin files", () => {
       '"briefSha256"',
       "--reviewed <record> --ready",
       "a revision needs a new review",
+      "## Current code",
+      "`gh repo clone <owner/repo> <folder> -- --depth 1`",
+      "the path of that checkout",
     ]) {
       expect(brief).toContain(phrase);
     }
