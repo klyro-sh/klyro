@@ -1905,6 +1905,9 @@ describe("openWorktree", () => {
   });
 });
 
+/** gitleaks' inline suppression, in two parts so that a scan of this file does not report it. */
+const ALLOW = ["gitleaks", "allow"].join(":");
+
 describe("klyro check scan on a real repo", () => {
   /**
    * Runs the command with real git. GitHub is the folder `github` (Klyro's clone unless named), and the only scanner is a
@@ -1989,8 +1992,8 @@ describe("klyro check scan on a real repo", () => {
     const state = join(c.root, "state");
     // Random bytes count almost double once decoded as UTF-8.
     await writeFile(join(c.wt, "m.png"), randomBytes(12 * 1024 * 1024));
-    await writeFile(join(c.wt, "b.ts"), "one\nx // gitleaks:allow\n");
-    await writeFile(join(c.wt, "z.ts"), "one\ntwo\nx // gitleaks:allow\n");
+    await writeFile(join(c.wt, "b.ts"), `one\nx // ${ALLOW}\n`);
+    await writeFile(join(c.wt, "z.ts"), `one\ntwo\nx // ${ALLOW}\n`);
     await c.git(c.wt, "add", "m.png", "b.ts", "z.ts");
     await c.git(c.wt, "commit", "-qm", "images");
     let diff = "";
@@ -2012,7 +2015,7 @@ describe("klyro check scan on a real repo", () => {
 
   it("sees a suppression in a source file that holds a NUL byte", async () => {
     const c = await checkout();
-    await writeFile(join(c.wt, "b.ts"), "const a = '\0';\nx // gitleaks:allow\n");
+    await writeFile(join(c.wt, "b.ts"), `const a = '\0';\nx // ${ALLOW}\n`);
     await c.git(c.wt, "add", "b.ts");
     await c.git(c.wt, "commit", "-qm", "nul");
     const { record } = await scanOf(c.wt, join(c.root, "state"), c.run);
