@@ -259,12 +259,41 @@ describe("klyro identity", () => {
     }
   });
 
-  it("prints a code and the local page, and says nothing takes it yet", async () => {
+  it("changes identity settings only outside a session, and says when a change takes effect", async () => {
+    for (const env of [{ KLYRO_ROLE: "" }, { KLYRO_SESSION: "x" }]) {
+      const k = await cli({ env });
+      const before = await readFile(k.paths.configFile, "utf8");
+      await expect(k.run("config", "set", "identity.signIn", "false")).rejects.toBeInstanceOf(Refusal);
+      await expect(k.run("config", "set", "identity", '{"signIn":false}')).rejects.toBeInstanceOf(Refusal);
+      expect(await readFile(k.paths.configFile, "utf8")).toBe(before);
+      // Every other key still goes through.
+      await k.run("config", "set", "maxWorkingSessions", "3");
+    }
+    const k = await cli();
+    await k.run("config", "set", "identity", '{"signIn":false}');
+    const on = await k.run("config", "set", "identity.signIn", "true");
+    expect(on.split("\n")).toEqual([
+      "identity.signIn = true",
+      "Takes effect within 5 seconds.",
+      "Before turning sign-in on, check the registered passkey is yours (Settings, Passkey); if not, klyro passkey remove first.",
+      expect.stringContaining("klyro inbox serve"),
+      "",
+    ]);
+    expect(await k.run("config", "set", "identity.signIn", "false")).toBe("identity.signIn = false\nTakes effect within 5 seconds.\n");
+  });
+
+  it("prints a code and the local page, and says when it works", async () => {
     const k = await cli();
     const out = await k.run("identity", "code");
     expect(out).toMatch(/^Code: [A-Z2-9]{5}-[A-Z2-9]{5}$/m);
     expect(out).toContain("http://localhost:6767/now");
-    expect(out).toContain("#209");
+    expect(out).toContain("#211");
+    expect(out).not.toContain("#209");
+    expect(out).toContain("only once");
+    await k.run("config", "set", "identity.signIn", "true");
+    const on = await k.run("identity", "code");
+    expect(on).toContain("#211");
+    expect(on).not.toContain("only once");
   });
 
   it("reset empties both stores, leaves the passkey alone, and prints a new code", async () => {

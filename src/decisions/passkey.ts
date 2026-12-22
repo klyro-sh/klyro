@@ -366,6 +366,9 @@ interface SigningKey {
   readonly transports?: readonly string[] | undefined;
 }
 
+/** Why the localhost page gives no options for a first passkey once one is registered. */
+export const PASSKEY_REGISTERED = "a passkey is already registered; replace it in Settings, or remove it with `klyro passkey remove` in a terminal";
+
 export interface SignerDeps {
   readonly clock: Clock;
   /**
@@ -442,7 +445,7 @@ export class Signer {
    */
   async registrationOptions(options: { readonly codeTaken?: boolean } = {}): Promise<PublicKeyCredentialCreationOptionsJSON> {
     const existing = await this.keys();
-    if (this.local && existing.length > 0) throw new SignatureError("a passkey is already registered; replace it in Settings, or remove it with `klyro passkey remove` in a terminal");
+    if (this.local && existing.length > 0) throw new SignatureError(PASSKEY_REGISTERED);
     if (!this.local && (await this.deps.remoteKeys?.list() ?? []).length >= MAX_REMOTE_KEYS) {
       throw new SignatureError(`at most ${MAX_REMOTE_KEYS} remote passkeys; remove one on Klyro's local Settings page first`);
     }
@@ -493,7 +496,7 @@ export class Signer {
     response: RegistrationResponseJSON,
     { label = "remote passkey", only }: { readonly label?: string; readonly only?: readonly RegistrationChallenge[] } = {},
   ): Promise<{ id: string; codeTaken: boolean; replaced?: string }> {
-    const challenge = clientChallenge(response.response.clientDataJSON);
+    const challenge = clientChallenge(response.response?.clientDataJSON);
     const issued = this.take(challenge, "register");
     const replacing = issued.kind === "register" && issued.replace === true;
     const codeTaken = issued.kind === "register" && issued.codeTaken === true;
@@ -558,7 +561,7 @@ export class Signer {
   /** Checks a sign-in assertion against a challenge issued for sign-in on this page; returns the key that signed. */
   verifySignIn(assertion: AuthenticationResponseJSON): Promise<{ credentialId: string }> {
     return this.serial(async () => {
-      const challenge = clientChallenge(assertion.response.clientDataJSON);
+      const challenge = clientChallenge(assertion.response?.clientDataJSON);
       const issued = this.take(challenge, "sign-in");
       if (issued.kind !== "sign-in") throw new SignatureError("that challenge was not issued for sign-in");
       const key = await this.keyFor(assertion);
@@ -810,9 +813,10 @@ export class Signer {
   }
 }
 
-function clientChallenge(clientDataJSON: string): string {
+/** The challenge a browser's response answers; a response without one, or with no client data at all, is a SignatureError. */
+function clientChallenge(clientDataJSON: string | undefined): string {
   try {
-    const data = JSON.parse(Buffer.from(clientDataJSON, "base64url").toString("utf8")) as { challenge?: unknown };
+    const data = JSON.parse(Buffer.from(clientDataJSON ?? "", "base64url").toString("utf8")) as { challenge?: unknown };
     if (typeof data.challenge === "string") return data.challenge;
   } catch {
     // reported below

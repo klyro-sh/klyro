@@ -9,8 +9,7 @@ import { withLock } from "../lock.js";
 
 /**
  * Sign-in state for the web app (SPEC "Identity"): the devices that signed in
- * with the owner's passkey, and the sessions they hold. Nothing reads it yet;
- * the gate that does lands with the `identity.signIn` switch.
+ * with the owner's passkey, and the sessions they hold.
  *
  * Both files live in `<state>/identity/`, owner-only, and change only under
  * their own lock. A session token is shown once and stored only as its

@@ -43,6 +43,7 @@ import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "./runtimes/index.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
+import type { SignInConfig } from "./web/server.js";
 import { WebViews } from "./web/views.js";
 import { SessionTerminals, type SessionTerminalsDeps } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
@@ -439,6 +440,48 @@ export const NO_SIGN_IN_CODE = "no sign-in code is waiting; run `klyro identity 
 /** The sign-in devices and sessions in `<state>/identity/`. */
 export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">): IdentityStore {
   return new IdentityStore(deps.paths.stateDir, deps.clock ?? systemClock);
+}
+
+/** How long `signInConfig` answers from its last read. */
+const SIGN_IN_REREAD_MS = 5_000;
+
+/**
+ * Whether the localhost page needs sign-in and remote access is on, read from
+ * config.json at most every 5 seconds, so a change needs no restart. It fails
+ * closed: a read that fails keeps the last values, and with none yet sign-in
+ * counts as on. A missing file means the defaults only at the first read or
+ * while sign-in was off; otherwise deleting it would turn sign-in off.
+ */
+export function signInConfig(deps: { readonly paths: Pick<KlyroPaths, "configFile">; readonly clock?: Clock }, load: typeof loadConfig = loadConfig): SignInConfig {
+  const clock = deps.clock ?? systemClock;
+  let last: { readonly signIn: boolean; readonly remote: boolean } | undefined;
+  let readAt: number | undefined;
+  let reading: Promise<void> | undefined;
+  const read = async (): Promise<void> => {
+    const at = clock.now();
+    try {
+      const { config, exists } = await load(deps.paths.configFile);
+      if (exists || readAt === undefined || last?.signIn === false) last = { signIn: config.identity.signIn, remote: config.remote.enabled };
+    } catch {
+      // The last values stand; `klyro doctor` reports the config.
+    }
+    readAt = at;
+  };
+  const fresh = async () => {
+    const now = clock.now();
+    // A clock that went back says nothing about the last read's age.
+    if (reading !== undefined || readAt === undefined || now < readAt || now - readAt >= SIGN_IN_REREAD_MS) {
+      reading ??= read().finally(() => {
+        reading = undefined;
+      });
+      await reading;
+    }
+    return last;
+  };
+  return {
+    signInOn: async () => (await fresh())?.signIn ?? true,
+    remoteOn: async () => (await fresh())?.remote ?? false,
+  };
 }
 
 /** One-time codes from `klyro identity code`, in `<state>/identity/enroll.json`. */

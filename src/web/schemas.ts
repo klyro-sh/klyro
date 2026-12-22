@@ -392,7 +392,31 @@ export const promptBody = z
 export const promptResult = z
   .strictObject({ command: z.string(), added: z.number().int(), removed: z.number().int(), roles: rolesSchema })
   .meta({ id: "PromptResult" });
-export const registeredSchema = z.strictObject({ registered: z.literal(true) }).meta({ id: "PasskeyRegistered" });
+/** While sign-in is on, a first passkey on the localhost page is signed in at once: `token` and `expiresAt`. */
+export const registeredSchema = z
+  .strictObject({ registered: z.literal(true), token: z.string().optional(), expiresAt: iso.optional() })
+  .meta({ id: "PasskeyRegistered" });
+
+// ---- sign-in on the localhost page (SPEC "Identity") ----
+
+export const identitySchema = z
+  .strictObject({
+    /** Whether the localhost page needs sign-in (`identity.signIn`). */
+    signIn: z.boolean(),
+    /** Whether a local passkey is registered; false too when its file cannot be read. */
+    passkey: z.boolean(),
+    /** Whether this request's bearer token is a live session. */
+    signedIn: z.boolean(),
+    recovery: z.string().describe("How to get back in without a passkey this page knows"),
+    warning: z.string().optional().describe("Set while remote access leaves a way around sign-in"),
+  })
+  .meta({ id: "Identity" });
+/** `code` is the one-time code from `klyro identity code`, for a passkey with no device record. */
+export const signInBody = z.strictObject({ assertion: webauthnResponse, code: z.string().max(40).optional() }).meta({ id: "SignInRequest" });
+export const signedInSchema = z
+  .strictObject({ token: z.string().describe("Sent as `Authorization: Bearer <token>`; shown once"), expiresAt: iso })
+  .meta({ id: "SignedIn" });
+export const signedOutSchema = z.strictObject({ signedOut: z.literal(true) }).meta({ id: "SignedOut" });
 
 /** One setting's help (src/web/shared-settings-help.ts). */
 const settingHelpSchema = z

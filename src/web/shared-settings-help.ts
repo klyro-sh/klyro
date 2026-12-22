@@ -604,6 +604,23 @@ const CONFIG_HELP: SettingsHelp = {
     related: ["remote.enabled"],
   },
 
+  // ---- Sign-in ----
+  "identity.signIn": {
+    title: "Passkey sign-in",
+    what: "Asks for your passkey on the localhost page: without a signed-in session, every API call and the web terminal are refused.",
+    when: "Turn it on so a program that can reach the port, such as a Klyro session, cannot act as you.",
+    default: "false: the localhost page asks for no sign-in.",
+    options: onOff("The localhost page needs a passkey sign-in.", "Any local program that can reach the port is trusted."),
+    risk: "high",
+    confirm: {
+      value: true,
+      text: "Check first that the registered passkey is yours. The page stops working until its sign-in screen (#211) lands; klyro config set identity.signIn false undoes it. Streams and terminals already open stay open until klyro inbox serve restarts. Turn sign-in on?",
+    },
+    takesEffect: "now",
+    source: "src/context.ts",
+    related: ["remote.enabled"],
+  },
+
   // ---- Quality gate ----
   "qualityGate.requiredScanners": {
     title: "Required scanners",

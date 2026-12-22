@@ -4,7 +4,7 @@ import { PassThrough } from "node:stream";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import { sessionTerminals } from "../src/context.js";
+import { identityCodes, sessionTerminals } from "../src/context.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
@@ -327,9 +327,18 @@ async function setup(options: SetupOptions = {}) {
   return { dir, clock, terminal, tmux, runs, timers, delays, inbox, passkeys, remoteKeys, settings, views, uiDir };
 }
 
+/** The localhost server's sign-in wiring, with sign-in off. */
+function signInOff(dir: string, clock: FakeClock) {
+  return {
+    identity: new IdentityStore(dir, clock),
+    identityCodes: new EnrollmentStore(join(dir, "identity", "enroll.json"), clock),
+    signInConfig: { signInOn: async () => false, remoteOn: async () => false },
+  };
+}
+
 async function local(options: SetupOptions = {}) {
   const s = await setup(options);
-  const server = await startInboxServer({ inbox: s.inbox, passkeys: s.passkeys, clock: s.clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal: s.terminal });
+  const server = await startInboxServer({ ...signInOff(s.dir, s.clock), inbox: s.inbox, passkeys: s.passkeys, clock: s.clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal: s.terminal });
   inboxServers.push(server);
   const origin = `http://localhost:${server.port}`;
   return { ...s, server, origin };
@@ -795,25 +804,52 @@ describe("gated web terminal", () => {
         { signInOn: async () => true, spawn: tmux.spawn, after: () => () => {} },
       );
       const s = await setup();
-      const server = await startInboxServer({ inbox: s.inbox, passkeys: s.passkeys, clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal });
+      const identity = new IdentityStore(paths.stateDir, clock);
+      const server = await startInboxServer({
+        inbox: s.inbox, passkeys: s.passkeys, clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal,
+        identity,
+        identityCodes: identityCodes({ paths, clock }),
+        signInConfig: { signInOn: async () => true, remoteOn: async () => false },
+      });
       inboxServers.push(server);
       expect(server.port).not.toBe(6767); // inbox.port's default
       const origin = `http://localhost:${server.port}`;
       const signer = new Signer({ passkeys: s.passkeys, clock, origin });
-      await signer.register(new SoftAuthenticator(origin).register(await signer.registrationOptions()) as never);
+      const key = new SoftAuthenticator(origin);
+      await signer.register(key.register(await signer.registrationOptions()) as never);
       const passkey = await s.passkeys.read();
       if (passkey === undefined) throw new Error("no passkey");
-      const identity = new IdentityStore(paths.stateDir, clock);
       const device = await identity.addDevice({ kind: "local-browser", label: "Safari", credentialId: passkey.id, publicKey: passkey.publicKey });
       const tokenFor = async (page: string) => (await identity.startSession(device.id, page)).token;
       const dial = (host = `localhost:${server.port}`) => open(server.port, `/api/v1/sessions/${SESSION}/terminal`, { Host: host, Origin: `http://${host}` });
-      return { server, origin, tmux, tokenFor, dial };
+      /** Signs in on the page's own routes, as its sign-in screen will. */
+      const signIn = async (): Promise<string> => {
+        const post = async (path: string, body: unknown) => {
+          const answer = await fetch(`${origin}/api/v1${path}`, { method: "POST", headers: { "X-Klyro": "1", Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+          expect(answer.status, path).toBe(200);
+          return (await answer.json()) as Record<string, string>;
+        };
+        const options = await post("/signin/options", {});
+        return (await post("/signin", { assertion: key.sign(options as { challenge: string }) })).token ?? "";
+      };
+      return { server, origin, tmux, tokenFor, dial, signIn };
     }
 
     it("attaches for this page's own token", async () => {
       const { origin, tmux, tokenFor, dial } = await real();
       const t = await dial();
       t.ws.send(hello(await tokenFor(origin)));
+      await t.next(1);
+      expect(t.messages[0]?.text).toContain("old 2");
+      expect(tmux.spawned).toHaveLength(1);
+      t.ws.close();
+    });
+
+    it("attaches for a token from /signin", async () => {
+      const { tmux, dial, signIn } = await real();
+      const token = await signIn();
+      const t = await dial();
+      t.ws.send(hello(token));
       await t.next(1);
       expect(t.messages[0]?.text).toContain("old 2");
       expect(tmux.spawned).toHaveLength(1);
@@ -870,7 +906,7 @@ describe("web terminal over Tailscale", () => {
     // With remote.full on, the localhost server runs beside it and hands over its handlers of the local-only routes.
     let localServer: RunningInboxServer | undefined;
     if (options.full === true) {
-      localServer = await startInboxServer({ inbox: s.inbox, passkeys: s.passkeys, clock: s.clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal: s.terminal });
+      localServer = await startInboxServer({ ...signInOff(s.dir, s.clock), inbox: s.inbox, passkeys: s.passkeys, clock: s.clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal: s.terminal });
       inboxServers.push(localServer);
     }
     const httpsPort = options.full === true ? 8443 : 443;
