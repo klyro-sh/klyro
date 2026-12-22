@@ -45,6 +45,7 @@ const BEFORE = "2026-12-20T09:00:00Z";
 const APPROVED_AT = "2026-12-20T10:00:00Z";
 const AFTER = "2026-12-20T11:00:00Z";
 const SKIPPED = "review: klyro-worker-bee already approved aaaaaaa, so this run skips the review.";
+const NOT_STANDING = "review: klyro-worker-bee has no approval of aaaaaaa that still stands, so the review runs.";
 
 const approvalBody = (sha: string): string =>
   `<!-- zuke-ai-decision:APPROVE -->\n✅ Zuke AI review (security review, generic review) passed on \`${sha}\` with no open findings.`;
@@ -163,9 +164,9 @@ describe("needsReview", () => {
     ["an approval by a person called klyro-worker-bee", [review({ author: { __typename: "User", login: "klyro-worker-bee" } })]],
     ["an approval by github-actions", [review({ author: { __typename: "Bot", login: "github-actions" } })]],
     ["an approval by a deleted account", [review({ author: null })]],
-  ])("reviews with %s", async (_name, reviews) => {
+  ])("reviews with %s, and says so in one line", async (_name, reviews) => {
     expect(await decide(await environment(), answering(answer({ reviews })))).toBe(true);
-    expect(lines).toEqual([]);
+    expect(lines).toEqual([NOT_STANDING]);
   });
 
   // The query asks only whether a base change exists, not when, so one before the approval and one after it look the same.
@@ -258,7 +259,29 @@ describe("needsReview", () => {
     };
     expect(await decide(await environment(), answering(answer(pull)))).toBe(false);
     expect(await decide(await environment(), answering(answer({ ...pull, timeline: ["BASE_REF_CHANGED_EVENT"] })))).toBe(true);
-    expect(lines).toEqual([SKIPPED]);
+    expect(lines).toEqual([SKIPPED, NOT_STANDING]);
+  });
+
+  it("matches the approval the installed @zuke/ai writes, so an update that rewords it fails here", async () => {
+    // The package exports neither text, so its files are loaded by path.
+    const file = (name: string): string => new URL(`../node_modules/@zuke/ai/src/${name}`, import.meta.url).href;
+    const { settle } = (await import(file("approval.js"))) as {
+      settle(decision: unknown, requestChanges: boolean, names: string[], reviews: unknown, doFetch: unknown): Promise<string | undefined>;
+    };
+    const { pullReviewMarker } = (await import(file("hosts/github_pull_reviews.js"))) as { pullReviewMarker(event: string): string };
+    const bodies: string[] = [];
+    const host = {
+      staleApprovalRisk: async () => undefined,
+      approve: async (_sha: string, body: string) => {
+        bodies.push(body);
+        return "posted";
+      },
+      head: async () => ({ sha: HEAD }),
+    };
+    await settle({ kind: "approve", head: HEAD, base: "main" }, true, ["security review", "generic review"], host, undefined);
+    expect(bodies).toHaveLength(1);
+    const reviews = [review({ body: `${pullReviewMarker("APPROVE")}\n${bodies[0]}` })];
+    expect(await decide(await environment(), answering(answer({ reviews })))).toBe(false);
   });
 });
 

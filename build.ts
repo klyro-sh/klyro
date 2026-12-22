@@ -127,6 +127,7 @@ function approvalStands(pull: ReviewedPull, head: string): boolean {
   // the new head; only the body still names the commit that was reviewed.
   // The texts are those of @zuke/ai 2.19.1 (src/approval.js, src/hosts/github_pull_reviews.js):
   // when a release rewords them, nothing matches and every run reviews until this follows.
+  // test/review-skip.test.ts reads them from the installed package, so such an update fails the tests.
   if (!newest.body.startsWith("<!-- zuke-ai-decision:APPROVE -->") || !newest.body.includes(`passed on \`${head}\``)) return false;
   const approvedAt = newest.submittedAt;
   // GitHub's times are whole seconds, so a comment in the approval's own second counts as newer.
@@ -178,7 +179,10 @@ export async function needsReview(env: (name: string) => string | undefined, req
       signal: AbortSignal.timeout(15_000),
     });
     if (response.status !== 200) throw new Error("unexpected status");
-    if (!approvalStands(ReviewState.parse(await response.json()).data.repository.pullRequest, head)) return true;
+    if (!approvalStands(ReviewState.parse(await response.json()).data.repository.pullRequest, head)) {
+      console.log(`review: ${REVIEW_APP} has no approval of ${head.slice(0, 7)} that still stands, so the review runs.`);
+      return true;
+    }
   } catch {
     console.log("review: cannot read the pull request's reviews and comments from GitHub, so the review runs.");
     return true;
