@@ -343,7 +343,7 @@ describe("Signer.register, restricted to kinds of challenge", () => {
       const { signer, response, saved } = await answering(kind);
       const before = await saved();
       expect(before === undefined, kind).toBe(kind !== "replacement");
-      const registering = signer.register(response, undefined, only);
+      const registering = signer.register(response, only !== undefined ? { only } : {});
       if (only === undefined || (kind !== "plain" && only.includes(kind))) {
         const { id, codeTaken, replaced } = await registering;
         expect(JSON.parse((await saved()) ?? "{}"), kind).toMatchObject({ id });

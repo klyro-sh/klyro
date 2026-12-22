@@ -87,8 +87,8 @@ export class SessionTerminals {
     const host = (req.headers.host ?? "").toLowerCase();
     if (host !== `localhost:${port}` && host !== `127.0.0.1:${port}`) return refuseUpgrade(socket, 421, "this server answers only as localhost");
     if (req.headers.origin !== `http://${host}`) return refuseUpgrade(socket, 403, "a terminal opens only from Klyro's own page");
-    socket.on("error", ignoreError);
-    return this.attach(req, socket, head, `http://${host}`, await this.signInNeeded());
+    surviveReset(socket);
+    return this.attach(req, socket, head, `http://${host}`, { gated: await this.signInNeeded() });
   }
 
   /** Fails closed: when nobody can say whether sign-in is on, the terminal needs it. */
@@ -108,10 +108,10 @@ export class SessionTerminals {
    * MAX_TERMINALS. `base` is the page's origin, to read the request's path.
    * With `gated`, its first message must hold a token `authorize` accepts.
    */
-  async attach(req: IncomingMessage, socket: Duplex, head: Buffer, base: string, gated: boolean): Promise<void> {
+  async attach(req: IncomingMessage, socket: Duplex, head: Buffer, base: string, { gated }: { readonly gated: boolean }): Promise<void> {
+    surviveReset(socket);
     // Gone while its listener checked it: its "close" has passed, so a slot taken now would never be freed.
     if (socket.destroyed) return;
-    socket.on("error", ignoreError);
     const url = new URL(req.url ?? "/", base);
     const path = apiPath(url.pathname);
     const match = path === undefined ? undefined : matchRoute("GET", path);
@@ -253,8 +253,12 @@ export class SessionTerminals {
   }
 }
 
-/** On a raw socket until the WebSocket takes it over: a connection reset while an upgrade waits must not end the process. */
 function ignoreError(): void {}
+
+/** Keeps a connection reset from ending the process while an upgrade waits, until the WebSocket takes the socket over. Called again, it still leaves one listener. */
+function surviveReset(socket: Duplex): void {
+  socket.off("error", ignoreError).on("error", ignoreError);
+}
 
 function toBuffer(data: RawData): Buffer {
   return Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);

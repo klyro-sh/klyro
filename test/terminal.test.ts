@@ -760,7 +760,7 @@ describe("gated web terminal", () => {
     const near = new PassThrough();
     void second.terminal.upgrade(upgradeRequest(), near, Buffer.alloc(0), 6767);
     const far = new PassThrough();
-    void second.terminal.attach(upgradeRequest(), far, Buffer.alloc(0), "https://mac.tail1234.ts.net", false);
+    void second.terminal.attach(upgradeRequest(), far, Buffer.alloc(0), "https://mac.tail1234.ts.net", { gated: false });
     while (reads < 2) await tick();
     expect(() => near.emit("error", reset)).not.toThrow();
     expect(() => far.emit("error", reset)).not.toThrow();

@@ -487,7 +487,10 @@ export class Signer {
    * after a replacement, the id of the local passkey it replaced. With `only`,
    * a challenge of any other kind is refused before anything is checked or saved.
    */
-  async register(response: RegistrationResponseJSON, label = "remote passkey", only?: readonly RegistrationChallenge[]): Promise<{ id: string; codeTaken: boolean; replaced?: string }> {
+  async register(
+    response: RegistrationResponseJSON,
+    { label = "remote passkey", only }: { readonly label?: string; readonly only?: readonly RegistrationChallenge[] } = {},
+  ): Promise<{ id: string; codeTaken: boolean; replaced?: string }> {
     const challenge = clientChallenge(response.response.clientDataJSON);
     const issued = this.take(challenge, "register");
     const replacing = issued.kind === "register" && issued.replace === true;
