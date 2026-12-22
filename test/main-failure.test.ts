@@ -61,6 +61,7 @@ describe("reportMainFailure", () => {
     const text = argv.join(" ");
     expect(text).toContain("CI failed on main: macos, web, scan");
     expect(text).toContain("klyro:new");
+    expect(text).toContain("klyro:urgent");
     expect(argv[argv.indexOf("--parent") + 1]).toBe("14");
     expect(text).toContain("[macos](https://github.com/job/macos): failed");
     expect(text).toContain("[web](https://github.com/job/web): cancelled while it ran, most likely a timeout");

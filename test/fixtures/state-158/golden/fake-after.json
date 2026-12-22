@@ -132,6 +132,7 @@
         "klyro:ready",
         "klyro:review",
         "klyro:track",
+        "klyro:urgent",
         "klyro:working"
       ]
     ]

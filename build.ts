@@ -303,7 +303,7 @@ export async function reportMainFailure(env: (name: string) => string | undefine
     s
       .repo(repo)
       .title(`${MAIN_FAILURE_TITLE}: ${failed.map((job) => job.name).join(", ")}`)
-      .label("klyro:new")
+      .label("klyro:new", "klyro:urgent")
       .parent(MAIN_FAILURE_TRACK)
       .body(body),
   );

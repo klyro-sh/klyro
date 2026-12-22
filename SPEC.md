@@ -900,7 +900,7 @@ Input from GitHub reaches sessions as text (issues, review comments, dependencie
 - Vitest for tests. No test calls the real GitHub API or the owner's account; a fake client covers it.
 - No real sleeps in tests; use a fake clock.
 - One package, one `klyro` binary.
-- The whole build runs through Zuke (`build.ts`, run with `./zuke`). CI is generated from the build and runs the same full check on Ubuntu, and, on `main` only, on macOS once Ubuntu passes. GitHub is short of macOS runners, so a pull request's macOS check is skipped, which the `main` ruleset counts as passed. When a job fails or times out on `main`, CI's `reportFailure` job opens an issue labelled `klyro:new` as a sub-issue of klyro-sh/klyro#14, or comments on the one still open; a job that never got a runner is not reported, and the next merge tests its code again. There are no npm scripts.
+- The whole build runs through Zuke (`build.ts`, run with `./zuke`). CI is generated from the build and runs the same full check on Ubuntu, and, on `main` only, on macOS once Ubuntu passes. GitHub is short of macOS runners, so a pull request's macOS check is skipped, which the `main` ruleset counts as passed. When a job fails or times out on `main`, CI's `reportFailure` job opens an issue labelled `klyro:new` and `klyro:urgent` as a sub-issue of klyro-sh/klyro#14, or comments on the one still open; a job that never got a runner is not reported, and the next merge tests its code again. There are no npm scripts.
 - Cryptography follows `docs/security/crypto-policy.md`, and `test/crypto-policy.test.ts` enforces it.
 
 ## Build plan
