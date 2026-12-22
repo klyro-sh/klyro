@@ -1,4 +1,4 @@
-import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help.js";
+import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, SETTINGS_HELP } from "../../../../src/web/shared-settings-help.js";
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -53,8 +53,7 @@ function invalidAppId(value: string): string | undefined {
   if (value === "null") return undefined;
   const id = jsonNumber(value);
   if (!Number.isSafeInteger(id) || id < 1) return "Must be a whole number, 1 or more.";
-  // GitHub Actions' own App (GITHUB_ACTIONS_APP_ID in src/config.ts).
-  return id === 15368 ? "must be your own Klyro GitHub App's id, not GitHub Actions' (15368)" : undefined;
+  return id === GITHUB_ACTIONS_APP_ID ? GITHUB_ACTIONS_APP_REFUSED : undefined;
 }
 
 /** The message for a new item of a list setting; undefined when it is fine. Only a folder is checked more strictly than src/config.ts does. */

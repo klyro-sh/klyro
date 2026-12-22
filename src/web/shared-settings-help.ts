@@ -14,6 +14,11 @@
 
 import type { SwitchKey } from "./shared.js";
 
+/** The numeric id of the GitHub Actions App, whose check runs any workflow in a PR can create. */
+export const GITHUB_ACTIONS_APP_ID = 15368;
+/** The refusal of that id, from the schema and on the Settings page. */
+export const GITHUB_ACTIONS_APP_REFUSED = `must be your own Klyro GitHub App's id, not GitHub Actions' (${GITHUB_ACTIONS_APP_ID})`;
+
 /** "high": a change weakens a safety check or opens a way in, so the owner is asked once more. */
 export type SettingRisk = "low" | "high";
 
