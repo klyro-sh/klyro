@@ -1,10 +1,11 @@
 import type { Env } from "./paths.js";
 import { Refusal } from "./refusal.js";
 
-/** Why each of the owner's four commands is refused in a session. The guard (src/plugin/hooks.ts) refuses the calls with the same texts. */
+/** Why each of the owner's commands is refused in a session. The guard (src/plugin/hooks.ts) refuses the calls with the same texts. */
 export const TRACK_SET_OWNER_ONLY = "Only the owner changes a track switch, in a terminal or on the Settings page; a Klyro session never does.";
 export const TRACK_REMOVE_OWNER_ONLY = "Only the owner removes a track, in a terminal or on the web page; a Klyro session never does.";
 export const DECISION_ANSWER_OWNER_ONLY = "Only the owner answers decisions, in a terminal or on the inbox page; a Klyro session never does.";
+export const GATE_OWNER_ONLY = "Only the owner changes a gate, in a terminal or on the Settings page; a Klyro session never does.";
 export const APPROVE_MERGE_OWNER_ONLY = "Only the owner approves a merge, in a terminal or on the inbox page; a Klyro session never does.";
 
 /**

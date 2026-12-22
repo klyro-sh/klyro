@@ -53,8 +53,8 @@ You deliver one ticket as one pull request. The ticket and your worktree are in 
 
 When the brief says `ships: none`, the ticket changes no files in a repo (an investigation, a data fix). Open no PR and skip sections 3 to 7:
 
-1. Write the result to a plainly named file in the top folder of your worktree (`result.md`, not `notes/result.md`): what was done, the evidence, and one line per `## Acceptance` item. Never put a token or key in it.
-2. Run `klyro worker report --file <file>` as its own command, from the top folder of your worktree. It posts the file as the ticket's result comment and moves the ticket from working to review; the owner accepts it in the inbox.
+1. Write the result to a plainly named file in the top folder of your worktree (`result.md`, not `notes/result.md`): what was done, the evidence, and a `## Acceptance` section with one line per item of the brief's `## Acceptance`, in order, nested items included, as `- PASS <n>: <item text>` or `- FAIL <n>: <item text>`. Copy `<n>` and the item text from `klyro brief show <ticket> --acceptance`. Mark an item PASS only when the result shows it. Never put a token or key in it.
+2. Run `klyro worker report --file <file>` as its own command, from the top folder of your worktree. It posts the file as the ticket's result comment and moves the ticket from working to review; the owner accepts it in the inbox. If the line says the list does not pass because an item is missing, miscopied or listed twice, or the section is missing or repeated, keep the file, correct it, and ask with `klyro worker ask` to have the ticket set back to working. End your turn without `RESULT REPORTED`. When the ticket is working again, run step 2 again. If the only reason is an item marked FAIL and that is true, go on to step 3.
 3. Delete the file, then write `RESULT REPORTED: <comment link>` as the first line of your message and end your turn.
 
 If the work turns out to need a code change, ask the manager with `klyro worker ask`. If the manager sets the ticket back to working, report again: the newest result counts. To mention the result marker in other text, write it as `klyro result`.

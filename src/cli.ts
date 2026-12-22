@@ -40,7 +40,7 @@ import { autoUpdateTick, recordRun, type RunRecord, runRecordFor } from "./autou
 import { CLONE_ROOT } from "./root.js";
 import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
-import { refuseInSession } from "./owner-only.js";
+import { GATE_OWNER_ONLY, refuseInSession } from "./owner-only.js";
 
 const SIGN_IN_OWNER_ONLY = "Only the owner changes sign-in to Klyro's web app, in a terminal or on the Settings page; a Klyro session never does.";
 const OPEN_STREAMS_STAY = "Streams and terminals already open stay open until `klyro inbox serve` restarts.";
@@ -160,6 +160,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
     .command("set <key> <value>")
     .description("Change one setting; the value is read as JSON when it parses, else as text")
     .action(async (key: string, value: string) => {
+      if (key === "gates" || key.startsWith("gates.")) refuseInSession(deps.env, GATE_OWNER_ONLY);
       if (key === "identity" || key.startsWith("identity.")) refuseInSession(deps.env, SIGN_IN_OWNER_ONLY);
       const result = await settingsService(deps).setConfig(key, value, "cli");
       deps.out(`${key} = ${JSON.stringify(result.value)}\n`);

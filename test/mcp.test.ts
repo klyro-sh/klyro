@@ -22,7 +22,7 @@ import { parseBrief, renderBrief } from "../src/tickets/brief.js";
 import { type Ticket, type Track, whyNotStartable } from "../src/tickets/model.js";
 import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
-import { DEFAULT_SWITCHES, type TrackEntry } from "../src/tracks/registry.js";
+import { DEFAULT_GATE_SOURCES, DEFAULT_SWITCHES, type TrackEntry } from "../src/tracks/registry.js";
 import type { TrackService } from "../src/tracks/service.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -67,8 +67,8 @@ const TRACK: Track = {
 };
 
 const ENTRIES: TrackEntry[] = [
-  { ref: parseTicketRef("o/r#1"), addedAt: "2026-12-01T00:00:00.000Z", switches: DEFAULT_SWITCHES },
-  { ref: parseTicketRef("o/s#7"), addedAt: "2026-12-02T00:00:00.000Z", switches: { ...DEFAULT_SWITCHES, paused: true } },
+  { ref: parseTicketRef("o/r#1"), addedAt: "2026-12-01T00:00:00.000Z", switches: DEFAULT_SWITCHES, gateSources: DEFAULT_GATE_SOURCES },
+  { ref: parseTicketRef("o/s#7"), addedAt: "2026-12-02T00:00:00.000Z", switches: { ...DEFAULT_SWITCHES, paused: true }, gateSources: DEFAULT_GATE_SOURCES },
 ];
 
 type TrackReads = Pick<TrackService, "read" | "readTicket" | "readBrief">;

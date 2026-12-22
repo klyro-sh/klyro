@@ -4,7 +4,7 @@ import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/pro
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { parseConfig } from "../src/config.js";
+import { type KlyroConfig, parseConfig } from "../src/config.js";
 import { clerkScreens, createClerk } from "../src/context.js";
 import { EVENT_TYPES, EventBus, type KlyroEvent } from "../src/events/bus.js";
 import { createGitHubClient } from "../src/github/client.js";
@@ -44,6 +44,7 @@ import { SessionService, type SessionView } from "../src/sessions/service.js";
 import { briefHash, parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/brief.js";
 import { githubParts, parseGitHubRef } from "../src/github/refs.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef, ticketRepo } from "../src/refs.js";
+import { mergeRecordLine, unsignedAnswerDetail } from "../src/gates.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
 import { depLine, depLines, isDependencyFact, packageJsonPatch, shownDependencies } from "./dependency-fixtures.js";
@@ -73,6 +74,40 @@ const naming = (ref: string, ...files: string[]) => {
   return withBrief("", brief, briefHash(brief, parseTicketRef(ref)));
 };
 
+/** The CLI over a fake GitHub that has Klyro's labels, and folders of its own. An error comes back as its message. */
+async function cliWorld(run: NonNullable<Parameters<typeof buildProgram>[0]>["run"]) {
+  const gh = new FakeGitHub();
+  gh.repoLabels.set("o/r", new Set(["new", "ready", "working", "review", "held", "done", "track"].map((name) => `klyro:${name}`)));
+  const paths = await tempPaths();
+  const clock = new FakeClock();
+  const klyro = async (...args: string[]) => {
+    let output = "";
+    let failed = 0;
+    const program = buildProgram({
+      env: { GITHUB_TOKEN: "t" },
+      paths,
+      clock,
+      run,
+      out: (t: string) => {
+        output += t;
+      },
+      fail: () => {
+        failed += 1;
+      },
+      interactive: async () => 0,
+      github: { fetch: gh.fetch, throttle: false },
+    });
+    program.exitOverride();
+    try {
+      await program.parseAsync(["node", "klyro", ...args]);
+    } catch (error) {
+      return { output, failed: failed + 1, error: (error as Error).message };
+    }
+    return { output, failed, error: undefined };
+  };
+  return { gh, paths, clock, klyro };
+}
+
 /** A track o/r#1 with tickets o/r#2..; the labels Klyro needs already exist. */
 async function world(
   tickets: Record<string, string[]> = {},
@@ -87,6 +122,8 @@ async function world(
     screens?: ClerkDeps["screens"];
     /** Whether a role's runtime is signed in; without it, no login stall is resumed. */
     signedIn?: ClerkDeps["signedIn"];
+    /** The config's `gates`, over their defaults. */
+    gates?: Partial<KlyroConfig["gates"]>;
   } = {},
 ) {
   const gh = new FakeGitHub();
@@ -98,7 +135,8 @@ async function world(
   const dir = await tempDir();
   const clock = new FakeClock();
   const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false, onWarn: () => {} });
-  const registry = new TrackRegistry(join(dir, "tracks.json"));
+  const gates = { ...parseConfig({}).gates, ...options.gates };
+  const registry = new TrackRegistry(join(dir, "tracks.json"), undefined, async () => ({ ...gates }));
   await registry.add(parseTicketRef(TRACK), new Date(clock.now()));
   for (const [name, value] of Object.entries(switches)) await registry.setSwitch(parseTicketRef(TRACK), name, value);
   const tracks = new TrackService({
@@ -332,6 +370,7 @@ async function world(
     dir,
     clock,
     registry,
+    gates,
     clerk,
     state,
     inbox,
@@ -4473,8 +4512,8 @@ describe("clerk: the record of a merge that skipped a gate", () => {
   });
 
   /** One review ticket whose PR has settled: the next clerk run merges it, or asks about it. */
-  async function settled(switches: Record<string, string>, pull: Partial<FakePull> = {}, inbox = true) {
-    const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0", ...switches }, { inbox });
+  async function settled(switches: Record<string, string>, pull: Partial<FakePull> = {}, inbox = true, gates: Partial<KlyroConfig["gates"]> = {}) {
+    const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0", ...switches }, { inbox, gates });
     const fake = w.gh.addPull(PR, { closes: ["o/r#2"], ...pull });
     await w.clerk().run();
     w.clock.advance(SETTLE_MS);
@@ -4580,6 +4619,117 @@ describe("clerk: the record of a merge that skipped a gate", () => {
     await on.clerk().run();
     expect(on.gh.merges).toEqual([]);
     await expectNoRecord(on);
+  });
+
+  describe("with the config's gates", () => {
+    const GATES_AUTO = "Klyro: merged without owner approval: `gates.autoMerge` is on.";
+    const GATES_UNSIGNED = "Klyro: merged on an owner answer without a passkey signature: `gates.requireSignature` is off.";
+    const dependency = { files: [{ filename: "package.json", status: "modified", patch: "@@ -1 +1 @@\n-a\n+b" }] } as Partial<FakePull>;
+
+    it("names gates.autoMerge when it let the PR merge, and the track's switch when that did", async () => {
+      const w = await settled({}, {}, true, { autoMerge: true });
+      await w.clerk().run();
+      expect(w.gh.merges).toHaveLength(1);
+      expect(await w.inbox.store.list({})).toEqual([]);
+      await expectRecorded(w, GATES_AUTO);
+
+      const track = await settled({ autoMerge: "true" }, {}, true, { autoMerge: false });
+      await track.clerk().run();
+      expect(track.gh.merges).toHaveLength(1);
+      await expectRecorded(track, AUTO_LINE);
+    });
+
+    it("asks on a track that turned autoMerge off for itself", async () => {
+      const w = await settled({ autoMerge: "false" }, {}, true, { autoMerge: true });
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      expect((await w.inbox.store.get(w.id)).status).toBe("open");
+      await expectNoRecord(w);
+    });
+
+    it("still asks about a dependency file with gates.holdNewDependencies off, and records nothing for it", async () => {
+      const w = await settled({ autoMerge: "true" }, dependency, true, { holdNewDependencies: false });
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      expect((await w.inbox.store.get(w.id)).status).toBe("open");
+      await expectNoRecord(w);
+
+      const plain = await settled({ autoMerge: "true" }, {}, true, { holdNewDependencies: false });
+      await plain.clerk().run();
+      expect(plain.gh.merges).toHaveLength(1);
+      expect(await plain.inbox.store.list({})).toEqual([]);
+      await expectRecorded(plain, AUTO_LINE);
+    });
+
+    it("names neither the track nor gates for a source that is the default", () => {
+      expect(mergeRecordLine("autoMerge", "default")).toBe("Klyro: merged without owner approval: `autoMerge` is on.");
+      expect(unsignedAnswerDetail("d", "default")).toBe("d: answer accepted without a passkey signature: `requireSignature` is off.");
+    });
+
+    it("names gates.requireSignature for a merge on an unsigned answer, which a track that requires signatures refuses", async () => {
+      const w = await settled({}, {}, true, { requireSignature: false });
+      await w.clerk().run();
+      expect(await w.inbox.answer(w.id, { chosen: "merge", by: "cli" })).toMatchObject({ gateSkipped: true });
+      await w.clerk().run();
+      expect(w.gh.merges).toHaveLength(1);
+      expect(w.comments).toEqual([[PR, GATES_UNSIGNED]]);
+
+      const on = await settled({ requireSignature: "true" }, {}, true, { requireSignature: false });
+      await on.clerk().run();
+      await expect(on.inbox.answer(on.id, { chosen: "merge", by: "cli" })).rejects.toThrow(/answer it on the inbox page/);
+      // Written past the inbox's own refusal, as a hand edit would.
+      await on.inbox.store.answer(on.id, { chosen: "merge", note: "", by: "cli" });
+      await on.clerk().run();
+      expect(on.gh.merges).toEqual([]);
+      await expectNoRecord(on);
+    });
+
+    it.each([false, true])("waits for the next run when gates.requireSignature turns off during a run (answer already acted: %s)", async (acted) => {
+      const w = await settled({});
+      await w.clerk().run();
+      await w.inbox.store.answer(w.id, { chosen: "merge", note: "", by: "cli" });
+      if (acted) await w.inbox.store.acted(w.id, "merge");
+      const before = await w.inbox.store.get(w.id);
+      const read = w.clerkTracks.readBrief;
+      // The run has read the track's switches by the time it reads the brief.
+      w.clerkTracks.readBrief = async (ref) => {
+        w.gates.requireSignature = false;
+        return read(ref);
+      };
+      const report = await w.clerk().run();
+      expect(w.gates.requireSignature).toBe(false);
+      expect(w.gh.merges).toEqual([]);
+      expect(await w.inbox.store.list({})).toHaveLength(1);
+      expect(await w.inbox.store.get(w.id)).toEqual(before);
+      expect(report.notes.join("\n")).toContain("read again next run");
+
+      await w.clerk().run();
+      expect(w.gh.merges).toHaveLength(1);
+      expect(w.comments).toEqual([[PR, GATES_UNSIGNED]]);
+      expect((await w.inbox.store.get(w.id)).acted).toBeDefined();
+    });
+
+    it("merges on klyro ticket approve-merge with gates.requireSignature off, and refuses it on a track that requires signatures", async () => {
+      for (const own of [false, true]) {
+        const { gh, paths, clock, klyro } = await cliWorld(fakeRunner((name) => (name === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run);
+        gh.addIssue(TRACK, { labels: ["klyro:track"], subIssues: ["o/r#2"] });
+        gh.addIssue("o/r#2", { labels: ["klyro:review"], body: briefed("o/r#2") });
+        gh.addPull(PR, { closes: ["o/r#2"] });
+        await mkdir(paths.configDir, { recursive: true });
+        await writeFile(paths.configFile, JSON.stringify({ janitor: { enabled: false }, gates: { requireSignature: false } }));
+        const ok = async (...argv: string[]) => expect(await klyro(...argv), argv.join(" ")).toMatchObject({ failed: 0, error: undefined });
+        await ok("track", "add", TRACK);
+        if (own) await ok("track", "set", TRACK, "requireSignature", "true");
+        await ok("clerk");
+        clock.advance(SETTLE_MS);
+        if (own) expect((await klyro("ticket", "approve-merge", "o/r#2")).error).toMatch(/requires signed merge approvals/);
+        else await ok("ticket", "approve-merge", "o/r#2");
+        await ok("clerk");
+        const posted = gh.requests.filter((r) => r.method === "POST" && r.path === "/repos/o/r/issues/10/comments");
+        expect(gh.merges).toHaveLength(own ? 0 : 1);
+        expect(posted.map((r) => r.body)).toEqual(own ? [] : [{ body: GATES_UNSIGNED }]);
+      }
+    });
   });
 
   it("has the record on disk, unconfirmed and at the PR's head, when it calls GitHub to merge", async () => {
@@ -5611,43 +5761,13 @@ describe("runner CLI", () => {
 describe("runner CLI overlap hold", () => {
   /** A working o/r#2 naming src/a.ts (and o/r#5 naming src/b.ts when `two`), ready o/r#3 naming both, on o/r#1. */
   async function setup(two = false) {
-    const gh = new FakeGitHub();
-    for (const name of ["new", "ready", "working", "review", "held", "done", "track"]) {
-      gh.repoLabels.set("o/r", (gh.repoLabels.get("o/r") ?? new Set()).add(`klyro:${name}`));
-    }
-    const paths = await tempPaths();
-    const clock = new FakeClock();
+    const { gh, paths, clock, klyro } = await cliWorld(async () => ({ code: 127, stdout: "", stderr: "" }));
     const tickets = two ? ["o/r#2", "o/r#3", "o/r#5"] : ["o/r#2", "o/r#3"];
     gh.addIssue(TRACK, { labels: ["klyro:track"], subIssues: tickets });
     gh.addIssue("o/r#2", { labels: ["klyro:working"], body: naming("o/r#2", "src/a.ts") });
     gh.addIssue("o/r#3", { labels: ["klyro:ready"], body: naming("o/r#3", "src/a.ts", "src/b.ts") });
     if (two) gh.addIssue("o/r#5", { labels: ["klyro:working"], body: naming("o/r#5", "src/b.ts") });
     await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(clock.now()));
-    const klyro = async (...args: string[]) => {
-      let output = "";
-      let failed = 0;
-      const program = buildProgram({
-        env: { GITHUB_TOKEN: "t" },
-        paths,
-        clock,
-        run: async () => ({ code: 127, stdout: "", stderr: "" }),
-        out: (t: string) => {
-          output += t;
-        },
-        fail: () => {
-          failed += 1;
-        },
-        interactive: async () => 0,
-        github: { fetch: gh.fetch, throttle: false },
-      });
-      program.exitOverride();
-      try {
-        await program.parseAsync(["node", "klyro", ...args]);
-      } catch (error) {
-        return { output, failed: failed + 1, error: (error as Error).message };
-      }
-      return { output, failed, error: undefined };
-    };
     const events = () => new EventBus({ dir: join(paths.stateDir, "events"), clock }).read(parseTicketRef(TRACK));
     const addTrack = async (track: string) => new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(track), new Date(clock.now()));
     return { gh, klyro, events, addTrack };

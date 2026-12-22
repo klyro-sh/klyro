@@ -9,6 +9,7 @@ import { SessionRegistry } from "../src/sessions/registry.js";
 import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
 import { SessionService } from "../src/sessions/service.js";
 import { BRIEF_END, BRIEF_START, BriefError, BriefMarkerError, briefHash, extractBrief, numberedSteps, parseBrief, renderBrief, SECURITY_TEMPLATE, withBrief } from "../src/tickets/brief.js";
+import { checklistProblem } from "../src/tickets/result-checklist.js";
 import { parseReviewRecord, ReviewRecordError } from "../src/tickets/review.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
@@ -396,6 +397,8 @@ describe("brief lines", () => {
     expect(openPr).toContain("## Rollback");
     expect(listLines.some((line) => line.includes("ships: none") && line.includes("high"))).toBe(true);
     for (const text of ["ships: none", "klyro worker report --file", "RESULT REPORTED:"]) expect(worker).toContain(text);
+    const noPr = worker.slice(worker.indexOf("## No-PR tickets"), worker.indexOf("## 3. Open the PR"));
+    for (const text of ["- PASS <n>: <item text>", "- FAIL <n>: <item text>", "klyro brief show <ticket> --acceptance", "keep the file"]) expect(noPr).toContain(text);
     expect(await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8")).toContain("RESULT REPORTED:");
     const commands = await readFile(join(pluginDir(), "skills", "klyro", "SKILL.md"), "utf8");
     expect(commands.split("\n").some((line) => line.startsWith("|") && line.includes("klyro worker report"))).toBe(true);
@@ -700,6 +703,59 @@ describe("klyro brief", () => {
     gh.issue("o/r#2").body = gh.issue("o/r#2").body.replace("Make the thing.", "Make it on GitHub.");
     expect(await worker.klyro("brief", "show", "o/r#2", "--save")).toContain("brief changed after review");
     expect(await readdir(join(worker.paths.stateDir, "handoff", session))).toEqual([]);
+  });
+
+  it("prints the acceptance items alone with --acceptance, as a result's list copies them", async () => {
+    const gh = briefWorld();
+    const text = GOOD.replace("- it handles an empty\n  input as well", "  - nested\n- it handles an empty\n  input as well\n- [ ] a box\n1. numbered");
+    // Not reviewed: the plain command warns, this one prints only the items.
+    gh.issue("o/r#2").body = `${BRIEF_START}\n${text}\n${BRIEF_END}`;
+    const { klyro } = await cli(gh);
+    const out = await klyro("brief", "show", "o/r#2", "--acceptance");
+    expect(out).toBe("1: `x --y` prints Z\n2: nested\n3: it handles an empty input as well\n4: a box\n5: numbered\n");
+    const items = parseBrief(text).acceptance;
+    expect(out).toBe(items.map((item, i) => `${i + 1}: ${item}\n`).join(""));
+    const list = out.trimEnd().split("\n").map((line) => `- PASS ${line}`).join("\n");
+    expect(checklistProblem(`## Acceptance\n${list}`, items)).toBeUndefined();
+  });
+
+  it("refuses --acceptance with --json or --save before it reads or removes anything", async () => {
+    const gh = briefWorld();
+    gh.issue("o/r#2").body = `${BRIEF_START}\n${GOOD}\n${BRIEF_END}`;
+    const session = "klyro-worker-o-r-2-abc123";
+    const { klyro, paths } = await cli(gh, { GITHUB_TOKEN: "t", KLYRO_ROLE: "worker", KLYRO_SESSION: session, KLYRO_REF: "o/r#2" });
+    await new SessionRegistry(join(paths.stateDir, "sessions.json")).put({ name: session, role: "worker", ref: "o/r#2", cwd: "/wt/r/2", startedAt: "2026-07-01T10:00:00.000Z" });
+    await klyro("brief", "show", "o/r#2", "--save");
+    const file = join(paths.stateDir, "handoff", session, "brief-o-r-2.md");
+    const saved = await readFile(file, "utf8");
+    const before = gh.requests.length;
+    for (const extra of [["--json"], ["--save"], ["--json", "--save"]]) {
+      expect(await klyro("brief", "show", "o/r#2", "--acceptance", ...extra)).toBe("--acceptance goes with neither --json nor --save\n[failed]");
+    }
+    expect(gh.requests.length).toBe(before);
+    expect(await readFile(file, "utf8")).toBe(saved);
+  });
+
+  it("fails --acceptance on a missing or unreadable brief, and refuses a worker a stale or untrusted one", async () => {
+    const gh = briefWorld();
+    const manager = await cli(gh);
+    expect(await manager.klyro("brief", "show", "o/r#2", "--acceptance")).toBe("o/r#2 has no brief yet.\n[failed]");
+    gh.issue("o/r#2").body = `${BRIEF_START}\n${GOOD.replace("Make the thing.", "")}\n${BRIEF_END}`;
+    const broken = await manager.klyro("brief", "show", "o/r#2", "--acceptance");
+    expect(broken).toContain('"## Goal" is missing or empty');
+    expect(broken).not.toMatch(/^\d+: /m);
+    expect(broken.endsWith("[failed]")).toBe(true);
+
+    const reviewed = withBrief("", parseBrief(WRITABLE), briefHash(parseBrief(WRITABLE), parseTicketRef("o/r#2")));
+    const worker = await cli(gh, { GITHUB_TOKEN: "t", KLYRO_ROLE: "worker" });
+    gh.issue("o/r#2").body = reviewed;
+    expect(await worker.klyro("brief", "show", "o/r#2", "--acceptance")).toBe("1: `x --y` prints Z\n2: it handles an empty input as well\n");
+    const refused = "o/r#2: brief changed after review; ask your manager with `klyro worker ask` before going on.\n[failed]";
+    gh.issue("o/r#2").body = reviewed.replace("prints Z", "prints Q");
+    expect(await worker.klyro("brief", "show", "o/r#2", "--acceptance")).toBe(refused);
+    gh.issue("o/r#2").body = reviewed;
+    gh.issue("o/r#2").lastEditedBy = "mallory";
+    expect(await worker.klyro("brief", "show", "o/r#2", "--acceptance")).toBe(refused);
   });
 
   it("keeps a brief from before Security readable, and check says what its next write needs", async () => {

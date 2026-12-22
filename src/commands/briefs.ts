@@ -80,7 +80,12 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .description("Print a ticket's brief")
     .option("--json", "print the parsed brief as JSON")
     .option("--save", "inside a Klyro session: write what it would print to a file of the session's own, for helper agents that have no shell, and print that file's path")
-    .action(async (ticket: string, options: { json?: boolean; save?: boolean }) => {
+    .option("--acceptance", "print only the acceptance items, one `<n>: <item>` line each, to copy into a result's acceptance list")
+    .action(async (ticket: string, options: { json?: boolean; save?: boolean; acceptance?: boolean }) => {
+      if (options.acceptance === true && (options.json === true || options.save === true)) {
+        print("--acceptance goes with neither --json nor --save");
+        return io.fail();
+      }
       const ref = parseTicketRef(ticket);
       // Checked first: nothing is read for a call that cannot save.
       const session = options.save === true ? await savingSession(deps) : undefined;
@@ -103,6 +108,12 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       else if (result.text === undefined) {
         print(`${formatTicketRef(ref)} has no brief yet.`);
         return io.fail();
+      } else if (options.acceptance) {
+        if (result.brief === undefined) {
+          print(`${formatTicketRef(ref)}: ${result.problem}`);
+          return io.fail();
+        }
+        lines.push(...result.brief.acceptance.map((item, i) => `${i + 1}: ${item}`));
       } else {
         lines.push(result.brief !== undefined ? renderBrief(result.brief) : result.text);
         if (result.review !== undefined && result.review !== "current") lines.push(`\n! brief not reviewed${REVIEW_DETAIL[result.review]}`);

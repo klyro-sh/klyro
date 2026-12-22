@@ -20,7 +20,7 @@ import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
 import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
-import { DEFAULT_SWITCHES, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
+import { DEFAULT_SWITCHES, looserGates, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
 import {
   activityText,
@@ -315,7 +315,7 @@ export class WebViews {
         triage,
         runtimes,
       },
-      tracks: entries.map((entry) => ({ ref: formatTicketRef(entry.ref), switches: entry.switches })),
+      tracks: entries.map((entry) => ({ ref: formatTicketRef(entry.ref), switches: entry.switches, looser: looserGates(entry) })),
       log,
       defaults: { config: configDefaults(), switches: DEFAULT_SWITCHES },
     };

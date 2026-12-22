@@ -1,4 +1,5 @@
 import { FEED_CHANGES, type FeedChange } from "../../src/web/shared";
+import { authorization, refusedToken, storedToken } from "./session";
 
 /**
  * Live updates from the server's event stream (GET /api/events), shared by
@@ -122,10 +123,12 @@ function connect(): void {
 }
 
 async function read(own: AbortController): Promise<void> {
+  const token = storedToken();
   const response = await fetch("/api/events", {
-    headers: { "X-Klyro": "1", Accept: "text/event-stream", ...(lastId !== undefined ? { "Last-Event-ID": lastId } : {}) },
+    headers: { "X-Klyro": "1", ...authorization(token), Accept: "text/event-stream", ...(lastId !== undefined ? { "Last-Event-ID": lastId } : {}) },
     signal: own.signal,
   });
+  if (response.status === 401) refusedToken(token);
   if (!response.ok || response.body === null || !(response.headers.get("content-type") ?? "").startsWith("text/event-stream")) return;
   wait = FIRST_RETRY_MS;
   connected = true;

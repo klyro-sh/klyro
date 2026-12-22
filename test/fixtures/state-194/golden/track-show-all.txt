@@ -16,6 +16,11 @@
         "readyFloor": 2,
         "qualityGate": true,
         "holdNewDependencies": true
+      },
+      "gateSources": {
+        "autoMerge": "default",
+        "holdNewDependencies": "default",
+        "requireSignature": "default"
       }
     },
     "view": {
@@ -102,6 +107,11 @@
           "readyFloor": 2,
           "qualityGate": true,
           "holdNewDependencies": true
+        },
+        "gateSources": {
+          "autoMerge": "default",
+          "holdNewDependencies": "default",
+          "requireSignature": "default"
         }
       }
     }
@@ -123,6 +133,11 @@
         "readyFloor": 2,
         "qualityGate": true,
         "holdNewDependencies": true
+      },
+      "gateSources": {
+        "autoMerge": "default",
+        "holdNewDependencies": "default",
+        "requireSignature": "default"
       }
     },
     "error": "Zed/Gone#1 was not found, or this token cannot read it"

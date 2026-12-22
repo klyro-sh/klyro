@@ -12,7 +12,7 @@ import type { SessionRestore } from "../sessions/restore.js";
 import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
 import { type ChangeRef, changeIdentity, changeRepo, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketRepo, ticketRepoKey } from "../refs.js";
-import { DEFAULT_SWITCHES, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
+import { DEFAULT_SWITCHES, type GateSources, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
@@ -345,7 +345,7 @@ export class Clerk {
         state.tickets[formatTicketRef(ticket.ref).toLowerCase()] = { track: name, status: ticket.status, closed: ticket.closed, ciPending: false };
       }
       const save = () => (this.deps.dryRun === true ? Promise.resolve() : this.deps.state.write(state, this.deps.clock.now()));
-      const run = new TrackRun(this.deps, state, report, entry.ref, entry.switches, viewer, save);
+      const run = new TrackRun(this.deps, state, report, entry.ref, entry.switches, entry.gateSources, viewer, save);
       for (const ticket of view.track.tickets) {
         if (!needsClerk(ticket)) continue;
         if (low !== undefined && !withPull.has(formatTicketRef(ticket.ref).toLowerCase())) {
@@ -737,6 +737,8 @@ export class TrackRun {
     private readonly report: ClerkReport,
     private readonly track: TicketRef,
     private readonly switches: TrackSwitches,
+    /** Where each gate's value in `switches` comes from, for the records. */
+    private readonly gateSources: GateSources,
     private readonly viewer: string,
     /** Writes the clerk's state now, right after a change on GitHub it must not forget. */
     private readonly save: () => Promise<void>,
@@ -1368,6 +1370,11 @@ export class TrackRun {
           `${pr}: the answer to ${decision.posted.id} is not signed (${view.signature.state === "invalid" ? view.signature.why : "no signature"}); answer it again on the inbox page`,
         );
       } else if (chosen === "merge") {
+        if (view.signature.state !== "signed" && this.switches.requireSignature) {
+          // The inbox read a gate loosened after this run read it: the next run reads it again and records its source.
+          this.report.notes.push(`${pr}: the answer to ${decision.posted.id} is not signed, and requireSignature was on when this run started; read again next run`);
+          return undefined;
+        }
         // Marked before the merge: a merge that fails is tried again on the same answer.
         if (!this.dry && decision.acted === undefined) await inbox.store.acted(decision.posted.id, "merge");
         return view.signature.state === "signed" ? "signed" : "unsigned";
@@ -1781,7 +1788,7 @@ export class TrackRun {
     if (skipped !== undefined && !this.dry) {
       // Saved before the merge: a stop or a lost reply right after it must still leave the record.
       const records = (this.state.gateRecords ??= {});
-      records[pr.toLowerCase()] = { at: this.now, track: formatTicketRef(this.track), ticket: t, pr, head: pull.headSha, gate: skipped, line: mergeRecordLine(skipped), confirmed: false };
+      records[pr.toLowerCase()] = { at: this.now, track: formatTicketRef(this.track), ticket: t, pr, head: pull.headSha, gate: skipped, line: mergeRecordLine(skipped, this.gateSources[skipped]), confirmed: false };
       try {
         await this.save();
       } catch (error) {

@@ -1,9 +1,12 @@
 import { readFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { type Clock, systemClock } from "../clock.js";
+import { GATE_NAMES, gateLooser, type GateName, gatesReader, type KlyroConfig } from "../config.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
+import type { KlyroPaths } from "../paths.js";
+import { Refusal } from "../refusal.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
 
 /**
@@ -60,10 +63,25 @@ const fileSchema = z.strictObject({
 
 type RegistryFile = z.infer<typeof fileSchema>;
 
+/**
+ * Where a track's gate gets its value: the track's own switch, the config's
+ * `gates` when they loosen it, or the default (also when `gates` spells it out).
+ */
+export type GateSource = "track" | "gates" | "default";
+export type GateSources = Readonly<Record<GateName, GateSource>>;
+
+export const DEFAULT_GATE_SOURCES: GateSources = Object.freeze(Object.fromEntries(GATE_NAMES.map((name) => [name, "default"])) as Record<GateName, GateSource>);
+
+export interface RemoveOptions {
+  /** Refuse a track with a gate of its own that is not looser than its default: removing and adding the track again would drop it. */
+  readonly keepOwnGates?: boolean;
+}
+
 export interface TrackEntry {
   readonly ref: TicketRef;
   readonly addedAt: string;
   readonly switches: TrackSwitches;
+  readonly gateSources: GateSources;
 }
 
 export class RegistryError extends Error {
@@ -82,10 +100,14 @@ export class TrackRegistry {
   constructor(
     private readonly file: string,
     private readonly clock: Clock = systemClock,
+    /** The config's `gates`, for a gate the track does not set; without it, the defaults apply. */
+    private readonly gates?: () => Promise<KlyroConfig["gates"]>,
   ) {}
 
   async list(): Promise<TrackEntry[]> {
-    return (await this.read()).tracks.map(toEntry);
+    const { tracks } = await this.read();
+    const gates = await this.gates?.();
+    return tracks.map((entry) => toEntry(entry, gates));
   }
 
   async get(ref: TicketRef): Promise<TrackEntry | undefined> {
@@ -105,20 +127,26 @@ export class TrackRegistry {
     return true;
   }
 
-  /** Removes a track; returns false when it was not there. */
-  remove(ref: TicketRef): Promise<boolean> {
-    return this.locked(() => this.removeLocked(ref));
+  /** Throws a Refusal when `keepOwnGates` would refuse to remove the track now. */
+  async checkOwnGates(ref: TicketRef): Promise<void> {
+    refuseOwnGates(await this.read(), ref);
   }
 
-  private async removeLocked(ref: TicketRef): Promise<boolean> {
+  /** Removes a track; returns false when it was not there. */
+  remove(ref: TicketRef, options: RemoveOptions = {}): Promise<boolean> {
+    return this.locked(() => this.removeLocked(ref, options));
+  }
+
+  private async removeLocked(ref: TicketRef, options: RemoveOptions): Promise<boolean> {
     const data = await this.read();
+    if (options.keepOwnGates === true) refuseOwnGates(data, ref);
     const kept = data.tracks.filter((entry) => !sameTicket(parseTicketRef(entry.ref), ref));
     if (kept.length === data.tracks.length) return false;
     await this.write({ ...data, tracks: kept });
     return true;
   }
 
-  /** Sets one switch. `value` is read as JSON (true, false, 3). */
+  /** Sets one switch. `value` is read as JSON (true, false, 3); exactly `default` removes the track's own value. */
   setSwitch(ref: TicketRef, name: string, value: string): Promise<TrackSwitches> {
     return this.locked(() => this.setSwitchLocked(ref, name, value));
   }
@@ -135,18 +163,14 @@ export class TrackRegistry {
     const data = await this.read();
     const entry = data.tracks.find((item) => sameTicket(parseTicketRef(item.ref), ref));
     if (entry === undefined) throw new RegistryError(`${formatTicketRef(ref)} is not a track here; add it first`);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(value);
-    } catch {
-      parsed = value;
-    }
-    const switches = { ...entry.switches, [name]: parsed };
+    const switches: Record<string, unknown> = { ...entry.switches };
+    if (value === "default") delete switches[name];
+    else switches[name] = parseSwitch(value);
     const checked = storedSwitchesSchema.safeParse(switches);
     if (!checked.success) throw new RegistryError(`${name}: ${z.prettifyError(checked.error)}`);
     entry.switches = checked.data;
     await this.write(data);
-    return withDefaults(checked.data);
+    return withDefaults(checked.data, await this.gates?.()).switches;
   }
 
   private async read(): Promise<RegistryFile> {
@@ -174,16 +198,57 @@ export class TrackRegistry {
   }
 }
 
-function toEntry(entry: RegistryFile["tracks"][number]): TrackEntry {
-  return {
-    ref: parseTicketRef(entry.ref),
-    addedAt: entry.addedAt,
-    switches: withDefaults(entry.switches),
-  };
+/** The track list's file in the config folder. */
+export function tracksFile(configDir: string): string {
+  return join(configDir, "tracks.json");
 }
 
-/** The stored switches over the defaults; a switch stored as undefined keeps its default. */
-function withDefaults(stored: StoredSwitches): TrackSwitches {
+/** This machine's tracks, with the gates of its config. */
+export function trackRegistry(paths: Pick<KlyroPaths, "configDir" | "configFile">): TrackRegistry {
+  return new TrackRegistry(tracksFile(paths.configDir), systemClock, gatesReader(paths.configFile));
+}
+
+/** The track's gates that are looser than their defaults, and what loosens each: the doctor and the Settings page name them. */
+export function looserGates(entry: Pick<TrackEntry, "switches" | "gateSources">): Array<{ name: GateName; from: "track" | "gates" }> {
+  return GATE_NAMES.flatMap((name) => {
+    const from = entry.gateSources[name];
+    // A looser value never comes from the default; the check only narrows the type.
+    return from !== "default" && gateLooser(name, entry.switches[name]) ? [{ name, from }] : [];
+  });
+}
+
+function refuseOwnGates(data: RegistryFile, ref: TicketRef): void {
+  const stored = data.tracks.find((entry) => sameTicket(parseTicketRef(entry.ref), ref))?.switches;
+  const own = GATE_NAMES.find((name) => stored?.[name] !== undefined && !gateLooser(name, stored[name]));
+  if (own === undefined) return;
+  const track = formatTicketRef(ref);
+  throw new Refusal(`${track} has its own ${own} setting, which removing the track would drop; remove it in a terminal with klyro track remove ${track}`);
+}
+
+function parseSwitch(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+function toEntry(entry: RegistryFile["tracks"][number], gates: KlyroConfig["gates"] | undefined): TrackEntry {
+  return { ref: parseTicketRef(entry.ref), addedAt: entry.addedAt, ...withDefaults(entry.switches, gates) };
+}
+
+/**
+ * The stored switches over the config's gates over the defaults, and where
+ * each gate's value comes from. A switch stored as undefined counts as unset.
+ */
+function withDefaults(stored: StoredSwitches, gates: KlyroConfig["gates"] | undefined): Pick<TrackEntry, "switches" | "gateSources"> {
   const set = Object.fromEntries(Object.entries(stored).filter(([, value]) => value !== undefined));
-  return { ...DEFAULT_SWITCHES, ...set } as TrackSwitches;
+  const sourceOf = (name: GateName): GateSource => {
+    if (stored[name] !== undefined) return "track";
+    return gates !== undefined && gateLooser(name, gates[name]) ? "gates" : "default";
+  };
+  return {
+    switches: { ...DEFAULT_SWITCHES, ...gates, ...set } as TrackSwitches,
+    gateSources: Object.fromEntries(GATE_NAMES.map((name) => [name, sourceOf(name)])) as Record<GateName, GateSource>,
+  };
 }

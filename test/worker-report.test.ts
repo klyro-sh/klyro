@@ -125,6 +125,18 @@ describe("klyro worker report", () => {
     expect(result?.id).toBe(comment?.id);
   });
 
+  it.each([
+    ["a passing list", "Found X\n\n## Acceptance\n- PASS 1: the result names the cause of X\n- PASS 2: it links the log\n", "marks all 2 items PASS."],
+    ["an item marked FAIL", "Found X\n\n## Acceptance\n- PASS 1: the result names the cause of X\n- FAIL 2: it links the log\n", "does not pass: item 2 is marked FAIL."],
+    ["no list", "Found X", "does not pass: the result has no ## Acceptance section."],
+  ])("posts a result with %s and says so at the end of its line", async (_, text, ending) => {
+    const w = await world({ brief: parseBrief(`ships: none\n\n${BRIEF_TEXT.replace("cause of X\n", "cause of X\n- it links the log\n")}`) });
+    const out = await w.report(await w.write("result.md", text));
+    expect(w.comments()).toHaveLength(1);
+    expect(w.labels()).toEqual(["klyro:review"]);
+    expect(out).toBe(`Posted the result on o/r#2: ${w.comments()[0]?.url}. o/r#2 is now in review; the owner accepts it in the inbox. Its acceptance list ${ending}\n`);
+  });
+
   it("refuses a file outside the worktree", async () => {
     const w = await world();
     const outside = join(await tempDir(), "secret.md");

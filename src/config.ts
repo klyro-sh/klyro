@@ -112,6 +112,20 @@ export const configSchema = z.strictObject({
     )
     .max(200)
     .default([]),
+  /**
+   * The owner-decision gates for every track; a track's own switch of the same
+   * name overrides one. Only the owner changes them (src/owner-only.ts).
+   */
+  gates: z
+    .strictObject({
+      /** Merge green and approved PRs without asking; on is looser. */
+      autoMerge: z.boolean().default(false),
+      /** Name the dependencies a PR adds or changes when asking about it; the sensitive-path gate asks about dependency files either way. */
+      holdNewDependencies: z.boolean().default(true),
+      /** An "ask me first" answer needs the owner's passkey signature; off is looser. */
+      requireSignature: z.boolean().default(true),
+    })
+    .prefault({}),
   sessions: z
     .strictObject({
       /** Read for compatibility: `runtimes.claude-code.command` (LEGACY_RUNTIME_KEYS). */
@@ -373,6 +387,17 @@ export const configSchema = z.strictObject({
 
 export type KlyroConfig = z.infer<typeof configSchema>;
 
+/** The gates of the `gates` section, each also a track switch. */
+export const GATE_NAMES = ["autoMerge", "holdNewDependencies", "requireSignature"] as const;
+export type GateName = (typeof GATE_NAMES)[number];
+
+const DEFAULT_GATES: Readonly<KlyroConfig["gates"]> = configSchema.shape.gates.parse(undefined);
+
+/** Whether a gate set to `value` lets more go ahead than its default does. */
+export function gateLooser(name: GateName, value: boolean): boolean {
+  return value !== DEFAULT_GATES[name];
+}
+
 /**
  * The config file as written: only the settings the owner set. Defaults are
  * never written into it, so a changed default, or the machine's own time
@@ -415,6 +440,17 @@ export async function loadConfig(file: string): Promise<LoadedConfig> {
   }
   if (!isPlainObject(raw)) throw new ConfigError(file, "must hold a JSON object");
   return { config: parseConfig(raw, file), raw, exists: true };
+}
+
+/** Reads `gates` afresh on each call. A config that cannot be read gives the defaults, so it never loosens a gate; `klyro doctor`'s config check fails with the reason. */
+export function gatesReader(file: string): () => Promise<KlyroConfig["gates"]> {
+  return async () => {
+    try {
+      return (await loadConfig(file)).config.gates;
+    } catch {
+      return { ...DEFAULT_GATES };
+    }
+  };
 }
 
 export function parseConfig(raw: unknown, file = "config"): KlyroConfig {

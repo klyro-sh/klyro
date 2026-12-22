@@ -1,5 +1,5 @@
 import { type MouseEvent, type RefObject, useEffect, useRef, useState } from "react";
-import type { RoleChoices, RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
+import type { LooserGate, RoleChoices, RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
 import { changeCommand, sentValue } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
@@ -226,7 +226,7 @@ function Tracks({ tracks, defaults, apply }: { tracks: SettingsView["tracks"]; d
       <p className="muted small">A switch takes effect as soon as you click it. One that loosens a safety check asks once more.</p>
       {tracks.length === 0 && <EmptyState title="No tracks yet. Add one on Now." />}
       {tracks.map((t, i) => (
-        <TrackCard key={t.ref} track={t.ref} switches={t.switches} defaults={defaults.switches} open={i === 0} apply={apply} />
+        <TrackCard key={t.ref} track={t.ref} switches={t.switches} looser={t.looser} defaults={defaults.switches} open={i === 0} apply={apply} />
       ))}
     </section>
   );
@@ -428,7 +428,12 @@ const TOGGLES: ReadonlyArray<{ title: string; readyFloor?: true; items: readonly
   { title: "Merging", items: ["autoMerge", "requireSignature", "qualityGate", "scenarioBeforeMerge", "holdNewDependencies"] },
 ];
 
-function SwitchRow({ track, name, on, fallback, apply }: { track: string; name: ToggleName; on: boolean; fallback: boolean; apply: Apply }) {
+/** The badge of a gate looser than its default: where its value comes from. */
+function looserText({ name, from }: LooserGate): string {
+  return `looser than default, ${from === "gates" ? `from gates.${name}` : "set on this track"}`;
+}
+
+function SwitchRow({ track, name, on, fallback, looser, apply }: { track: string; name: ToggleName; on: boolean; fallback: boolean; looser: LooserGate | undefined; apply: Apply }) {
   const setting = `track.${name}`;
   // Changes that loosen a safety check ask once more before they run; the question is the catalogue's.
   const set = (value: string) => {
@@ -443,6 +448,7 @@ function SwitchRow({ track, name, on, fallback, apply }: { track: string; name: 
       fallback={String(fallback)}
       draft={String(on)}
       command={changeCommand({ kind: "switch", track, name, value: String(!on) })}
+      looser={looser === undefined ? undefined : looserText(looser)}
       onReset={() => set(String(fallback))}
       onSave={() => undefined}
     >
@@ -451,7 +457,7 @@ function SwitchRow({ track, name, on, fallback, apply }: { track: string; name: 
   );
 }
 
-function TrackCard({ track, switches, defaults, open, apply }: { track: string; switches: SwitchValues; defaults: SwitchValues; open: boolean; apply: Apply }) {
+function TrackCard({ track, switches, looser, defaults, open, apply }: { track: string; switches: SwitchValues; looser: readonly LooserGate[]; defaults: SwitchValues; open: boolean; apply: Apply }) {
   const floor = (value: string): SettingsChange => ({ kind: "switch", track, name: "readyFloor", value });
   return (
     <section aria-label={`Track ${track}`}>
@@ -465,7 +471,7 @@ function TrackCard({ track, switches, defaults, open, apply }: { track: string; 
             <div key={group.title} className="setting-list">
               <h3>{group.title}</h3>
               {group.items.map((name) => (
-                <SwitchRow key={name} track={track} name={name} on={switches[name]} fallback={defaults[name]} apply={apply} />
+                <SwitchRow key={name} track={track} name={name} on={switches[name]} fallback={defaults[name]} looser={looser.find((gate) => gate.name === name)} apply={apply} />
               ))}
               {group.readyFloor && (
                 <DraftRow

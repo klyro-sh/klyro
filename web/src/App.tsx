@@ -1,10 +1,12 @@
-import { type MouseEvent, useEffect, useState, useSyncExternalStore } from "react";
+import { type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import logoDark from "../../docs/assets/logo-dark.png";
 import logo from "../../docs/assets/logo.png";
 import type { DecisionsResponse } from "../../src/web/shared";
 import type { AwayView } from "../../src/web/shared-actions";
 import { ActionHost, useActions } from "./action-dialog";
 import { api } from "./api";
+import { ErrorState, LoadingState } from "./components";
+import { IdentityProvider, needsSignIn, useIdentity } from "./identity";
 import { liveState, onLiveState } from "./live";
 import { appliedTheme, onThemeChange } from "./theme";
 import { usePoll } from "./usePoll";
@@ -16,6 +18,7 @@ import { Memory } from "./views/Memory";
 import { Now } from "./views/Now";
 import { Settings } from "./views/Settings";
 import { Shipped } from "./views/Shipped";
+import { SignIn } from "./views/SignIn";
 import { Updates } from "./views/Updates";
 import { SessionsWorkspace } from "./views/terminal/SessionsWorkspace";
 
@@ -57,6 +60,22 @@ export function viewFor(pathname: string, remote = false, full = false): ViewPat
 }
 
 export function App({ remote = isRemote(location.hostname) }: { remote?: boolean }) {
+  return (
+    <IdentityProvider remote={remote}>
+      <Page remote={remote} />
+    </IdentityProvider>
+  );
+}
+
+function Page({ remote }: { remote: boolean }) {
+  const { settled, view: identity, leaving, ask } = useIdentity();
+  const signIn = needsSignIn(identity);
+  const shows = settled && !signIn && leaving === undefined;
+  // The sign-in screen takes the focus only when it replaces a view, not on a page load.
+  const shown = useRef(false);
+  useEffect(() => {
+    if (shows) shown.current = true;
+  }, [shows]);
   // Over Tailscale, whether `remote.full` is on comes from the server, read once; the localhost page never asks.
   const [full, setFull] = useState(false);
   const [known, setKnown] = useState(!remote);
@@ -91,8 +110,8 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
 
   useEffect(() => {
     const label = path === DESIGN.path ? DESIGN.label : (views.find((v) => v.path === path)?.label ?? "");
-    document.title = `${label} · Klyro`;
-  }, [path, views]);
+    document.title = `${settled && !shows ? "Sign in" : label} · Klyro`;
+  }, [path, views, settled, shows]);
 
   const go = (event: MouseEvent<HTMLAnchorElement>, to: ViewPath) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
@@ -104,13 +123,36 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
     setAddress(to);
   };
 
+  const brand = (
+    <a className="brand" href={home} onClick={(e) => go(e, home)}>
+      <Logo />
+    </a>
+  );
+  // Nothing of the owner's is mounted here: no view, chip, dialog, event stream or terminal.
+  if (!shows) {
+    return (
+      <div className="shell">
+        <header className="top">{brand}</header>
+        <main>
+          {leaving !== undefined ? (
+            leaving.error === undefined ? (
+              <LoadingState label="Signing out…" />
+            ) : (
+              <ErrorState title="Signed out, but the page could not be loaded" message={leaving.error} onRetry={ask} />
+            )
+          ) : (
+            signIn && <SignIn takeFocus={shown.current} />
+          )}
+        </main>
+      </div>
+    );
+  }
+
   return (
     <ActionHost remote={remote} full={full}>
       <div className="shell">
         <header className="top">
-          <a className="brand" href={home} onClick={(e) => go(e, home)}>
-            <Logo />
-          </a>
+          {brand}
           <nav aria-label="Views">
             {views.map((v) => (
               <a key={v.path} href={v.path} aria-current={v.path === path ? "page" : undefined} onClick={(e) => go(e, v.path)}>

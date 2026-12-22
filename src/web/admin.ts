@@ -3,7 +3,7 @@ import { open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
-import { configSchema, getConfigValue, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, parseConfig, type RawConfig, runtimeEntries } from "../config.js";
+import { configSchema, GATE_NAMES, gateLooser, getConfigValue, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, parseConfig, type RawConfig, runtimeEntries } from "../config.js";
 import { configRuntimeOf, inboxBlindPickRuntime, type RuntimeOf, sessionRoleRuntime } from "../runtimes/catalog.js";
 import { DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
@@ -575,6 +575,7 @@ const ELSEWHERE: Readonly<Record<string, string>> = { "sessions.agents": "Set ea
 export function configFields(config: KlyroConfig, raw: RawConfig, runtimeOf: RuntimeOf = configRuntimeOf(config)): ConfigField[] {
   const root = z.toJSONSchema(configSchema, { io: "input", unrepresentable: "any" }) as JsonSchema;
   const catalog = catalogChoices(config, runtimeOf);
+  const looser = new Set(GATE_NAMES.filter((name) => gateLooser(name, config.gates[name])).map((name) => `gates.${name}`));
   const fields: ConfigField[] = [];
   const walk = (schema: JsonSchema, path: readonly string[]) => {
     for (const [name, child] of Object.entries(schema.properties ?? {})) {
@@ -587,7 +588,8 @@ export function configFields(config: KlyroConfig, raw: RawConfig, runtimeOf: Run
         walk(child, keyPath);
         continue;
       }
-      fields.push(field(key, keyPath, child, { value: getConfigValue(config, key), default: child.default, set: isSet(raw, keyPath) }, catalog[key]));
+      const entry = field(key, keyPath, child, { value: getConfigValue(config, key), default: child.default, set: isSet(raw, keyPath) }, catalog[key]);
+      fields.push(looser.has(key) ? { ...entry, looser: true } : entry);
       if (key === "runtimes") fields.push(...defaultRuntimeFields(child, config, raw));
     }
   };

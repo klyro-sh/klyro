@@ -4,9 +4,10 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { FINAL_TERMINAL_CLOSE, type SessionScreen } from "../../../../src/web/shared";
+import { FINAL_TERMINAL_CLOSE, type SessionScreen, TERMINAL_CLOSE } from "../../../../src/web/shared";
 import { api } from "../../api";
 import { Button } from "../../components";
+import { askIdentity, storedToken } from "../../session";
 import { onThemeChange } from "../../theme";
 import { backoff, chunks, forwardable, openLink, SCREEN_POLL_MS, screenPath, serverError, terminalUrl } from "./protocol";
 
@@ -134,9 +135,16 @@ export function LiveTerminal({ name }: { name: string }) {
     const binarySub = term.onBinary((data) => {
       if (forwardable(data, hasFocus)) send(Uint8Array.from(data, (c) => c.charCodeAt(0) & 0xff));
     });
-    const resizeSub = term.onResize(({ cols, rows }) => {
-      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ cols, rows }));
-    });
+    /** The size the open connection was last told. */
+    let told: { cols: number; rows: number } | undefined;
+    // Before the first screen comes the server may still be checking the token, and closes on a second message.
+    const tellSize = () => {
+      const { cols, rows } = term;
+      if (socket?.readyState !== WebSocket.OPEN || !streamed || (told?.cols === cols && told.rows === rows)) return;
+      told = { cols, rows };
+      socket.send(JSON.stringify(told));
+    };
+    const resizeSub = term.onResize(tellSize);
 
     const connect = () => {
       if (stopped) return;
@@ -144,7 +152,11 @@ export function LiveTerminal({ name }: { name: string }) {
       const ws = new WebSocket(terminalUrl(location, name));
       ws.binaryType = "arraybuffer";
       socket = ws;
-      ws.onopen = () => ws.send(JSON.stringify({ cols: term.cols, rows: term.rows }));
+      ws.onopen = () => {
+        const token = storedToken();
+        told = { cols: term.cols, rows: term.rows };
+        ws.send(JSON.stringify({ ...told, ...(token !== undefined ? { token } : {}) }));
+      };
       ws.onmessage = (event: MessageEvent<ArrayBuffer | string>) => {
         if (typeof event.data === "string") {
           why = serverError(event.data) ?? why;
@@ -157,12 +169,15 @@ export function LiveTerminal({ name }: { name: string }) {
           stopPolling();
           term.reset();
           setLink({ kind: "live" });
+          tellSize();
         }
         term.write(new Uint8Array(event.data));
       };
       ws.onclose = (event: CloseEvent) => {
         if (stopped) return;
         streamed = false;
+        // The server refused the token, or needs one: sign-in may have been turned on, or the session may have ended.
+        if (event.code === TERMINAL_CLOSE.refused) askIdentity();
         if (FINAL_TERMINAL_CLOSE.has(event.code)) {
           // Trying again cannot help: say why and show nothing more.
           stopped = true;

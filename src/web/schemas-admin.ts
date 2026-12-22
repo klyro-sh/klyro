@@ -208,6 +208,7 @@ const configField = z
     default: z.string().optional(),
     set: z.boolean(),
     signed: z.boolean(),
+    looser: z.literal(true).optional(),
     readOnly: z.string().optional(),
   })
   .meta({ id: "ConfigField" });

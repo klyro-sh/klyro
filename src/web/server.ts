@@ -374,7 +374,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       const all = query.get("all") === "1";
       const decisions = await deps.inbox.store.list();
       const shown = all ? decisions.slice(-100) : decisions.filter((d) => d.status === "open" || (d.status === "answered" && d.acted === undefined));
-      const views = await Promise.all(shown.map((d) => deps.inbox.viewOf(d)));
+      const views = await deps.inbox.viewsOf(shown);
       return { decisions: withDecisionRelated(views.reverse()), passkey: await deps.signer.registered() };
     },
     getSessions: async () => {

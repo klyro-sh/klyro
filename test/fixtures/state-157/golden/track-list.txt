@@ -11,6 +11,11 @@
       "readyFloor": 2,
       "qualityGate": true,
       "holdNewDependencies": true
+    },
+    "gateSources": {
+      "autoMerge": "track",
+      "holdNewDependencies": "default",
+      "requireSignature": "default"
     }
   },
   {
@@ -25,6 +30,11 @@
       "readyFloor": 3,
       "qualityGate": true,
       "holdNewDependencies": true
+    },
+    "gateSources": {
+      "autoMerge": "default",
+      "holdNewDependencies": "default",
+      "requireSignature": "default"
     }
   },
   {
@@ -39,6 +49,11 @@
       "readyFloor": 2,
       "qualityGate": true,
       "holdNewDependencies": true
+    },
+    "gateSources": {
+      "autoMerge": "default",
+      "holdNewDependencies": "default",
+      "requireSignature": "default"
     }
   }
 ]

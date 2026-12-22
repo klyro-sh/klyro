@@ -19,7 +19,7 @@ import type {
   TicketCard,
   UpdatesView,
 } from "../../src/web/shared.ts";
-import type { ConfigView, HealthView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
+import type { ConfigView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
@@ -278,8 +278,8 @@ export const settings = {
     runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [
-    { ref: LONG_REF, switches },
-    { ref: TRACK, switches: { ...switches, autoMerge: true, paused: true } },
+    { ref: LONG_REF, switches, looser: [] },
+    { ref: TRACK, switches: { ...switches, autoMerge: true, paused: true }, looser: [{ name: "autoMerge", from: "track" }] },
   ],
   log: [
     { at: AT, by: "page", command: `klyro track set ${LONG_REF} qualityGate true`, note: LONG_TITLE },
@@ -521,8 +521,12 @@ export const remote = {
   full: false,
 } satisfies RemoteView;
 
+/** Sign-in off: the page asks this first, and shows the view. */
+const identity = { signIn: false, passkey: true, signedIn: false, recovery: "Run `klyro identity code` and sign in with the code." } satisfies IdentityView;
+
 /** Every GET a view makes on load, by pathname. */
 export const FIXTURES: Readonly<Record<string, unknown>> = {
+  "/api/identity": identity,
   "/api/away": away,
   "/api/now": now,
   "/api/decisions": decisions,

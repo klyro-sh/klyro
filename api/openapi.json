@@ -2878,7 +2878,7 @@
           },
           "gateSkipped": {
             "type": "boolean",
-            "description": "The answer counts without a passkey signature only because the track's requireSignature switch is off."
+            "description": "The answer counts without a passkey signature only because requireSignature is off, on the track or in the config's gates."
           }
         },
         "required": [
@@ -3388,6 +3388,10 @@
           },
           "signed": {
             "type": "boolean"
+          },
+          "looser": {
+            "type": "boolean",
+            "const": true
           },
           "readOnly": {
             "type": "string"
@@ -6200,11 +6204,40 @@
                 },
                 "switches": {
                   "$ref": "#/components/schemas/SwitchValues"
+                },
+                "looser": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "enum": [
+                          "autoMerge",
+                          "holdNewDependencies",
+                          "requireSignature"
+                        ]
+                      },
+                      "from": {
+                        "type": "string",
+                        "enum": [
+                          "track",
+                          "gates"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "from"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
                 "ref",
-                "switches"
+                "switches",
+                "looser"
               ],
               "additionalProperties": false
             }

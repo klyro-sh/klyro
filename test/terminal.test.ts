@@ -822,7 +822,7 @@ describe("gated web terminal", () => {
       const device = await identity.addDevice({ kind: "local-browser", label: "Safari", credentialId: passkey.id, publicKey: passkey.publicKey });
       const tokenFor = async (page: string) => (await identity.startSession(device.id, page)).token;
       const dial = (host = `localhost:${server.port}`) => open(server.port, `/api/v1/sessions/${SESSION}/terminal`, { Host: host, Origin: `http://${host}` });
-      /** Signs in on the page's own routes, as its sign-in screen will. */
+      /** Signs in on the page's own routes, as its sign-in screen does. */
       const signIn = async (): Promise<string> => {
         const post = async (path: string, body: unknown) => {
           const answer = await fetch(`${origin}/api/v1${path}`, { method: "POST", headers: { "X-Klyro": "1", Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });

@@ -183,6 +183,11 @@
       "readyFloor": 0,
       "qualityGate": true,
       "holdNewDependencies": true
+    },
+    "gateSources": {
+      "autoMerge": "track",
+      "holdNewDependencies": "default",
+      "requireSignature": "default"
     }
   }
 }

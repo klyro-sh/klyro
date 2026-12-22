@@ -60,8 +60,9 @@ export function portalActions(deps: ContextDeps): PortalActions {
     },
     removeTrack: async (issue) => {
       const ref = parseTicketRef(issue);
-      const removed = await (await tracks()).remove(ref);
       const name = formatTicketRef(ref);
+      // This route is not signed, so it never drops a track's own, tighter gate.
+      const removed = await (await tracks()).remove(ref, { keepOwnGates: true });
       return result({ kind: "track-remove", issue: name }, removed ? `Removed ${name}.` : `${name} is not a track here.`);
     },
     startSession: async (role, issue, track) => {
