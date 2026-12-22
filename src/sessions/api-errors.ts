@@ -38,4 +38,12 @@ export const API_ERRORS = {
 } as const satisfies Readonly<Record<string, ApiErrorInfo>>;
 
 export type ApiErrorWord = keyof typeof API_ERRORS;
+/** Whether signing the runtime in again may clear the error. */
+export function isLoginError(word: ApiErrorWord | undefined): boolean {
+  return word !== undefined && API_ERRORS[word] === LOGIN;
+}
+
+/** The words a session that stopped on a login problem shows as its detail. */
+export const LOGIN_PROBLEM = LOGIN.what;
+
 export const API_ERROR_WORDS = Object.keys(API_ERRORS) as [ApiErrorWord, ...ApiErrorWord[]];

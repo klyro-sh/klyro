@@ -535,6 +535,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     watchdog: config.watchdog,
     // Each role's runtime reads its sessions' screens and names itself in owner texts.
     screens: clerkScreens(config),
+    signedIn: async (role) => (await resolveRuntime(config, roleRuntime(config, role)).probe(deps.run)).signedIn,
     checksApp: config.github.checksApp.id,
     sensitivePaths: config.sensitivePaths,
     budgetGuardPercent: config.github.budgetGuardPercent,

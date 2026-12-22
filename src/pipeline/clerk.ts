@@ -29,6 +29,7 @@ import { type TrackFacts, type WatchdogDeps, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
 import { HeldFindings } from "./held-findings.js";
+import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
 import { MACOS_JOB, MACOS_RERUNS, runnerLess } from "./macos-rerun.js";
 import { ciRunHref, type CiRunFound, CiRunStore } from "./ci-runs.js";
 import { marksFor } from "../tracker/marks.js";
@@ -191,6 +192,8 @@ export interface ClerkDeps {
   readonly watchdog?: KlyroConfig["watchdog"];
   /** A role's runtime's screen reader and display name, for the watchdog and `screenClear`; unset, Claude Code's. */
   readonly screens?: NonNullable<WatchdogDeps["screens"]>;
+  /** Whether a role's runtime is signed in; asked only while a session is stopped on a login problem. */
+  readonly signedIn?: LoginResumeDeps["signedIn"];
   /**
    * The owner's Klyro GitHub App (`github.checksApp.id`): its newest check run
    * on a head decides a quality gate context alone. Null or missing: only the
@@ -390,7 +393,13 @@ export class Clerk {
     }
     const left = sessions.filter((s) => !stopped.has(s.record.name));
     const trackNames = entries.map((e) => formatTicketRef(e.ref));
-    const told = await this.watchSessions(state, report, left, trackNames);
+    const active = new Set(entries.filter((e) => !e.switches.paused).map((e) => formatTicketRef(e.ref).toLowerCase()));
+    const resumed = await resumeSignedIn(this.deps, state, report, left, ({ record }) => {
+      if (record.role === "triage") return true;
+      const info = record.role === "worker" ? state.tickets[record.ref.toLowerCase()] : undefined;
+      return info?.closed !== true && active.has((record.role === "manager" ? record.ref : (info?.track ?? record.track ?? "")).toLowerCase());
+    });
+    const told = await this.watchSessions(state, report, left, trackNames, resumed);
     // Folder-trust questions: local inputs only, so they run when GitHub cannot be reached.
     await watchTrust(this.deps, state, report, left, trackNames);
     // Stalled sessions: local inputs and this run's reads only, so it runs when GitHub cannot be reached.
@@ -460,16 +469,16 @@ export class Clerk {
    * manager and the worker. A worker question is already an event
    * (`klyro worker ask`); it is raised when left unanswered.
    */
-  private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[]): Promise<Set<string>> {
+  private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[], resumed: ReadonlySet<string>): Promise<Set<string>> {
     const now = this.deps.clock.now();
     /** Workers that got a carry-on line or a nudge this run: no event, no escalation, and no watchdog message for them this run. */
-    const lined = new Set<string>();
+    const lined = new Set<string>(resumed);
     const pending = new Map<string, Array<{ key: string; event: NewEvent }>>();
     // The worker entries are rebuilt below; the clerk's own (a merge question that failed) stay.
     for (const [key, entry] of Object.entries(state.escalated)) if (entry.session !== CLERK_SESSION) delete state.escalated[key];
     for (const worker of sessions) {
       const activity = worker.activity;
-      if (worker.record.role !== "worker" || !LIVE.has(worker.state) || activity === undefined) continue;
+      if (worker.record.role !== "worker" || !LIVE.has(worker.state) || activity === undefined || resumed.has(worker.record.name)) continue;
       const t = worker.record.ref;
       const info = state.tickets[t.toLowerCase()];
       const track = tracks.find((name) => name.toLowerCase() === (info?.track ?? worker.record.track ?? "").toLowerCase());

@@ -535,10 +535,48 @@ describe("Now view", () => {
     ]);
     const now = await w.views.now();
     expect(now.health.at(-1)).toMatchObject({ status: "warn", detail: "klyro-manager-o-r-1 is stalled 1 min: a login problem; it handles no events until this clears" });
-    const triage = now.needsYou.find((n) => n.text.startsWith("klyro-triage"));
-    expect(triage?.text).toBe("klyro-triage is stalled 1 min: a login problem. Open its terminal, fix the login if it asks for one, and tell it to carry on.");
+    // One sign-in clears both, so they share one item.
+    const about = now.needsYou.filter((n) => /login|stalled/.test(n.text));
+    expect(about.map((n) => n.text)).toEqual([
+      "2 sessions stopped on a login problem. Sign in again in the terminal of any one of them; if you already did, nothing is left to do. Klyro tells each to carry on at its next clerk run.",
+    ]);
+    expect(about[0]?.actions?.map((a) => a.id)).toEqual(["open-terminal", "peek"]);
+    expect(about[0]?.related?.map((r) => r.label)).toEqual(["klyro-manager-o-r-1"]);
     // The page's JSON keeps to the API's activity fields.
     expect(now.sessions[0]?.activity).toEqual({ state: "stalled", since: new Date(activity.since).toISOString(), detail: "a login problem" });
+  });
+
+  it("shows a stalled manager and triage session of another error one by one", async () => {
+    const w = await world();
+    const activity = { state: "stalled" as const, since: w.clock.now() - 60_000, detail: "an API error" };
+    w.setSessions([
+      { ...session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), activity },
+      { record: { name: "klyro-triage", role: "triage", ref: "friction", cwd: "/tmp", startedAt: new Date(0).toISOString() }, state: "running", activity },
+    ]);
+    const texts = (await w.views.now()).needsYou.map((n) => n.text).filter((t) => t.includes("stalled"));
+    expect(texts).toEqual([
+      "klyro-triage is stalled 1 min: an API error. Open its terminal, fix the login if it asks for one, and tell it to carry on.",
+      "manager o/r#1: klyro-manager-o-r-1 is stalled 1 min: an API error; it handles no events until this clears",
+    ]);
+  });
+
+  it("puts a worker's question on its stuck manager's item, not in one of its own", async () => {
+    const w = await world();
+    const since = w.clock.now() - 60_000;
+    const worker: SessionView = { ...session("klyro-worker-o-r-2", "worker", "o/r#2", "running"), activity: { state: "waiting-manager", since, detail: "Which cache?" } };
+    const manager = (activity: NonNullable<SessionView["activity"]>): SessionView => ({ ...session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), activity });
+    w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "klyro-worker-o-r-2", state: "waiting-manager", since, at: since, text: "o/r#2: worker waiting on manager" }]);
+    const texts = async () => (await w.views.now()).needsYou.map((n) => n.text).filter((t) => /worker|manager|login/.test(t));
+    w.setSessions([worker, manager({ state: "stalled", since, detail: "an API error" })]);
+    expect(await texts()).toEqual(["manager o/r#1: klyro-manager-o-r-1 is stalled 1 min: an API error; it handles no events until this clears; 1 worker question waits on it"]);
+    w.setSessions([worker]);
+    expect(await texts()).toEqual(["manager o/r#1: no manager is running; 1 worker question waits on it"]);
+    // Stopped on a login problem, the manager is on the shared item.
+    w.setSessions([worker, manager({ state: "stalled", since, detail: "a login problem" })]);
+    expect(await texts()).toEqual([expect.stringMatching(/^1 session stopped on a login problem\. Sign in again in its terminal;/)]);
+    // A manager that listens and left it unanswered: the owner still hears of it.
+    w.setSessions([worker, manager({ state: "idle", since })]);
+    expect(await texts()).toEqual(["o/r#2: worker waiting on manager. Answer it, or check the track's manager."]);
   });
 
   it("offers to approve a held ticket's merge on a track that does not require signatures", async () => {
@@ -1185,7 +1223,7 @@ describe("Needs you and Shipped: related links", () => {
     const w = await world();
     const trust = (await w.views.now()).needsYou.find((n) => n.text === "klyro-worker-o-r-7 waits for you to trust its folder");
     expect(trust?.related).toEqual(WORKER_7);
-    const activity = { state: "stalled" as const, since: w.clock.now() - 60_000, detail: "a login problem", failure: { retries: 0, runAt: w.clock.now() - 60_000, ownerOnly: true } };
+    const activity = { state: "stalled" as const, since: w.clock.now() - 60_000, detail: "an account or billing problem", failure: { retries: 0, runAt: w.clock.now() - 60_000, ownerOnly: true } };
     w.setSessions([{ record: { name: "klyro-triage", role: "triage", ref: "friction", cwd: "/tmp", startedAt: new Date(0).toISOString() }, state: "running", activity }]);
     expect((await w.views.now()).needsYou.find((n) => n.text.startsWith("klyro-triage"))?.related).toEqual([]);
   });

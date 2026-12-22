@@ -22,8 +22,9 @@ import { SoftAuthenticator } from "./soft-authenticator.js";
 import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, type ClerkDeps, MACOS_WAIT_MS, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
 import type { ScreenReader } from "../src/runtimes/types.js";
-import { QUIET_MS } from "../src/sessions/activity.js";
+import { QUIET_MS, recordActivity } from "../src/sessions/activity.js";
 import { readWait, recordWait, updateWait, type Wait, waitFile } from "../src/sessions/wait.js";
+import { LOGIN_RESUME_MS } from "../src/pipeline/login-resume.js";
 import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
 import { outcomeLines } from "../src/pipeline/actions.js";
@@ -84,6 +85,8 @@ async function world(
     ci?: Pick<PullHost, "ciJobs" | "rerunFailedJobs">;
     /** A role's runtime's screen reader and name; without it, Claude Code's. */
     screens?: ClerkDeps["screens"];
+    /** Whether a role's runtime is signed in; without it, no login stall is resumed. */
+    signedIn?: ClerkDeps["signedIn"];
   } = {},
 ) {
   const gh = new FakeGitHub();
@@ -232,6 +235,7 @@ async function world(
       ...(options.inbox === true ? { inbox } : {}),
       ...(options.checksApp !== undefined ? { checksApp: options.checksApp } : {}),
       ...(options.screens !== undefined ? { screens: options.screens } : {}),
+      ...(options.signedIn !== undefined ? { signedIn: options.signedIn } : {}),
       // These suites test the session watch; test/watchdog.test.ts covers the stall watchdog, kept out of the way here.
       watchdog: parseConfig({ watchdog: { thresholdMinutes: 240 } }).watchdog,
       budgetGuardPercent: 20,
@@ -3783,6 +3787,100 @@ describe("clerk", () => {
         await w.clerk().run();
         expect(await stalls(w)).toHaveLength(1);
         expect(await escalated(w.dir)).toEqual([expect.objectContaining({ text: expect.stringContaining("only you can fix it") })]);
+      });
+
+      describe("once the owner signed in again", () => {
+        const login = { retries: 0, ownerOnly: true, error: "authentication_failed" } as const;
+        const signedOut = (name: string, role: "manager" | "worker", ref: string, since: number) =>
+          view(name, role, ref, { state: "stalled", since, detail: "a login problem", failure: { ...login, runAt: since } });
+        const start = async (answer: () => Promise<boolean | null>) => {
+          const asked: string[] = [];
+          const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" }, {
+            signedIn: (role) => {
+              asked.push(role);
+              return answer();
+            },
+          });
+          w.typing.screen = EMPTY_SCREEN;
+          return { w, asked };
+        };
+
+        it("is told to carry on, with its manager, and neither is reported", async () => {
+          const { w, asked } = await start(async () => true);
+          const since = w.clock.now() - REPORT_AFTER_MS;
+          w.sessions.push(signedOut("m-1", "manager", TRACK, since), signedOut("w-2", "worker", "o/r#2", since));
+          const report = await w.clerk().run();
+          expect(w.typing.sent.map(([name]) => name)).toEqual(["m-1", "w-2"]);
+          expect(w.typing.sent[0]?.[1]).toContain("klyro events wait");
+          expect(w.typing.sent[1]?.[1]).not.toContain("klyro events wait");
+          expect(report.actions).toContain("tell w-2 to carry on (signed in again)");
+          expect(await stalls(w)).toEqual([]);
+          expect(await escalated(w.dir)).toEqual([]);
+          expect(asked).toEqual(["manager", "worker"]);
+        });
+
+        it.each([["signed out", async () => false], ["unknown", async () => null], ["unreadable", async () => Promise.reject(new Error("no CLI"))]])(
+          "is left and raised while the sign-in is %s",
+          async (_name, answer) => {
+            const { w } = await start(answer);
+            w.sessions.push(manager(), signedOut("w-2", "worker", "o/r#2", w.clock.now() - REPORT_AFTER_MS));
+            await w.clerk().run();
+            expect(w.typing.sent).toEqual([]);
+            expect(await escalated(w.dir)).toHaveLength(1);
+          },
+        );
+
+        it("waits half an hour for a second try, unless another session finished a turn since", async () => {
+          const { w } = await start(async () => true);
+          const fail = () => w.sessions.splice(0, 9, signedOut("w-2", "worker", "o/r#2", w.clock.now()));
+          fail();
+          await w.clerk().run();
+          w.clock.advance(60_000);
+          fail();
+          w.clock.advance(LOGIN_RESUME_MS - 120_000);
+          await w.clerk().run();
+          expect(w.typing.sent).toHaveLength(1);
+          w.sessions.push(manager({ state: "idle", since: w.clock.now() }));
+          await w.clerk().run();
+          expect(w.typing.sent).toHaveLength(2);
+          w.sessions.pop();
+          w.clock.advance(LOGIN_RESUME_MS);
+          await w.clerk().run();
+          expect(w.typing.sent).toHaveLength(3);
+        });
+
+        it("is left alone with a typed line, an unreadable screen, a turn begun since, a paused track or another error", async () => {
+          const { w, asked } = await start(async () => true);
+          const since = w.clock.now() - REPORT_AFTER_MS;
+          w.sessions.push(signedOut("w-2", "worker", "o/r#2", since));
+          w.typing.screen = undefined;
+          await w.clerk().run();
+          w.typing.screen = TYPED_SCREEN;
+          await w.clerk().run();
+          w.typing.screen = EMPTY_SCREEN;
+          await recordActivity(w.dir, "w-2", { event: "prompt" }, w.clock.now());
+          await w.clerk().run();
+          expect(w.typing.sent).toEqual([]);
+          const before = asked.length;
+          w.sessions.splice(0, 9, stalled(since, { ownerOnly: true, error: "billing_error" }));
+          await w.clerk().run();
+          await w.registry.setSwitch(parseTicketRef(TRACK), "paused", "true");
+          w.sessions.splice(0, 9, signedOut("m-1", "manager", TRACK, since));
+          await w.clerk().run();
+          expect(w.typing.sent).toEqual([]);
+          expect(asked).toHaveLength(before);
+        });
+
+        it("notes a failed send and tries again next run; a dry run sends nothing", async () => {
+          const { w } = await start(async () => true);
+          w.sessions.push(signedOut("m-1", "manager", TRACK, w.clock.now() - REPORT_AFTER_MS));
+          expect((await w.clerk(true).run()).actions).toContain("would tell m-1 to carry on (signed in again)");
+          w.typing.sendError = new Error("tmux is busy");
+          expect((await w.clerk().run()).notes).toContain("m-1: carry-on not sent (tmux is busy)");
+          w.typing.sendError = undefined;
+          await w.clerk().run();
+          expect(w.typing.sent).toHaveLength(1);
+        });
       });
 
       it("goes to the owner 20 minutes after the event otherwise", async () => {

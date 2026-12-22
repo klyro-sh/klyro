@@ -1,3 +1,4 @@
+import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
 import type { Clock } from "../clock.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
@@ -145,7 +146,21 @@ export class WebViews {
     // manager has an `overlap` event for each, and the stall clears or escalates by itself.
     // The stalled session's own item names them. None when the waits cannot be read.
     const runnerWaits = await (this.deps.waits?.() ?? Promise.resolve([])).catch((): readonly RunnerWait[] => []);
-    for (const item of await this.stillStuck(sessions.rows, pulls, runs, boards, options.refresh === true, runnerWaits)) needsYou.push(item);
+    // One sign-in clears every session that stopped on a login problem, so they share one item.
+    const signedOut = sessions.rows.filter(stoppedOnLogin);
+    if (signedOut.length > 0) needsYou.push(loginItem(signedOut));
+    // A stuck manager has its own item, which counts the workers' questions it holds up: the owner cannot answer those.
+    const stuckManagers = new Set(
+      entries.filter((e) => !e.switches.paused && managerStuck(managerOf(e, sessions.rows))).map((e) => formatTicketRef(e.ref).toLowerCase()),
+    );
+    const held: Escalation[] = [];
+    const skip = (e: Escalation, row: SessionRow): boolean => {
+      if (stoppedOnLogin(row)) return true;
+      if (e.state !== "waiting-manager" || !stuckManagers.has(e.track.toLowerCase())) return false;
+      held.push(e);
+      return true;
+    };
+    for (const item of await this.stillStuck(sessions.rows, pulls, runs, boards, options.refresh === true, runnerWaits, skip)) needsYou.push(item);
     // One short line per stalled session, with no screen text; it replaces the `stalls` check's item.
     // When the stalled sessions cannot be read, the check's own item stays, so the warning is not lost.
     const stalls = await (this.deps.stalls?.() ?? Promise.resolve([])).then(
@@ -159,7 +174,7 @@ export class WebViews {
     }
     for (const s of sessions.rows) {
       // The triage waiting, quiet or stalled; a manager's shows through its health check below.
-      if (s.role !== "triage" || s.activity === undefined || !OWNER_NOW.has(s.activity.state)) continue;
+      if (s.role !== "triage" || s.activity === undefined || !OWNER_NOW.has(s.activity.state) || stoppedOnLogin(s)) continue;
       needsYou.push({ kind: "session", text: `${s.name} is ${activityText(s.activity, now)}. ${s.activity.state === "stalled" ? STALLED_TEXT : "Answer it."}`, actions: sessionActions(s, ["open-terminal", "peek", "send"]), related: sessionNeedRelated(s, sessions.rows, pulls) });
     }
     if (holdsRead.error !== undefined) {
@@ -206,7 +221,11 @@ export class WebViews {
     }
     for (const { entry, check: h } of managerChecks) {
       if (h.status === "ok") continue;
-      needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, ...(h.actions !== undefined ? { actions: h.actions } : {}), related: managerNeedRelated(entry, sessions.rows) });
+      const manager = managerOf(entry, sessions.rows);
+      if (manager !== undefined && stoppedOnLogin(manager)) continue;
+      const questions = held.filter((e) => e.track.toLowerCase() === formatTicketRef(entry.ref).toLowerCase()).length;
+      const asked = questions === 0 ? "" : `; ${questions} worker question${questions === 1 ? " waits" : "s wait"} on it`;
+      needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}${asked}`, ...(h.actions !== undefined ? { actions: h.actions } : {}), related: managerNeedRelated(entry, sessions.rows) });
     }
 
     return {
@@ -357,6 +376,8 @@ export class WebViews {
     boards: readonly TrackBoard[],
     refresh: boolean,
     waits: readonly RunnerWait[],
+    /** Whether another item already covers this worker. */
+    skip: (e: Escalation, row: SessionRow) => boolean,
   ): Promise<NeedItem[]> {
     const now = this.deps.clock.now();
     const raised = await (this.deps.escalations?.() ?? Promise.resolve([])).catch((): readonly Escalation[] => []);
@@ -401,6 +422,7 @@ export class WebViews {
       }
       const row = rows.find((r) => r.name === e.session);
       if (row?.activity === undefined || row.activity.state !== e.state || row.activity.since !== new Date(e.since).toISOString()) continue;
+      if (skip(e, row)) continue;
       // The stall watchdog's fixed text already says what to do.
       if (e.kind === "stall") {
         items.push({ kind: "session", text: `${e.text}${waitingOn(waits, e.session)}`, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, rows, pulls) });
@@ -510,7 +532,7 @@ export class WebViews {
   private async managerCheck(entry: TrackEntry, sessions: readonly SessionRow[]): Promise<HealthItem> {
     const ref = formatTicketRef(entry.ref);
     const name = `manager ${ref}`;
-    const manager = sessions.find((s) => s.role === "manager" && s.ref.toLowerCase() === ref.toLowerCase());
+    const manager = managerOf(entry, sessions);
     if (entry.switches.paused) return { name, status: "ok", detail: "the track is paused" };
     if (manager === undefined || manager.state === "exited" || manager.state === "gone") {
       return { name, status: "warn", detail: "no manager is running", actions: [{ id: "start-manager", label: "Start manager", issue: ref }] };
@@ -637,6 +659,36 @@ export class ReviewCache {
 
 /** Activity states of a manager or the triage that only the owner can clear. */
 const OWNER_NOW: ReadonlySet<string> = new Set(["waiting-permission", "waiting-input", "quiet", "stalled"]);
+
+/** The track's manager session, live or ended. */
+function managerOf(entry: TrackEntry, rows: readonly SessionRow[]): SessionRow | undefined {
+  const ref = formatTicketRef(entry.ref).toLowerCase();
+  return rows.find((s) => s.role === "manager" && s.ref.toLowerCase() === ref);
+}
+
+/** Whether the manager handles no events until the owner acts, as `managerCheck` warns. */
+function managerStuck(manager: SessionRow | undefined): boolean {
+  return manager === undefined || manager.state !== "running" || (manager.activity !== undefined && OWNER_NOW.has(manager.activity.state));
+}
+
+/** A live session whose turn ended on a login problem and that nothing resumed yet. */
+function stoppedOnLogin(row: SessionRow): boolean {
+  return isLive(row) && row.activity?.state === "stalled" && row.activity.detail === LOGIN_PROBLEM;
+}
+
+/** The one item for every session that stopped on a login problem. */
+function loginItem(rows: readonly SessionRow[]): NeedItem {
+  const [first] = rows;
+  const one = rows.length === 1;
+  return {
+    kind: "session",
+    text:
+      `${rows.length} session${one ? "" : "s"} stopped on ${LOGIN_PROBLEM}. Sign in again in ${one ? "its terminal" : "the terminal of any one of them"}; ` +
+      `if you already did, nothing is left to do. Klyro tells ${one ? "it" : "each"} to carry on at its next clerk run.`,
+    actions: first === undefined ? [] : sessionActions(first, ["open-terminal", "peek"]),
+    related: rows.filter((row) => row.role !== "triage").map((row) => sessionLink(row.role === "worker" ? "worker-session" : "manager-session", row)),
+  };
+}
 
 /** What to do about a session that stalled on an API error. */
 const STALLED_TEXT = "Open its terminal, fix the login if it asks for one, and tell it to carry on.";
