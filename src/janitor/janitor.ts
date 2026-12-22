@@ -614,7 +614,7 @@ export class Janitor {
       const sent = new Set([...names].map((n) => sentFile(this.deps.stateDir, n)));
       const stale: string[] = [];
       for (const dir of await readdir(join(this.deps.stateDir, "sessions")).catch((): string[] => [])) {
-        if (/^[A-Za-z0-9_-]{1,200}$/.test(dir) && !names.has(dir)) stale.push(join(this.deps.stateDir, "sessions", dir));
+        if (SESSION_NAME.test(dir) && !names.has(dir)) stale.push(join(this.deps.stateDir, "sessions", dir));
       }
       for (const dir of await readdir(handoffRoot(this.deps.stateDir)).catch((): string[] => [])) {
         if (SESSION_NAME.test(dir) && !names.has(dir)) stale.push(join(handoffRoot(this.deps.stateDir), dir));

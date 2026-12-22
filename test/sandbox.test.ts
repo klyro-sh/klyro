@@ -37,6 +37,16 @@ describe("buildSessionSettings", () => {
     expect(covers("Edit")).toBe(true);
   });
 
+  it("leaves a worker's handoff folder readable, so its helper agents can read the brief", () => {
+    const deny = (buildSessionSettings({ ...base, role: "worker", sandbox: true, failIfUnavailable: true }).permissions as { deny: string[] }).deny;
+    // Rules on absolute paths, with `*` for any text but `/` and `**` for any text.
+    const rules = deny.filter((rule) => rule.startsWith("Read(//")).map((rule) => new RegExp(`^${rule.slice("Read(/".length, -1).split(/(\\*\\*|\\*)/).map((part) => (part === "**" ? ".*" : part === "*" ? "[^/]*" : part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))).join("")}$`));
+    const denied = (path: string) => rules.some((rule) => rule.test(path));
+    expect(denied(`${base.stateDir}/handoff/w-o-r-2/brief-o-r-2.md`)).toBe(false);
+    expect(denied(`${base.stateDir}/passkey.json`)).toBe(true);
+    expect(denied(`${base.stateDir}/decisions/a.json`)).toBe(true);
+  });
+
   it("denies credentials and Klyro's secrets to the file tools, with absolute and home-relative patterns only", () => {
     const settings = buildSessionSettings({ ...base, role: "worker", sandbox: true, failIfUnavailable: true });
     const deny = (settings.permissions as { deny: string[] }).deny;
