@@ -1,7 +1,8 @@
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { loadConfig } from "../config.js";
+import { loadConfig, parseConfig } from "../config.js";
+import { resolveRuntime, runtimesInUse } from "../runtimes/index.js";
 import { PasskeyStore } from "../decisions/passkey.js";
 import { runProcess } from "../exec.js";
 import { JOBS } from "../install.js";
@@ -32,8 +33,8 @@ const PATH = ownerPath(process.env.PATH ?? "", process.execPath, homedir(), proc
 const env: NodeJS.ProcessEnv = { ...process.env, PATH };
 const terminal = new Terminal({ input: process.stdin, output: process.stdout, env });
 
-const run = async (program: string, args: readonly string[], options: { readonly cwd?: string } = {}): Promise<Captured> =>
-  runProcess(program, args, { timeoutMs: 60_000, env, ...(options.cwd !== undefined ? { cwd: options.cwd } : {}) });
+const run = async (program: string, args: readonly string[], options: { readonly cwd?: string; readonly timeoutMs?: number } = {}): Promise<Captured> =>
+  runProcess(program, args, { timeoutMs: options.timeoutMs ?? 60_000, env, ...(options.cwd !== undefined ? { cwd: options.cwd } : {}) });
 
 const scheduler = detectPlatform({ platform: process.platform, run: runProcess, paths }).scheduler;
 
@@ -59,6 +60,13 @@ try {
       tracks: async () => (await new TrackRegistry(join(paths.configDir, "tracks.json")).list()).map((entry) => formatTicketRef(entry.ref)),
       klyroOnPath: () => findOnPath("klyro", PATH),
       portFree,
+      runtimes: async () => {
+        const config = await loadConfig(paths.configFile).then(
+          (loaded) => loaded.config,
+          () => parseConfig({}),
+        );
+        return runtimesInUse(config).map((id) => resolveRuntime(config, id));
+      },
       tailscale: async () => {
         for (const candidate of TAILSCALE_CANDIDATES) if ((await run(candidate, ["version"])).code !== 127) return candidate;
         return undefined;

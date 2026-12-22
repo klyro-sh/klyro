@@ -363,6 +363,19 @@ describe("config against the runtime catalog", () => {
     }
   });
 
+  it("names no single runtime in klyro --help", () => {
+    expect(buildProgram().helpInformation().replace(/\s+/g, " ")).toContain("Takes GitHub issues from a brief to a merged pull request with AI coding sessions.");
+  });
+
+  it("clears a role's runtime to null with the value the Roles page sends for its empty option", async () => {
+    const paths = await tempPaths();
+    const raw = { runtimes: { second: { kind: "claude-code" } }, sessions: { worker: { runtime: "second" } } };
+    await saveConfig(paths.configFile, setConfigValue(raw, "sessions.worker.runtime", "null"));
+    const loaded = await loadConfig(paths.configFile);
+    expect(loaded.config.sessions.worker.runtime).toBeNull();
+    expect(JSON.parse(await readFile(paths.configFile, "utf8")).sessions.worker.runtime).toBeNull();
+  });
+
   it("keeps the file byte for byte when a save names a value the catalog refuses", async () => {
     const paths = await tempPaths();
     await saveConfig(paths.configFile, { sessions: { worker: { effort: "high" } } });
