@@ -35,7 +35,7 @@ import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
-import { type ClerkState, ClerkStateStore, emptyState, mergeHolds, type StallEntry } from "../src/pipeline/state.js";
+import { type ClerkState, ClerkStateStore, escalationsOf, emptyState, mergeHolds, type StallEntry } from "../src/pipeline/state.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
@@ -3655,7 +3655,7 @@ describe("clerk", () => {
     const manager = (activity: SessionView["activity"] = { state: "idle", since: 0 }) => view("m-1", "manager", TRACK, activity);
     const escalated = async (dir: string) => Object.values((await new ClerkStateStore(join(dir, "clerk.json")).read()).escalated);
 
-    it("tells the manager once about a worker that waits on a prompt, and raises it to the owner when it stays", async () => {
+    it("tells the manager once about a worker that waits on a prompt, reminds it once, then names the worker on Health", async () => {
       const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
       const since = w.clock.now() - REPORT_AFTER_MS;
       w.sessions.push(manager(), view("w-2", "worker", "o/r#2", { state: "waiting-permission", since, detail: "Claude needs your permission to use Bash" }, "needs-attention"));
@@ -3666,15 +3666,22 @@ describe("clerk", () => {
       expect(events[0]?.detail).toContain("klyro session choose w-2 <n>");
       expect(await escalated(w.dir)).toEqual([]);
 
+      const told = async () => (await w.log()).filter((e) => e.type.startsWith("worker-"));
       w.clock.advance(ESCALATE_MS - 1);
       await w.clerk().run();
-      expect(await escalated(w.dir)).toEqual([]);
+      expect(await told()).toHaveLength(1);
       w.clock.advance(1);
       await w.clerk().run();
-      expect(await escalated(w.dir)).toEqual([
-        expect.objectContaining({ session: "w-2", state: "waiting-permission", since, text: expect.stringContaining("the manager has not cleared it in 20 min") }),
+      expect((await told()).map((e) => e.type)).toEqual(["worker-waiting", "worker-waiting"]);
+      expect((await told())[1]?.detail).toMatch(/^Reminder, this still stands: w-2 .*klyro session choose w-2 <n>/);
+      expect(await escalated(w.dir)).toEqual([]);
+      w.clock.advance(ESCALATE_MS);
+      await w.clerk().run();
+      const state = await new ClerkStateStore(join(w.dir, "clerk.json")).read();
+      expect(escalationsOf(state)).toEqual([
+        expect.objectContaining({ forManager: true, session: "w-2", state: "waiting-permission", since, text: expect.stringContaining("the manager has not cleared it in 40 min, though Klyro reminded it") }),
       ]);
-      expect((await w.log()).filter((e) => e.type.startsWith("worker-")).length).toBe(1);
+      expect(await told()).toHaveLength(2);
 
       // It moved on: the raised item goes, and a later wait is a new cause.
       w.sessions[1] = view("w-2", "worker", "o/r#2", { state: "working", since: w.clock.now() });
@@ -3682,7 +3689,7 @@ describe("clerk", () => {
       expect(await escalated(w.dir)).toEqual([]);
       w.sessions[1] = view("w-2", "worker", "o/r#2", { state: "quiet", since: w.clock.now() - QUIET_MS });
       await w.clerk().run();
-      expect((await w.log()).filter((e) => e.type.startsWith("worker-")).map((e) => e.type)).toEqual(["worker-waiting", "worker-quiet"]);
+      expect((await w.log()).filter((e) => e.type.startsWith("worker-")).map((e) => e.type)).toEqual(["worker-waiting", "worker-waiting", "worker-quiet"]);
     });
 
     it("waits REPORT_AFTER_MS before telling anyone, so a passing prompt wakes no one", async () => {
@@ -3692,7 +3699,7 @@ describe("clerk", () => {
       expect((await w.log()).filter((e) => e.type.startsWith("worker-"))).toEqual([]);
     });
 
-    it("raises a stuck worker to the owner at once when no manager is listening", async () => {
+    it("names a stuck worker on Health at once when no manager is listening", async () => {
       const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
       w.sessions.push(view("w-2", "worker", "o/r#2", { state: "quiet", since: w.clock.now() - QUIET_MS }));
       await w.clerk().run();
@@ -3909,7 +3916,7 @@ describe("clerk", () => {
         });
       });
 
-      it("goes to the owner 20 minutes after the event otherwise", async () => {
+      it("gets its manager one reminder 20 minutes after the event otherwise, and goes to Health 20 minutes later", async () => {
         const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
         w.sessions.push(manager(), stalled(w.clock.now() - REPORT_AFTER_MS, { retries: 1 }));
         await w.clerk().run();
@@ -3919,10 +3926,15 @@ describe("clerk", () => {
         expect(await escalated(w.dir)).toEqual([]);
         w.clock.advance(ESCALATE_MS / 2);
         await w.clerk().run();
-        expect(await escalated(w.dir)).toEqual([expect.objectContaining({ text: expect.stringContaining("the manager has not cleared it in 20 min") })]);
+        expect(await stalls(w)).toHaveLength(2);
+        expect(await escalated(w.dir)).toEqual([]);
+        w.clock.advance(ESCALATE_MS);
+        await w.clerk().run();
+        expect(await stalls(w)).toHaveLength(2);
+        expect(await escalated(w.dir)).toEqual([expect.objectContaining({ text: expect.stringContaining("the manager has not cleared it in 40 min") })]);
       });
 
-      it("goes to the owner when it stalls again in a run the manager was told about, with no second event", async () => {
+      it("goes to Health when it stalls again in a run the manager was told about, with no second event", async () => {
         const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
         const runAt = w.clock.now() - REPORT_AFTER_MS;
         w.sessions.push(manager(), stalled(runAt));
@@ -3959,15 +3971,21 @@ describe("clerk", () => {
       });
     });
 
-    it("raises a worker question left unanswered, without sending it again", async () => {
+    it("reminds the manager once of a question left unanswered, then names the worker on Health", async () => {
       const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" });
       w.sessions.push(manager(), view("w-2", "worker", "o/r#2", { state: "waiting-manager", since: w.clock.now() - ESCALATE_MS + 60_000, detail: "Which cache?" }));
       await w.clerk().run();
       expect(await escalated(w.dir)).toEqual([]);
       w.clock.advance(60_000);
       await w.clerk().run();
-      expect(await escalated(w.dir)).toEqual([expect.objectContaining({ text: expect.stringContaining("waiting on manager 20 min: Which cache?") })]);
-      expect((await w.log()).filter((e) => e.type.startsWith("worker-"))).toEqual([]);
+      expect(await escalated(w.dir)).toEqual([]);
+      const events = (await w.log()).filter((e) => e.type.startsWith("worker-"));
+      expect(events.map((e) => e.type)).toEqual(["worker-question"]);
+      expect(events[0]?.detail).toContain("waiting on manager 20 min: Which cache?; answer it with `klyro session send w-2");
+      w.clock.advance(ESCALATE_MS);
+      await w.clerk().run();
+      expect(await escalated(w.dir)).toEqual([expect.objectContaining({ text: expect.stringContaining("waiting on manager 40 min: Which cache?") })]);
+      expect((await w.log()).filter((e) => e.type.startsWith("worker-"))).toHaveLength(1);
     });
   });
 

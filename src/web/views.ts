@@ -48,6 +48,9 @@ export const TRACK_TTL_MS = 60_000;
 export const HEALTH_TTL_MS = 5 * 60_000;
 const SHIPPED_DAYS = 7;
 
+/** What the clerk raised, and whether only the worker's manager can clear it. */
+export type RaisedItem = Escalation & { readonly forManager?: boolean };
+
 export interface WebViewDeps {
   readonly registry: Pick<TrackRegistry, "list">;
   /** Signs in to GitHub on first use; a failure shows on the page, not at start. */
@@ -62,8 +65,8 @@ export interface WebViewDeps {
   readonly config: () => Promise<KlyroConfig>;
   readonly settings: Pick<SettingsService, "recent">;
   readonly clock: Clock;
-  /** Stuck workers the clerk raised to the owner (clerk.json). */
-  readonly escalations?: () => Promise<readonly Escalation[]>;
+  /** What the clerk raised (clerk.json); a stuck worker only its manager can help is `forManager`. */
+  readonly escalations?: () => Promise<readonly RaisedItem[]>;
   /** Sessions the stall watchdog marked as a health issue (clerk.json watchdog entries with `health`). */
   readonly stalls?: () => Promise<readonly StallEntry[]>;
   /** Ready tickets the runner holds behind a stalled worker's ticket (runner-waits.json), only those whose stall still stands in clerk.json. */
@@ -149,15 +152,15 @@ export class WebViews {
     // One sign-in clears every session that stopped on a login problem, so they share one item.
     const signedOut = sessions.rows.filter(stoppedOnLogin);
     if (signedOut.length > 0) needsYou.push(loginItem(signedOut));
-    // A stuck manager has its own item, which counts the workers' questions it holds up: the owner cannot answer those.
+    // Only a manager can help most stuck workers: they are no item here. A stuck manager's own item counts them.
     const stuckManagers = new Set(
       entries.filter((e) => !e.switches.paused && managerStuck(managerOf(e, sessions.rows))).map((e) => formatTicketRef(e.ref).toLowerCase()),
     );
-    const held: Escalation[] = [];
-    const skip = (e: Escalation, row: SessionRow): boolean => {
+    const held: RaisedItem[] = [];
+    const skip = (e: RaisedItem, row: SessionRow): boolean => {
       if (stoppedOnLogin(row)) return true;
-      if (e.state !== "waiting-manager" || !stuckManagers.has(e.track.toLowerCase())) return false;
-      held.push(e);
+      if (e.forManager !== true) return false;
+      if (stuckManagers.has(e.track.toLowerCase())) held.push(e);
       return true;
     };
     for (const item of await this.stillStuck(sessions.rows, pulls, runs, boards, options.refresh === true, runnerWaits, skip)) needsYou.push(item);
@@ -169,7 +172,8 @@ export class WebViews {
     );
     for (const e of stalls ?? []) {
       const row = sessions.rows.find((r) => r.name === e.session);
-      if (row === undefined) continue;
+      // A worker with no known cause is its manager's to look at; the Health page's stalls check names it.
+      if (row === undefined || row.role === "worker") continue;
       needsYou.push({ kind: "session", text: `${stallLine(e, now)}${waitingOn(runnerWaits, e.session ?? "")}`, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, sessions.rows, pulls) });
     }
     for (const s of sessions.rows) {
@@ -223,9 +227,9 @@ export class WebViews {
       if (h.status === "ok") continue;
       const manager = managerOf(entry, sessions.rows);
       if (manager !== undefined && stoppedOnLogin(manager)) continue;
-      const questions = held.filter((e) => e.track.toLowerCase() === formatTicketRef(entry.ref).toLowerCase()).length;
-      const asked = questions === 0 ? "" : `; ${questions} worker question${questions === 1 ? " waits" : "s wait"} on it`;
-      needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}${asked}`, ...(h.actions !== undefined ? { actions: h.actions } : {}), related: managerNeedRelated(entry, sessions.rows) });
+      const stuck = held.filter((e) => e.track.toLowerCase() === formatTicketRef(entry.ref).toLowerCase()).length;
+      const waiting = stuck === 0 ? "" : `; ${stuck} stuck worker${stuck === 1 ? " waits" : "s wait"} on it`;
+      needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}${waiting}`, ...(h.actions !== undefined ? { actions: h.actions } : {}), related: managerNeedRelated(entry, sessions.rows) });
     }
 
     return {
@@ -377,10 +381,10 @@ export class WebViews {
     refresh: boolean,
     waits: readonly RunnerWait[],
     /** Whether another item already covers this worker. */
-    skip: (e: Escalation, row: SessionRow) => boolean,
+    skip: (e: RaisedItem, row: SessionRow) => boolean,
   ): Promise<NeedItem[]> {
     const now = this.deps.clock.now();
-    const raised = await (this.deps.escalations?.() ?? Promise.resolve([])).catch((): readonly Escalation[] => []);
+    const raised = await (this.deps.escalations?.() ?? Promise.resolve([])).catch((): readonly RaisedItem[] => []);
     const titles = new Map<string, string>();
     for (const board of boards) {
       for (const status of TICKET_STATUSES) for (const t of board.columns[status]) titles.set(t.ref.toLowerCase(), t.title);
@@ -428,8 +432,7 @@ export class WebViews {
         items.push({ kind: "session", text: `${e.text}${waitingOn(waits, e.session)}`, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, rows, pulls) });
         continue;
       }
-      const next = ESCALATION_ACTION[e.state] ?? ESCALATION_ACTION.quiet;
-      items.push({ kind: "session", text: `${e.text}. ${next?.text ?? ""}`, actions: sessionActions(row, next?.actions ?? ["open-terminal"]), related: sessionNeedRelated(row, rows, pulls) });
+      items.push({ kind: "session", text: `${e.text}. ${STALLED_TEXT}`, actions: sessionActions(row, ["open-terminal", "peek", "send"]), related: sessionNeedRelated(row, rows, pulls) });
     }
     return Promise.all(items);
   }
@@ -693,23 +696,11 @@ function loginItem(rows: readonly SessionRow[]): NeedItem {
 /** What to do about a session that stalled on an API error. */
 const STALLED_TEXT = "Open its terminal, fix the login if it asks for one, and tell it to carry on.";
 
-/** What to do about each raised worker state, and the buttons that do it. */
-const ESCALATION_ACTION: Readonly<Record<string, { readonly text: string; readonly actions: readonly SessionActionId[] }>> = {
-  "waiting-permission": { text: "Pick an option, or tell the manager what to allow.", actions: ["peek", "choose", "open-terminal"] },
-  "waiting-input": { text: "Answer it.", actions: ["send", "peek", "open-terminal"] },
-  "waiting-manager": { text: "Answer it, or check the track's manager.", actions: ["send", "peek"] },
-  stalled: { text: STALLED_TEXT, actions: ["open-terminal", "peek", "send"] },
-  idle: { text: "Read its last lines and tell it what to do next.", actions: ["peek", "send"] },
-  quiet: { text: "Check the command it runs; stop it if it hangs.", actions: ["peek", "open-terminal", "stop"] },
-};
-
-type SessionActionId = "open-terminal" | "peek" | "send" | "choose" | "stop";
+type SessionActionId = "open-terminal" | "peek" | "send";
 const SESSION_LABELS: Readonly<Record<SessionActionId, string>> = {
   "open-terminal": "Open terminal",
   peek: "Peek",
   send: "Send message",
-  choose: "Choose option",
-  stop: "Stop",
 };
 
 /** Buttons for one session, in the order given. */

@@ -20,7 +20,7 @@ import { cut, safeText } from "../text.js";
 import { parseTicketRef } from "../refs.js";
 import { errorReason } from "./errors.js";
 import { findingHeadTag, parseFindingQuestionId } from "./held-findings.js";
-import type { ClerkState, StallCause, StallEntry, StallFix } from "./state.js";
+import { type ClerkState, managerKey, type StallCause, type StallEntry, type StallFix } from "./state.js";
 
 /**
  * The stall watchdog (SPEC "Stall watchdog"): once per clerk run it decides
@@ -68,6 +68,9 @@ export interface StallInput {
 const GH_LOGIN = /gh auth login|HTTP 401: Bad credentials|No GitHub token: set GITHUB_TOKEN/;
 /** Klyro's own refusal of an answer that must be signed (src/web/server.ts). */
 const PASSKEY = /needs your passkey/;
+
+/** A worker's causes that its manager clears, not the owner: raised to the Health page, never to Now. */
+const MANAGER_CAUSES: ReadonlySet<StallCause> = new Set(["permission-prompt", "menu", "unsent-prompt", "review-finding", "api-error", "unclassified"]);
 
 /** Claude Code's, for a session whose runtime the caller does not name. */
 const DEFAULT_STALL_SCREEN: RuntimeScreen = { reader: DEFAULT_SCREEN_READER, runtimeName: "Claude Code" };
@@ -136,11 +139,11 @@ export function classifyStall(input: StallInput): Stall | undefined {
   return { cause: "unclassified", ownerOnly: false };
 }
 
-/** The owner's "Needs you" text for a cause only they can clear; fixed words and the runtime's name, no screen text. */
+/** The text for a cause a message from Klyro cannot clear, on Now or, for one the worker's manager clears, on Health; fixed words and the runtime's name, no screen text. */
 export function needsYouText(cause: StallCause, session: string, minutes: number, runtimeName: string): string | undefined {
   switch (cause) {
     case "permission-prompt":
-      return `${session} has waited ${minutes} min on a ${runtimeName} permission prompt that only you can allow or refuse; open its terminal and answer it`;
+      return `${session} has waited ${minutes} min on a ${runtimeName} permission prompt; its track's manager can answer it with \`klyro session choose\``;
     case "usage-limit":
       return `${session} stopped at the ${runtimeName} usage limit, first seen ${minutes} min ago; once it resets, open its terminal and tell it to carry on`;
     case "gh-login":
@@ -166,17 +169,17 @@ export function stallLine(entry: StallEntry, now: number): string {
   return `${safeText(entry.session ?? "")}: ${role} on ${safeText(entry.ticket ?? entry.track)}, stalled ${minutes} min, ${cause}`;
 }
 
-/** The owner's "Needs you" text once restarts did not get a worker past an API error. */
+/** The Health page's text once restarts did not get a worker past an API error. */
 function restartedText(session: string, what: string, n: number): string {
   return `${session} stalled on ${what} after its automatic retries, and Klyro has restarted it ${n} time(s) in the last 7 days; open its terminal to look, then tell it what to do next`;
 }
 
-/** The owner's "Needs you" text when Klyro could not restart a worker stalled on an API error. */
+/** The Health page's text when Klyro could not restart a worker stalled on an API error. */
 function couldNotRestartText(session: string, what: string): string {
   return `${session} stalled on ${what} after its automatic retries, and Klyro could not restart it; open its terminal to look, then tell it what to do next`;
 }
 
-/** The owner's "Needs you" text once automatic messages did not clear a review-finding. */
+/** The Health page's text once automatic messages did not clear a review-finding. */
 function stopText(session: string, pr: string, n: number): string {
   return `${session} stayed idle on ${pr} with changes requested after ${n} automatic message(s); check whether a re-review is due, or open its terminal and tell it what to do next`;
 }
@@ -419,18 +422,19 @@ class Watchdog {
   }
 
   /**
-   * Writes the session's one "Needs you" item, replacing the session watch's for it. Written again on every run while the cause stands.
+   * Writes the session's one item, for the owner or (`MANAGER_CAUSES`) for the Health page, replacing the session watch's for it. Written again on every run while the cause stands.
    * A string `action` is the run's action line instead of the default one, which is added only on the run that sets `raisedAt`; null adds none.
    */
   private raise(entry: StallEntry, session: SessionView, activity: SessionActivity, text: string, action?: string | null): void {
     const name = session.record.name;
-    const key = `stall:${entry.cause}:${name.toLowerCase()}`;
+    const base = `stall:${entry.cause}:${name.toLowerCase()}`;
+    const key = entry.role === "worker" && MANAGER_CAUSES.has(entry.cause) ? managerKey(base) : base;
     for (const [k, e] of Object.entries(this.state.escalated)) if (k !== key && e.session === name) delete this.state.escalated[k];
     const first = entry.raisedAt === undefined;
     const at = entry.raisedAt ?? this.now;
     entry.raisedAt = at;
     if (typeof action === "string") this.act(action);
-    else if (action === undefined && first) this.act(`raise ${name} (${entry.cause}) to Needs you`);
+    else if (action === undefined && first) this.act(`raise ${name} (${entry.cause}) to ${key === base ? "Needs you" : "Health"}`);
     this.state.escalated[key] = {
       kind: "stall",
       track: entry.track,
@@ -570,11 +574,11 @@ class Watchdog {
         ...this.fixFields(entry, name, pull),
         cause: "review-finding",
         action: "raise",
-        what: `raised ${name} to Needs you after ${n} automatic message(s)`,
+        what: `raised ${name} to Health after ${n} automatic message(s)`,
         outcome: "raised",
         count: n,
       });
-      this.raise(entry, session, activity, stopText(name, pull.pr, n), `raise ${name} (review-finding) to Needs you after ${n} automatic message(s)`);
+      this.raise(entry, session, activity, stopText(name, pull.pr, n), `raise ${name} (review-finding) to Health after ${n} automatic message(s)`);
       return false;
     }
     if (!this.settings.autoFix) return false;
@@ -763,12 +767,12 @@ class Watchdog {
       head,
       cause: "api-error",
       action: "raise",
-      what: restarted ? `raised ${name} to Needs you after ${count} restart(s)` : `raised ${name} to Needs you: Klyro could not restart it`,
+      what: restarted ? `raised ${name} to Health after ${count} restart(s)` : `raised ${name} to Health: Klyro could not restart it`,
       outcome: "raised",
       ...(restarted ? { count } : {}),
     });
     const text = restarted ? restartedText(name, what, count) : couldNotRestartText(name, what);
-    const action = restarted ? `raise ${name} (api-error) to Needs you after ${count} restart(s)` : `raise ${name} (api-error) to Needs you: Klyro could not restart it`;
+    const action = restarted ? `raise ${name} (api-error) to Health after ${count} restart(s)` : `raise ${name} (api-error) to Health: Klyro could not restart it`;
     this.raise(entry, session, activity, text, action);
   }
 

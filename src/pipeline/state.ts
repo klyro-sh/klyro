@@ -22,8 +22,20 @@ const escalationSchema = z.strictObject({
   kind: z.literal("stall").optional(),
 });
 
-/** A stuck worker raised to the owner: its manager did not clear it in time, or no manager is listening. */
+/** Something the clerk raised: to the owner, or for the Health page when only a manager can act (see `forManager`). */
 export type Escalation = z.infer<typeof escalationSchema>;
+
+/** Starts the key of a stuck worker only its manager can help: the Health page names it, and Now gives it no item. */
+const MANAGER_KEY = "manager:";
+
+export function managerKey(key: string): string {
+  return `${MANAGER_KEY}${key}`;
+}
+
+/** Each escalation with whether it is its manager's to clear, not the owner's. */
+export function escalationsOf(state: Pick<ClerkState, "escalated">): Array<Escalation & { readonly forManager: boolean }> {
+  return Object.entries(state.escalated).map(([key, e]) => ({ ...e, forManager: key.startsWith(MANAGER_KEY) }));
+}
 
 const trustEntrySchema = z.strictObject({
   /** When the clerk created the entry (epoch ms). */
@@ -200,7 +212,7 @@ const stateSchema = z.strictObject({
    * Klyro from before it still reads the file of a track with the default switches.
    */
   gateRecords: z.record(z.string(), gateRecordSchema).optional(),
-  /** Stuck workers raised to the owner, keyed by cause; rebuilt on each run. */
+  /** Stuck workers, keyed by cause (with `managerKey` when only the manager can act); rebuilt on each run. */
   escalated: z.record(z.string(), escalationSchema).default({}),
   /**
    * Each ticket as last read from GitHub, keyed by its lowercased ref, so the

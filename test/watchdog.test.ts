@@ -13,7 +13,7 @@ import { runDoctor } from "../src/doctor.js";
 import { EVENT_TYPES, EventBus } from "../src/events/bus.js";
 import type { LinkedPull } from "../src/github/pulls.js";
 import { Clerk, type ClerkDeps, type ClerkReport, TrackRun } from "../src/pipeline/clerk.js";
-import { ClerkStateStore, emptyState, healthStalls, type StallFix } from "../src/pipeline/state.js";
+import { ClerkStateStore, emptyState, healthStalls, managerKey, type StallFix } from "../src/pipeline/state.js";
 import {
   classifyStall,
   isCompaction,
@@ -428,19 +428,20 @@ describe("stall watchdog in the clerk run", () => {
   });
 
   it.each([
-    ["permission-prompt", { state: "waiting-permission", since: 0 } as SessionActivity, "Do you want to proceed?\n❯ 1. Yes", "has waited 15 min on a Claude Code permission prompt that only you can allow or refuse; open its terminal and answer it"],
+    ["permission-prompt", { state: "waiting-permission", since: 0 } as SessionActivity, "Do you want to proceed?\n❯ 1. Yes", "has waited 15 min on a Claude Code permission prompt; its track's manager can answer it with `klyro session choose`"],
     ["gh-login", { state: "idle", since: 0 } as SessionActivity, "HTTP 401: Bad credentials", "needs a GitHub login; run gh auth login in a terminal, then open its terminal and tell it to carry on"],
     ["passkey", { state: "idle", since: 0 } as SessionActivity, "the answer needs your passkey", "waits for your passkey; sign the waiting answer on the localhost Decisions page"],
-  ])("raises a worker's %s to Needs you at the threshold and posts no decision", async (cause, activity, screen, text) => {
+  ])("raises a worker's %s at the threshold, a permission prompt to Health and the rest to Needs you, and posts no decision", async (cause, activity, screen, text) => {
+    const key = `${cause === "permission-prompt" ? "manager:" : ""}stall:${cause}:${WORKER}`;
     const w = await world();
     w.worker({ ...activity, since: w.t0 - MIN }, screen);
     await w.run();
     w.at(M - MIN);
     await w.run();
-    expect((await w.state()).escalated[`stall:${cause}:${WORKER}`]).toBeUndefined();
+    expect((await w.state()).escalated[key]).toBeUndefined();
     w.at(M);
     await w.run();
-    expect((await w.state()).escalated[`stall:${cause}:${WORKER}`]).toMatchObject({ kind: "stall", text: `${WORKER} ${text}` });
+    expect((await w.state()).escalated[key]).toMatchObject({ kind: "stall", text: `${WORKER} ${text}` });
     expect(await w.store.list()).toEqual([]);
   });
 
@@ -917,11 +918,11 @@ describe("stall watchdog automatic fixes", () => {
     return { w, report };
   }
 
-  it("stops after stopAfter messages that did not clear and raises the worker to Needs you", async () => {
+  it("stops after stopAfter messages that did not clear and raises the worker to Health", async () => {
     const { w, report } = await stopped();
     expect(w.sent.map((m) => m.text)).toEqual([fixMessage(15), fixMessage(15, HEAD2)]);
     const s = await w.state();
-    expect(s.escalated[`stall:review-finding:${WORKER}`]).toMatchObject({ kind: "stall", session: WORKER, ticket: "o/r#2", text: stopItem(2) });
+    expect(s.escalated[`manager:stall:review-finding:${WORKER}`]).toMatchObject({ kind: "stall", session: WORKER, ticket: "o/r#2", text: stopItem(2) });
     const messages = s.stallFixes.filter((f) => f.action === "message");
     expect(messages.map((f) => [f.head, f.outcome, f.outcomeAt])).toEqual([
       [HEAD, "not-cleared", w.t0 + 3 * M + 2 * MIN],
@@ -929,11 +930,11 @@ describe("stall watchdog automatic fixes", () => {
     ]);
     const raises = s.stallFixes.filter((f) => f.action === "raise");
     expect(raises).toEqual([
-      expect.objectContaining({ outcome: "raised", count: 2, head: HEAD3, pr: "o/r#9", what: `raised ${WORKER} to Needs you after 2 automatic message(s)` }),
+      expect.objectContaining({ outcome: "raised", count: 2, head: HEAD3, pr: "o/r#9", what: `raised ${WORKER} to Health after 2 automatic message(s)` }),
     ]);
     // The stop settled both messages: none is pending any more.
     expect(s.watchdog[`session:${WORKER}`]).toMatchObject({ head: HEAD3, fixes: 0 });
-    const first = s.escalated[`stall:review-finding:${WORKER}`];
+    const first = s.escalated[`manager:stall:review-finding:${WORKER}`];
     // Later runs send nothing, keep the item with the same text, and add no second raise line.
     w.at(3 * M + 12 * MIN);
     const later = await w.run();
@@ -944,9 +945,9 @@ describe("stall watchdog automatic fixes", () => {
     const last = await w.run();
     expect(w.sent).toHaveLength(2);
     const after = await w.state();
-    expect(after.escalated[`stall:review-finding:${WORKER}`]?.text).toBe(first?.text);
+    expect(after.escalated[`manager:stall:review-finding:${WORKER}`]?.text).toBe(first?.text);
     const raiseLines = [...report.actions, ...later.actions, ...last.actions].filter((a) => /^raise .* after \d+ automatic message\(s\)$/.test(a));
-    expect(raiseLines).toEqual([`raise ${WORKER} (review-finding) to Needs you after 2 automatic message(s)`]);
+    expect(raiseLines).toEqual([`raise ${WORKER} (review-finding) to Health after 2 automatic message(s)`]);
     expect(after.stallFixes.filter((f) => f.action === "raise")).toHaveLength(1);
   });
 
@@ -1356,18 +1357,18 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
         head: String(RUN_AT),
         cause: "api-error",
         action: "raise",
-        what: `raised ${WORKER} to Needs you after 1 restart(s)`,
+        what: `raised ${WORKER} to Health after 1 restart(s)`,
         outcome: "raised",
         count: 1,
       },
     ]);
-    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(restartedEscalation(1));
-    expect(report.actions).toContain(`raise ${WORKER} (api-error) to Needs you after 1 restart(s)`);
+    expect(s.escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(restartedEscalation(1));
+    expect(report.actions).toContain(`raise ${WORKER} (api-error) to Health after 1 restart(s)`);
     w.at(2 * M + 3 * MIN);
     const later = await w.run();
     expect(w.restarts).toHaveLength(1);
     expect(w.resumeStarts).toHaveLength(1);
-    expect((await w.state()).escalated[`stall:api-error:${WORKER}`]?.text).toBe(restartedEscalation(1));
+    expect((await w.state()).escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(restartedEscalation(1));
     expect(later.actions.filter((a) => a.startsWith(`raise ${WORKER}`))).toEqual([]);
     expect((await w.state()).stallFixes).toHaveLength(2);
   });
@@ -1399,7 +1400,7 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
     expect(w.restarts).toHaveLength(2);
     const s = await w.state();
     expect(s.stallFixes.at(-1)).toMatchObject({ action: "raise", count: 2, head: String(third) });
-    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(restartedEscalation(2));
+    expect(s.escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(restartedEscalation(2));
   });
 
   it.each([
@@ -1457,16 +1458,16 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
         head: String(RUN_AT),
         cause: "api-error",
         action: "raise",
-        what: `raised ${WORKER} to Needs you: Klyro could not restart it`,
+        what: `raised ${WORKER} to Health: Klyro could not restart it`,
         outcome: "raised",
       },
     ]);
-    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
-    expect(report.actions).toContain(`raise ${WORKER} (api-error) to Needs you: Klyro could not restart it`);
+    expect(s.escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
+    expect(report.actions).toContain(`raise ${WORKER} (api-error) to Health: Klyro could not restart it`);
     w.at(M + MIN);
     await w.run();
     expect(w.resumeStarts).toHaveLength(1);
-    expect((await w.state()).escalated[`stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
+    expect((await w.state()).escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
   });
 
   it("notes a held sessions lock, logs nothing, and restarts on the next run", async () => {
@@ -1494,7 +1495,7 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
     expect(report.notes).toContain(note);
     const s = await w.state();
     expect(s.stallFixes).toEqual([]);
-    expect(s.escalated[`stall:api-error:${WORKER}`]).toBeUndefined();
+    expect(s.escalated[`manager:stall:api-error:${WORKER}`]).toBeUndefined();
   });
 
   it("raises on kill-failed with no restart entry", async () => {
@@ -1505,7 +1506,7 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
     expect(report.notes).toContain(`${WORKER}: Klyro could not stop it to restart it (tmux still lists it 5 s after the kill)`);
     const s = await w.state();
     expect(s.stallFixes.map((f) => [f.action, f.outcome])).toEqual([["raise", "raised"]]);
-    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
+    expect(s.escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
   });
 
   it.each([
@@ -1521,7 +1522,7 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
     expect(s.stallFixes[0]).toEqual(restartFix(w, M, "not-cleared"));
     expect(s.stallFixes[1]).toMatchObject({ action: "raise", outcome: "raised" });
     expect(s.stallFixes[1]?.count).toBeUndefined();
-    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
+    expect(s.escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
   });
 
   it("after tmux-failed and a restore, raises with 1 restart when the same run of failures stalls again", async () => {
@@ -1545,7 +1546,7 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
     w.at(2 * M + 3 * MIN);
     await w.run();
     expect(w.restarts).toHaveLength(1);
-    expect((await w.state()).escalated[`stall:api-error:${WORKER}`]?.text).toBe(restartedEscalation(1));
+    expect((await w.state()).escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(restartedEscalation(1));
   });
 
   it("goes on as started on record-failed, with a note", async () => {
@@ -1567,7 +1568,7 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
     expect(w.resumeStarts).toEqual([]);
     expect(w.restarts).toEqual([]);
     const s = await w.state();
-    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(
+    expect(s.escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(
       `${WORKER} has had a line typed in its prompt and not sent for 15 min; open its terminal and send or clear it`,
     );
     expect(s.stallFixes).toEqual([]);
@@ -1939,6 +1940,21 @@ describe("watchdog settings, inbox guard and doctor check", () => {
     for (const part of parts) for (const bad of ["last lines", " | ", "(prompt line hidden)", "(line hidden"]) expect(part).not.toContain(bad);
     expect(check?.detail.endsWith("; and 2 more")).toBe(true);
   });
+
+  it("also names a worker only its manager can help, once, and nothing raised to the owner", async () => {
+    const paths = await tempPaths();
+    await mkdir(paths.stateDir, { recursive: true });
+    const now = Date.UTC(2026, 11, 10, 12, 0, 0);
+    const state = emptyState();
+    const item = (session: string, text: string) => ({ track: TRACK, session, state: "quiet", since: now, at: now, text });
+    state.watchdog["session:s1"] = { cause: "unclassified", ownerOnly: false, track: TRACK, session: "s1", ticket: "o/r#1", since: now - 20 * MIN, fixes: 0, health: { at: now } };
+    state.escalated[managerKey("a")] = item("s1", "o/r#1: worker quiet for 40 min");
+    state.escalated[managerKey("b")] = item("s2", "o/r#2: worker quiet for 40 min");
+    state.escalated.c = item("s3", "o/r#3: worker stalled 40 min; only you can fix it");
+    await writeFile(join(paths.stateDir, "clerk.json"), JSON.stringify(state));
+    const check = (await doctorAt(paths, now)).find((c) => c.name === "stalls");
+    expect(check).toMatchObject({ status: "warn", detail: "2 stalled session(s): s1: worker on o/r#1, stalled 20 min, no known cause; o/r#2: worker quiet for 40 min" });
+  });
 });
 
 describe("stall watchdog on a real Claude Code screen (#246)", () => {
@@ -2296,7 +2312,7 @@ describe("stall watchdog with the role's runtime's screen reader", () => {
     await withScreens(w, reader).run();
     expect(w.resumeStarts).toEqual([]);
     expect(w.restarts).toEqual([]);
-    expect((await w.state()).escalated[`stall:api-error:${WORKER}`]?.text).toBe(
+    expect((await w.state()).escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(
       `${WORKER} has had a line typed in its prompt and not sent for 15 min; open its terminal and send or clear it`,
     );
   });

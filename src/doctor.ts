@@ -34,7 +34,7 @@ import { DockerJanitor } from "./janitor/docker.js";
 import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
 import { safeText } from "./text.js";
-import { ClerkStateStore, healthStalls } from "./pipeline/state.js";
+import { ClerkStateStore, escalationsOf, healthStalls } from "./pipeline/state.js";
 import { stallLine } from "./pipeline/watchdog.js";
 import { readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
 import { backendUrl, checkServe, type ServeRecord, ServeRecordStore } from "./remote/serve.js";
@@ -612,16 +612,20 @@ const STALL_ITEMS = 5;
 /**
  * Sessions the clerk's stall watchdog found stalled with nothing it could name,
  * past its threshold (SPEC "Stall watchdog"): one `stallLine` each, with no
- * screen text.
+ * screen text. Then the stuck workers their manager has not cleared.
  */
 async function checkStalls(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   const state = await new ClerkStateStore(join(deps.paths.stateDir, "clerk.json")).read();
   const now = deps.now ?? Date.now();
   const stalled = healthStalls(state.watchdog);
-  if (stalled.length === 0) return { status: "ok", detail: "no stalled sessions" };
-  const items = stalled.slice(0, STALL_ITEMS).map((e) => stallLine(e, now));
-  const more = stalled.length > STALL_ITEMS ? `; and ${stalled.length - STALL_ITEMS} more` : "";
-  return { status: "warn", detail: `${stalled.length} stalled session(s): ${items.join("; ")}${more}` };
+  // Workers only their manager can help; one the watchdog names as well counts once.
+  const named = new Set(stalled.map((e) => e.session));
+  const left = escalationsOf(state).filter((e) => e.forManager && !named.has(e.session));
+  const lines = [...stalled.map((e) => stallLine(e, now)), ...left.map((e) => safeText(e.text))];
+  if (lines.length === 0) return { status: "ok", detail: "no stalled sessions" };
+  const items = lines.slice(0, STALL_ITEMS);
+  const more = lines.length > STALL_ITEMS ? `; and ${lines.length - STALL_ITEMS} more` : "";
+  return { status: "warn", detail: `${lines.length} stalled session(s): ${items.join("; ")}${more}` };
 }
 
 /** The sandbox probe and `claude --version` are kept this long: doctor runs on every Now page load. */

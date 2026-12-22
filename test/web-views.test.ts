@@ -8,7 +8,7 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { failedQuestionText } from "../src/pipeline/clerk.js";
 import { findingStuckText } from "../src/pipeline/held-findings.js";
-import type { Escalation, MergeHolds, StallEntry } from "../src/pipeline/state.js";
+import type { MergeHolds, StallEntry } from "../src/pipeline/state.js";
 import { liveWaits, type RunnerWait } from "../src/pipeline/waits.js";
 import type { SessionView } from "../src/sessions/service.js";
 import { SettingsService } from "../src/settings.js";
@@ -20,7 +20,7 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import type { TrackView } from "../src/tracks/service.js";
 import { buildOpenApi } from "../src/web/api.js";
 import { nowSchema, sessionsSchema, shippedSchema } from "../src/web/schemas.js";
-import { HEALTH_TTL_MS, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, findingLink, findingRelated, safeHref } from "../src/web/views.js";
+import { HEALTH_TTL_MS, type RaisedItem, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, findingLink, findingRelated, safeHref } from "../src/web/views.js";
 import { activityText, changeCommand, shellQuote, type NeedParts, type TicketCard } from "../src/web/shared.js";
 import type { HealthCheck } from "../src/web/shared-admin.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
@@ -75,7 +75,7 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
   const settings = new SettingsService({ configFile: join(dir, "config.json"), registry, logFile: join(dir, "settings.log"), clock });
   let reads = 0;
   let doctorRuns = 0;
-  let escalated: Escalation[] = [];
+  let escalated: RaisedItem[] = [];
   let stalled: () => readonly StallEntry[] = () => [];
   let stallCheck = false;
   /** runner-waits.json and clerk.json's watchdog entries, joined as context.ts joins them. */
@@ -130,7 +130,7 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
   });
   return {
     setSettled: (value: boolean) => (settled = value),
-    setEscalations: (e: Escalation[]) => (escalated = e),
+    setEscalations: (e: RaisedItem[]) => (escalated = e),
     setStalls: (fn: () => readonly StallEntry[]) => (stalled = fn),
     setStallCheck: (on: boolean) => (stallCheck = on),
     setWaits: (fn: () => readonly RunnerWait[]) => (waits = fn),
@@ -218,15 +218,16 @@ describe("Now view", () => {
 
   describe("a ready ticket waiting on a stalled worker", () => {
     const worker = "klyro-worker-o-r-2";
+    const LIMIT = `${worker} stopped at the Claude Code usage limit`;
     async function waiting(options: { stalls?: boolean } = {}) {
       const w = await world();
       const since = w.clock.now() - 40 * 60_000;
-      const wait = (n: number): RunnerWait => ({ track: "o/r#1", ticket: `o/r#${n}`, other: "o/r#2", pull: "o/r#9", session: worker, cause: "unclassified", since });
-      const entry: StallEntry = { cause: "unclassified", ownerOnly: false, track: "o/r#1", session: worker, role: "worker", ticket: "o/r#2", since, fixes: 0 };
+      const wait = (n: number): RunnerWait => ({ track: "o/r#1", ticket: `o/r#${n}`, other: "o/r#2", pull: "o/r#9", session: worker, cause: "usage-limit", since });
+      const entry: StallEntry = { cause: "usage-limit", ownerOnly: false, track: "o/r#1", session: worker, role: "worker", ticket: "o/r#2", since, fixes: 0 };
       w.setWaits(() => [wait(5), wait(8)]);
       w.setWatchdog([entry]);
-      w.setStalls(() => (options.stalls === false ? [] : [entry]));
-      w.setSessions([session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), session(worker, "worker", "o/r#2", "running")]);
+      w.setSessions([session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), { ...session(worker, "worker", "o/r#2", "running"), activity: { state: "idle", since } }]);
+      if (options.stalls !== false) w.setEscalations([{ kind: "stall", track: "o/r#1", session: worker, ticket: "o/r#2", state: "idle", since, at: w.clock.now(), text: LIMIT }]);
       return { w, entry };
     }
 
@@ -234,8 +235,8 @@ describe("Now view", () => {
       const { w } = await waiting();
       const needsYou = (await w.views.now()).needsYou;
       expect(needsYou.filter((n) => n.text.includes(" waits on "))).toEqual([]);
-      const stall = needsYou.filter((n) => n.kind === "session" && n.text.startsWith(`${worker}:`));
-      expect(stall.map((n) => n.text)).toEqual([`${worker}: worker on o/r#2, stalled 40 min, no known cause; 2 ready tickets wait on it: o/r#5, o/r#8`]);
+      const stall = needsYou.filter((n) => n.kind === "session" && n.text.startsWith(LIMIT));
+      expect(stall.map((n) => n.text)).toEqual([`${LIMIT}; 2 ready tickets wait on it: o/r#5, o/r#8`]);
       nowSchema.parse(await w.views.now());
     });
 
@@ -248,8 +249,8 @@ describe("Now view", () => {
     it("names at most five waiting tickets and counts the rest", async () => {
       const { w, entry } = await waiting();
       const waits = (count: number): RunnerWait[] =>
-        Array.from({ length: count }, (_, i) => ({ track: "o/r#1", ticket: `o/r#${i + 11}`, other: "o/r#2", session: worker, cause: "unclassified", since: entry.since }));
-      const text = async () => (await w.views.now()).needsYou.find((n) => n.kind === "session" && n.text.startsWith(`${worker}:`))?.text;
+        Array.from({ length: count }, (_, i) => ({ track: "o/r#1", ticket: `o/r#${i + 11}`, other: "o/r#2", session: worker, cause: "usage-limit", since: entry.since }));
+      const text = async () => (await w.views.now()).needsYou.find((n) => n.kind === "session" && n.text.startsWith(LIMIT))?.text;
       const five = "o/r#11, o/r#12, o/r#13, o/r#14, o/r#15";
       w.setWaits(() => waits(5));
       expect(await text()).toMatch(new RegExp(`; 5 ready tickets wait on it: ${five}$`));
@@ -271,10 +272,10 @@ describe("Now view", () => {
 
     it("names no ticket once the stall it waited on has ended or started over under the same session", async () => {
       const { w, entry } = await waiting();
-      const line = `${worker}: worker on o/r#2, stalled 40 min, no known cause`;
+      const line = LIMIT;
       for (const changed of [{ ...entry, since: entry.since + 1 }, { ...entry, cause: "api-error" as const }]) {
         w.setWatchdog([changed]);
-        const stall = (await w.views.now()).needsYou.filter((n) => n.kind === "session" && n.text.startsWith(`${worker}:`));
+        const stall = (await w.views.now()).needsYou.filter((n) => n.kind === "session" && n.text.startsWith(LIMIT));
         expect(stall.map((n) => n.text)).toEqual([line]);
       }
     });
@@ -284,8 +285,8 @@ describe("Now view", () => {
       w.setWaits(() => {
         throw new Error("runner-waits.json could not be read");
       });
-      const stall = (await w.views.now()).needsYou.filter((n) => n.kind === "session" && n.text.startsWith(`${worker}:`));
-      expect(stall.map((n) => n.text)).toEqual([`${worker}: worker on o/r#2, stalled 40 min, no known cause`]);
+      const stall = (await w.views.now()).needsYou.filter((n) => n.kind === "session" && n.text.startsWith(LIMIT));
+      expect(stall.map((n) => n.text)).toEqual([LIMIT]);
     });
   });
 
@@ -396,20 +397,20 @@ describe("Now view", () => {
   it("lists what the clerk raised only while the worker is still in that state", async () => {
     const w = await world();
     const since = w.clock.now() - 40 * 60_000;
-    const stuck = { ...session("klyro-worker-o-r-7", "worker", "o/r#7", "running"), activity: { state: "quiet" as const, since } };
+    const stuck = { ...session("klyro-worker-o-r-7", "worker", "o/r#7", "running"), activity: { state: "stalled" as const, since, detail: "an account or billing problem" } };
     w.setSessions([session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), stuck]);
     w.setEscalations([
-      { track: "o/r#1", ticket: "o/r#7", session: "klyro-worker-o-r-7", state: "quiet", since, at: w.clock.now(), text: "o/r#7: worker quiet for 40 min; the manager has not cleared it in 20 min" },
+      { track: "o/r#1", ticket: "o/r#7", session: "klyro-worker-o-r-7", state: "stalled", since, at: w.clock.now(), text: "o/r#7: worker stalled 40 min: an account or billing problem; only you can fix it" },
     ]);
     const raised = (await w.views.now()).needsYou.filter((n) => n.kind === "session");
     expect(raised).toEqual([
       {
         kind: "session",
-        text: "o/r#7: worker quiet for 40 min; the manager has not cleared it in 20 min. Check the command it runs; stop it if it hangs.",
+        text: "o/r#7: worker stalled 40 min: an account or billing problem; only you can fix it. Open its terminal, fix the login if it asks for one, and tell it to carry on.",
         actions: [
-          { id: "peek", label: "Peek", session: "klyro-worker-o-r-7", role: "worker" },
           { id: "open-terminal", label: "Open terminal", session: "klyro-worker-o-r-7", role: "worker" },
-          { id: "stop", label: "Stop", session: "klyro-worker-o-r-7", role: "worker" },
+          { id: "peek", label: "Peek", session: "klyro-worker-o-r-7", role: "worker" },
+          { id: "send", label: "Send message", session: "klyro-worker-o-r-7", role: "worker" },
         ],
         related: [
           { kind: "worker-session", label: "klyro-worker-o-r-7", href: "/sessions?session=klyro-worker-o-r-7" },
@@ -560,23 +561,27 @@ describe("Now view", () => {
     ]);
   });
 
-  it("puts a worker's question on its stuck manager's item, not in one of its own", async () => {
+  it("gives a stuck worker only its manager can help no item, and counts it on a stuck manager's", async () => {
     const w = await world();
     const since = w.clock.now() - 60_000;
     const worker: SessionView = { ...session("klyro-worker-o-r-2", "worker", "o/r#2", "running"), activity: { state: "waiting-manager", since, detail: "Which cache?" } };
     const manager = (activity: NonNullable<SessionView["activity"]>): SessionView => ({ ...session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), activity });
-    w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "klyro-worker-o-r-2", state: "waiting-manager", since, at: since, text: "o/r#2: worker waiting on manager" }]);
+    w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "klyro-worker-o-r-2", state: "waiting-manager", since, at: since, text: "o/r#2: worker waiting on manager", forManager: true }]);
     const texts = async () => (await w.views.now()).needsYou.map((n) => n.text).filter((t) => /worker|manager|login/.test(t));
     w.setSessions([worker, manager({ state: "stalled", since, detail: "an API error" })]);
-    expect(await texts()).toEqual(["manager o/r#1: klyro-manager-o-r-1 is stalled 1 min: an API error; it handles no events until this clears; 1 worker question waits on it"]);
+    expect(await texts()).toEqual(["manager o/r#1: klyro-manager-o-r-1 is stalled 1 min: an API error; it handles no events until this clears; 1 stuck worker waits on it"]);
     w.setSessions([worker]);
-    expect(await texts()).toEqual(["manager o/r#1: no manager is running; 1 worker question waits on it"]);
+    expect(await texts()).toEqual(["manager o/r#1: no manager is running; 1 stuck worker waits on it"]);
     // Stopped on a login problem, the manager is on the shared item.
     w.setSessions([worker, manager({ state: "stalled", since, detail: "a login problem" })]);
     expect(await texts()).toEqual([expect.stringMatching(/^1 session stopped on a login problem\. Sign in again in its terminal;/)]);
-    // A manager that listens and left it unanswered: the owner still hears of it.
+    // A manager that listens: the Health page names the worker, and Now shows nothing.
     w.setSessions([worker, manager({ state: "idle", since })]);
-    expect(await texts()).toEqual(["o/r#2: worker waiting on manager. Answer it, or check the track's manager."]);
+    expect(await texts()).toEqual([]);
+    // Nor does one the watchdog has no cause for.
+    w.setEscalations([]);
+    w.setStalls(() => [{ cause: "unclassified", ownerOnly: false, track: "o/r#1", session: "klyro-worker-o-r-2", role: "worker", ticket: "o/r#2", since, fixes: 0 }]);
+    expect(await texts()).toEqual([]);
   });
 
   it("offers to approve a held ticket's merge on a track that does not require signatures", async () => {
