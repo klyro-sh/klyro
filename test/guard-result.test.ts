@@ -79,7 +79,7 @@ describe("the guard keeps the result marker to klyro worker report", () => {
     expect(guardBash("gh api repos/o/r/issues/2/comments -F body=@later.md", "worker", context)).toBe(UNCHECKED);
     expect(UNCHECKED).toMatch(/Write the body to a file in your worktree first, in its own command/);
     // gh api takes neither --body-file nor --body, so the advice names its flags too.
-    expect(UNCHECKED).toContain("for gh api -F body=@<file> or --input <file>");
+    expect(UNCHECKED).toContain("-F body=@<file> or --input <file> for an API call");
   });
 
   it("posts a contest comment from a body file written by an earlier command", async () => {

@@ -544,7 +544,7 @@ const RESULT_TEXT = "klyro:result";
 export const GH_RESULT_REASON = 'A worker posts its result only with klyro worker report (write "klyro result" to mention the marker).';
 /** A comment body the guard cannot read before gh sends it: the fix differs from a body that holds the marker. */
 export const GH_UNCHECKED_REASON =
-  "The guard reads a comment's body before gh sends it, and it cannot read this one (a file this same command writes, a file that is not a plain small file, or stdin from a pipe or redirect). Write the body to a file in your worktree first, in its own command or with the Write tool, then pass that file to gh (--body-file, or for gh api -F body=@<file> or --input <file>); or give a short body inline (--body, or -f body=... for gh api). A worker's result still goes only through klyro worker report.";
+  "The guard reads a comment's body before gh sends it, and it cannot read this one (a file this same command writes, a file that is not a plain small file, or stdin from a pipe or redirect). Write the body to a file in your worktree first, in its own command or with the Write tool, then pass that file to gh: --body-file for a comment command, -F body=@<file> or --input <file> for an API call. A short body can go inline instead: --body, or -f body=... for an API call. A worker's result still goes only through klyro worker report.";
 
 /** Where a file's real path is against the session's real root; `missing` when it cannot be resolved (it may not exist yet). */
 function realPlace(path: string, root: string | undefined): "inside" | "outside" | "missing" {
