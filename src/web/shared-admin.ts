@@ -315,6 +315,19 @@ export interface ConfigView {
   readonly passkey: boolean;
 }
 
+/** What `GET /identity` answers: whether the localhost page needs a sign-in, and has one. */
+export interface IdentityView {
+  readonly signIn: boolean;
+  /** Whether a local passkey is registered; false too when its file cannot be read. */
+  readonly passkey: boolean;
+  /** Whether the request's token is a live session. */
+  readonly signedIn: boolean;
+  /** How to get back in without a passkey this page knows. */
+  readonly recovery: string;
+  /** Set while remote access leaves a way around sign-in. */
+  readonly warning?: string;
+}
+
 /** How the owner gets back in, for the sign-in page and its API (SPEC "Enrolling and recovery"). */
 export const SIGN_IN_RECOVERY =
   "No passkey, or a lost one: run `klyro passkey remove` if needed, then `klyro identity code`, and register here with the code. " +

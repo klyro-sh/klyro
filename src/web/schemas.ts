@@ -21,6 +21,7 @@ import {
 } from "./shared.js";
 import { awayAction, ownerActionSchema } from "./schemas-actions.js";
 import type { Assert, Matches, Mutable } from "./schema-checks.js";
+import type { IdentityView } from "./shared-admin.js";
 import type { SettingHelp } from "./shared-settings-help.js";
 
 /**
@@ -449,6 +450,7 @@ export type SchemaChecks = [
   Assert<Matches<z.infer<typeof sessionsSchema>, SessionsResponse>>,
   Assert<Matches<z.infer<typeof rolesSchema>, RolesView>>,
   Assert<Matches<z.infer<typeof settingHelpSchema>, SettingHelp>>,
+  Assert<Matches<z.infer<typeof identitySchema>, IdentityView>>,
   // Decisions are open objects: only the schema's side must fit the type.
   Assert<[Mutable<z.infer<typeof decisionsSchema>>] extends [Mutable<DecisionsResponse>] ? true : false>,
   Assert<[Mutable<z.infer<typeof decisionViewSchema>>] extends [Mutable<DecisionViewJson>] ? true : false>,

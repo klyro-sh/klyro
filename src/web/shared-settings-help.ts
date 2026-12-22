@@ -614,7 +614,7 @@ const CONFIG_HELP: SettingsHelp = {
     risk: "high",
     confirm: {
       value: true,
-      text: "Check first that the registered passkey is yours. The page stops working until its sign-in screen (#211) lands; klyro config set identity.signIn false undoes it. Streams and terminals already open stay open until klyro inbox serve restarts. Turn sign-in on?",
+      text: "Check first that the registered passkey is yours. This page asks for sign-in at its next refused request, and the first sign-in needs a code from klyro identity code. klyro config set identity.signIn false turns it off again. Streams and terminals open elsewhere stay open until klyro inbox serve restarts. Turn sign-in on?",
     },
     takesEffect: "now",
     source: "src/context.ts",
