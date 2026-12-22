@@ -12,8 +12,15 @@ export interface InstallDeps {
   readonly bin: string;
 }
 
+/** One job `klyro install` schedules. */
+interface JobDef extends Pick<JobSpec, "name" | "intervalSeconds" | "priority"> {
+  readonly args: readonly string[];
+  /** The setting that says at which ticks it acts, for a job that ticks more often than it acts. */
+  readonly setting?: string;
+}
+
 /** Scheduled jobs, with how often they run (SPEC "Components"); one without an interval is kept running. */
-export const JOBS: ReadonlyArray<{ readonly name: string; readonly args: readonly string[]; /** The setting that says at which ticks it acts, for a job that ticks more often than it acts. */ readonly setting?: string } & Pick<JobSpec, "intervalSeconds" | "priority">> = [
+export const JOBS: readonly JobDef[] = [
   // Each tick runs only when one is due (runner.intervalMinutes).
   { name: "runner", args: ["runner", "--scheduled"], intervalSeconds: RUNNER_TICK_MINUTES * 60, setting: "runner.intervalMinutes" },
   { name: "clerk", args: ["clerk"], intervalSeconds: 10 * 60 },
@@ -34,18 +41,27 @@ const PASSED_ON = ["PATH", "KLYRO_CONFIG_DIR", "KLYRO_STATE_DIR", "XDG_CONFIG_HO
  * asks `gh auth token`.
  */
 export function jobSpecs(deps: Pick<InstallDeps, "env" | "node" | "bin">): JobSpec[] {
+  const env = jobEnv(deps.env);
+  return JOBS.map((job) => jobSpec(deps, env, job));
+}
+
+function jobEnv(from: Env): Record<string, string> {
   const env: Record<string, string> = {};
   for (const name of PASSED_ON) {
-    const value = deps.env[name];
+    const value = from[name];
     if (value !== undefined && value !== "") env[name] = value;
   }
-  return JOBS.map((job) => ({
+  return env;
+}
+
+function jobSpec(deps: Pick<InstallDeps, "node" | "bin">, env: Record<string, string>, job: JobDef): JobSpec {
+  return {
     name: job.name,
     program: [deps.node, deps.bin, ...job.args],
     ...(job.intervalSeconds !== undefined ? { intervalSeconds: job.intervalSeconds } : {}),
     ...(job.priority !== undefined ? { priority: job.priority } : {}),
     env,
-  }));
+  };
 }
 
 /** systemd stops a user's services at logout unless lingering is on. */
@@ -55,11 +71,11 @@ export const LINGER_HINT =
 export async function installJobs(deps: InstallDeps): Promise<string[]> {
   const scheduler = deps.scheduler();
   const lines: string[] = [];
-  for (const job of jobSpecs(deps)) {
-    await scheduler.install(job);
-    const setting = JOBS.find((j) => j.name === job.name)?.setting;
+  const env = jobEnv(deps.env);
+  for (const job of JOBS) {
+    await scheduler.install(jobSpec(deps, env, job));
     lines.push(
-      `installed ${job.name}: ${job.intervalSeconds !== undefined ? `every ${job.intervalSeconds / 60} minutes${setting !== undefined ? `, runs when ${setting} is up` : ""}` : "kept running"} (${scheduler.kind})`,
+      `installed ${job.name}: ${job.intervalSeconds !== undefined ? `every ${job.intervalSeconds / 60} minutes${job.setting !== undefined ? `, runs when ${job.setting} is up` : ""}` : "kept running"} (${scheduler.kind})`,
     );
   }
   lines.push(`logs in ${deps.paths.logsDir}`);
