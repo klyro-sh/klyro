@@ -1,4 +1,4 @@
 ---
 type: change
 ---
-Klyro's own agent notes now say that the `@klyro-worker-bee review` command must start its own comment. A command at the end of a longer comment starts no review.
+Workers now post the `@klyro-worker-bee review` command as a comment of its own. At the end of a longer comment it started no review, so the pull request kept waiting. Klyro's own agent notes say the same.
