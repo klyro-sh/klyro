@@ -30,7 +30,7 @@ import { outcomeLines } from "../src/pipeline/actions.js";
 import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
 import { CiRunStore, ciRunsFile } from "../src/pipeline/ci-runs.js";
-import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
+import { MACOS_JOB, MACOS_RERUNS } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
@@ -2125,6 +2125,7 @@ describe("clerk", () => {
 
   describe("macOS re-run", () => {
     const RERUN_KEY = `macos-rerun:o/r#10:${HEAD}`;
+    const rerunKey = (n: number) => (n === 1 ? RERUN_KEY : `${RERUN_KEY}:${n}`);
     const readKey = (attempt: number) => `macos-read:o/r#10:${HEAD}:${attempt}`;
     const RUN_URL = "https://github.com/o/r/actions/runs/7";
     const MACOS_URL = `${RUN_URL}/job/2`;
@@ -2194,19 +2195,26 @@ describe("clerk", () => {
       }
     });
 
-    it("re-runs a runner-less macOS loss once, and holds ci-failed that run", async () => {
+    it("re-runs a first runner-less macOS loss, and holds ci-failed that run", async () => {
       const { ci, once, sent, failed } = await ciWorld(LOST);
       const report = await once();
       expect(ci.reruns).toEqual([7]);
-      expect(report.actions).toContain(`re-run ${MACOS_JOB} on o/r#10 at ${HEAD.slice(0, 7)} (no runner)`);
+      expect(report.actions).toContain(`re-run ${MACOS_JOB} on o/r#10 at ${HEAD.slice(0, 7)} (no runner, re-run 1 of 3)`);
       expect(await sent()).toHaveProperty([RERUN_KEY]);
       expect(await sent()).toHaveProperty([readKey(1)]);
       expect(await failed()).toEqual([]);
     });
 
-    it("waits for the re-run to complete, then sends ci-failed once on a second loss and never reads again", async () => {
+    it("re-runs a macOS loss up to three times per head", () => {
+      expect(MACOS_RERUNS).toBe(3);
+    });
+
+    it("waits for each re-run to complete, re-runs the 2nd and 3rd losses, never a 4th, and tells the manager once", async () => {
       const { ci, once, sent, failed } = await ciWorld(LOST);
-      await once();
+      const sha = HEAD.slice(0, 7);
+      const report1 = await once();
+      expect(report1.actions).toContain(`re-run ${MACOS_JOB} on o/r#10 at ${sha} (no runner, re-run 1 of 3)`);
+      expect(ci.reruns).toEqual([7]);
       // The re-run is queued: attempt 2 is not completed yet.
       ci.answer = run([job("Full check (ubuntu-latest)"), job(MACOS_JOB, { status: "queued", conclusion: null, runnerName: null, steps: 0 })], { status: "in_progress", attempt: 2 });
       await once();
@@ -2216,21 +2224,68 @@ describe("clerk", () => {
       ci.answer = LOST;
       await once();
       expect(await sent()).not.toHaveProperty([readKey(2)]);
-      expect(await failed()).toEqual([]);
-      // Lost again on attempt 2.
+      expect(ci.reruns).toEqual([7]);
+      // Lost again on attempt 2: the 2nd re-run.
       ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 2 });
+      const report2 = await once();
+      expect(report2.actions).toContain(`re-run ${MACOS_JOB} on o/r#10 at ${sha} (no runner, re-run 2 of 3)`);
+      expect(ci.reruns).toEqual([7, 7]);
+      expect(await sent()).toHaveProperty([rerunKey(2)]);
+      expect(await sent()).toHaveProperty([readKey(2)]);
+      expect(await failed()).toEqual([]);
+      // Attempt 2 is still the newest listed: not counted for attempt 3.
       await once();
+      expect(ci.reruns).toEqual([7, 7]);
+      // Lost again on attempt 3: the 3rd re-run.
+      ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 3 });
+      const report3 = await once();
+      expect(report3.actions).toContain(`re-run ${MACOS_JOB} on o/r#10 at ${sha} (no runner, re-run 3 of 3)`);
+      expect(ci.reruns).toEqual([7, 7, 7]);
+      expect(await sent()).toHaveProperty([rerunKey(3)]);
+      expect(await failed()).toEqual([]);
+      // Lost again on attempt 4: no 4th re-run, and one plain ci-failed.
+      ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 4 });
+      const report4 = await once();
+      expect(report4.actions.filter((a) => a.includes("re-run"))).toEqual([]);
+      expect(ci.reruns).toEqual([7, 7, 7]);
+      expect(await sent()).not.toHaveProperty([rerunKey(4)]);
       const events = await failed();
       expect(events).toHaveLength(1);
-      expect(events[0]?.detail).toContain("got no runner twice");
-      expect(events[0]?.detail).toContain(`Run: ${RUN_URL}`);
-      expect(events[0]?.detail).toContain(`job: ${MACOS_URL}`);
-      expect(ci.reruns).toEqual([7]);
+      expect(events[0]?.detail).toBe(
+        `o/r#10: GitHub had no runner for ${MACOS_JOB} on ${sha}, 4 times; the clerk re-ran it 3 times and stops. Run: ${RUN_URL}; job: ${MACOS_URL}`,
+      );
+      // Never read or re-run again, and never told again.
       const reads = ci.reads;
       await once();
+      await once();
       expect(ci.reads).toBe(reads);
+      expect(ci.reruns).toEqual([7, 7, 7]);
       expect(await failed()).toHaveLength(1);
+    });
+
+    it("counts a re-run keyed before the update (the once-per-head key) as the first", async () => {
+      const { w, ci, once, failed } = await ciWorld(run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 2 }));
+      const state = await w.state.read();
+      state.sent[RERUN_KEY] = w.clock.now();
+      state.sent[readKey(1)] = w.clock.now();
+      await w.state.write(state, w.clock.now());
+      const report = await once();
+      expect(report.actions).toContain(`re-run ${MACOS_JOB} on o/r#10 at ${HEAD.slice(0, 7)} (no runner, re-run 2 of 3)`);
       expect(ci.reruns).toEqual([7]);
+      expect(await failed()).toEqual([]);
+    });
+
+    it("never re-runs a failed job with steps, after a re-run either", async () => {
+      const { ci, once, failed } = await ciWorld(LOST);
+      await once();
+      expect(ci.reruns).toEqual([7]);
+      ci.answer = run([job("Full check (ubuntu-latest)"), job(MACOS_JOB, { conclusion: "failure", steps: 12, url: MACOS_URL })], { attempt: 2 });
+      await once();
+      await once();
+      expect(ci.reruns).toEqual([7]);
+      const events = await failed();
+      expect(events).toHaveLength(1);
+      expect(events[0]?.detail).toBe(`o/r#10: checks failed on ${HEAD.slice(0, 7)}`);
     });
 
     it("waits while ci.yml is still running behind another workflow's failure, then re-runs its loss once", async () => {
@@ -2357,7 +2412,7 @@ describe("clerk", () => {
     it("lists the re-run in a dry run and makes no POST", async () => {
       const { ci, once, failed } = await ciWorld(LOST, "FAILURE", true);
       const report = await once();
-      expect(report.actions).toContain(`would re-run ${MACOS_JOB} on o/r#10 at ${HEAD.slice(0, 7)} (no runner)`);
+      expect(report.actions).toContain(`would re-run ${MACOS_JOB} on o/r#10 at ${HEAD.slice(0, 7)} (no runner, re-run 1 of 3)`);
       expect(ci.reruns).toEqual([]);
       expect(await failed()).toEqual([]);
     });
@@ -2388,10 +2443,14 @@ describe("clerk", () => {
       expect(await ciRunsOf(w.dir)).toEqual(expected);
     });
 
-    it("records the run of a second macOS loss", async () => {
+    it("records the run of the loss after the last re-run", async () => {
       const { w, ci, once } = await ciWorld(LOST);
       await once();
-      ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 2 });
+      for (const attempt of [2, 3]) {
+        ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt });
+        await once();
+      }
+      ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 4 });
       const at = w.clock.now();
       await once();
       expect(await ciRunsOf(w.dir)).toEqual([["o/r#2", { pr: "o/r#10", head: HEAD, url: RUN_URL, at }]]);
