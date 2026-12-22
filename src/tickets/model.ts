@@ -1,4 +1,5 @@
 import type { TicketRef } from "../refs.js";
+import { urgentFirst } from "../tracker/marks.js";
 import type { TicketStatus } from "./status.js";
 
 export interface Blocker {
@@ -57,12 +58,12 @@ export function isStartable(ticket: Ticket): boolean {
 }
 
 /**
- * The first startable ticket in sub-issue order. This reads one copy of the
+ * The first startable ticket: an urgent one, else the first in sub-issue order. This reads one copy of the
  * track: the runner must claim only from a fresh read, and never on a paused
  * track.
  */
 export function nextStartable(track: Track): Ticket | undefined {
-  return track.closed ? undefined : track.tickets.find(isStartable);
+  return track.closed ? undefined : urgentFirst(track.tickets).find(isStartable);
 }
 
 export function countByStatus(track: Track): Record<TicketStatus, number> {

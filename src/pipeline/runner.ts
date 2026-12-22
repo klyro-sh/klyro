@@ -16,6 +16,7 @@ import { compareTickets, formatTicketRef, parseTicketRef, sameTicket, type Ticke
 import type { StallEntry } from "./state.js";
 import { type RunnerWait, RunnerWaitsStore, sameStall } from "./waits.js";
 import { safeText } from "../text.js";
+import { isUrgent, urgentFirst } from "../tracker/marks.js";
 import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce } from "../github/budget-guard.js";
 
@@ -228,7 +229,8 @@ export class PipelineRunner {
    * changes the same files as a ticket in flight, one picked earlier in this
    * call, or a ready ticket already held in this call, for any of these
    * reasons, that goes first: one earlier on the same track, or one with a
-   * lower issue number on another track. So newer tickets on the same files do not keep passing a held
+   * lower issue number on another track. An urgent ticket goes before every
+   * ticket that is not, in the pick and in these holds. So newer tickets on the same files do not keep passing a held
    * one. Every track's first ticket not held for one in flight is
    * found before any is picked, so the order of the tracks does not decide
    * which waits. A held ticket further down another track is not looked for:
@@ -273,8 +275,11 @@ export class PipelineRunner {
         notes.push(`${name}: the track issue is closed`);
         continue;
       }
-      scans.push({ entry, notes, tickets: view.track.tickets.filter((t) => isStartable(t) && !busy.some((b) => sameTicket(b, t.ref))), next: 0 });
+      scans.push({ entry, notes, tickets: urgentFirst(view.track.tickets.filter((t) => isStartable(t) && !busy.some((b) => sameTicket(b, t.ref)))), next: 0 });
     }
+    // A track with an urgent ticket picks first, so its files win over another track's; its notes stay in the registry's order.
+    const urgentScan = (scan: TrackScan): boolean => scan.tickets.some(isUrgent);
+    scans.sort((a, b) => Number(urgentScan(b)) - Number(urgentScan(a)));
     /** The track's next ticket whose brief passes and that no ticket in flight holds; each one held is noted and waits. */
     const step = async (scan: TrackScan): Promise<Examined | undefined> => {
       const { entry, notes } = scan;
@@ -311,8 +316,10 @@ export class PipelineRunner {
         const t = found.ticket;
         if (found.overlap.checked) {
           const { accepted } = found.overlap;
-          // A held ticket goes first when it is earlier on this track, or has the lower number on another.
-          const first = waiting.filter((w) => sameTicket(w.track, entry.ref) || compareTickets(w.ticket.ref, t.ref) < 0);
+          // A held ticket goes first when only it is urgent. When both or neither are, the earlier one on this track does, or the lower number on another.
+          const first = waiting.filter((w) =>
+            isUrgent(w.ticket) === isUrgent(t) ? sameTicket(w.track, entry.ref) || compareTickets(w.ticket.ref, t.ref) < 0 : isUrgent(w.ticket),
+          );
           const holds = [
             ...heldBy(t.ref, found.files, { tickets: picked, accepted }).map((h) => asHeld(entry.ref, t.ref, h, "picked")),
             ...heldBy(t.ref, found.files, { tickets: first, accepted }).map((h) => asHeld(entry.ref, t.ref, h, "waiting")),
@@ -332,6 +339,8 @@ export class PipelineRunner {
       if (ticket === undefined) notes.push(`${formatTicketRef(entry.ref)}: nothing startable`);
       else candidates.push({ track: entry.ref, ticket, ...(size !== undefined ? { size } : {}) });
     }
+    // Working slots go to urgent tickets first, also when a track's own urgent ticket is held and it offers another.
+    candidates.sort((a, b) => Number(isUrgent(b.ticket)) - Number(isUrgent(a.ticket)));
     return { candidates, notes: allNotes.flat(), working: live.length, unreviewed, held, tickets: read };
   }
 

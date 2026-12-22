@@ -5,6 +5,7 @@ import type { TrackerMarks } from "../tracker/marks.js";
 export const STATUS_PREFIX = "klyro:";
 export const TRACK_LABEL = "klyro:track";
 export const ASK_BEFORE_MERGE_LABEL = "klyro:ask-before-merge";
+export const URGENT_LABEL = "klyro:urgent";
 
 export interface LabelSpec {
   readonly name: string;
@@ -30,6 +31,7 @@ export const KLYRO_LABELS: readonly LabelSpec[] = [
   ...STATUSES.map((status) => ({ name: statusLabel(status), ...STATUS_SPECS[status] })),
   { name: TRACK_LABEL, color: "000000", description: "Klyro: a track; its sub-issues are the tickets" },
   { name: ASK_BEFORE_MERGE_LABEL, color: "b60205", description: "Klyro: ask the owner before merging" },
+  { name: URGENT_LABEL, color: "b60205", description: "Klyro: brief and claim it before other tickets" },
 ];
 /**
  * Reads a ticket's status from its labels and whether the issue is closed.
@@ -54,6 +56,7 @@ export function readStatus(labels: readonly string[], closed: boolean): ReadStat
 export const GITHUB_MARKS: TrackerMarks = {
   track: TRACK_LABEL,
   askBeforeMerge: ASK_BEFORE_MERGE_LABEL,
+  urgent: URGENT_LABEL,
   status: statusLabel,
   marked: (ticket) => STATUSES.filter((status) => ticket.labels.some((label) => label.toLowerCase() === statusLabel(status))),
 };

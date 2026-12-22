@@ -22,6 +22,8 @@ export const EVENT_TYPES = [
   "pr-closed",
   "worker-gone",
   "ready-low",
+  /** A ticket marked urgent is new and has no brief yet; once per ticket while it is marked. */
+  "urgent-ticket",
   "decision-answered",
   /** The runner skipped a ready ticket whose brief is not reviewed as it stands; once per ticket and brief text. */
   "brief-not-reviewed",

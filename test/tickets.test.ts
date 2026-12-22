@@ -83,5 +83,8 @@ describe("startable tickets", () => {
     };
     expect(nextStartable(track)?.ref).toEqual(parseTicketRef("o/r#3"));
     expect(nextStartable({ ...track, closed: true })).toBeUndefined();
+    // An urgent ticket comes first, but only when it can start.
+    const urgent = { ...track, tickets: [...track.tickets, ticket(5, { labels: ["klyro:urgent"], status: "new" }), ticket(6, { labels: ["Klyro:Urgent"] })] };
+    expect(nextStartable(urgent)?.ref).toEqual(parseTicketRef("o/r#6"));
   });
 });

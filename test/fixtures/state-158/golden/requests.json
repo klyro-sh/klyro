@@ -96,6 +96,16 @@
   },
   {
     "method": "POST",
+    "path": "/repos/Zed/App/labels",
+    "authorization": "token t",
+    "body": {
+      "name": "klyro:urgent",
+      "color": "b60205",
+      "description": "Klyro: brief and claim it before other tickets"
+    }
+  },
+  {
+    "method": "POST",
     "path": "/repos/Zed/App/issues/1/labels",
     "authorization": "token t",
     "body": {

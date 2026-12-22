@@ -52,6 +52,7 @@ describe("GitHub's marks", () => {
   it("names GitHub's labels", () => {
     expect(marks.track).toBe("klyro:track");
     expect(marks.askBeforeMerge).toBe("klyro:ask-before-merge");
+    expect(marks.urgent).toBe("klyro:urgent");
     expect(STATUSES.map((s) => marks.status(s))).toEqual(["klyro:new", "klyro:ready", "klyro:working", "klyro:review", "klyro:held", "klyro:done"]);
   });
 });
@@ -72,7 +73,7 @@ describe("the clerk's checks on closed tickets", () => {
 });
 
 const SRC = join(import.meta.dirname, "..", "src");
-const LABEL = /klyro:(new|ready|working|review|held|done|track|ask-before-merge)(?![\w-])/;
+const LABEL = /klyro:(new|ready|working|review|held|done|track|ask-before-merge|urgent)(?![\w-])/;
 const TEMPLATE = /klyro:\$\{/;
 const PREFIX = /(["'`])klyro:\1/;
 /** `klyro:${...}` that names no label: a skill name and the quality report's comment markers. */
@@ -99,7 +100,7 @@ async function sources(dir: string): Promise<string[]> {
 
 describe("label names outside src/github", () => {
   it("flags what it must", () => {
-    for (const text of ['"klyro:done"', "`klyro:${s}`", '"klyro:"', "is labelled klyro:ask-before-merge", "`klyro:track`"]) {
+    for (const text of ['"klyro:done"', "`klyro:${s}`", '"klyro:"', "is labelled klyro:ask-before-merge", "`klyro:track`", "klyro:urgent"]) {
       expect(broken("x.ts", text), text).not.toEqual([]);
     }
   });

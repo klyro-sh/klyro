@@ -1,7 +1,7 @@
 import { countByStatus, nextStartable, type Ticket, whyNotStartable } from "../tickets/model.js";
 import { formatTicketRef } from "../refs.js";
 import { STATUSES } from "../tickets/status.js";
-import { marksFor } from "../tracker/marks.js";
+import { isUrgent, marksFor } from "../tracker/marks.js";
 import { safeText } from "../text.js";
 import type { TrackSwitches } from "./registry.js";
 import type { TrackView } from "./service.js";
@@ -43,6 +43,7 @@ function nextLine(view: TrackView): string {
 
 function ticketNotes(ticket: Ticket): string[] {
   const notes: string[] = [];
+  if (isUrgent(ticket) && !ticket.closed) notes.push("urgent");
   if (ticket.statusProblem !== undefined) notes.push(`! ${safeText(ticket.statusProblem)}`);
   const open = ticket.blockedBy.filter((b) => !b.closed);
   if (open.length > 0) notes.push(`blocked by ${open.map((b) => formatTicketRef(b.ref)).join(", ")}`);

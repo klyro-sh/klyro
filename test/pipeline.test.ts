@@ -865,6 +865,37 @@ describe("runner overlap hold", () => {
     return w;
   }
 
+  it("claims an urgent ticket before those above it on its track, and before another track's when one slot is free", async () => {
+    const w = await world({ "o/r#40": ["klyro:ready"] });
+    w.gh.issue("o/r#40").body = naming("o/r#40", "src/x.ts");
+    await secondTrack(w, T2, [["o/r#52", "ready", ["src/b.ts"]], ["o/r#53", "ready", ["src/c.ts"]]]);
+    w.gh.issue("o/r#53").labels = ["klyro:ready", "klyro:urgent"];
+    expect(await w.runner(1).run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#53")] });
+  });
+
+  it("lets an urgent ticket pass an older held one on the same files, and holds others behind an urgent held one", async () => {
+    const passes = await acrossTracks("o/r#71", ["src/b.ts"]);
+    passes.gh.issue("o/r#71").labels = ["klyro:ready", "klyro:urgent"];
+    expect(await passes.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#71")] });
+
+    // o/r#52 is urgent and waits for o/r#51: the older o/r#40 would take src/b.ts from it.
+    const waits = await acrossTracks("o/r#40", ["src/b.ts"]);
+    waits.gh.issue("o/r#52").labels = ["klyro:ready", "klyro:urgent"];
+    const outcome = await waits.runner().run();
+    expect(outcome).toMatchObject({ kind: "nothing" });
+    expect(notesOf(outcome)).toContain("o/r#40: not claimed: it changes the same files as o/r#52 (ready, waiting first): src/b.ts");
+  });
+
+  it("gives the free slot to a track's urgent ticket when an earlier track's urgent one is held", async () => {
+    const w = await acrossTracks("o/r#70", ["src/a.ts"]);
+    w.gh.issue("o/r#70").labels = ["klyro:ready", "klyro:urgent"];
+    w.gh.addIssue("o/r#72", { labels: ["klyro:ready"], body: naming("o/r#72", "src/d.ts") });
+    w.gh.addIssue("o/r#73", { labels: ["klyro:ready", "klyro:urgent"], body: naming("o/r#73", "src/e.ts") });
+    w.gh.issue(TRACK).subIssues = ["o/r#70", "o/r#72"];
+    w.gh.issue(T2).subIssues = ["o/r#51", "o/r#73"];
+    expect(await w.runner(1).run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#73")] });
+  });
+
   it("claims neither of two ready tickets on two tracks that wait for the same ticket in flight, and keeps each track's notes together", async () => {
     const w = await acrossTracks("o/r#70", ["src/a.ts"]);
     const outcome = await w.runner().run();
@@ -3923,6 +3954,25 @@ describe("clerk", () => {
     await w.clerk().run();
     await w.clerk().run();
     expect((await w.log()).map((e) => e.type)).toEqual(["ready-low"]);
+  });
+
+  it("wakes the manager once for an urgent ticket with no brief, and again when the mark is put back", async () => {
+    const w = await world({ "o/r#2": ["klyro:new", "klyro:urgent"], "o/r#3": ["klyro:ready", "klyro:urgent"], "o/r#4": ["klyro:new"] }, { readyFloor: "0" });
+    await w.clerk().run();
+    await w.clerk().run();
+    const told = { type: "urgent-ticket", ticket: "o/r#2", detail: "o/r#2 is urgent and has no brief yet; brief it before any other ticket" };
+    expect(await w.log()).toMatchObject([told]);
+    w.gh.issue("o/r#2").labels = ["klyro:new"];
+    await w.clerk().run();
+    w.gh.issue("o/r#2").labels = ["klyro:new", "klyro:urgent"];
+    await w.clerk().run();
+    expect(await w.log()).toMatchObject([told, told]);
+  });
+
+  it("tells no urgent ticket while the track is paused", async () => {
+    const w = await world({ "o/r#2": ["klyro:new", "klyro:urgent"] }, { readyFloor: "0", paused: "true" });
+    await w.clerk().run();
+    expect(await w.log()).toEqual([]);
   });
 
   describe("a PR that waits in review with no approval on its head", () => {
