@@ -74,7 +74,6 @@ const naming = (ref: string, ...files: string[]) => {
   return withBrief("", brief, briefHash(brief, parseTicketRef(ref)));
 };
 
-/** A track o/r#1 with tickets o/r#2..; the labels Klyro needs already exist. */
 /** The CLI over a fake GitHub that has Klyro's labels, and folders of its own. An error comes back as its message. */
 async function cliWorld(run: NonNullable<Parameters<typeof buildProgram>[0]>["run"]) {
   const gh = new FakeGitHub();
@@ -109,6 +108,7 @@ async function cliWorld(run: NonNullable<Parameters<typeof buildProgram>[0]>["ru
   return { gh, paths, clock, klyro };
 }
 
+/** A track o/r#1 with tickets o/r#2..; the labels Klyro needs already exist. */
 async function world(
   tickets: Record<string, string[]> = {},
   switches: Record<string, string> = {},
