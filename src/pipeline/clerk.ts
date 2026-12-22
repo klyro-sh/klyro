@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
-import type { CheckRunSummary, CiRun, FindingThreadsRead, LinkedPull, ReviewDecision } from "../codehost/codehost.js";
+import type { CheckRunSummary, CiRun, DefaultBranchCiRun, FindingThreadsRead, LinkedPull, ReviewDecision } from "../codehost/codehost.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
@@ -11,7 +11,7 @@ import type { SessionService, SessionState, SessionView } from "../sessions/serv
 import type { SessionRestore } from "../sessions/restore.js";
 import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
-import { type ChangeRef, changeIdentity, changeRepo, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketRepo } from "../refs.js";
+import { type ChangeRef, changeIdentity, changeRepo, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketRepo, ticketRepoKey } from "../refs.js";
 import { DEFAULT_SWITCHES, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
@@ -30,7 +30,7 @@ import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
 import { HeldFindings } from "./held-findings.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
-import { MACOS_JOB, MACOS_RERUNS, runnerLess } from "./macos-rerun.js";
+import { MACOS_JOB, MACOS_RERUNS, rerunDefaultBranch, runnerLess } from "./macos-rerun.js";
 import { ciRunHref, type CiRunFound, CiRunStore } from "./ci-runs.js";
 import { isUrgent, marksFor } from "../tracker/marks.js";
 import { readBudget } from "../github/budget.js";
@@ -150,8 +150,10 @@ export interface PullHost {
   body(pull: ChangeRef): Promise<string>;
   /** The newest `ci.yml` run on headSha with its jobs, read only for a PR whose checks failed; undefined when there is none. */
   ciJobs?(pull: ChangeRef, headSha: string): Promise<CiRun | undefined>;
-  /** Re-runs a CI run's failed jobs: the clerk does it up to MACOS_RERUNS times per head, for a macOS job that got no runner. */
-  rerunFailedJobs?(pull: ChangeRef, runId: number): Promise<void>;
+  /** The newest `ci.yml` run a push to the default branch of `at`'s repo started, with its jobs; undefined when there is none. */
+  defaultBranchCi?(at: TicketRef): Promise<DefaultBranchCiRun | undefined>;
+  /** Re-runs a CI run's failed jobs, only for a macOS job that got no runner: up to MACOS_RERUNS times per PR head, and on the default branch. */
+  rerunFailedJobs?(at: ChangeRef | TicketRef, runId: number): Promise<void>;
   /** The PR's review threads with their text, for held findings (src/pipeline/held-findings.ts). Without it and the two below, that flow is off. */
   findingThreads?(pull: ChangeRef): Promise<FindingThreadsRead>;
   /**
@@ -313,6 +315,8 @@ export class Clerk {
     const facts = new Map<string, TrackFacts>();
     /** The CI runs each track's run found, written to ci-runs.json once at the end. */
     const ciRuns: CiRunFound[] = [];
+    /** One ref in each repo of the tracks and their tickets, keyed by the repo. */
+    const repos = new Map<string, TicketRef>();
     for (const entry of entries) {
       if (viewer === undefined) break;
       const name = formatTicketRef(entry.ref);
@@ -334,6 +338,7 @@ export class Clerk {
       if (low !== undefined) {
         for (const [key, info] of Object.entries(state.tickets)) if (info.track.toLowerCase() === name.toLowerCase() && info.pull !== undefined) withPull.set(key.toLowerCase(), info.pull);
       }
+      for (const ref of [entry.ref, ...view.track.tickets.map((t) => t.ref)]) if (!repos.has(ticketRepoKey(ref))) repos.set(ticketRepoKey(ref), ref);
       // What the session watch reads: each ticket as GitHub shows it now.
       for (const [key, info] of Object.entries(state.tickets)) if (info.track.toLowerCase() === name.toLowerCase()) delete state.tickets[key];
       for (const ticket of view.track.tickets) {
@@ -387,6 +392,8 @@ export class Clerk {
       await run.dropPostedRecords();
       ciRuns.push(...run.ciRunsFound);
     }
+    // Under the budget guard the default branches wait for a later run.
+    if (low === undefined) await this.rerunDefaultBranches([...repos.values()], report);
     // A PR held, made a draft, retargeted or closed was not waiting on review this run:
     // its wait starts over when it comes back, so it is never reported at once.
     if (readAll) {
@@ -412,6 +419,18 @@ export class Clerk {
     }
     if (this.deps.dryRun !== true) await this.deps.state.write(state, this.deps.clock.now());
     return report;
+  }
+
+  /** Re-runs each repo's default branch CI whose macOS job got no runner (src/pipeline/macos-rerun.ts). */
+  private async rerunDefaultBranches(repos: readonly TicketRef[], report: ClerkReport): Promise<void> {
+    const read = this.deps.pulls.defaultBranchCi?.bind(this.deps.pulls);
+    const rerun = this.deps.pulls.rerunFailedJobs?.bind(this.deps.pulls);
+    if (read === undefined || rerun === undefined) return;
+    for (const at of repos) {
+      const { action, note } = await rerunDefaultBranch(at, { read, rerun, dryRun: this.deps.dryRun === true });
+      if (action !== undefined) report.actions.push(action);
+      if (note !== undefined) report.notes.push(note);
+    }
   }
 
   /** Drops the gate records no run can settle or post any more: older than the event keys are kept, or of a track that is gone. */

@@ -43,7 +43,7 @@ import { SessionRestore } from "../src/sessions/restore.js";
 import { SessionService, type SessionView } from "../src/sessions/service.js";
 import { briefHash, parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/brief.js";
 import { githubParts, parseGitHubRef } from "../src/github/refs.js";
-import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../src/refs.js";
+import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef, ticketRepo } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
 import { depLine, depLines, isDependencyFact, packageJsonPatch, shownDependencies } from "./dependency-fixtures.js";
@@ -82,7 +82,7 @@ async function world(
     files?: ((pull: ChangeRef) => Promise<PullFile[]>) | null;
     checksApp?: number | null;
     /** The CI jobs reads and re-runs the clerk makes for the macOS re-run; without it, the clerk has neither. */
-    ci?: Pick<PullHost, "ciJobs" | "rerunFailedJobs">;
+    ci?: Pick<PullHost, "ciJobs" | "defaultBranchCi" | "rerunFailedJobs">;
     /** A role's runtime's screen reader and name; without it, Claude Code's. */
     screens?: ClerkDeps["screens"];
     /** Whether a role's runtime is signed in; without it, no login stall is resumed. */
@@ -2387,6 +2387,25 @@ describe("clerk", () => {
         await w.clerk().run();
         expect((await w.state.read()).sent, JSON.stringify(fields)).toHaveProperty([`checks-done:o/r#10:${HEAD}`]);
       }
+    });
+
+    it("re-runs each repo's default branch once a run, whatever its tickets' state", async () => {
+      const asked: string[] = [];
+      const reruns: number[] = [];
+      const w = await world({ "o/r#2": ["klyro:new"], "o/other#3": ["klyro:done"] }, { readyFloor: "0" }, {
+        ci: {
+          defaultBranchCi: async (at) => {
+            asked.push(ticketRepo(at));
+            return ticketRepo(at) === "o/r" ? { ...LOST, branch: "main", headSha: HEAD } : undefined;
+          },
+          rerunFailedJobs: async (_at, runId) => void reruns.push(runId),
+        },
+      });
+      const report = await w.clerk().run();
+      expect(asked).toEqual(["o/r", "o/other"]);
+      expect(reruns).toEqual([7]);
+      expect(report.actions).toContain(`re-run ${MACOS_JOB} on o/r main at ${HEAD.slice(0, 7)} (no runner, attempt 2 of 40)`);
+      expect(await w.log()).toEqual([]);
     });
 
     it("re-runs a first runner-less macOS loss, and holds ci-failed that run", async () => {
@@ -6216,6 +6235,17 @@ describe("the budget guard", () => {
       await w.clerk().run();
       expect(await marks(w.dir)).toEqual([`guard-clerk-graphql-${reset}`]);
       expect(await guardLog(w.dir)).toHaveLength(1);
+    });
+
+    it("reads no default branch's CI", async () => {
+      let reads = 0;
+      const ci = { defaultBranchCi: async () => void (reads += 1) as undefined, rerunFailedJobs: async () => {} };
+      const w = await world({ "o/r#2": ["klyro:new"] }, { readyFloor: "0" }, { ci });
+      await w.clerk().run();
+      expect(reads).toBe(1);
+      lowBudget(w);
+      await w.clerk().run();
+      expect(reads).toBe(1);
     });
 
     it("keeps a ticket's open PR on record when its read fails or the owner holds it, so a later low run still reads it", async () => {

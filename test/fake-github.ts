@@ -125,6 +125,8 @@ export interface FakeCiRun {
   attempt: number;
   /** The repo the run's head came from; `repo` when missing, a fork's name for a fork PR's run. */
   headRepo?: string;
+  /** The branch whose push started the run; missing for a pull request's run. */
+  pushedTo?: string;
   jobs: Array<{ name: string; status: string; conclusion: string | null; runner_name: string | null; steps: number }>;
 }
 
@@ -650,17 +652,23 @@ export class FakeGitHub {
       run.output.annotations.push(...(output.annotations ?? []));
       return json(200, { id: run.id, name: run.name, status: run.status });
     }
+    if (/^\/repos\/[^/]+\/[^/]+$/.test(path) && method === "GET") return json(200, { default_branch: "main" });
     m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/workflows\/ci\.yml\/runs$/.exec(path);
     if (m && method === "GET") {
       const repo = `${m[1]}/${m[2]}`.toLowerCase();
-      const sha = new URLSearchParams(search).get("head_sha");
-      const runs = this.ciRuns.filter((r) => r.repo.toLowerCase() === repo && r.headSha === sha);
+      const query = new URLSearchParams(search);
+      const sha = query.get("head_sha");
+      const branch = query.get("branch");
+      const runs = this.ciRuns.filter(
+        (r) => r.repo.toLowerCase() === repo && (sha === null || r.headSha === sha) && (branch === null || (r.pushedTo === branch && query.get("event") === "push")),
+      );
       return json(200, {
         total_count: runs.length,
         workflow_runs: runs.map((r) => ({
           id: r.id,
           run_number: r.runNumber,
           status: r.status,
+          head_sha: r.headSha,
           run_attempt: r.attempt,
           html_url: `https://github.com/${r.repo}/actions/runs/${r.id}`,
           head_repository: { full_name: r.headRepo ?? r.repo },
