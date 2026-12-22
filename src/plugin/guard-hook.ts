@@ -107,12 +107,12 @@ function recordGhCalls(command: string, env: Env, stateDir: string, now: () => n
 }
 
 /**
- * `git`, its global options (`-C dir`, `-c k=v`, `--flag`) and the first word
- * after them. Each option matches one alternative only, and everything after
+ * `git`, its global options (`-C dir`, `-c k=v`, `--git-dir dir` and the other
+ * long options that take the next word, `--flag`) and the first word after them. Each option matches one alternative only, and everything after
  * `git` is optional, so a match never backtracks through the options.
  */
 const GIT_SUBCOMMAND =
-  /(?:^|[\s;&|(`])git(?:\s+-[Cc]\s+\S+|\s+-[ABD-Zabd-z][\w-]*(?:=\S+)?|\s+--[A-Za-z][\w-]*(?:=\S+)?)*(?:\s+(?!git\s)([^\s;&|)`]+))?/g;
+  /(?:^|[\s;&|(`])git(?:\s+-[Cc]\s+\S+|\s+-[ABD-Zabd-z][\w-]*(?:=\S+)?|\s+--(?:git-dir|work-tree|namespace|config-env|attr-source)\s+\S+|\s+--(?!(?:git-dir|work-tree|namespace|config-env|attr-source)\s)[A-Za-z][\w-]*(?:=\S+)?)*(?:\s+(?!git\s)([^\s;&|)`]+))?/g;
 
 const WORKTREE_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "add", "am", "apply", "checkout", "cherry-pick", "clean", "commit", "merge", "mv", "pull",

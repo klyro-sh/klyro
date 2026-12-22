@@ -58,12 +58,17 @@ describe("the guard while klyro prove runs", () => {
       "git cherry-pick abc",
       "git pull",
       "git -p --git-dir=/w/.git -c a=b -C /w commit",
+      "git --git-dir /w/.git commit",
+      "git --work-tree . add -A",
+      "git --namespace x reset --hard",
+      "git --config-env a=B --attr-source HEAD --work-tree=. stash",
+      "git --exec-path=/x --no-pager commit",
       "git status; git commit -m x",
       "cd git\ngit commit -m x",
     ]) {
       expect(changesWorktree(command), command).toBe(true);
     }
-    for (const command of ["git status", "git log --grep commit", "git diff HEAD", "git show HEAD:add", "klyro prove --restore", "gitx commit", "git rev-parse HEAD", "klyro worker push"]) {
+    for (const command of ["git status", "git --work-tree . status", "git --git-dir commit log", "git log --grep commit", "git diff HEAD", "git show HEAD:add", "klyro prove --restore", "gitx commit", "git rev-parse HEAD", "klyro worker push"]) {
       expect(changesWorktree(command), command).toBe(false);
     }
   });
@@ -72,6 +77,8 @@ describe("the guard while klyro prove runs", () => {
     // Exponential when an option can match in two ways: `-C -A=!` as `-C <dir>`, or as two flags.
     expect(changesWorktree(`git${" -C -A=!".repeat(20_000)}`)).toBe(false);
     expect(changesWorktree("git -C ".repeat(20_000))).toBe(false);
+    expect(changesWorktree(`git${" --git-dir --git-dir".repeat(20_000)}`)).toBe(false);
+    expect(changesWorktree(`git${" --work-tree --a=!".repeat(20_000)} commit`)).toBe(true);
     expect(changesWorktree(`git${" -C -A=!".repeat(20_000)} commit`)).toBe(true);
   });
 
