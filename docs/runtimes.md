@@ -8,7 +8,7 @@ Klyro runs every session, helper agent and one-shot model call through one inter
 
 | Members | What they do | Claude Code's file | Optional |
 | --- | --- | --- | --- |
-| Command lines | `launchArgs`, `promptArgs`, `parseLaunchArgs`, `launchOptions`, `ask`, `resumeArgs`, `runHelper`: a session's start and resume, the one-shot ask, and a helper agent as its own process | `src/runtimes/claude-code/argv.ts` | Only `resumeArgs` (present exactly when `resume` is declared) and `runHelper` |
+| Command lines | `launchArgs`, `promptArgs`, `parseLaunchArgs`, `launchOptions`, `ask`, `resumeArgs`, `runHelper`: a session's start and resume, the one-shot ask, and a helper agent as its own process | `src/runtimes/claude-code/argv.ts`; `launchOptions` is in `src/runtimes/claude-code/index.ts` | Only `resumeArgs` (present exactly when `resume` is declared) and `runHelper` |
 | Hooks | `hooks`: reads the runtime's hook calls as Klyro's events and writes Klyro's replies | `src/runtimes/claude-code/hooks.ts` | No |
 | Screen | `screen`: reads a session's state, input box, menus and folder-trust prompt off its terminal | `src/runtimes/claude-code/screen.ts` and `src/runtimes/claude-code/trust-prompt.ts` | No |
 | Transcripts | `transcripts`: finds the session records and reads their token use | `src/runtimes/claude-code/transcripts.ts` | Yes; required with `transcripts-with-usage` |
