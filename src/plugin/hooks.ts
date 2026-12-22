@@ -233,8 +233,10 @@ const FETCH = String.raw`(?:\S*/)?(?:curl|wget)\b`;
  * Not at a later download's name. The first two patterns' spans stop there:
  * the search starts again at that name and reads the same text after it, so
  * they match the same commands, and a run of names is not read once from each.
+ * The path before the name holds no separator: a name past a pipe would hide
+ * that pipe from the search.
  */
-const NO_FETCH = String.raw`(?!(?<=[\s;&(])${FETCH}`;
+const NO_FETCH = String.raw`(?!(?<=[\s;&(])(?:[^\s|;&]*/)?(?:curl|wget)\b`;
 const DOWNLOAD_TO_SHELL: readonly RegExp[] = [
   // curl … | sh, wget -O- … | python, curl … | tee f | sudo sh
   // The span may hold a redirect with `&` (`2>&1`, `<&0`, `&>f`), and the pipe
