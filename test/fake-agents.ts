@@ -210,8 +210,8 @@ export class FakeAgents implements TmuxHost {
     const root = session.env.KLYRO_ROOT;
     if (root === undefined || event.cwd === undefined) throw new Error(`the ${hook} call of ${session.name} lost its folder`);
     // As `guardContext` in src/plugin/guard-hook.ts builds it. Every field is required here, so one that
-    // GuardContext gains fails the type check until it is passed here too; `readFile` and `limits` are for tests alone.
-    const context: Required<Omit<GuardContext, "readFile" | "limits">> = {
+    // GuardContext gains fails the type check until it is passed here too; `readFile` is for tests alone.
+    const context: Required<Omit<GuardContext, "readFile">> = {
       home: this.options.home,
       stateDir: this.options.stateDir,
       configDir: this.options.configDir,
