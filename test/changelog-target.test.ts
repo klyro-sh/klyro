@@ -89,6 +89,14 @@ describe("the changelog target", () => {
     await expect(check("main", await event({}))).rejects.toThrow(NO_ENTRY);
   });
 
+  it("fails and names the payload when it is missing, not JSON or not the expected shape", async () => {
+    const unreadable = /cannot read the pull request's author from GitHub's event payload at .*event\.json/;
+    await expect(check("main", join(dir, "event.json"))).rejects.toThrow(unreadable);
+    await writeFile(join(dir, "event.json"), "{");
+    await expect(check("main", join(dir, "event.json"))).rejects.toThrow(unreadable);
+    await expect(check("main", await event({ pull_request: { user: { login: 7 } } }))).rejects.toThrow(unreadable);
+  });
+
   it("passes anyone's pull request with an entry, and counts neither the README nor a nested file as one", async () => {
     const path = await event({ pull_request: { user: { login: "octocat" } } });
     harness.added = ["changes/my-branch.md"];

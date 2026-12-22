@@ -10,6 +10,7 @@ import { NpmTasks } from "@zuke/npm";
 import { TscTasks } from "@zuke/tsc";
 import { ViteTasks } from "@zuke/vite";
 import { VitestTasks } from "@zuke/vitest";
+import { z } from "zod";
 
 /**
  * The branch a pull request merges into (GITHUB_BASE_REF on a pull_request
@@ -45,15 +46,26 @@ export async function auditDependencies(githubActions: string | undefined): Prom
 /** Dependabot's login. GitHub allows no brackets in a person's login, so only the app has it. */
 const DEPENDABOT = "dependabot[bot]";
 
+/** The part of GitHub's pull_request event payload the changelog target reads. */
+const PullRequestEvent = z.object({
+  pull_request: z.object({ user: z.object({ login: z.string() }).nullish() }).optional(),
+});
+
 /**
  * Who opened the pull request, from the event payload GitHub writes for the
  * run (the file at GITHUB_EVENT_PATH). Undefined when there is no payload or
- * it names no pull request author.
+ * it names no pull request author; throws when the payload cannot be read.
  */
 async function pullRequestAuthor(eventPath: string | undefined): Promise<string | undefined> {
   if (eventPath === undefined || eventPath === "") return undefined;
-  const event = JSON.parse(await readFile(eventPath, "utf8")) as { pull_request?: { user?: { login?: string } } };
-  return event.pull_request?.user?.login;
+  try {
+    return PullRequestEvent.parse(JSON.parse(await readFile(eventPath, "utf8"))).pull_request?.user?.login;
+  } catch (error) {
+    throw new Error(
+      `cannot read the pull request's author from GitHub's event payload at ${eventPath} (GITHUB_EVENT_PATH): ${(error as Error).message}. Re-run the job, or add a changelog entry, which needs no author.`,
+      { cause: error },
+    );
+  }
 }
 
 /**
