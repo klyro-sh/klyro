@@ -2595,6 +2595,8 @@ describe("the proof in the worker playbook", () => {
       "declined in step 5",
       "run steps 2 to 4",
       "Nothing in the PR can waive it",
+      "up to 80 minutes in all",
+      "that is not a hang",
     ]) {
       expect(worker, phrase).toContain(phrase);
     }
@@ -2610,7 +2612,7 @@ describe("the proof in the worker playbook", () => {
     expect(ready).not.toContain("both quality gate statuses");
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
     const row = manager.split("\n").find((r) => r.startsWith("| `quality-gate-missing` |")) ?? "";
-    for (const phrase of ["klyro/proof", "still running", "must not edit while it runs"]) expect(row, phrase).toContain(phrase);
+    for (const phrase of ["klyro/proof", "still running (up to three and a half hours)", "must not edit while it runs"]) expect(row, phrase).toContain(phrase);
     const rules = await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8");
     expect(rules).toContain("the `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario` statuses only it sets");
   });

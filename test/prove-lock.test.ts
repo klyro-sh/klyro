@@ -88,6 +88,8 @@ describe("the guard while klyro prove runs", () => {
       const commit = await bash("git commit -qm docs");
       expect(denied(commit)).toBe(true);
       expect(commit).toContain(`klyro prove is running in this worktree (pid ${process.pid})`);
+      // The journal also exists while prove waits, before anything is put back.
+      expect(commit).toContain("may have put your non-test files back to the merge base");
       // A reused pid reads as running, so the way out is named here too.
       expect(commit).toContain("klyro prove --restore");
       expect(denied(await bash("cd sub && git add docs/a.md"))).toBe(true);
@@ -122,6 +124,7 @@ describe("the guard while klyro prove runs", () => {
     try {
       const output = await bash("git commit -qm docs");
       expect(denied(output)).toBe(true);
+      expect(output).toContain("may have left your non-test files put back to the merge base");
       expect(output).toContain("klyro prove --restore");
       expect(denied(await file("Edit", join(worktree, "a.md")))).toBe(true);
     } finally {
