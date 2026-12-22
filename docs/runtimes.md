@@ -1,0 +1,158 @@
+# Adding an AI runtime
+
+Klyro runs every session, helper agent and one-shot model call through one interface, and adding a runtime means implementing it, registering its kind and passing the contract suite. [Claude Code](runtimes/claude-code.md) is the only implementation today. [SPEC.md "AI runtime"](../SPEC.md#ai-runtime) is the reference for what each operation does; trackers and code hosts have [a guide of their own](providers.md).
+
+## The interface
+
+`AgentRuntime` in `src/runtimes/types.ts` is the interface. Claude Code's implementation is wired together in `src/runtimes/claude-code/index.ts`, which also holds its id, kind, command, display name and capabilities.
+
+| Members | What they do | Claude Code's file | Optional |
+| --- | --- | --- | --- |
+| Command lines | `launchArgs`, `promptArgs`, `parseLaunchArgs`, `launchOptions`, `ask`, `resumeArgs`, `runHelper`: a session's start and resume, the one-shot ask, and a helper agent as its own process | `src/runtimes/claude-code/argv.ts` | Only `resumeArgs` (present exactly when `resume` is declared) and `runHelper` |
+| Hooks | `hooks`: reads the runtime's hook calls as Klyro's events and writes Klyro's replies | `src/runtimes/claude-code/hooks.ts` | No |
+| Screen | `screen`: reads a session's state, input box, menus and folder-trust prompt off its terminal | `src/runtimes/claude-code/screen.ts` and `src/runtimes/claude-code/trust-prompt.ts` | No |
+| Transcripts | `transcripts`: finds the session records and reads their token use | `src/runtimes/claude-code/transcripts.ts` | Yes; required with `transcripts-with-usage` |
+| Security | `security`: names the credential files, renders the security policy and says whether the sandbox can run | `src/runtimes/claude-code/settings.ts`, `src/runtimes/claude-code/sandbox.ts` and `src/runtimes/claude-code/credentials.ts` | No |
+| Delivery | `delivery`: gives a session the rules, skills, owner's additions and helper agents | `src/runtimes/claude-code/plugin.ts` and `src/runtimes/claude-code/rules.ts` | No |
+| Catalog | `catalog`: the models and effort levels | `src/runtimes/claude-code/index.ts` | No |
+| Probe | `probe`, `installHint`, `signInArgs`, `mcpAddArgv`: whether the CLI is installed, new enough and signed in, and how to connect it to an MCP server | `src/runtimes/claude-code/probe.ts`; `mcpAddArgv` is in `src/runtimes/claude-code/index.ts` | Only `mcpAddArgv` |
+
+## Capabilities
+
+A runtime declares what it can do, from `RUNTIME_CAPABILITIES` in `src/runtimes/types.ts`. [SPEC.md "AI runtime"](../SPEC.md#ai-runtime) says what each one means and what Klyro does when it is missing.
+
+- `file-deny-rules`
+- `pre-tool-hook`
+- `os-sandbox`
+- `resume`
+- `transcripts-with-usage`
+- `helper-agents`
+- `auto-compact`
+- `remote-control`
+- `tool-limits`
+
+A session role does not start on a runtime that lacks a capability the role needs. `missingCapabilities` in `src/runtimes/capabilities.ts` computes the need:
+
+| Capability | Needed by | When |
+| --- | --- | --- |
+| `pre-tool-hook` | every session role | always |
+| `file-deny-rules` | every session role | while `sessions.sandbox.enabled` is on |
+| `os-sandbox` | the worker | while `sessions.sandbox.enabled` is on and `sessions.sandbox.whenUnavailable` is `refuse` |
+
+## What a first version needs
+
+SPEC.md's hard requirements are that a runtime can probe, launch a session, run a one-shot ask, read a session's state from its screen, deliver the role's rules and list its models. Without all six it cannot be configured at all.
+
+Beyond those, a kind declares only the capabilities it has. It still implements every member that is not optional, and it passes the whole contract suite: a case about a capability the kind does not declare checks nothing, or checks that the member is absent.
+
+A kind without `pre-tool-hook` can be bound to the decision inbox's blind pick, which is a one-shot ask, but to no session role. That is a sound first version.
+
+## Register it
+
+The compiler reports a kind missing from these maps:
+
+- `RUNTIMES` and `INHERITED_ENV_BY_KIND` in `src/runtimes/index.ts`: the kind's constructor, and the variable-name prefixes a session must not inherit.
+- `RUNTIME_CATALOGS` and `RUNTIME_CAPABILITY_SETS` in `src/runtimes/catalog.ts`: its models and effort levels, and its capabilities.
+- `CREDENTIALS_BY_KIND` in `src/runtimes/credentials.ts`: its credential files.
+
+Change these by hand too:
+
+- `RUNTIME_KINDS` in `src/runtimes/types.ts`: the kind itself. Start here; the maps above then stop compiling until they have it.
+- `KnownRuntime` in `src/runtimes/index.ts`: add the kind's runtime type to the union.
+- `runtimeEntry`, `RuntimeEntry` and `runtimeEntries` in `src/config.ts`: the kind's settings in the config file, their resolved type and their defaults.
+- `CREDENTIAL_SEGMENT` in `src/plugin/hooks.ts`: the guard's own credential pattern. Add the kind's credential files.
+- `PASSED_ENV` in `src/platform/index.ts`: only for a CLI whose config folder a variable names, as `CLAUDE_CONFIG_DIR` does for Claude Code.
+- The `runtimes` help in `src/web/shared-settings-help.ts`: it names the kinds and their settings.
+- `KLYRO_EXTRAS` in `src/pipeline/sensitive-paths.ts`: the kind's files that wire and render its security, probe its sandbox, list its credentials and read its hook calls. The clerk then asks the owner before a change to any of them merges. Go by those jobs and not by a copy of Claude Code's entries.
+
+No compile error catches a missing entry in `KLYRO_EXTRAS` or `CREDENTIAL_SEGMENT`. Check both yourself and name them in the PR.
+
+The config entry and the `RUNTIMES` constructors take Claude Code's settings today, so the first other kind must also change those types.
+
+## Not behind the interface yet
+
+These files outside `src/runtimes/` still import from `src/runtimes/claude-code/`:
+
+- `src/config.ts`: the config entry's settings, permission modes and defaults, and the exported effort levels and helper models, are Claude Code's.
+- `src/helper.ts`: `klyro helper` builds the helper plugin in Claude Code's plugin format.
+- `src/commands/briefs.ts`: the `klyro hook` commands for a session's start, its prompts and its questions read and answer in Claude Code's format.
+- `src/plugin/hooks.ts`: the start context uses Claude Code's rules appendix and size limit.
+- `src/plugin/guard-hook.ts`: the guards read calls and write refusals in Claude Code's format.
+- `src/plugin/activity-hook.ts`: the notification, stop and session-end hooks read Claude Code's format.
+- `src/plugin/stop-failure-hook.ts`: the API error hook reads Claude Code's format.
+- `src/sessions/activity.ts`: older activity records hold Claude Code's notification types.
+- `src/sessions/restore.ts`: older activity records hold Claude Code's reasons for a session the owner ended.
+
+Two more files are Claude-only without such an import, or inside `src/runtimes/`:
+
+- `src/runtimes/default-screen.ts`: the screen reader used when a caller passes none is Claude Code's.
+- `src/pipeline/trust.ts`: its texts quote Claude Code's trust option.
+
+`klyro hook` reads every call with Claude Code's adapter, whichever runtime sent it, and `guard-bash` and `guard-file` allow a call they cannot read. A runtime with another hook format would therefore look guarded while its guard refuses nothing.
+
+**The rule:** a new kind may declare `pre-tool-hook` only once its own hook calls reach the guard through its own adapter, and a test shows a refused command and a refused file path in that runtime's own format.
+
+## Pass the contract suite
+
+`runtimeContract` in `test/runtime-contract.ts` runs every case against a runtime, each on a fresh `RuntimeWorld`. The world holds the runtime and what only its test file knows: how to read its argv, hook output and settings back, and samples of its hook calls, screens, probe output and transcripts.
+
+Each case runs isolated: one that starts a process, calls the network or leaves a file in the home or temp folder fails. Only a test file can mock a module, so each one needs its own `vi.mock` of `node:child_process` with functions that throw. Without it every case fails.
+
+Copy one of the two existing runs:
+
+- `test/runtime-contract.test.ts`: Claude Code. It also shows that broken runtimes fail.
+- `test/fake-runtime.test.ts`: a made-up runtime with its own formats, in `test/fake-runtime.ts`, also run with only its guard and deny rules.
+
+Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude-code/`, with the CLI's version in the file name. A fixture holds no real account name, email, token or home folder: replace them before you commit.
+
+| Case | What it checks |
+| --- | --- |
+| `identity` | The id, a known kind and capabilities, names that are not empty, and models and effort levels without repeats. |
+| `capabilities match members` | `resumeArgs`, `transcripts` and the guard hooks are there when their capability is declared; `resumeArgs` and the guard hooks are absent when it is not. |
+| `launch argv round trip` | `parseLaunchArgs` reads back everything `launchArgs` was given, for every model and effort level. |
+| `foreign argv` | `parseLaunchArgs` refuses an argv `launchArgs` would not build. |
+| `prompt stays a prompt` | A prompt that looks like an option still reaches the CLI as the prompt. |
+| `resume argv` | The resume argv keeps the launch argv in order and names the conversation once. |
+| `ask` | One run with the prompt, environment and timeout given; a failure names the command and exit code and no environment value. |
+| `hook events` | Each sample gives its event; unreadable input never throws, and stays a tool call on a guard hook. |
+| `hook replies` | A refusal carries its reason unchanged; no reply prints nothing. |
+| `screen` | Typed text, an empty box, menus, a running session and the trust prompt are told apart; suggested text stays out of a peek; an empty screen never throws. |
+| `trust prompt` | The reader accepts the prompt for the right folder and cursor only, and names keys Klyro can press. |
+| `security policy` | The settings hold each deny rule and the sandbox exactly, the same every time; a sandbox without deny rules throws. |
+| `credential files` | Every session's deny list holds each file in `credentialPaths`. |
+| `probe` | Ready, signed out, not installed and unreadable output are told apart, and none of the CLI's own text comes back. |
+| `delivery` | `plan` writes nothing and names the folder `prepare` builds, the owner's additions are in it, and the rules appendix exists. |
+| `transcripts` | A session's transcript is found, its token use read, and its conversation resumed only from its own folder. |
+
+The suite does not check:
+
+- that the real CLI enforces the settings `render` returns. Try it on a real install and say in the PR what you saw refused.
+- that `credentialPaths` names every file the CLI keeps a credential in. Name those files in the PR, with how you found them.
+
+## Security expectations
+
+[SPEC.md "Session sandbox"](../SPEC.md#session-sandbox) is the policy a runtime enforces. The contributor's part:
+
+- **Credential files are listed by kind.** Every session denies every kind's files, whichever runtime it runs on, so list them in `CREDENTIALS_BY_KIND` and not only in `credentialPaths`.
+- **The renderer refuses a sandbox without deny rules.** `render` throws when `policy.sandbox` is set and `policy.rules` is null.
+- **Errors never hold an environment value.** An error from `ask` or `runHelper` names the command, the exit code and the last line of stderr.
+- **The probe returns only parsed values.** The version, and whether the CLI is signed in: never the CLI's own text, which may hold an email or an organisation.
+- **The input box counts as in use when in doubt.** `typedText` returns a non-empty string when it cannot tell, so Klyro never types over the owner's text.
+- **Unknown spend is unknown.** A runtime without `transcripts` has its spend reported as unknown and never as zero.
+
+## Keep the boundaries
+
+`test/runtime-seam.test.ts` keeps Claude Code's command, flags, screen text, hook fields, transcript folders and settings keys inside `src/runtimes/claude-code/`. A new kind adds the same checks for its own command, flags and screen text.
+
+## Before you open the PR
+
+1. Implement every member of `AgentRuntime` that is not optional, in a folder of the kind's own under `src/runtimes/`.
+2. Declare only the capabilities the runtime has, and `pre-tool-hook` only by the rule in [Not behind the interface yet](#not-behind-the-interface-yet).
+3. Register the kind in every place [Register it](#register-it) names.
+4. Run `runtimeContract` against it from its own test file, with screens recorded from the real CLI.
+5. Add its command, flags and screen text to `test/runtime-seam.test.ts`.
+6. Write the kind's own page, `docs/runtimes/<kind>.md`: what the owner installs, its settings and the roles it supports. `test/runtime-docs.test.ts` fails without it.
+7. Update `SPEC.md`: the kind, its settings and what it does for each operation.
+8. Add the changelog entry, as [changes/README.md](../changes/README.md) says.
+9. Name in the PR the kind's credential files, and what you saw its real CLI refuse.
+10. Run `./zuke`.
