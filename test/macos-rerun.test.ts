@@ -173,7 +173,7 @@ describe("rerunDefaultBranch", () => {
 
   it("notes a read or a re-run that fails, and only says what a dry run would do", async () => {
     expect(await pass(new Error("boom"))).toEqual({ note: "o/r: could not read its default branch's CI run (boom); read again next run", reruns: [] });
-    expect(await pass(LOST, { refuse: new Error("HTTP 403") })).toEqual({ note: "o/r main at aaaaaaa: the macOS re-run failed (HTTP 403); tried again next run", reruns: [] });
+    expect(await pass(LOST, { refuse: new Error("HTTP 403") })).toEqual({ note: "o/r main at aaaaaaa: the macOS re-run failed (HTTP 403); tried again each run", once: "main-rerun-note:o/r:7:1", reruns: [] });
     expect(await pass(LOST, { dryRun: true })).toEqual({ action: `would re-run ${MACOS_JOB} on o/r main at aaaaaaa (no runner, attempt 2 of 40)`, reruns: [] });
   });
 });

@@ -1,5 +1,5 @@
 import type { CiJob, DefaultBranchCiRun } from "../codehost/codehost.js";
-import { type TicketRef, ticketRepo } from "../refs.js";
+import { type TicketRef, ticketRepo, ticketRepoKey } from "../refs.js";
 import { errorReason } from "./errors.js";
 
 /**
@@ -50,9 +50,10 @@ export interface DefaultBranchRerunDeps {
  * job, for want of a runner. Only the newest run counts: its commit holds
  * every earlier merge, so testing it tests them all, and older lost runs would
  * only take runners from it. Keeps no state: a run that was just re-run is not
- * completed, and GitHub counts the attempts. Never throws.
+ * completed, and GitHub counts the attempts. Never throws. `once` keys a note that would
+ * come back every run until something changes: the caller says it once.
  */
-export async function rerunDefaultBranch(at: TicketRef, deps: DefaultBranchRerunDeps): Promise<{ readonly action?: string; readonly note?: string }> {
+export async function rerunDefaultBranch(at: TicketRef, deps: DefaultBranchRerunDeps): Promise<{ readonly action?: string; readonly note?: string; readonly once?: string }> {
   const repo = ticketRepo(at);
   let run: DefaultBranchCiRun | undefined;
   try {
@@ -61,16 +62,17 @@ export async function rerunDefaultBranch(at: TicketRef, deps: DefaultBranchRerun
     return { note: `${repo}: could not read its default branch's CI run (${errorReason(error)}); read again next run` };
   }
   if (run === undefined || run.status !== "completed" || !runnerLess(run.jobs)) return {};
+  const once = `main-rerun-note:${ticketRepoKey(at)}:${run.id}:${run.attempt}`;
   const where = `${repo} ${run.branch} at ${run.headSha.slice(0, 7)}`;
   if (run.attempt >= DEFAULT_BRANCH_ATTEMPTS) {
-    return { note: `${where}: GitHub had no runner for ${MACOS_JOB} in ${run.attempt} attempts; not re-run again. Run: ${run.url}` };
+    return { note: `${where}: GitHub had no runner for ${MACOS_JOB} in ${run.attempt} attempts; not re-run again. Run: ${run.url}`, once };
   }
   const what = `re-run ${MACOS_JOB} on ${where} (no runner, attempt ${run.attempt + 1} of ${DEFAULT_BRANCH_ATTEMPTS})`;
   if (deps.dryRun) return { action: `would ${what}` };
   try {
     await deps.rerun(at, run.id);
   } catch (error) {
-    return { note: `${where}: the macOS re-run failed (${errorReason(error)}); tried again next run` };
+    return { note: `${where}: the macOS re-run failed (${errorReason(error)}); tried again each run`, once };
   }
   return { action: what };
 }

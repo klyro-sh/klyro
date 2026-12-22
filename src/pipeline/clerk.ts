@@ -393,7 +393,7 @@ export class Clerk {
       ciRuns.push(...run.ciRunsFound);
     }
     // Under the budget guard the default branches wait for a later run.
-    if (low === undefined) await this.rerunDefaultBranches([...repos.values()], report);
+    if (low === undefined) await this.rerunDefaultBranches([...repos.values()], state, report);
     // A PR held, made a draft, retargeted or closed was not waiting on review this run:
     // its wait starts over when it comes back, so it is never reported at once.
     if (readAll) {
@@ -422,14 +422,16 @@ export class Clerk {
   }
 
   /** Re-runs each repo's default branch CI whose macOS job got no runner (src/pipeline/macos-rerun.ts). */
-  private async rerunDefaultBranches(repos: readonly TicketRef[], report: ClerkReport): Promise<void> {
+  private async rerunDefaultBranches(repos: readonly TicketRef[], state: ClerkState, report: ClerkReport): Promise<void> {
     const read = this.deps.pulls.defaultBranchCi?.bind(this.deps.pulls);
     const rerun = this.deps.pulls.rerunFailedJobs?.bind(this.deps.pulls);
     if (read === undefined || rerun === undefined) return;
     for (const at of repos) {
-      const { action, note } = await rerunDefaultBranch(at, { read, rerun, dryRun: this.deps.dryRun === true });
+      const { action, note, once } = await rerunDefaultBranch(at, { read, rerun, dryRun: this.deps.dryRun === true });
       if (action !== undefined) report.actions.push(action);
-      if (note !== undefined) report.notes.push(note);
+      if (note === undefined || (once !== undefined && state.sent[once] !== undefined)) continue;
+      report.notes.push(note);
+      if (once !== undefined) state.sent[once] = this.deps.clock.now();
     }
   }
 

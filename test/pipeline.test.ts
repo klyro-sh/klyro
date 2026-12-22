@@ -2408,6 +2408,25 @@ describe("clerk", () => {
       expect(await w.log()).toEqual([]);
     });
 
+    it("notes a refused default branch re-run once per attempt, and tries it again each run", async () => {
+      let attempt = 1;
+      let tries = 0;
+      const w = await world({ "o/r#2": ["klyro:new"] }, { readyFloor: "0" }, {
+        ci: {
+          defaultBranchCi: async () => ({ ...LOST, attempt, branch: "main", headSha: HEAD }),
+          rerunFailedJobs: async () => {
+            tries += 1;
+            throw new Error("HTTP 403");
+          },
+        },
+      });
+      const noted = async () => (await w.clerk().run()).notes.filter((n) => n.includes("the macOS re-run failed (HTTP 403)")).length;
+      expect([await noted(), await noted()]).toEqual([1, 0]);
+      attempt = 2;
+      expect(await noted()).toBe(1);
+      expect(tries).toBe(3);
+    });
+
     it("re-runs a first runner-less macOS loss, and holds ci-failed that run", async () => {
       const { ci, once, sent, failed } = await ciWorld(LOST);
       const report = await once();
@@ -6239,7 +6258,10 @@ describe("the budget guard", () => {
 
     it("reads no default branch's CI", async () => {
       let reads = 0;
-      const ci = { defaultBranchCi: async () => void (reads += 1) as undefined, rerunFailedJobs: async () => {} };
+      const ci = { defaultBranchCi: async () => {
+        reads += 1;
+        return undefined;
+      }, rerunFailedJobs: async () => {} };
       const w = await world({ "o/r#2": ["klyro:new"] }, { readyFloor: "0" }, { ci });
       await w.clerk().run();
       expect(reads).toBe(1);
