@@ -2,7 +2,7 @@ import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import type { EventBus } from "../events/bus.js";
 import { unsignedAnswerDetail } from "../gates.js";
 import { parseTicketRef, sameTicket } from "../refs.js";
-import type { TrackRegistry } from "../tracks/registry.js";
+import type { GateSource, TrackRegistry } from "../tracks/registry.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
 import { type BlindPick, type Decision, isClerkFindingQuestion, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
 import { batchKindProblem, batchShapeProblem, checkSignedAnswer, type PasskeyStore, type SignatureCheck, type Signer } from "./passkey.js";
@@ -119,7 +119,7 @@ export class Inbox {
       stored.blindPick?.state === "pending" && Date.parse(stored.postedAt) + BLIND_TIMEOUT_MS + 60_000 < this.deps.now()
         ? { ...stored, blindPick: { state: "failed", error: "the second pick was cut off before it finished" } }
         : stored;
-    const required = needsSignature(decision, await this.requireSignature(decision));
+    const required = needsSignature(decision, (await this.signatureGate(decision)).on);
     const signature = await checkSignedAnswer(decision, this.deps.passkeys, this.deps.remoteKeys);
     const settled = decision.status === "answered" && (!required || signature.state === "signed");
     return { decision: publicDecision(decision), needsSignature: required, signature, settled };
@@ -129,13 +129,14 @@ export class Inbox {
    * Records the owner's answer. One that must be signed is refused without
    * a valid passkey signature, so from the terminal only unsigned answers
    * go through. The track's manager hears of it. `gateSkipped`: the answer
-   * counts without a signature only because the track's `requireSignature`
-   * switch is off, which leaves a `gate-skipped` event beside the answer's.
+   * counts without a signature only because `requireSignature` is off, on
+   * the track or in the config's `gates`, which leaves a `gate-skipped` event beside the answer's.
    */
   async answer(id: string, request: AnswerRequest, signer?: Signer): Promise<{ view: DecisionView; told: boolean; gateSkipped: boolean }> {
     const decision = await this.deps.store.get(id);
     const note = request.note?.trim() ?? "";
-    const required = needsSignature(decision, await this.requireSignature(decision));
+    const gate = await this.signatureGate(decision);
+    const required = needsSignature(decision, gate.on);
     const gateSkipped = !required && needsSignature(decision, true);
     let signature;
     if (required) {
@@ -173,7 +174,7 @@ export class Inbox {
                 ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}). Klyro's clerk acts on it; nothing to do.`
                 : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature !== undefined ? "; signed with the owner's passkey" : ""}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
         },
-        ...(gateSkipped ? [{ type: "gate-skipped" as const, ...about, detail: unsignedAnswerDetail(id) }] : []),
+        ...(gateSkipped ? [{ type: "gate-skipped" as const, ...about, detail: unsignedAnswerDetail(id, gate.source) }] : []),
       ]);
     } catch {
       // The answer is saved; the asker still finds it with `klyro decision wait` or `show`.
@@ -229,11 +230,13 @@ export class Inbox {
     return { views: await Promise.all(answered.map((d) => this.viewOf(d))), told };
   }
 
-  private async requireSignature(decision: Decision): Promise<boolean> {
+  /** `requireSignature` for the decision's track, and where its value comes from, in one read. */
+  private async signatureGate(decision: Decision): Promise<{ on: boolean; source: GateSource }> {
     const track = parseTicketRef(decision.posted.track);
     const entry = (await this.deps.registry.list()).find((e) => sameTicket(e.ref, track));
-    // Signing stays on unless the track turned it off.
-    return entry?.switches.requireSignature !== false;
+    // Signing stays on unless the owner turned it off, and always on a track that is not registered.
+    if (entry === undefined) return { on: true, source: "default" };
+    return { on: entry.switches.requireSignature !== false, source: entry.gateSources.requireSignature };
   }
 }
 

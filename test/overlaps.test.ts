@@ -224,7 +224,7 @@ class World {
     const key = (ref: TicketRef | ChangeRef) => formatGitHubRef(githubParts(ref)).toLowerCase();
     const findPull = (ref: TicketRef | ChangeRef) => [...this.pulls.values()].flatMap((l) => (Array.isArray(l) ? l : [])).find((p) => p.ref.toLowerCase() === key(ref));
     const deps: OverlapDeps = {
-      registry: { list: async () => this.tracks.map((t): TrackEntry => ({ ref: t.ref, addedAt: "2026-12-01T00:00:00.000Z", switches: { ...DEFAULT_SWITCHES, paused: t.paused ?? false } })) },
+      registry: { list: async () => this.tracks.map((t): TrackEntry => ({ ref: t.ref, addedAt: "2026-12-01T00:00:00.000Z", switches: { ...DEFAULT_SWITCHES, paused: t.paused ?? false }, gateSources: { autoMerge: "default", holdNewDependencies: "default", requireSignature: "default" } })) },
       tracks: {
         read: async (ref) => {
           const t = this.tracks.find((x) => key(x.ref) === key(ref));

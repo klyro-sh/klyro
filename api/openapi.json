@@ -2728,7 +2728,7 @@
           },
           "gateSkipped": {
             "type": "boolean",
-            "description": "The answer counts without a passkey signature only because the track's requireSignature switch is off."
+            "description": "The answer counts without a passkey signature only because requireSignature is off, on the track or in the config's gates."
           }
         },
         "required": [

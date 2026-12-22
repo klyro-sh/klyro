@@ -234,6 +234,44 @@ const CONFIG_HELP: SettingsHelp = {
     related: ["track.autoMerge", "track.holdNewDependencies"],
   },
 
+  // ---- Gates ----
+  "gates.autoMerge": {
+    title: "Auto merge on every track",
+    what: "The clerk merges green, approved and settled PRs without asking you, on every track that does not set its own autoMerge switch. Each such merge leaves a comment on its PR. A PR that changes a sensitive file still asks.",
+    when: "Turn it on when you trust the reviews on all your tracks to stand without you.",
+    default: "false: the clerk asks you before each merge.",
+    options: onOff("Approved PRs merge without asking, unless the track says otherwise.", "Each merge waits for your answer, unless the track says otherwise."),
+    risk: "high",
+    confirm: { text: "This decides for every track without its own switch whether approved PRs merge without asking you. Change it?" },
+    takesEffect: "now",
+    source: "src/tracks/registry.ts",
+    related: ["track.autoMerge", "gates.requireSignature", "sensitivePaths"],
+  },
+  "gates.holdNewDependencies": {
+    title: "Ask before new dependencies on every track",
+    what: "The merge question names each dependency a PR adds or changes, on every track that does not set its own holdNewDependencies switch. Off drops only those lines: dependency files still ask through the sensitive-path gate.",
+    when: "Leave it on, so the question tells you which dependencies change.",
+    default: "true: the question names them.",
+    options: onOff("The merge question names dependency changes.", "The question leaves them out; dependency files still ask through the sensitive-path gate."),
+    risk: "high",
+    confirm: { text: "This decides for every track without its own switch whether merge questions name dependency changes. Change it?" },
+    takesEffect: "now",
+    source: "src/tracks/registry.ts",
+    related: ["track.holdNewDependencies", "sensitivePaths"],
+  },
+  "gates.requireSignature": {
+    title: "Passkey for ask-first answers on every track",
+    what: "An answer to an ask-first decision, a merge included, needs your passkey signature, on every track that does not set its own requireSignature switch. Each answer taken without one is recorded.",
+    when: "Leave it on. Turn it off only when no track has anything at stake.",
+    default: "true: ask-first answers need your passkey.",
+    options: onOff("Ask-first answers need your passkey, unless the track says otherwise.", "Any answer counts, signed or not, unless the track says otherwise."),
+    risk: "high",
+    confirm: { text: "This decides for every track without its own switch whether ask-first answers, merges included, need your passkey. Change it?" },
+    takesEffect: "now",
+    source: "src/tracks/registry.ts",
+    related: ["track.requireSignature", "gates.autoMerge"],
+  },
+
   // ---- Sessions ----
   defaultRuntime: {
     title: "Default runtime",

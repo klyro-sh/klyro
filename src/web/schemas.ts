@@ -304,7 +304,7 @@ export const decisionViewSchema = z
 export const answeredSchema = decisionViewSchema
   .extend({
     told: z.boolean(),
-    gateSkipped: z.boolean().meta({ description: "The answer counts without a passkey signature only because the track's requireSignature switch is off." }),
+    gateSkipped: z.boolean().meta({ description: "The answer counts without a passkey signature only because requireSignature is off, on the track or in the config's gates." }),
   })
   .meta({ id: "AnsweredDecision" });
 export const batchAnsweredSchema = z.strictObject({ decisions: z.array(decisionViewSchema), told: z.boolean() }).meta({ id: "BatchAnsweredDecisions" });

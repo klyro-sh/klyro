@@ -67,8 +67,8 @@ const TRACK: Track = {
 };
 
 const ENTRIES: TrackEntry[] = [
-  { ref: parseTicketRef("o/r#1"), addedAt: "2026-12-01T00:00:00.000Z", switches: DEFAULT_SWITCHES },
-  { ref: parseTicketRef("o/s#7"), addedAt: "2026-12-02T00:00:00.000Z", switches: { ...DEFAULT_SWITCHES, paused: true } },
+  { ref: parseTicketRef("o/r#1"), addedAt: "2026-12-01T00:00:00.000Z", switches: DEFAULT_SWITCHES, gateSources: { autoMerge: "default", holdNewDependencies: "default", requireSignature: "default" } },
+  { ref: parseTicketRef("o/s#7"), addedAt: "2026-12-02T00:00:00.000Z", switches: { ...DEFAULT_SWITCHES, paused: true }, gateSources: { autoMerge: "default", holdNewDependencies: "default", requireSignature: "default" } },
 ];
 
 type TrackReads = Pick<TrackService, "read" | "readTicket" | "readBrief">;

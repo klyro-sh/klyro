@@ -40,6 +40,7 @@ import { autoUpdateTick, recordRun, type RunRecord, runRecordFor } from "./autou
 import { CLONE_ROOT } from "./root.js";
 import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
+import { GATE_OWNER_ONLY, refuseInSession } from "./owner-only.js";
 
 function packageVersion(): string {
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
@@ -156,6 +157,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
     .command("set <key> <value>")
     .description("Change one setting; the value is read as JSON when it parses, else as text")
     .action(async (key: string, value: string) => {
+      if (key === "gates" || key.startsWith("gates.")) refuseInSession(deps.env, GATE_OWNER_ONLY);
       const result = await settingsService(deps).setConfig(key, value, "cli");
       deps.out(`${key} = ${JSON.stringify(result.value)}\n`);
     });

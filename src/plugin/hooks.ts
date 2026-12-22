@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { readHeredocs, readHeredocsExactly } from "./heredocs.js";
@@ -490,8 +490,8 @@ const IDENTITY_REASON = "Sign-in to Klyro's web app is the owner's: only they ru
 const PAGE_CLIENT = new RegExp(String.raw`${NAME_START}(?:curl|wget|http|xh)(?![A-Za-z0-9_.:\/-])`, "i");
 /** The same at the start of a part, with a looser end: `curl.x` counts here. */
 const PAGE_CLIENT_FIRST = new RegExp(`${START}(?:curl|wget|http|xh)\\b`);
-/** The page's owner routes. */
-const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/(?:answer|challenge|withdraw)|passkey|sign\\/|settings|updates\\/run|admin\\/|health\\/run|tracks\\/|sessions\\/(?:start|stop|send|choose|peek)(?=[^A-Za-z0-9_.-]|$)|tickets\\/|findings\\/|memory\\/(?:forget|ruling)|jobs\\/|away(?=[^A-Za-z0-9_.-]|$)|roles(?=[^A-Za-z0-9_.-]|$))`);
+/** The page's owner routes: every POST route of src/web/api.ts but /updates/check (test/owner-only.test.ts reads that table). */
+const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/(?:answer|challenge|withdraw)|decision-batch\\/|passkey|sign\\/|settings|updates\\/run|admin\\/|health\\/run|tracks\\/|sessions\\/(?:start|stop|send|choose|peek)(?=[^A-Za-z0-9_.-]|$)|tickets\\/|findings\\/|memory\\/(?:forget|ruling)|jobs\\/|away(?=[^A-Za-z0-9_.-]|$)|roles(?=[^A-Za-z0-9_.-]|$))`);
 
 /**
  * True when a part calls one of the page's owner routes with an HTTP client.
@@ -519,6 +519,7 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [ownerCall("decision", "answer"), DECISION_ANSWER_OWNER_ONLY],
   [ownerCall("track", "set"), TRACK_SET_OWNER_ONLY],
   [ownerCall("track", "remove"), TRACK_REMOVE_OWNER_ONLY],
+  [ownerCall("config", "set", `["']?gates`), GATE_OWNER_ONLY],
   [new RegExp(`${START}klyro\\s+passkey\\b`), "The passkey is the owner's."],
   [IDENTITY_CALL, IDENTITY_REASON],
   [IDENTITY_CONFIG, IDENTITY_REASON],

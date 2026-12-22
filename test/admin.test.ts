@@ -614,6 +614,10 @@ describe("All settings", () => {
       "providers.codeHost",
       "providers.repoCodeHosts",
       "sensitivePaths",
+      "gates",
+      "gates.autoMerge",
+      "gates.holdNewDependencies",
+      "gates.requireSignature",
       // A parent holds signed keys: setting it whole would replace them.
       "sessions",
       "sessions.sandbox",
@@ -627,7 +631,7 @@ describe("All settings", () => {
     ]) {
       expect(configChangeSigned(key), key).toBe(true);
     }
-    for (const key of ["maxWorkingSessions", "janitor.enabled", "sessions.manager.model", "sessions.pluginX", "sessions.sandboxX", "remoteX", "github.searchSpacingMs", "sensitivePathsX"]) expect(configChangeSigned(key), key).toBe(false);
+    for (const key of ["maxWorkingSessions", "janitor.enabled", "sessions.manager.model", "sessions.pluginX", "sessions.sandboxX", "remoteX", "github.searchSpacingMs", "sensitivePathsX", "gatesX"]) expect(configChangeSigned(key), key).toBe(false);
     // Every signed key is a key the page lists.
     const keys = new Set(configFields(parseConfig({}), {}).map((f) => f.key));
     for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "selfImprovement.track", "github.acceptedBypass", "github.checksApp.id", "runtimes", "defaultRuntime", "sessions.worker.runtime", "inbox.blindPickRuntime"]) expect(keys.has(key), key).toBe(true);
@@ -771,6 +775,21 @@ describe("All settings", () => {
     expect((await s.api("/api/admin/config", { key: "sessions.sandbox.enabled", value: "false", assertion })).status).toBe(403);
     // Once a passkey exists, a key that weakens nothing is signed too.
     expect((await s.api("/api/admin/config", { key: "maxWorkingSessions", value: "5" })).status).toBe(403);
+  });
+
+  it("changes a gate only with a registered passkey's signature over that exact change", async () => {
+    const s = await serve();
+    const change = { key: "gates.autoMerge", value: "true" };
+    const before = await readFile(s.configFile, "utf8");
+    expect((await s.api("/api/admin/config", change)).status).toBe(409);
+    const key = await s.register();
+    expect((await s.api("/api/admin/config", change)).status).toBe(403);
+    const other = await s.sign(key, { kind: "config", key: "gates.requireSignature", value: "true" });
+    expect((await s.api("/api/admin/config", { ...change, assertion: other })).status).toBe(403);
+    expect(await readFile(s.configFile, "utf8")).toBe(before);
+    const assertion = await s.sign(key, { kind: "config", ...change });
+    expect((await s.api("/api/admin/config", { ...change, assertion })).status).toBe(200);
+    expect(JSON.parse(await readFile(s.configFile, "utf8")).gates).toEqual({ autoMerge: true });
   });
 
   it("never sets a signed or parent config key through the older settings route", async () => {

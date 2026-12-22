@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { type Clock, systemClock } from "./clock.js";
-import { configSchema, type KlyroConfig, loadConfig } from "./config.js";
+import { configSchema, gatesReader, type KlyroConfig, loadConfig } from "./config.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
 import { Inbox } from "./decisions/inbox.js";
@@ -107,7 +107,7 @@ export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTermina
 }
 
 export function trackRegistry(paths: KlyroPaths): TrackRegistry {
-  return new TrackRegistry(klyroFiles.tracks(paths.configDir));
+  return new TrackRegistry(klyroFiles.tracks(paths.configDir), systemClock, gatesReader(paths.configFile));
 }
 
 /** The clerk's state file, clerk.json: one place builds its store for the clerk, the janitor, the inbox and the Health page. */

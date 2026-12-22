@@ -269,7 +269,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
           throw new Error("not in tests");
         },
       },
-      registry: { list: async () => (registered ? [{ ref: parseTicketRef(TRACK), addedAt: new Date(t0).toISOString(), switches }] : []) },
+      registry: { list: async () => (registered ? [{ ref: parseTicketRef(TRACK), addedAt: new Date(t0).toISOString(), switches, gateSources: { autoMerge: "default", holdNewDependencies: "default", requireSignature: "default" } }] : []) },
       sessions: {
         list: async () => [...sessions],
         stop: async () => ({}) as never,
@@ -510,7 +510,7 @@ describe("stall watchdog in the clerk run", () => {
     const s = emptyState();
     s.tickets["o/r#2"] = { track: TRACK, status: "review", closed: false, ciPending: false, pull: { ...stored } };
     const report: ClerkReport = { busy: false, actions: [], notes: [], events: 0 };
-    const run = new TrackRun(w.deps(), s, report, parseTicketRef(TRACK), { ...DEFAULT_SWITCHES }, "owner", async () => {});
+    const run = new TrackRun(w.deps(), s, report, parseTicketRef(TRACK), { ...DEFAULT_SWITCHES }, { autoMerge: "default", holdNewDependencies: "default", requireSignature: "default" }, "owner", async () => {});
     w.linked.set(2, [pull(9, { state: "closed" })]);
     await run.ticket(ticket(2, "review"), true, "idle");
     expect(s.tickets["o/r#2"]).toMatchObject({ track: TRACK, status: "review" });

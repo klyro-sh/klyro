@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { type Clock, systemClock } from "../clock.js";
+import { GATE_NAMES, gateLooser, type GateName, type KlyroConfig } from "../config.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
@@ -60,10 +61,18 @@ const fileSchema = z.strictObject({
 
 type RegistryFile = z.infer<typeof fileSchema>;
 
+/**
+ * Where a track's gate gets its value: the track's own switch, the config's
+ * `gates` when they loosen it, or the default (also when `gates` spells it out).
+ */
+export type GateSource = "track" | "gates" | "default";
+export type GateSources = Readonly<Record<GateName, GateSource>>;
+
 export interface TrackEntry {
   readonly ref: TicketRef;
   readonly addedAt: string;
   readonly switches: TrackSwitches;
+  readonly gateSources: GateSources;
 }
 
 export class RegistryError extends Error {
@@ -82,10 +91,14 @@ export class TrackRegistry {
   constructor(
     private readonly file: string,
     private readonly clock: Clock = systemClock,
+    /** The config's `gates`, for a gate the track does not set; without it, the defaults apply. */
+    private readonly gates?: () => Promise<KlyroConfig["gates"]>,
   ) {}
 
   async list(): Promise<TrackEntry[]> {
-    return (await this.read()).tracks.map(toEntry);
+    const { tracks } = await this.read();
+    const gates = await this.gates?.();
+    return tracks.map((entry) => toEntry(entry, gates));
   }
 
   async get(ref: TicketRef): Promise<TrackEntry | undefined> {
@@ -118,7 +131,7 @@ export class TrackRegistry {
     return true;
   }
 
-  /** Sets one switch. `value` is read as JSON (true, false, 3). */
+  /** Sets one switch. `value` is read as JSON (true, false, 3); exactly `default` removes the track's own value. */
   setSwitch(ref: TicketRef, name: string, value: string): Promise<TrackSwitches> {
     return this.locked(() => this.setSwitchLocked(ref, name, value));
   }
@@ -135,18 +148,14 @@ export class TrackRegistry {
     const data = await this.read();
     const entry = data.tracks.find((item) => sameTicket(parseTicketRef(item.ref), ref));
     if (entry === undefined) throw new RegistryError(`${formatTicketRef(ref)} is not a track here; add it first`);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(value);
-    } catch {
-      parsed = value;
-    }
-    const switches = { ...entry.switches, [name]: parsed };
+    const switches: Record<string, unknown> = { ...entry.switches };
+    if (value === "default") delete switches[name];
+    else switches[name] = parseSwitch(value);
     const checked = storedSwitchesSchema.safeParse(switches);
     if (!checked.success) throw new RegistryError(`${name}: ${z.prettifyError(checked.error)}`);
     entry.switches = checked.data;
     await this.write(data);
-    return withDefaults(checked.data);
+    return withDefaults(checked.data, await this.gates?.()).switches;
   }
 
   private async read(): Promise<RegistryFile> {
@@ -174,16 +183,30 @@ export class TrackRegistry {
   }
 }
 
-function toEntry(entry: RegistryFile["tracks"][number]): TrackEntry {
-  return {
-    ref: parseTicketRef(entry.ref),
-    addedAt: entry.addedAt,
-    switches: withDefaults(entry.switches),
-  };
+function parseSwitch(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
 }
 
-/** The stored switches over the defaults; a switch stored as undefined keeps its default. */
-function withDefaults(stored: StoredSwitches): TrackSwitches {
+function toEntry(entry: RegistryFile["tracks"][number], gates: KlyroConfig["gates"] | undefined): TrackEntry {
+  return { ref: parseTicketRef(entry.ref), addedAt: entry.addedAt, ...withDefaults(entry.switches, gates) };
+}
+
+/**
+ * The stored switches over the config's gates over the defaults, and where
+ * each gate's value comes from. A switch stored as undefined counts as unset.
+ */
+function withDefaults(stored: StoredSwitches, gates: KlyroConfig["gates"] | undefined): Pick<TrackEntry, "switches" | "gateSources"> {
   const set = Object.fromEntries(Object.entries(stored).filter(([, value]) => value !== undefined));
-  return { ...DEFAULT_SWITCHES, ...set } as TrackSwitches;
+  const sourceOf = (name: GateName): GateSource => {
+    if (stored[name] !== undefined) return "track";
+    return gates !== undefined && gateLooser(name, gates[name]) ? "gates" : "default";
+  };
+  return {
+    switches: { ...DEFAULT_SWITCHES, ...gates, ...set } as TrackSwitches,
+    gateSources: Object.fromEntries(GATE_NAMES.map((name) => [name, sourceOf(name)])) as Record<GateName, GateSource>,
+  };
 }

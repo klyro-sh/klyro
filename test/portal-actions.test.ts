@@ -29,7 +29,7 @@ import { buildProgram } from "../src/cli.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { FakeGitHub } from "./fake-github.js";
-import { findingStore, klyroFiles } from "../src/context.js";
+import { findingStore, klyroFiles, trackRegistry } from "../src/context.js";
 import { findingsFile, type LoggedFinding } from "../src/findings.js";
 import { promotedBody } from "../src/findings-promote.js";
 import { buildOpenApi } from "../src/web/api.js";
@@ -653,5 +653,39 @@ describe("findings on the localhost page, on a fake GitHub", () => {
     const doc = buildOpenApi() as { paths: Record<string, Record<string, Record<string, unknown>>> };
     expect(doc.paths["/findings/promote"]?.post?.["x-klyro-remote"]).toBe("local-only");
     expect(doc.paths["/findings/dismiss"]?.post?.["x-klyro-remote"]).toBe("local-only");
+  });
+});
+
+describe("removing a track on the localhost page", () => {
+  async function removal(own: Record<string, string>, config: object = {}) {
+    const gh = new FakeGitHub();
+    gh.addIssue("o/r#1", { labels: ["klyro:track"] });
+    const paths = await tempPaths();
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify(config));
+    const registry = trackRegistry(paths);
+    await registry.add(parseTicketRef("o/r#1"), new Date(0));
+    for (const [name, value] of Object.entries(own)) await registry.setSwitch(parseTicketRef("o/r#1"), name, value);
+    const actions = portalActions({ env: { GITHUB_TOKEN: "t" }, paths, run: fakeRunner(() => undefined).run, clock: new FakeClock(), github: { fetch: gh.fetch, throttle: false } });
+    const s = await local({ real: actions });
+    const tracks = () => readFile(klyroFiles.tracks(paths.configDir), "utf8");
+    return { gh, tracks, remove: () => s.api("/api/v1/tracks/remove", { issue: "o/r#1" }) };
+  }
+
+  it.each([{ gates: { autoMerge: true } }, {}])("refuses one whose own gate is not looser than its default, with the config %j", async (config) => {
+    const w = await removal({ requireSignature: "true", autoMerge: "false" }, config);
+    const before = await w.tracks();
+    expect(await w.remove()).toEqual({
+      status: 409,
+      body: { error: "o/r#1 has its own autoMerge setting, which removing the track would drop; remove it in a terminal with klyro track remove o/r#1" },
+    });
+    expect(await w.tracks()).toBe(before);
+    expect(w.gh.requests).toEqual([]);
+  });
+
+  it.each<Record<string, string>>([{}, { autoMerge: "true" }, { paused: "true" }])("removes one whose own switches are %j", async (own) => {
+    const w = await removal(own, { gates: { autoMerge: true } });
+    expect((await w.remove()).status).toBe(200);
+    expect(JSON.parse(await w.tracks()).tracks).toEqual([]);
   });
 });

@@ -1,8 +1,8 @@
 import { approveMerge, claimTicket, clerkLines, clerkOnce, handStartLines, runnerOnce, startWorkerByHand } from "../pipeline/actions.js";
-import { type ContextDeps, awayMode, createSessionService, createTrackService, findingPromoteDeps, findingStore } from "../context.js";
+import { type ContextDeps, awayMode, createSessionService, createTrackService, findingPromoteDeps, findingStore, trackRegistry } from "../context.js";
 import { promoteFinding, promotedText } from "../findings-promote.js";
 import { safeText } from "../text.js";
-import { loadConfig } from "../config.js";
+import { GATE_NAMES, gateLooser, loadConfig } from "../config.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { GitError } from "../sessions/git.js";
@@ -60,8 +60,14 @@ export function portalActions(deps: ContextDeps): PortalActions {
     },
     removeTrack: async (issue) => {
       const ref = parseTicketRef(issue);
-      const removed = await (await tracks()).remove(ref);
       const name = formatTicketRef(ref);
+      // This route is not signed, and adding the track again would start it without its own, tighter gate.
+      const entry = await trackRegistry(deps.paths).get(ref);
+      const own = GATE_NAMES.find((gate) => entry?.gateSources[gate] === "track" && !gateLooser(gate, entry.switches[gate]));
+      if (own !== undefined) {
+        throw new Refusal(`${name} has its own ${own} setting, which removing the track would drop; remove it in a terminal with klyro track remove ${name}`);
+      }
+      const removed = await (await tracks()).remove(ref);
       return result({ kind: "track-remove", issue: name }, removed ? `Removed ${name}.` : `${name} is not a track here.`);
     },
     startSession: async (role, issue, track) => {

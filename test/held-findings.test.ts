@@ -627,7 +627,7 @@ async function world() {
           throw new Error("not in tests");
         },
       },
-      registry: { list: async () => [{ ref: parseTicketRef(TRACK), addedAt: new Date(clock.now()).toISOString(), switches: { ...DEFAULT_SWITCHES } }] },
+      registry: { list: async () => [{ ref: parseTicketRef(TRACK), addedAt: new Date(clock.now()).toISOString(), switches: { ...DEFAULT_SWITCHES }, gateSources: { autoMerge: "default", holdNewDependencies: "default", requireSignature: "default" } }] },
       sessions: {
         list: async (): Promise<SessionView[]> =>
           t.worker ? [{ record: { name: WORKER, role: "worker", ref: TICKET, track: TRACK, cwd: "/w", startedAt: new Date(clock.now()).toISOString() }, state: "running" }] : [],

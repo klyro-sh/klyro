@@ -11,6 +11,7 @@ import { trustQuestion } from "../src/pipeline/trust.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { BLIND_TIMEOUT_MS } from "../src/decisions/blind.js";
 import { Inbox } from "../src/decisions/inbox.js";
+import { trackRegistry } from "../src/context.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
@@ -414,13 +415,15 @@ describe("an unsigned answer to an ask-first decision", () => {
   const UNRECORDED = "The gate-skipped record of this unsigned answer was not written; the decision file still shows it unsigned.";
 
   /** Track o/r#1 with its requireSignature switch, the files `klyro` reads, and one inbox over them. */
-  async function answerWorld(requireSignature: "true" | "false") {
+  async function answerWorld(requireSignature: "true" | "false" | undefined, config = {}) {
     const paths = await tempPaths();
     const clock = new FakeClock();
-    const registry = new TrackRegistry(join(paths.configDir, "tracks.json"));
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify(config));
+    const registry = trackRegistry(paths);
     const track = parseTicketRef("o/r#1");
     await registry.add(track, new Date(clock.now()));
-    await registry.setSwitch(track, "requireSignature", requireSignature);
+    if (requireSignature !== undefined) await registry.setSwitch(track, "requireSignature", requireSignature);
     const store = new DecisionStore({ dir: join(paths.stateDir, "decisions"), clock });
     const events = new EventBus({ dir: join(paths.stateDir, "events"), clock });
     const inbox = new Inbox({
@@ -461,6 +464,22 @@ describe("an unsigned answer to an ask-first decision", () => {
     const log = await w.log();
     expect(log.map((e) => e.type)).toEqual(["decision-answered", "gate-skipped"]);
     expect(log[1]).toMatchObject({ ticket: "o/r#2", pr: "o/r#10", detail: DETAIL });
+  });
+
+  it("is taken with gates.requireSignature off, which its event names, but not on an unregistered track or for a trust decision", async () => {
+    const w = await answerWorld(undefined, { gates: { requireSignature: false } });
+    await w.klyro("decision", "answer", "deploy", "disk");
+    expect((await w.log()).filter((e) => e.type === "gate-skipped").map((e) => e.detail)).toEqual([
+      "deploy: answer accepted without a passkey signature: `gates.requireSignature` is off.",
+    ]);
+
+    await w.store.post(sampleDecision({ id: "elsewhere", askFirst: "production", track: "o/r#99" }));
+    await w.store.post(sampleTrustDecision());
+    for (const id of ["elsewhere", "trust-w-1"]) {
+      const chosen = (await w.store.get(id)).posted.options[0]?.id ?? "";
+      await expect(w.klyro("decision", "answer", id, chosen), id).rejects.toThrow(/asks before/);
+      expect((await w.store.get(id)).status, id).toBe("open");
+    }
   });
 
   it("is refused with requireSignature on, with no event", async () => {
