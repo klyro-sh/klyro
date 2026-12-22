@@ -246,6 +246,11 @@ export function controlHeights(): ControlHeight[] {
   return out;
 }
 
+/** `control-size`: --control-height as the page has it at its width, such as "40px"; "" when no stylesheet sets it. */
+export function controlHeightToken(): string {
+  return getComputedStyle(document.documentElement).getPropertyValue("--control-height").trim();
+}
+
 /** `font`: the page's text is not set in Archivo, or no Archivo face has loaded. */
 export function fontMissing(): Problem[] {
   const out: Problem[] = [];

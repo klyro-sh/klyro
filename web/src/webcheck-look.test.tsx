@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { controlHeights, flagGaps, fontMissing, healthLinkUnderline } from "../e2e/page-checks";
+import { controlHeights, controlHeightToken, flagGaps, fontMissing, healthLinkUnderline } from "../e2e/page-checks";
 
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
 
@@ -42,6 +42,18 @@ describe("controlHeights", () => {
       ["button", "button", "small-button", "small-button", "icon-button", "icon-button-sm", "toggle", "checkbox", "radio", "field", "field", "field", "field"],
     );
     expect(found[1]).toEqual({ kind: "button", selector: 'button.k-button "b"', height: 20 });
+  });
+});
+
+describe("controlHeightToken", () => {
+  it("answers the page's --control-height, and nothing when no stylesheet sets it", () => {
+    expect(controlHeightToken()).toBe("");
+    document.documentElement.style.setProperty("--control-height", " 46px ");
+    try {
+      expect(controlHeightToken()).toBe("46px");
+    } finally {
+      document.documentElement.removeAttribute("style");
+    }
   });
 });
 

@@ -32,6 +32,7 @@ import {
   clipped,
   type ControlHeight,
   controlHeights,
+  controlHeightToken,
   escapes,
   flagGaps,
   fontMissing,
@@ -323,15 +324,18 @@ const HEIGHT_BEFORE = {
 } as const;
 /** How far a control that keeps its height may be off it, in px. */
 const HEIGHT_SLACK = 2;
-/** The least height of a button or one-line field, in px: --control-height in web/src/tokens.css. */
-const leastHeight = (width: number): number => (width <= 720 ? 46 : 40);
 
-/** What is wrong with the heights of a page's controls at `width`: a low button or field, or another control off its height. */
-export function sizeProblems(controls: readonly ControlHeight[], width: number): Problem[] {
+/**
+ * What is wrong with the heights of a page's controls: a button or field under `token`, the page's
+ * own --control-height, or another control off its height. test/design.test.ts pins the token.
+ */
+export function sizeProblems(controls: readonly ControlHeight[], token: string): Problem[] {
+  const least = Number(/^(\d+(?:\.\d+)?)px$/.exec(token)?.[1] ?? Number.NaN);
+  if (!(least > 0)) return [{ selector: ":root", detail: `--control-height is "${token}", not a height in px` }];
   const out: Problem[] = [];
   for (const { kind, selector, height } of controls) {
     if (kind === "button" || kind === "field") {
-      if (height < leastHeight(width)) out.push({ selector, detail: `${kind} is ${height}px high, under ${leastHeight(width)}px` });
+      if (height < least) out.push({ selector, detail: `${kind} is ${height}px high, under ${least}px` });
     } else if (Math.abs(height - HEIGHT_BEFORE[kind]) > HEIGHT_SLACK) {
       out.push({ selector, detail: `${kind} is ${height}px high, more than ${HEIGHT_SLACK}px off ${HEIGHT_BEFORE[kind]}px` });
     }
@@ -384,7 +388,7 @@ async function lookProblems(browser: Browser): Promise<string[]> {
       add("control-size", path, "light", width, async (page) => {
         const controls = await page.evaluate(controlHeights);
         for (const c of controls) seen.add(c.kind);
-        return sizeProblems(controls, width);
+        return sizeProblems(controls, await page.evaluate(controlHeightToken));
       });
     }
   }
