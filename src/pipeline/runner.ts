@@ -226,9 +226,9 @@ export class PipelineRunner {
   /**
    * With `overlaps`, a ticket that passed its brief check is held while it
    * changes the same files as a ticket in flight, one picked earlier in this
-   * call, or a ready ticket held for a ticket in flight that goes first: one
-   * earlier on the same track, or one with a lower issue number on another
-   * track. So newer tickets on the same files do not keep passing a held
+   * call, or a ready ticket already held in this call, for any of these
+   * reasons, that goes first: one earlier on the same track, or one with a
+   * lower issue number on another track. So newer tickets on the same files do not keep passing a held
    * one. Every track's first ticket not held for one in flight is
    * found before any is picked, so the order of the tracks does not decide
    * which waits. A held ticket further down another track is not looked for:
@@ -242,7 +242,7 @@ export class PipelineRunner {
     const unreviewed: Unreviewed[] = [];
     const held: Held[] = [];
     const picked: InFlightTicket[] = [];
-    /** Ready tickets held for a ticket in flight: a later ticket on the same files waits behind them. */
+    /** Ready tickets held in this call, whatever holds them: a later ticket on the same files waits behind them. */
     const waiting: InFlightTicket[] = [];
     let flight: Promise<InFlight | null> | undefined;
     const readFlight = (notes: string[]): Promise<InFlight | null> => (flight ??= this.readInFlight(notes));
@@ -319,6 +319,7 @@ export class PipelineRunner {
           if (holds.length > 0) {
             for (const h of holds) notes.push(`${formatTicketRef(t.ref)}: not claimed: ${clause(h)}`);
             held.push(...holds);
+            waiting.push({ ticket: t, track: entry.ref, files: new Set(found.files) });
             continue;
           }
         }
