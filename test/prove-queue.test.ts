@@ -19,7 +19,7 @@ const SRC = join(import.meta.dirname, "..", "src");
 
 let root = "";
 let repo = "";
-/** src/bin.ts and the child of the two-process test as plain JavaScript: Node's own type stripping refuses some of src/. */
+/** The child of the two-process test as plain JavaScript: Node's own type stripping refuses some of src/. */
 let dist = "";
 let n = 0;
 
@@ -186,20 +186,27 @@ function signaller(): { signals: OnSignals; send: (s: NodeJS.Signals) => void } 
 const WAITING = "Waiting for another klyro prove on this machine to end, up to 60 minutes.";
 
 describe("the turn", () => {
-  it("runs the second of two real proofs only after the first ended, and says what it waits for", async () => {
-    const folder = join(root, "shared-queue");
+  it("runs the second of two real proofs only after the first ended, in <temp folder>/klyro-prove-<uid>, and says what it waits for", async () => {
+    // The CLI as it ships, no queue injected, so both use the default folder in their own TMPDIR. Only the load is
+    // set, to 0: the machine's own would make them wait.
+    const temp = join(root, "shared-tmp");
+    const home = join(root, "shared-home");
+    await mkdir(temp);
+    await mkdir(home);
+    const folder = join(temp, `klyro-prove-${process.getuid?.()}`);
     const script = join(root, "prove-child.ts");
     await writeFile(
       script,
-      `import { prove } from ${JSON.stringify(join(SRC, "quality/proof.ts"))};
-import { realProveQueue } from ${JSON.stringify(join(SRC, "quality/prove-queue.ts"))};
-import { runProcess } from ${JSON.stringify(join(SRC, "exec.ts"))};
-const [dir, folder] = process.argv.slice(2);
-const end = await prove({ dir, base: "origin/main", out: dir + ".json" }, { run: runProcess, env: process.env, queue: { ...realProveQueue(), folder, load: () => 0 }, out: (l) => console.log(l) });
-process.exitCode = end.code;
+      `import os from "node:os";
+import { syncBuiltinESMExports } from "node:module";
+import { buildProgram } from ${JSON.stringify(join(SRC, "cli.ts"))};
+os.loadavg = () => [0, 0, 0];
+syncBuiltinESMExports();
+await buildProgram().parseAsync(process.argv);
 `,
     );
     const entry = await bundle("prove-child", script);
+    const childEnv = { ...env, HOME: home, XDG_CONFIG_HOME: join(home, "config"), XDG_STATE_HOME: join(home, "state"), TMPDIR: temp, LOCK: join(folder, TURN_FILE) };
     // The first proof's test command stays until the other proof said that it waits, so the two always overlap.
     const go = join(root, "go");
     const start = async (name: string) => {
@@ -208,7 +215,7 @@ process.exitCode = end.code;
       return () =>
         new Promise<{ code: number | null; output: string; log: string; result: string }>((resolve) => {
           const log = join(root, `${name}.log`);
-          const child = spawn(process.execPath, [entry, dir, folder], { env: { ...env, LOG: log, LOCK: join(folder, TURN_FILE), GO: go }, stdio: ["ignore", "pipe", "inherit"] });
+          const child = spawn(process.execPath, [entry, "prove", "--dir", dir, "--base", "origin/main", "--out", `${dir}.json`], { env: { ...childEnv, LOG: log, GO: go }, stdio: ["ignore", "pipe", "inherit"] });
           let output = "";
           child.stdout.on("data", (d: Buffer) => {
             output += d.toString();
@@ -225,14 +232,17 @@ process.exitCode = end.code;
         output: e.output,
         // Written as the last step before the turn is given back.
         ended: (await stat(e.result)).mtimeMs,
-        began: (JSON.parse((await readFile(e.log, "utf8")).split("\n")[0] ?? "") as { at: number }).at,
+        runs: (await readFile(e.log, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { at: number; lock: boolean }),
       })),
     );
-    timed.sort((a, b) => a.began - b.began);
+    timed.sort((a, b) => (a.runs[0]?.at ?? 0) - (b.runs[0]?.at ?? 0));
     const [first, second] = timed;
-    expect(second?.began).toBeGreaterThanOrEqual(Math.floor(first?.ended ?? Infinity));
+    expect(second?.runs[0]?.at).toBeGreaterThanOrEqual(Math.floor(first?.ended ?? Infinity));
     expect(first?.output).not.toContain("Waiting");
     expect(second?.output.split("\n").filter((l) => l === WAITING)).toHaveLength(1);
+    // Each run saw the lock in the default folder, and nothing is left there.
+    expect(timed.flatMap((t) => t.runs.map((r) => r.lock))).toEqual([true, true, true, true]);
+    expect(await readdir(folder)).toEqual([]);
   });
 
   it("holds the lock during both runs through the CLI, and removes it", async () => {
@@ -256,32 +266,6 @@ process.exitCode = end.code;
     expect((await stat(s.folder)).mode & 0o777).toBe(0o700);
     expect(await readdir(paths.stateDir).catch(() => [])).toEqual([]);
     await expectClean(s);
-  });
-
-  it("uses <temp folder>/klyro-prove-<uid> when no queue is injected", async () => {
-    const s = setup();
-    const temp = join(root, `tmp-${n}`);
-    const home = join(root, `home-${n}`);
-    await mkdir(temp);
-    await mkdir(home);
-    const folder = join(temp, `klyro-prove-${process.getuid?.()}`);
-    const xdg = { HOME: home, XDG_CONFIG_HOME: join(home, "config"), XDG_STATE_HOME: join(home, "state") };
-    // A planted folder at the lock's path shows, whatever the machine's load, which queue the process looked in.
-    await mkdir(join(folder, TURN_FILE), { recursive: true, mode: 0o700 });
-    await chmod(folder, 0o700);
-    // A 1-minute load above the limit would make the child wait, so the preload gives it a load of 0.
-    const preload = join(root, "no-load.mjs");
-    await writeFile(preload, `import os from "node:os";\nimport { syncBuiltinESMExports } from "node:module";\nos.loadavg = () => [0, 0, 0];\nsyncBuiltinESMExports();\n`);
-    const args = ["--import", preload, await bundle("bin", join(SRC, "bin.ts")), "prove", "--dir", repo, "--base", "origin/main", "--out", s.out];
-    const childEnv = { ...s.deps.env, ...xdg, TMPDIR: temp, LOCK: join(folder, TURN_FILE) };
-    const refused = await runProcess(process.execPath, args, { env: childEnv });
-    expect(refused.stdout, refused.stderr).toContain(`Running without waiting for other proofs: ${join(folder, TURN_FILE)} is not a lock file`);
-    await rm(folder, { recursive: true });
-    const result = await runProcess(process.execPath, args, { env: childEnv });
-    expect(result.code, result.stderr).toBe(0);
-    expect(result.stdout).not.toContain("Running without");
-    expect((await s.runs()).slice(-2).map((r) => r.lock)).toEqual([true, true]);
-    expect(await readdir(folder)).toEqual([]);
   });
 
   it("takes over a lock that stays unchanged for 60 seconds, and proves", async () => {
