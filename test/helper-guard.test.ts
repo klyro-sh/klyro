@@ -59,6 +59,11 @@ describe("guard-helper", () => {
     expect(await call("Glob", { pattern: "*.ts", path: "src" })).toBe("");
   });
 
+  it("checks the path a Grep names, not each file the search visits (SPEC \"Not covered\")", async () => {
+    expect(reason(await call("Grep", { pattern: "KEY", path: ".ssh" }))).toMatch(/credentials/);
+    expect(await call("Grep", { pattern: "KEY", path: "." })).toBe("");
+  });
+
   it("allows the home forms when they name a file inside the session's folder", async () => {
     const env = { KLYRO_ROOT: root, HOME: root };
     for (const file_path of ["~/x.md", "$HOME/x.md", "${HOME}/x.md"]) expect(await call("Read", { file_path }, env), file_path).toBe("");
