@@ -4,7 +4,7 @@ import { runFastHook } from "./plugin/fast-hooks.js";
 import { safeText } from "./text.js";
 
 /** The PreToolUse guards (GUARD_HOOKS in plugin/guard-hook.ts): they run before every Bash and file tool call. */
-const GUARD_HOOKS = ["guard-bash", "guard-file"];
+const GUARD_HOOKS = ["guard-bash", "guard-file", "guard-helper"];
 const [, , command, hook] = process.argv;
 
 async function readStdin(): Promise<string> {
@@ -30,5 +30,6 @@ try {
   const message = error instanceof Error ? error.message : String(error);
   const detail = process.env.KLYRO_DEBUG && error instanceof Error ? (error.stack ?? message) : message;
   process.stderr.write(`klyro: ${safeText(detail)}\n`);
-  process.exitCode = 1;
+  // Claude Code blocks the tool call on exit 2 only: guard-helper fails closed, the other hooks let the call run.
+  process.exitCode = command === "hook" && hook === "guard-helper" ? 2 : 1;
 }

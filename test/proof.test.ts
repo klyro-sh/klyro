@@ -32,8 +32,14 @@ import { proofExcludeArgs, readLocalPortSuites } from "./local-port-suites.js";
 
 const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 
+/**
+ * Each `git commit` starts `git maintenance run --auto --detach`, which can outlive the commit: it takes
+ * .git/objects/maintenance.lock and may pack refs in the background. Left on, it can write in .git/objects while
+ * afterAll removes the repo, and rm fails with ENOTEMPTY though every test passed. The suite needs no maintenance.
+ */
 async function git(dir: string, ...args: string[]): Promise<string> {
-  const result = await runProcess("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { env: gitEnv });
+  const config = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false"];
+  const result = await runProcess("git", ["-C", dir, ...config, ...args], { env: gitEnv });
   expect(result.code, result.stderr).toBe(0);
   return result.stdout;
 }

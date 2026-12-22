@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, cp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { chmod, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { isAbsolute, join, relative } from "node:path";
 import { ensurePrivateDir, isNotFound } from "../../fsutil.js";
 import { frontmatter } from "../../agent-frontmatter.js";
 import { RoleError } from "../../role-error.js";
@@ -74,10 +74,7 @@ export async function buildRolePlugin(input: DeliveryInput & { readonly inUse?: 
   const target = planned.dir;
   await ensurePrivateDir(root);
   if (!(await isBuilt(target, digest))) {
-    // A folder left half-built or half-removed by a run that died is never reused.
-    await removeAside(root, target);
-    const tmp = join(root, `${TMP}${randomBytes(6).toString("hex")}`);
-    try {
+    await buildInPlace(root, target, () => isBuilt(target, digest), async (tmp) => {
       await cp(input.pluginDir, tmp, { recursive: true });
       await rewriteForCopy(tmp, input.bin);
       for (const agent of agents) {
@@ -85,15 +82,53 @@ export async function buildRolePlugin(input: DeliveryInput & { readonly inUse?: 
         if (override !== undefined) await rewriteAgent(join(tmp, "agents", agent.file), agent.name, override);
       }
       await writeFile(join(tmp, BUILT), digest);
-      await rename(tmp, target).catch(async (error: unknown) => {
-        // Another start built the same copy first.
-        if (!(await isBuilt(target, digest))) throw error;
-      });
-    } finally {
-      await rm(tmp, { recursive: true, force: true });
-    }
+    });
   }
   await prune(root, new Set([target, ...(input.inUse ?? [])]), input.now ?? Date.now());
+  return target;
+}
+
+/** What `buildHelperPlugin` needs: the state folder, and the CLI and Node its hook runs, each an absolute path. */
+export interface HelperPluginInput {
+  readonly stateDir: string;
+  readonly bin: string;
+  readonly node: string;
+}
+
+/** Names the helper plugin's folders under `rolePluginRoot`; `prune` never removes one, as a helper may be running with it. */
+export const HELPER_PLUGIN_PREFIX = "helper-";
+
+/**
+ * The plugin a helper run as its own process loads (`klyro helper`,
+ * src/helper.ts), and returns its folder: the `guard-helper` hook and nothing
+ * else. The role plugin's lifecycle hooks act as the calling session (its
+ * away mode, activity and waits), so a helper never loads it. The hash covers
+ * the exact files written, so a changed hook gets a new folder.
+ */
+export async function buildHelperPlugin(input: HelperPluginInput): Promise<string> {
+  for (const path of [input.bin, input.node]) if (!isAbsolute(path)) throw new RoleError(`the helper plugin's hook needs an absolute path, not ${path}`);
+  const manifest = `${JSON.stringify({ name: "klyro-helper", version: "0.1.0", description: "The read guard of a Klyro helper that runs as its own process." }, null, 2)}\n`;
+  const command = `"${shellEscape(input.node)}" "${shellEscape(input.bin)}" hook guard-helper`;
+  const hooks = `${JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Read|Grep|Glob", hooks: [{ type: "command", command, timeout: 30 }] }] } }, null, 2)}\n`;
+  const digest = createHash("sha256").update(["klyro-helper-plugin", input.bin, input.node, manifest, hooks].join("\0")).digest("hex");
+  const root = rolePluginRoot(input.stateDir);
+  const target = join(root, `${HELPER_PLUGIN_PREFIX}${digest.slice(0, 20)}`);
+  const built = async () => {
+    try {
+      return (await readFile(join(target, BUILT), "utf8")) === digest && (await readFile(join(target, "hooks", "hooks.json"), "utf8")) === hooks;
+    } catch {
+      return false;
+    }
+  };
+  await ensurePrivateDir(root);
+  if (await built()) return target;
+  await buildInPlace(root, target, built, async (tmp) => {
+    await mkdir(join(tmp, ".claude-plugin"), { recursive: true });
+    await mkdir(join(tmp, "hooks"));
+    await writeFile(join(tmp, ".claude-plugin", "plugin.json"), manifest);
+    await writeFile(join(tmp, "hooks", "hooks.json"), hooks);
+    await writeFile(join(tmp, BUILT), digest);
+  });
   return target;
 }
 
@@ -139,6 +174,22 @@ async function isBuilt(dir: string, digest: string): Promise<boolean> {
   }
 }
 
+/** Fills a temporary folder with `fill` and renames it to `target`; `built` says whether `target` is already complete. */
+async function buildInPlace(root: string, target: string, built: () => Promise<boolean>, fill: (tmp: string) => Promise<void>): Promise<void> {
+  // A folder left half-built or half-removed by a run that died is never reused.
+  await removeAside(root, target);
+  const tmp = join(root, `${TMP}${randomBytes(6).toString("hex")}`);
+  try {
+    await fill(tmp);
+    await rename(tmp, target).catch(async (error: unknown) => {
+      // Another start built the same copy first.
+      if (!(await built())) throw error;
+    });
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+}
+
 /** Moves a folder out of the way under a temporary name, then removes it, so it never stays half-removed under its own name. */
 async function removeAside(root: string, dir: string): Promise<void> {
   const aside = join(root, `${TMP}${randomBytes(6).toString("hex")}`);
@@ -163,6 +214,11 @@ async function listFiles(dir: string, base = dir): Promise<string[]> {
 
 const PLUGIN_BIN = "${CLAUDE_PLUGIN_ROOT}/../dist/bin.js";
 
+/** Escapes text for the inside of a double-quoted shell word. */
+function shellEscape(text: string): string {
+  return text.replace(/[\\"$`]/g, (c) => `\\${c}`);
+}
+
 /**
  * The shipped plugin finds Klyro's CLI beside itself (`../dist/bin.js`);
  * the copy lives in the state directory, so its hooks and `klyro` shim name
@@ -172,7 +228,7 @@ const PLUGIN_BIN = "${CLAUDE_PLUGIN_ROOT}/../dist/bin.js";
  */
 async function rewriteForCopy(dir: string, bin: string): Promise<void> {
   const hooksFile = join(dir, "hooks", "hooks.json");
-  const quoted = bin.replace(/[\\"$`]/g, (c) => `\\${c}`);
+  const quoted = shellEscape(bin);
   const hooks = (await readFile(hooksFile, "utf8")).replaceAll(PLUGIN_BIN, JSON.stringify(quoted).slice(1, -1));
   if (hooks.includes("${CLAUDE_PLUGIN_ROOT}/..")) throw new RoleError("the plugin's hooks name a path outside the plugin that the generated copy cannot keep");
   await writeFile(hooksFile, hooks);
@@ -196,7 +252,7 @@ async function rewriteAgent(path: string, name: string, override: DeliveryOverri
 async function prune(root: string, keep: ReadonlySet<string>, now: number): Promise<void> {
   for (const entry of await readdir(root)) {
     const dir = join(root, entry);
-    if (keep.has(dir)) continue;
+    if (keep.has(dir) || entry.startsWith(HELPER_PLUGIN_PREFIX)) continue;
     if (entry.startsWith(TMP)) {
       const age = await stat(dir).then((s) => now - s.mtimeMs, () => 0);
       if (age > STALE_TMP_MS) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
