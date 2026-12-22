@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { identityCodes, NO_SIGN_IN_CODE } from "../src/context.js";
-import { PasskeyStore, SignatureError, Signer } from "../src/decisions/passkey.js";
+import { PasskeyStore, type RegistrationChallenge, SignatureError, Signer } from "../src/decisions/passkey.js";
 import { EnrollmentError, EnrollmentStore } from "../src/decisions/remote-keys.js";
 import { IdentityStore, IdentityStoreError } from "../src/identity/store.js";
 import { guardBash, guardFile } from "../src/plugin/hooks.js";
@@ -320,6 +320,38 @@ describe("Signer sign-in", () => {
       const result = await signer.register(new SoftAuthenticator(ORIGIN).register(options) as never);
       expect(result.codeTaken).toBe(codeTaken);
       expect(result.replaced).toBeUndefined();
+    }
+  });
+});
+
+describe("Signer.register, restricted to kinds of challenge", () => {
+  const kinds = ["plain", "code", "replacement"] as const;
+
+  /** A signer and a new passkey's answer to a challenge of `kind`; only a replacement has a passkey to start with. */
+  async function answering(kind: (typeof kinds)[number]) {
+    const file = join(await tempDir(), "passkey.json");
+    const signer = new Signer({ passkeys: new PasskeyStore(file), clock: new FakeClock(), origin: ORIGIN });
+    if (kind === "replacement") await signer.register(new SoftAuthenticator(ORIGIN).register(await signer.registrationOptions()) as never);
+    const options = kind === "replacement" ? await signer.replaceOptions() : await signer.registrationOptions(kind === "code" ? { codeTaken: true } : {});
+    const response = new SoftAuthenticator(ORIGIN).register(options) as never;
+    const saved = () => readFile(file, "utf8").catch(() => undefined);
+    return { signer, response, saved };
+  }
+
+  it.each<{ only: readonly RegistrationChallenge[] | undefined }>([{ only: ["code"] }, { only: ["replacement"] }, { only: ["code", "replacement"] }, { only: undefined }])("takes only what $only names", async ({ only }) => {
+    for (const kind of kinds) {
+      const { signer, response, saved } = await answering(kind);
+      const before = await saved();
+      expect(before === undefined, kind).toBe(kind !== "replacement");
+      const registering = signer.register(response, undefined, only);
+      if (only === undefined || (kind !== "plain" && only.includes(kind))) {
+        const { id, codeTaken, replaced } = await registering;
+        expect(JSON.parse((await saved()) ?? "{}"), kind).toMatchObject({ id });
+        expect({ codeTaken, replaced: replaced !== undefined }, kind).toEqual({ codeTaken: kind === "code", replaced: kind === "replacement" });
+      } else {
+        await expect(registering, kind).rejects.toBeInstanceOf(SignatureError);
+        expect(await saved(), kind).toBe(before);
+      }
     }
   });
 });
