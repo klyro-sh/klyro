@@ -57,7 +57,7 @@ Cases the PR may leave unhandled, each with one line of why. `None.` if nothing.
 Run these on every new brief and every revision; a revision needs a new review.
 
 1. **Check the facts.** List every factual claim the brief makes about the code (a function exists, a file does X, a flag defaults to Y). Start the `klyro:klyro-premise-checker` agent with only that numbered list. It answers each TRUE, FALSE or UNCLEAR with `file:line` evidence. Fix every FALSE claim; settle or remove every UNCLEAR one.
-2. **Check the size.** One brief, one PR, reviewable in one sitting. Split anything larger into several tickets, with "blocked by" dependencies where order matters.
+2. **Check the size.** One brief, one PR, reviewable in one sitting. Split anything larger into several tickets, with "blocked by" dependencies where order matters. Create every ticket this one waits on, and add each "blocked by" dependency, before you write this brief with `--ready`: the runner claims a ready ticket with no open blocker on its next run, so a dependency added after that comes too late.
 3. **Check it answers the worker's questions.** If a worker would have to ask which approach, which name, or whether X is in scope, the brief decides it.
 4. **Review it.** Start the `klyro:klyro-brief-reviewer` agent with the brief, the ticket's own text, and the file and line ranges the brief names, never whole files. Fix each finding in the brief, or decline it with a reason (an owner decision, or why it does not apply). Every finding is fixed or declined before `--ready`.
 5. **Record it.** `klyro brief hash <ticket> --file <file>` prints the hash of the brief as resolved, for that ticket (a record does not carry over to another issue). Write the record next to the brief:

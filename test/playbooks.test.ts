@@ -393,6 +393,13 @@ describe("brief lines", () => {
     expect(commands.split("\n").some((line) => line.startsWith("|") && line.includes("klyro worker report"))).toBe(true);
   });
 
+  it("has the manager add blocked-by dependencies before a ticket moves to ready", async () => {
+    const brief = await readFile(join(pluginDir(), "skills", "brief", "SKILL.md"), "utf8");
+    expect(brief).toContain("add each \"blocked by\" dependency, before you write this brief with `--ready`");
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    expect(manager).toContain("Add it before the later ticket moves to ready");
+  });
+
   it("tells the worker to leave Klyro's own proof list and target alone", async () => {
     const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
     expect(worker).toContain(
