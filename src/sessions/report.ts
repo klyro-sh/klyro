@@ -2,6 +2,7 @@ import { isAbsolute, join, relative } from "node:path";
 import type { Env } from "../paths.js";
 import { Refusal } from "../refusal.js";
 import { SECRET_PATTERNS } from "../secrets.js";
+import { checklistProblem } from "../tickets/result-checklist.js";
 import type { TrackService } from "../tracks/service.js";
 import { formatTicketRef, parseTicketRef, sameTicket } from "../refs.js";
 import { SessionRegistry } from "./registry.js";
@@ -77,7 +78,8 @@ export async function readResultFile(worktree: string, file: string, fs: ResultF
  * `klyro worker report --file <file>`: posts a `ships: none` ticket's result
  * as a result comment and moves the ticket from working to review. Every
  * session, folder, file and text check runs before any GitHub call. Returns
- * the line to print.
+ * the line to print, which says whether the result's acceptance list passes;
+ * a list that does not pass never stops the report.
  */
 export async function reportResult(deps: ReportDeps, file: string): Promise<string> {
   const fs = deps.fs ?? nodeResultFileSystem;
@@ -123,5 +125,8 @@ export async function reportResult(deps: ReportDeps, file: string): Promise<stri
   } catch (error) {
     throw new Error(`posted the result (${posted.url}) but could not move ${name} to review (${(error as Error).message}); run klyro worker report again, or ask your manager`);
   }
-  return `Posted the result on ${name}: ${posted.url}. ${name} is now in review; the owner accepts it in the inbox.`;
+  const items = brief.brief.acceptance;
+  const problem = checklistProblem(text, items);
+  const list = problem === undefined ? `Its acceptance list marks all ${items.length} items PASS.` : `Its acceptance list does not pass: ${problem}.`;
+  return `Posted the result on ${name}: ${posted.url}. ${name} is now in review; the owner accepts it in the inbox. ${list}`;
 }
