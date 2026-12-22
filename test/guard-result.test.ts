@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type GuardContext, type GuardFileRead, FREE_TEXT_COMMANDS, GH_UNCHECKED_REASON, guardBash, readGuardFile } from "../src/plugin/hooks.js";
+import { type GuardContext, type GuardFileRead, FREE_TEXT_COMMANDS, GH_UNCHECKED_REASON, guardBash, PLAIN_CALL_REASON, readGuardFile } from "../src/plugin/hooks.js";
 import { RESULT_MARKER } from "../src/tickets/brief.js";
 import { tempDir } from "./helpers.js";
 
@@ -127,11 +127,15 @@ describe("the guard keeps the result marker to klyro worker report", () => {
       "gh pr comment 5 --body-file note.md",
       "gh api repos/o/r/issues/2/comments -F body=@note.md",
       "gh api graphql -F query=@plain.graphql",
-      "gh pr comment 5 --body-file - <<'EOF'\ndone\nEOF",
       "gh api repos/o/r/issues/2/comments",
+      "cat > b.md <<'EOF'\ndone\nEOF",
     ]) {
       expect(guardBash(command, "worker", context), command).toBeUndefined();
     }
+    // A heredoc is not a plain argument: a worker writes the body to a file first.
+    const heredoc = "gh pr comment 5 --body-file - <<'EOF'\ndone\nEOF";
+    expect(guardBash(heredoc, "worker", context)).toBe(PLAIN_CALL_REASON);
+    expect(guardBash(heredoc, "manager", context)).toBeUndefined();
   });
 
   it("leaves managers alone", () => {
@@ -164,7 +168,7 @@ describe("the guard and klyro worker report", () => {
   it("checks klyro worker report as a free-text command", () => {
     expect(guardBash("klyro worker report --file result.md", "worker")).toBeUndefined();
     for (const command of ["klyro worker report --file $(id)", "klyro worker report --file result.md; id", "klyro worker report --file a && rm a"]) {
-      expect(guardBash(command, "worker"), command).toContain("klyro worker ask and klyro worker report");
+      expect(guardBash(command, "worker"), command).toBe(PLAIN_CALL_REASON);
     }
     expect([...FREE_TEXT_COMMANDS].sort()).toEqual(["finding add", "forget", "friction", "remember", "worker ask", "worker report"]);
   });

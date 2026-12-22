@@ -1,0 +1,56 @@
+# The Claude Code runtime
+
+Claude Code is the AI runtime Klyro uses unless you configure another, and the only kind it has today. It supports every role, the manager, the worker, the triage, the helper agents and the decision inbox's blind pick, and has every capability [SPEC.md "AI runtime"](../../SPEC.md#ai-runtime) lists.
+
+## What it needs
+
+- Claude Code `2.1.314` or newer: [install Claude Code](https://docs.claude.com/en/docs/claude-code/setup).
+- A sign-in: run `claude auth login` in your terminal.
+
+`klyro doctor` shows one `runtime <id>` check for each runtime in use, such as `runtime claude-code`. It says whether the CLI is installed, new enough and signed in.
+
+## Settings
+
+A runtime is an entry of `runtimes` in `~/.config/klyro/config.json`, under an id you choose. The id `claude-code` is reserved: it always exists, with the defaults below, even without an entry.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `command` | `claude` | The CLI to run: a name on PATH or an absolute path. |
+| `permissionMode` | `null` | Passed to Claude Code as `--permission-mode`. `null` leaves Claude Code's own default. |
+| `plugin` | `true` | Loads Klyro's plugin into every session: the rules, playbooks, helper agents and guard hooks. |
+
+`permissionMode` takes `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk` or `plan`.
+
+Two values weaken Klyro's safety:
+
+- `"plugin": false` starts sessions without Klyro's plugin, so without the `guard-bash` and `guard-file` hooks that refuse merges, approvals and credential reads.
+- `bypassPermissions` runs every action without asking.
+
+## A second Claude Code
+
+You can configure Claude Code more than once, for example to try another version on one role. This config runs workers and the blind pick on a second install, and leaves every other role on `claude-code`:
+
+```json
+{
+  "runtimes": {
+    "claude-second": {
+      "kind": "claude-code",
+      "command": "/path/to/second/claude"
+    }
+  },
+  "sessions": {
+    "worker": { "runtime": "claude-second" }
+  },
+  "inbox": { "blindPickRuntime": "claude-second" }
+}
+```
+
+Replace the path with your second install's. Then run `klyro doctor`: it shows a check for each of the two runtimes.
+
+**Keep the second install on the same config folder.** Klyro's deny rules cover Claude Code's credentials file only at `~/.claude/.credentials.json`. A `command` that points Claude Code at another config folder, such as a script that sets `CLAUDE_CONFIG_DIR`, leaves a credentials file there readable by sessions.
+
+The config cannot set a helper agent's runtime yet: `sessions.agents` sets only its model.
+
+## How it is built
+
+The implementation is in `src/runtimes/claude-code/`. [Adding an AI runtime](../runtimes.md) says what each file does and how to add another kind.

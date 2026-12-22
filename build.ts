@@ -401,16 +401,20 @@ class KlyroBuild extends Build {
         },
         {
           // Files an issue when a job of this run failed on main, or comments on
-          // the open one. always(), not !cancelled(): GitHub counts a run as
-          // cancelled when its macOS job got no runner, and !cancelled() then hid
-          // another job's real failure. A cancelled job counts here because a
-          // timeout reads as one; the target drops a job that never got a runner,
-          // and the clerk re-runs it (src/pipeline/macos-rerun.ts). Klyro's own repository only: a fork has no such track.
+          // the open one. Not for a run someone cancelled: cancelled() is about the
+          // whole run. A cancelled job counts here because a timeout reads as one.
+          // When the macOS job gets no runner, GitHub concludes that job
+          // `cancelled` but the run `failure` (runs 51130543101, 51130992190 and
+          // 51131974629), so cancelled() is false and another job's failure is
+          // still reported. On its own the lost job starts no report: `needs` gives
+          // it neither `failure` nor `cancelled` (run 51140057795, attempt 1,
+          // skipped this job under always()). Should GitHub change that, the target
+          // drops the job. The clerk re-runs it (src/pipeline/macos-rerun.ts). Klyro's own repository only: a fork has no such track.
           id: "reportFailure",
           name: "Report a failed main",
           runsOn: "ubuntu-latest",
           needs: ["check", "checkMacos", "workflowLint", "web"],
-          if: "always() && github.repository == 'klyro-sh/klyro' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))",
+          if: "!cancelled() && github.repository == 'klyro-sh/klyro' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))",
           timeoutMinutes: 10,
           permissions: { actions: "read", contents: "read", issues: "write" },
           steps: [{ name: "File the issue", run: "./zuke reportMainFailure", env: { GH_TOKEN: "${{ github.token }}" } }],

@@ -85,7 +85,7 @@ flowchart LR
 
 Klyro talks to two providers. The tracker is where tracks and tickets live. The code host is where branches, changes, checks and reviews live.
 
-GitHub Issues is the only tracker and GitHub the only code host. They are the only implementations, and the only ones supported. [SPEC.md "Providers"](SPEC.md#providers) describes the boundary. [docs/providers.md](docs/providers.md) says how to add one.
+GitHub Issues is the only tracker and GitHub the only code host. They are the only implementations, and the only ones supported. [SPEC.md "Providers"](SPEC.md#providers) describes the boundary. [docs/providers.md](docs/providers.md) says how to add one. [docs/runtimes.md](docs/runtimes.md) says how to add an AI runtime, which runs the sessions.
 
 ## Features
 
@@ -302,6 +302,8 @@ Before you open a pull request:
 | --- | --- |
 | [SPEC.md](SPEC.md) | What v1 is and why: the pipeline, components, data, threat model and build plan. The source of truth for scope. |
 | [AGENTS.md](AGENTS.md) | The architecture, the code map, and the conventions for people and agents working on Klyro. |
+| [docs/runtimes.md](docs/runtimes.md) | How to add an AI runtime. |
+| [docs/runtimes/claude-code.md](docs/runtimes/claude-code.md) | The Claude Code runtime: what it needs, its settings, and how to run a second install. |
 | [`plugin/rules/KLYRO-RULES.md`](plugin/rules/KLYRO-RULES.md) | The rules every Klyro session starts with. |
 | [`api/openapi.json`](api/openapi.json) | The HTTP API, generated from the server's routes and schemas. |
 | [`changes/`](changes/README.md) | One changelog entry per pull request, shown on the Updates page. |

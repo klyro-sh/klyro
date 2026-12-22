@@ -13,6 +13,7 @@ import { FrictionLog } from "../src/friction.js";
 import { MemoryStore, memoryFile } from "../src/memory.js";
 import { DIGEST_COST, digestFile, memoryDigest } from "../src/memory-digest.js";
 import { clerkStateStore } from "../src/context.js";
+import { IdentityStore } from "../src/identity/store.js";
 import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import { reportsDir } from "../src/scorecard.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
@@ -132,7 +133,14 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
     passkeys,
     memory: new MemoryStore({ stateDir, clock }),
   });
-  const server = await startInboxServer({ inbox, passkeys, clock, port: 0, views, settings, admin, uiDir: join(dir, "ui"), log: (line) => logged.push(line) });
+  const serverDeps = {
+    inbox, passkeys, clock, port: 0, views, settings, admin, uiDir: join(dir, "ui"), log: (line: string) => void logged.push(line),
+    identity: new IdentityStore(stateDir, clock),
+    identityCodes: new EnrollmentStore(join(stateDir, "identity", "enroll.json"), clock),
+    // Off whatever the config holds: some tests here break the file on purpose, which turns the real reader on.
+    signInConfig: { signInOn: async () => false, remoteOn: async () => false },
+  };
+  const server = await startInboxServer(serverDeps);
   servers.push(server);
   const origin = `http://localhost:${server.port}`;
   const api = async (path: string, body?: unknown, headers: Record<string, string> = {}) => {
@@ -156,7 +164,7 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
     expect(options.status).toBe(200);
     return key.sign(options.body as { challenge: string });
   };
-  return { api, origin, register, sign, dir, stateDir, configFile, passkeys, records, remoteKeys, ran, launched, launch, clock, serveCalls, registry, logged, startAgain: () => startInboxServer({ inbox, passkeys, clock, port: 0, views, settings, admin, uiDir: join(dir, "ui"), log: (line) => logged.push(line) }).then((again) => (servers.push(again), again)) };
+  return { api, origin, register, sign, dir, stateDir, configFile, passkeys, records, remoteKeys, ran, launched, launch, clock, serveCalls, registry, logged, startAgain: () => startInboxServer(serverDeps).then((again) => (servers.push(again), again)) };
 }
 
 describe("admin routes", () => {
@@ -627,10 +635,24 @@ describe("All settings", () => {
     ]) {
       expect(configChangeSigned(key), key).toBe(true);
     }
+    for (const key of ["identity.signIn", "identity"]) expect(configChangeSigned(key), key).toBe(true);
     for (const key of ["maxWorkingSessions", "janitor.enabled", "sessions.manager.model", "sessions.pluginX", "sessions.sandboxX", "remoteX", "github.searchSpacingMs", "sensitivePathsX"]) expect(configChangeSigned(key), key).toBe(false);
     // Every signed key is a key the page lists.
     const keys = new Set(configFields(parseConfig({}), {}).map((f) => f.key));
     for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "selfImprovement.track", "github.acceptedBypass", "github.checksApp.id", "runtimes", "defaultRuntime", "sessions.worker.runtime", "inbox.blindPickRuntime"]) expect(keys.has(key), key).toBe(true);
+  });
+
+  it("refuses identity.signIn while no passkey exists, and the identity group whole, and changes nothing", async () => {
+    const s = await serve();
+    const before = await readFile(s.configFile, "utf8");
+    expect((await s.api("/api/admin/config", { key: "identity.signIn", value: "true" })).status).toBe(409);
+    expect((await s.api("/api/admin/config", { key: "identity", value: '{"signIn":true}' })).status).toBe(400);
+    const key = await s.register();
+    expect((await s.api("/api/admin/config", { key: "identity.signIn", value: "true" })).status).toBe(403);
+    expect(await readFile(s.configFile, "utf8")).toBe(before);
+    const change = { kind: "config", key: "identity.signIn", value: "true" };
+    expect((await s.api("/api/admin/config", { key: change.key, value: change.value, assertion: await s.sign(key, change) })).status).toBe(200);
+    expect(JSON.parse(await readFile(s.configFile, "utf8")).identity).toEqual({ signIn: true });
   });
 
   it("changes any key through the settings service, and shows where config and state live", async () => {
