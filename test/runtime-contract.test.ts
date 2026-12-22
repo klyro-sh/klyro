@@ -1,48 +1,25 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import type { AgentRuntime, DenyRule, ProbeRun } from "../src/runtimes/types.js";
 import { DIM_SCREEN, EMPTY_SCREEN, MENU_SCREEN, SUGGESTION, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
-import { RUNTIME_CASES, runtimeContract, type RuntimeWorld, type SandboxReadBack } from "./runtime-contract.js";
+import { isolate, isolateEach, RUNTIME_CASES, runtimeContract, type RuntimeWorld, type SandboxReadBack } from "./runtime-contract.js";
 
-/** What the cases tried to start or reach; the last test finds it empty, also when a runtime swallowed the error. */
-const escaped = vi.hoisted((): string[] => []);
-
+// The contract watches these functions and refuses to run without them (`isolate`).
 vi.mock("node:child_process", async (importOriginal) => {
   const real = await importOriginal<Record<string, unknown>>();
-  const refuse = (name: string) => () => {
-    escaped.push(name);
-    throw new Error(`a runtime contract case called ${name}`);
-  };
+  const refuse = (name: string) =>
+    vi.fn(() => {
+      throw new Error(`a runtime contract case called ${name}`);
+    });
   const mocked = Object.fromEntries(Object.entries(real).map(([name, value]) => [name, typeof value === "function" ? refuse(name) : value]));
   return { ...mocked, default: mocked };
-});
-
-/** The two fresh folders the cases see as HOME and TMPDIR. */
-let root = "";
-const home = () => join(root, "home");
-const temp = () => join(root, "tmp");
-
-beforeAll(async () => {
-  root = await mkdtemp(join(tmpdir(), "klyro-test-"));
-  await mkdir(home());
-  await mkdir(temp());
-  vi.stubEnv("HOME", home());
-  vi.stubEnv("TMPDIR", temp());
-  vi.stubGlobal("fetch", () => {
-    escaped.push("fetch");
-    throw new Error("a runtime contract case reached the network");
-  });
-});
-afterAll(async () => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  await rm(root, { recursive: true, force: true });
 });
 
 const record = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {});
@@ -384,6 +361,7 @@ runtimeContract("a second claude-code runtime, with another command and no plugi
 runtimeContract("a runtime without any capability", bareWorld);
 
 describe("a broken runtime fails its case", () => {
+  isolateEach();
   for (const { fails, broken, make } of BROKEN) {
     it(`${broken}: "${fails}" fails`, async () => {
       const c = RUNTIME_CASES.find((x) => x.name === fails);
@@ -400,11 +378,25 @@ describe("a broken runtime fails its case", () => {
   });
 });
 
-// Last in the file: the cases above have all run.
-describe("after every case", () => {
-  it("nothing was started or fetched, and the home and temporary folders are empty", async () => {
-    expect(escaped).toEqual([]);
-    expect(await readdir(home())).toEqual([]);
-    expect(await readdir(temp())).toEqual([]);
-  });
+describe("the isolation of a case", () => {
+  const attempts: ReadonlyArray<readonly [what: string, attempt: () => unknown, escape: string]> = [
+    ["a process", () => execFile("true"), "called execFile"],
+    ["a network call", () => fetch("https://klyro-contract.example"), "called fetch"],
+    ["a file in the home folder", () => writeFile(join(homedir(), "stray"), ""), "left stray in HOME"],
+    ["a file in the temporary folder", () => writeFile(join(tmpdir(), "stray"), ""), "left stray in TMPDIR"],
+  ];
+  for (const [what, attempt, escape] of attempts) {
+    it(`finds ${what}, also when the error is swallowed`, async () => {
+      const before = { home: homedir(), temp: tmpdir() };
+      const isolation = await isolate();
+      try {
+        expect(await isolation.escapes()).toEqual([]);
+        await (async () => attempt())().catch(() => undefined);
+        expect(await isolation.escapes()).toEqual([escape]);
+      } finally {
+        await isolation.stop();
+      }
+      expect({ home: homedir(), temp: tmpdir() }).toEqual(before);
+    });
+  }
 });

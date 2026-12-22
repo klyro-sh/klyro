@@ -10,19 +10,17 @@
  * Every case runs on a fresh world. Where the interface lets a runtime say
  * null, "cannot say" or leave a member out, so does the case.
  *
- * The cases do not isolate themselves: `vi.mock` belongs to a test file. A
- * runtime's test file must copy these guards from
- * test/runtime-contract.test.ts, or a runtime that goes round the injected
- * runner passes and touches the real machine:
- * - `node:child_process` mocked and `fetch` stubbed, each to record the call
- *   and throw;
- * - `HOME` and `TMPDIR` set to two fresh folders;
- * - a last test that finds no recorded call and both folders empty.
+ * `runtimeContract` runs each case isolated (`isolate`): a case that starts a
+ * process, uses the network or leaves a file in the home or temporary folder
+ * fails, also when the runtime swallowed the error. Only a test file can mock
+ * a module, so each one mocks `node:child_process` with functions that throw,
+ * as test/runtime-contract.test.ts does; without that mock every case fails.
  */
+import * as childProcess from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Runner } from "../src/exec.js";
 import type { Env } from "../src/paths.js";
 import { readAgents } from "../src/roles.js";
@@ -500,9 +498,65 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
   },
 ];
 
-/** One describe per runtime, one test per case, each on a fresh world. */
+/** What starts a process; a test file's mock of `node:child_process` replaces each. */
+const STARTS = ["exec", "execFile", "execFileSync", "execSync", "fork", "spawn", "spawnSync"] as const;
+
+/** A running isolation: what got out of it so far, and its end. */
+export interface Isolation {
+  /** Each process started, network call made and file left behind. */
+  escapes(): Promise<string[]>;
+  stop(): Promise<void>;
+}
+
+/** Gives a case two fresh folders as HOME and TMPDIR and a `fetch` that throws, and watches the mocked `node:child_process`. */
+export async function isolate(): Promise<Isolation> {
+  for (const name of STARTS) {
+    if (!vi.isMockFunction(childProcess[name])) expect.fail(`${name} is real: mock node:child_process in the test file, as test/runtime-contract.test.ts does`);
+    vi.mocked(childProcess[name]).mockClear();
+  }
+  const root = await mkdtemp(join(tmpdir(), "klyro-runtime-isolated-"));
+  const folders = { HOME: join(root, "home"), TMPDIR: join(root, "tmp") };
+  const fetched = vi.fn(() => {
+    throw new Error("a runtime contract case reached the network");
+  });
+  for (const [name, folder] of Object.entries(folders)) {
+    await mkdir(folder);
+    vi.stubEnv(name, folder);
+  }
+  vi.stubGlobal("fetch", fetched);
+  return {
+    async escapes() {
+      const found = STARTS.filter((name) => vi.mocked(childProcess[name]).mock.calls.length > 0).map((name) => `called ${name}`);
+      if (fetched.mock.calls.length > 0) found.push("called fetch");
+      for (const [name, folder] of Object.entries(folders)) found.push(...(await readdir(folder)).map((file) => `left ${file} in ${name}`));
+      return found;
+    },
+    async stop() {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+/** Isolates every test of the describe it is called in, and fails each one that something got out of. */
+export function isolateEach(): void {
+  let isolation: Isolation | undefined;
+  beforeEach(async () => {
+    isolation = await isolate();
+  });
+  afterEach(async () => {
+    const escapes = await isolation?.escapes();
+    await isolation?.stop();
+    isolation = undefined;
+    expect(escapes).toEqual([]);
+  });
+}
+
+/** One describe per runtime, one test per case, each on a fresh world and isolated. */
 export function runtimeContract(label: string, make: () => RuntimeWorld | Promise<RuntimeWorld>): void {
   describe(label, () => {
+    isolateEach();
     for (const c of RUNTIME_CASES) {
       it(c.name, async () => {
         await c.run(await make());
