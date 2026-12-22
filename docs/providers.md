@@ -18,17 +18,17 @@ GitHub's implementations are `src/github/tracker.ts`, `src/github/codehost.ts`, 
 - Add the code host to `createCodeHosts` in `src/codehost/registry.ts`.
 - Add the repo access to `repoAccess` in `src/codehost/access.ts`.
 
-Config's `providers.tracker`, `providers.codeHost` and `providers.repoCodeHosts` accept any id in `PROVIDER_IDS` (`src/config.ts`). Today both registries take a GitHub client, so the first second provider also changes their signatures (klyro-sh/klyro#161).
+Config's `providers.tracker`, `providers.codeHost` and `providers.repoCodeHosts` accept any id in `PROVIDER_IDS` (`src/config.ts`). Today both registries take a GitHub client, so the first provider added after GitHub must also change their signatures (klyro-sh/klyro#161).
 
 ## Pass the contract suites
 
 - `trackerContract` in `test/tracker-contract.ts`.
 - `codeHostContract` in `test/codehost-contract.ts`.
 
-Call each from the provider's own test file with a world that seeds tickets and changes. Fake the provider's transport as `test/fake-github.ts` fakes GitHub's, so no case reaches the network. `test/tracker-contract.test.ts` and `test/codehost-contract.test.ts` are the GitHub runs to copy:
+Call each from the provider's own test file with a world that seeds tickets and changes. Fake the provider's transport as `test/fake-github.ts` fakes GitHub's, so no case reaches the network. `test/tracker-contract.test.ts` and `test/codehost-contract.test.ts` are the GitHub runs to copy. Run the suites with:
 
 ```
-npx vitest run test/tracker-contract.test.ts test/codehost-contract.test.ts
+./zuke test
 ```
 
 The code host suite covers reads only for now: the owner, the changes that close a ticket, one change, its files and its CI run.
