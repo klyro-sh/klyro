@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { type FileHandle, lstat, mkdir, open, unlink } from "node:fs/promises";
+import { type FileHandle, link, lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Clock, systemClock } from "../clock.js";
@@ -176,13 +176,27 @@ function holdLock(file: string, handle: FileHandle, token: string, queue: ProveQ
   };
 }
 
-/** Removes a lock seen unchanged for STALE_MS, unless it changed since. */
-async function removeStale(file: string, seen: { readonly token: string; readonly mtimeMs: number }): Promise<void> {
-  const now = await readLock(file);
-  if (now.kind !== "lock" || now.token !== seen.token || now.mtimeMs !== seen.mtimeMs) return;
-  await unlink(file).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error;
-  });
+/**
+ * Removes a lock seen unchanged for STALE_MS, unless it changed since. It is
+ * moved aside first and checked there: another waiter may have removed the
+ * stale lock and made its own at this path a moment ago, and that one is put
+ * back, unless a third has the path by then.
+ */
+export async function removeStale(file: string, seen: { readonly token: string; readonly mtimeMs: number }): Promise<void> {
+  const aside = `${file}.${randomUUID()}`;
+  try {
+    await rename(file, aside);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  const moved = await readLock(aside);
+  if (moved.kind !== "lock" || moved.token !== seen.token || moved.mtimeMs !== seen.mtimeMs) {
+    await link(aside, file).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  }
+  await unlink(aside);
 }
 
 /**

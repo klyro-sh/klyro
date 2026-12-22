@@ -9,7 +9,7 @@ import type { After, Clock } from "../src/clock.js";
 import { buildProgram } from "../src/cli.js";
 import { runProcess } from "../src/exec.js";
 import { JOURNAL_NAME, KILL_GRACE_MS, type OnSignals, prove, type ProveDeps } from "../src/quality/proof.js";
-import { HEARTBEAT_MS, LOAD_WAIT_MS, POLL_MS, type ProveQueue, STALE_MS, takeTurn, TURN_ENV, TURN_FILE, TURN_WAIT_MS, waitForLoad } from "../src/quality/prove-queue.js";
+import { HEARTBEAT_MS, LOAD_WAIT_MS, POLL_MS, type ProveQueue, removeStale, STALE_MS, takeTurn, TURN_ENV, TURN_FILE, TURN_WAIT_MS, waitForLoad } from "../src/quality/prove-queue.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 
 // The suite itself may run inside a proof, which sets this for its test command.
@@ -294,6 +294,28 @@ process.exitCode = end.code;
     expect(s.lines).toEqual([WAITING, expect.stringContaining("Proved:")]);
     expect((await s.runs()).map((r) => r.lock)).toEqual([true, true]);
     await expectClean(s);
+  });
+
+  it("removes only the lock it saw: one another waiter made since then is put back", async () => {
+    const s = setup();
+    await holdBy(s, "stale");
+    await utimes(s.lock, 5_000, 5_000);
+    const seen = { token: "stale", mtimeMs: 5_000_000 };
+    await unlink(s.lock);
+    await writeFile(s.lock, "another waiter");
+    const made = await stat(s.lock);
+    await removeStale(s.lock, seen);
+    expect(await readFile(s.lock, "utf8")).toBe("another waiter");
+    const kept = await stat(s.lock);
+    expect([kept.ino, kept.mtimeMs, kept.nlink]).toEqual([made.ino, made.mtimeMs, 1]);
+    expect(await readdir(s.folder)).toEqual([TURN_FILE]);
+
+    await holdBy(s, "stale");
+    await utimes(s.lock, 5_000, 5_000);
+    await removeStale(s.lock, seen);
+    expect(await readdir(s.folder)).toEqual([]);
+    // Another waiter removed it first: nothing to do.
+    await removeStale(s.lock, seen);
   });
 
   it("never takes over a lock whose modification time keeps changing, and goes on after 60 minutes", async () => {
