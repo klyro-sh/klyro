@@ -398,7 +398,12 @@ describe("brief lines", () => {
     const claimed = manager.split("\n").find((line) => line.startsWith("| `claimed` |"));
     expect(claimed).toContain("unsigned commits");
     expect(claimed).toContain("klyro session send <session>");
-    expect(manager).toContain("send it to each new worker on its `claimed` event");
+    expect(manager).toContain("send it to each new worker as the `claimed` row says");
+    // `claimed` fires once tmux has the session, before Claude Code draws its input box or its trust
+    // prompt, where a sent Enter could pick an answer: the manager sends only once peek sees an empty box.
+    expect(claimed).toContain("`klyro session peek <session>`");
+    expect(claimed).toContain("If it ends with `Input box: nothing typed.`, send the answer now");
+    expect(claimed).toContain("send nothing, do not peek again");
   });
 
   it("tells the worker to leave Klyro's own proof list and target alone", async () => {

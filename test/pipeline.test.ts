@@ -357,7 +357,10 @@ describe("runner", () => {
     expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#3")], failed: [] });
     expect(w.labels("o/r#3")).toEqual(["klyro:working"]);
     expect(w.labels("o/r#4")).toEqual(["klyro:ready"]);
-    expect((await w.log()).map((e) => [e.type, e.ticket])).toEqual([["claimed", "o/r#3"]]);
+    const log = await w.log();
+    expect(log.map((e) => [e.type, e.ticket])).toEqual([["claimed", "o/r#3"]]);
+    // The manager reads the session to message from the detail.
+    expect(log[0]?.detail).toMatch(/^worker \S+ started on o\/r#3$/);
   });
 
   it("claims one named ticket with a run's checks, and says why it refuses one", async () => {
