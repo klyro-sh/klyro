@@ -12,6 +12,7 @@ import { buildProgram } from "../src/cli.js";
 import { closingReferences, hasClosingLine } from "../src/github/closing.js";
 import { CHECK_KINDS, QUALITY_END, QUALITY_START } from "../src/quality/report.js";
 import { formatTicketRef, parseTicketRef } from "../src/refs.js";
+import { openOwnChange, type OwnChangeHost } from "../src/sessions/own-change.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { FakeGitHub, type FakePull } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -98,6 +99,8 @@ async function world(options: Options = {}) {
   await write(BODY);
   return {
     gh,
+    env,
+    paths,
     worktree,
     calls,
     klyro,
@@ -229,6 +232,21 @@ describe("a PR that already exists", () => {
     breakRead(w);
     expect(await failure(w.open())).toContain(text);
     expect(w.creates()).toBe(0);
+  });
+
+  it.each([
+    ["an Error", new Error("zz-reason")],
+    ["no Error", "zz-reason"],
+  ])("gives the reason of a failed read that is %s", async (_, reason) => {
+    const w = await world();
+    const host: OwnChangeHost = {
+      owner: async () => "owner",
+      openChangesFrom: async () => [],
+      changesClosingEach: async () => [{ status: "rejected", reason }],
+      openDraftChange: () => Promise.reject(new Error("a draft was opened")),
+    };
+    const deps = { env: w.env, stateDir: w.paths.stateDir, cwd: w.worktree, host: async () => host };
+    expect(await failure(openOwnChange(deps, { title: TITLE, bodyFile: "b.md" }))).toBe("could not read which PRs close o/r#2, so no PR was opened: zz-reason");
   });
 
   it("opens nothing when it cannot read the branch's PRs", async () => {

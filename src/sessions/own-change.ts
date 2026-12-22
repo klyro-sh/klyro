@@ -63,7 +63,8 @@ async function refuseExisting(host: OwnChangeHost, ticket: TicketRef, branch: st
   // The read of the closing changes never rejects as a whole: one it could not read must not look like none.
   if (closing === undefined) throw new Error(`${name} was not read, so no PR was opened; run the same command again`);
   if (closing.status === "rejected") {
-    throw new Error(`could not read which PRs close ${name}, so no PR was opened: ${(closing.reason as Error).message}`, { cause: closing.reason });
+    const reason: unknown = closing.reason;
+    throw new Error(`could not read which PRs close ${name}, so no PR was opened: ${reason instanceof Error ? reason.message : String(reason)}`, { cause: reason });
   }
   const mine = fromBranch.find(isOwners);
   if (mine !== undefined) {
