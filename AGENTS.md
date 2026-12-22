@@ -120,7 +120,7 @@ SPEC.md "Threat model" and "Session sandbox" are the reference. In short:
 
 - The web app uses Klyro's own small stylesheet, `web/src/styles.css`, on the design tokens in `web/src/tokens.css`: colour, spacing, type, radius, elevation and z-index, with a light and a dark set. The owner picks System, Light or Dark in Settings > General > Appearance (`web/src/theme.ts`, applied before first paint by `web/public/theme.js`); both themes meet WCAG AA. No third-party component library and no CSS framework: Klyro's own components are in `web/src/components/`. No colour or size literal outside `tokens.css`: add a token first. [docs/design.md](docs/design.md) has the tokens, the theme rules and the literal rule, which tests enforce.
 - Each settings change on the page shows the CLI command it runs, before and after saving. The page and the CLI change settings through one service, so they never drift.
-- Off the Mac, the React app shows only Decisions and Sessions; the mobile client is a Flutter app built on `/api/v1` and its OpenAPI document. A new API route declares its remote rule (served, read-only, signed, or local-only) in the route table.
+- Off the Mac, the React app shows only Decisions and Sessions while `remote.full` is off, and every view while it is on; the planned Flutter app is a separate client of `/api/v1`, built on its OpenAPI document. A new API route declares its remote rule (served, read-only, signed, or local-only) in the route table.
 - Brand assets live in `docs/assets/`: `logo.png` (dark mark, for light backgrounds), `logo-dark.png` (light mark, for dark backgrounds) and `mascot.png`, the Klyro bee. The README picks the logo by colour scheme with a `<picture>` element.
 
 ## Writing code here

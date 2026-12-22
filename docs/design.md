@@ -1,6 +1,19 @@
 # Klyro's web design
 
-The web app (`web/`) is a tool the owner reads many times a day. It should feel calm, dense and tool-like: plain surfaces, one accent colour, small type, tight but even spacing, no decoration that does not carry information. Status comes from the `--good`, `--warn` and `--bad` colours and from words, never from colour alone.
+The web app (`web/`) is a tool the owner reads many times a day. It should look calm and quiet, and the design rules below set that look. The tokens, type sizes and components described after them are what the app uses today, until klyro-sh/klyro#448 (colours, type, font) and klyro-sh/klyro#449 (components) change them. Status comes from words as well as colour, never from colour alone.
+
+## Design rules
+
+Views follow these rules as their tickets in klyro-sh/klyro#446 land, so today's pages do not all do so yet.
+
+- **Say what is true, then what to do.** A heading is the answer, not a label: "3 need you", "One check fails, 18 pass".
+- **One main thing per screen.** Each screen has one primary button, and its label says what happens: "Sign and merge", not "Submit".
+- **List and detail.** Choosing something opens it beside its list. On a phone it opens as its own screen with Back.
+- **Plain words first.** Titles and short track names come first. Refs, commands and ids are one step away, and never repeated on each card.
+- **Colour means something.** Yellow is Klyro and "you are here". The needs-you colour marks what waits for the owner. Red means broken. Every state is also in words.
+- **Quiet layout.** Rows with thin dividers. Boxes only for something to act on. No pill badges, no decoration.
+- **The phone is the whole app.** Every action works there, with touch targets of at least 44px. What must stay on the Mac says so.
+- **Nothing gets lost.** Each action, confirmation, passkey rule and CLI command of today's portal stays.
 
 ## Tokens
 
