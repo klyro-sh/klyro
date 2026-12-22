@@ -211,7 +211,7 @@ describe("guard", () => {
   ])("reads a long run in linear time: %s", (_, command) => {
     for (const role of ["manager", "worker"]) {
       const started = performance.now();
-      guardBash(command, role);
+      guardBash(command, role, { limits: { reading: Infinity, command: Infinity } });
       expect(performance.now() - started, role).toBeLessThan(1000);
     }
   });
