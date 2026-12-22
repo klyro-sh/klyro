@@ -780,6 +780,8 @@ describe("Janitor against real git", () => {
     const finish = "rebase (finish): returning to refs/heads/klyro/1";
     expect(left("klyro/1", "commit: c", finish, ...steps, "commit: b")).toEqual(["commit: c", "commit: b"]);
     expect(left("klyro/1", "pull --rebase origin main (finish): returning to refs/heads/klyro/1", "pull --rebase origin main (pick): a")).toEqual([]);
+    const url = "pull --rebase https://host.example/o/r main";
+    expect(left("klyro/1", `${url} (finish): returning to refs/heads/klyro/1`, `${url} (pick): fix(a): b (finish): c`, `${url} (start): checkout 1a2b`)).toEqual([]);
     // By hand, while the rebase was stopped.
     expect(left("klyro/1", finish, "rebase (pick): b", "commit: by hand", "rebase (start): checkout x")).toEqual(["commit: by hand"]);
     // Aborted, unfinished, before a finished one, on another branch, or with no branch: all kept.

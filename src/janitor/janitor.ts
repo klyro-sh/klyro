@@ -199,8 +199,8 @@ interface ReflogEntry {
   readonly subject: string;
 }
 
-/** A rebase's reflog subject, as `rebase (pick): …` or `pull --rebase origin main (finish): …`, with its step. */
-const REBASE_STEP = /^(?:rebase|pull)\b[^():]*\(([a-z]+)\): (.*)$/;
+/** A rebase's reflog subject, as `rebase (pick): …` or `pull --rebase origin main (finish): …`, with its step: the first `(…): `, since a remote given as a URL holds a colon and a commit's own subject comes after. */
+const REBASE_STEP = /^(?:rebase|pull)\b.*?\(([a-z]+)\): (.*)$/;
 
 /**
  * HEAD's reflog, newest first, without the steps of each rebase that finished
