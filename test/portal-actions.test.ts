@@ -13,6 +13,8 @@ import { parseBrief, withBrief } from "../src/tickets/brief.js";
 import { SettingsService } from "../src/settings.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
+import { TrackService } from "../src/tracks/service.js";
+import { StatusConflictError } from "../src/tracker/tracker.js";
 import { awayControl, type AwayControl, type PortalActions, portalActions } from "../src/web/actions.js";
 import { API_ROUTES, matchRoute, type RouteContext } from "../src/web/api.js";
 import { actionResultSchema, awayResultSchema, awaySchema } from "../src/web/schemas-actions.js";
@@ -433,14 +435,15 @@ describe("a worker started by hand, on a fake GitHub", () => {
       return { record: { name: `klyro-worker-${ref.key.replace(/[^a-z0-9]/gi, "-")}` } } as SessionView;
     });
     const events = () => new EventBus({ dir: join(paths.stateDir, "events"), clock: deps.clock }).read(parseTicketRef("o/r#1"));
-    return { gh, actions, start, events };
+    return { gh, actions, start, events, deps };
   }
 
   afterEach(() => vi.restoreAllMocks());
 
   it("names the ticket's parent track and moves a ready ticket to working, telling the track it was claimed", async () => {
     const { gh, actions, start, events } = await hand("ready");
-    await actions.startSession("worker", "o/r#2");
+    const started = await actions.startSession("worker", "o/r#2");
+    expect(started.lines).toEqual(["Moved o/r#2 from ready to working, so the clerk follows its PR.", "Its track is o/r#1."]);
     expect(start.mock.calls.map(([ref, options]) => [ref.key, options?.track?.key])).toEqual([["o/r#2", "o/r#1"]]);
     expect(gh.issue("o/r#2").labels).toEqual(["klyro:working"]);
     expect((await events()).map((e) => [e.type, e.ticket])).toEqual([["claimed", "o/r#2"]]);
@@ -461,24 +464,29 @@ describe("a worker started by hand, on a fake GitHub", () => {
     expect(await events()).toEqual([]);
   });
 
-  it("starts a worker on an issue with no track, with no track", async () => {
+  it("starts no worker when a ready ticket cannot be moved to working", async () => {
+    const { gh, actions, start, events } = await hand("ready");
+    vi.spyOn(TrackService.prototype, "setStatus").mockRejectedValue(new StatusConflictError("o/r#2 is working, not ready"));
+    const refused = actions.startSession("worker", "o/r#2");
+    await expect(refused).rejects.toThrow("o/r#2 could not be moved from ready to working (o/r#2 is working, not ready); no worker was started, so try again");
+    await expect(refused).rejects.toBeInstanceOf(Refusal);
+    expect(start).not.toHaveBeenCalled();
+    expect(gh.issue("o/r#2").labels).toEqual(["klyro:ready"]);
+    expect(await events()).toEqual([]);
+  });
+
+  it("starts a worker on an issue with no track, with no track, and says its questions reach no manager", async () => {
     const { actions, start } = await hand("ready");
-    await actions.startSession("worker", "o/r#3");
+    const started = await actions.startSession("worker", "o/r#3");
+    expect(started.lines).toEqual(["  no track: `klyro worker ask` in this worker reaches no manager; name one with --track <track>"]);
     expect(start.mock.calls.map(([ref, options]) => [ref.key, options?.track])).toEqual([["o/r#3", undefined]]);
   });
 
   it("lets `klyro worker ask` in a worker started without a track find it from the ticket's parent", async () => {
-    const { gh } = await hand("working");
-    const paths = await tempPaths();
-    const registry = new TrackRegistry(join(paths.configDir, "tracks.json"));
-    await registry.add(parseTicketRef("o/r#1"), new Date(0));
-    const clock = new FakeClock();
+    const { deps, events } = await hand("working");
     const program = buildProgram({
-      env: { GITHUB_TOKEN: "t", KLYRO_SESSION: "klyro-worker-a", KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2" },
-      paths,
-      clock,
-      run: fakeRunner(() => undefined).run,
-      github: { fetch: gh.fetch, throttle: false },
+      ...deps,
+      env: { ...deps.env, KLYRO_SESSION: "klyro-worker-a", KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2" },
       out: () => {},
       fail: () => {},
       interactive: async () => 0,
@@ -486,8 +494,7 @@ describe("a worker started by hand, on a fake GitHub", () => {
     });
     program.exitOverride();
     await program.parseAsync(["node", "klyro", "worker", "ask", "Which cache?"]);
-    const asked = await new EventBus({ dir: join(paths.stateDir, "events"), clock }).read(parseTicketRef("o/r#1"));
-    expect(asked.map((e) => [e.type, e.ticket])).toEqual([["worker-question", "o/r#2"]]);
+    expect((await events()).map((e) => [e.type, e.ticket])).toEqual([["worker-question", "o/r#2"]]);
   });
 });
 

@@ -1,4 +1,4 @@
-import { approveMerge, claimTicket, clerkLines, clerkOnce, runnerOnce, startWorkerByHand } from "../pipeline/actions.js";
+import { approveMerge, claimTicket, clerkLines, clerkOnce, handStartLines, runnerOnce, startWorkerByHand } from "../pipeline/actions.js";
 import { type ContextDeps, awayMode, createSessionService, createTrackService, findingPromoteDeps, findingStore } from "../context.js";
 import { promoteFinding, promotedText } from "../findings-promote.js";
 import { safeText } from "../text.js";
@@ -67,10 +67,13 @@ export function portalActions(deps: ContextDeps): PortalActions {
     startSession: async (role, issue, track) => {
       const ref = parseTicketRef(issue);
       const trackRef = track !== undefined ? parseTicketRef(track) : undefined;
-      const started =
-        role === "worker" ? (await startWorkerByHand(deps, ref, trackRef !== undefined ? { track: trackRef } : {})).view : await (await sessions()).startManager(ref);
+      const hand = role === "worker" ? await startWorkerByHand(deps, ref, trackRef !== undefined ? { track: trackRef } : {}) : undefined;
+      const started = hand?.view ?? (await (await sessions()).startManager(ref));
       const request = { kind: "session-start", role, issue: formatTicketRef(ref), ...(trackRef !== undefined ? { track: formatTicketRef(trackRef) } : {}) } as const;
-      return result(request, `Started ${started.record.name}.`, { session: started.record.name });
+      return result(request, `Started ${started.record.name}.`, {
+        session: started.record.name,
+        ...(hand !== undefined ? { lines: handStartLines(ref, hand) } : {}),
+      });
     },
     claimTicket: async (issue) => {
       const ref = parseTicketRef(issue);

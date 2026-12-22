@@ -94,7 +94,12 @@ export async function claimTicket(deps: ContextDeps, ref: TicketRef): Promise<{ 
 export async function parentTrack(deps: ContextDeps, ref: TicketRef): Promise<TicketRef | undefined> {
   const { parent } = await (await createTrackService(deps)).readTicket(ref);
   if (parent === undefined) return undefined;
-  return (await trackRegistry(deps.paths).list()).find((entry) => sameTicket(entry.ref, parent))?.ref;
+  return registeredTrack(deps, parent);
+}
+
+/** The registered track that is this issue, if one is. */
+async function registeredTrack(deps: ContextDeps, issue: TicketRef): Promise<TicketRef | undefined> {
+  return (await trackRegistry(deps.paths).list()).find((entry) => sameTicket(entry.ref, issue))?.ref;
 }
 
 /**
@@ -104,7 +109,9 @@ export async function parentTrack(deps: ContextDeps, ref: TicketRef): Promise<Ti
  * `klyro worker ask` reaches that track's manager. A ticket still `ready`
  * moves to `working` first, as the runner's claim does, so the clerk follows
  * its PR, and the track hears `claimed`; a worker that does not start gives
- * it back. A ticket that cannot be read is started as it is, with a note.
+ * it back. A ticket that cannot be read is started as it is, with a note. A
+ * ready ticket that cannot be moved starts no worker: the runner may have
+ * claimed it just then, and the clerk follows no PR of a ticket left `ready`.
  */
 export async function startWorkerByHand(
   deps: ContextDeps,
@@ -120,14 +127,18 @@ export async function startWorkerByHand(
     const { ticket, parent } = await tracks.readTicket(ref);
     ready = !ticket.closed && ticket.status === "ready" && ticket.statusProblem === undefined;
     if (track === undefined && parent !== undefined) {
-      track = (await trackRegistry(deps.paths).list()).find((entry) => sameTicket(entry.ref, parent))?.ref;
+      track = await registeredTrack(deps, parent);
       if (track === undefined) notes.push(`its parent ${formatTicketRef(parent)} is not a track here`);
     }
   } catch (error) {
     notes.push(`${name} could not be read (${(error as Error).message}); its status is left as it is`);
   }
   if (track === undefined) notes.push(`no track: \`klyro worker ask\` in this worker reaches no manager; name one with --track <track>`);
-  if (ready) await tracks.setStatus(ref, "working", { from: ["ready"] });
+  if (ready) {
+    await tracks.setStatus(ref, "working", { from: ["ready"] }).catch((e: unknown) => {
+      throw new Refusal(`${name} could not be moved from ready to working (${(e as Error).message}); no worker was started, so try again`);
+    });
+  }
   let view: SessionView;
   try {
     view = await (await createSessionService(deps)).startWorker(ref, {
@@ -150,6 +161,15 @@ export async function startWorkerByHand(
       .catch((e: unknown) => notes.push(`the claimed event could not be written (${(e as Error).message})`));
   }
   return { view, ...(track !== undefined ? { track } : {}), claimed: ready, notes };
+}
+
+/** What `startWorkerByHand` did besides the start, as the lines `klyro session start worker` prints and the page shows. */
+export function handStartLines(ref: TicketRef, hand: { readonly track?: TicketRef; readonly claimed: boolean; readonly notes: readonly string[] }): string[] {
+  return [
+    ...(hand.claimed ? [`Moved ${formatTicketRef(ref)} from ready to working, so the clerk follows its PR.`] : []),
+    ...(hand.track !== undefined ? [`Its track is ${formatTicketRef(hand.track)}.`] : []),
+    ...hand.notes.map((note) => `  ${safeText(note)}`),
+  ];
 }
 
 /** One clerk run, then the janitor's sweep when it is due, as `klyro clerk` does. */

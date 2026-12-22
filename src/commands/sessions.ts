@@ -16,8 +16,7 @@ import { activityText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
 import { COMPACT_DONE_LINE, compactWaitPending, readWait, recordWait, sendOnce, WAIT_KINDS, waitLock, type Wait, type WaitKind } from "../sessions/wait.js";
 import type { CommandIo } from "./tracks.js";
-import { parentTrack, startWorkerByHand } from "../pipeline/actions.js";
-import { safeText } from "../text.js";
+import { handStartLines, parentTrack, startWorkerByHand } from "../pipeline/actions.js";
 import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, type TicketRef } from "../refs.js";
 
 export interface SessionCommandIo extends CommandIo {
@@ -48,9 +47,7 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
       if ((role as Role) === "worker") {
         const hand = await startWorkerByHand(deps, ref, start);
         started = hand.view;
-        if (hand.claimed) print(`Moved ${formatTicketRef(ref)} from ready to working, so the clerk follows its PR.`);
-        if (hand.track !== undefined) print(`Its track is ${formatTicketRef(hand.track)}.`);
-        for (const note of hand.notes) print(`  ${safeText(note)}`);
+        for (const line of handStartLines(ref, hand)) print(line);
       } else {
         started = await (await service()).startManager(ref, start);
       }
