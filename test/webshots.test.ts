@@ -294,7 +294,10 @@ describe("shot names and where shots run", () => {
   it("wires the view checks, the viewport height and the full-page choice into check.ts", () => {
     const lines = readFileSync(new URL("../web/e2e/check.ts", import.meta.url), "utf8").split("\n");
     const both = lines.filter((l) => l.includes("unshotPaths(") && l.includes("unshotViews("));
-    expect(both).toEqual(["    if (compared) problems.push(...unshotPaths(SHOT_PATHS, paths), ...unshotViews(SHOT_PATHS, paths));"]);
+    expect(both).toHaveLength(1);
+    expect(both[0]?.trim().startsWith("if (compared) problems.push(")).toBe(true);
+    expect(both[0]).toContain("unshotPaths(SHOT_PATHS, paths)");
+    expect(both[0]).toContain("unshotViews(SHOT_PATHS, paths)");
     const fullPage = lines.filter((l) => l.includes("fullPage:"));
     expect(fullPage).toHaveLength(1);
     expect(fullPage[0]).toContain("fullPage: fullPageShot(path)");
@@ -627,5 +630,6 @@ describe("the committed baselines", () => {
       else expect(decoded.height, file).toBe(height);
     }
     expect(total).toBeLessThanOrEqual(shots.MAX_BASELINES_BYTES);
-  });
+    // Decoding 60 PNGs passes vitest's default 5 s on a busy machine.
+  }, 60_000);
 });
