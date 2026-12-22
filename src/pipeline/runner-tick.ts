@@ -7,9 +7,6 @@ import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import { writeFileAtomic } from "../fsutil.js";
 
-/** How often the runner job ticks. A run starts at the first tick `runner.intervalMinutes` after the last one, so a new interval needs no `klyro install`. */
-export const RUNNER_TICK_MINUTES = 5;
-
 /** A tick can come a little early; without this a run would slip a whole tick. */
 const DUE_SLACK_MS = 60_000;
 

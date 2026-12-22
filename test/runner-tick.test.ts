@@ -4,7 +4,8 @@ import { buildProgram } from "../src/cli.js";
 import { loadConfig, parseConfig } from "../src/config.js";
 import { JOBS } from "../src/install.js";
 import { PipelineRunner } from "../src/pipeline/runner.js";
-import { RUNNER_TICK_MINUTES, runnerDue, runnerTickFile, takeRunnerTick } from "../src/pipeline/runner-tick.js";
+import { runnerDue, runnerTickFile, takeRunnerTick } from "../src/pipeline/runner-tick.js";
+import { RUNNER_TICK_MINUTES } from "../src/web/shared.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
 const MIN = 60_000;

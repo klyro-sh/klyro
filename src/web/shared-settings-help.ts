@@ -12,7 +12,7 @@
  * shared-admin.ts, both ways.
  */
 
-import type { SwitchKey } from "./shared.js";
+import { RUNNER_TICK_MINUTES, type SwitchKey } from "./shared.js";
 
 /** The numeric id of the GitHub Actions App, whose check runs any workflow in a PR can create. */
 export const GITHUB_ACTIONS_APP_ID = 15368;
@@ -843,11 +843,11 @@ const CONFIG_HELP: SettingsHelp = {
 
   "runner.intervalMinutes": {
     title: "Runner interval",
-    what: "How often the scheduled runner restores ended sessions and starts workers on ready tickets. Its job looks every 5 minutes and runs at the first look after this.",
+    what: `How often the scheduled runner restores ended sessions and starts workers on ready tickets. Its job looks every ${RUNNER_TICK_MINUTES} minutes and runs at the first look after this.`,
     when: "Lower it to start ready tickets sooner; each run reads every active track from GitHub, so a shorter interval uses more of its hourly budget.",
     default: "15 minutes.",
     units: "minutes",
-    range: { min: 5, max: 60 },
+    range: { min: RUNNER_TICK_MINUTES, max: 60 },
     risk: "low",
     takesEffect: "now",
     source: "src/pipeline/runner-tick.ts",

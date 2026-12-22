@@ -1,5 +1,4 @@
-import { AUTO_TICK_MINUTES } from "./web/shared.js";
-import { RUNNER_TICK_MINUTES } from "./pipeline/runner-tick.js";
+import { AUTO_TICK_MINUTES, RUNNER_TICK_MINUTES } from "./web/shared.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import type { JobSpec, Scheduler } from "./platform/types.js";
 
