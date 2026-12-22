@@ -616,7 +616,26 @@ describe("resume: never two copies", () => {
   it("starts a session once when two runs start together", async () => {
     const w = await world();
     const { name } = await w.gone("worker");
-    const [a, b] = await Promise.all([w.restore().run({ dryRun: false }), w.restore().run({ dryRun: false })]);
+    // Both runs read tmux before either resumes, as two runs starting together do; without this a slow start lets one
+    // run list the session already running again, and it has nothing to skip.
+    let listed = 0;
+    let bothListed: () => void = () => {};
+    const barrier = new Promise<void>((resolve) => (bothListed = resolve));
+    const sessions: RestoreDeps["sessions"] = {
+      list: async (o) => {
+        const views = await w.svc.list(o);
+        if (++listed === 2) bothListed();
+        await barrier;
+        return views;
+      },
+      launchCurrent: (r) => w.svc.launchCurrent(r),
+      runtimeOf: (id) => w.svc.runtimeOf(id),
+      sandboxSupport: () => w.svc.sandboxSupport(),
+      transcriptsFor: (role) => w.svc.transcriptsFor(role),
+      stateDir: w.stateDir,
+      resume: (n, s, start) => w.svc.resume(n, s, start),
+    };
+    const [a, b] = await Promise.all([w.restore(sessions).run({ dryRun: false }), w.restore(sessions).run({ dryRun: false })]);
     expect(w.tmux.started).toHaveLength(1);
     expect([...a.restored, ...b.restored]).toEqual([{ session: name, ref: "o/r#12" }]);
     expect([...a.skipped, ...b.skipped]).toEqual([{ session: name, ref: "o/r#12", why: NOT_GONE }]);
