@@ -150,11 +150,12 @@ const roleChoices = z
   })
   .meta({ id: "RoleChoices" });
 const role = z
-  .strictObject({ model: z.string().nullable(), effort: z.string().nullable(), autoCompactPercent, remoteControl, choices: roleChoices })
+  .strictObject({ runtime: z.string().nullable(), model: z.string().nullable(), effort: z.string().nullable(), autoCompactPercent, remoteControl, choices: roleChoices })
   .meta({ id: "RoleValues" });
 /** The worker's settings, and the model and effort of a worker on a `size: small` brief (null uses the worker's). */
 const workerRole = z
   .strictObject({
+    runtime: z.string().nullable(),
     model: z.string().nullable(),
     effort: z.string().nullable(),
     autoCompactPercent,
@@ -172,6 +173,7 @@ export const settingsSchema = z
       manager: role,
       worker: workerRole,
       triage: role,
+      runtimes: z.strictObject({ ids: z.array(z.string()).readonly(), default: z.string(), blindPick: z.string().nullable() }).meta({ id: "RuntimeValues" }),
     }),
     tracks: z.array(z.strictObject({ ref: z.string(), switches })),
     log: z.array(z.strictObject({ at: iso, by: z.enum(["page", "cli", "remote"]), command: z.string(), note: z.string().optional() })),

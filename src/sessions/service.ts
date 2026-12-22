@@ -21,12 +21,12 @@ import {
   screenChangedAt,
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
-import { DEFAULT_RUNTIME_ID, type DeliveryInput, type KnownRuntime, resolveRuntime, roleRuntime, runtimeScreenFor, type TranscriptRole } from "../runtimes/index.js";
+import { DEFAULT_RUNTIME_ID, type DeliveryInput, type KnownRuntime, resolveRuntime, roleRuntime, runtimeScreenFor, type SecurityPolicy, type TranscriptRole } from "../runtimes/index.js";
 import type { RuntimeScreen, ScreenReader, ScreenState, TranscriptSource, TrustProblem } from "../runtimes/types.js";
 import type { Env } from "../paths.js";
 import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
-import { buildBaseSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
+import { buildSecurityPolicy, type SandboxSupport, settingsFile } from "./sandbox.js";
 import { plainScreen } from "./screen-redact.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
 
@@ -648,10 +648,11 @@ export class SessionService {
     const deps = this.deps;
     const { config, stateDir } = deps;
     const role = registryRecord.role;
-    const settings = await sessionSettingsJson(deps, registryRecord.name, role);
-    const file = await readFile(settingsFile(stateDir, registryRecord.name)).catch(() => undefined);
     const runtimeId = roleRuntime(config, role);
     const runtime = resolveRuntime(config, runtimeId);
+    const policy = await sessionSecurityPolicy(deps, role, runtime);
+    const settings = runtime.security.render(policy);
+    const file = await readFile(settingsFile(stateDir, registryRecord.name)).catch(() => undefined);
     const shipped = deps.pluginDir;
     const plugin = shipped === undefined ? null : (await runtime.delivery.plan(() => this.deliveryInput(shipped))).pluginDir;
     const additions = deps.roles === undefined ? "" : checkAdditions(await readAdditions(deps.roles.configDir, role));
@@ -663,7 +664,7 @@ export class SessionService {
       parser: runtime,
       command: runtime.command,
       options: runtime.launchOptions(),
-      sandbox: (settings.sandbox as { enabled?: boolean } | undefined)?.enabled === true,
+      sandbox: policy.sandbox !== null,
       settingsSha256: sha256(settingsBytes(settings)),
       settingsFileSha256: file === undefined ? null : sha256(file),
       shippedPluginDir: deps.pluginDir ?? null,
@@ -929,16 +930,19 @@ function hadTurn(activity: { readonly event: string; readonly at: string } | und
 }
 
 /**
- * The settings a session of this role gets, without writing them. With the
- * sandbox off (or no sandbox host), only the base settings: the role's own
- * and `disableAgentView`. A worker where the sandbox cannot run is refused,
- * unless `sessions.sandbox.whenUnavailable` is "guard-only".
+ * The security policy a session of this role gets. With the sandbox off (or
+ * no sandbox host), no rules: only the role's own settings. A worker where
+ * the sandbox cannot run is refused, unless `sessions.sandbox.whenUnavailable`
+ * is "guard-only".
+ *
+ * @param _runtime The runtime the session runs on. The policy does not
+ *   depend on it yet; klyro-sh/klyro#390's capability gate checks it here.
  */
-export async function sessionSettingsJson(deps: SessionServiceDeps, _name: string, role: Role): Promise<Record<string, unknown>> {
+export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Role, _runtime: KnownRuntime): Promise<SecurityPolicy> {
   const { sandbox: host, config, stateDir } = deps;
   const options = config.sessions.sandbox;
   const { autoCompactPercent, remoteControl } = config.sessions[role];
-  if (host === undefined || !options.enabled) return buildBaseSettings({ autoCompactPercent, remoteControl });
+  if (host === undefined || !options.enabled) return { role, autoCompactPercent, remoteControl, rules: null, sandbox: null };
   let sandbox = false;
   let failIfUnavailable = false;
   if (role === "worker") {
@@ -957,7 +961,7 @@ export async function sessionSettingsJson(deps: SessionServiceDeps, _name: strin
     const resolved = await realpath(path).catch(() => path);
     return resolved !== path ? { [path]: resolved } : {};
   };
-  return buildSessionSettings({
+  return buildSecurityPolicy({
     role,
     stateDir,
     configDir: host.configDir,
@@ -969,6 +973,16 @@ export async function sessionSettingsJson(deps: SessionServiceDeps, _name: strin
     autoCompactPercent,
     remoteControl,
   });
+}
+
+/** The settings a session of this role gets on its runtime, without writing them. */
+export async function sessionSettingsJson(
+  deps: SessionServiceDeps,
+  _name: string,
+  role: Role,
+  runtime: KnownRuntime = resolveRuntime(deps.config, roleRuntime(deps.config, role)),
+): Promise<Record<string, unknown>> {
+  return runtime.security.render(await sessionSecurityPolicy(deps, role, runtime));
 }
 
 function sha256(bytes: string | Buffer): string {
@@ -993,13 +1007,13 @@ interface WrittenSettings {
 }
 
 async function writeSessionSettings(deps: SessionServiceDeps, name: string, role: Role): Promise<WrittenSettings> {
-  const settings = await sessionSettingsJson(deps, name, role);
-  const bytes = settingsBytes(settings);
+  const runtime = resolveRuntime(deps.config, roleRuntime(deps.config, role));
+  const policy = await sessionSecurityPolicy(deps, role, runtime);
+  const bytes = settingsBytes(runtime.security.render(policy));
   const file = settingsFile(deps.stateDir, name);
   await ensurePrivateDir(dirname(file));
   await writeFileAtomic(file, bytes);
-  const sandbox = (settings.sandbox as { enabled?: unknown } | undefined)?.enabled === true;
-  return { file, sha256: createHash("sha256").update(bytes).digest("hex"), sandbox };
+  return { file, sha256: createHash("sha256").update(bytes).digest("hex"), sandbox: policy.sandbox !== null };
 }
 
 /**

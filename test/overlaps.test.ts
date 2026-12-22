@@ -58,6 +58,13 @@ describe("the files a brief names", () => {
     expect(filesOf("G", { acceptance: "- `src/b.ts` exports x" })).toEqual(["src/b.ts"]);
   });
 
+  it("reads repo paths among the words of a span, such as a command's arguments", () => {
+    expect(filesOf("G", { acceptance: "- `rg -n 'x|y' web/src/views/A.tsx \"src/b.ts\", src/c.ts;` prints nothing" })).toEqual(["web/src/views/A.tsx", "src/b.ts", "src/c.ts"]);
+    expect(filesOf("G", { acceptance: "- `git diff --name-only origin/main...HEAD` lists only src/a.ts" })).toEqual([]);
+    expect(filesOf("G", { acceptance: "- `git diff --name-only origin/main..HEAD` lists only src/a.ts" })).toEqual([]);
+    expect(filesOf("Edit `app/[...slug]/page.tsx`.")).toEqual(["app/[...slug]/page.tsx"]);
+  });
+
   it.each([
     ["a bare file name", "`x.ts`"],
     ["a folder", "`src/`"],
@@ -539,6 +546,16 @@ describe("klyro overlaps", () => {
     expect(await klyro("overlaps")).toBe("No overlaps.\n");
   });
 
+  it("says when a draft brief names no file, instead of only No overlaps.", async () => {
+    const { paths, klyro, track } = await setup();
+    await track("o/r#1", [["o/r#10", "new"], ["o/r#11", "ready", naming("src/a.ts")]]);
+    const draft = join(paths.stateDir, "..", "plain.md");
+    await writeFile(draft, briefText("In src/a.ts, rename x."));
+    const out = await klyro("overlaps", "--ticket", "o/r#10", "--file", draft);
+    expect(out).toContain("No overlaps.");
+    expect(out).toContain("o/r#10: the brief names no file to compare");
+  });
+
   it("checks a draft brief from a file", async () => {
     const { paths, klyro, track, gh, lastOutput } = await setup();
     await track("o/r#1", [["o/r#10", "new"], ["o/r#11", "ready", naming("src/a.ts")], ["o/r#12", "ready", naming("src/a.ts")]]);
@@ -618,7 +635,7 @@ describe("klyro overlaps", () => {
 
 describe("who may run klyro overlaps", () => {
   it("denies the whole command to a worker, in its settings and its guard", () => {
-    expect(WORKER_DENY).toContain("Bash(klyro overlaps*)");
+    expect(WORKER_DENY).toContain("klyro overlaps*");
     for (const command of ["klyro overlaps", "klyro overlaps accept o/r#1 o/r#2 --reason x", "klyro overlaps --json accept o/r#1 o/r#2 --reason x"]) {
       expect(guardBash(command, "worker")).toBeDefined();
     }

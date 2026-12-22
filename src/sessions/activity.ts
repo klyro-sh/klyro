@@ -188,7 +188,10 @@ export interface ActivityInput {
  *   record until a typed message (the answer) or a new start replaces it;
  * - a Stop or an API error while a question is open records the worker as waiting
  *   on its manager again, from when it asked, with the time of the Stop;
- * - an idle-prompt notification does not replace a wait or a Stop already recorded;
+ * - a notification that asks for nothing (an idle prompt, or any type Klyro
+ *   does not know) does not replace a wait or a Stop already recorded: Claude
+ *   Code sends some while no turn runs, and a Stop it replaced would read as
+ *   working, then quiet;
  * - only a notification that asks for something replaces an API error, so the
  *   scheduled retry still finds its record;
  * - a start from a compaction keeps whatever was recorded before it (a Stop,
@@ -216,7 +219,7 @@ export async function recordActivity(stateDir: string, session: string, input: A
     input.event === "notification" &&
     (previous.event === "stop-failure"
       ? !asksForSomething(input.notificationType)
-      : notificationNeed(input.notificationType) === "idle" && previous.event !== "start" && previous.event !== "prompt")
+      : !asksForSomething(input.notificationType) && previous.event !== "start" && previous.event !== "prompt")
   ) {
     record = { ...previous, ...path };
   } else if (input.event === "stop-failure" && input.failure !== undefined) {

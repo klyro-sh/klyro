@@ -1,5 +1,5 @@
-import type { Runner } from "../../exec.js";
-import type { AskInput, AskResult, LaunchInput, ParsedLaunch } from "../types.js";
+import type { Runner, RunResult } from "../../exec.js";
+import type { AskInput, AskResult, HelperInput, LaunchInput, ParsedLaunch } from "../types.js";
 
 /**
  * Claude Code's command lines: a session's start and resume, and the one-shot
@@ -90,8 +90,42 @@ export async function claudeAsk(command: string, run: Runner, input: AskInput): 
     ...claudePromptArgs(input.prompt),
   ];
   const result = await run(command, args, { timeoutMs: input.timeoutMs, env: { ...input.env }, input: "" });
-  if (result.code !== 0) {
-    return { ok: false, error: `${command} exited ${result.code}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`.slice(0, 500) };
-  }
-  return { ok: true, reply: result.stdout };
+  return askResult(command, result);
+}
+
+/**
+ * A helper agent as its own Claude Code run (SPEC "Helper agents on another
+ * runtime"): the helper's tools only, no prompt for permission, and no
+ * settings source but `settingsFile`, so no plugin, hook or allow rule of the
+ * owner's or the worktree's loads. The prompt goes on standard input, so `ps`
+ * does not show it.
+ */
+export async function claudeRunHelper(command: string, run: Runner, input: HelperInput): Promise<AskResult> {
+  const args = [
+    "-p",
+    "--permission-mode",
+    "dontAsk",
+    "--tools",
+    input.tools.join(","),
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--no-session-persistence",
+    "--setting-sources",
+    "",
+    "--settings",
+    input.settingsFile,
+    "--plugin-dir",
+    input.pluginDir,
+    ...(input.model !== null ? ["--model", input.model] : []),
+    "--append-system-prompt",
+    input.system,
+  ];
+  const result = await run(command, args, { cwd: input.cwd, env: { ...input.env }, timeoutMs: input.timeoutMs, signal: input.signal, input: input.prompt });
+  return askResult(command, result);
+}
+
+/** A run's reply, or an error with the command, the exit code and stderr's last line. */
+function askResult(command: string, result: RunResult): AskResult {
+  if (result.code === 0) return { ok: true, reply: result.stdout };
+  return { ok: false, error: `${command} exited ${result.code}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`.slice(0, 500) };
 }

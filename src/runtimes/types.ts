@@ -9,6 +9,9 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
 
 import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
+import type { Role } from "../sessions/registry.js";
+import type { SandboxSupport } from "../sessions/os-sandbox.js";
+import type { RemoteControl } from "../web/shared.js";
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
 export const RUNTIME_KINDS = ["claude-code"] as const;
@@ -42,7 +45,7 @@ export interface RuntimeCatalog {
 }
 
 /** One configured runtime: a kind under an id, with its settings resolved. */
-export interface AgentRuntime extends RuntimeCommandLines {
+export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
   /** The id config names it by, such as `claude-code`. */
   readonly id: string;
   readonly kind: RuntimeKind;
@@ -63,6 +66,8 @@ export interface AgentRuntime extends RuntimeCommandLines {
   // klyro-sh/klyro#259: where its transcripts are and what Klyro reads from them.
   /** Its transcripts, read from `env` and `home`; a runtime without one reports its spend as unknown, never as zero. */
   transcripts?(env: Env, home: string): TranscriptSource;
+  /** Renders Klyro's session security policy in its own settings, and says whether it can sandbox here. */
+  readonly security: RuntimeSecurity;
 }
 
 // Transcripts (klyro-sh/klyro#259): a runtime's own session records, as Klyro reads them.
@@ -117,6 +122,57 @@ export interface TranscriptSource {
   conversation(path: string, cwd: string): Promise<{ readonly fail: string } | { readonly id: string }>;
 }
 
+// Session security (klyro-sh/klyro#260): what a session may read, write, run and reach, in Klyro's own words.
+
+/**
+ * One deny rule. A `path` is home-relative (`~/a`, `~/a/**`) or absolute
+ * with exactly one leading `/` and no trailing `/` (`/a/b`, `/a/b/**`). A
+ * command `pattern` uses `*` for any text, as `EXCLUDED_COMMANDS` does.
+ */
+export type DenyRule = { readonly kind: "read" | "edit"; readonly path: string } | { readonly kind: "command"; readonly pattern: string };
+
+/** What a session's OS sandbox lets its shell commands do: only workers get one. */
+export interface SandboxPolicy {
+  /** Folders sandboxed commands may write beyond the working directory and temp. */
+  readonly writable: readonly string[];
+  /** The only hosts sandboxed commands may reach. */
+  readonly allowedHosts: readonly string[];
+  /** Commands that run outside the sandbox, only as their own command. */
+  readonly outsideCommands: readonly string[];
+  /** The session refuses to start when the sandbox cannot run. */
+  readonly failIfUnavailable: boolean;
+}
+
+/** Klyro's security policy for one session (src/sessions/sandbox.ts builds it); each runtime renders it in its own settings. */
+export interface SecurityPolicy {
+  readonly role: Role;
+  /** `sessions.<role>.autoCompactPercent`; null leaves the runtime's own threshold. */
+  readonly autoCompactPercent: number | null;
+  /** `sessions.<role>.remoteControl`; "owner" leaves the owner's own setting. */
+  readonly remoteControl: RemoteControl;
+  /** Null when `sessions.sandbox.enabled` is off or there is no sandbox host; otherwise every deny rule, in order. */
+  readonly rules: readonly DenyRule[] | null;
+  /** Null unless the worker's OS sandbox is on; never set while `rules` is null (a renderer refuses that). */
+  readonly sandbox: SandboxPolicy | null;
+}
+
+/** How a runtime enforces a SecurityPolicy. */
+export interface RuntimeSecurity {
+  /**
+   * The runtime's own credential files, home-relative (`~/x`). It mirrors the
+   * kind's entry in `CREDENTIALS_BY_KIND` (src/runtimes/credentials.ts), which
+   * is what the deny rules and `klyro check report` read, through
+   * `CREDENTIAL_PATHS`, for every session whatever its runtime; nothing
+   * enforces from this field. test/security-policy.test.ts fails when an entry
+   * here is missing from `CREDENTIAL_PATHS`.
+   */
+  readonly credentialPaths: readonly string[];
+  /** The settings the runtime is started with. */
+  render(policy: SecurityPolicy): Record<string, unknown>;
+  /** Whether this runtime can get the OS sandbox here. */
+  sandboxReadiness(platform: NodeJS.Platform, run: Runner): Promise<SandboxSupport>;
+}
+
 // Hook events (klyro-sh/klyro#258): what a runtime's hooks tell Klyro, and what Klyro answers, in Klyro's own words.
 
 /** What a session needs from the person at the screen when it shows a notification. */
@@ -135,11 +191,18 @@ export type HookEvent =
 /**
  * A tool the session is about to run, one shape per tool so each carries its
  * own input: a shell command (and whether it asks to leave the sandbox), a
- * file path (missing when the call names none), or a question.
+ * file path (missing when the call names none) and a search's pattern, or a question.
  */
 export type ToolCall = { kind: "tool-call"; cwd?: string; transcriptPath?: string } & (
   | { tool: "shell"; command: string; outsideSandbox: boolean }
-  | { tool: "read" | "write"; path?: string }
+  | {
+      tool: "read" | "write";
+      path?: string;
+      /** A file search's name pattern. */
+      pattern?: string;
+      /** Why the adapter could not read the call; only `guard-helper` sets it, and refuses such a call. */
+      unreadable?: string;
+    }
   | { tool: "ask-user"; question: string }
 );
 
@@ -254,6 +317,26 @@ export interface AskInput {
 
 export type AskResult = { readonly ok: true; readonly reply: string } | { readonly ok: false; readonly error: string };
 
+/** One helper agent run as its own process (`klyro helper`, src/helper.ts): one prompt to one reply, with the helper's own tools. */
+export interface HelperInput {
+  /** The helper's prompt: its file without the frontmatter, then the owner's additions. */
+  readonly system: string;
+  /** Passed on standard input, never on the command line. */
+  readonly prompt: string;
+  readonly model: string | null;
+  /** The only tools the helper gets. */
+  readonly tools: readonly string[];
+  /** The calling session's settings file: its deny rules. */
+  readonly settingsFile: string;
+  /** The helper plugin, which holds the `guard-helper` hook and nothing else. */
+  readonly pluginDir: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly timeoutMs: number;
+  /** Kills the run when it aborts. */
+  readonly signal: AbortSignal;
+}
+
 /** The command-line members every runtime has (klyro-sh/klyro#256). */
 export interface RuntimeCommandLines {
   /** The command and its options, without the prompt: what the launch record stores as `argv`. */
@@ -266,6 +349,8 @@ export interface RuntimeCommandLines {
   resumeArgs?(argv: readonly string[], conversationId: string): string[];
   /** Runs one prompt to a reply. Its error names the command, the exit code and stderr's last line, never an env value. */
   ask(run: Runner, input: AskInput): Promise<AskResult>;
+  /** Only on a runtime that can run a helper agent as its own process. Its error names what `ask`'s does, never an env value. */
+  runHelper?(run: Runner, input: HelperInput): Promise<AskResult>;
   /** The runtime's own settings its argv carries, as `parseLaunchArgs` returns them in `options`. */
   launchOptions(): Readonly<Record<string, string | null>>;
 }
@@ -321,4 +406,34 @@ export interface RuntimeDelivery {
     input: () => Promise<DeliveryInput>,
     options: { readonly inUse: readonly string[]; readonly now: number },
   ): Promise<{ pluginDir: string | null }>;
+}
+
+// Probe (klyro-sh/klyro#263): whether the CLI is installed, new enough and signed in, and the MCP client hookup.
+
+/** Runs a program with its output captured, without a shell; code 127 means it was not found. Doctor's `Runner` and the wizard's `run` both fit it. */
+export type ProbeRun = (program: string, args: readonly string[], options?: { readonly timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>;
+
+/** What a probe read from the runtime's CLI: only parsed values, never the CLI's own text. */
+export interface RuntimeProbe {
+  readonly installed: boolean;
+  /** The parsed `x.y.z`, such as `2.1.350`; null when it cannot be parsed. */
+  readonly version: string | null;
+  /** The version Klyro needs, such as `2.1.314 or newer`; null when it needs none. */
+  readonly requirement: string | null;
+  /** Null when the version cannot be read. */
+  readonly versionOk: boolean | null;
+  /** Null when the CLI cannot say. */
+  readonly signedIn: boolean | null;
+}
+
+/** The probe members every runtime has (klyro-sh/klyro#263). */
+export interface RuntimeReadiness {
+  /** Where to get it, for a runtime that is not installed. */
+  readonly installHint: string;
+  /** What follows `command` to sign in, run on the owner's terminal. */
+  readonly signInArgs: readonly string[];
+  /** Reads whether the CLI is installed, new enough and signed in. Never throws on what the CLI prints. */
+  probe(run: ProbeRun): Promise<RuntimeProbe>;
+  /** Only on a runtime that is an MCP client: the argv that connects it to the MCP server `server` starts. */
+  mcpAddArgv?(server: readonly string[]): readonly string[];
 }

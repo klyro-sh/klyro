@@ -1,0 +1,85 @@
+import { realpath } from "node:fs/promises";
+import { resolve } from "node:path";
+import type { Command } from "commander";
+import type { KlyroConfig } from "../config.js";
+import { callingSession, type CallingSession, type HelperDeps, helperPaths, MAX_HELPER_PROMPT_BYTES, readOnlyHelper, runHelperAgent } from "../helper.js";
+import { isInside } from "../plugin/helper-guard.js";
+import { Refusal } from "../refusal.js";
+import { roleRuntime } from "../runtimes/index.js";
+import { protectedReadPathsFor, readNamedFile } from "../sessions/protected-paths.js";
+import { safeText } from "../text.js";
+
+/** `runHelperAgent`'s deps, with the config read only once the folders are checked, and the process's own ends. */
+export interface HelperCommandDeps extends Omit<HelperDeps, "config" | "signal"> {
+  readonly config: () => Promise<KlyroConfig>;
+  /** Standard input; `read` returns at most `maxBytes` and reads no further. */
+  readonly stdin: { readonly isTTY: boolean; read(maxBytes: number): Promise<Buffer> };
+  /** Calls `handler` on SIGTERM and SIGINT until the function it returns is called. */
+  readonly onSignal: (handler: () => void) => () => void;
+  readonly out: (text: string) => void;
+  readonly err: (text: string) => void;
+  readonly exit: (code: number) => void;
+}
+
+/** `klyro helper <name>`: runs a read-only helper agent as its own process and prints its reply (SPEC "Helper agents on another runtime"). */
+export function registerHelperCommand(program: Command, deps: HelperCommandDeps): void {
+  program
+    .command("helper <name>")
+    .description("Run a read-only helper agent as its own process, from inside a Klyro session, and print its reply")
+    .option("--runtime <id>", "the runtime to run it on; without it, the calling session's")
+    .option("--file <path>", "a file in the session's folder with the prompt; without it, the prompt is read from standard input")
+    .action(async (name: string, options: { runtime?: string; file?: string }) => {
+      const stop = new AbortController();
+      const { signal } = stop;
+      const stopped = new Promise<never>((_, reject) => {
+        signal.addEventListener("abort", () => reject(new Refusal(`${name} was stopped`)), { once: true });
+      });
+      stopped.catch(() => undefined);
+      const removeHandler = deps.onSignal(() => stop.abort());
+      try {
+        // A signal ends the wait for the prompt too. The runner sees the same signal and kills the helper.
+        const result = await Promise.race([runCommand(deps, name, options, signal), stopped]);
+        if (!result.ok) throw new Refusal(result.error);
+        deps.out(result.reply);
+        deps.exit(0);
+      } catch (error) {
+        deps.err(`klyro helper: ${safeText(error instanceof Error ? error.message : String(error))}\n`);
+        deps.exit(1);
+      } finally {
+        removeHandler();
+      }
+    });
+}
+
+async function runCommand(deps: HelperCommandDeps, name: string, options: { runtime?: string; file?: string }, signal: AbortSignal): ReturnType<typeof runHelperAgent> {
+  const trusted = helperPaths(deps.env, deps.home);
+  if (resolve(deps.stateDir) !== trusted.stateDir) throw new Refusal(`Klyro's state folder is ${deps.stateDir}, not ${trusted.stateDir}`);
+  if (resolve(deps.configDir) !== trusted.configDir) throw new Refusal(`Klyro's config folder is ${deps.configDir}, not ${trusted.configDir}`);
+  // Both are checked before the prompt is read, and once: the run uses the same record.
+  const helper = await readOnlyHelper(deps, name);
+  const session = await callingSession(deps, name);
+  const prompt = options.file !== undefined ? await promptFile(deps, session, options.file) : await promptInput(deps);
+  const config = await deps.config();
+  return runHelperAgent({ ...deps, config, signal }, { helper, session, runtime: options.runtime ?? roleRuntime(config, session.record.role), prompt });
+}
+
+/** `--file`: only inside the session's recorded folder, since its text goes to a model provider. */
+async function promptFile(deps: HelperCommandDeps, session: CallingSession, file: string): Promise<string> {
+  const folder = await realpath(session.record.cwd);
+  const path = resolve(deps.cwd(), file);
+  return readNamedFile(path, await protectedReadPathsFor({ stateDir: deps.stateDir, configDir: deps.configDir, home: deps.home }), {
+    command: "klyro helper",
+    owns: "files in the session's folder",
+    maxBytes: MAX_HELPER_PROMPT_BYTES,
+    limit: `${MAX_HELPER_PROMPT_BYTES} bytes`,
+    expects: "a prompt up to that size",
+    refuse: (real) => (isInside(folder, real) ? undefined : new Refusal(`${path} is outside the session's folder ${session.record.cwd}; klyro helper reads only a file inside it`)),
+  });
+}
+
+async function promptInput(deps: HelperCommandDeps): Promise<string> {
+  if (deps.stdin.isTTY) throw new Refusal("no prompt: give --file <path>, or pipe the prompt to standard input");
+  const input = await deps.stdin.read(MAX_HELPER_PROMPT_BYTES + 1);
+  if (input.length > MAX_HELPER_PROMPT_BYTES) throw new Refusal(`the prompt on standard input is over ${MAX_HELPER_PROMPT_BYTES} bytes`);
+  return input.toString("utf8");
+}

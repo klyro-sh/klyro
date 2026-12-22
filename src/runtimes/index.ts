@@ -3,6 +3,7 @@ import { CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeRuntime, type Claude
 import { inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
 import type { Env } from "../paths.js";
 import type { AgentRuntime, RuntimeKind, RuntimeScreen, ScreenReader, TranscriptSource } from "./types.js";
+export { requirementText, type RuntimeVerdict, runtimeVerdict, versionText } from "./verdict.js";
 
 export {
   DEFAULT_RUNTIME_ID,
@@ -12,8 +13,11 @@ export {
   type AskInput,
   type AskResult,
   type DeliveryInput,
+  type HelperInput,
   type LaunchInput,
   type ParsedLaunch,
+  type ProbeRun,
+  type RuntimeProbe,
   type RuntimeCapability,
   type RuntimeDelivery,
   type RuntimeKind,
@@ -27,6 +31,7 @@ export {
   type UsageLine,
 } from "./types.js";
 export type { HookAdapter, HookEvent, HookReply, NotificationNeed, ToolCall } from "./types.js";
+export type { DenyRule, RuntimeSecurity, SandboxPolicy, SecurityPolicy } from "./types.js";
 
 /** A runtime of any kind Klyro has. Each kind's own fields stay on its type. */
 export type KnownRuntime = ClaudeCodeRuntime;
@@ -125,3 +130,13 @@ export function transcriptSources(
 }
 
 export { DEFAULT_SCREEN_READER } from "./default-screen.js";
+
+/**
+ * The distinct runtime ids the session roles and the blind pick use, sorted,
+ * as `providersInUse` lists providers (src/config.ts): what doctor and the
+ * setup wizard probe (klyro-sh/klyro#263).
+ */
+export function runtimesInUse(config: KlyroConfig): string[] {
+  const roles = (["manager", "worker", "triage"] as const).map((role) => roleRuntime(config, role));
+  return [...new Set([...roles, blindPickRuntime(config)])].sort();
+}

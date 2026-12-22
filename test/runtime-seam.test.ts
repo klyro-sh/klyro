@@ -8,10 +8,6 @@ import { describe, expect, it } from "vitest";
  * behind the runtime deletes its line here.
  */
 const ALLOWED = new Set([
-  // klyro-sh/klyro#263 moves the probe, the setup wizard and `klyro mcp --install` behind the runtime and deletes these three lines.
-  "src/doctor.ts",
-  "src/setup/wizard.ts",
-  "src/commands/mcp.ts",
   // Permanent: "claude" is the autoCompactPercent value for Claude Code's own threshold, not a command.
   "src/settings.ts",
 ]);
@@ -36,7 +32,7 @@ function seamHits(path: string, text: string): string[] {
 }
 
 /** Claude Code's own session and one-shot flags, as quoted literals; only src/runtimes/claude-code/ names them. */
-const FLAG = /(["'])--(append-system-prompt|plugin-dir|permission-mode|strict-mcp-config|disable-slash-commands|no-session-persistence)\1/;
+const FLAG = /(["'])--(append-system-prompt|plugin-dir|permission-mode|strict-mcp-config|disable-slash-commands|no-session-persistence|setting-sources)\1/;
 
 /** The non-comment lines of `text` that quote one of Claude Code's flags, as `<path>:<line>`, outside its own folder. */
 function flagHits(path: string, text: string): string[] {
@@ -177,7 +173,7 @@ describe("the claude command stays behind the runtime seam", () => {
   it("passes a comment line, the runtime's own folder, an allowlisted file and other words", () => {
     expect(seamHits("src/elsewhere.ts", "// run claude --settings here\n * \"claude\" is the CLI\n/* `claude -p` */")).toEqual([]);
     expect(seamHits("src/runtimes/claude-code/index.ts", 'command: "claude",')).toEqual([]);
-    expect(seamHits("src/doctor.ts", 'const cli = "claude";')).toEqual([]);
+    expect(seamHits("src/settings.ts", 'const cli = "claude";')).toEqual([]);
     expect(seamHits("src/elsewhere.ts", 'const id = "claude-code"; const s = "the claude app";')).toEqual([]);
   });
 });
@@ -192,7 +188,7 @@ describe("Claude Code's flags stay behind the runtime seam", () => {
   });
 
   it("fails on each flag in single or double quotes outside the runtime's folder", () => {
-    for (const flag of ["append-system-prompt", "plugin-dir", "permission-mode", "strict-mcp-config", "disable-slash-commands", "no-session-persistence"]) {
+    for (const flag of ["append-system-prompt", "plugin-dir", "permission-mode", "strict-mcp-config", "disable-slash-commands", "no-session-persistence", "setting-sources"]) {
       expect(flagHits("src/sessions/elsewhere.ts", `argv.indexOf("--${flag}")`), flag).toEqual(["src/sessions/elsewhere.ts:1"]);
       expect(flagHits("src/sessions/elsewhere.ts", `a\nconst f = '--${flag}';`), flag).toEqual(["src/sessions/elsewhere.ts:2"]);
     }
@@ -326,5 +322,47 @@ describe("Claude Code's transcript folders stay behind the runtime seam", () => 
   it("exempts only a file that still exists", async () => {
     const all = new Set((await sources(join(ROOT, "src"))).map((f) => relative(ROOT, f).split(sep).join("/")));
     for (const path of TRANSCRIPT_EXEMPT) expect(all.has(path), path).toBe(true);
+  });
+});
+
+// Session security (klyro-sh/klyro#260): Claude Code's settings keys and rule syntax stay in its renderer.
+
+/** Claude Code's settings keys; the neutral policy says `writable`, `allowedHosts` and `outsideCommands`. */
+const SETTINGS_KEYS =
+  /\b(blockWritesOutsideWorkingDirectories|allowUnsandboxedCommands|strictAllowlist|excludedCommands|allowWrite|allowedDomains|disableAgentView|promptSuggestionEnabled|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION|remoteControlAtStartup)\b/;
+/** A quoted or templated Claude Code permission rule, such as "Bash(gh *)" or `Read(${p})`. */
+const RULE_SYNTAX = /["'`](Read|Edit|Bash)\(/;
+
+/** The non-comment lines of `text` that name a Claude Code settings key or rule, as `<path>:<line>`, outside its own folder. No allowlist. */
+function settingsHits(path: string, text: string): string[] {
+  if (path.startsWith(OWN_FOLDER)) return [];
+  return text.split("\n").flatMap((line, i) => (!isComment(line) && (SETTINGS_KEYS.test(line) || RULE_SYNTAX.test(line)) ? [`${path}:${i + 1}`] : []));
+}
+
+describe("Claude Code's settings keys and rule syntax stay behind the runtime seam", () => {
+  it("are named in src/ only under src/runtimes/claude-code/", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) {
+      hits.push(...settingsHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("fails on a quoted or templated rule outside the runtime's folder", () => {
+    expect(settingsHits("src/elsewhere.ts", "const r = `Read(${p})`;")).toEqual(["src/elsewhere.ts:1"]);
+    expect(settingsHits("src/elsewhere.ts", 'a\nconst r = "Bash(gh *)";')).toEqual(["src/elsewhere.ts:2"]);
+    expect(settingsHits("src/elsewhere.ts", "const r = 'Edit(~/.npmrc)';")).toEqual(["src/elsewhere.ts:1"]);
+  });
+
+  it("fails on a settings key outside the runtime's folder", () => {
+    expect(settingsHits("src/elsewhere.ts", "  remoteControlAtStartup: false,")).toEqual(["src/elsewhere.ts:1"]);
+    expect(settingsHits("src/elsewhere.ts", "network: { allowedDomains: hosts }")).toEqual(["src/elsewhere.ts:1"]);
+  });
+
+  it("passes the bare word permissions, a comment line, the runtime's own folder and longer words", () => {
+    expect(settingsHits("src/github/app.ts", 'permissions: { checks: "write" }')).toEqual([]);
+    expect(settingsHits("src/elsewhere.ts", "// const r = `Read(${p})`; remoteControlAtStartup: false\n * \"Bash(gh *)\"\n/* allowWrite */")).toEqual([]);
+    expect(settingsHits("src/runtimes/claude-code/settings.ts", "const r = `Read(${p})`; remoteControlAtStartup: false;")).toEqual([]);
+    expect(settingsHits("src/elsewhere.ts", "const allowWrites = read(x); const readme = Read(x);")).toEqual([]);
   });
 });

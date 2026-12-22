@@ -3,7 +3,7 @@ import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { repoAccess } from "../codehost/access.js";
 import { type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, signInCodeHosts, trackRegistry } from "../context.js";
-import { WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
+import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
 import { reportResult } from "../sessions/report.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
@@ -275,13 +275,17 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       if (!Number.isInteger(minutes) || minutes < 1 || minutes * 60_000 > WAIT_TIMEOUT_MAX_MS) {
         throw new InvalidRequest(`--timeout takes whole minutes from 1 to ${WAIT_TIMEOUT_MAX_MS / 60_000}`);
       }
+      const session = waitingSession(deps.env);
       // GitHub-only until a repo can name its code host (klyro-sh/klyro#161): the ticket is read from the session record inside workerOpenPull.
       const host = (await signInCodeHosts(deps)).github;
       const pr = await workerOpenPull({ env: deps.env, stateDir: deps.paths.stateDir, cacheDir: deps.paths.cacheDir, ...(deps.clock !== undefined ? { clock: deps.clock } : {}) }, host);
       const clock = deps.clock ?? systemClock;
       const { config } = await loadConfig(deps.paths.configFile);
       const budget = waitBudget(deps.paths.stateDir, clock, config.github.budgetGuardPercent, (line) => process.stderr.write(line));
-      const outcome = await waitForReview({ read: () => host.readReview(pr), clock, timeoutMs: minutes * 60_000, budget });
+      const told = await readTold(deps.paths.stateDir, session).catch(() => new Set<string>());
+      const outcome = await waitForReview({ read: () => host.readReview(pr), clock, timeoutMs: minutes * 60_000, budget, told });
+      // Best effort: a review not marked as told wakes the next wait on the same head once more, nothing worse.
+      if (outcome.kind === "reviewed") await addTold(deps.paths.stateDir, session, outcome.fresh, clock).catch(() => undefined);
       const text = waitOutcomeText(pr, outcome);
       // A timeout exits non-zero, so the worker can tell it from a review that landed.
       if (outcome.kind === "timeout") throw new Refusal(text);
@@ -436,13 +440,16 @@ export async function workerPush(deps: WorkerGitDeps, options: { forceWithLease?
  * `klyro worker fetch`: origin's branches into `origin/*` over HTTPS with
  * gh's credentials, which a sandboxed `git fetch` cannot read for a private
  * repo. No hooks, no submodules, no tags. Rebase afterwards as its own
- * sandboxed command.
+ * sandboxed command. A clone that a `git fetch --depth` in some worktree
+ * made shallow gets its full history back (`--unshallow`): without it
+ * `git merge-base` and `klyro prove` find no merge base.
  */
 export async function workerFetch(deps: WorkerGitDeps): Promise<string> {
   const { raw, url } = await workerGit(deps);
-  const result = await raw(["fetch", "--no-tags", "--no-recurse-submodules", "--prune", url, "+refs/heads/*:refs/remotes/origin/*"], 10 * 60_000);
+  const shallow = (await raw(["rev-parse", "--is-shallow-repository"])).stdout.trim() === "true";
+  const result = await raw(["fetch", "--no-tags", "--no-recurse-submodules", "--prune", ...(shallow ? ["--unshallow"] : []), url, "+refs/heads/*:refs/remotes/origin/*"], 10 * 60_000);
   if (result.code !== 0) throw new Error(`the fetch from ${url} failed: ${result.stderr.trim() || result.stdout.trim()}`);
-  return `Fetched ${url} into origin/*.`;
+  return shallow ? `Fetched ${url} into origin/*, with the full history: the clone was shallow.` : `Fetched ${url} into origin/*.`;
 }
 
 /**

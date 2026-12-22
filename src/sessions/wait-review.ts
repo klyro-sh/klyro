@@ -1,5 +1,9 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
 import { type Clock, systemClock } from "../clock.js";
+import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { withLock } from "../lock.js";
 import type { CodeHost, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
 import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-guard.js";
@@ -7,6 +11,7 @@ import { getLinked } from "../github/linked-cache.js";
 import { githubParts } from "../github/refs.js";
 import { type ChangeRef, changeRepoKey, formatChangeRef, formatTicketRef, parseTicketRef, sameTicket, ticketRepoKey } from "../refs.js";
 import { Refusal } from "../refusal.js";
+import { sessionDir } from "./activity.js";
 import { SessionRegistry } from "./registry.js";
 
 export type { HeadChecks, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
@@ -55,6 +60,12 @@ export interface WaitDeps {
    * answer sleeps until BUDGET_RESET_SLACK_MS past the reset, never past the timeout.
    */
   readonly budget?: () => BudgetAnswer | Promise<BudgetAnswer>;
+  /**
+   * The ids of the changes-requested reviews an earlier wait of this session
+   * already printed. A changes-requested review on the head that is not among
+   * them counts as new even though it was there when the wait began.
+   */
+  readonly told?: ReadonlySet<string>;
 }
 
 type BudgetAnswer = { readonly resource: string; readonly reset: number } | undefined;
@@ -90,7 +101,9 @@ export function waitBudget(stateDir: string, clock: Clock, percent: number, writ
  * PR's current head and the head's checks are done. A review counts once two
  * reads in a row show the same reviews, since a reviewer may post several at
  * once. A new head while waiting starts the count again for that head. A PR
- * already approved on its head ends the wait at once.
+ * already approved on its head ends the wait at once. A changes-requested
+ * review already on the head that no earlier wait printed (`told`) counts as
+ * new: the reviewer can answer a push before the worker starts its wait.
  */
 export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
   const timeoutMs = deps.timeoutMs ?? WAIT_TIMEOUT_MS;
@@ -101,10 +114,15 @@ export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
   if (snapshot.state !== "open") return { kind: snapshot.state, snapshot };
   if (approvedOnHead(snapshot)) return { kind: "approved", snapshot };
   if (ended) return { kind: "timeout", snapshot };
-  // Reviews there before the wait began never count; a reviewer's later ones on the same head do.
-  const before = new Set(snapshot.reviews.map((r) => r.id));
-  let previous: string | undefined;
-  let landedAt: number | undefined;
+  // Reviews there before the wait began never count, except a changes-requested one on the head that no
+  // earlier wait printed; a reviewer's later ones on the same head do.
+  const told = deps.told ?? new Set<string>();
+  const standing = (r: SeenReview) => r.state === "CHANGES_REQUESTED" && r.commit === snapshot.headSha && !told.has(r.id);
+  const before = new Set(snapshot.reviews.filter((r) => !standing(r)).map((r) => r.id));
+  const first = freshOnHead(snapshot, before);
+  // The first read counts as the first of the two reads that settle a standing review.
+  let previous: string | undefined = first.length > 0 ? reviewsKey(snapshot.headSha, first) : undefined;
+  let landedAt: number | undefined = first.length > 0 ? start : undefined;
   let failures = 0;
   for (;;) {
     const elapsed = deps.clock.now() - start;
@@ -121,14 +139,14 @@ export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
       continue;
     }
     if (snapshot.state !== "open") return { kind: snapshot.state, snapshot };
-    const fresh = snapshot.reviews.filter((r) => !before.has(r.id) && r.commit === snapshot.headSha);
+    const fresh = freshOnHead(snapshot, before);
     if (fresh.length === 0) {
       previous = undefined;
       landedAt = undefined;
       continue;
     }
     landedAt ??= deps.clock.now();
-    const key = `${snapshot.headSha}:${fresh.map((r) => r.id).join(",")}`;
+    const key = reviewsKey(snapshot.headSha, fresh);
     const settled = key === previous;
     previous = key;
     if (!settled) continue;
@@ -149,6 +167,50 @@ async function sleptPastTimeout(deps: WaitDeps, start: number, timeoutMs: number
   const until = Math.min(low.reset * 1000 + BUDGET_RESET_SLACK_MS, start + timeoutMs);
   if (until > now) await deps.clock.sleep(until - now);
   return deps.clock.now() - start >= timeoutMs;
+}
+
+function freshOnHead(snapshot: ReviewSnapshot, before: ReadonlySet<string>): SeenReview[] {
+  return snapshot.reviews.filter((r) => !before.has(r.id) && r.commit === snapshot.headSha);
+}
+
+function reviewsKey(head: string, reviews: readonly SeenReview[]): string {
+  return `${head}:${reviews.map((r) => r.id).join(",")}`;
+}
+
+/** The most review ids `review-told.json` keeps; the oldest go first. */
+export const TOLD_LIMIT = 200;
+
+const toldSchema = z.object({ version: z.literal(1), ids: z.array(z.string().max(200)).max(TOLD_LIMIT) });
+
+/** `sessions/<session>/review-told.json`: the changes-requested reviews this session's waits printed. */
+export function toldFile(stateDir: string, session: string): string {
+  return join(sessionDir(stateDir, session), "review-told.json");
+}
+
+/** The changes-requested reviews earlier waits of this session printed; a missing or invalid file reads as none. */
+export async function readTold(stateDir: string, session: string): Promise<Set<string>> {
+  try {
+    const parsed = toldSchema.safeParse(JSON.parse(await readFile(toldFile(stateDir, session), "utf8")));
+    return new Set(parsed.success ? parsed.data.ids : []);
+  } catch (error) {
+    if (isNotFound(error) || error instanceof SyntaxError) return new Set();
+    throw error;
+  }
+}
+
+/**
+ * Adds the changes-requested reviews a wait printed, keeping the newest
+ * TOLD_LIMIT ids. It reads the file again under a lock, so two waits of one
+ * session that end together keep each other's ids.
+ */
+export async function addTold(stateDir: string, session: string, reviews: readonly SeenReview[], clock: Clock): Promise<void> {
+  const asked = reviews.filter((r) => r.state === "CHANGES_REQUESTED").map((r) => r.id);
+  if (asked.length === 0) return;
+  const file = toldFile(stateDir, session);
+  await withLock(`${file}.lock`, { clock, waitMs: 10_000, retryMs: 20 }, async () => {
+    const ids = [...new Set([...(await readTold(stateDir, session)), ...asked])].slice(-TOLD_LIMIT);
+    await writeFileAtomic(file, `${JSON.stringify({ version: 1, ids })}\n`);
+  });
 }
 
 function approvedOnHead(snapshot: ReviewSnapshot): boolean {
@@ -194,6 +256,15 @@ export interface WorkerPullDeps {
   readonly clock?: Clock;
 }
 
+/** The worker session this command runs in; refuses anywhere else. */
+export function waitingSession(env: WorkerPullDeps["env"]): string {
+  const session = env.KLYRO_SESSION;
+  if (env.KLYRO_ROLE !== "worker" || session === undefined || session === "") {
+    throw new Refusal("`klyro worker wait-review` runs only inside a Klyro worker session");
+  }
+  return session;
+}
+
 /**
  * The open PR of this worker's ticket: the owner's own PR from the session's
  * branch, never one another account opened to close the same ticket. The
@@ -201,10 +272,7 @@ export interface WorkerPullDeps {
  * `KLYRO_REF`, when set, must name the same ticket.
  */
 export async function workerOpenPull(deps: WorkerPullDeps, host: Pick<CodeHost, "owner" | "changesClosing">): Promise<ChangeRef> {
-  const session = deps.env.KLYRO_SESSION;
-  if (deps.env.KLYRO_ROLE !== "worker" || session === undefined || session === "") {
-    throw new Refusal("`klyro worker wait-review` runs only inside a Klyro worker session");
-  }
+  const session = waitingSession(deps.env);
   const record = await new SessionRegistry(join(deps.stateDir, "sessions.json")).get(session);
   if (record === undefined || record.role !== "worker") throw new Refusal(`Klyro has no worker on record for ${session}`);
   const ticket = parseTicketRef(record.ref);
