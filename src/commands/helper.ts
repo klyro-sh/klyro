@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Command } from "commander";
 import type { KlyroConfig } from "../config.js";
-import { callingSession, type CallingSession, type HelperDeps, helperPaths, MAX_HELPER_PROMPT_BYTES, runHelperAgent } from "../helper.js";
+import { callingSession, type CallingSession, type HelperDeps, helperPaths, MAX_HELPER_PROMPT_BYTES, readOnlyHelper, runHelperAgent } from "../helper.js";
 import { isInside } from "../plugin/helper-guard.js";
 import { Refusal } from "../refusal.js";
 import { roleRuntime } from "../runtimes/index.js";
@@ -55,12 +55,12 @@ async function runCommand(deps: HelperCommandDeps, name: string, options: { runt
   const trusted = helperPaths(deps.env, deps.home);
   if (resolve(deps.stateDir) !== trusted.stateDir) throw new Refusal(`Klyro's state folder is ${deps.stateDir}, not ${trusted.stateDir}`);
   if (resolve(deps.configDir) !== trusted.configDir) throw new Refusal(`Klyro's config folder is ${deps.configDir}, not ${trusted.configDir}`);
+  // Both are checked before the prompt is read, and once: the run uses the same record.
+  const helper = await readOnlyHelper(deps, name);
   const session = await callingSession(deps, name);
   const prompt = options.file !== undefined ? await promptFile(deps, session, options.file) : await promptInput(deps);
-  // Nothing starts after a signal that came while the prompt was read.
-  signal.throwIfAborted();
   const config = await deps.config();
-  return runHelperAgent({ ...deps, config, signal }, { name, runtime: options.runtime ?? roleRuntime(config, session.record.role), prompt });
+  return runHelperAgent({ ...deps, config, signal }, { helper, session, runtime: options.runtime ?? roleRuntime(config, session.record.role), prompt });
 }
 
 /** `--file`: only inside the session's recorded folder, since its text goes to a model provider. */

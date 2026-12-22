@@ -53,11 +53,19 @@ export interface HelperDeps {
 }
 
 export interface HelperRequest {
-  /** The helper agent's name, such as `klyro-brief-reviewer`. */
-  readonly name: string;
   /** The runtime id it runs on. */
   readonly runtime: string;
   readonly prompt: string;
+  /** The helper's own file and tools, checked once by `readOnlyHelper`. */
+  readonly helper: ReadOnlyHelper;
+  /** The calling session, checked once by `callingSession`. */
+  readonly session: CallingSession;
+}
+
+/** A helper agent Klyro ships whose tools only read. */
+export interface ReadOnlyHelper {
+  readonly agent: AgentFile;
+  readonly tools: readonly string[];
 }
 
 /** The calling session, as Klyro's registry knows it, with its settings file's real path. */
@@ -101,20 +109,25 @@ export async function callingSession(deps: Pick<HelperDeps, "env" | "sessions" |
   return { record, settingsFile: settings };
 }
 
+/** The helper `name`, refused when Klyro ships no such agent or its tools do more than read. */
+export async function readOnlyHelper(deps: Pick<HelperDeps, "pluginDir">, name: string): Promise<ReadOnlyHelper> {
+  const refuse = (reason: string) => new Refusal(`${name} did not run: ${reason}`);
+  const agent = (await readAgents(deps.pluginDir)).find((a) => a.name === name);
+  if (agent === undefined) throw refuse("it is not a helper agent Klyro ships");
+  const tools = readOnlyTools(agent);
+  if (typeof tools === "string") throw refuse(tools);
+  return { agent, tools };
+}
+
 /**
  * Runs one read-only helper to its reply, on the runtime asked for and on no
  * other. Throws a refusal, with nothing started, when a check fails; a run
  * that failed is the result's `error`.
  */
 export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): Promise<AskResult> {
-  const { name, prompt } = request;
+  const { prompt, helper: { agent, tools }, session: { record, settingsFile: settings } } = request;
+  const name = agent.name;
   const refuse = (reason: string) => new Refusal(`${name} did not run: ${reason}`);
-  const agent = (await readAgents(deps.pluginDir)).find((a) => a.name === name);
-  if (agent === undefined) throw refuse("it is not a helper agent Klyro ships");
-  const tools = readOnlyTools(agent);
-  if (typeof tools === "string") throw refuse(tools);
-
-  const { record, settingsFile: settings } = await callingSession(deps, name);
   let runtime: KnownRuntime;
   try {
     runtime = (deps.resolve ?? resolveRuntime)(deps.config, request.runtime);
@@ -133,13 +146,16 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
 
   const override = (await agentOverrides(deps.config, deps.configDir, [agent])).get(name);
   const text = withoutFrontmatter(agent.text).trim();
+  const helperPluginDir = await helperPlugin(deps, refuse);
+  // The last await before the start: a signal that came during the checks starts nothing.
+  deps.signal.throwIfAborted();
   return runtime.runHelper(deps.run, {
     system: override?.additions !== undefined ? `${text}\n\n${additionsBlock(name, override.additions)}` : text,
     prompt,
     model: override?.model ?? agent.model ?? null,
     tools,
     settingsFile: settings,
-    pluginDir: await helperPlugin(deps, refuse),
+    pluginDir: helperPluginDir,
     cwd: record.cwd,
     env: helperEnv(deps, record),
     timeoutMs: HELPER_TIMEOUT_MS,
@@ -168,9 +184,17 @@ async function helperPlugin(deps: HelperDeps, refuse: (reason: string) => Refusa
   return dir;
 }
 
-/** Variables that would change the helper, its hook or where they read Klyro's state; each one Klyro needs is set again. */
-const DROPPED: ReadonlySet<string> = new Set(["COMPOSE_PROJECT_NAME", "TMPDIR", "NODE_OPTIONS", "XDG_STATE_HOME", "XDG_CONFIG_HOME"]);
-const DROPPED_PREFIXES: readonly string[] = [...INHERITED_ENV_PREFIXES, "KLYRO_", "LD_", "DYLD_"];
+/**
+ * Variables that would change the helper, its hook or where they read Klyro's
+ * state; each one Klyro needs is set again. The hook starts through a shell,
+ * so the ones that make a shell run a file or a function first, or read a
+ * command another way, go too.
+ */
+const DROPPED: ReadonlySet<string> = new Set([
+  "COMPOSE_PROJECT_NAME", "TMPDIR", "NODE_OPTIONS", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
+  "BASH_ENV", "ENV", "ZDOTDIR", "SHELLOPTS", "BASHOPTS", "CDPATH", "IFS",
+]);
+const DROPPED_PREFIXES: readonly string[] = [...INHERITED_ENV_PREFIXES, "KLYRO_", "LD_", "DYLD_", "BASH_FUNC_"];
 
 /** The caller's environment without what could steer the helper, and the session's own variables from its record. */
 function helperEnv(deps: HelperDeps, record: SessionRecord): Record<string, string> {

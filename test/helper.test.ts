@@ -7,7 +7,7 @@ import { buildProgram } from "../src/cli.js";
 import { type HelperCommandDeps, registerHelperCommand } from "../src/commands/helper.js";
 import { parseConfig } from "../src/config.js";
 import { type RunOptions, type Runner, runProcess, type RunResult } from "../src/exec.js";
-import { helperPaths } from "../src/helper.js";
+import { callingSession, helperPaths, readOnlyHelper, runHelperAgent } from "../src/helper.js";
 import { runGuardHook } from "../src/plugin/guard-hook.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { type KnownRuntime, resolveRuntime, type RuntimeCapability } from "../src/runtimes/index.js";
@@ -179,6 +179,7 @@ describe("klyro helper", () => {
     const env = {
       KLYRO_ROLE: "manager", KLYRO_ROOT: "/x", KLYRO_REF: "other", KLYRO_TRACK: "x/y#9", KLYRO_DEBUG: "1", TMPDIR: "/y", COMPOSE_PROJECT_NAME: "c", CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "x",
       NODE_OPTIONS: "--require=/x.js", LD_PRELOAD: "/x.so", DYLD_INSERT_LIBRARIES: "/x.dylib", XDG_CONFIG_HOME: join(home, ".config"),
+      BASH_ENV: "/x.sh", ENV: "/x.sh", ZDOTDIR: "/x", SHELLOPTS: "noexec", BASHOPTS: "x", CDPATH: "/x", IFS: "x", "BASH_FUNC_node%%": "() { :; }",
     };
     const { calls } = await helper([HELPER, ...FILE], { from: "w1", env });
     expect(calls[0]?.options.env).toEqual({
@@ -229,6 +230,35 @@ describe("klyro helper", () => {
     await waiting;
     signalled();
     expect(await ended).toMatchObject({ codes: [1], calls: [] });
+  });
+
+  it("starts nothing when the signal comes during the last check before the start", async () => {
+    const stop = new AbortController();
+    const { run, calls } = fakeRunner(() => undefined);
+    const deps = {
+      run, config: parseConfig({}), env: { KLYRO_SESSION: "s1" }, home, stateDir, configDir, pluginDir: plugin,
+      bin: join(home, "clone", "bin.js"), node: join(home, "clone", "node"),
+      cwd: () => records.s1.cwd,
+      sessions: { get: async () => records.s1 },
+      buildPlugin: async () => { stop.abort(); return helperPlugin; },
+      signal: stop.signal,
+    };
+    const request = { helper: await readOnlyHelper(deps, HELPER), session: await callingSession(deps, HELPER), runtime: "claude-code", prompt: PROMPT };
+    await expect(runHelperAgent(deps, request)).rejects.toThrow(/abort/i);
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses an unknown helper before it reads the prompt", async () => {
+    const { reads, codes, err } = await helper(["klyro-nope"], { stdin: PROMPT });
+    expect(err).toMatch(/klyro-nope did not run: it is not a helper agent/);
+    expect({ reads, codes }).toEqual({ reads: [], codes: [1] });
+  });
+
+  it("looks the calling session up once", async () => {
+    const names: string[] = [];
+    const sessions = { get: async (name: string) => { names.push(name); return records.s1; } };
+    expect((await helper([HELPER, ...FILE], { over: { sessions } })).codes).toEqual([0]);
+    expect(names).toEqual(["s1"]);
   });
 
   it("leaves the calling session's own state unchanged", async () => {
