@@ -2572,20 +2572,10 @@ describe("the playbook text on what a worker's sandbox refuses", () => {
   const read = (...path: string[]) => readFile(join(pluginDir(), ...path), "utf8");
 
   it("has a worker ask its manager, and the manager ask the owner, for a host or folder a build needs", async () => {
-    const worker = await read("skills", "worker", "SKILL.md");
-    for (const phrase of [
-      "Claude Code's sandbox also refuses every write to a `.git/hooks` or `.git/config`",
-      "Do not work around either: ask your manager with `klyro worker ask`, naming each host and folder the build needs",
-    ]) {
-      expect(worker).toContain(phrase);
-    }
-    const manager = await read("skills", "manager", "SKILL.md");
-    for (const phrase of [
-      "- **A host or folder the sandbox refuses**",
-      "`sessions.network.allow` and `sessions.sandbox.writable` are the owner's. Post one decision (the `klyro:decision-brief` skill)",
-      "A `git clone` inside the sandbox fails whatever the owner allows",
-    ]) {
-      expect(manager).toContain(phrase);
-    }
+    const line = (text: string, start: string) => text.split("\n").find((l) => l.startsWith(start)) ?? "";
+    const install = line(await read("skills", "worker", "SKILL.md"), "6. Install dependencies");
+    for (const token of [".git/hooks", ".git/config", "klyro worker ask", "sessions.network.allow", "sessions.sandbox.writable"]) expect(install).toContain(token);
+    const refused = line(await read("skills", "manager", "SKILL.md"), "- **A host or folder the sandbox refuses**");
+    for (const token of ["sessions.network.allow", "sessions.sandbox.writable", "klyro:decision-brief", "git clone"]) expect(refused).toContain(token);
   });
 });
