@@ -64,6 +64,8 @@ export interface SettingRowProps {
   /** The command the pending change runs; none while the draft equals the saved value. */
   change?: string | undefined;
   onSave: () => void;
+  /** True while a save is under way: Save is off, so a second click cannot send it again. */
+  busy?: boolean | undefined;
   /** The track ref or the helper agent's name, for a row that belongs to one. */
   scope?: string | undefined;
   /** For a control that applies on click, such as a switch: the command a click runs, shown before it runs. */
@@ -73,7 +75,7 @@ export interface SettingRowProps {
 }
 
 /** One setting: its control, the catalogue's help, its default and when a change applies, a Reset, and Save once changed. */
-export function SettingRow({ setting, saved, fallback, draft, error, onReset, change, onSave, scope, command, children }: SettingRowProps) {
+export function SettingRow({ setting, saved, fallback, draft, error, onReset, change, onSave, busy = false, scope, command, children }: SettingRowProps) {
   const help = helpOf(setting);
   const label = settingLabel(setting, scope);
   const go = useContext(SettingLinks);
@@ -100,7 +102,9 @@ export function SettingRow({ setting, saved, fallback, draft, error, onReset, ch
       {change !== undefined && error === undefined && (
         <div className="pending">
           <code>{change}</code>
-          <Button onClick={onSave}>Save</Button>
+          <Button busy={busy} onClick={onSave}>
+            Save
+          </Button>
         </div>
       )}
     </div>
@@ -138,8 +142,8 @@ export interface DraftRowProps {
   field: DraftField;
   /** The command a value runs, shown before it is saved. */
   command: (value: string) => string;
-  /** Sends the value; called only once it is valid and confirmed. */
-  save: (value: string) => void;
+  /** Sends the value; called only once it is valid and confirmed. Save stays off until it settles. */
+  save: (value: string) => Promise<void>;
 }
 
 /** A row whose value is edited as a draft and sent with Save: a number, a text or a choice. */
@@ -150,9 +154,15 @@ export function DraftRow({ setting, scope, saved, fallback, nullable = false, fi
   const error = invalid(setting, value);
   const help = helpOf(setting);
   const label = settingLabel(setting, scope);
-  const onSave = () => {
+  const [saving, setSaving] = useState(false);
+  const onSave = async () => {
     if (error !== undefined || !confirmed(setting, value, scope)) return;
-    save(value);
+    setSaving(true);
+    try {
+      await save(value);
+    } finally {
+      setSaving(false);
+    }
   };
   let control: ReactNode;
   if (field.kind === "select") {
@@ -185,7 +195,8 @@ export function DraftRow({ setting, scope, saved, fallback, nullable = false, fi
       error={error}
       onReset={() => setDraft(shown(fallback))}
       change={value !== saved ? command(value) : undefined}
-      onSave={onSave}
+      onSave={() => void onSave()}
+      busy={saving}
     >
       {control}
     </SettingRow>

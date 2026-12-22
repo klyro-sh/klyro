@@ -6,8 +6,9 @@ import { useActions } from "../action-dialog";
 import { Badge, Card, EmptyState, ErrorState, LoadingState, type SelectOption, TextField, Toggle } from "../components";
 import { ago, api } from "../api";
 import { signWithPasskey } from "../passkey";
+import { signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
-import { AdminSections, signChange, useRemote } from "./Admin";
+import { AdminSections, useRemote } from "./Admin";
 import { Appearance } from "./Appearance";
 import { Roles } from "./Roles";
 import { AREAS, areaOf, searchSettings, settingHref } from "./settings/areas";
@@ -260,7 +261,7 @@ function ConfigRow({ setting, saved, defaults, nullable, field, apply }: { setti
       nullable={nullable}
       field={field}
       command={(value) => changeCommand(change(value))}
-      save={(value) => void apply(change(value))}
+      save={(value) => apply(change(value))}
     />
   );
 }
@@ -328,7 +329,7 @@ function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHou
 }
 
 export function RoleSettings({ role, values, defaults, apply }: { role: "manager" | "worker" | "triage"; values: RoleValues & { readonly small?: SmallWorkerValues }; defaults: Defaults; apply: Apply }) {
-  const fallback = role === "triage" ? "The manager's" : "Claude Code's default";
+  const fallback = role === "triage" ? "The manager's" : `${values.choices.runtime}'s default`;
   return (
     <>
       <ModelEffortRows keys={{ model: `sessions.${role}.model`, effort: `sessions.${role}.effort` }} fallback={fallback} values={values} choices={values.choices} defaults={defaults} apply={apply} />
@@ -338,7 +339,7 @@ export function RoleSettings({ role, values, defaults, apply }: { role: "manager
           saved={sentValue(values.autoCompactPercent)}
           defaults={defaults}
           nullable
-          field={{ kind: "number", placeholder: "Claude Code's default" }}
+          field={{ kind: "number", placeholder: `${values.choices.runtime}'s default` }}
           apply={apply}
         />
       )}
@@ -469,7 +470,7 @@ function TrackCard({ track, switches, defaults, open, apply }: { track: string; 
                   fallback={String(defaults.readyFloor)}
                   field={{ kind: "number" }}
                   command={(value) => changeCommand(floor(value))}
-                  save={(value) => void apply(floor(value))}
+                  save={(value) => apply(floor(value))}
                 />
               )}
             </div>

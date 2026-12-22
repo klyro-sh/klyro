@@ -65,7 +65,7 @@ function session(name: string, role: "manager" | "worker" | "triage", ref: strin
   };
 }
 
-async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail> } = {}) {
+async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail>; config?: Record<string, unknown> } = {}) {
   const dir = await tempDir();
   const clock = new FakeClock(Date.parse("2026-12-10T12:00:00Z"));
   const registry = new TrackRegistry(join(dir, "tracks.json"));
@@ -117,7 +117,7 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
         ...extraChecks,
       ];
     },
-    config: async () => parseConfig({ timeZone: "Europe/Sofia" }),
+    config: async () => parseConfig({ timeZone: "Europe/Sofia", ...options.config }),
     settings,
     clock,
     escalations: async () => escalated,
@@ -218,60 +218,74 @@ describe("Now view", () => {
 
   describe("a ready ticket waiting on a stalled worker", () => {
     const worker = "klyro-worker-o-r-2";
-    async function waiting(options: { pull?: boolean } = {}) {
+    async function waiting(options: { stalls?: boolean } = {}) {
       const w = await world();
       const since = w.clock.now() - 40 * 60_000;
-      const wait: RunnerWait = { track: "o/r#1", ticket: "o/r#5", other: "o/r#2", ...(options.pull !== false ? { pull: "o/r#9" } : {}), session: worker, cause: "menu", since };
-      const entry: StallEntry = { cause: "menu", ownerOnly: false, track: "o/r#1", session: worker, role: "worker", ticket: "o/r#2", since, fixes: 0 };
-      w.setWaits(() => [wait]);
+      const wait = (n: number): RunnerWait => ({ track: "o/r#1", ticket: `o/r#${n}`, other: "o/r#2", pull: "o/r#9", session: worker, cause: "unclassified", since });
+      const entry: StallEntry = { cause: "unclassified", ownerOnly: false, track: "o/r#1", session: worker, role: "worker", ticket: "o/r#2", since, fixes: 0 };
+      w.setWaits(() => [wait(5), wait(8)]);
       w.setWatchdog([entry]);
+      w.setStalls(() => (options.stalls === false ? [] : [entry]));
       w.setSessions([session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), session(worker, "worker", "o/r#2", "running")]);
-      return { w, wait, entry };
+      return { w, entry };
     }
-    const waitItems = async (w: Awaited<ReturnType<typeof world>>) => (await w.views.now()).needsYou.filter((n) => n.text.includes(" waits on "));
 
-    it("shows a ticket line with the PR, the minutes, and the stalled worker's Peek and Open terminal", async () => {
+    it("is no item of its own; the stalled worker's item names the tickets that wait on it", async () => {
       const { w } = await waiting();
-      const items = await waitItems(w);
-      expect(items).toHaveLength(1);
-      expect(items[0]).toMatchObject({ kind: "ticket", text: "o/r#5 waits on o/r#2 (PR o/r#9), whose worker has stalled 40 min" });
-      expect(items[0]?.actions).toEqual([
-        { id: "peek", label: "Peek", session: worker, role: "worker" },
-        { id: "open-terminal", label: "Open terminal", session: worker, role: "worker" },
-      ]);
+      const needsYou = (await w.views.now()).needsYou;
+      expect(needsYou.filter((n) => n.text.includes(" waits on "))).toEqual([]);
+      const stall = needsYou.filter((n) => n.kind === "session" && n.text.startsWith(`${worker}:`));
+      expect(stall.map((n) => n.text)).toEqual([`${worker}: worker on o/r#2, stalled 40 min, no known cause; 2 ready tickets wait on it: o/r#5, o/r#8`]);
       nowSchema.parse(await w.views.now());
     });
 
-    it("leaves out the PR when there is none", async () => {
-      const { w } = await waiting({ pull: false });
-      expect((await waitItems(w)).map((n) => n.text)).toEqual(["o/r#5 waits on o/r#2, whose worker has stalled 40 min"]);
+    it("shows nothing for the waits while the stall raises no item, as while Klyro heals it", async () => {
+      const { w } = await waiting({ stalls: false });
+      const needsYou = (await w.views.now()).needsYou;
+      expect(needsYou.filter((n) => n.text.includes(" waits on ") || n.text.includes(worker))).toEqual([]);
     });
 
-    it("shows no line once the stall is gone or has started over", async () => {
+    it("names at most five waiting tickets and counts the rest", async () => {
       const { w, entry } = await waiting();
-      for (const watchdog of [[], [{ ...entry, since: entry.since + 1 }], [{ ...entry, cause: "api-error" as const }], [{ ...entry, role: "manager" as const }]]) {
-        w.setWatchdog(watchdog);
-        expect(await waitItems(w)).toEqual([]);
+      const waits = (count: number): RunnerWait[] =>
+        Array.from({ length: count }, (_, i) => ({ track: "o/r#1", ticket: `o/r#${i + 11}`, other: "o/r#2", session: worker, cause: "unclassified", since: entry.since }));
+      const text = async () => (await w.views.now()).needsYou.find((n) => n.kind === "session" && n.text.startsWith(`${worker}:`))?.text;
+      const five = "o/r#11, o/r#12, o/r#13, o/r#14, o/r#15";
+      w.setWaits(() => waits(5));
+      expect(await text()).toMatch(new RegExp(`; 5 ready tickets wait on it: ${five}$`));
+      w.setWaits(() => waits(7));
+      expect(await text()).toMatch(new RegExp(`; 7 ready tickets wait on it: ${five}; and 2 more$`));
+    });
+
+    it("names the waiting tickets on an escalated stall item too, as for a menu the owner must answer", async () => {
+      const { w, entry } = await waiting({ stalls: false });
+      w.setWatchdog([{ ...entry, cause: "menu", ownerOnly: true }]);
+      w.setWaits(() => [{ track: "o/r#1", ticket: "o/r#5", other: "o/r#2", session: worker, cause: "menu", since: entry.since }]);
+      const since = w.clock.now() - 30 * 60_000;
+      w.setSessions([{ ...session(worker, "worker", "o/r#2", "running"), activity: { state: "waiting-permission", since } }]);
+      const text = `${worker} has shown a menu for 20 min; open its terminal and pick an option`;
+      w.setEscalations([{ kind: "stall", track: "o/r#1", session: worker, ticket: "o/r#2", state: "waiting-permission", since, at: w.clock.now(), text }]);
+      const items = (await w.views.now()).needsYou.filter((n) => n.kind === "session");
+      expect(items.map((n) => n.text)).toEqual([`${text}; 1 ready ticket waits on it: o/r#5`]);
+    });
+
+    it("names no ticket once the stall it waited on has ended or started over under the same session", async () => {
+      const { w, entry } = await waiting();
+      const line = `${worker}: worker on o/r#2, stalled 40 min, no known cause`;
+      for (const changed of [{ ...entry, since: entry.since + 1 }, { ...entry, cause: "api-error" as const }]) {
+        w.setWatchdog([changed]);
+        const stall = (await w.views.now()).needsYou.filter((n) => n.kind === "session" && n.text.startsWith(`${worker}:`));
+        expect(stall.map((n) => n.text)).toEqual([line]);
       }
     });
 
-    it("shows the line with no actions when the stalled session has no row", async () => {
+    it("keeps the stall item unchanged when the waits cannot be read", async () => {
       const { w } = await waiting();
-      w.setSessions([session("klyro-manager-o-r-1", "manager", "o/r#1", "running")]);
-      const items = await waitItems(w);
-      expect(items).toHaveLength(1);
-      expect(items[0]?.actions).toBeUndefined();
-    });
-
-    it("shows no wait line and changes nothing else when the waits cannot be read", async () => {
-      const { w } = await waiting();
-      const others = (await w.views.now()).needsYou.filter((n) => !n.text.includes(" waits on "));
       w.setWaits(() => {
         throw new Error("runner-waits.json could not be read");
       });
-      const needsYou = (await w.views.now()).needsYou;
-      expect(needsYou.filter((n) => n.text.includes(" waits on "))).toEqual([]);
-      expect(needsYou).toEqual(others);
+      const stall = (await w.views.now()).needsYou.filter((n) => n.kind === "session" && n.text.startsWith(`${worker}:`));
+      expect(stall.map((n) => n.text)).toEqual([`${worker}: worker on o/r#2, stalled 40 min, no known cause`]);
     });
   });
 
@@ -633,6 +647,24 @@ describe("settings", () => {
       ["cli", "klyro config set maxWorkingSessions 4"],
       ["cli", "klyro track set o/r#1 autoMerge true"],
     ]);
+  });
+});
+
+describe("Settings view: runtimes", () => {
+  it("gives each role its configured runtime, null by default, and the configured ids", async () => {
+    const view = (await (await world()).views.settings()).settings;
+    expect([view.manager.runtime, view.worker.runtime, view.triage.runtime]).toEqual([null, null, null]);
+    expect(view.runtimes).toEqual({ ids: ["claude-code"], default: "claude-code", blindPick: null });
+  });
+
+  it("keeps a role's own runtime apart from the effective one in its choices", async () => {
+    const w = await world({ config: { runtimes: { second: { kind: "claude-code" } }, sessions: { worker: { runtime: "second" } } } });
+    const view = (await w.views.settings()).settings;
+    expect(view.worker.runtime).toBe("second");
+    expect(view.worker.choices.runtime).toBe("second");
+    expect(view.runtimes.ids).toEqual(["claude-code", "second"]);
+    expect(view.manager.runtime).toBeNull();
+    expect(view.manager.choices.runtime).toBe("claude-code");
   });
 });
 
