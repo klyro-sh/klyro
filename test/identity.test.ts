@@ -430,6 +430,14 @@ describe("guard", () => {
     for (const role of roles) for (const command of refused) expect(guardBash(command, role, context), `${role} ${command}`).toBeDefined();
   });
 
+  it("refuses, in the guard, the command that would get past the CLI's own check for a session", () => {
+    // `klyro config set` refuses identity.* by KLYRO_ROLE and KLYRO_SESSION; the guard (IDENTITY_CONFIG in src/plugin/hooks.ts) refuses it with both dropped.
+    for (const key of ["identity.signIn false", `identity '{"signIn":false}'`]) {
+      const command = `env -u KLYRO_ROLE -u KLYRO_SESSION klyro config set ${key}`;
+      for (const role of roles) expect(guardBash(command, role, context), `${role} ${command}`).toContain("only they run");
+    }
+  });
+
   it("reads a long run of options and separators in linear time", () => {
     // CodeQL: "·-" repeated made the option pattern backtrack exponentially.
     // Each ' '- reads as "·-" once the quotes are gone; 32 of them took the old pattern seconds.
