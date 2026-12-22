@@ -394,11 +394,7 @@ export class Clerk {
     const left = sessions.filter((s) => !stopped.has(s.record.name));
     const trackNames = entries.map((e) => formatTicketRef(e.ref));
     const active = new Set(entries.filter((e) => !e.switches.paused).map((e) => formatTicketRef(e.ref).toLowerCase()));
-    const resumed = await resumeSignedIn(this.deps, state, report, left, ({ record }) => {
-      if (record.role === "triage") return true;
-      const info = record.role === "worker" ? state.tickets[record.ref.toLowerCase()] : undefined;
-      return info?.closed !== true && active.has((record.role === "manager" ? record.ref : (info?.track ?? record.track ?? "")).toLowerCase());
-    });
+    const resumed = await resumeSignedIn(this.deps, state, report, left, active);
     const told = await this.watchSessions(state, report, left, trackNames, resumed);
     // Folder-trust questions: local inputs only, so they run when GitHub cannot be reached.
     await watchTrust(this.deps, state, report, left, trackNames);

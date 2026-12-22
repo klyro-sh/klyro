@@ -22,9 +22,9 @@ import { SoftAuthenticator } from "./soft-authenticator.js";
 import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, type ClerkDeps, MACOS_WAIT_MS, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
 import type { ScreenReader } from "../src/runtimes/types.js";
-import { QUIET_MS, recordActivity } from "../src/sessions/activity.js";
+import { activityFile, QUIET_MS, recordActivity } from "../src/sessions/activity.js";
 import { readWait, recordWait, updateWait, type Wait, waitFile } from "../src/sessions/wait.js";
-import { LOGIN_RESUME_MS } from "../src/pipeline/login-resume.js";
+import { LOGIN_RESUME_MS, workGoesOn } from "../src/pipeline/login-resume.js";
 import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
 import { outcomeLines } from "../src/pipeline/actions.js";
@@ -3791,8 +3791,11 @@ describe("clerk", () => {
 
       describe("once the owner signed in again", () => {
         const login = { retries: 0, ownerOnly: true, error: "authentication_failed" } as const;
-        const signedOut = (name: string, role: "manager" | "worker", ref: string, since: number) =>
-          view(name, role, ref, { state: "stalled", since, detail: "a login problem", failure: { ...login, runAt: since } });
+        /** A session stopped on a login problem at `since`, with its activity record as the hook wrote it. */
+        const signedOut = async (w: Awaited<ReturnType<typeof world>>, name: string, role: "manager" | "worker", ref: string, since: number) => {
+          await recordActivity(w.dir, name, { event: "stop-failure", failure: { error: login.error, retries: 0, runAt: since } }, since);
+          return view(name, role, ref, { state: "stalled", since, detail: "a login problem", failure: { ...login, runAt: since } });
+        };
         const start = async (answer: () => Promise<boolean | null>) => {
           const asked: string[] = [];
           const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" }, {
@@ -3808,7 +3811,7 @@ describe("clerk", () => {
         it("is told to carry on, with its manager, and neither is reported", async () => {
           const { w, asked } = await start(async () => true);
           const since = w.clock.now() - REPORT_AFTER_MS;
-          w.sessions.push(signedOut("m-1", "manager", TRACK, since), signedOut("w-2", "worker", "o/r#2", since));
+          w.sessions.push(await signedOut(w, "m-1", "manager", TRACK, since), await signedOut(w, "w-2", "worker", "o/r#2", since));
           const report = await w.clerk().run();
           expect(w.typing.sent.map(([name]) => name)).toEqual(["m-1", "w-2"]);
           expect(w.typing.sent[0]?.[1]).toContain("klyro events wait");
@@ -3823,7 +3826,7 @@ describe("clerk", () => {
           "is left and raised while the sign-in is %s",
           async (_name, answer) => {
             const { w } = await start(answer);
-            w.sessions.push(manager(), signedOut("w-2", "worker", "o/r#2", w.clock.now() - REPORT_AFTER_MS));
+            w.sessions.push(manager(), await signedOut(w, "w-2", "worker", "o/r#2", w.clock.now() - REPORT_AFTER_MS));
             await w.clerk().run();
             expect(w.typing.sent).toEqual([]);
             expect(await escalated(w.dir)).toHaveLength(1);
@@ -3832,11 +3835,11 @@ describe("clerk", () => {
 
         it("waits half an hour for a second try, unless another session finished a turn since", async () => {
           const { w } = await start(async () => true);
-          const fail = () => w.sessions.splice(0, 9, signedOut("w-2", "worker", "o/r#2", w.clock.now()));
-          fail();
+          const fail = async () => w.sessions.splice(0, 9, await signedOut(w, "w-2", "worker", "o/r#2", w.clock.now()));
+          await fail();
           await w.clerk().run();
           w.clock.advance(60_000);
-          fail();
+          await fail();
           w.clock.advance(LOGIN_RESUME_MS - 120_000);
           await w.clerk().run();
           expect(w.typing.sent).toHaveLength(1);
@@ -3852,7 +3855,7 @@ describe("clerk", () => {
         it("is left alone with a typed line, an unreadable screen, a turn begun since, a paused track or another error", async () => {
           const { w, asked } = await start(async () => true);
           const since = w.clock.now() - REPORT_AFTER_MS;
-          w.sessions.push(signedOut("w-2", "worker", "o/r#2", since));
+          w.sessions.push(await signedOut(w, "w-2", "worker", "o/r#2", since));
           w.typing.screen = undefined;
           await w.clerk().run();
           w.typing.screen = TYPED_SCREEN;
@@ -3865,15 +3868,38 @@ describe("clerk", () => {
           w.sessions.splice(0, 9, stalled(since, { ownerOnly: true, error: "billing_error" }));
           await w.clerk().run();
           await w.registry.setSwitch(parseTicketRef(TRACK), "paused", "true");
-          w.sessions.splice(0, 9, signedOut("m-1", "manager", TRACK, since));
+          w.sessions.splice(0, 9, await signedOut(w, "m-1", "manager", TRACK, since));
           await w.clerk().run();
           expect(w.typing.sent).toEqual([]);
           expect(asked).toHaveLength(before);
         });
 
+        it("is left, with a note, while its activity record cannot be read", async () => {
+          const { w } = await start(async () => true);
+          w.sessions.push(await signedOut(w, "w-2", "worker", "o/r#2", w.clock.now() - REPORT_AFTER_MS));
+          await writeFile(activityFile(w.dir, "w-2"), "not json");
+          expect((await w.clerk().run()).notes).toContain("w-2: carry-on not sent (its activity record could not be read)");
+          expect(w.typing.sent).toEqual([]);
+          expect(await escalated(w.dir)).toHaveLength(1);
+        });
+
+        it("is wanted only while its track is active and its ticket is open", () => {
+          const ticket = (closed: boolean) => ({ "o/r#2": { track: TRACK, closed } }) as unknown as Parameters<typeof workGoesOn>[1];
+          const active = new Set([TRACK.toLowerCase()]);
+          const worker = { role: "worker", ref: "o/r#2" } as const;
+          expect(workGoesOn(worker, ticket(false), active)).toBe(true);
+          expect(workGoesOn(worker, ticket(true), active)).toBe(false);
+          expect(workGoesOn(worker, ticket(false), new Set())).toBe(false);
+          expect(workGoesOn(worker, {}, active)).toBe(false);
+          expect(workGoesOn({ ...worker, track: TRACK }, {}, active)).toBe(true);
+          expect(workGoesOn({ role: "manager", ref: TRACK }, {}, active)).toBe(true);
+          expect(workGoesOn({ role: "manager", ref: TRACK }, {}, new Set())).toBe(false);
+          expect(workGoesOn({ role: "triage", ref: "friction" }, {}, new Set())).toBe(true);
+        });
+
         it("notes a failed send and tries again next run; a dry run sends nothing", async () => {
           const { w } = await start(async () => true);
-          w.sessions.push(signedOut("m-1", "manager", TRACK, w.clock.now() - REPORT_AFTER_MS));
+          w.sessions.push(await signedOut(w, "m-1", "manager", TRACK, w.clock.now() - REPORT_AFTER_MS));
           expect((await w.clerk(true).run()).actions).toContain("would tell m-1 to carry on (signed in again)");
           w.typing.sendError = new Error("tmux is busy");
           expect((await w.clerk().run()).notes).toContain("m-1: carry-on not sent (tmux is busy)");

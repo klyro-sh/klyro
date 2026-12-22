@@ -5,6 +5,7 @@ import { systemClock } from "../clock.js";
 import { writeFileAtomic } from "../fsutil.js";
 import { type LockOptions, withLock } from "../lock.js";
 import { sessionDir } from "./activity.js";
+import type { Role } from "./registry.js";
 import { API_ERROR_WORDS, API_ERRORS, type ApiErrorWord, LOGIN_PROBLEM } from "./api-errors.js";
 
 /** How long a session waits before each automatic retry; after the last one it stalls until someone helps. */
@@ -78,7 +79,7 @@ export function carryOnPrompt(error: ApiErrorWord, retries: number): string {
 }
 
 /** What a session reads when Klyro resumes it after the owner signed in again. */
-export function signedInPrompt(role: string): string {
+export function signedInPrompt(role: Role): string {
   return (
     `Klyro: your last turn ended on ${LOGIN_PROBLEM}, not because you finished. The runtime is signed in again. ` +
     "Carry on where you stopped, and check what already ran before you repeat it." +

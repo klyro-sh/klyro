@@ -3,7 +3,7 @@ import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
 import { readActivity } from "../sessions/activity.js";
 import { isLoginError } from "../sessions/api-errors.js";
 import { signedInPrompt } from "../sessions/failures.js";
-import type { Role } from "../sessions/registry.js";
+import type { Role, SessionRecord } from "../sessions/registry.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
 import type { WatchdogDeps } from "./watchdog.js";
 import { errorReason } from "./errors.js";
@@ -26,6 +26,16 @@ export interface LoginResumeDeps {
   readonly screens?: NonNullable<WatchdogDeps["screens"]> | undefined;
 }
 
+/** Whether a session's work goes on: the triage always, a manager while its track is active, a worker while its track is and its ticket is open. */
+export function workGoesOn(record: Pick<SessionRecord, "role" | "ref" | "track">, tickets: ClerkState["tickets"], activeTracks: ReadonlySet<string>): boolean {
+  if (record.role === "triage") return true;
+  if (record.role === "manager") return activeTracks.has(record.ref.toLowerCase());
+  const ticket = tickets[record.ref.toLowerCase()];
+  if (ticket?.closed === true) return false;
+  const track = ticket?.track ?? record.track;
+  return track !== undefined && activeTracks.has(track.toLowerCase());
+}
+
 /**
  * Tells each session whose turn ended on a login problem to carry on once its
  * runtime is signed in again, so the owner signs in once and not once per
@@ -38,8 +48,8 @@ export async function resumeSignedIn(
   state: ClerkState,
   report: { readonly actions: string[]; readonly notes: string[] },
   sessions: readonly SessionView[],
-  /** Whether the session's work goes on: its track is not paused and its ticket is not closed. */
-  wanted: (session: SessionView) => boolean,
+  /** The registered tracks that are not paused, as lowercase refs. */
+  activeTracks: ReadonlySet<string>,
 ): Promise<Set<string>> {
   const told = new Set<string>();
   const signedIn = deps.signedIn;
@@ -49,7 +59,7 @@ export async function resumeSignedIn(
   for (const session of sessions) {
     const { record, activity } = session;
     const { name, role } = record;
-    if (session.state !== "running" || activity?.state !== "stalled" || !isLoginError(activity.failure?.error) || !wanted(session)) continue;
+    if (session.state !== "running" || activity?.state !== "stalled" || !isLoginError(activity.failure?.error) || !workGoesOn(record, state.tickets, activeTracks)) continue;
     const key = `login-resume:${name.toLowerCase()}`;
     const last = state.sent[key];
     // Another session's turn that ended normally after this failure: the login works again, whatever the last try met.
@@ -67,7 +77,11 @@ export async function resumeSignedIn(
     if (screen === undefined || reader.typedText(screen) !== undefined) continue;
     // Read last: the owner may have resumed it since the sessions were listed.
     const current = await readActivity(deps.stateDir, name).catch(() => undefined);
-    if (current !== undefined && (current.event !== "stop-failure" || Date.parse(current.at) !== activity.since)) continue;
+    if (current === undefined) {
+      report.notes.push(`${name}: carry-on not sent (its activity record could not be read)`);
+      continue;
+    }
+    if (current.event !== "stop-failure" || Date.parse(current.at) !== activity.since) continue;
     if (deps.dryRun === true) {
       report.actions.push(`would tell ${name} to carry on (signed in again)`);
       told.add(name);
