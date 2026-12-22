@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,6 +37,7 @@ async function git(dir: string, ...args: string[]): Promise<string> {
 const CHECK = `import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 const a = readFileSync("src/a.txt", "utf8").trim();
 appendFileSync(process.env.LOG, JSON.stringify({ a, turn: process.env.KLYRO_PROVE_TURN, lock: existsSync(process.env.LOCK), at: Date.now() }) + "\\n");
+while (process.env.GO && !existsSync(process.env.GO)) await new Promise((r) => setTimeout(r, 20));
 if (process.env.DO === "delete-queue" && a === "old") rmSync(process.env.QUEUE, { recursive: true });
 if (process.env.DO === "head-fails") process.exit(1);
 if (process.env.DO === "always-passes") process.exit(0);
@@ -198,15 +200,20 @@ process.exitCode = end.code;
 `,
     );
     const entry = await bundle("prove-child", script);
+    // The first proof's test command stays until the other proof said that it waits, so the two always overlap.
+    const go = join(root, "go");
     const start = async (name: string) => {
       const dir = join(root, name);
       await makeRepo(dir);
       return () =>
         new Promise<{ code: number | null; output: string; log: string; result: string }>((resolve) => {
           const log = join(root, `${name}.log`);
-          const child = spawn(process.execPath, [entry, dir, folder], { env: { ...env, LOG: log, LOCK: join(folder, TURN_FILE) }, stdio: ["ignore", "pipe", "inherit"] });
+          const child = spawn(process.execPath, [entry, dir, folder], { env: { ...env, LOG: log, LOCK: join(folder, TURN_FILE), GO: go }, stdio: ["ignore", "pipe", "inherit"] });
           let output = "";
-          child.stdout.on("data", (d: Buffer) => (output += d.toString()));
+          child.stdout.on("data", (d: Buffer) => {
+            output += d.toString();
+            if (output.includes(WAITING)) writeFileSync(go, "");
+          });
           child.on("close", (code) => resolve({ code, output, log, result: `${dir}.json` }));
         });
     };
@@ -418,6 +425,7 @@ process.exitCode = end.code;
       expect(s.lines[0], name).toMatch(/^Running without waiting for other proofs: /);
       expect(s.lines[0], name).toMatch(why);
       expect(clock.sleeps, name).toEqual([]);
+      expect((await s.runs()).map((r) => r.turn), name).toEqual(["held", "held"]);
       expect([(await lstat(s.folder)).mode, (await stat(s.folder)).mode], name).toEqual(before);
       if (name === "link") expect(await readdir(`${s.folder}-target`)).toEqual([]);
     }
