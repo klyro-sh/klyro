@@ -90,6 +90,11 @@ const versionProblems = (text: string) => {
   return section(text, "Requirements").includes(` ${version} or newer`) ? [] : [version];
 };
 
+/**
+ * A one-time regression check: it refuses only the exact wordings klyro-sh/klyro#269
+ * replaced. The pages still name Claude Code where a feature is its own, so a
+ * pattern would refuse true text; new wording is a reviewer's job.
+ */
 const oldWordingProblems = (text: string, wordings: readonly string[]) => wordings.filter((wording) => text.includes(wording));
 const README_OLD = ["Claude Code under tmux", "your Claude Code sign-in"];
 const SPEC_OLD = ["One Claude Code session"];

@@ -14,6 +14,7 @@ import {
 } from "../src/config.js";
 import { buildProgram } from "../src/cli.js";
 import { configChangeSigned } from "../src/web/shared-admin.js";
+import { resolveRuntime, RUNTIME_KINDS } from "../src/runtimes/index.js";
 import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "../src/github/budget-guard.js";
@@ -386,7 +387,12 @@ describe("config against the runtime catalog", () => {
   });
 
   it("names no single runtime in klyro --help", () => {
-    expect(buildProgram().helpInformation().replace(/\s+/g, " ")).toContain("An AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers. It takes tickets from a brief to a merged change.");
+    // test/descriptions.test.ts holds the description's exact words.
+    const program = buildProgram();
+    const config = parseConfig({ runtimes: Object.fromEntries(RUNTIME_KINDS.map((kind) => [kind, { kind }])) });
+    expect(program.description()).not.toBe("");
+    expect(program.helpInformation().replace(/\s+/g, " ")).toContain(program.description());
+    for (const kind of RUNTIME_KINDS) expect(program.description()).not.toContain(resolveRuntime(config, kind).displayName);
   });
 
   it("clears a role's runtime to null with the value the Roles page sends for its empty option", async () => {
