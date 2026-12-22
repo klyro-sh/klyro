@@ -1,10 +1,10 @@
-import { type ChangeRef, formatChangeRef, type TicketRef } from "../refs.js";
+import { type ChangeRef, formatChangeRef, formatTicketRef, sameTicket, type TicketRef } from "../refs.js";
 import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
 import { type GqlRollup, ROLLUP_CONTEXTS_FIELDS, rollupChecks } from "./rollup.js";
-import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
+import { changeFromParts, githubParts, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
-import type { ChangeRead, CheckRunSummary, CommitStatus, FindingThread, FindingThreadsRead, LinkedChange, LinkedPull, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeRead, CheckRunSummary, CommitStatus, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
 
@@ -20,25 +20,27 @@ export const SAFE_ID = /^[A-Za-z0-9_=-]{1,100}$/;
 
 const PULLS_PER_TICKET = 10;
 
-const LINKED_PULLS_QUERY = `
-query KlyroLinkedPulls($owner: String!, $repo: String!, $number: Int!, $withChecks: Boolean!, $checksApp: Int) {
+/**
+ * One pull request with its checks, reviews and threads. GitHub charges by
+ * the connections a query could return, so the same fields asked for up to
+ * PULLS_PER_TICKET pull requests of a ticket cost 12 points, even for a
+ * ticket with none; for one pull request they cost one.
+ */
+const PULL_DETAILS_QUERY = `
+query KlyroPullDetails($owner: String!, $repo: String!, $number: Int!, $withChecks: Boolean!, $checksApp: Int) {
   repository(owner: $owner, name: $repo) {
-    issue(number: $number) {
-      closedByPullRequestsReferences(first: ${PULLS_PER_TICKET}, includeClosedPrs: true) {
-        nodes {
-          number url state isDraft mergedAt headRefName headRefOid baseRefName mergeable mergeStateStatus reviewDecision
-          author { login }
-          repository { nameWithOwner defaultBranchRef { name } }
-          commits(last: 1) { nodes { commit { oid statusCheckRollup { state ${ROLLUP_CONTEXTS_FIELDS} } status { contexts { context state description creator { login } } }
-            checkSuites(first: ${CHECK_SUITES_PER_HEAD}, filterBy: {appId: $checksApp}) @include(if: $withChecks) {
-              totalCount
-              nodes { app { databaseId } checkRuns(first: ${CHECK_RUNS_PER_SUITE}, filterBy: {checkType: LATEST}) { totalCount nodes { databaseId name status conclusion } } }
-            } } } }
-          closingIssuesReferences(first: 1) { totalCount }
-          latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { id submittedAt state author { __typename login } commit { oid } } }
-          reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { author { __typename login } } } } }
-        }
-      }
+    pullRequest(number: $number) {
+      number url state isDraft mergedAt headRefName headRefOid baseRefName mergeable mergeStateStatus reviewDecision
+      author { login }
+      repository { nameWithOwner defaultBranchRef { name } }
+      commits(last: 1) { nodes { commit { oid statusCheckRollup { state ${ROLLUP_CONTEXTS_FIELDS} } status { contexts { context state description creator { login } } }
+        checkSuites(first: ${CHECK_SUITES_PER_HEAD}, filterBy: {appId: $checksApp}) @include(if: $withChecks) {
+          totalCount
+          nodes { app { databaseId } checkRuns(first: ${CHECK_RUNS_PER_SUITE}, filterBy: {checkType: LATEST}) { totalCount nodes { databaseId name status conclusion } } }
+        } } } }
+      closingIssuesReferences(first: 1) { totalCount nodes { number repository { nameWithOwner } } }
+      latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { id submittedAt state author { __typename login } commit { oid } } }
+      reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { author { __typename login } } } } }
     }
   }
 }`;
@@ -67,7 +69,7 @@ interface GqlPull {
       };
     } | null> | null;
   };
-  closingIssuesReferences: { totalCount: number } | null;
+  closingIssuesReferences: { totalCount: number; nodes?: Array<{ number: number; repository: { nameWithOwner: string } } | null> | null } | null;
   latestOpinionatedReviews: {
     nodes: Array<{
       id?: string | null;
@@ -96,30 +98,76 @@ interface GqlCheckSuite {
 
 /**
  * Every pull request that closes `ticket` on merge, open ones first. With
- * `checksApp`, each also carries that App's check runs on its head.
+ * `checksApp`, each open one also carries that App's check runs on its head.
+ *
+ * Lists them first (`listed`, when the caller already has the list), then
+ * reads each open one live, in one request each: its state, head, reviews and
+ * checks all come from that read. A closed or merged one keeps what the list
+ * says, with nothing said of its checks and reviews.
  */
 export async function fetchLinkedPulls(
   client: GitHubClient,
   ticket: TicketRef,
-  options: { checksApp?: number | null } = {},
+  options: { checksApp?: number | null; listed?: readonly ListedChange[] } = {},
 ): Promise<LinkedPull[]> {
-  const checksApp = typeof options.checksApp === "number" ? options.checksApp : null;
-  const data = await client.graphql<{
-    repository: { issue: { closedByPullRequestsReferences: { nodes: Array<GqlPull | null> | null } } | null } | null;
-  }>(LINKED_PULLS_QUERY, {
-    ...githubParts(ticket),
+  let { listed } = options;
+  if (listed === undefined) {
+    const [result] = await fetchLinkedChanges(client, [ticket]);
+    if (result === undefined) throw new Error(`${formatTicketRef(ticket)} was not read`);
+    if (result.status === "rejected") throw result.reason;
+    listed = result.value;
+  }
+  const pulls: LinkedPull[] = [];
+  for (const change of listed) {
+    if (change.state !== "open") {
+      pulls.push(finishedPull(change));
+      continue;
+    }
+    const node = await fetchPullDetails(client, change.ref, options.checksApp);
+    // Its body was edited since the list: it closes another ticket now.
+    if (!closesAnother(node, ticket)) pulls.push(toPull(node));
+  }
+  return pulls.sort(openFirst);
+}
+
+async function fetchPullDetails(client: GitHubClient, pull: ChangeRef, app: number | null | undefined): Promise<GqlPull> {
+  const checksApp = typeof app === "number" ? app : null;
+  const data = await client.graphql<{ repository: { pullRequest: GqlPull | null } | null }>(PULL_DETAILS_QUERY, {
+    ...githubParts(pull),
     withChecks: checksApp !== null,
     checksApp,
   });
-  const nodes = data.repository?.issue?.closedByPullRequestsReferences.nodes ?? [];
-  return nodes
-    .filter((n): n is GqlPull => n !== null)
-    .map(toPull)
-    .sort(openFirst);
+  const node = data.repository?.pullRequest;
+  if (node === null || node === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pull)}`);
+  return node;
+}
+
+/** Whether the one ticket the pull request closes is not `ticket`. A pull request that closes several never merges, so it is kept. */
+function closesAnother(node: GqlPull, ticket: TicketRef): boolean {
+  const closes = node.closingIssuesReferences;
+  const [only] = closes?.nodes ?? [];
+  if (closes?.totalCount !== 1 || only === null || only === undefined) return false;
+  return !sameTicket(ticketFromParts(refFromNameWithOwner(only.repository.nameWithOwner, only.number)), ticket);
+}
+
+/** A closed or merged pull request as the list gives it. Nothing merges or is gated on it, so its checks and reviews are not read. */
+function finishedPull(change: ListedChange): LinkedPull {
+  return {
+    ...change,
+    checks: "none",
+    mergeState: "unknown",
+    reviewDecision: "none",
+    approvedAtHead: false,
+    closesCount: 0,
+    conflicting: false,
+    statuses: [],
+    checkRuns: [],
+    checkRunsTruncated: false,
+  };
 }
 
 /** Open pull requests first, then merged, then closed; the newest first within each. */
-function openFirst(a: LinkedChange, b: LinkedChange): number {
+function openFirst(a: ListedChange, b: ListedChange): number {
   const order = { open: 0, merged: 1, closed: 2 } as const;
   return order[a.state] - order[b.state] || githubParts(b.ref).number - githubParts(a.ref).number;
 }
@@ -129,29 +177,38 @@ function pullState(state: GqlPull["state"]): LinkedPull["state"] {
 }
 
 const LINKED_CHANGE_FIELDS = `closedByPullRequestsReferences(first: ${PULLS_PER_TICKET}, includeClosedPrs: true) {
-    nodes { number state isDraft author { login } repository { nameWithOwner } }
+    nodes {
+      number url state isDraft mergedAt headRefName headRefOid baseRefName
+      author { login }
+      repository { nameWithOwner defaultBranchRef { name } }
+    }
   }`;
 
-/**
- * The pull requests `fetchLinkedPulls` lists, in its order, for many tickets
- * at once, with only who opened each and its state. That query's reviews,
- * threads and checks cost 10 points a ticket; this one costs one a request.
- */
-export async function fetchLinkedChanges(client: GitHubClient, tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<LinkedChange[]>>> {
-  type Node = Pick<GqlPull, "number" | "state" | "isDraft" | "author"> & { repository: { nameWithOwner: string } };
-  const read = await readIssues<{ closedByPullRequestsReferences: { nodes: Array<Node | null> | null } | null }>(client, "KlyroLinkedChanges", LINKED_CHANGE_FIELDS, tickets);
+type GqlListed = Pick<GqlPull, "number" | "url" | "state" | "isDraft" | "mergedAt" | "headRefName" | "headRefOid" | "baseRefName" | "author" | "repository">;
+
+/** The pull requests that close each of many tickets, open ones first, without their checks and reviews. One request reads many tickets. */
+export async function fetchLinkedChanges(client: GitHubClient, tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<ListedChange[]>>> {
+  const read = await readIssues<{ closedByPullRequestsReferences: { nodes: Array<GqlListed | null> | null } | null }>(client, "KlyroLinkedChanges", LINKED_CHANGE_FIELDS, tickets);
   return read.map((r) => {
     if (r.status === "rejected") return r;
-    const changes = (r.value.issue.closedByPullRequestsReferences?.nodes ?? [])
-      .filter((n): n is Node => n !== null)
-      .map((n) => ({
-        ref: changeFromParts(refFromNameWithOwner(n.repository.nameWithOwner, n.number)),
-        state: pullState(n.state),
-        draft: n.isDraft,
-        author: n.author?.login ?? "",
-      }));
-    return { status: "fulfilled", value: changes.sort(openFirst) };
+    const nodes = r.value.issue.closedByPullRequestsReferences?.nodes ?? [];
+    return { status: "fulfilled", value: nodes.filter((n): n is GqlListed => n !== null).map(toListed).sort(openFirst) };
   });
+}
+
+function toListed(node: GqlListed): ListedChange {
+  return {
+    ref: changeFromParts(refFromNameWithOwner(node.repository.nameWithOwner, node.number)),
+    url: node.url,
+    state: pullState(node.state),
+    draft: node.isDraft,
+    headSha: node.headRefOid,
+    headRef: node.headRefName,
+    ...(node.mergedAt !== null ? { mergedAt: node.mergedAt } : {}),
+    author: node.author?.login ?? "",
+    baseRef: node.baseRefName,
+    defaultBranch: node.repository.defaultBranchRef?.name ?? "",
+  };
 }
 
 function toPull(node: GqlPull): LinkedPull {
@@ -168,12 +225,7 @@ function toPull(node: GqlPull): LinkedPull {
   const rollup = head?.oid === node.headRefOid ? head.statusCheckRollup : undefined;
   const checks = head?.oid === node.headRefOid ? rollupChecks(rollup, botReviewTimesAt(reviews, node.headRefOid)) : "pending";
   return {
-    ref: changeFromParts(refFromNameWithOwner(node.repository.nameWithOwner, node.number)),
-    url: node.url,
-    state: pullState(node.state),
-    draft: node.isDraft,
-    headSha: node.headRefOid,
-    headRef: node.headRefName,
+    ...toListed(node),
     checks,
     ...(checks === "success" && rollup?.state === "FAILURE" ? { cancelledRunSetAside: true as const } : {}),
     mergeState: oneOf(MERGE_STATES, node.mergeStateStatus.toLowerCase(), "unknown"),
@@ -181,11 +233,7 @@ function toPull(node: GqlPull): LinkedPull {
     approvedAtHead:
       reviews.some((r) => r?.state === "APPROVED" && r.commit?.oid === node.headRefOid) &&
       !reviews.some((r) => r?.state === "CHANGES_REQUESTED"),
-    ...(node.mergedAt !== null ? { mergedAt: node.mergedAt } : {}),
-    author,
     closesCount: node.closingIssuesReferences?.totalCount ?? 0,
-    baseRef: node.baseRefName,
-    defaultBranch: node.repository.defaultBranchRef?.name ?? "",
     conflicting: node.mergeable === "CONFLICTING",
     // Statuses on another commit than the head say nothing about the head.
     statuses:

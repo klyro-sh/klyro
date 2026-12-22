@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
-import type { CheckRunSummary, CiRun, FindingThreadsRead, LinkedPull, ReviewDecision } from "../codehost/codehost.js";
+import type { CheckRunSummary, CiRun, FindingThreadsRead, LinkedPull, ListedChange, ReviewDecision } from "../codehost/codehost.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity } from "../sessions/activity.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
@@ -133,7 +133,14 @@ export const MACOS_WAIT_MS = 60 * 60_000;
 
 /** The GitHub calls the clerk makes for PRs; tests pass a fake. */
 export interface PullHost {
-  linked(ticket: TicketRef): Promise<LinkedPull[]>;
+  /**
+   * The PRs that close a ticket, open ones first, each open one read live.
+   * `listed` is the ticket's own list from `list`; without it, the list is
+   * read too.
+   */
+  linked(ticket: TicketRef, listed?: readonly ListedChange[]): Promise<LinkedPull[]>;
+  /** Lists the PRs of many tickets in a few requests: one result per ticket, in order. Never rejects. Without it, each ticket's are listed alone. */
+  list?(tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<ListedChange[]>>>;
   merge(pull: ChangeRef, headSha: string): Promise<void>;
   closeIssue(ref: TicketRef): Promise<void>;
   /** The signed-in GitHub login. Klyro merges only PRs this login opened. */
@@ -333,6 +340,8 @@ export class Clerk {
       }
       const save = () => (this.deps.dryRun === true ? Promise.resolve() : this.deps.state.write(state, this.deps.clock.now()));
       const run = new TrackRun(this.deps, state, report, entry.ref, entry.switches, viewer, save);
+      const due = view.track.tickets.filter((t) => needsClerk(t) && (low === undefined || withPull.has(formatTicketRef(t.ref).toLowerCase())));
+      const listed = await this.listPulls(due);
       for (const ticket of view.track.tickets) {
         if (!needsClerk(ticket)) continue;
         if (low !== undefined && !withPull.has(formatTicketRef(ticket.ref).toLowerCase())) {
@@ -342,7 +351,7 @@ export class Clerk {
         }
         try {
           const worker = workers.find((w) => sameTicket(parseTicketRef(w.record.ref), ticket.ref));
-          await run.ticket(ticket, worker !== undefined, worker?.activity?.state, worker?.record.name);
+          await run.ticket(ticket, worker !== undefined, worker?.activity?.state, worker?.record.name, listed.get(ticketIdentity(ticket.ref)));
         } catch (error) {
           report.notes.push(`${formatTicketRef(ticket.ref)}: ${(error as Error).message}`);
           readAll = false;
@@ -399,6 +408,22 @@ export class Clerk {
     }
     if (this.deps.dryRun !== true) await this.deps.state.write(state, this.deps.clock.now());
     return report;
+  }
+
+  /**
+   * Which PRs close each ticket, by `ticketIdentity`, in a few requests for
+   * all of them. A ticket whose list could not be read is left out, so its
+   * own read lists it again and says why it fails.
+   */
+  private async listPulls(tickets: readonly Ticket[]): Promise<Map<string, ListedChange[]>> {
+    const lists = new Map<string, ListedChange[]>();
+    if (this.deps.pulls.list === undefined || tickets.length === 0) return lists;
+    const results = await this.deps.pulls.list(tickets.map((t) => t.ref));
+    for (const [i, ticket] of tickets.entries()) {
+      const result = results[i];
+      if (result?.status === "fulfilled") lists.set(ticketIdentity(ticket.ref), result.value);
+    }
+    return lists;
   }
 
   /**
@@ -749,8 +774,8 @@ export class TrackRun {
     }
   }
 
-  /** `workerActivity` is the live worker's activity state, when its hooks recorded one; `workerName` its session name. */
-  async ticket(ticket: Ticket, workerLive: boolean, workerActivity?: string, workerName?: string): Promise<void> {
+  /** `workerActivity` is the live worker's activity state, when its hooks recorded one; `workerName` its session name; `listed` its PRs as this run listed them. */
+  async ticket(ticket: Ticket, workerLive: boolean, workerActivity?: string, workerName?: string, listed?: readonly ListedChange[]): Promise<void> {
     const t = formatTicketRef(ticket.ref);
     // An acceptance question counts only while its ticket is in review.
     if (!ticket.closed && ticket.status !== "review") await this.accepts.withdraw(ticket, undefined, `${t} left review`);
@@ -760,7 +785,7 @@ export class TrackRun {
     // A ticket held for any other reason is the owner's or the manager's; leave it.
     if (ticket.status === "held" && !clerkHeld) return;
 
-    const linked = await this.deps.pulls.linked(ticket.ref);
+    const linked = await this.deps.pulls.linked(ticket.ref, listed);
     // Anyone can write "Closes owner/repo#n" in a PR, even in another repo.
     // Only the owner's own PRs speak for a ticket; the rest are ignored.
     const pulls = linked.filter((p) => p.author.toLowerCase() === this.viewer.toLowerCase());

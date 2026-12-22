@@ -190,9 +190,10 @@ async function world(
       sessions: sessionHost,
       events,
       pulls: {
-        linked: async (t) => {
+        list: (tickets) => fetchLinkedChanges(client, tickets),
+        linked: async (t, listed) => {
           if (clerkFail.linked !== undefined) throw clerkFail.linked;
-          return fetchLinkedPulls(client, t, options.checksApp !== undefined ? { checksApp: options.checksApp } : {});
+          return fetchLinkedPulls(client, t, { ...(options.checksApp !== undefined ? { checksApp: options.checksApp } : {}), ...(listed !== undefined ? { listed } : {}) });
         },
         merge: async (p, sha) => {
           if (clerkFail.merge !== undefined) throw clerkFail.merge;
@@ -4700,7 +4701,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       for (const options of [undefined, {}, { checksApp: null }]) {
         const [pull] = await fetchLinkedPulls(client, parseTicketRef("o/r#2"), options);
         const request = gh.requests.at(-1);
-        expect(request?.operation).toBe("KlyroLinkedPulls");
+        expect(request?.operation).toBe("KlyroPullDetails");
         expect(request?.variables).toMatchObject({ withChecks: false, checksApp: null });
         expect(pull?.checkRuns).toEqual([]);
       }
@@ -4742,7 +4743,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
         await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(clock.now()));
         const clerk = await createClerk({ env: { GITHUB_TOKEN: "t" }, paths, run: fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run, github: { fetch: gh.fetch, throttle: false }, clock });
         await clerk.run();
-        const linked = gh.requests.filter((r) => r.operation === "KlyroLinkedPulls");
+        const linked = gh.requests.filter((r) => r.operation === "KlyroPullDetails");
         expect(linked.length).toBeGreaterThan(0);
         for (const request of linked) expect(request.variables).toMatchObject(expected);
       }
@@ -4763,8 +4764,8 @@ describe("check runs from the owner's Klyro GitHub App", () => {
         }
         await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(clock.now()));
         const fetch: typeof gh.fetch = async (input, init) => {
-          // One ticket's linked PR read fails, as a GitHub error would.
-          if (options.failOn !== undefined && typeof init?.body === "string" && init.body.includes("KlyroLinkedPulls") && init.body.includes(`"number":${options.failOn}`)) {
+          // One ticket's PR read fails, as a GitHub error would.
+          if (options.failOn !== undefined && typeof init?.body === "string" && init.body.includes("KlyroPullDetails") && init.body.includes(`"number":${10 + options.failOn}`)) {
             return new Response(JSON.stringify({ data: null, errors: [{ message: "Something went wrong" }] }), { status: 200, headers: { "content-type": "application/json" } });
           }
           return gh.fetch(input, init);
@@ -4781,7 +4782,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       it("keeps one file per open ticket it read", async () => {
         const { gh, paths, clock, clerk } = await built([2, 3]);
         await clerk.run();
-        expect(gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").length).toBeGreaterThanOrEqual(2);
+        expect(gh.requests.filter((r) => r.operation === "KlyroPullDetails").length).toBeGreaterThanOrEqual(2);
         expect(await files(paths.cacheDir)).toHaveLength(2);
         expect(await cached(paths.cacheDir, 2, clock.now())).toEqual([expect.objectContaining({ ref: parseChangeRef("o/r#12"), state: "open", author: "owner", headRef: "klyro/12", baseRef: "main" })]);
         expect(await cached(paths.cacheDir, 3, clock.now())).toEqual([expect.objectContaining({ ref: parseChangeRef("o/r#13") })]);
@@ -4797,7 +4798,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       it("writes nothing on a dry run, though it reads each ticket's PRs", async () => {
         const { gh, paths, clerk } = await built([2, 3], { dryRun: true });
         await clerk.run();
-        expect(gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").length).toBeGreaterThanOrEqual(2);
+        expect(gh.requests.filter((r) => r.operation === "KlyroPullDetails").length).toBeGreaterThanOrEqual(2);
         expect(await files(paths.cacheDir)).toEqual([]);
       });
 
@@ -5418,6 +5419,70 @@ describe("clerk: carry-on lines and the nudge", () => {
   });
 });
 
+/** The numbers of the tickets whose PRs were listed, in order. */
+function listedTickets(gh: FakeGitHub): unknown[] {
+  return gh.requests
+    .filter((r) => r.operation === "KlyroLinkedChanges")
+    .flatMap((r) => Object.entries(r.variables ?? {}).filter(([name]) => name.startsWith("number")).map(([, n]) => n));
+}
+
+describe("the clerk's PR reads", () => {
+  const reads = (gh: FakeGitHub, operation: string) => gh.requests.filter((r) => r.operation === operation);
+
+  it("lists all tickets' PRs in one request and reads in full only the open ones", async () => {
+    const w = await world(
+      { "o/r#2": ["klyro:review"], "o/r#3": ["klyro:working"], "o/r#4": ["klyro:review"], "o/r#5": ["klyro:review"], "o/r#6": ["klyro:ready"] },
+      { readyFloor: "0" },
+    );
+    w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "PENDING" });
+    w.gh.addPull("o/r#11", { closes: ["o/r#4"], state: "CLOSED" });
+    w.gh.addPull("o/r#12", { closes: ["o/r#5"], state: "MERGED" });
+    w.gh.requests.length = 0;
+    await w.clerk().run();
+    expect(reads(w.gh, "KlyroLinkedChanges")).toHaveLength(1);
+    expect(reads(w.gh, "KlyroPullDetails").map((r) => r.variables?.number)).toEqual([10]);
+    const { tickets } = await w.state.read();
+    expect(tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+    expect(w.gh.issue("o/r#5").labels).toEqual(["klyro:done"]);
+  });
+
+  it("lists a ticket again on its own when the shared list could not read it", async () => {
+    const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:review"] }, { readyFloor: "0" });
+    w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "PENDING" });
+    w.gh.addPull("o/r#11", { closes: ["o/r#3"], checks: "PENDING" });
+    w.gh.failBatched.set("o/r#3", "Something went wrong");
+    w.gh.requests.length = 0;
+    const report = await w.clerk().run();
+    expect(listedTickets(w.gh)).toEqual([2, 3, 3]);
+    expect(report.notes).toContain("o/r#3: Something went wrong");
+    expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+  });
+
+  it("merges on the live read of the PR, not on the list", async () => {
+    const gh = new FakeGitHub();
+    gh.addIssue("o/r#2");
+    gh.addIssue("o/r#3");
+    const pull = gh.addPull("o/r#10", { closes: ["o/r#2"] });
+    const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
+    const ticket = parseTicketRef("o/r#2");
+    const [list] = await fetchLinkedChanges(client, [ticket]);
+    if (list?.status !== "fulfilled") throw new Error("not listed");
+    const read = async () => fetchLinkedPulls(client, ticket, { listed: list.value });
+
+    pull.headRefOid = "e".repeat(40);
+    expect(await read()).toMatchObject([{ state: "open", headSha: "e".repeat(40), approvedAtHead: false }]);
+    pull.state = "MERGED";
+    expect((await read()).map((p) => p.state)).toEqual(["merged"]);
+    // Its body now closes another ticket: it no longer speaks for this one.
+    pull.state = "OPEN";
+    pull.closes = ["o/r#3"];
+    expect(await read()).toEqual([]);
+    // One that closes several is kept: the clerk never merges it, and says so.
+    pull.closes = ["o/r#3", "o/r#2"];
+    expect(await read()).toMatchObject([{ closesCount: 2 }]);
+  });
+});
+
 describe("the budget guard", () => {
   /** Writes a client line that says graphql is at 999/5000 until 30 minutes from now. */
   const lowBudget = (w: { dir: string; clock: FakeClock }): number => {
@@ -5487,8 +5552,9 @@ describe("the budget guard", () => {
       const reset = lowBudget(w);
       w.gh.requests.length = 0;
       const report = await w.clerk().run();
-      const linked = w.gh.requests.filter((r) => r.operation === "KlyroLinkedPulls");
-      expect(linked.map((r) => r.variables?.number)).toEqual([2]);
+      const linked = w.gh.requests.filter((r) => r.operation === "KlyroPullDetails");
+      expect(linked.map((r) => r.variables?.number)).toEqual([10]);
+      expect(listedTickets(w.gh)).toEqual([2]);
       expect(report.notes).toContain(`GitHub's graphql budget is below 20% until ${new Date(reset * 1000).toISOString().slice(11, 16)} UTC: read only tickets with an open PR`);
       expect((await w.state.read()).gateMissingSince["o/r#11#review"]).toEqual({ head: HEAD, since: expect.any(Number) });
       expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
@@ -5518,7 +5584,7 @@ describe("the budget guard", () => {
       w.gh.issue("o/r#2").labels = ["klyro:review"];
       w.gh.requests.length = 0;
       await w.clerk().run();
-      expect(w.gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").map((r) => r.variables?.number)).toEqual([2]);
+      expect(listedTickets(w.gh)).toEqual([2]);
     });
 
     it("drops the PR of a ticket it read in full, a clerk hold included, once that PR is closed", async () => {
@@ -5534,7 +5600,7 @@ describe("the budget guard", () => {
       lowBudget(w);
       w.gh.requests.length = 0;
       await w.clerk().run();
-      expect(w.gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").map((r) => r.variables?.number)).toEqual([2]);
+      expect(listedTickets(w.gh)).toEqual([2]);
       expect((await w.state.read()).tickets["o/r#2"]?.pull).toBeUndefined();
     });
 

@@ -38,11 +38,27 @@
   {
     "method": "POST",
     "path": "/graphql",
-    "operation": "KlyroLinkedPulls",
+    "operation": "KlyroLinkedChanges",
+    "variables": {
+      "owner0": "Zed",
+      "repo0": "App",
+      "number0": 10,
+      "owner1": "Zed",
+      "repo1": "App",
+      "number1": 12,
+      "owner2": "Zed",
+      "repo2": "App",
+      "number2": 13
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroPullDetails",
     "variables": {
       "owner": "Zed",
       "repo": "App",
-      "number": 10,
+      "number": 21,
       "withChecks": false,
       "checksApp": null
     }
@@ -50,11 +66,23 @@
   {
     "method": "POST",
     "path": "/graphql",
-    "operation": "KlyroLinkedPulls",
+    "operation": "KlyroPullDetails",
     "variables": {
       "owner": "Zed",
       "repo": "App",
-      "number": 12,
+      "number": 20,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroPullDetails",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 22,
       "withChecks": false,
       "checksApp": null
     }
@@ -68,11 +96,11 @@
   {
     "method": "POST",
     "path": "/graphql",
-    "operation": "KlyroLinkedPulls",
+    "operation": "KlyroPullDetails",
     "variables": {
       "owner": "Zed",
       "repo": "App",
-      "number": 13,
+      "number": 23,
       "withChecks": false,
       "checksApp": null
     }
@@ -96,11 +124,39 @@
   {
     "method": "POST",
     "path": "/graphql",
-    "operation": "KlyroLinkedPulls",
+    "operation": "KlyroLinkedChanges",
+    "variables": {
+      "owner0": "Zed",
+      "repo0": "App",
+      "number0": 10,
+      "owner1": "Zed",
+      "repo1": "App",
+      "number1": 12,
+      "owner2": "Zed",
+      "repo2": "App",
+      "number2": 13
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroPullDetails",
     "variables": {
       "owner": "Zed",
       "repo": "App",
-      "number": 10,
+      "number": 21,
+      "withChecks": false,
+      "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroPullDetails",
+    "variables": {
+      "owner": "Zed",
+      "repo": "App",
+      "number": 20,
       "withChecks": false,
       "checksApp": null
     }
@@ -246,11 +302,11 @@
   {
     "method": "POST",
     "path": "/graphql",
-    "operation": "KlyroLinkedPulls",
+    "operation": "KlyroPullDetails",
     "variables": {
       "owner": "Zed",
       "repo": "App",
-      "number": 12,
+      "number": 22,
       "withChecks": false,
       "checksApp": null
     }
@@ -258,11 +314,11 @@
   {
     "method": "POST",
     "path": "/graphql",
-    "operation": "KlyroLinkedPulls",
+    "operation": "KlyroPullDetails",
     "variables": {
       "owner": "Zed",
       "repo": "App",
-      "number": 13,
+      "number": 23,
       "withChecks": false,
       "checksApp": null
     }
@@ -326,11 +382,24 @@
   {
     "method": "POST",
     "path": "/graphql",
-    "operation": "KlyroLinkedPulls",
+    "operation": "KlyroLinkedChanges",
+    "variables": {
+      "owner0": "Zed",
+      "repo0": "App",
+      "number0": 12,
+      "owner1": "Zed",
+      "repo1": "App",
+      "number1": 13
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroPullDetails",
     "variables": {
       "owner": "Zed",
       "repo": "App",
-      "number": 12,
+      "number": 22,
       "withChecks": false,
       "checksApp": null
     }
@@ -338,11 +407,11 @@
   {
     "method": "POST",
     "path": "/graphql",
-    "operation": "KlyroLinkedPulls",
+    "operation": "KlyroPullDetails",
     "variables": {
       "owner": "Zed",
       "repo": "App",
-      "number": 13,
+      "number": 23,
       "withChecks": false,
       "checksApp": null
     }

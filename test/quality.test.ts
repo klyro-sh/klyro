@@ -917,7 +917,7 @@ describe("klyro check report", () => {
   }
 
   describe("with the clerk's read of the last 2 minutes", () => {
-    const linkedReads = (gh: FakeGitHub) => gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").length;
+    const linkedReads = (gh: FakeGitHub) => gh.requests.filter((r) => r.operation === "KlyroPullDetails").length;
     const pullReads = (gh: FakeGitHub) => gh.requests.filter((r) => r.path?.startsWith("/repos/") === true && r.path.includes("/pulls")).map((r) => `${r.method} ${r.path}`);
     const security = async (w: Awaited<ReturnType<typeof world>>) => {
       await saveScan(w.paths.stateDir, scan(ALL_RAN));

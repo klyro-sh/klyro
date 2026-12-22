@@ -137,7 +137,7 @@ describe("batched reads", () => {
     expect(briefs[2]).toEqual({ status: "fulfilled", value: await fetchIssueBrief(client, ten) });
 
     const linked = await fetchLinkedChanges(client, [eleven, missing, ten]);
-    const single = (await fetchLinkedPulls(client, eleven)).map(({ ref, state, draft, author }) => ({ ref, state, draft, author }));
+    const single = (await fetchLinkedPulls(client, eleven)).map(({ ref, url, state, draft, headSha, headRef, mergedAt, author, baseRef, defaultBranch }) => ({ ref, url, state, draft, headSha, headRef, ...(mergedAt !== undefined ? { mergedAt } : {}), author, baseRef, defaultBranch }));
     expect(single.map((p) => p.state)).toEqual(["open", "open", "merged", "closed"]);
     expect(linked[0]).toEqual({ status: "fulfilled", value: single });
     expect(linked[1]?.status).toBe("rejected");
@@ -609,7 +609,7 @@ describe("klyro overlaps", () => {
     );
     const count = (operation: string) => gh.requests.filter((r) => r.operation === operation).length;
     expect([count("KlyroLinkedChanges"), count("KlyroIssueBriefs")]).toEqual([3, 3]);
-    expect([count("KlyroLinkedPulls"), count("KlyroIssueBrief")]).toEqual([0, 0]);
+    expect([count("KlyroPullDetails"), count("KlyroIssueBrief")]).toEqual([0, 0]);
   });
 
   it("prints JSON with every file", async () => {

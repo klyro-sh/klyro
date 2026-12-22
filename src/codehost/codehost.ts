@@ -230,6 +230,9 @@ export interface CiRun {
   readonly jobs: readonly CiJob[];
 }
 
+/** A change that closes a ticket as a list of them gives it: everything but its checks, reviews and threads. */
+export type ListedChange = Pick<LinkedPull, "ref" | "url" | "state" | "draft" | "headSha" | "headRef" | "mergedAt" | "author" | "baseRef" | "defaultBranch">;
+
 /** Which change closes a ticket, and whose it is: all that a check of many tickets needs. */
 export type LinkedChange = Pick<LinkedPull, "ref" | "state" | "draft" | "author">;
 
@@ -237,10 +240,16 @@ export interface CodeHost {
   readonly provider: ProviderId;
   /** The login Klyro writes with: the owner. Only changes it opened and statuses it set count. */
   owner(): Promise<string>;
-  /** Changes that close the ticket on merge, open ones first; with checksApp, that App's check runs on each head. */
-  changesClosing(ticket: TicketRef, options?: { checksApp?: number | null }): Promise<LinkedPull[]>;
-  /** The changes `changesClosing` lists, for many tickets in few requests: one result per ticket, in order. Never rejects. */
-  changesClosingEach(tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<LinkedChange[]>>>;
+  /**
+   * Changes that close the ticket on merge, open ones first; with checksApp,
+   * that App's check runs on each open one's head. Only an open change's
+   * checks, reviews and threads are read, live; a closed or merged one's are
+   * empty. `listed` is this ticket's result of `changesClosingEach`, when the
+   * caller has it, and saves the list read.
+   */
+  changesClosing(ticket: TicketRef, options?: { checksApp?: number | null; listed?: readonly ListedChange[] }): Promise<LinkedPull[]>;
+  /** The changes `changesClosing` would list, for many tickets in few requests: one result per ticket, in order. Never rejects. */
+  changesClosingEach(tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<ListedChange[]>>>;
   readChange(change: ChangeRef): Promise<ChangeRead>;
   changeFiles(change: ChangeRef): Promise<PullFile[]>;
   readReview(change: ChangeRef): Promise<ReviewSnapshot>;
