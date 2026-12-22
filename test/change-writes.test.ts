@@ -418,8 +418,9 @@ describe("what klyro change open refuses before any sign-in or request", () => {
     ["one inside an HTML comment that spans lines", "<!--\nCloses o/r#2\n-->\n"],
     ["one after 4 spaces", "Adds y.\n\n    Closes o/r#2\n"],
     ["one that holds more text", "Closes o/r#2 and more\n"],
+    ["one after an open comment mark in inline code", "Handle `<!--`.\n\nCloses o/r#2\n"],
   ])("a body with %s", async (_, body) => {
-    await refusedEarly({}, withBody(body), 'no line that holds only "Closes o/r#2"');
+    await refusedEarly({}, withBody(body), 'no line that holds only "Closes o/r#2" outside code and with no open <!-- before it');
   });
 
   it.each([
@@ -440,8 +441,12 @@ describe("hasClosingLine", () => {
     ["in a comment that starts later in a line", "a <!-- b\nCloses o/r#2\n-->", false],
     ["in a comment that starts where another ends", "<!-- a\n--> <!-- b\nCloses o/r#2\n-->", false],
     ["in a fence that a later comment mark precedes", "a <!-- b\n```\n-->\nCloses o/r#2\n```", false],
-    ["after a paragraph that only names the comment mark", "Handle `<!--` in titles.\n\nCloses o/r#2", true],
-    ["after a blank line in a comment that starts where another ends", "<!-- a\n--> <!-- b\n\nCloses o/r#2\n-->", false],
+    ["after a comment that starts later in a line and ends", "a <!-- b\nc --> d\nCloses o/r#2", true],
+    ["before a paragraph that names the comment mark", "Closes o/r#2\n\nHandle `<!--` in titles.", true],
+    ["after a paragraph that names the comment mark, which may open a comment", "Handle `<!--` in titles.\n\nCloses o/r#2", false],
+    ["after a blank line in a list item's comment", "- <!-- a\n\n  Closes o/r#2\n  -->", false],
+    ["after a blank line in a comment that follows a tag", "<details><!-- a\n\nCloses o/r#2\n-->", false],
+    ["after a blank line in a comment that starts where another ends", "<!-- a\n--> <!-- b\nx <!-- y\n\nCloses o/r#2\n-->", false],
     ["in a comment that never ends", "<!-- a\nCloses o/r#2", false],
     ["in a tilde fence", "~~~\n```\nCloses o/r#2\n~~~", false],
     ["after a tab", "\tCloses o/r#2", false],

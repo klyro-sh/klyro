@@ -49,7 +49,9 @@ export function checkBody(body: string, file: string, ticket: TicketRef): void {
   const other = closingReferences(body, ticket).find((ref) => !sameTicket(ref, ticket));
   if (other !== undefined) throw new Refusal(`${file} also closes ${formatTicketRef(other)}, and a PR closes only its own ticket; reword that text`);
   if (!hasClosingLine(body, ticket)) {
-    throw new Refusal(`${file} has no line that holds only "Closes ${name}", outside code and HTML comments; add it after a blank line`);
+    throw new Refusal(
+      `${file} has no line that holds only "Closes ${name}" outside code and with no open <!-- before it (one in inline code counts too); put that line at the top of the file`,
+    );
   }
 }
 

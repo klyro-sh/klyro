@@ -52,29 +52,30 @@ export function closingReferences(text: string, at: TicketRef): TicketRef[] {
  *
  * A comment that starts its line hides whole lines, up to the one that holds
  * `-->`, and a fence inside it is no fence. One that starts later in a line
- * hides what follows it, up to `-->` or the end of its paragraph, but a fence
- * there is still a fence. One that starts after another's `-->` is raw HTML,
- * which a blank line does not end.
+ * hides what follows it up to `-->`, but a fence there is still a fence.
+ * GitHub ends some of those sooner, or reads no comment there (inline code);
+ * telling them apart needs a whole Markdown parser, and accepting a line
+ * GitHub ignores leaves a pull request linked to no ticket. So any open mark
+ * hides the line, and the caller's refusal says so.
  */
 export function hasClosingLine(body: string, ticket: TicketRef): boolean {
   const wanted = `closes ${formatTicketRef(ticket)}`.toLowerCase();
   const fences = new Fences();
   let block = false;
-  let inline: "none" | "paragraph" | "raw" = "none";
+  let inline = false;
   const leavesOpen = (line: string) => line.lastIndexOf("<!--") > line.lastIndexOf("-->");
   for (const line of body.split(/\r\n|\r|\n/)) {
     if (!block && !fences.open && /^ {0,3}<!--/.test(line)) block = true;
     if (block) {
       if (line.includes("-->")) {
         block = false;
-        inline = leavesOpen(line) ? "raw" : "none";
+        inline = leavesOpen(line);
       }
       continue;
     }
     if (fences.step(line)) continue;
-    if (inline === "paragraph" && line.trim() === "") inline = "none";
-    if (inline === "none" && /^ {0,3}\S/.test(line) && line.trim().toLowerCase() === wanted) return true;
-    if (line.includes("<!--") || line.includes("-->")) inline = leavesOpen(line) ? "paragraph" : "none";
+    if (!inline && /^ {0,3}\S/.test(line) && line.trim().toLowerCase() === wanted) return true;
+    if (line.includes("<!--") || line.includes("-->")) inline = leavesOpen(line);
   }
   return false;
 }
