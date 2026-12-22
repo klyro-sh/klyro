@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { configSchema, getConfigValue, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, parseConfig, type RawConfig, runtimeEntries } from "../config.js";
 import { configRuntimeOf, inboxBlindPickRuntime, type RuntimeOf, sessionRoleRuntime } from "../runtimes/catalog.js";
+import { DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.js";
 import type { FindingStore, LoggedFinding } from "../findings.js";
@@ -595,22 +596,24 @@ export function configFields(config: KlyroConfig, raw: RawConfig, runtimeOf: Run
 }
 
 /**
- * The built-in runtime's settings, which lie under the `runtimes` record, so
- * the schema walk does not reach them. Each shows the value in use, whichever
- * key sets it: its own, else the old key it replaced, else the default.
+ * The built-in runtime's settings, every one its entry's schema has but the
+ * `kind`: they lie under the `runtimes` record, so the schema walk does not
+ * reach them. Each shows the value in use, whichever key sets it: its own,
+ * else the old key it replaced, else the default.
  */
 function defaultRuntimeFields(runtimes: JsonSchema, config: KlyroConfig, raw: RawConfig): ConfigField[] {
   const entry = typeof runtimes.additionalProperties === "object" ? (runtimes.additionalProperties.properties ?? {}) : {};
   const used = runtimeEntries(config);
   const defaults = runtimeEntries(parseConfig({}));
-  return Object.entries(LEGACY_RUNTIME_KEYS).map(([old, key]) => {
-    const path = key.split(".");
-    const [, id = "", setting = ""] = path;
-    const schema = entry[setting];
-    if (schema === undefined) throw new Error(`${key} is not in the config schema`);
-    const valueIn = (entries: typeof used): unknown => entries[id]?.[setting as keyof (typeof entries)[string]];
-    return field(key, path, schema, { value: valueIn(used), default: valueIn(defaults), set: isSet(raw, path) || isSet(raw, old.split(".")) });
-  });
+  return Object.entries(entry)
+    .filter(([setting]) => setting !== "kind")
+    .map(([setting, schema]) => {
+      const path = ["runtimes", DEFAULT_RUNTIME_ID, setting];
+      const key = path.join(".");
+      const old = Object.entries(LEGACY_RUNTIME_KEYS).find(([, replacement]) => replacement === key)?.[0];
+      const valueIn = (entries: typeof used): unknown => entries[DEFAULT_RUNTIME_ID]?.[setting as keyof (typeof entries)[string]];
+      return field(key, path, schema, { value: valueIn(used), default: valueIn(defaults), set: isSet(raw, path) || (old !== undefined && isSet(raw, old.split("."))) });
+    });
 }
 
 /**
