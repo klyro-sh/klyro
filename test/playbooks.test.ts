@@ -3,8 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
-import { CHANGE_READ_COMMANDS } from "../src/plugin/hooks.js";
-import { commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
+import { CHANGE_READ_COMMANDS, commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { type BudgetLoader, GUARD_HOOKS, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService } from "../src/sessions/service.js";
@@ -1072,7 +1071,7 @@ describe("guardBash", () => {
 
   describe("the shell in klyro change view, klyro change checks and klyro change list", () => {
     const REASON =
-      "Run klyro change view, klyro change checks or klyro change list on its own, with a plain owner/repo#n and --json: it runs outside the sandbox, so the shell must find nothing to run.";
+      "Run klyro change view, klyro change checks or klyro change list on its own, with a plain owner/repo#n and, if you want it, --json: it runs outside the sandbox, so the shell must find nothing to run.";
 
     it("lists the three commands in one place", () => {
       expect(CHANGE_READ_COMMANDS).toEqual(["change view", "change checks", "change list"]);

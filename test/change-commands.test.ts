@@ -205,6 +205,14 @@ describe("readChangeChecks", () => {
     await expect(readChangeChecks(client, PR)).rejects.toThrow("GitHub has no pull request o/r#10");
   });
 
+  it.each([
+    ["no commits", { repository: { pullRequest: { headRefOid: HEAD } } }],
+    ["a check of a kind it does not know", checksAnswer(rollup([{ __typename: "Other", name: "x" }]))],
+    ["no repository field", {}],
+  ])("names the pull request when GitHub's answer has %s", async (_case, answer) => {
+    await expect(readChangeChecks(stubClient(answer).client, PR)).rejects.toThrow("GitHub answered the checks read of o/r#10 in an unexpected shape");
+  });
+
   it("is what the code host answers with", async () => {
     const { client } = stubClient(checksAnswer(MIXED));
     expect(await codeHostFor(createCodeHosts(client), PR).changeChecks(PR)).toEqual(await readChangeChecks(client, PR));

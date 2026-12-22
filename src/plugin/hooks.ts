@@ -377,15 +377,19 @@ function unquoted(noHeredocs: string): string {
 
 /** Leading `VAR=value` assignments, then the program. */
 const START = String.raw`^(?:\S+=\S*\s+)*`;
+/** Finds one of these klyro subcommands anywhere in withoutQuoted's output, never as part of a longer word or a quoted text. */
+function klyroCall(commands: readonly string[]): RegExp {
+  return new RegExp(
+    String.raw`(?<![A-Za-z0-9_\-./\u00b7])klyro\s+(?:${commands.map((c) => c.split(" ").join(String.raw`\s+`)).join("|")})(?![A-Za-z0-9_-])`,
+  );
+}
 /**
  * The klyro subcommands that take free text from a worker and run outside its
  * sandbox. A new one is added here, and the guard checks it like the others.
  */
 export const FREE_TEXT_COMMANDS: readonly string[] = ["finding add", "forget", "friction", "remember", "worker ask", "worker report"];
 /** One of them anywhere in the call (after `&`, `|`, `(` or `!` too), read from withoutQuoted's output. */
-const FREE_TEXT_CALL = new RegExp(
-  String.raw`(?<![A-Za-z0-9_\-./\u00b7])klyro\s+(?:${FREE_TEXT_COMMANDS.map((c) => c.split(" ").join(String.raw`\s+`)).join("|")})(?![A-Za-z0-9_-])`,
-);
+const FREE_TEXT_CALL = klyroCall(FREE_TEXT_COMMANDS);
 /** Command and process substitution, read from the whole call with its quotes: inside quotes too, as Claude Code keeps such a call in the sandbox. */
 const SHELL_EXPANSION = /`|\$\(|\$\{[\s|]|<\(|>\(|=\(/;
 /** What may stand outside single quotes in such a call: nothing the shell expands, splits or runs. */
@@ -400,14 +404,12 @@ const FREE_TEXT_REASON =
  */
 export const CHANGE_READ_COMMANDS: readonly string[] = ["change view", "change checks", "change list"];
 /** One of them anywhere in the call, found as FREE_TEXT_CALL finds its commands. */
-const CHANGE_READ_CALL = new RegExp(
-  String.raw`(?<![A-Za-z0-9_\-./\u00b7])klyro\s+(?:${CHANGE_READ_COMMANDS.map((c) => c.split(" ").join(String.raw`\s+`)).join("|")})(?![A-Za-z0-9_-])`,
-);
+const CHANGE_READ_CALL = klyroCall(CHANGE_READ_COMMANDS);
 /** The `#` of an unquoted `owner/repo#10`: inside a word, so the shell reads no comment there. */
 const REF_HASH = /(?<=[A-Za-z0-9_.-])#(?=[0-9])/g;
 const CHANGE_READ_NAMES = CHANGE_READ_COMMANDS.map((c) => `klyro ${c}`);
 const CHANGE_READ_REASON =
-  `Run ${CHANGE_READ_NAMES.slice(0, -1).join(", ")} or ${CHANGE_READ_NAMES.at(-1) ?? ""} on its own, with a plain owner/repo#n and --json: it runs outside the sandbox, so the shell must find nothing to run.`;
+  `Run ${CHANGE_READ_NAMES.slice(0, -1).join(", ")} or ${CHANGE_READ_NAMES.at(-1) ?? ""} on its own, with a plain owner/repo#n and, if you want it, --json: it runs outside the sandbox, so the shell must find nothing to run.`;
 
 /**
  * True when, read left to right, everything outside single quotes is a plain

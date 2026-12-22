@@ -20,7 +20,7 @@ import { type SessionServiceDeps, sessionSettingsJson, settingsBytes } from "../
  * klyro-sh/klyro#160 then added its three `klyro change` entries to
  * `worker-sandbox`, `symlink` and `extras` by hand.
  */
-const BASE_COMMIT_SHA256: Readonly<Record<string, string>> = {
+const PINNED_SHA256: Readonly<Record<string, string>> = {
   manager: "18786237e15f2bb6ae34892dbf7d2e6a34cefb7ba68d0b5242b428f273e3be6d",
   triage: "d60832955e3fd50c30ccd3f153b0c27fb570748960468e7752b00473a6ff729b",
   "worker-sandbox": "b780af79519776928ce2612476c2e4df0357618494c9d6400cacee4eb7d39605",
@@ -41,9 +41,9 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 const expected = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", "claude-settings", `${name}.json`), "utf8");
 
 /** Fails with the JSON diff when the bytes differ, then on the hash. */
-function matchesBaseCommit(name: string, settings: Record<string, unknown>): void {
+function matchesPinned(name: string, settings: Record<string, unknown>): void {
   const bytes = settingsBytes(settings);
-  const want = BASE_COMMIT_SHA256[name];
+  const want = PINNED_SHA256[name];
   // The fixture is the base commit's own output, plus klyro-sh/klyro#160's three entries by hand: its hash is the literal.
   expect(sha256(expected(name)), `${name} fixture`).toBe(want);
   expect(bytes, name).toBe(expected(name));
@@ -51,37 +51,37 @@ function matchesBaseCommit(name: string, settings: Record<string, unknown>): voi
 }
 
 describe("Claude Code's rendered settings", () => {
-  it("are the base commit's for a manager and the triage with the sandbox on: deny rules first, no sandbox block", async () => {
+  it("are the pinned ones for a manager and the triage with the sandbox on: deny rules first, no sandbox block", async () => {
     for (const role of ["manager", "triage"] as const) {
       const settings = await sessionSettingsJson(deps({}, host(true)), "s", role);
-      matchesBaseCommit(role, settings);
+      matchesPinned(role, settings);
       expect(Object.keys(settings)[0]).toBe("permissions");
       expect(settings).not.toHaveProperty("sandbox");
     }
   });
 
-  it("are the base commit's for a worker with the sandbox on and supported", async () => {
+  it("are the pinned ones for a worker with the sandbox on and supported", async () => {
     const settings = await sessionSettingsJson(deps({}, host(true)), "w", "worker");
-    matchesBaseCommit("worker-sandbox", settings);
+    matchesPinned("worker-sandbox", settings);
     expect(settings.sandbox).toMatchObject({ failIfUnavailable: true });
   });
 
-  it("are the base commit's for a guard-only worker where the sandbox cannot run", async () => {
+  it("are the pinned ones for a guard-only worker where the sandbox cannot run", async () => {
     const settings = await sessionSettingsJson(deps({ sessions: { sandbox: { whenUnavailable: "guard-only" } } }, host(false)), "w", "worker");
-    matchesBaseCommit("worker-guard-only", settings);
+    matchesPinned("worker-guard-only", settings);
   });
 
-  it("are the base commit's base-only settings with sessions.sandbox.enabled off, and with no sandbox host", async () => {
-    matchesBaseCommit("sandbox-off", await sessionSettingsJson(deps({ sessions: { sandbox: { enabled: false } } }, host(true)), "w", "worker"));
-    matchesBaseCommit("sandbox-off", await sessionSettingsJson(deps({}, undefined), "w", "worker"));
+  it("are the pinned base-only settings with sessions.sandbox.enabled off, and with no sandbox host", async () => {
+    matchesPinned("sandbox-off", await sessionSettingsJson(deps({ sessions: { sandbox: { enabled: false } } }, host(true)), "w", "worker"));
+    matchesPinned("sandbox-off", await sessionSettingsJson(deps({}, undefined), "w", "worker"));
   });
 
-  it("are the base commit's for a manager with Remote Control off and auto-compact at 40", async () => {
+  it("are the pinned ones for a manager with Remote Control off and auto-compact at 40", async () => {
     const config = { sessions: { manager: { remoteControl: "off", autoCompactPercent: 40 } } };
-    matchesBaseCommit("manager-remote-off", await sessionSettingsJson(deps(config, host(true)), "m", "manager"));
+    matchesPinned("manager-remote-off", await sessionSettingsJson(deps(config, host(true)), "m", "manager"));
   });
 
-  it("are the base commit's for a state folder behind a symlink", () => {
+  it("are the pinned ones for a state folder behind a symlink", () => {
     const policy = buildSecurityPolicy({
       role: "worker",
       stateDir,
@@ -94,12 +94,12 @@ describe("Claude Code's rendered settings", () => {
       autoCompactPercent: null,
       remoteControl: "owner",
     });
-    matchesBaseCommit("symlink", renderClaudeSettings(policy));
+    matchesPinned("symlink", renderClaudeSettings(policy));
   });
 
-  it("are the base commit's with hosts and folders the owner added", async () => {
+  it("are the pinned ones with hosts and folders the owner added", async () => {
     const config = { sessions: { network: { allow: ["example.com", "*.example.org"] }, sandbox: { writable: ["~/.cache/extra", "/opt/extra"] } } };
-    matchesBaseCommit("extras", await sessionSettingsJson(deps(config, host(true)), "w", "worker"));
+    matchesPinned("extras", await sessionSettingsJson(deps(config, host(true)), "w", "worker"));
   });
 
   it("refuse a policy with an OS sandbox and no deny rules, rather than drop the sandbox", () => {

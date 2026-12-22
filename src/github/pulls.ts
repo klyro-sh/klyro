@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { type ChangeRef, formatChangeRef, type TicketRef } from "../refs.js";
 import type { GitHubClient } from "./client.js";
 import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
@@ -491,27 +492,35 @@ query KlyroChangeChecks($owner: String!, $repo: String!, $number: Int!) {
   }
 }`;
 
-type GqlCheck =
-  | { __typename: "CheckRun"; name: string; status: string; conclusion: string | null; detailsUrl: string | null }
-  | { __typename: "StatusContext"; context: string; state: string; targetUrl: string | null };
+const checkSchema = z.discriminatedUnion("__typename", [
+  z.object({ __typename: z.literal("CheckRun"), name: z.string(), status: z.string(), conclusion: z.string().nullable(), detailsUrl: z.string().nullable() }),
+  z.object({ __typename: z.literal("StatusContext"), context: z.string(), state: z.string(), targetUrl: z.string().nullable() }),
+]);
 
-interface GqlChecks {
-  repository: {
-    pullRequest: {
-      headRefOid: string;
-      commits: {
-        nodes: Array<{ commit: { oid: string; statusCheckRollup: { contexts: { totalCount: number; nodes: Array<GqlCheck | null> | null } } | null } } | null> | null;
-      };
-    } | null;
-  } | null;
-}
+type GqlCheck = z.infer<typeof checkSchema>;
+
+const rollupSchema = z.object({ contexts: z.object({ totalCount: z.number(), nodes: z.array(checkSchema.nullable()).nullable() }) });
+
+const checksSchema = z.object({
+  repository: z
+    .object({
+      pullRequest: z
+        .object({
+          headRefOid: z.string(),
+          commits: z.object({ nodes: z.array(z.object({ commit: z.object({ oid: z.string(), statusCheckRollup: rollupSchema.nullable() }) }).nullable()).nullable() }),
+        })
+        .nullable(),
+    })
+    .nullable(),
+});
 
 const CHECK_ORDER = { failure: 0, pending: 1, success: 2, skipped: 3 } as const;
 
 /** Every check run and commit status on the PR's head, failures first, in one GraphQL read. */
 export async function readChangeChecks(client: GitHubClient, pr: ChangeRef): Promise<ChangeChecks> {
-  const data = await client.graphql<GqlChecks>(CHECKS_QUERY, { ...githubParts(pr) });
-  const pull = data.repository?.pullRequest;
+  const parsed = checksSchema.safeParse(await client.graphql<unknown>(CHECKS_QUERY, { ...githubParts(pr) }));
+  if (!parsed.success) throw new Error(`GitHub answered the checks read of ${formatChangeRef(pr)} in an unexpected shape`);
+  const pull = parsed.data.repository?.pullRequest;
   if (pull === null || pull === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pr)}`);
   const headSha = pull.headRefOid;
   const commit = pull.commits.nodes?.at(-1)?.commit;
