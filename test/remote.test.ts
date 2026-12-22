@@ -291,7 +291,7 @@ describe("remote server: what each route does", () => {
     const options = (await r.call("/api/v1/decisions/deploy/challenge", { body: { chosen: "disk", note: "go" } })).json();
     const signed = await r.call("/api/v1/decisions/deploy/answer", { body: { chosen: "disk", note: "go", digest: risky.decision.digest, assertion: r.phone.sign(options) } });
     expect(signed.status).toBe(200);
-    expect(signed.json()).toMatchObject({ settled: true, signature: { state: "signed" } });
+    expect(signed.json()).toMatchObject({ settled: true, gateSkipped: false, signature: { state: "signed" } });
     // `klyro decision verify` checks it again from the files.
     expect(await checkSignedAnswer(await r.inbox.store.get("deploy"), r.passkeys, r.remoteKeys)).toEqual({ state: "signed" });
     // Without the remote keys, the signature is not one Klyro knows.

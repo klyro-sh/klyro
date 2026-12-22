@@ -29,6 +29,16 @@ const BASE_COMMIT_SHA256: Readonly<Record<string, string>> = {
   extras: "335a494fd533de176c49e7c8a4be4dfd2a58c1380b5052419c641e5ff7c4d9ac",
 };
 
+/**
+ * Every `excludedCommands` entry added since that commit, each after the entry
+ * it follows. The fixtures stay the base commit's own output, so a new entry
+ * fails here until it is listed, and each one needs a security review.
+ */
+const ADDED_EXCLUDED: ReadonlyArray<readonly [after: string, added: string]> = [
+  ["gh issue list *", "gh issue create *"],
+  ["gh api repos/*", "gh api --paginate repos/*"],
+];
+
 const stateDir = "/klyro-test/state";
 const configDir = "/klyro-test/config";
 const host = (ok: boolean) => ({ configDir, support: async () => ({ ok, detail: ok ? "ok" : "no sandbox here" }) });
@@ -38,14 +48,22 @@ const deps = (raw: unknown, sandbox: ReturnType<typeof host> | undefined) =>
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const expected = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", "claude-settings", `${name}.json`), "utf8");
 
-/** Fails with the JSON diff when the bytes differ, then on the hash. */
+/** The fixture with ADDED_EXCLUDED put in, each after an entry the fixture must hold once; settings with no sandbox block hold none of them. */
+function withAdded(fixture: string): string {
+  if (!fixture.includes('"excludedCommands"')) return fixture;
+  return ADDED_EXCLUDED.reduce((text, [after, added]) => {
+    const line = `      "${after}",\n`;
+    const parts = text.split(line);
+    expect(parts, `"${after}" in excludedCommands`).toHaveLength(2);
+    return parts.join(`${line}      "${added}",\n`);
+  }, fixture);
+}
+
+/** Fails when the fixture is not the base commit's own, then with the JSON diff when the bytes differ from it plus ADDED_EXCLUDED. */
 function matchesBaseCommit(name: string, settings: Record<string, unknown>): void {
-  const bytes = settingsBytes(settings);
-  const want = BASE_COMMIT_SHA256[name];
   // The fixture is the base commit's own output: its hash is the literal.
-  expect(sha256(expected(name)), `${name} fixture`).toBe(want);
-  expect(bytes, name).toBe(expected(name));
-  expect(sha256(bytes), name).toBe(want);
+  expect(sha256(expected(name)), `${name} fixture`).toBe(BASE_COMMIT_SHA256[name]);
+  expect(settingsBytes(settings), name).toBe(withAdded(expected(name)));
 }
 
 describe("Claude Code's rendered settings", () => {

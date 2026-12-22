@@ -1,0 +1,436 @@
+import { cp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Command } from "commander";
+import { beforeEach, describe, expect, it } from "vitest";
+import { awayFile } from "../src/away.js";
+import { buildProgram } from "../src/cli.js";
+import { type HelperCommandDeps, registerHelperCommand } from "../src/commands/helper.js";
+import { parseConfig } from "../src/config.js";
+import { type RunOptions, type Runner, runProcess, type RunResult } from "../src/exec.js";
+import { callingSession, helperPaths, readOnlyHelper, runHelperAgent } from "../src/helper.js";
+import { runGuardHook } from "../src/plugin/guard-hook.js";
+import { pluginDir } from "../src/plugin/hooks.js";
+import { type KnownRuntime, resolveRuntime, type RuntimeCapability } from "../src/runtimes/index.js";
+import { activityFile } from "../src/sessions/activity.js";
+import { failuresFile } from "../src/sessions/failures.js";
+import type { SessionRecord } from "../src/sessions/registry.js";
+import { settingsFile } from "../src/sessions/sandbox.js";
+import { waitFile } from "../src/sessions/wait.js";
+import { fakeRunner, tempDir, tempPaths } from "./helpers.js";
+
+/** `klyro helper` (klyro-sh/klyro#270): a read-only helper agent as its own process, for a session Klyro started. */
+
+const HELPER = "klyro-brief-reviewer";
+const SECOND = { runtimes: { second: { kind: "claude-code", command: "claude-second" } } };
+const PROMPT = "Review this brief.\n";
+
+interface Call {
+  readonly program: string;
+  readonly args: readonly string[];
+  readonly options: RunOptions;
+}
+
+let home: string;
+let stateDir: string;
+let configDir: string;
+let plugin: string;
+let helperPlugin: string;
+let records: Record<"s1" | "w1", SessionRecord>;
+
+beforeEach(async () => {
+  home = await tempDir();
+  stateDir = join(home, ".local", "state", "klyro");
+  configDir = join(home, ".config", "klyro");
+  plugin = join(home, "clone", "plugin");
+  helperPlugin = join(stateDir, "role-plugin", "helper-0123");
+  await cp(join(pluginDir(), "agents"), join(plugin, "agents"), { recursive: true });
+  await writeFile(join(plugin, "agents", "klyro-gap.md"), "---\nname: klyro-gap\ntools: Read, , Grep\n---\nx\n");
+  await writeFile(join(plugin, "agents", "klyro-bare.md"), "---\nname: klyro-bare\n---\nx\n");
+  for (const file of ["bin.js", "node"]) await writeFile(join(home, "clone", file), "");
+  for (const dir of [helperPlugin, configDir]) await mkdir(dir, { recursive: true });
+  const record = (name: string, role: SessionRecord["role"], cwd: string): SessionRecord => ({ name, role, ref: `o/r#${name === "s1" ? 1 : 2}`, cwd, startedAt: "2026-12-10T12:00:00.000Z" });
+  records = {
+    s1: record("s1", "manager", join(stateDir, "managers", "o", "r", "1")),
+    w1: { ...record("w1", "worker", join(stateDir, "worktrees", "o", "r", "2")), track: "o/r#1" },
+  };
+  for (const { name, cwd } of Object.values(records)) {
+    await mkdir(cwd, { recursive: true });
+    await writeFile(join(cwd, "p.md"), PROMPT);
+    await mkdir(join(stateDir, "sessions", name), { recursive: true });
+    await writeFile(settingsFile(stateDir, name), "{}");
+  }
+});
+
+interface Setup {
+  readonly from?: "s1" | "w1";
+  readonly config?: Record<string, unknown>;
+  readonly env?: Record<string, string | undefined>;
+  readonly result?: Partial<RunResult>;
+  readonly over?: Partial<HelperCommandDeps>;
+  /** Text on standard input; undefined stands for a terminal. */
+  readonly stdin?: string;
+}
+
+/** Runs `klyro helper <args>` from a session's folder with a stubbed Runner. */
+async function helper(args: readonly string[], setup: Setup = {}) {
+  const from = setup.from ?? "s1";
+  const calls: Call[] = [];
+  const reads: number[] = [];
+  const codes: number[] = [];
+  let out = "";
+  let err = "";
+  const run: Runner = async (program, argv, options = {}) => {
+    calls.push({ program, args: argv, options });
+    return { code: 0, stdout: "the reply\n", stderr: "", ...setup.result };
+  };
+  const env: Record<string, string | undefined> = { PATH: "/bin:/opt/bin", HOME: home, KLYRO_SESSION: from, ...setup.env };
+  const program = new Command().exitOverride();
+  registerHelperCommand(program, {
+    run,
+    config: async () => parseConfig(setup.config ?? {}),
+    env,
+    home,
+    stateDir,
+    configDir,
+    pluginDir: plugin,
+    bin: join(home, "clone", "bin.js"),
+    node: join(home, "clone", "node"),
+    cwd: () => records[from].cwd,
+    sessions: { get: async (name) => Object.values(records).find((r) => r.name === name) },
+    buildPlugin: async () => helperPlugin,
+    stdin: {
+      isTTY: setup.stdin === undefined,
+      read: async (maxBytes) => {
+        reads.push(maxBytes);
+        return Buffer.from(setup.stdin ?? "").subarray(0, maxBytes);
+      },
+    },
+    onSignal: () => () => undefined,
+    out: (text) => (out += text),
+    err: (text) => (err += text),
+    exit: (code) => codes.push(code),
+    ...setup.over,
+  });
+  await program.parseAsync(["node", "klyro", "helper", ...args]);
+  return { calls, reads, codes, out, err };
+}
+
+/** The value after a flag in the one run's argv. */
+function flag(calls: readonly Call[], name: string): string | undefined {
+  expect(calls).toHaveLength(1);
+  const args = calls[0]?.args ?? [];
+  const at = args.indexOf(name);
+  return at === -1 ? undefined : args[at + 1];
+}
+
+const FILE = ["--file", "p.md"];
+
+describe("klyro helper", () => {
+  it("runs the helper once on the runtime asked for and prints its reply unchanged", async () => {
+    const ran = await helper([HELPER, "--runtime", "second", ...FILE], { config: SECOND, result: { stdout: "  \u001b[1mreply\n\n" } });
+    expect(ran).toMatchObject({ codes: [0], out: "  \u001b[1mreply\n\n", err: "" });
+    expect(ran.calls.map((c) => c.program)).toEqual(["claude-second"]);
+    expect(flag(ran.calls, "--tools")).toBe("Read,Grep,Glob");
+    expect(ran.calls[0]?.options).toMatchObject({ input: PROMPT, timeoutMs: 30 * 60_000 });
+  });
+
+  it("takes the calling session's runtime from its recorded role without --runtime", async () => {
+    expect((await helper([HELPER, ...FILE])).calls.map((c) => c.program)).toEqual(["claude"]);
+    const config = { ...SECOND, sessions: { worker: { runtime: "second" } } };
+    expect((await helper([HELPER, ...FILE], { from: "w1", config })).calls.map((c) => c.program)).toEqual(["claude-second"]);
+    expect((await helper([HELPER, ...FILE], { from: "s1", config })).calls.map((c) => c.program)).toEqual(["claude"]);
+  });
+
+  it("gives the helper its own text, then the owner's additions, without the frontmatter", async () => {
+    await mkdir(join(configDir, "prompts"));
+    await writeFile(join(configDir, "prompts", `${HELPER}.md`), "Check the numbers twice.\n");
+    const system = flag((await helper([HELPER, ...FILE])).calls, "--append-system-prompt") ?? "";
+    const body = (await readFile(join(plugin, "agents", `${HELPER}.md`), "utf8")).split("\n---\n").slice(1).join("\n---\n").trim();
+    expect(system.startsWith(body)).toBe(true);
+    expect(system.indexOf("Check the numbers twice.")).toBeGreaterThan(body.length);
+    expect(system).not.toContain("tools:");
+  });
+
+  it("uses the session's own settings file and folder, and only the helper plugin", async () => {
+    records.s1 = { ...records.s1, plugin: "/role/plugin" };
+    for (const from of ["s1", "w1"] as const) {
+      const { calls } = await helper([HELPER, ...FILE], { from });
+      expect(flag(calls, "--settings")).toBe(await realpath(settingsFile(stateDir, from)));
+      expect(flag(calls, "--plugin-dir")).toBe(await realpath(helperPlugin));
+      expect(calls[0]?.options.cwd).toBe(records[from].cwd);
+    }
+  });
+
+  it("takes the model from the config, else from the helper's file", async () => {
+    expect(flag((await helper([HELPER, ...FILE], { config: { sessions: { agents: { [HELPER]: "sonnet" } } } })).calls, "--model")).toBe("sonnet");
+    expect(flag((await helper([HELPER, ...FILE])).calls, "--model")).toBe("opus");
+  });
+
+  it("reads the same prompt from standard input", async () => {
+    const file = await helper([HELPER, ...FILE]);
+    const stdin = await helper([HELPER], { stdin: PROMPT });
+    expect(stdin.reads).toEqual([100_001]);
+    const plain = ({ calls }: typeof file) => calls.map(({ program, args, options: { signal: _signal, ...options } }) => ({ program, args, options }));
+    expect(plain(stdin)).toEqual(plain(file));
+    expect(stdin.codes).toEqual([0]);
+  });
+
+  it("builds the helper's environment from the session's record, not from the caller's", async () => {
+    const env = {
+      KLYRO_ROLE: "manager", KLYRO_ROOT: "/x", KLYRO_REF: "other", KLYRO_TRACK: "x/y#9", KLYRO_DEBUG: "1", TMPDIR: "/y", COMPOSE_PROJECT_NAME: "c", CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "x",
+      NODE_OPTIONS: "--require=/x.js", LD_PRELOAD: "/x.so", DYLD_INSERT_LIBRARIES: "/x.dylib", XDG_CONFIG_HOME: join(home, ".config"),
+      BASH_ENV: "/x.sh", ENV: "/x.sh", ZDOTDIR: "/x", SHELLOPTS: "noexec", BASHOPTS: "x", CDPATH: "/x", IFS: "x", "BASH_FUNC_node%%": "() { :; }",
+    };
+    const { calls } = await helper([HELPER, ...FILE], { from: "w1", env });
+    expect(calls[0]?.options.env).toEqual({
+      PATH: "/bin:/opt/bin", HOME: home, KLYRO_SESSION: "w1", KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2", KLYRO_ROOT: records.w1.cwd, KLYRO_TRACK: "o/r#1",
+      KLYRO_NODE: join(home, "clone", "node"), KLYRO_STATE_DIR: stateDir, KLYRO_CONFIG_DIR: configDir,
+    });
+    expect((await helper([HELPER, ...FILE], { from: "s1", env })).calls[0]?.options.env).not.toHaveProperty("KLYRO_TRACK");
+  });
+
+  it("exits 1 with the runtime's error when the run fails, and tries no other runtime", async () => {
+    const ran = await helper([HELPER, "--runtime", "second", ...FILE], { config: SECOND, result: { code: 1, stdout: "part", stderr: "x\nno credit\n" } });
+    expect(ran).toMatchObject({ codes: [1], out: "" });
+    expect(ran.err).toContain("claude-second exited 1: no credit");
+    expect(ran.calls).toHaveLength(1);
+  });
+
+  it("aborts the run and exits 1 on a signal", async () => {
+    let signalled = (): void => undefined;
+    let removed = 0;
+    let seen: AbortSignal | undefined;
+    let started = (): void => undefined;
+    const pending = new Promise<void>((done) => (started = done));
+    const run: Runner = (_program, _args, options) =>
+      new Promise((done) => {
+        seen = options?.signal;
+        seen?.addEventListener("abort", () => done({ code: 1, stdout: "", stderr: "aborted" }));
+        started();
+      });
+    const over = { run, onSignal: (handler: () => void) => { signalled = handler; return () => { removed += 1; }; } };
+    const ended = helper([HELPER, ...FILE], { over });
+    await pending;
+    expect(seen?.aborted).toBe(false);
+    signalled();
+    expect(await ended).toMatchObject({ codes: [1], out: "" });
+    expect(seen?.aborted).toBe(true);
+    expect(removed).toBe(1);
+  });
+
+  it("exits 1 on a signal while it still waits for the prompt, and starts nothing", async () => {
+    let signalled = (): void => undefined;
+    let reading = (): void => undefined;
+    const waiting = new Promise<void>((done) => (reading = done));
+    const over = {
+      onSignal: (handler: () => void) => { signalled = handler; return () => undefined; },
+      stdin: { isTTY: false, read: () => new Promise<Buffer>(() => reading()) },
+    };
+    const ended = helper([HELPER], { over });
+    await waiting;
+    signalled();
+    expect(await ended).toMatchObject({ codes: [1], calls: [] });
+  });
+
+  it("starts nothing when the signal comes during the last check before the start", async () => {
+    const stop = new AbortController();
+    const { run, calls } = fakeRunner(() => undefined);
+    const deps = {
+      run, config: parseConfig({}), env: { KLYRO_SESSION: "s1" }, home, stateDir, configDir, pluginDir: plugin,
+      bin: join(home, "clone", "bin.js"), node: join(home, "clone", "node"),
+      cwd: () => records.s1.cwd,
+      sessions: { get: async () => records.s1 },
+      buildPlugin: async () => { stop.abort(); return helperPlugin; },
+      signal: stop.signal,
+    };
+    const request = { helper: await readOnlyHelper(deps, HELPER), session: await callingSession(deps, HELPER), runtime: "claude-code", prompt: PROMPT };
+    await expect(runHelperAgent(deps, request)).rejects.toThrow(/abort/i);
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses an unknown helper before it reads the prompt", async () => {
+    const { reads, codes, err } = await helper(["klyro-nope"], { stdin: PROMPT });
+    expect(err).toMatch(/klyro-nope did not run: it is not a helper agent/);
+    expect({ reads, codes }).toEqual({ reads: [], codes: [1] });
+  });
+
+  it("looks the calling session up once", async () => {
+    const names: string[] = [];
+    const sessions = { get: async (name: string) => { names.push(name); return records.s1; } };
+    expect((await helper([HELPER, ...FILE], { over: { sessions } })).codes).toEqual([0]);
+    expect(names).toEqual(["s1"]);
+  });
+
+  it("leaves the calling session's own state unchanged", async () => {
+    const files = [awayFile(stateDir), activityFile(stateDir, "w1"), failuresFile(stateDir, "w1"), waitFile(stateDir, "w1")];
+    for (const file of files) await writeFile(file, `{"from":"${file}"}`);
+    const before = await Promise.all(files.map((f) => readFile(f)));
+    expect((await helper([HELPER, ...FILE], { from: "w1" })).codes).toEqual([0]);
+    expect(await Promise.all(files.map((f) => readFile(f)))).toEqual(before);
+  });
+
+  it("lists its options in its help", async () => {
+    const program = buildProgram({ env: {}, paths: await tempPaths(), run: fakeRunner(() => undefined).run, out: () => {}, fail: () => {}, interactive: async () => 0 });
+    const help = program.commands.find((c) => c.name() === "helper")?.helpInformation();
+    expect(help).toContain("--runtime <id>");
+    expect(help).toContain("--file <path>");
+  });
+});
+
+describe("klyro helper with the sandbox off", () => {
+  const config = { sessions: { sandbox: { enabled: false } } };
+
+  it("still runs with the helper plugin, whose guard keeps the helper in the session's folder", async () => {
+    expect(flag((await helper([HELPER, ...FILE], { from: "w1", config })).calls, "--plugin-dir")).toBe(await realpath(helperPlugin));
+    const { calls } = await helper([HELPER, ...FILE], { config });
+    expect(flag(calls, "--plugin-dir")).toBe(await realpath(helperPlugin));
+    const { env = {}, cwd = "" } = calls[0]?.options ?? {};
+    const read = (file_path: string) => runGuardHook("guard-helper", env, JSON.stringify({ tool_name: "Read", tool_input: { file_path }, cwd }), env.KLYRO_STATE_DIR ?? "", env.KLYRO_CONFIG_DIR ?? "");
+    for (const path of ["/etc/hosts", join(cwd, ".ssh", "id_rsa"), join(stateDir, "sessions.json"), join(configDir, "config.json")]) expect(await read(path), path).toMatch(/"permissionDecision":"deny"/);
+    expect(await read(join(cwd, "x.md"))).toBe("");
+  });
+
+  it("still refuses a worker's helper on a runtime without os-sandbox", async () => {
+    const { calls, err } = await helper([HELPER, ...FILE], { from: "w1", config, over: { resolve: lacking("os-sandbox") } });
+    expect(calls).toEqual([]);
+    expect(err).toContain("os-sandbox");
+  });
+});
+
+/** A runtime without one capability, or without `runHelper`. */
+function lacking(what: RuntimeCapability | "runHelper"): (config: ReturnType<typeof parseConfig>, id: string) => KnownRuntime {
+  return (config, id) => {
+    const { runHelper, ...runtime } = resolveRuntime(config, id);
+    const capabilities = new Set(runtime.capabilities);
+    if (what !== "runHelper") capabilities.delete(what);
+    return { ...runtime, capabilities, ...(what !== "runHelper" && runHelper !== undefined ? { runHelper } : {}) };
+  };
+}
+
+describe("klyro helper refuses, with nothing started", () => {
+  async function refused(args: readonly string[], names: string | RegExp, setup: Setup = {}) {
+    const ran = await helper(args, setup);
+    expect(ran.err).toMatch(names);
+    expect(ran).toMatchObject({ calls: [], codes: [1], out: "" });
+    return ran;
+  }
+
+  it("a helper that is not shipped, or not read-only", async () => {
+    await refused(["klyro-nope", ...FILE], /klyro-nope did not run: it is not a helper agent/);
+    await refused(["klyro-editor", ...FILE], /klyro-editor did not run: .*it has Bash, Edit, Write/);
+    await refused(["klyro-gap", ...FILE], /klyro-gap did not run: its tools line has an empty name/);
+    await refused(["klyro-bare", ...FILE], /klyro-bare did not run: its file names no tools/);
+  });
+
+  it("a runtime that is not configured, or lacks what a helper needs", async () => {
+    await refused([HELPER, "--runtime", "nope", ...FILE], /klyro-brief-reviewer did not run: the runtime nope is not configured/);
+    for (const what of ["runHelper", "tool-limits", "file-deny-rules", "pre-tool-hook"] as const) {
+      await refused([HELPER, ...FILE], new RegExp(`${HELPER} did not run: the runtime claude-code lacks ${what}\n`), { over: { resolve: lacking(what) } });
+    }
+  });
+
+  it("a worker's helper without os-sandbox, whatever the config or KLYRO_ROLE says", async () => {
+    const over = { resolve: lacking("os-sandbox") };
+    await refused([HELPER, ...FILE], /lacks os-sandbox/, { from: "w1", over });
+    await refused([HELPER, ...FILE], /lacks os-sandbox/, { from: "w1", over, config: { sessions: { sandbox: { whenUnavailable: "guard-only" } } } });
+    await refused([HELPER, ...FILE], /lacks os-sandbox/, { from: "w1", over, env: { KLYRO_ROLE: "manager" } });
+    // A manager's helper does not need it.
+    expect((await helper([HELPER, ...FILE], { over })).codes).toEqual([0]);
+  });
+
+  it("a caller that is not a session Klyro started", async () => {
+    await refused([HELPER, ...FILE], /KLYRO_SESSION is not set/, { env: { KLYRO_SESSION: undefined } });
+    await refused([HELPER, ...FILE], /KLYRO_SESSION is not a session name: \.\.\/x/, { env: { KLYRO_SESSION: "../x" } });
+    await mkdir(join(stateDir, "sessions", "ghost"));
+    await writeFile(settingsFile(stateDir, "ghost"), "{}");
+    await refused([HELPER, ...FILE], /KLYRO_SESSION names ghost/, { env: { KLYRO_SESSION: "ghost" } });
+  });
+
+  it("a session named from outside its folder", async () => {
+    await refused([HELPER, ...FILE], /does not run in the folder of the session s1/, { env: { KLYRO_SESSION: "s1" }, from: "w1" });
+  });
+
+  it("a session without a settings file, or with one outside the sessions folder", async () => {
+    const file = settingsFile(stateDir, "s1");
+    await rm(file);
+    await refused([HELPER, ...FILE], /the session s1 has no settings file/);
+    await writeFile(join(home, "loose.json"), "{}");
+    await symlink(join(home, "loose.json"), file);
+    await refused([HELPER, ...FILE], /the settings file of the session s1 is outside/);
+  });
+
+  it("a helper plugin that Klyro did not generate", async () => {
+    const outside = join(home, "helper-x");
+    const other = join(stateDir, "role-plugin", "0123");
+    const nested = join(helperPlugin, "helper-y");
+    for (const dir of [outside, other, nested]) {
+      await mkdir(dir);
+      await refused([HELPER, ...FILE], /the helper plugin .* is not a generated folder/, { over: { buildPlugin: async () => dir } });
+    }
+  });
+
+  it("a CLI or Node that is not there, since the guard could not start", async () => {
+    await refused([HELPER, ...FILE], /Klyro's CLI is not at \/gone\/bin\.js/, { over: { bin: "/gone/bin.js" } });
+    await refused([HELPER, ...FILE], /Node is not at \/gone\/node/, { over: { node: "/gone/node" } });
+  });
+
+  it("an empty or too long prompt, reading no more than it needs", async () => {
+    await refused([HELPER], /the prompt is empty/, { stdin: "" });
+    await refused([HELPER], /over 100000 bytes/, { stdin: "x".repeat(100_001) });
+    await refused([HELPER], /over 100000 bytes/, { stdin: "\u20ac".repeat(33_334) });
+    expect((await refused([HELPER], /over 100000 bytes/, { stdin: "x".repeat(200_000) })).reads).toEqual([100_001]);
+    expect((await helper([HELPER], { stdin: "x".repeat(100_000) })).codes).toEqual([0]);
+    await writeFile(join(records.s1.cwd, "long.md"), "\u20ac".repeat(33_334));
+    await refused([HELPER, "--file", "long.md"], /long\.md is over 100000 bytes/);
+    expect((await refused([HELPER], /no prompt: give --file/)).reads).toEqual([]);
+  });
+
+  it("a --file outside the session's folder", async () => {
+    const { cwd } = records.s1;
+    await writeFile(join(cwd, "..", "outside.md"), "x");
+    await refused([HELPER, "--file", "../outside.md"], /outside\.md is outside the session's folder/);
+    await symlink(join(cwd, "..", "outside.md"), join(cwd, "link.md"));
+    await refused([HELPER, "--file", "link.md"], /link\.md is outside the session's folder/);
+    const temp = join(await tempDir(), "t.md");
+    await writeFile(temp, "x");
+    await refused([HELPER, "--file", temp], /t\.md is outside the session's folder/);
+    // Called from the home folder, the session's own check refuses before the file is looked at.
+    await mkdir(join(home, ".ssh"));
+    await writeFile(join(home, ".ssh", "id_rsa"), "DUMMY");
+    await refused([HELPER, "--file", ".ssh/id_rsa"], /does not run in the folder of the session s1/, { over: { cwd: () => home } });
+    await refused([HELPER, "--file", join(home, ".ssh", "id_rsa")], /is a protected Klyro or credential path/);
+  });
+
+  it("a --file that is a protected path, a FIFO or missing", async () => {
+    const { cwd } = records.s1;
+    await symlink(settingsFile(stateDir, "w1"), join(cwd, "settings.md"));
+    await refused([HELPER, "--file", "settings.md"], /settings\.md is a protected Klyro or credential path; klyro helper reads only/);
+    expect((await runProcess("mkfifo", [join(cwd, "fifo")])).code).toBe(0);
+    await refused([HELPER, "--file", "fifo"], /fifo is not a regular file/);
+    await refused([HELPER, "--file", "none.md"], /none\.md does not exist/);
+  });
+
+  it("folders other than Klyro's default ones", async () => {
+    await refused([HELPER, ...FILE], /KLYRO_STATE_DIR must be/, { env: { KLYRO_STATE_DIR: "/x" } });
+    await refused([HELPER, ...FILE], /Klyro's state folder is \/x/, { over: { stateDir: "/x" } });
+    await refused([HELPER, ...FILE], /Klyro's config folder is \/x/, { over: { configDir: "/x" } });
+  });
+});
+
+describe("helperPaths", () => {
+  const paths = { stateDir: "/h/.local/state/klyro", configDir: "/h/.config/klyro" };
+
+  it("gives the default folders of the real home, also when a variable names them", () => {
+    expect(helperPaths({ HOME: "/h" }, "/h")).toEqual(paths);
+    expect(helperPaths({ HOME: "/h/", XDG_CONFIG_HOME: "/h/.config", XDG_STATE_HOME: "/h/.local/state/" }, "/h")).toEqual(paths);
+    expect(helperPaths({ HOME: "/h", KLYRO_STATE_DIR: paths.stateDir, KLYRO_CONFIG_DIR: paths.configDir }, "/h")).toEqual(paths);
+    // The XDG spec ignores a relative value, and so does Klyro everywhere.
+    expect(helperPaths({ HOME: "/h", XDG_STATE_HOME: "x" }, "/h")).toEqual(paths);
+  });
+
+  it("refuses another home or folder and names the variable", () => {
+    for (const [name, value] of [["HOME", "/fake"], ["HOME", undefined], ["XDG_CONFIG_HOME", "/other"], ["XDG_STATE_HOME", "/other"], ["KLYRO_STATE_DIR", "/x"], ["KLYRO_CONFIG_DIR", "/x"]] as const) {
+      expect(() => helperPaths({ HOME: "/h", [name]: value }, "/h"), name).toThrow(new RegExp(`^${name} must be`));
+    }
+  });
+});

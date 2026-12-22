@@ -309,6 +309,14 @@
   },
   {
     "method": "POST",
+    "path": "/repos/Zed/App/issues/20/comments",
+    "authorization": "token t",
+    "body": {
+      "body": "Klyro: merged without owner approval: the track's `autoMerge` switch is on."
+    }
+  },
+  {
+    "method": "POST",
     "path": "/graphql",
     "operation": "viewer",
     "variables": {}

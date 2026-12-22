@@ -209,6 +209,8 @@ export class FakeGitHub {
 
   /** When true, reading an issue's brief fails, without the retries an outage gets. */
   failIssueBrief = false;
+  /** Issues, `owner/repo#n` in lower case, a batched read cannot give, with the message GitHub gives instead. */
+  readonly failBatched = new Map<string, string>();
 
   addIssue(ref: string, fields: Partial<Omit<FakeIssue, "owner" | "repo" | "number">> = {}): FakeIssue {
     const [owner = "", rest = ""] = ref.split("/");
@@ -310,6 +312,7 @@ export class FakeGitHub {
     if (operation === "viewer") {
       return json(200, { data: { viewer: { login: this.login }, rateLimit: { remaining: 5000, limit: 5000, resetAt: "2026-12-10T13:00:00Z" } } });
     }
+    if (operation === "KlyroIssueBriefs" || operation === "KlyroLinkedChanges") return this.batch(operation, body);
     const v = body.variables;
     const issue = this.issues.get(`${v.owner}/${v.repo}#${v.number}`.toLowerCase());
     if (operation === "KlyroTrack") {
@@ -345,23 +348,7 @@ export class FakeGitHub {
         data: { viewer: { login: this.viewer }, repository: { issue: null } },
         errors: [{ type: "NOT_FOUND", path: ["repository", "issue"], message: `Could not resolve to an Issue with the number of ${v.number}.` }],
       });
-      const edited = issue.lastEditedBy !== null;
-      return json(200, {
-        data: {
-          viewer: { login: this.viewer },
-          repository: {
-            issue: {
-              body: issue.body,
-              state: issue.state,
-              labels: { totalCount: issue.labels.length, nodes: issue.labels.map((name) => ({ name })) },
-              author: { login: issue.author },
-              lastEditedAt: edited ? "2026-12-10T10:00:00Z" : null,
-              editor: edited ? { login: issue.lastEditedBy } : null,
-              userContentEdits: { nodes: edited ? [{ editor: { login: issue.lastEditedBy } }, { editor: { login: issue.author } }] : [] },
-            },
-          },
-        },
-      });
+      return json(200, { data: { viewer: { login: this.viewer }, repository: { issue: this.briefFields(issue) } } });
     }
     if (operation === "KlyroResultComment") {
       const unknown = graphqlNames(body.query).filter((name) => !RESULT_COMMENT_NAMES.has(name));
@@ -473,6 +460,56 @@ export class FakeGitHub {
       return json(200, { data: { repository: { issue: { closedByPullRequestsReferences: { nodes } } } } });
     }
     return json(200, { errors: [{ message: `fake: unknown operation ${operation}` }] });
+  }
+
+  /**
+   * A batched read (src/github/batch.ts): each alias answered as GitHub
+   * answers it, a missing issue as null with an error on its own path.
+   */
+  private batch(operation: "KlyroIssueBriefs" | "KlyroLinkedChanges", body: { query: string; variables: Record<string, unknown> }): Response {
+    if (operation === "KlyroIssueBriefs" && this.failIssueBrief) return json(200, { errors: [{ type: "FORBIDDEN", message: "Resource not accessible" }] });
+    const names = operation === "KlyroIssueBriefs" ? ISSUE_BRIEF_NAMES : LINKED_CHANGES_NAMES;
+    const unknown = graphqlNames(body.query).filter((name) => name !== operation && !/^t\d+$/.test(name) && !names.has(name));
+    if (unknown.length > 0) return json(200, { errors: unknown.map((name) => ({ message: `Field '${name}' doesn't exist on type 'Issue'` })) });
+    const data: Record<string, unknown> = { viewer: { login: this.viewer } };
+    const errors: unknown[] = [];
+    for (const [, alias = "", i = ""] of body.query.matchAll(/^\s*(t(\d+)): repository\(/gm)) {
+      const { [`owner${i}`]: owner, [`repo${i}`]: repo, [`number${i}`]: number } = body.variables;
+      const key = `${owner}/${repo}#${number}`.toLowerCase();
+      const issue = this.issues.get(key);
+      const failure = this.failBatched.get(key);
+      if (issue === undefined || failure !== undefined) {
+        data[alias] = { issue: null };
+        errors.push(failure !== undefined ? { type: "FORBIDDEN", path: [alias, "issue"], message: failure } : { type: "NOT_FOUND", path: [alias, "issue"], message: `Could not resolve to an Issue with the number of ${number}.` });
+        continue;
+      }
+      data[alias] = {
+        issue:
+          operation === "KlyroIssueBriefs"
+            ? this.briefFields(issue)
+            : {
+                closedByPullRequestsReferences: {
+                  nodes: this.pulls
+                    .filter((p) => p.closes.some((ref) => ref.toLowerCase() === key))
+                    .map((p) => ({ number: p.number, state: p.state, isDraft: p.isDraft, author: { login: p.author }, repository: { nameWithOwner: `${p.owner}/${p.repo}` } })),
+                },
+              },
+      };
+    }
+    return json(200, { data, ...(errors.length > 0 ? { errors } : {}) });
+  }
+
+  private briefFields(issue: FakeIssue): Record<string, unknown> {
+    const edited = issue.lastEditedBy !== null;
+    return {
+      body: issue.body,
+      state: issue.state,
+      labels: { totalCount: issue.labels.length, nodes: issue.labels.map((name) => ({ name })) },
+      author: { login: issue.author },
+      lastEditedAt: edited ? "2026-12-10T10:00:00Z" : null,
+      editor: edited ? { login: issue.lastEditedBy } : null,
+      userContentEdits: { nodes: edited ? [{ editor: { login: issue.lastEditedBy } }, { editor: { login: issue.author } }] : [] },
+    };
   }
 
   /** The fixtures as GraphQL's `checkSuites` connection, with each count GitHub would send. */
@@ -742,6 +779,9 @@ export class FakeGitHub {
     m = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/comments$/.exec(path);
     if (m && method === "POST") {
       const issue = this.issues.get(`${m[1]}/${m[2]}#${m[3]}`.toLowerCase());
+      // GitHub takes a PR's top-level comments on the same route; the fake keeps only the request.
+      const [owner, repo, number] = [m[1], m[2], Number(m[3])];
+      if (issue === undefined && this.pulls.some((p) => p.owner === owner && p.repo === repo && p.number === number)) return json(201, { id: this.nextCommentId++ });
       if (issue === undefined) return json(404, { message: "Not Found" });
       const comment = this.addComment(`${m[1]}/${m[2]}#${m[3]}`, String(body?.body), this.viewer);
       return json(201, { id: comment.id, html_url: comment.url });
@@ -798,6 +838,12 @@ const ISSUE_BRIEF_NAMES = new Set([
   "query", "KlyroIssueBrief", "owner", "repo", "number", "String", "Int", "name",
   "viewer", "login", "repository", "issue", "body", "state", "labels", "first", "totalCount", "nodes",
   "author", "lastEditedAt", "editor", "userContentEdits",
+]);
+
+/** The names a KlyroLinkedChanges query may use, as GitHub's Issue and PullRequest types have them. */
+const LINKED_CHANGES_NAMES = new Set([
+  "query", "owner", "repo", "number", "String", "Int", "name", "viewer", "login", "repository", "issue",
+  "closedByPullRequestsReferences", "first", "includeClosedPrs", "true", "nodes", "state", "isDraft", "author", "nameWithOwner",
 ]);
 
 /** The names a KlyroResultComment query may use, as GitHub's Issue, IssueCommentConnection and IssueComment types have them. */

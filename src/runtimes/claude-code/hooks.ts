@@ -1,5 +1,5 @@
 import { API_ERROR_WORDS, type ApiErrorWord } from "../../sessions/api-errors.js";
-import type { HookAdapter, HookEvent, HookReply, NotificationNeed } from "../types.js";
+import type { HookAdapter, HookEvent, HookReply, NotificationNeed, ToolCall } from "../types.js";
 
 /**
  * Claude Code's hooks, read and written in one place (SPEC "AI runtime": "Turn
@@ -56,6 +56,34 @@ function firstQuestion(questions: unknown): string {
   return typeof text === "string" ? text : "";
 }
 
+/**
+ * A helper's Read, Grep or Glob call. Unlike the other hooks, input that does
+ * not say what the call reads is marked `unreadable`, so the guard refuses it.
+ */
+function helperCall(stdin: string): Extract<ToolCall, { tool: "read" | "write" }> {
+  const unreadable = (why: string) => ({ kind: "tool-call", tool: "read", unreadable: why }) as const;
+  let input: unknown;
+  try {
+    input = JSON.parse(stdin);
+  } catch {
+    return unreadable("its input is not JSON");
+  }
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return unreadable("its input is not a JSON object");
+  const { tool_name: name, tool_input } = input as Record<string, unknown>;
+  const given = asRecord(tool_input);
+  if (name === "Read") {
+    const path = text(given.file_path);
+    return path === undefined ? unreadable("a Read needs a file_path") : { kind: "tool-call", tool: "read", path };
+  }
+  if (name !== "Grep" && name !== "Glob") return unreadable("a helper has only Read, Grep and Glob");
+  const path = text(given.path);
+  if (path === undefined && Object.hasOwn(given, "path")) return unreadable("its path is not text");
+  const pattern = text(given.pattern);
+  if (name === "Glob" && pattern === undefined) return unreadable("a Glob needs a pattern");
+  // Grep's pattern is a search text, not a path.
+  return { kind: "tool-call", tool: "read", ...(path !== undefined ? { path } : {}), ...(name === "Glob" && pattern !== undefined ? { pattern } : {}) };
+}
+
 function event(hook: string, stdin: string): HookEvent | undefined {
   const input = parseInput(stdin);
   const transcript = text(input.transcript_path);
@@ -97,6 +125,8 @@ function event(hook: string, stdin: string): HookEvent | undefined {
       const target = text(toolInput.file_path ?? toolInput.notebook_path);
       return { kind: "tool-call", tool: input.tool_name === "Read" ? "read" : "write", ...(target !== undefined ? { path: target } : {}), ...tool };
     }
+    case "guard-helper":
+      return { ...helperCall(stdin), ...tool };
     case "ask":
       return { kind: "tool-call", tool: "ask-user", question: firstQuestion(toolInput.questions), ...tool };
     default:

@@ -100,6 +100,8 @@ export interface Tracker {
   unmarkTrack(ref: TicketRef): Promise<void>;
   readText(ref: TicketRef): Promise<TicketText>;
   readBrief(ref: TicketRef): Promise<TicketBrief>;
+  /** `readBrief` for many tickets in few requests: one result per ref, in order. Never rejects. */
+  readBriefs(refs: readonly TicketRef[]): Promise<Array<PromiseSettledResult<TicketBrief>>>;
   writeBody(ref: TicketRef, body: string): Promise<void>;
   setStatus(ref: TicketRef, status: TicketStatus, options?: SetStatusOptions): Promise<void>;
   comment(ref: TicketRef, body: string): Promise<{ id: number; url: string }>;

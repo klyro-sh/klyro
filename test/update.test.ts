@@ -110,6 +110,20 @@ describe("klyro update", () => {
     };
   }
 
+  it("keeps the swap folder in place while the new version starts, so a command that loaded mid-swap waits for it (src/reload.ts)", async () => {
+    await pushNewCommit();
+    const seen: Record<string, boolean> = {};
+    await runUpdate(
+      deps({
+        klyro: async (args) => {
+          seen[args[0] ?? ""] = existsSync(join(root, PREVIOUS_DIR));
+          return ok();
+        },
+      }),
+    );
+    expect(seen).toEqual({ "--version": true, install: false, doctor: false });
+  });
+
   it("builds the new commit aside, swaps it in, re-installs the jobs and runs doctor", async () => {
     const before = await git(root, "rev-parse", "HEAD");
     const target = await pushNewCommit();
