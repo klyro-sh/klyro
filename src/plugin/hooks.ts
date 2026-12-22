@@ -495,7 +495,7 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 /** Where a gh option reads a local file: a PR or issue body, an API body, or an `@file` field. */
-const GH_FILE_OPTION = /^(?:--body-file|--input|-F|--field)$/;
+const GH_FILE_OPTION = /^(?:--body-file|--input|--recover|-F|--field)$/;
 
 /**
  * A worker's gh call runs outside the sandbox, so a file it uploads must be
@@ -518,7 +518,8 @@ function ghFileReason(part: string, context: GuardContext): string | undefined {
 }
 
 /**
- * The local files one gh part sends: `--body-file f`, `--input f`, `-F f` on
+ * The local files one gh part sends: `--body-file f`, `--input f`, `--recover f`
+ * (gh pr|issue create reads its title and body back from it), `-F f` on
  * `gh pr|issue comment`, and `-F`/`--field name=@f`. `-` is stdin.
  */
 function ghSentFiles(part: string): string[] {
@@ -526,13 +527,13 @@ function ghSentFiles(part: string): string[] {
   const files: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
     const word = words[i] ?? "";
-    const inline = /^(?:--body-file|--input|--field|-F)=?(.+)$/.exec(word);
+    const inline = /^(?:--body-file|--input|--recover|--field|-F)=?(.+)$/.exec(word);
     const value = GH_FILE_OPTION.test(word) ? words[i + 1] : word.startsWith("-F") || word.startsWith("--") ? inline?.[1] : undefined;
     if (value === undefined) continue;
-    // `-F key=@file` and `--field key=@file` read the file; `--body-file f` and `--input f` read it whole.
+    // `-F key=@file` and `--field key=@file` read the file; `--body-file f`, `--input f` and `--recover f` read it whole.
     const at = /^[^=]*=@(.*)$/.exec(value);
     if (at !== null) files.push(at[1] ?? "");
-    else if (/^(?:--body-file|--input)/.test(word) || (/^-F/.test(word) && !/^gh\s+api\b/.test(part.replace(new RegExp(`^(?:\\S+=\\S*\\s+)*`), "")))) {
+    else if (/^(?:--body-file|--input|--recover)/.test(word) || (/^-F/.test(word) && !/^gh\s+api\b/.test(part.replace(new RegExp(`^(?:\\S+=\\S*\\s+)*`), "")))) {
       if (!value.includes("=")) files.push(value);
     }
   }
@@ -626,6 +627,11 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
     "A worker never changes gh's aliases, extensions, config or sign-in, and never makes gists.",
   ],
   [new RegExp(`${START}gh\\s+pr\\s+checkout\\b`), "Check out branches with git inside the sandbox, not `gh pr checkout`."],
+  // gh's own hint after `gh pr create` names it, but it is not an excluded command, so in the sandbox it cannot read gh's sign-in.
+  [
+    new RegExp(`${START}gh\\s+event\\b`),
+    "`gh event` runs inside the sandbox, without gh's sign-in. To wait for a review, run `klyro worker wait-review` in the background and end your turn.",
+  ],
   [new RegExp(`${START}gh\\s.*\\s--hostname(?=[\\s=]|$)`), "gh talks only to github.com in a Klyro session."],
   [new RegExp(`${START}klyro\\s+brief\\s+write\\b`), "A worker never edits its brief; send the change to the manager with `klyro worker ask`."],
   [new RegExp(`${START}klyro\\s+ticket\\s+status\\b`), "The runner and the clerk set a worker's ticket status."],

@@ -244,6 +244,47 @@ describe("buildSessionSettings", () => {
     }
   });
 
+  it("takes the gh forms the worker playbook runs out of the sandbox, and no broader gh", () => {
+    // Claude Code's Bash rule syntax: a `*` matches any text, spaces included; a trailing ` *` also matches the bare command.
+    const outside = (command: string) =>
+      EXCLUDED_COMMANDS.some((pattern) => {
+        const body = pattern.split("*").map((piece) => piece.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+        return new RegExp(`^${body}$`, "s").test(command) || (pattern.endsWith(" *") && command === pattern.slice(0, -2));
+      });
+    for (const command of [
+      "gh api repos/o/r/pulls/2/reviews --paginate",
+      "gh api --paginate repos/o/r/pulls/2/reviews",
+      "gh api repos/o/r/pulls/2/comments/5/replies -F body=@reply.md",
+      "gh api graphql -F query=@q.graphql",
+      "gh issue create --repo o/r --title x --body-file issue.md",
+    ]) {
+      expect(outside(command), command).toBe(true);
+    }
+    for (const command of [
+      "gh event listen",
+      "gh run download 1 --dir out",
+      "gh release view",
+      "gh --version",
+      "gh api user",
+      "gh api --paginate user",
+      "gh api -X POST repos/o/r/issues",
+      "gh issue delete 2",
+      "gh issue transfer 2 o/other",
+      "gh alias set co 'pr checkout'",
+      "gh extension install o/gh-x",
+      "gh auth token",
+      "gh config get oauth_token",
+      "gh gist create notes.txt",
+    ]) {
+      expect(outside(command), command).toBe(false);
+    }
+    for (const broad of ["gh *", "gh api *", "gh issue *", "gh run *", "gh api --paginate *"]) expect(EXCLUDED_COMMANDS).not.toContain(broad);
+    // Still refused, sandboxed or not.
+    for (const rule of ["Bash(gh alias *)", "Bash(gh extension *)", "Bash(gh ext *)", "Bash(gh config *)", "Bash(gh gist *)", "Bash(gh auth *)", "Bash(gh api *--hostname*)", "Bash(gh * --hostname*)"]) {
+      expect(WORKER_DENY).toContain(rule);
+    }
+  });
+
   it("runs the klyro commands of the worker playbook outside the sandbox, which closes Klyro's config and state", () => {
     // Listed here, not read from the skill's text: its wording must never decide
     // what leaves the sandbox. Adding a command needs a security review.

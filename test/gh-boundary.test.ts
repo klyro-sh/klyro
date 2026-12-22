@@ -17,7 +17,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   "commands/extras.ts": ["gh repo fork"],
   "pipeline/watchdog.ts": ["gh auth login"],
   "setup/wizard.ts": ["Run `gh auth login` now?"],
-  "sessions/sandbox.ts": ['"gh repo view *"', '"gh api graphql *"', '"gh api repos/*"', '"gh api /repos/*"', '"Bash(gh auth *)"', '"Bash(gh api *--hostname*)"'],
+  "sessions/sandbox.ts": ['"gh repo view *"', '"gh api graphql *"', '"gh api repos/*"', '"gh api --paginate repos/*"', '"gh api /repos/*"', '"Bash(gh auth *)"', '"Bash(gh api *--hostname*)"'],
 };
 
 const EXACT_GH = /(["'`])gh\1/;

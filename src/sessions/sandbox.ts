@@ -195,6 +195,8 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   "gh pr status *",
   "gh issue view *",
   "gh issue list *",
+  // The worker playbook defers a quality-gate finding to a follow-up issue; the guard checks its body file.
+  "gh issue create *",
   "gh run view *",
   "gh run list *",
   "gh run rerun *",
@@ -202,6 +204,9 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   "gh repo view *",
   "gh api graphql *",
   "gh api repos/*",
+  // The same calls with `--paginate` written first, as the playbook once did and models still do:
+  // `gh api repos/*` already takes every option after the path, so this reaches nothing new.
+  "gh api --paginate repos/*",
   "gh api /repos/*",
   "klyro worker *",
   "klyro brief show *",

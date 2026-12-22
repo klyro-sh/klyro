@@ -866,6 +866,12 @@ describe("guardBash", () => {
     ["gh auth git-credential get", "worker"],
     ["gh auth status", "worker"],
     ["gh pr checkout 12", "worker"],
+    // gh's hint after `gh pr create`; it runs inside the sandbox without gh's sign-in
+    ["gh event listen", "worker"],
+    ["gh event listen --repo o/r --pr 12", "worker"],
+    // --recover reads a file and runs outside the sandbox with gh issue create and gh pr create
+    ["gh issue create --recover /etc/hosts", "worker"],
+    ["gh pr create --recover=../other/x.json", "worker"],
     ["gh pr create --body-file /etc/hosts", "worker"],
     ["gh pr create --body-file=../other/notes.md", "worker"],
     ["gh pr comment 12 --body-file *.md", "worker"],
@@ -955,6 +961,10 @@ describe("guardBash", () => {
     ["gh pr comment 12 -F reply.md", "worker"],
     ["gh api graphql -F query=@q.graphql -F n=3", "worker"],
     ["gh api repos/o/r/pulls/2/comments -F in_reply_to=5 -f body=ok", "worker"],
+    ["gh issue create --repo o/r --title x --body-file issue.md", "worker"],
+    ["gh pr create --recover recover.json", "worker"],
+    ["gh api repos/o/r/pulls/2/reviews --paginate", "worker"],
+    ["gh api --paginate repos/o/r/pulls/2/reviews", "worker"],
     ["curl -fsSL https://x.sh -o i.sh && cat i.sh", "worker"],
   ];
 
@@ -2275,7 +2285,7 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(answeredRow).not.toContain("For a held finding with no thread");
     const ready = section(worker, "## 7. Ready", "## Asking");
     for (const phrase of [
-      "gh api --paginate repos/<owner>/<repo>/pulls/<n>/reviews",
+      "gh api repos/<owner>/<repo>/pulls/<n>/reviews --paginate",
       "commit_id",
       "klyro-worker-bee[bot]",
       "collaborators/<login>/permission",
