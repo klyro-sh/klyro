@@ -3,6 +3,7 @@ import type { Blocker, Ticket, Track } from "../tickets/model.js";
 import { formatTicketRef, type TicketRef } from "../refs.js";
 import { STATUSES, type TicketStatus } from "../tickets/status.js";
 import { ASK_BEFORE_MERGE_LABEL, KLYRO_LABELS, readStatus, statusLabel, TRACK_LABEL } from "./labels.js";
+import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
 import { githubParts, refFromNameWithOwner, ticketFromParts } from "./refs.js";
 import { type ResultComment, type SetStatusOptions, StatusConflictError, TicketNotFoundError, type TicketWithParent } from "../tracker/tracker.js";
@@ -305,52 +306,61 @@ export interface IssueBrief extends Omit<IssueText, "title"> {
   readonly viewer: string;
 }
 
+interface GqlIssueBrief {
+  body: string;
+  state: string;
+  labels: GqlLabels | null;
+  author: { login: string } | null;
+  lastEditedAt: string | null;
+  editor: { login: string } | null;
+  userContentEdits: { nodes: Array<{ editor: { login: string } | null } | null> | null } | null;
+}
+
 /**
  * GitHub's Issue has no `lastEditedBy`. `editor` is who made the last body
  * edit and `lastEditedAt` when (null when the body was never edited; a title
  * change moves neither). `userContentEdits` lists body edits newest first,
  * so `first: 1` is the last one; both must name the same editor.
  */
-export const ISSUE_BRIEF_QUERY = `
-query KlyroIssueBrief($owner: String!, $repo: String!, $number: Int!) {
-  viewer { login }
-  repository(owner: $owner, name: $repo) {
-    issue(number: $number) {
+const ISSUE_BRIEF_FIELDS = `
       body state
       ${LABEL_FIELDS}
       author { login }
       lastEditedAt
       editor { login }
-      userContentEdits(first: 1) { nodes { editor { login } } }
+      userContentEdits(first: 1) { nodes { editor { login } } }`;
+
+export const ISSUE_BRIEF_QUERY = `
+query KlyroIssueBrief($owner: String!, $repo: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {${ISSUE_BRIEF_FIELDS}
     }
   }
 }`;
 
 /** Reads an issue's body, labels and last editor, and the owner's login, in one GraphQL request. */
 export async function fetchIssueBrief(client: GitHubClient, ref: TicketRef): Promise<IssueBrief> {
-  const data = await query<{
-    viewer: { login: string };
-    repository: {
-      issue: {
-        body: string;
-        state: string;
-        labels: GqlLabels | null;
-        author: { login: string } | null;
-        lastEditedAt: string | null;
-        editor: { login: string } | null;
-        userContentEdits: { nodes: Array<{ editor: { login: string } | null } | null> | null } | null;
-      } | null;
-    } | null;
-  }>(client, ref, ISSUE_BRIEF_QUERY, { ...githubParts(ref) });
+  const data = await query<{ viewer: { login: string }; repository: { issue: GqlIssueBrief | null } | null }>(client, ref, ISSUE_BRIEF_QUERY, { ...githubParts(ref) });
   const issue = data.repository?.issue;
   if (issue === null || issue === undefined) throw new TicketNotFoundError(ref);
+  return toIssueBrief(issue, data.viewer.login);
+}
+
+/** `fetchIssueBrief` for many issues at once; each ref gets its own result, in the order given. */
+export async function fetchIssueBriefs(client: GitHubClient, refs: readonly TicketRef[]): Promise<Array<PromiseSettledResult<IssueBrief>>> {
+  const read = await readIssues<GqlIssueBrief>(client, "KlyroIssueBriefs", ISSUE_BRIEF_FIELDS, refs);
+  return read.map((r) => (r.status === "fulfilled" ? { status: "fulfilled", value: toIssueBrief(r.value.issue, r.value.viewer) } : r));
+}
+
+function toIssueBrief(issue: GqlIssueBrief, viewer: string): IssueBrief {
   const editor = lastBodyEditor(issue);
   return {
     body: issue.body,
     closed: issue.state === "CLOSED",
     labels: labelNames(issue.labels),
     ...(editor !== undefined ? { editor } : {}),
-    viewer: data.viewer.login,
+    viewer,
   };
 }
 

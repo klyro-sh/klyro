@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readByProvider } from "./batch.js";
 import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig } from "./config.js";
 import { autoUpdateView } from "./autoupdate.js";
@@ -149,7 +150,7 @@ function overlapCheckerFor(deps: ContextDeps, client: GitHubClient, tracks: Trac
     tracks,
     registry: trackRegistry(deps.paths),
     pulls: {
-      linked: (ticket) => codeHostFor(hosts, ticket).changesClosing(ticket),
+      linked: (tickets) => readByProvider(tickets, (refs, first) => codeHostFor(hosts, first).changesClosingEach(refs)),
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
       // The owner's login on GitHub, the only code host until a repo can name its own (klyro-sh/klyro#161).
       viewer: async () => (login ??= await hosts.github.owner()),
