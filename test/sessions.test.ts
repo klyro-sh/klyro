@@ -202,11 +202,11 @@ describe("the runtime of each session start", () => {
     await writeFile(file, "kept\n");
     return file;
   };
-  it.each<[string, (file: string, target: string) => Promise<unknown>]>([
-    ["a folder", (file) => mkdir(file)],
-    ["a link to another file", (file, to) => symlink(to, file)],
-    ["a FIFO nobody reads", (file) => runProcess("mkfifo", [file])],
-  ])("never stops a start: with %s in the file's place it warns once and writes nothing", async (_what, put) => {
+  it.each<[string, boolean, (file: string, target: string) => Promise<unknown>]>([
+    ["a folder", false, (file) => mkdir(file)],
+    ["a link to another file", true, (file, to) => symlink(to, file)],
+    ["a FIFO nobody reads", false, (file) => runProcess("mkfifo", [file])],
+  ])("never stops a start: with %s in the file's place it warns once and writes nothing", async (_what, leadsToFile, put) => {
     const warned: string[] = [];
     const { svc, tmux, stateDir } = await service({}, { warn: (message) => warned.push(message) });
     const file = sessionRuntimesFile(stateDir);
@@ -217,7 +217,7 @@ describe("the runtime of each session start", () => {
     expect((await new SessionRegistry(join(stateDir, "sessions.json")).get(record.name))?.name).toBe(record.name);
     expect(warned).toEqual([expect.stringContaining(file)]);
     expect(await readFile(other, "utf8")).toBe("kept\n");
-    expect((await stat(file)).isFile()).toBe(_what.startsWith("a link"));
+    expect((await stat(file)).isFile()).toBe(leadsToFile);
   });
 });
 
