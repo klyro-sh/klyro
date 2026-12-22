@@ -1,4 +1,5 @@
 import { type AgentRuntime, RUNTIME_CAPABILITIES, type RuntimeCatalog } from "../types.js";
+import { CLAUDE_INSTALL_HINT, CLAUDE_SIGN_IN_ARGS, claudeProbe } from "./probe.js";
 import { claudeAsk, claudeLaunchArgs, claudeParseLaunchArgs, claudePromptArgs, claudeResumeArgs } from "./argv.js";
 import { CLAUDE_CODE_CREDENTIAL_PATHS } from "./credentials.js";
 import { CLAUDE_CODE_HOOKS } from "./hooks.js";
@@ -80,5 +81,10 @@ export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): Cla
       render: renderClaudeSettings,
       sandboxReadiness: (platform, run) => claudeSandboxReadiness(platform, run, command),
     },
+    // Probe (klyro-sh/klyro#263), in src/runtimes/claude-code/probe.ts.
+    installHint: CLAUDE_INSTALL_HINT,
+    signInArgs: CLAUDE_SIGN_IN_ARGS,
+    probe: (run) => claudeProbe(command, run),
+    mcpAddArgv: (server) => [command, "mcp", "add", "--transport", "stdio", "--scope", "user", "klyro", "--", ...server],
   };
 }

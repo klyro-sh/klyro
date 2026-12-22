@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Child, findOnPath, ownerPath, type Prompt, StoppedError, Terminal } from "../src/setup/terminal.js";
-import { type Captured, runWizard, type StepResult, summary, type WizardDeps, type WizardState } from "../src/setup/wizard.js";
+import { parseConfig } from "../src/config.js";
+import { resolveRuntime } from "../src/runtimes/index.js";
+import { type Captured, runWizard, TOOLS, TOOLS_AFTER_RUNTIMES, TOOLS_BEFORE_RUNTIMES, type StepResult, summary, type WizardDeps, type WizardState } from "../src/setup/wizard.js";
 
 const BIN = "/clone/dist/bin.js";
 
@@ -21,6 +23,8 @@ interface Script {
   readonly ghSignedIn?: boolean;
   readonly dirty?: boolean;
   readonly node?: string;
+  /** What each `claude auth status --json` prints, in order; the last one repeats. Default: signed in. */
+  readonly claudeAuth?: string[];
 }
 
 function harness(script: Script = {}) {
@@ -33,6 +37,7 @@ function harness(script: Script = {}) {
   /** Questions the script did not expect; the wizard turns a throwing step into "attention", so these are kept here. */
   const unexpected: string[] = [];
   const missing = new Set(script.missing ?? []);
+  const claudeAuth = [...(script.claudeAuth ?? ['{"loggedIn":true}'])];
 
   const captured = (code: number, stdout = "", stderr = ""): Captured => ({ code, stdout, stderr });
   // By default the machine is already set up: linked, installed, a passkey, no Tailscale.
@@ -44,6 +49,7 @@ function harness(script: Script = {}) {
     klyroOnPath: async () => BIN,
     portFree: async () => true,
     tailscale: async () => undefined,
+    runtimes: async () => [resolveRuntime(parseConfig({}), "claude-code")],
     ...script.state,
   };
   const deps: WizardDeps = {
@@ -74,6 +80,8 @@ function harness(script: Script = {}) {
       if (missing.has(program)) return captured(127);
       if (program === "gh" && args[0] === "auth") return captured(script.ghSignedIn === false ? 1 : 0);
       if (program === "node") return captured(0, `${script.node ?? "v26.1.0"}\n`);
+      if (program === "claude" && args[0] === "--version") return captured(0, "2.1.350 (Claude Code)\n");
+      if (program === "claude" && args[0] === "auth") return captured(0, (claudeAuth.length > 1 ? claudeAuth.shift() : claudeAuth[0]) ?? "");
       if (program === "git" && args.includes("status")) return captured(0, script.dirty === true ? " M src/a.ts\n" : "");
       return captured(0);
     },
@@ -137,6 +145,102 @@ describe("setup wizard", () => {
     const results = await h.go();
     expect(h.interactive.some((line) => line.startsWith("brew"))).toBe(false);
     expect(results[0]).toMatchObject({ outcome: "attention", detail: "claude" });
+  });
+
+  it("offers claude auth login when Claude Code is not signed in, and flags it while it stays signed out", async () => {
+    const h = harness({ claudeAuth: ['{"loggedIn":false}'], asks: KEEP_ALL, confirms: [true, undefined] });
+    const results = await h.go();
+    expect(h.interactive).toContain("claude auth login");
+    expect(h.ran.filter((line) => line === "claude auth status --json")).toHaveLength(2);
+    expect(results[0]).toMatchObject({ outcome: "attention", detail: "claude is not signed in" });
+  });
+
+  it("clears the sign-in problem once claude auth login signs in", async () => {
+    const h = harness({ claudeAuth: ['{"loggedIn":false}', '{"loggedIn":true}'], asks: KEEP_ALL, confirms: [true, undefined] });
+    const results = await h.go();
+    expect(h.interactive).toContain("claude auth login");
+    expect(results[0]).toMatchObject({ outcome: "done" });
+  });
+
+  it("still flags a Claude Code that is too old after the owner signs in", async () => {
+    const h = harness({ claudeAuth: ['{"loggedIn":false}', '{"loggedIn":true}'], asks: KEEP_ALL, confirms: [true, undefined] });
+    const run = h.deps.run;
+    const deps = { ...h.deps, run: async (program: string, args: readonly string[]) => (program === "claude" && args[0] === "--version" ? { code: 0, stdout: "2.1.200 (Claude Code)", stderr: "" } : run(program, args)) };
+    const results = await runWizard(deps);
+    expect(h.interactive).toContain("claude auth login");
+    expect(results[0]).toMatchObject({ outcome: "attention", detail: "Claude Code 2.1.200 is too old: Klyro needs 2.1.314 or newer" });
+  });
+
+  it("notes a Claude Code that cannot say whether it is signed in after the sign-in", async () => {
+    const h = harness({ claudeAuth: ['{"loggedIn":false}', "error: unknown command 'auth'"], asks: KEEP_ALL, confirms: [true, undefined] });
+    const results = await h.go();
+    expect(results[0]).toMatchObject({ outcome: "done" });
+    expect(h.said).toContain("Claude Code 2.1.350: could not tell whether it is signed in");
+  });
+
+  it("notes a Claude Code whose version it cannot read, without a problem", async () => {
+    const h = harness({ asks: KEEP_ALL, confirms: [undefined] });
+    const run = h.deps.run;
+    const deps = { ...h.deps, run: async (program: string, args: readonly string[]) => (program === "claude" && args[0] === "--version" ? { code: 0, stdout: "Claude Code", stderr: "" } : run(program, args)) };
+    const results = await runWizard(deps);
+    expect(results[0]).toMatchObject({ outcome: "done" });
+    expect(h.said).toContain("Claude Code (version unknown): could not read its version, so could not tell whether it is 2.1.314 or newer");
+  });
+
+  it("checks the AI runtimes after tmux and before gitleaks, every tool on one side", () => {
+    expect(TOOLS_BEFORE_RUNTIMES.at(-1)?.name).toBe("tmux");
+    expect(TOOLS_AFTER_RUNTIMES.map((tool) => tool.name)).toEqual(["gitleaks"]);
+    expect(TOOLS).toEqual([...TOOLS_BEFORE_RUNTIMES, ...TOOLS_AFTER_RUNTIMES]);
+  });
+
+  it("does not run claude auth login when the owner says no", async () => {
+    const h = harness({ claudeAuth: ['{"loggedIn":false}'], asks: KEEP_ALL, confirms: [false, undefined] });
+    const results = await h.go();
+    expect(h.interactive.some((line) => line.startsWith("claude"))).toBe(false);
+    expect(results[0]).toMatchObject({ outcome: "attention", detail: "claude is not signed in" });
+  });
+
+  it("asks once about a command two runtime ids share", async () => {
+    const config = parseConfig({ runtimes: { cc2: { kind: "claude-code" } }, sessions: { worker: { runtime: "cc2" } } });
+    const h = harness({
+      claudeAuth: ['{"loggedIn":false}'],
+      asks: KEEP_ALL,
+      confirms: [false, undefined],
+      state: { runtimes: async () => [resolveRuntime(config, "cc2"), resolveRuntime(config, "claude-code")] },
+    });
+    const results = await h.go();
+    expect(h.ran.filter((line) => line === "claude --version")).toHaveLength(1);
+    expect(results[0]).toMatchObject({ outcome: "attention", detail: "claude is not signed in" });
+  });
+
+  it("never prints what claude auth status says about the account", async () => {
+    const h = harness({ claudeAuth: ['{"loggedIn":true,"email":"a@b.c"}'], asks: KEEP_ALL, confirms: [undefined] });
+    const results = await h.go();
+    expect(results[0]).toMatchObject({ outcome: "done" });
+    expect(h.said.join("\n")).not.toContain("a@b.c");
+  });
+
+  it("notes a Claude Code that cannot say whether it is signed in, and flags one that is too old", async () => {
+    const unknown = harness({ claudeAuth: ["error: unknown command 'auth'"], asks: KEEP_ALL, confirms: [undefined] });
+    expect((await unknown.go())[0]).toMatchObject({ outcome: "done" });
+    expect(unknown.said).toContain("Claude Code 2.1.350: could not tell whether it is signed in");
+    const old = harness({ asks: KEEP_ALL, confirms: [undefined] });
+    const run = old.deps.run;
+    const deps = { ...old.deps, run: async (program: string, args: readonly string[]) => (program === "claude" && args[0] === "--version" ? { code: 0, stdout: "2.1.200 (Claude Code)", stderr: "" } : run(program, args)) };
+    const results = await runWizard(deps);
+    expect(results[0]).toMatchObject({ outcome: "attention", detail: "Claude Code 2.1.200 is too old: Klyro needs 2.1.314 or newer" });
+  });
+
+  it("checks the configured runtime command, after tmux and before gitleaks", async () => {
+    const custom = resolveRuntime(parseConfig({ runtimes: { "claude-code": { kind: "claude-code", command: "/opt/my cc/cl'aude;x" } } }), "claude-code");
+    const h = harness({ missing: ["/opt/my cc/cl'aude;x"], platform: "linux", asks: KEEP_ALL, confirms: [undefined], state: { runtimes: async () => [custom] } });
+    const results = await h.go();
+    expect(h.ran).toContain("/opt/my cc/cl'aude;x --version");
+    expect(h.ran.some((line) => line.startsWith("claude "))).toBe(false);
+    expect(h.said).toContain("missing: /opt/my cc/cl'aude;x (install Claude Code: https://docs.claude.com/en/docs/claude-code/setup)");
+    expect(results[0]).toMatchObject({ outcome: "attention", detail: "/opt/my cc/cl'aude;x" });
+    const order = harness({ missing: ["tmux", "claude", "gitleaks"], platform: "linux", asks: KEEP_ALL, confirms: [undefined] });
+    expect((await order.go())[0]?.detail).toBe("tmux; claude; gitleaks");
   });
 
   it("offers gh auth login when gh is not signed in", async () => {

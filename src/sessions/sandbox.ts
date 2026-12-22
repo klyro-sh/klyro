@@ -16,7 +16,7 @@ import type { Role } from "./registry.js";
  * tool call run. The sandbox and the deny rules here do not depend on them.
  */
 
-// klyro-sh/klyro#263 imports these from here.
+// Claude Code's version check, also exported from here; its probe (klyro-sh/klyro#263) imports it from its own folder.
 export { MIN_CLAUDE_VERSION, parseClaudeVersion, versionAtLeast } from "../runtimes/claude-code/sandbox.js";
 
 export { CREDENTIAL_PATHS };
