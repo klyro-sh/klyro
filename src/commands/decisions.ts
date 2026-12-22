@@ -15,6 +15,7 @@ import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
 import { createAdminService } from "./admin.js";
+import { DECISION_ANSWER_OWNER_ONLY, refuseInSession } from "./owner-only.js";
 
 export interface DecisionIo extends BriefIo {
   /** Keeps `klyro inbox serve` running until the process is stopped; tests resolve it at once. */
@@ -97,6 +98,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
     .description("Answer from the terminal (owner only); an answer that needs a passkey is refused here")
     .option("--note <text>", "a note for the asker")
     .action(async (id: string, option: string, options: { note?: string }) => {
+      refuseInSession(deps.env, DECISION_ANSWER_OWNER_ONLY);
       const { view, told, gateSkipped } = await (await inbox()).answer(id, { chosen: option, ...(options.note !== undefined ? { note: options.note } : {}), by: "cli" });
       const untold = told ? "" : " The track's manager could not be told.";
       const unrecorded = !told && gateSkipped ? " The gate-skipped record of this unsigned answer was not written; the decision file still shows it unsigned." : "";

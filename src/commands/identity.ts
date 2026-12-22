@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, identityCodes, identityStore } from "../context.js";
 import { Refusal } from "../refusal.js";
+import { refuseInSession } from "./owner-only.js";
 import type { CommandIo } from "./tracks.js";
 
 const OWNER_ONLY = "run `klyro identity` yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";
@@ -14,8 +15,7 @@ const OWNER_ONLY = "run `klyro identity` yourself, in a terminal on Klyro's mach
 export function registerIdentityCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
   const ownerOnly = () => {
-    // An empty value counts as set: a session never unsets its way past this.
-    if (deps.env.KLYRO_ROLE !== undefined || deps.env.KLYRO_SESSION !== undefined) throw new Refusal(OWNER_ONLY);
+    refuseInSession(deps.env, OWNER_ONLY);
     if (!(deps.isTerminal ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))()) throw new Refusal(OWNER_ONLY);
   };
   const printCode = async () => {

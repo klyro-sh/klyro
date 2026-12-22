@@ -12,6 +12,7 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
 import { safeText } from "../text.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
+import { refuseInSession, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "./owner-only.js";
 
 export interface CommandIo {
   readonly out: (text: string) => void;
@@ -55,6 +56,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .command("remove <issue>")
     .description(`Stop running a track here and remove its ${marksFor("github").track} label; tickets keep their labels`)
     .action(async (issue: string) => {
+      refuseInSession(deps.env, TRACK_REMOVE_OWNER_ONLY);
       const ref = parseTicketRef(issue);
       const removed = await (await service()).remove(ref);
       print(removed ? `Removed ${formatTicketRef(ref)}.` : `${formatTicketRef(ref)} is not a track here.`);
@@ -97,6 +99,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .command("set <issue> <switch> <value>")
     .description("Set a track switch: autoMerge, requireSignature, scenarioBeforeMerge, requireBriefReview, paused, readyFloor, qualityGate, holdNewDependencies")
     .action(async (issue: string, name: string, value: string) => {
+      refuseInSession(deps.env, TRACK_SET_OWNER_ONLY);
       const ref = parseTicketRef(issue);
       const { switches } = await settingsService(deps).setSwitch(formatTicketRef(ref), name, value, "cli");
       print(`${formatTicketRef(ref)}  ${formatSwitches(switches)}`);

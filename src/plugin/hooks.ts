@@ -2,6 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../commands/owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { readHeredocs, readHeredocsExactly } from "./heredocs.js";
@@ -226,8 +227,14 @@ export function guardFile(path: string, context: GuardContext = {}): string | un
   return path === "" ? undefined : pathReason(path, context);
 }
 
-const SHELLS = String.raw`(?:sudo(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+)?(?:env\s+(?:\S+=\S*\s+)*)?(?:\S*/)?(?:sh|bash|zsh|dash|ksh|fish|python[\d.]*|node|perl|ruby|deno|bun|php)\b`;
+const SHELLS = String.raw`(?:sudo(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+)?(?:env\s+(?:[^\s=]+=\S*\s+)*)?(?:\S*/)?(?:sh|bash|zsh|dash|ksh|fish|python[\d.]*|node|perl|ruby|deno|bun|php)\b`;
 const FETCH = String.raw`(?:\S*/)?(?:curl|wget)\b`;
+/**
+ * Not at a later download's name. The first two patterns' spans stop there:
+ * the search starts again at that name and reads the same text after it, so
+ * they match the same commands, and a run of names is not read once from each.
+ */
+const NO_FETCH = String.raw`(?!(?<=[\s;&(])${FETCH}`;
 const DOWNLOAD_TO_SHELL: readonly RegExp[] = [
   // curl … | sh, wget -O- … | python, curl … | tee f | sudo sh
   // The span may hold a redirect with `&` (`2>&1`, `<&0`, `&>f`), and the pipe
@@ -239,9 +246,9 @@ const DOWNLOAD_TO_SHELL: readonly RegExp[] = [
   // shell reads what it prints. Each character fits
   // one alternative only (`[<>]&` and `\\[;&]` written as lookbehinds), or a
   // run of `\&>` or `<&>` would backtrack exponentially and time the guard out.
-  new RegExp(String.raw`(?:^|[\s;&(])${FETCH}(?:[^;&\n]|(?<=\\);|&(?<=[\\<>]&)|&(?=>)(?<![\\<>]&))*\|&?\s*${SHELLS}`),
+  new RegExp(String.raw`(?:^|[\s;&(])${FETCH}(?:${NO_FETCH})(?:[^;&\n]|(?<=\\);|&(?<=[\\<>]&)|&(?=>)(?<![\\<>]&)))*\|&?\s*${SHELLS}`),
   // curl -o f … && sh f, wget -O f … ; chmod +x f && ./f: run in the same command it was downloaded in
-  new RegExp(String.raw`(?:^|[\s;&(])${FETCH}\s(?:[^;&|\n]*\s)?(?:-o|-O|--output|--output-document)(?:\s+|=)(\S+)[\s\S]*(?:&&|;|\|\||\n)\s*(?:(?:${SHELLS}|source|\.)\s+(?:-\S+\s+)*)?(?:\.\/)?\1(?=\s|$)`),
+  new RegExp(String.raw`(?:^|[\s;&(])${FETCH}\s(?:(?:${NO_FETCH}\s)[^;&|\n])*\s)?(?:-o|-O|--output|--output-document)(?:\s+|=)(\S+)[\s\S]*(?:&&|;|\|\||\n)\s*(?:(?:${SHELLS}|source|\.)\s+(?:-\S+\s+)*)?(?:\.\/)?\1(?=\s|$)`),
   // bash <(curl …), source <(curl …)
   new RegExp(String.raw`(?:^|[\s;&(])(?:${SHELLS}|source|\.)\s+(?:-\S+\s+)*<\(\s*${FETCH}`),
   // eval "$(curl …)", bash -c "$(wget …)"; quoted text is one word, so a message does not match
@@ -375,8 +382,8 @@ function unquoted(noHeredocs: string): string {
   });
 }
 
-/** Leading `VAR=value` assignments, then the program. */
-const START = String.raw`^(?:\S+=\S*\s+)*`;
+/** Leading `VAR=value` assignments, then the program. The name holds no `=`, so each word has one reading and a long one costs linear time. */
+const START = String.raw`^(?:[^\s=]+=\S*\s+)*`;
 /** Finds one of these klyro subcommands anywhere in withoutQuoted's output, never as part of a longer word or a quoted text. */
 function klyroCall(commands: readonly string[]): RegExp {
   return new RegExp(
@@ -437,31 +444,74 @@ export function onlyPlainText(command: string): boolean {
 
 const GIT = String.raw`${START}git(?:\s+-C\s+\S+|\s+-c\s+\S+)*\s+`;
 
+/** Where a program's name may start anywhere in a part: after a space, a wrapper, a quote, `(` or a path's `/`. */
+const NAME_START = "(?<![A-Za-z0-9_.-])";
+/** `klyro`, or the built CLI it runs. */
+const KLYRO_NAME = String.raw`${NAME_START}(?:klyro|dist\/bin\.js)`;
+
 /**
- * `klyro identity` anywhere in a part, as FREE_TEXT_CALL is read: after a
- * wrapper (`npx`, `env -u …`, `timeout`, `script`, `xargs`) and inside a
- * quoted `sh -c` string, whose spaces withoutQuoted turned into "·".
+ * An owner-only klyro call anywhere in a part, as FREE_TEXT_CALL is read:
+ * after a wrapper (`npx`, `env -u …`, `timeout`, `script`, `xargs`) and inside
+ * a quoted `sh -c` string, whose spaces withoutQuoted turned into "·". Option
+ * words may stand between any two of its words, and letter case is ignored.
+ *
+ * Its time is linear in the part's length. An option holds no space or "·", so
+ * a run of them has one reading. A run right after `klyro` also stops at an
+ * option that itself ends in `klyro`: the search starts again there, so no
+ * run is read once from each `klyro` in it.
  */
-const IDENTITY_CALL = /(?<![A-Za-z0-9_.-])(?:klyro|dist\/bin\.js)[\s\u00b7]+identity(?![A-Za-z0-9_-])/;
+function ownerCall(...words: readonly string[]): RegExp {
+  const gap = String.raw`[\s\u00b7]+`;
+  const first = String.raw`${gap}(?:-(?![^\s\u00b7]*${KLYRO_NAME}[\s\u00b7])[^\s\u00b7]*${gap})*`;
+  const next = String.raw`${gap}(?:-[^\s\u00b7]*${gap})*`;
+  return new RegExp(String.raw`${KLYRO_NAME}${first}${words.join(next)}(?![A-Za-z0-9_-])`, "i");
+}
+
+const IDENTITY_CALL = ownerCall("identity");
 /** `klyro config set identity` anywhere in a part. An option holds no space or "·", so a long run of them has one reading and cannot backtrack exponentially. */
 const IDENTITY_CONFIG = /(?<![A-Za-z0-9_.-])(?:klyro|dist\/bin\.js)[\s\u00b7]+config[\s\u00b7]+set(?:[\s\u00b7]+-[^\s\u00b7]*)*[\s\u00b7]+["']?identity(?=[.\s\u00b7]|$)/i;
 const IDENTITY_REASON = "Sign-in to Klyro's web app is the owner's: only they run `klyro identity` or change `identity` settings, in their own terminal.";
 
-const RULES: ReadonlyArray<readonly [RegExp, string]> = [
+/** An HTTP client's name anywhere in a part. What follows it is not part of a longer name or a URL, so `http://…` is no client. */
+const PAGE_CLIENT = new RegExp(String.raw`${NAME_START}(?:curl|wget|http|xh)(?![A-Za-z0-9_.:\/-])`, "i");
+/** The same at the start of a part, with a looser end: `curl.x` counts here. */
+const PAGE_CLIENT_FIRST = new RegExp(`${START}(?:curl|wget|http|xh)\\b`);
+/** The page's owner routes. */
+const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/(?:answer|challenge|withdraw)|passkey|sign\\/|settings|updates\\/run|admin\\/|health\\/run|tracks\\/|sessions\\/(?:start|stop|send|choose|peek)(?=[^A-Za-z0-9_.-]|$)|tickets\\/|findings\\/|memory\\/(?:forget|ruling)|jobs\\/|away(?=[^A-Za-z0-9_.-]|$)|roles(?=[^A-Za-z0-9_.-]|$))`);
+
+/**
+ * True when a part calls one of the page's owner routes with an HTTP client.
+ * Each client pattern is found once and the route looked for once in the text
+ * after it, never again from every client name, so a long run of names costs
+ * linear time.
+ */
+function callsOwnerRoute(part: string): boolean {
+  return [PAGE_CLIENT, PAGE_CLIENT_FIRST].some((client) => {
+    const found = client.exec(part);
+    return found !== null && OWNER_ROUTE.test(part.slice(found.index + found[0].length));
+  });
+}
+
+/** What a rule looks for in a part: a pattern, or a function where one pattern could not stay linear. */
+type RuleTest = RegExp | ((part: string) => boolean);
+
+const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [new RegExp(`${START}gh\\s+pr\\s+merge\\b`), "The clerk merges PRs; no session runs `gh pr merge`."],
   [new RegExp(`${START}gh\\s+api\\b.*\\/pulls\\/\\d+\\/merge\\b`), "The clerk merges PRs; no session calls the merge API."],
   [new RegExp(`${START}gh\\s+api\\b.*\\benablePullRequestAutoMerge\\b`), "Klyro does not use GitHub auto-merge; the clerk merges."],
   [new RegExp(`${START}gh\\s+pr\\s+review\\b.*\\s(?:--approve|-a)(?=\\s|$)`), "A Klyro session never approves a PR; approval comes from a reviewer."],
-  [new RegExp(`${START}klyro\\s+ticket\\s+approve-merge\\b`), "Only the owner approves a merge."],
+  [ownerCall("ticket", "approve-merge"), APPROVE_MERGE_OWNER_ONLY],
   [new RegExp(`${GIT}push\\b.*(?:\\s--force(?=\\s|$)|\\s-f(?=\\s|$)|\\s\\+\\S)`), "Force-push only with `--force-with-lease`."],
-  [new RegExp(`${START}klyro\\s+decision\\s+answer\\b`), "Only the owner answers decisions."],
+  [ownerCall("decision", "answer"), DECISION_ANSWER_OWNER_ONLY],
+  [ownerCall("track", "set"), TRACK_SET_OWNER_ONLY],
+  [ownerCall("track", "remove"), TRACK_REMOVE_OWNER_ONLY],
   [new RegExp(`${START}klyro\\s+passkey\\b`), "The passkey is the owner's."],
   [IDENTITY_CALL, IDENTITY_REASON],
   [IDENTITY_CONFIG, IDENTITY_REASON],
   [new RegExp(`${START}(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:\\S*\\/)?(?:klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+role\\s+(?:set|prompt)\\b`), "Only the owner changes a role's settings or prompt additions, in the terminal or on the Settings page."],
   [
     new RegExp(
-      `${START}(?:env\\s+(?:-\\S+\\s+(?:[A-Z_]+\\s+)?)*(?:\\S+=\\S*\\s+)*)?(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:\\S*\\/)?(?:klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+mcp\\b`,
+      `${START}(?:env\\s+(?:-\\S+\\s+(?:[A-Z_]+\\s+)?)*(?:[^\\s=]+=\\S*\\s+)*)?(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:\\S*\\/)?(?:klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+mcp\\b`,
     ),
     "klyro mcp is for the owner's own MCP client; read with the klyro CLI.",
   ],
@@ -486,7 +536,7 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
     "A session never starts Claude Code with its own permissions or settings: that would leave Klyro's sandbox and deny rules behind.",
   ],
   [
-    new RegExp(`${START}(?:curl|wget|http|xh)\\b.*\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/(?:answer|challenge|withdraw)|passkey|sign\\/|settings|updates\\/run|admin\\/|health\\/run|tracks\\/|sessions\\/(?:start|stop|send|choose|peek)(?=[^A-Za-z0-9_.-]|$)|tickets\\/|findings\\/|memory\\/(?:forget|ruling)|jobs\\/|away(?=[^A-Za-z0-9_.-]|$)|roles(?=[^A-Za-z0-9_.-]|$))`),
+    callsOwnerRoute,
     "Only the owner answers decisions, changes settings and roles, runs maintenance and takes the page's actions on tracks, sessions, tickets, findings, jobs and away mode, and retires repo memory facts there, on the inbox page; owner rulings are signed only on the Memory page, with the owner's passkey.",
   ],
   [new RegExp(`${START}gh\\s+api\\b.*\\/statuses\\/`), "Klyro's quality gate statuses are set only by `klyro check report`, from a checked findings file."],
@@ -494,7 +544,6 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
     new RegExp(`${START}(?:curl|wget|http|xh)\\b.*api\\.github\\.com.*\\/statuses\\/`),
     "Klyro's quality gate statuses are set only by `klyro check report`, from a checked findings file.",
   ],
-  [new RegExp(`${START}(?:curl|wget|http|xh)\\b.*\\/api\\/settings\\b`), "Only the owner changes settings on the web page; ask the owner, or use `klyro` if your playbook allows it."],
   [
     new RegExp(`${GIT}(?:push|fetch|pull|ls-remote|clone)\\b.*\\s--(?:receive-pack|upload-pack|exec)(?=[\\s=]|$)`),
     "A session never names the program git runs on the other side (--receive-pack, --upload-pack, --exec).",
@@ -546,7 +595,7 @@ function ghFileReason(part: string, context: GuardContext): string | undefined {
  */
 function ghSentFiles(part: string): string[] {
   const words = part.split(/\s+/);
-  const api = /^gh\s+api\b/.test(part.replace(new RegExp(`^(?:\\S+=\\S*\\s+)*`), ""));
+  const api = /^gh\s+api\b/.test(part.replace(new RegExp(`^(?:[^\\s=]+=\\S*\\s+)*`), ""));
   const files: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
     const option = GH_FILE_OPTION.exec(words[i] ?? "");
@@ -582,7 +631,7 @@ function realPlace(path: string, root: string | undefined): "inside" | "outside"
 
 /** A gh part that posts or edits an issue or PR comment. */
 function postsComment(part: string): boolean {
-  const call = part.replace(new RegExp(`^(?:\\S+=\\S*\\s+)*`), "");
+  const call = part.replace(new RegExp(`^(?:[^\\s=]+=\\S*\\s+)*`), "");
   if (/^gh\s+(?:pr|issue)\s+comment\b/.test(call)) return true;
   if (!/^gh\s+api\b/.test(call)) return false;
   if (/\/issues\/(?:[^/\s]+\/comments|comments\/[^/\s]+)/.test(call)) return true;
@@ -644,7 +693,7 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [
     // `VAR=value gh …`, and `env [options] VAR=value gh …`: an option's own
     // argument (`-u HOME`) has no `=`.
-    new RegExp(`^(?:(?:\\S+=\\S*\\s+)+|(?:\\S+=\\S*\\s+)*(?:\\S*\\/)?env(?:\\s+-\\S*(?:\\s+[^\\s=-][^\\s=]*)?)*(?:\\s+\\S+=\\S*)+\\s+)(?:gh|klyro)\\b`),
+    new RegExp(`^(?:(?:[^\\s=]+=\\S*\\s+)+|(?:[^\\s=]+=\\S*\\s+)*(?:\\S*\\/)?env(?:\\s+-\\S*(?:\\s+[^\\s=-][^\\s=]*)?)*(?:\\s+[^\\s=]+=\\S*)+\\s+)(?:gh|klyro)\\b`),
     "Run gh and klyro without leading VAR=value assignments: they run outside the sandbox, and a variable can make them run other code.",
   ],
   [
@@ -667,12 +716,12 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${START}klyro\\s+session\\s+(?:choose|send)\\b`), "A worker never answers another session's prompts; its manager does."],
   [
     new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set)|finding\\s+(?:dismiss|promote)|overlaps|config|away|remote|install|uninstall|update|decision|passkey|identity|ticket|session|runner|clerk|role|janitor|hook|repo-trust)\\b`),
-    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list` and `klyro track list`; switches, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
+    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list` and `klyro track list`; track switches are the owner's alone, and away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
   ],
 ];
 
 function guardOne(part: string, role: string | undefined): string | undefined {
-  for (const [pattern, reason] of RULES) if (pattern.test(part)) return reason;
+  for (const [rule, reason] of RULES) if (typeof rule === "function" ? rule(part) : rule.test(part)) return reason;
   if (role === "worker") for (const [pattern, reason] of WORKER_RULES) if (pattern.test(part)) return reason;
   return undefined;
 }

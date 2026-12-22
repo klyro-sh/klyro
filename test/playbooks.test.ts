@@ -983,6 +983,7 @@ describe("guardBash", () => {
     // Klyro commands that are the owner's or the manager's (M2)
     ["klyro track set o/r#1 holdNewDependencies false", "worker"],
     ["klyro track set o/r#1 autoMerge true", "worker"],
+    ["klyro track set o/r#1 autoMerge true", "manager"],
     ["klyro away on", "worker"],
     ["klyro remote enable", "worker"],
     ["klyro install", "worker"],
@@ -1060,7 +1061,6 @@ describe("guardBash", () => {
     ["klyro finding dismiss N-1a2b3c --reason x", "manager"],
     ["klyro finding promote N-1a2b3c --track o/r#1", "manager"],
     ["klyro check report --kind security --file security.json", "worker"],
-    ["klyro track set o/r#1 autoMerge true", "manager"],
     ["gh pr create --draft --title x --body-file pr-body.md", "worker"],
     ["gh pr comment 12 -F reply.md", "worker"],
     ["gh api graphql -F query=@q.graphql -F n=3", "worker"],

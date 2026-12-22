@@ -5,9 +5,9 @@ import { loadConfig, runtimeEntries } from "../config.js";
 import { type ContextDeps, mcpServices } from "../context.js";
 import { resolveRuntime } from "../runtimes/index.js";
 import { createMcpServer, type McpWriteServices, runMcpServer } from "../mcp/server.js";
-import { Refusal } from "../refusal.js";
 import { addFriction } from "./extras.js";
 import { addFinding } from "./findings.js";
+import { refuseInSession } from "./owner-only.js";
 import type { CommandIo } from "./tracks.js";
 
 const SESSION_REFUSAL = "klyro mcp is for the owner's own MCP client; a Klyro session reads with the klyro CLI";
@@ -50,8 +50,8 @@ export function registerMcpCommands(program: Command, deps: ContextDeps, io: Com
     .description("Serve Klyro's MCP server over stdio, for your own MCP client: reads, plus findings and friction entries")
     .option("--install", "print the command that connects each configured AI runtime that is an MCP client to it; changes nothing")
     .action(async (options: { install?: boolean }) => {
-      // A session already reads all of this with the CLI; an empty value counts as set.
-      if (deps.env.KLYRO_ROLE !== undefined || deps.env.KLYRO_SESSION !== undefined) throw new Refusal(SESSION_REFUSAL);
+      // A session already reads all of this with the CLI.
+      refuseInSession(deps.env, SESSION_REFUSAL);
       if (options.install === true) {
         const bin = fileURLToPath(new URL("../bin.js", import.meta.url));
         const { config } = await loadConfig(deps.paths.configFile);

@@ -1,0 +1,204 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { buildProgram } from "../src/cli.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/commands/owner-only.js";
+import { guardBash } from "../src/plugin/hooks.js";
+import { Refusal } from "../src/refusal.js";
+import { sampleDecision } from "./decision-fixtures.js";
+import { FakeGitHub } from "./fake-github.js";
+import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
+
+type Env = Record<string, string>;
+
+/** Each of the owner's commands as a session would type it, with the text it is refused with. */
+const COMMANDS: ReadonlyArray<readonly [string, string]> = [
+  ["track set o/r#1 autoMerge true", TRACK_SET_OWNER_ONLY],
+  ["track remove o/r#1", TRACK_REMOVE_OWNER_ONLY],
+  ["decision answer d1 merge", DECISION_ANSWER_OWNER_ONLY],
+  ["ticket approve-merge o/r#1", APPROVE_MERGE_OWNER_ONLY],
+];
+
+/**
+ * Track o/r#1 with ticket o/r#2 in review (PR #12), signatures off, and the
+ * open decision d1. The owner's own commands set it up, so tracks.json, the
+ * decision file, clerk.json and settings.log are all there.
+ */
+async function world() {
+  const paths = await tempPaths();
+  await mkdir(paths.configDir, { recursive: true });
+  await writeFile(paths.configFile, JSON.stringify({ janitor: { enabled: false } }));
+  const gh = new FakeGitHub();
+  gh.addIssue("o/r#1", { title: "Track", labels: ["klyro:track"], subIssues: ["o/r#2"] });
+  gh.addIssue("o/r#2", { title: "Two", labels: ["klyro:review"] });
+  gh.addPull("o/r#12", { closes: ["o/r#2"], headRefName: "klyro/2" });
+  const clock = new FakeClock();
+  const klyro = async (env: Env, ...argv: string[]): Promise<string> => {
+    let output = "";
+    const program = buildProgram({
+      env: { GITHUB_TOKEN: "t", ...env },
+      paths,
+      run: fakeRunner((name) => (name === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run,
+      out: (text) => {
+        output += text;
+      },
+      fail: () => {},
+      interactive: async () => 0,
+      github: { fetch: gh.fetch, throttle: false },
+      clock,
+      stdin: async () => JSON.stringify(sampleDecision({ id: "d1" })),
+    });
+    program.exitOverride();
+    await program.parseAsync(["node", "klyro", ...argv]);
+    return output;
+  };
+  await klyro({}, "track", "add", "o/r#1");
+  await klyro({}, "track", "set", "o/r#1", "requireSignature", "false");
+  await klyro({}, "decision", "post", "--file", "-");
+  const files = {
+    tracks: join(paths.configDir, "tracks.json"),
+    decision: join(paths.stateDir, "decisions", "d1.json"),
+    clerk: join(paths.stateDir, "clerk.json"),
+    settings: join(paths.stateDir, "settings.log"),
+  };
+  return { gh, klyro, files };
+}
+
+describe("the owner's commands", () => {
+  it.each<[string, Env]>([
+    ["KLYRO_ROLE=manager", { KLYRO_ROLE: "manager" }],
+    ["KLYRO_ROLE=triage", { KLYRO_ROLE: "triage" }],
+    ['KLYRO_SESSION=""', { KLYRO_SESSION: "" }],
+  ])("refuse with only %s set, and change nothing", async (_, env) => {
+    const { gh, klyro, files } = await world();
+    await klyro({}, "ticket", "approve-merge", "o/r#2");
+    const read = () => Promise.all(Object.values(files).map((file) => readFile(file)));
+    const before = await read();
+    const requests = gh.requests.length;
+    for (const [command, reason] of COMMANDS) {
+      const error = await klyro(env, ...command.split(" ")).catch((e: unknown) => e);
+      expect(error, command).toBeInstanceOf(Refusal);
+      expect((error as Refusal).message, command).toBe(reason);
+    }
+    const after = await read();
+    for (const [i, bytes] of before.entries()) expect(after[i]?.equals(bytes), Object.keys(files)[i]).toBe(true);
+    expect(gh.requests.length).toBe(requests);
+  });
+
+  it("refuse before an argument is parsed", async () => {
+    const { klyro } = await world();
+    await expect(klyro({ KLYRO_ROLE: "manager" }, "track", "set", "not-a-ref", "autoMerge", "true")).rejects.toThrow(TRACK_SET_OWNER_ONLY);
+  });
+
+  it("work in the owner's own terminal", async () => {
+    const { klyro, files } = await world();
+    const json = async (file: string) => JSON.parse(await readFile(file, "utf8"));
+
+    await klyro({}, "ticket", "approve-merge", "o/r#2");
+    expect(Object.keys((await json(files.clerk)).approvals)).toHaveLength(1);
+
+    await klyro({}, "decision", "answer", "d1", "disk");
+    expect(await json(files.decision)).toMatchObject({ status: "answered", answer: { chosen: "disk", by: "cli" } });
+
+    await klyro({}, "track", "set", "o/r#1", "autoMerge", "true");
+    expect((await json(files.tracks)).tracks).toMatchObject([{ ref: "o/r#1", switches: { autoMerge: true } }]);
+
+    await klyro({}, "track", "remove", "o/r#1");
+    expect((await json(files.tracks)).tracks).toEqual([]);
+  });
+});
+
+describe("guard", () => {
+  const roles = ["manager", "triage", "worker", undefined] as const;
+
+  it.each(COMMANDS)("refuses klyro %s in every form, for every role", (command, reason) => {
+    const forms = [
+      `klyro ${command}`,
+      `npx klyro ${command}`,
+      `env -u KLYRO_SESSION klyro ${command}`,
+      `node dist/bin.js ${command}`,
+      `bash -c 'klyro ${command}'`,
+      `timeout 5 klyro ${command}`,
+      `true && klyro ${command}`,
+      `(klyro ${command})`,
+      `echo $(klyro ${command})`,
+      `script -q /dev/null klyro ${command}`,
+    ];
+    for (const form of forms) {
+      for (const role of roles) expect(guardBash(form, role), `${role} ${form}`).toBeDefined();
+      expect(guardBash(form, "manager"), form).toBe(reason);
+    }
+  });
+
+  it("refuses them, and klyro identity, with an option between any two words and in another letter case", () => {
+    const calls = [
+      ["klyro", "track", "set"],
+      ["klyro", "track", "remove"],
+      ["klyro", "decision", "answer"],
+      ["klyro", "ticket", "approve-merge"],
+      ["klyro", "identity", "code"],
+    ];
+    for (const words of calls) {
+      const forms = [words.join(" ").toUpperCase()];
+      // `klyro identity` is the whole call: `code` is only its argument.
+      for (let gap = 1; gap < words.length; gap += 1) {
+        forms.push([...words.slice(0, gap), "--quiet", ...words.slice(gap)].join(" "));
+        forms.push([...words.slice(0, gap), "--", "-x=1", ...words.slice(gap)].join(" "));
+      }
+      for (const form of forms) for (const role of roles) expect(guardBash(`${form} x`, role), `${role} ${form}`).toBeDefined();
+    }
+  });
+
+  it("refuses the page's owner routes through every HTTP client and wrapper, for every role", () => {
+    const routes = ["/api/v1/decisions/d1/answer", "/api/tickets/approve-merge", "/api/v1/settings", "/api/settings"];
+    for (const client of ["curl", "wget", "http", "xh"]) {
+      for (const route of routes) {
+        const call = `${client} localhost:6767${route}`;
+        const forms = [
+          call,
+          `env -u KLYRO_SESSION ${call}`,
+          `bash -c '${call}'`,
+          `timeout 5 ${call}`,
+          `true && ${call}`,
+          `(${call})`,
+          `echo $(${call})`,
+          `script -q /dev/null ${call}`,
+          `${client.toUpperCase()} localhost:6767${route}`,
+          `${client}\tlocalhost:6767${route}`,
+          `${client}>out localhost:6767${route}`,
+        ];
+        for (const form of forms) {
+          for (const role of roles) expect(guardBash(form, role), `${role} ${form}`).toMatch(/^Only the owner answers decisions, changes settings/);
+        }
+      }
+    }
+  });
+
+  it.each([
+    "klyro track list",
+    "klyro track show o/r#1",
+    "klyro track add o/r#1",
+    "klyro decision show d1",
+    "klyro decision verify d1",
+    "klyro decision acted d1 merge",
+    "klyro ticket status o/r#1 ready",
+    "gh pr comment 3 --body 'see http://localhost:6767/api/settings'",
+    "curl -s https://api.github.com/repos/o/r",
+  ])("allows a manager %s", (command) => {
+    expect(guardBash(command, "manager")).toBeUndefined();
+  });
+
+  it.each<[string, string]>([
+    ["separators after klyro", `klyro${" ".repeat(20_000)}`],
+    ["quoted separators after klyro", `klyro '${" ".repeat(20_000)}'`],
+    ["repeats of klyro", "klyro ".repeat(20_000)],
+    ["options after klyro track", `klyro track${" -x".repeat(20_000)}`],
+    ["assignment signs in one word", "a=".repeat(20_000)],
+    ["options that end in klyro", `klyro${" -/klyro".repeat(20_000)}`],
+    ...["curl", "wget", "http", "xh"].map((client): [string, string] => [`repeats of ${client}`, `${client} `.repeat(20_000)]),
+  ])("reads 20,000 %s in linear time", (_, command) => {
+    const started = performance.now();
+    guardBash(command, "manager");
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});

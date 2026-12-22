@@ -5,6 +5,7 @@ import { installJobs, uninstallJobs, type InstallDeps } from "../install.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
 import { approveMerge, claimTicket, clerkLines, clerkOnce, runnerOnce } from "../pipeline/actions.js";
 import { safeText } from "../text.js";
+import { APPROVE_MERGE_OWNER_ONLY, refuseInSession } from "./owner-only.js";
 import type { CommandIo } from "./tracks.js";
 
 export interface PipelineIo extends CommandIo {
@@ -99,6 +100,7 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
     .command("approve-merge <issue>")
     .description("Let the clerk merge this ticket's open PR at its current head, on a track that does not require signatures")
     .action(async (issue: string) => {
+      refuseInSession(deps.env, APPROVE_MERGE_OWNER_ONLY);
       print(await approveMerge(deps, parseTicketRef(issue)));
     });
 
