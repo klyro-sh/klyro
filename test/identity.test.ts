@@ -62,6 +62,8 @@ describe("IdentityStore", () => {
     // Any gap under the 12 h idle limit keeps the session in use. Each check takes the lock and rewrites the sessions
     // file, so 44 checks (every 4 h, then hourly over the last 3 h) instead of 167 keep a loaded machine under 5 s.
     const hours = [...Array.from({ length: 41 }, (_, i) => 4 * (i + 1)), 165, 166, 167];
+    // The hour whose expiry the loop checks must stay in the list.
+    expect(hours).toContain(6 * 24 + 20);
     let at = 0;
     for (const hour of hours) {
       w.clock.advance((hour - at) * HOUR);
