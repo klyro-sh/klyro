@@ -6537,6 +6537,10 @@ describe("gates.acceptResults", () => {
     return { ...w, comment, key, line, event, questions, typed, saved, reopen, next, open, done, noAccept };
   }
 
+  /** What a question says when the record already calls its result accepted. */
+  const RECORDED = `A comment on ${T} and a gate-skipped event say Klyro accepted this result under gates.acceptResults, but closing ${T} failed or it was reopened since; only your answer counts now`;
+  const facts = (d: { posted: { evidence: ReadonlyArray<{ fact: string }> } } | undefined) => d?.posted.evidence.map((e) => e.fact);
+
   /** A question the clerk posted while the gate was still ask; the gate is then auto. */
   async function asked() {
     const w = await auto({ gate: "ask" });
@@ -6598,6 +6602,7 @@ describe("gates.acceptResults", () => {
     await w.clerk().run();
     const [question, ...more] = await w.questions();
     expect(more).toEqual([]);
+    expect(facts(question)).not.toContain(RECORDED);
     expect(question?.posted.evidence).toContainEqual({ fact: `gates.acceptResults is auto, but the result's acceptance list did not pass: ${problem}`, source: w.comment?.url });
     await w.noAccept();
   });
@@ -6646,6 +6651,7 @@ describe("gates.acceptResults", () => {
     await w.next();
     w.open();
     expect((await w.questions()).map((d) => d.status)).toEqual(["open"]);
+    expect(facts((await w.questions())[0])).toContain(RECORDED);
     w.gh.issue(T).state = "CLOSED";
     await w.next();
     await w.next();
@@ -6752,6 +6758,7 @@ describe("gates.acceptResults", () => {
     await w.next();
     w.open();
     expect((await w.questions()).map((d) => d.status)).toEqual(["open"]);
+    expect(facts((await w.questions())[0])).toContain(RECORDED);
     expect(w.ticketComments).toHaveLength(1);
     expect(await w.typed("gate-skipped")).toHaveLength(1);
   });

@@ -207,7 +207,7 @@ export class Acceptance {
         if (decision === undefined || again) {
           this.run.act(`ask in the inbox whether to accept ${t}'s result`);
           if (this.dry) return;
-          decision = (await inbox.post(this.question(ticket, brief, read.review, result, id, auto?.problem), { clerk: true, ...(again ? { fresh: true } : {}) })).decision;
+          decision = (await inbox.post(this.question(ticket, brief, read.review, result, id, { listProblem: auto?.problem, recorded: this.run.sent(autoKey(ticket, result.id)) }), { clerk: true, ...(again ? { fresh: true } : {}) })).decision;
         }
         this.run.emit(`result-asked:${decision.posted.id}`, {
           type: "result-needs-acceptance",
@@ -347,8 +347,18 @@ export class Acceptance {
     this.run.emit(`result-accepted:${t.toLowerCase()}`, { type: "result-accepted", ticket: t, detail });
   }
 
-  /** The question that asks the owner to accept a result; `listProblem` is why `gates.acceptResults` did not accept it (checklistProblem). Only fixed words, refs, ids, URLs and a risk level go in: no comment or brief text. */
-  private question(ticket: Ticket, brief: Brief, review: BriefReview | undefined, result: { id: number; url: string }, id: string, listProblem?: string): Record<string, unknown> {
+  /**
+   * The question that asks the owner to accept a result. `gate` says what `gates.acceptResults` has to do with it: `listProblem` is why
+   * it did not accept the result (checklistProblem), and `recorded` that a record already says it did, though the ticket is open. Only fixed words, refs, ids, URLs and a risk level go in: no comment or brief text.
+   */
+  private question(
+    ticket: Ticket,
+    brief: Brief,
+    review: BriefReview | undefined,
+    result: { id: number; url: string },
+    id: string,
+    gate: { readonly listProblem: string | undefined; readonly recorded: boolean },
+  ): Record<string, unknown> {
     const t = formatTicketRef(ticket.ref);
     const riskTag = brief.risk === undefined ? "" : ` (risk: ${brief.risk})`;
     return {
@@ -366,7 +376,10 @@ export class Acceptance {
           ? [{ fact: `The brief marks this change risk: ${brief.risk}; it opens no PR, so no ## Rollback section is checked`, source: ticket.url }]
           : []),
         ...(review !== "current" ? [{ fact: `The brief's ships: none line was not reviewed (review: ${review ?? "missing"})`, source: ticket.url }] : []),
-        ...(listProblem !== undefined ? [{ fact: `gates.acceptResults is auto, but the result's acceptance list did not pass: ${listProblem}`, source: result.url }] : []),
+        ...(gate.listProblem !== undefined ? [{ fact: `gates.acceptResults is auto, but the result's acceptance list did not pass: ${gate.listProblem}`, source: result.url }] : []),
+        ...(gate.recorded
+          ? [{ fact: `A comment on ${t} and a gate-skipped event say Klyro accepted this result under gates.acceptResults, but closing ${t} failed or it was reopened since; only your answer counts now`, source: ticket.url }]
+          : []),
       ],
       options: [
         {
