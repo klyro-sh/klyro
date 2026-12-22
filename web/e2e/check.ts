@@ -5,7 +5,9 @@
  * escapes the page or is clipped, interactive elements that overlap, an axe
  * WCAG A/AA violation (colour contrast included), or an error the page logs.
  * It also fails when the header of /now takes a second line at 1280px
- * (`header-wrap`).
+ * (`header-wrap`), and on what the look sets that only a browser can tell
+ * (`lookProblems`): the font, control heights, the gap between flags, the
+ * underline of a link in a text, and the layout in the fallback font.
  *
  * No port is bound: every http://localhost request is answered in-process
  * through `context.route`, with dist/ui's files under the server's own
@@ -25,7 +27,20 @@ import axeCore from "axe-core";
 import { type Browser, type BrowserContext, chromium, type Page, type Route } from "playwright-core";
 import { z } from "zod";
 import { CLOCK, FIXTURES } from "./fixtures.ts";
-import { axeCheck, clipped, controlHeights, escapes, headerWraps, overlap, pageScroll, type Problem } from "./page-checks.ts";
+import {
+  axeCheck,
+  clipped,
+  type ControlHeight,
+  controlHeights,
+  escapes,
+  flagGaps,
+  fontMissing,
+  headerWraps,
+  healthLinkUnderline,
+  overlap,
+  pageScroll,
+  type Problem,
+} from "./page-checks.ts";
 import {
   appendSummary,
   baselineError,
@@ -291,23 +306,110 @@ async function headerFits(browser: Browser): Promise<Array<{ theme: Theme; lines
   return out;
 }
 
-/** Prints each kind of control's distinct heights on `/design` and `/settings`, at 360 and 1280px. */
-async function printControlHeights(browser: Browser): Promise<void> {
-  for (const path of ["/design", "/settings"]) {
-    for (const width of [360, 1280]) {
-      const { context, page } = await open(browser, "light", width);
-      try {
-        await context.route(`${ORIGIN}/**`, (route) => answer(route, `${path} light ${width} (control heights)`));
-        await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
-        await settle(page);
-        const byKind = new Map<string, Set<number>>();
-        for (const c of await page.evaluate(controlHeights)) byKind.set(c.kind, (byKind.get(c.kind) ?? new Set()).add(c.height));
-        for (const [kind, heights] of byKind) console.log(`control-size ${path} ${width} ${kind}: ${[...heights].join(", ")}`);
-      } finally {
-        await context.close();
-      }
+/**
+ * Each kind of control's height before klyro-sh/klyro#448 raised buttons and fields, as this
+ * check measured it on main in CI: the same on /design and /settings, at 360 and 1280px.
+ */
+const HEIGHT_BEFORE = {
+  "small-button": 25.25,
+  "icon-button": 24.5,
+  "icon-button-sm": 18.75,
+  toggle: 20.25,
+  checkbox: 13,
+  radio: 13,
+} as const;
+/** How far a control that keeps its height may be off it, in px. */
+const HEIGHT_SLACK = 2;
+/** The least height of a button or one-line field, in px: --control-height in web/src/tokens.css. */
+const leastHeight = (width: number): number => (width <= 720 ? 46 : 40);
+
+/** What is wrong with the heights of a page's controls at `width`: a low button or field, or another control off its height. */
+export function sizeProblems(controls: readonly ControlHeight[], width: number): Problem[] {
+  const out: Problem[] = [];
+  for (const { kind, selector, height } of controls) {
+    if (kind === "button" || kind === "field") {
+      if (height < leastHeight(width)) out.push({ selector, detail: `${kind} is ${height}px high, under ${leastHeight(width)}px` });
+    } else if (Math.abs(height - HEIGHT_BEFORE[kind]) > HEIGHT_SLACK) {
+      out.push({ selector, detail: `${kind} is ${height}px high, more than ${HEIGHT_SLACK}px off ${HEIGHT_BEFORE[kind]}px` });
     }
   }
+  return out;
+}
+
+/** Loads `path`, waits for it to settle and answers what `read` finds; `prepare` runs before the page loads. */
+async function readPage<T>(browser: Browser, path: string, theme: Theme, width: number, read: (page: Page) => Promise<T>, prepare?: (context: BrowserContext) => Promise<unknown>): Promise<T> {
+  const { context, page } = await open(browser, theme, width);
+  try {
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, `${path} ${theme} ${width} (look)`));
+    await prepare?.(context);
+    await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
+    await settle(page);
+    return await read(page);
+  } finally {
+    await context.close();
+  }
+}
+
+/** One check of the look: its name, where it runs, and what it finds. */
+interface LookCheck {
+  readonly name: string;
+  readonly path: string;
+  readonly theme: Theme;
+  readonly width: number;
+  readonly problems: () => Promise<Problem[]>;
+}
+
+/** The kinds of control the size check must have seen on some page, so that it never passes on an empty one. */
+const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "small-button", "icon-button", "icon-button-sm", "toggle", "checkbox", "radio"];
+
+/**
+ * The look docs/design.md sets, where only a browser can tell: the font loads under each page
+ * policy, controls have their heights, neighbouring flags stand apart, a link in a text is
+ * underlined, and the page holds together in the fallback font. Not in CHECKS, so
+ * known-issues.json cannot allowlist one.
+ */
+async function lookProblems(browser: Browser): Promise<string[]> {
+  const seen = new Set<ControlHeight["kind"]>();
+  const checks: LookCheck[] = [];
+  const add = (name: string, path: string, theme: Theme, width: number, read: (page: Page) => Promise<Problem[]>, prepare?: (context: BrowserContext) => Promise<unknown>) =>
+    checks.push({ name, path, theme, width, problems: () => readPage(browser, path, theme, width, read, prepare) });
+
+  // One page per Content-Security-Policy.
+  for (const path of ["/now", "/sessions"]) add("font", path, "light", 1280, (page) => page.evaluate(fontMissing));
+  for (const path of ["/design", "/settings"]) {
+    for (const width of [360, 1280]) {
+      add("control-size", path, "light", width, async (page) => {
+        const controls = await page.evaluate(controlHeights);
+        for (const c of controls) seen.add(c.kind);
+        return sizeProblems(controls, width);
+      });
+    }
+  }
+  add("flag-gap", "/now", "light", 360, (page) => page.evaluate(flagGaps));
+  for (const theme of THEMES) add("link-underline", "/now", theme, 1280, (page) => page.evaluate(healthLinkUnderline));
+  for (const width of WIDTHS) {
+    add(
+      "fallback-font",
+      "/now",
+      "light",
+      width,
+      async (page) => {
+        // The page must really be in the fallback font, or this proves nothing.
+        if ((await page.evaluate(fontMissing)).length === 0) return [{ selector: "body", detail: "Archivo loaded although its request was blocked" }];
+        return [...(await page.evaluate(pageScroll)), ...(await page.evaluate(escapes)), ...(await page.evaluate(clipped)), ...(await page.evaluate(overlap))];
+      },
+      (context) => context.route("**/*.woff2", (route) => route.abort()),
+    );
+  }
+
+  const lines: string[] = [];
+  for (const c of checks) {
+    const problems = await c.problems();
+    for (const p of problems) lines.push(`${c.path} ${c.theme} ${c.width} ${c.name} ${p.selector} ${p.detail}`);
+    console.log(`${c.name} ${c.path} ${c.theme} ${c.width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  for (const kind of SIZED_KINDS) if (!seen.has(kind)) lines.push(`webcheck: control-size found no ${kind} on /design or /settings`);
+  return lines;
 }
 
 function line(f: Failure): string {
@@ -338,6 +440,13 @@ async function selfTest(browser: Browser): Promise<string[]> {
     header.some((p) => (p.selector === "#header-wrap-nav" || p.selector.startsWith('a "')) && p.detail.startsWith("text wraps")) &&
     header.some((p) => p.selector === "#header-row-b" && p.detail.startsWith("on a second row"));
   if (!fired) missed.push("webcheck self-test: header-wrap did not fire");
+  // The self-test page has no Archivo, no flags and no Health link, so each of these must report it.
+  const look = await readPage(browser, "/__webcheck/broken", "light", 360, async (page) => ({
+    font: await page.evaluate(fontMissing),
+    "flag-gap": await page.evaluate(flagGaps),
+    "link-underline": await page.evaluate(healthLinkUnderline),
+  }));
+  for (const [name, found] of Object.entries(look)) if (found.length === 0) missed.push(`webcheck self-test: ${name} did not fire`);
   return missed;
 }
 
@@ -495,7 +604,10 @@ async function main(): Promise<number> {
       console.log(`header /now ${theme} 1280: ${lines.length === 0 ? "ok" : `${lines.length} failed`}`);
     }
 
-    await printControlHeights(browser);
+    for (const l of await lookProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
 
     if (compared) {
       for (const file of staleShots(await baselineEntries(), expectedShots(SHOT_PATHS))) {

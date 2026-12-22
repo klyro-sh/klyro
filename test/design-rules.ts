@@ -13,6 +13,10 @@ export const CSS_NAMED_COLOURS: readonly string[] = [...NAMED_COLOURS];
 /** The properties whose values must come from tokens; the `font` shorthand is checked for its size apart. */
 const TOKEN_PROPERTIES = /^(padding(-[a-z-]+)?|margin(-[a-z-]+)?|gap|row-gap|column-gap|font-size|border(-[a-z]+)*-radius|box-shadow|z-index)$/;
 const KEYWORDS = new Set(["0", "auto", "inherit", "none"]);
+/** The weight and width of text: a token, or one of these two keywords; inside @font-face, the font's own ranges. */
+const FONT_PROPERTIES = /^font-(weight|stretch)$/;
+const FONT_KEYWORDS = new Set(["normal", "inherit"]);
+const WEIGHT_WORD = /\b(bold|bolder|lighter)\b/i;
 
 export interface Violation {
   readonly file: string;
@@ -67,9 +71,17 @@ export function cssViolations(css: string, file: string): Violation[] {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
   const found: Violation[] = [];
   const segment = /([^{};]*)([{};])/g;
+  let inFontFace = false;
   for (let match = segment.exec(text); match !== null; match = segment.exec(text)) {
     const body = match[1] ?? "";
-    if (match[2] === "{" || body.trim() === "") continue;
+    if (match[2] === "{") {
+      inFontFace = /^@font-face$/i.test(body.trim());
+      continue;
+    }
+    // The last declaration of a block may end at its "}", so the block is left only after reading it.
+    const fontFace = inFontFace;
+    if (match[2] === "}") inFontFace = false;
+    if (body.trim() === "") continue;
     const colon = body.indexOf(":");
     if (colon < 0) continue;
     const property = body.slice(0, colon).trim().toLowerCase();
@@ -87,10 +99,13 @@ export function cssViolations(css: string, file: string): Violation[] {
       const bad = parts(value).filter((p) => !tokenPart(p));
       if (bad.length > 0) add(`not a token: ${bad.join(" ")}`);
     }
+    if (FONT_PROPERTIES.test(property) && !fontFace && !FONT_KEYWORDS.has(value) && !/^var\(--[\w-]+\)$/.test(value)) add(`not a token: ${value}`);
     if (property === "font") {
       // The size, before any /line-height, must be a token; family names and keywords carry no digit.
       const rest = bare(value).replace(/\/\s*\S+/g, " ");
       if (/\d/.test(rest)) add("font size is not a token");
+      const weight = WEIGHT_WORD.exec(rest);
+      if (weight !== null) add(`not a token: ${weight[0]}`);
     }
   }
   return found;
@@ -127,4 +142,12 @@ export function contrast(a: string, b: string): number {
   for (const colour of [a, b]) if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(colour)) throw new Error(`not a #rgb or #rrggbb colour: "${colour}"`);
   const [x, y] = [luminance(a), luminance(b)];
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/** Each `url(` or `@import` in a stylesheet that names another origin: a scheme (`https:`, `data:`) or `//host`. */
+export function remoteUrls(css: string): string[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, " ");
+  const targets = [...text.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')/gi)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? "").trim());
+  // A backslash may escape a character of the scheme or stand for a slash, so none is let through.
+  return targets.filter((t) => /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(t) || t.includes("\\"));
 }

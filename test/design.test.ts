@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { themeScriptOrderProblem } from "../web/theme-order.js";
-import { contrast, CSS_NAMED_COLOURS, cssViolations, tsxStyleViolations } from "./design-rules.js";
+import { LOCAL_PAGE_CSP, SECURITY_HEADERS } from "../src/web/server.js";
+import { contrast, CSS_NAMED_COLOURS, cssViolations, remoteUrls, tsxStyleViolations } from "./design-rules.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const WEB_SRC = join(ROOT, "web", "src");
@@ -38,8 +40,84 @@ describe("design tokens", async () => {
       ...["--radius-sm", "--radius", "--radius-lg", "--shadow-1", "--shadow-2", "--z-base", "--z-sticky", "--z-dialog", "--z-toast"],
     ];
     expect(names.filter((n) => light[n] === undefined)).toEqual([]);
-    expect(light["--accent"]).toBe("#2f5bea");
-    expect(dark["--accent"]).toBe("#6c8dff");
+  });
+
+  // The look klyro-sh/klyro#448 set: each colour's light and dark value.
+  const COLOURS: Array<[string, string, string]> = [
+    ["--bg", "#ffffff", "#15181b"],
+    ["--panel", "#f7f7f4", "#1d2125"],
+    ["--text", "#151515", "#eceff1"],
+    ["--muted", "#565652", "#a9b1b9"],
+    ["--line", "#e3e3df", "#2c3237"],
+    ["--control-edge", "#85857f", "#6f7881"],
+    ["--accent", "#151515", "#ffd02e"],
+    ["--accent-text", "#ffffff", "#151515"],
+    ["--accent-soft", "#fff1bd", "#39331a"],
+    ["--good", "#1d6b3e", "#7fd6a2"],
+    ["--good-soft", "#e6f2ea", "#1a3325"],
+    ["--warn", "#8a5a00", "#ffd02e"],
+    ["--warn-soft", "#fff6dc", "#39331a"],
+    ["--bad", "#a8321a", "#ff9e8c"],
+    ["--bad-soft", "#fceae4", "#3a2320"],
+    ["--knob", "#ffffff", "#15181b"],
+    ["--term-bg", "#f7f7f4", "#1d2125"],
+    ["--term-fg", "#151515", "#eceff1"],
+    ["--hover", "#f6f6f3", "#1d2125"],
+    ["--warn-edge", "#d9a400", "#a9862a"],
+    ["--side", "#ffd02e", "#1d2125"],
+    ["--side-text", "#151515", "#e8ebed"],
+    ["--side-current", "#151515", "#ffd02e"],
+    ["--side-current-text", "#ffd02e", "#151515"],
+    ["--side-hover", "#ffe07a", "#2a3036"],
+    ["--side-line", "#c79d0b", "#343a40"],
+  ];
+  const SCALES: Record<string, string> = {
+    "--space-1": "2px",
+    "--space-2": "4px",
+    "--space-3": "6px",
+    "--space-4": "8px",
+    "--space-5": "12px",
+    "--space-6": "16px",
+    "--space-7": "20px",
+    "--space-8": "32px",
+    "--text-xs": "13px",
+    "--text-sm": "13.5px",
+    "--text-md": "14.5px",
+    "--text-lead": "16px",
+    "--text-lg": "16px",
+    "--text-panel": "20px",
+    "--text-xl": "24px",
+    "--text-decision": "27px",
+    "--weight-strong": "600",
+    "--weight-section": "700",
+    "--weight-heading": "750",
+    "--width-heading": "108%",
+    "--width-decision": "106%",
+    "--leading-body": "1.45",
+    "--leading-lead": "1.55",
+    "--radius-sm": "8px",
+    "--radius-row": "10px",
+    "--radius": "12px",
+    "--radius-lg": "14px",
+    "--radius-full": "999px",
+    "--control-height": "40px",
+  };
+
+  it("holds the exact light and dark value of every colour", () => {
+    expect(COLOURS.map(([name]) => [name, light[name], darkSwitch[name]])).toEqual(COLOURS);
+  });
+
+  it("holds the exact spacing, type, radius and size values, the same in both themes", () => {
+    expect(Object.fromEntries(Object.keys(SCALES).map((name) => [name, light[name]]))).toEqual(SCALES);
+    expect(Object.keys(SCALES).filter((name) => darkSwitch[name] !== undefined)).toEqual([]);
+    expect(light["--font-sans"]).toBe('"Archivo", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif');
+    expect(light["--font-mono"]).toBe('ui-monospace, "SF Mono", Menlo, Consolas, monospace');
+  });
+
+  it("makes controls 46px high up to 720px wide, after the light set", () => {
+    const at = tokens.indexOf("@media (max-width: 720px)");
+    expect(at).toBeGreaterThan(tokens.indexOf("}", tokens.indexOf(":root {")));
+    expect(block(tokens.slice(at), "  :root")).toEqual({ "--control-height": "46px" });
   });
 
   it("gives the dark set the same values on the switch and on the OS", () => {
@@ -56,7 +134,16 @@ describe("design tokens", async () => {
     ...["--text", "--muted", "--accent", "--good", "--warn", "--bad"].flatMap((fg): Array<[string, string]> => [
       [fg, "--bg"],
       [fg, "--panel"],
+      [fg, "--hover"],
     ]),
+    ["--text", "--accent-soft"],
+    ["--muted", "--accent-soft"],
+    ["--text", "--warn-soft"],
+    ["--muted", "--warn-soft"],
+    ["--text", "--bad-soft"],
+    ["--side-text", "--side"],
+    ["--side-text", "--side-hover"],
+    ["--side-current-text", "--side-current"],
     ["--accent", "--accent-soft"],
     ["--good", "--good-soft"],
     ["--warn", "--warn-soft"],
@@ -153,6 +240,32 @@ describe("the literal rule", () => {
     expect(cssViolations(css, "x.css")[0]?.file).toBe("x.css");
   });
 
+  it("refuses a literal font-weight and font-stretch, except in @font-face and the keywords normal and inherit", () => {
+    const css = [
+      ".a { font-weight: 600; }",
+      ".b { font-weight: bold }",
+      ".c { font-stretch: 108%; }",
+      ".d { font-stretch: condensed; }",
+      ".e { font: bold var(--text-md) var(--font-sans); }",
+      ".f { font-weight: none; }",
+      '@font-face { font-family: "X"; font-weight: 100 900; font-stretch: 62% 125% }',
+      ".g { font-weight: 700; }",
+      "@media print { .h { font-stretch: 90%; } }",
+      ".ok { font-weight: var(--weight-strong); font-stretch: var(--width-heading); line-height: 1.2; }",
+      ".ok { font-weight: normal; font-stretch: inherit; }",
+    ].join("\n");
+    expect(cssViolations(css, "x.css").map((v) => `${v.line} ${v.property}: ${v.why}`)).toEqual([
+      "1 font-weight: not a token: 600",
+      "2 font-weight: not a token: bold",
+      "3 font-stretch: not a token: 108%",
+      "4 font-stretch: not a token: condensed",
+      "5 font: not a token: bold",
+      "6 font-weight: not a token: none",
+      "8 font-weight: not a token: 700",
+      "9 font-stretch: not a token: 90%",
+    ]);
+  });
+
   it("knows the named colours but not the allowed keywords", () => {
     expect(CSS_NAMED_COLOURS).toContain("rebeccapurple");
     expect(CSS_NAMED_COLOURS).toHaveLength(148);
@@ -177,6 +290,46 @@ describe("the literal rule", () => {
     const users = [];
     for (const f of files) if (/var\(--mono\)/.test(await readFile(f, "utf8"))) users.push(relative(ROOT, f));
     expect(users).toEqual([]);
+  });
+});
+
+describe("the font", () => {
+  it("is the pinned Archivo file, with its licence beside it", async () => {
+    const font = await readFile(join(WEB_SRC, "fonts", "archivo-latin.woff2"));
+    expect(createHash("sha256").update(font).digest("hex")).toBe("e3a28eade21a900c7155a247757f4b2834c07bb7ef07ad7efa55cebaac1e8f5e");
+    expect(await readFile(join(WEB_SRC, "fonts", "OFL.txt"), "utf8")).toContain("SIL Open Font License, Version 1.1");
+    const css = await readFile(join(WEB_SRC, "fonts.css"), "utf8");
+    expect(css.match(/@font-face/g)).toHaveLength(1);
+    expect(css).toContain('url("./fonts/archivo-latin.woff2")');
+  });
+
+  it("is the only thing both page policies let in beside what they did", () => {
+    expect(SECURITY_HEADERS["Content-Security-Policy"]).toBe(
+      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    );
+    expect(LOCAL_PAGE_CSP).toBe(
+      "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    );
+  });
+
+  it("comes from Klyro itself: no stylesheet names another origin", async () => {
+    const files = [...(await filesUnder(join(ROOT, "web"), ".css")), join(ROOT, "web", "index.html")];
+    expect(files.length).toBeGreaterThan(5);
+    const found: string[] = [];
+    for (const f of files) for (const url of remoteUrls(await readFile(f, "utf8"))) found.push(`${relative(ROOT, f)}: ${url}`);
+    expect(found).toEqual([]);
+    const sample = [
+      '@import "https://fonts.example/a.css";',
+      "@import '//fonts.example/b.css';",
+      "@import url(http://fonts.example/c.css);",
+      'a { src: url( "//fonts.example/d.woff2" ); }',
+      "a { src: url(//fonts.example/e.woff2); }",
+      "a { src: url(data:font/woff2;base64,AA==); }",
+      "a { src: url('ht\\74ps://fonts.example/f.woff2'); }",
+      'a { src: url("./fonts/ok.woff2") format("woff2"); background: url(/ok.png); }',
+      "/* url(https://ok.example) */ @import './ok.css';",
+    ].join("\n");
+    expect(remoteUrls(sample)).toHaveLength(7);
   });
 });
 

@@ -1,7 +1,7 @@
 /*
  * The /design page (Design.tsx). Each sample takes a shape class for its group
- * (.sample-swatch, .sample-bar, .sample-type, .sample-box, .sample-raised) and
- * its own rule, named .sample and the token, such as .sample--bg, that sets the
+ * (.sample-swatch, .sample-bar, .sample-type, .sample-box, .sample-height,
+ * .sample-raised) and its own rule, named .sample and the token, such as .sample--bg, that sets the
  * token. A new token needs its own rule here unless it is a layer (a z-index
  * shows nothing on its own); Design.test.tsx names any that lacks one.
  * Sample boxes and the gallery grid take layout sizes in literals, as docs/design.md allows.
@@ -55,6 +55,12 @@
   border: 1px solid var(--accent);
 }
 
+.sample-height {
+  width: 2rem;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+}
+
 .sample-raised {
   width: 2rem;
   height: 1.5rem;
@@ -67,6 +73,10 @@
 
 .sample--panel {
   background: var(--panel);
+}
+
+.sample--hover {
+  background: var(--hover);
 }
 
 .sample--text {
@@ -113,6 +123,10 @@
   background: var(--warn-soft);
 }
 
+.sample--warn-edge {
+  background: var(--warn-edge);
+}
+
 .sample--bad {
   background: var(--bad);
 }
@@ -123,6 +137,30 @@
 
 .sample--knob {
   background: var(--knob);
+}
+
+.sample--side {
+  background: var(--side);
+}
+
+.sample--side-text {
+  background: var(--side-text);
+}
+
+.sample--side-current {
+  background: var(--side-current);
+}
+
+.sample--side-current-text {
+  background: var(--side-current-text);
+}
+
+.sample--side-hover {
+  background: var(--side-hover);
+}
+
+.sample--side-line {
+  background: var(--side-line);
 }
 
 .sample--term-bg {
@@ -189,16 +227,62 @@
   font-size: var(--text-md);
 }
 
+.sample--text-lead {
+  font-size: var(--text-lead);
+}
+
 .sample--text-lg {
   font-size: var(--text-lg);
+}
+
+.sample--text-panel {
+  font-size: var(--text-panel);
 }
 
 .sample--text-xl {
   font-size: var(--text-xl);
 }
 
+.sample--text-decision {
+  font-size: var(--text-decision);
+}
+
+.sample--weight-strong {
+  font-weight: var(--weight-strong);
+}
+
+.sample--weight-section {
+  font-weight: var(--weight-section);
+}
+
+.sample--weight-heading {
+  font-weight: var(--weight-heading);
+}
+
+.sample--width-heading {
+  font-stretch: var(--width-heading);
+}
+
+.sample--width-decision {
+  font-stretch: var(--width-decision);
+}
+
+.sample--leading-body {
+  line-height: var(--leading-body);
+  background: var(--accent-soft);
+}
+
+.sample--leading-lead {
+  line-height: var(--leading-lead);
+  background: var(--accent-soft);
+}
+
 .sample--radius-sm {
   border-radius: var(--radius-sm);
+}
+
+.sample--radius-row {
+  border-radius: var(--radius-row);
 }
 
 .sample--radius {
@@ -211,6 +295,10 @@
 
 .sample--radius-full {
   border-radius: var(--radius-full);
+}
+
+.sample--control-height {
+  height: var(--control-height);
 }
 
 .sample--shadow-1 {

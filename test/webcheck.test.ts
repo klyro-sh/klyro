@@ -25,6 +25,7 @@ interface CheckModule {
   staleKnownIssues(known: readonly KnownIssue[], matched: ReadonlySet<KnownIssue>): string[];
   checkedPaths(nav: readonly string[]): string[];
   readonly UNLISTED_VIEWS: readonly string[];
+  sizeProblems(controls: ReadonlyArray<{ kind: string; selector: string; height: number }>, width: number): Array<{ selector: string; detail: string }>;
 }
 
 // check.ts imports its siblings with .ts suffixes for Node's type stripping, which
@@ -87,5 +88,22 @@ describe("webcheck's paths", () => {
   it("adds each unlisted view after the header's views, once", () => {
     expect(check.checkedPaths(["/now", "/decisions"])).toEqual(["/now", "/decisions", "/design"]);
     expect(check.checkedPaths(["/now", "/design"])).toEqual(["/now", "/design"]);
+  });
+});
+
+describe("webcheck's control heights", () => {
+  const control = (kind: string, height: number) => ({ kind, selector: `.${kind}`, height });
+
+  it("wants buttons and fields 40px high, and 46px up to 720px wide", () => {
+    const controls = [control("button", 40), control("field", 46), control("field", 39.9)];
+    expect(check.sizeProblems(controls, 1280)).toEqual([{ selector: ".field", detail: "field is 39.9px high, under 40px" }]);
+    expect(check.sizeProblems(controls, 360).map((p) => p.detail)).toEqual(["button is 40px high, under 46px", "field is 39.9px high, under 46px"]);
+  });
+
+  it("keeps every other control within 2px of its height before", () => {
+    const kept = [control("small-button", 27.25), control("icon-button", 22.5), control("icon-button-sm", 18.75), control("toggle", 19.58), control("checkbox", 13), control("radio", 13)];
+    expect(check.sizeProblems(kept, 360)).toEqual([]);
+    const grown = kept.map((c) => ({ ...c, height: 46 }));
+    expect(check.sizeProblems(grown, 360)).toHaveLength(kept.length);
   });
 });

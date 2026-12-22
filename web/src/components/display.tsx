@@ -11,7 +11,7 @@ export interface BadgeProps {
   className?: string | undefined;
 }
 
-/** A small pill of text in one of five tones. */
+/** A short word or phrase in the colour of one of five tones. */
 export function Badge({ tone = "neutral", children, className }: BadgeProps) {
   return <span className={classes("k-badge", `k-badge-${tone}`, className)}>{children}</span>;
 }
