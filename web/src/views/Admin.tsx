@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AdminAction, ConfigField, ConfigView, RemoteView } from "../../../src/web/shared-admin";
 import { adminCommand, configCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
@@ -7,11 +7,8 @@ import { createPasskey } from "../passkey";
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { type SectionId, useDraft } from "./Settings";
-
-interface Result {
-  readonly text: string;
-  readonly error: boolean;
-}
+import { areaOf } from "./settings/areas";
+import type { SettingResult as Result } from "./settings/SettingRow";
 
 /** Loads the remote access view, which also says whether a passkey is registered; again when the passkeys or remote access change. */
 export function useRemote(): [RemoteView | undefined, (view: RemoteView) => void, () => Promise<void>] {
@@ -24,52 +21,90 @@ export function useRemote(): [RemoteView | undefined, (view: RemoteView) => void
   return [view, setView, polled.reload];
 }
 
+/** The config keys as the server last answered them, shared by the sections that change them. */
+export interface ConfigSource {
+  readonly view: ConfigView | undefined;
+  /** Why the last read failed; the view then stays as it was. */
+  readonly error: string | undefined;
+  readonly reload: () => Promise<void>;
+  /** Changes one key and says what came of it; the view changes only once the server has accepted the change. */
+  readonly save: (field: ConfigField, value: string) => Promise<Result>;
+}
+
+/** Loads the config view, and again when the config or the passkey changes. */
+export function useConfig(): ConfigSource {
+  // How many saves were answered: a read that started before one may hold the value from before it.
+  const answers = useRef(0);
+  const polled = usePoll(
+    async () => {
+      const after = answers.current;
+      return { after, view: await api<ConfigView>("/api/admin/config") };
+    },
+    60_000,
+    { on: ["config"] },
+  );
+  const [saved, setSaved] = useState<{ after: number; view: ConfigView }>();
+  const read = polled.data;
+  const view = saved !== undefined && (read === undefined || read.after < saved.after) ? saved.view : read?.view;
+  const save = async (field: ConfigField, value: string): Promise<Result> => {
+    try {
+      const answer = await saveConfig(field, value, view?.passkey === true);
+      setSaved({ after: ++answers.current, view: answer.config });
+      return { text: `Ran: ${answer.command}`, error: false };
+    } catch (e) {
+      return { text: `Not changed: ${(e as Error).message}`, error: true };
+    }
+  };
+  return { view, error: polled.error, reload: polled.reload, save };
+}
+
 /**
  * The Settings page's admin sections: every config key, the passkey, and
  * remote access. Each change shows the `klyro` command it runs; a change
  * that weakens a safety check is signed with the passkey once one exists.
  */
-export function AdminSections({ section, remote, setRemote, reload }: { section: SectionId; remote: RemoteView | undefined; setRemote: (view: RemoteView) => void; reload: () => Promise<void> }) {
-  const passkey = remote?.passkey.registered === true;
+export function AdminSections({
+  section,
+  config,
+  remote,
+  setRemote,
+  reload,
+}: {
+  section: SectionId;
+  config: ConfigSource;
+  remote: RemoteView | undefined;
+  setRemote: (view: RemoteView) => void;
+  reload: () => Promise<void>;
+}) {
+  // Both views say whether a passkey is registered, and the event stream may be down.
+  const passkeyChanged = async () => {
+    await Promise.all([reload(), config.reload()]);
+  };
   return (
     <>
       <div hidden={section !== "advanced"}>
-        <AllSettings passkey={passkey} />
+        <AllSettings config={config} />
       </div>
       <div hidden={section !== "access"}>
-        <PasskeySection remote={remote} reload={reload} />
+        <PasskeySection remote={remote} reload={passkeyChanged} />
         <RemoteSection remote={remote} setRemote={setRemote} reload={reload} />
       </div>
     </>
   );
 }
 
-function AllSettings({ passkey }: { passkey: boolean }) {
-  const polled = usePoll(() => api<ConfigView>("/api/admin/config"), 60_000, { key: String(passkey), on: ["config"] });
-  const [view, setView] = useState<ConfigView>();
-  const error = polled.error;
+function AllSettings({ config }: { config: ConfigSource }) {
+  const { view, error } = config;
   const [result, setResult] = useState<Result>();
-  useEffect(() => {
-    if (polled.data !== undefined) setView(polled.data);
-  }, [polled.data]);
-
-  const save = async (field: ConfigField, value: string) => {
-    try {
-      const answer = await saveConfig(field, value, view?.passkey ?? passkey);
-      setView(answer.config);
-      setResult({ text: `Ran: ${answer.command}`, error: false });
-    } catch (e) {
-      setResult({ text: `Not changed: ${(e as Error).message}`, error: true });
-    }
-  };
+  const save = async (field: ConfigField, value: string) => setResult(await config.save(field, value));
 
   const groups = new Map<string, ConfigField[]>();
-  for (const f of view?.fields ?? []) groups.set(f.group, [...(groups.get(f.group) ?? []), f]);
+  for (const f of view?.fields ?? []) if (areaOf(f.key) !== "safety") groups.set(f.group, [...(groups.get(f.group) ?? []), f]);
   return (
     <section aria-labelledby="all-settings">
       <h2 id="all-settings">All settings</h2>
       <p className="muted small">
-        Every key in the config file, as <code>klyro config set</code> changes it. Keys marked "passkey" weaken a safety check, so they need your passkey once one is registered.
+        Every key in the config file but those under Safety, as <code>klyro config set</code> changes it. Keys marked "passkey" weaken a safety check, so they need your passkey once one is registered.
       </p>
       {view !== undefined && (
         <div className="card">

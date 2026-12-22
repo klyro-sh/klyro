@@ -7,7 +7,7 @@ import type { RemoteView } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { AREAS, areaOf, settingHref } from "./areas";
-import { CHOICES, SETTINGS_DEFAULTS } from "./test-defaults";
+import { CHOICES, configView, SETTINGS_DEFAULTS } from "./test-defaults";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { confirmed, settingLabel } from "./SettingRow";
 
@@ -76,12 +76,14 @@ function signing() {
 }
 
 describe("Settings rows", () => {
-  it("gives every key of General, Sessions & roles and Tracks a row with its help, default and Reset", async () => {
+  it("gives every key of General, Sessions & roles, Tracks and Safety a row with its help, default and Reset", async () => {
     at("/settings");
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/roles"] = rolesView;
+    routes["GET /api/admin/config"] = configView();
     render(<App />);
     await screen.findByLabelText("klyro-lookup Model");
+    await screen.findByLabelText("Session sandbox");
     for (const area of AREAS) {
       for (const key of area.keys) {
         const row = document.querySelector<HTMLElement>(`[data-setting="${key}"]`);
@@ -302,6 +304,7 @@ describe("Settings links and search", () => {
   beforeEach(() => {
     routes["GET /api/settings"] = autoMergeOff;
     routes["GET /api/roles"] = rolesView;
+    routes["GET /api/admin/config"] = configView();
     scrolled = vi.fn();
     Object.defineProperty(Element.prototype, "scrollIntoView", { value: scrolled, configurable: true, writable: true });
     confirm = vi.fn(() => false);
@@ -313,11 +316,12 @@ describe("Settings links and search", () => {
     else Object.defineProperty(Element.prototype, "scrollIntoView", original);
   });
 
-  /** Opens an address and waits until the settings and the helper agents have loaded. */
+  /** Opens an address and waits until the settings, the helper agents and the config have loaded. */
   async function open(path: string) {
     at(path);
     render(<App />);
     await screen.findByLabelText("klyro-lookup Model");
+    await screen.findByLabelText("Session sandbox");
   }
   const section = () => document.querySelector('nav.settings-nav a[aria-current="page"]')?.textContent;
   const sectionLink = (name: string) => within(screen.getByRole("navigation", { name: "Settings sections", hidden: true })).getByRole("link", { name, hidden: true });

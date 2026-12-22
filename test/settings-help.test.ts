@@ -191,6 +191,14 @@ describe("settings help catalogue", () => {
     expect(badSwitchConfirms(withEntry("track.autoMerge", loose))).toEqual(["track.autoMerge: confirm.value must be true"]);
   });
 
+  it("asks about the sandbox only when it is turned off, and says what each value does where it cannot run", () => {
+    expect(entry("sessions.sandbox.enabled").confirm?.value).toBe(false);
+    const { value, text } = entry("sessions.sandbox.whenUnavailable").confirm ?? { text: "" };
+    expect(value).toBeUndefined();
+    expect(text).toContain("guard-only");
+    expect(text).toContain("refuse");
+  });
+
   it("matches each field's range and default, and each switch's default, with readyFloor from 0 to 50", () => {
     expect(badRangesAndDefaults(SETTINGS_HELP)).toEqual([]);
     expect(entry("track.readyFloor").range).toEqual({ min: 0, max: 50 });

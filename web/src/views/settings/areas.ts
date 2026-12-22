@@ -17,6 +17,21 @@ export const AREAS = [
     ],
   },
   { id: "tracks", label: "Tracks", keys: SWITCHES.map((name) => `track.${name}`) },
+  {
+    id: "safety",
+    label: "Safety",
+    keys: [
+      "sessions.sandbox.enabled",
+      "sessions.sandbox.whenUnavailable",
+      "sessions.sandbox.writable",
+      "sessions.network.allow",
+      "qualityGate.requiredScanners",
+      "qualityGate.semgrepConfig",
+      "github.checksApp.id",
+      "sensitivePaths",
+      "github.acceptedBypass",
+    ],
+  },
 ] as const satisfies ReadonlyArray<{ id: string; label: string; keys: readonly string[] }>;
 
 export type AreaId = (typeof AREAS)[number]["id"];
