@@ -163,7 +163,7 @@ export class TrackService {
 
   /** `readBrief` for many tickets in few requests: one result per ref, in order. Never rejects. */
   async readBriefs(refs: readonly TicketRef[]): Promise<Array<PromiseSettledResult<BriefRead>>> {
-    const read = await readByProvider(refs, (provider, group) => this.deps.trackers[provider].readBriefs(group));
+    const read = await readByProvider(refs, (group, first) => this.tracker(first).readBriefs(group));
     return read.map((r, i) => (r.status === "fulfilled" ? { status: "fulfilled", value: toBriefRead(refs[i] as TicketRef, r.value) } : r));
   }
 

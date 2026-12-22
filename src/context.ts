@@ -150,7 +150,7 @@ function overlapCheckerFor(deps: ContextDeps, client: GitHubClient, tracks: Trac
     tracks,
     registry: trackRegistry(deps.paths),
     pulls: {
-      linked: (tickets) => readByProvider(tickets, (provider, refs) => hosts[provider].changesClosingEach(refs)),
+      linked: (tickets) => readByProvider(tickets, (refs, first) => codeHostFor(hosts, first).changesClosingEach(refs)),
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
       // The owner's login on GitHub, the only code host until a repo can name its own (klyro-sh/klyro#161).
       viewer: async () => (login ??= await hosts.github.owner()),

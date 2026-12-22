@@ -1,17 +1,28 @@
-import type { ProviderId, TicketRef } from "./refs.js";
+import type { TicketRef } from "./refs.js";
 
 /**
  * Reads many tickets with one batch per provider, and returns the results in
- * the order of `refs`. `read` settles every ref it is given and never rejects.
+ * the order of `refs`. `read` gets a provider's refs and the first of them,
+ * to find that provider by. Never rejects: a `read` that throws fails its own
+ * provider's tickets, each with the error.
  */
 export async function readByProvider<T>(
   refs: readonly TicketRef[],
-  read: (provider: ProviderId, refs: readonly TicketRef[]) => Promise<Array<PromiseSettledResult<T>>>,
+  read: (refs: readonly TicketRef[], first: TicketRef) => Promise<Array<PromiseSettledResult<T>>>,
 ): Promise<Array<PromiseSettledResult<T>>> {
+  const groups = new Map<string, TicketRef[]>();
+  for (const ref of refs) groups.set(ref.provider, [...(groups.get(ref.provider) ?? []), ref]);
   const results = new Map<TicketRef, PromiseSettledResult<T>>();
-  for (const provider of new Set(refs.map((ref) => ref.provider))) {
-    const group = refs.filter((ref) => ref.provider === provider);
-    for (const [i, result] of (await read(provider, group)).entries()) results.set(group[i] as TicketRef, result);
+  for (const group of groups.values()) {
+    const [first] = group;
+    if (first === undefined) continue;
+    let settled: Array<PromiseSettledResult<T>>;
+    try {
+      settled = await read(group, first);
+    } catch (reason) {
+      settled = group.map(() => ({ status: "rejected", reason }));
+    }
+    for (const [i, ref] of group.entries()) results.set(ref, settled[i] ?? { status: "rejected", reason: new Error("the ticket was not read") });
   }
   return refs.map((ref) => results.get(ref) ?? { status: "rejected", reason: new Error("the ticket was not read") });
 }

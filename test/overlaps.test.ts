@@ -1,6 +1,7 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readByProvider } from "../src/batch.js";
 import { buildProgram } from "../src/cli.js";
 import { createGitHubClient, type GitHubClient } from "../src/github/client.js";
 import { fetchIssueBrief, fetchIssueBriefs } from "../src/github/issues.js";
@@ -134,6 +135,19 @@ describe("batched reads", () => {
     expect(linked[0]).toEqual({ status: "fulfilled", value: single });
     expect(linked[1]?.status).toBe("rejected");
     expect(linked[2]).toEqual({ status: "fulfilled", value: [] });
+  });
+
+  it("reads each provider's tickets together, keeps the order asked, and never rejects", async () => {
+    const [a, b, c] = refs(1, 2, 3) as [TicketRef, TicketRef, TicketRef];
+    const other = { ...b, provider: "elsewhere" } as unknown as TicketRef;
+    const groups: string[][] = [];
+    const read = await readByProvider([a, other, c], async (group, first) => {
+      groups.push(group.map((r) => r.key));
+      if (first === other) throw new Error("no such provider");
+      return group.map((r) => ({ status: "fulfilled" as const, value: r.key }));
+    });
+    expect(groups).toEqual([[a.key, c.key], [b.key]]);
+    expect(read).toEqual([{ status: "fulfilled", value: a.key }, { status: "rejected", reason: new Error("no such provider") }, { status: "fulfilled", value: c.key }]);
   });
 
   it("fails every ticket of a request GitHub refuses, and asks nothing for no tickets", async () => {
