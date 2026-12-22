@@ -194,9 +194,11 @@ describe("guard", () => {
     ["repeats of klyro", "klyro ".repeat(20_000)],
     ["options after klyro track", `klyro track${" -x".repeat(20_000)}`],
     ["assignment signs in one word", "a=".repeat(20_000)],
+    ["characters of bracketed paths (17,500)", "(/curl".repeat(2_917)],
+    ["characters of bracketed paths (35,000)", "(/curl".repeat(5_834)],
     ["options that end in klyro", `klyro${" -/klyro".repeat(20_000)}`],
     ...["curl", "wget", "http", "xh"].map((client): [string, string] => [`repeats of ${client}`, `${client} `.repeat(20_000)]),
-  ])("reads 20,000 %s in linear time", (_, command) => {
+  ])("reads a long run in linear time: %s", (_, command) => {
     const started = performance.now();
     guardBash(command, "manager");
     expect(performance.now() - started).toBeLessThan(1000);

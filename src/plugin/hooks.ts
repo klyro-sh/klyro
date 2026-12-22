@@ -227,8 +227,19 @@ export function guardFile(path: string, context: GuardContext = {}): string | un
   return path === "" ? undefined : pathReason(path, context);
 }
 
-const SHELLS = String.raw`(?:sudo(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+)?(?:env\s+(?:[^\s=]+=\S*\s+)*)?(?:\S*/)?(?:sh|bash|zsh|dash|ksh|fish|python[\d.]*|node|perl|ruby|deno|bun|php)\b`;
-const FETCH = String.raw`(?:\S*/)?(?:curl|wget)\b`;
+/**
+ * The path before a program's name right after `[\s;&(]`. It holds none of
+ * those characters: each starts a new search there, so the patterns match the
+ * same commands and read a long word once, not once from each of them.
+ */
+const START_PATH = String.raw`(?:[^\s;&(]*/)?`;
+/** The path anywhere else, such as after a pipe or `<(`: it may open a subshell (`| (/bin/sh)`). */
+const ANY_PATH = String.raw`(?:\S*/)?`;
+const shells = (path: string): string => String.raw`(?:sudo(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+)?(?:env\s+(?:[^\s=]+=\S*\s+)*)?${path}(?:sh|bash|zsh|dash|ksh|fish|python[\d.]*|node|perl|ruby|deno|bun|php)\b`;
+const SHELLS = shells(ANY_PATH);
+const START_SHELLS = shells(START_PATH);
+const FETCH = String.raw`${ANY_PATH}(?:curl|wget)\b`;
+const START_FETCH = String.raw`${START_PATH}(?:curl|wget)\b`;
 /**
  * Not at a later download's name. The first two patterns' spans stop there:
  * the search starts again at that name and reads the same text after it, so
@@ -236,7 +247,7 @@ const FETCH = String.raw`(?:\S*/)?(?:curl|wget)\b`;
  * The path before the name holds no separator: a name past a pipe would hide
  * that pipe from the search.
  */
-const NO_FETCH = String.raw`(?!(?<=[\s;&(])(?:[^\s|;&]*/)?(?:curl|wget)\b`;
+const NO_FETCH = String.raw`(?!(?<=[\s;&(])(?:[^\s|;&(]*/)?(?:curl|wget)\b`;
 const DOWNLOAD_TO_SHELL: readonly RegExp[] = [
   // curl … | sh, wget -O- … | python, curl … | tee f | sudo sh
   // The span may hold a redirect with `&` (`2>&1`, `<&0`, `&>f`), and the pipe
@@ -248,13 +259,13 @@ const DOWNLOAD_TO_SHELL: readonly RegExp[] = [
   // shell reads what it prints. Each character fits
   // one alternative only (`[<>]&` and `\\[;&]` written as lookbehinds), or a
   // run of `\&>` or `<&>` would backtrack exponentially and time the guard out.
-  new RegExp(String.raw`(?:^|[\s;&(])${FETCH}(?:${NO_FETCH})(?:[^;&\n]|(?<=\\);|&(?<=[\\<>]&)|&(?=>)(?<![\\<>]&)))*\|&?\s*${SHELLS}`),
+  new RegExp(String.raw`(?:^|[\s;&(])${START_FETCH}(?:${NO_FETCH})(?:[^;&\n]|(?<=\\);|&(?<=[\\<>]&)|&(?=>)(?<![\\<>]&)))*\|&?\s*${SHELLS}`),
   // curl -o f … && sh f, wget -O f … ; chmod +x f && ./f: run in the same command it was downloaded in
-  new RegExp(String.raw`(?:^|[\s;&(])${FETCH}\s(?:(?:${NO_FETCH}\s)[^;&|\n])*\s)?(?:-o|-O|--output|--output-document)(?:\s+|=)(\S+)[\s\S]*(?:&&|;|\|\||\n)\s*(?:(?:${SHELLS}|source|\.)\s+(?:-\S+\s+)*)?(?:\.\/)?\1(?=\s|$)`),
+  new RegExp(String.raw`(?:^|[\s;&(])${START_FETCH}\s(?:(?:${NO_FETCH}\s)[^;&|\n])*\s)?(?:-o|-O|--output|--output-document)(?:\s+|=)(\S+)[\s\S]*(?:&&|;|\|\||\n)\s*(?:(?:${SHELLS}|source|\.)\s+(?:-\S+\s+)*)?(?:\.\/)?\1(?=\s|$)`),
   // bash <(curl …), source <(curl …)
-  new RegExp(String.raw`(?:^|[\s;&(])(?:${SHELLS}|source|\.)\s+(?:-\S+\s+)*<\(\s*${FETCH}`),
+  new RegExp(String.raw`(?:^|[\s;&(])(?:${START_SHELLS}|source|\.)\s+(?:-\S+\s+)*<\(\s*${FETCH}`),
   // eval "$(curl …)", bash -c "$(wget …)"; quoted text is one word, so a message does not match
-  new RegExp(String.raw`(?:^|[\s;&(])(?:eval|${SHELLS}\s+-c)\s+(?:\$\(|\x60)[\s\u00b7]*${FETCH}`),
+  new RegExp(String.raw`(?:^|[\s;&(])(?:eval|${START_SHELLS}\s+-c)\s+(?:\$\(|\x60)[\s\u00b7]*${FETCH}`),
 ];
 const DOWNLOAD_REASON =
   "Never run a downloaded script straight from the network (`curl … | sh`, `bash <(curl …)`, `eval \"$(curl …)\"`): download it to a file, read it, and say in the PR why it is needed.";
@@ -510,10 +521,10 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [new RegExp(`${START}klyro\\s+passkey\\b`), "The passkey is the owner's."],
   [IDENTITY_CALL, IDENTITY_REASON],
   [IDENTITY_CONFIG, IDENTITY_REASON],
-  [new RegExp(`${START}(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:\\S*\\/)?(?:klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+role\\s+(?:set|prompt)\\b`), "Only the owner changes a role's settings or prompt additions, in the terminal or on the Settings page."],
+  [new RegExp(`${START}(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:(?:\\S*\\/)?klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+role\\s+(?:set|prompt)\\b`), "Only the owner changes a role's settings or prompt additions, in the terminal or on the Settings page."],
   [
     new RegExp(
-      `${START}(?:env\\s+(?:-\\S+\\s+(?:[A-Z_]+\\s+)?)*(?:[^\\s=]+=\\S*\\s+)*)?(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:\\S*\\/)?(?:klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+mcp\\b`,
+      `${START}(?:env\\s+(?:-\\S+\\s+(?:[A-Z_]+\\s+)?)*(?:[^\\s=]+=\\S*\\s+)*)?(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:(?:\\S*\\/)?klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+mcp\\b`,
     ),
     "klyro mcp is for the owner's own MCP client; read with the klyro CLI.",
   ],
