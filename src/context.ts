@@ -43,7 +43,7 @@ import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "./runtimes/index.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
-import type { SignInConfig } from "./web/server.js";
+import type { SignInConfig } from "./web/signin.js";
 import { WebViews } from "./web/views.js";
 import { SessionTerminals, type SessionTerminalsDeps } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
