@@ -275,11 +275,12 @@ describe("klyro identity", () => {
     expect(on.split("\n")).toEqual([
       "identity.signIn = true",
       "Takes effect within 5 seconds.",
-      "Before turning sign-in on, check the registered passkey is yours (Settings, Passkey); if not, klyro passkey remove first.",
-      "Sign-in is on now. If that passkey is not yours, or you have none, turn it off again first: klyro config set identity.signIn false.",
+      "Sign-in is now turned on. Check that the registered passkey is yours: klyro passkey status says since when one is registered.",
+      "If it is not yours, or there is none, turn sign-in off again: klyro config set identity.signIn false. Then remove a passkey that is not yours: klyro passkey remove.",
       expect.stringContaining("klyro inbox serve"),
       "",
     ]);
+    expect(on).not.toContain("Before turning sign-in on");
     expect(await k.run("config", "set", "identity.signIn", "false")).toBe("identity.signIn = false\nTakes effect within 5 seconds.\n");
   });
 
