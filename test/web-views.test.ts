@@ -8,7 +8,7 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { failedQuestionText } from "../src/pipeline/clerk.js";
 import { findingStuckText } from "../src/pipeline/held-findings.js";
-import type { Escalation, StallEntry } from "../src/pipeline/state.js";
+import type { Escalation, MergeHolds, StallEntry } from "../src/pipeline/state.js";
 import { liveWaits, type RunnerWait } from "../src/pipeline/waits.js";
 import type { SessionView } from "../src/sessions/service.js";
 import { SettingsService } from "../src/settings.js";
@@ -82,7 +82,7 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
   let waits: () => readonly RunnerWait[] = () => [];
   let watchdog: readonly StallEntry[] = [];
   let extraChecks: HealthCheck[] = [];
-  let holds: () => ReadonlyMap<string, { pr?: string; question?: string }> = () => new Map();
+  let holds: () => MergeHolds = () => new Map();
   let pulls: () => ReadonlyMap<string, string> = () => new Map();
   let runs: () => ReadonlyMap<string, string> = () => new Map();
   let eventsFail = false;
@@ -136,7 +136,7 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
     setWaits: (fn: () => readonly RunnerWait[]) => (waits = fn),
     setWatchdog: (entries: readonly StallEntry[]) => (watchdog = entries),
     setExtraChecks: (checks: HealthCheck[]) => (extraChecks = checks),
-    setMergeHolds: (entries: ReadonlyArray<readonly [string, { pr?: string; question?: string }]>) => (holds = () => new Map(entries)),
+    setMergeHolds: (entries: ReadonlyArray<readonly [string, NonNullable<ReturnType<MergeHolds["get"]>>]>) => (holds = () => new Map(entries)),
     failMergeHolds: (reason: unknown = new Error("clerk.json could not be read")) =>
       (holds = () => {
         throw reason;
