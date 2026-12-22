@@ -2,6 +2,7 @@ import { cp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/p
 import { join } from "node:path";
 import { Command } from "commander";
 import { beforeEach, describe, expect, it } from "vitest";
+import { awayFile } from "../src/away.js";
 import { buildProgram } from "../src/cli.js";
 import { type HelperCommandDeps, registerHelperCommand } from "../src/commands/helper.js";
 import { parseConfig } from "../src/config.js";
@@ -10,8 +11,11 @@ import { helperPaths } from "../src/helper.js";
 import { runGuardHook } from "../src/plugin/guard-hook.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { type KnownRuntime, resolveRuntime, type RuntimeCapability } from "../src/runtimes/index.js";
+import { activityFile } from "../src/sessions/activity.js";
+import { failuresFile } from "../src/sessions/failures.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
 import { settingsFile } from "../src/sessions/sandbox.js";
+import { waitFile } from "../src/sessions/wait.js";
 import { fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 /** `klyro helper` (klyro-sh/klyro#270): a read-only helper agent as its own process, for a session Klyro started. */
@@ -228,8 +232,7 @@ describe("klyro helper", () => {
   });
 
   it("leaves the calling session's own state unchanged", async () => {
-    const folder = join(stateDir, "sessions", "w1");
-    const files = [join(stateDir, "away.json"), join(folder, "activity.json"), join(folder, "failure.json"), join(folder, "wait.json")];
+    const files = [awayFile(stateDir), activityFile(stateDir, "w1"), failuresFile(stateDir, "w1"), waitFile(stateDir, "w1")];
     for (const file of files) await writeFile(file, `{"from":"${file}"}`);
     const before = await Promise.all(files.map((f) => readFile(f)));
     expect((await helper([HELPER, ...FILE], { from: "w1" })).codes).toEqual([0]);
