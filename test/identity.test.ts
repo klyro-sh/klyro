@@ -276,6 +276,7 @@ describe("klyro identity", () => {
       "identity.signIn = true",
       "Takes effect within 5 seconds.",
       "Before turning sign-in on, check the registered passkey is yours (Settings, Passkey); if not, klyro passkey remove first.",
+      "Sign-in is on now. If that passkey is not yours, or you have none, turn it off again first: klyro config set identity.signIn false.",
       expect.stringContaining("klyro inbox serve"),
       "",
     ]);

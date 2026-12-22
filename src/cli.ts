@@ -167,6 +167,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
       deps.out("Takes effect within 5 seconds.\n");
       if (result.value !== true) return;
       deps.out("Before turning sign-in on, check the registered passkey is yours (Settings, Passkey); if not, klyro passkey remove first.\n");
+      deps.out("Sign-in is on now. If that passkey is not yours, or you have none, turn it off again first: klyro config set identity.signIn false.\n");
       deps.out(`${OPEN_STREAMS_STAY}\n`);
     });
 

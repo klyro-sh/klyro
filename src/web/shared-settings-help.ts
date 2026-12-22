@@ -607,7 +607,7 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Sign-in ----
   "identity.signIn": {
     title: "Passkey sign-in",
-    what: "Asks for your passkey on the localhost page: without a signed-in session, every API call and the web terminal are refused.",
+    what: "Asks for your passkey on the localhost page: without a signed-in session, every API call and the web terminal are refused. A change counts within 5 seconds.",
     when: "Turn it on so a program that can reach the port, such as a Klyro session, cannot act as you.",
     default: "false: the localhost page asks for no sign-in.",
     options: onOff("The localhost page needs a passkey sign-in.", "Any local program that can reach the port is trusted."),

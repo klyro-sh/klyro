@@ -46,7 +46,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
 });
 
-async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; identity?: boolean; switches?: Record<string, string>; config?: string | null; signInConfig?: SignInConfig } = {}) {
+async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; admin?: boolean; switches?: Record<string, string>; config?: string | null; signInConfig?: SignInConfig } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   if (options.ui !== false) {
@@ -119,7 +119,7 @@ async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean;
     identity,
     identityCodes: codes,
     signInConfig: options.signInConfig ?? signInConfig({ paths: { configFile }, clock }),
-    ...(options.identity === true ? { admin } : {}),
+    ...(options.admin === true ? { admin } : {}),
   });
   servers.push(server);
   const origin = `http://localhost:${server.port}`;
@@ -184,7 +184,7 @@ describe("inbox server", () => {
   });
 
   it("moves the sign-in devices to the new passkey when the passkey is replaced", async () => {
-    const { api, origin, passkeys, identity, dir } = await serve({ identity: true });
+    const { api, origin, passkeys, identity, dir } = await serve({ admin: true });
     const old = new SoftAuthenticator(origin);
     const first = await api("/api/passkey/options", {});
     expect((await api("/api/passkey/register", { response: old.register(first.body as { challenge: string }) })).body).toEqual({ registered: true });
@@ -209,7 +209,7 @@ describe("inbox server", () => {
   });
 
   it("still reports a replaced passkey as registered when the sign-in devices cannot be moved", async () => {
-    const { api, origin, passkeys, identity, dir } = await serve({ identity: true });
+    const { api, origin, passkeys, identity, dir } = await serve({ admin: true });
     const old = new SoftAuthenticator(origin);
     const first = await api("/api/passkey/options", {});
     await api("/api/passkey/register", { response: old.register(first.body as { challenge: string }) });
@@ -1009,7 +1009,7 @@ const SIGN_IN_ON = JSON.stringify({ timeZone: "UTC", identity: { signIn: true } 
 
 /** The server with sign-in on; `passkey` registers one as if it was there before, with no device record. */
 async function gated(options: Parameters<typeof serve>[0] & { passkey?: boolean } = {}) {
-  const s = await serve({ identity: true, config: SIGN_IN_ON, ...options });
+  const s = await serve({ admin: true, config: SIGN_IN_ON, ...options });
   const key = new SoftAuthenticator(s.origin);
   const numeric = `127.0.0.1:${s.server.port}`;
   if (options.passkey !== false) {
