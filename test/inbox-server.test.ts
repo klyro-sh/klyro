@@ -618,6 +618,26 @@ describe("batch answers to trust decisions on the page", () => {
     expect((await s.events.read(parseTicketRef("o/r#1"))).map((e) => e.type)).toEqual(["decision-answered", "decision-answered"]);
   });
 
+  it("refuses an assertion that cannot be read, for one answer, a batch and a role's prompt, and stores nothing", async () => {
+    const s = await batchServer();
+    const { decision } = await s.inbox.post(sampleDecision({ id: "deploy", askFirst: "production" }));
+    for (const assertion of [{}, { response: {} }]) {
+      for (const [path, body] of [
+        ["/api/v1/decisions/deploy/answer", { chosen: "disk", note: "", digest: decision.digest }],
+        ["/api/v1/decision-batch/answer", { entries: s.entries, chosen: "trust" }],
+        ["/api/v1/roles/prompt", { role: "worker", text: "Prefer small commits." }],
+      ] as const) {
+        expect(await s.api(path, { ...body, assertion }), `${path} ${JSON.stringify(assertion)}`).toMatchObject({ status: 403, body: { error: "the passkey response cannot be read" } });
+      }
+    }
+    for (const id of ["deploy", "trust-a", "trust-b"]) {
+      const stored = await s.inbox.store.get(id);
+      expect([stored.status, stored.answer], id).toEqual(["open", undefined]);
+    }
+    expect(s.recorded).toEqual([]);
+    await expect(readFile(join(s.configDir, "prompts", "worker.md"), "utf8")).rejects.toThrow("ENOENT");
+  });
+
   it("refuses an empty or too long list, and an id outside the decisions folder, before issuing a challenge", async () => {
     const s = await batchServer();
     const batchOptions = vi.spyOn(Signer.prototype, "batchOptions");
