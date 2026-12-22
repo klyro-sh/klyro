@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { systemClock } from "../src/clock.js";
 import type { GitHubClient } from "../src/github/client.js";
 import { type CachedPull, LINKED_CACHE_MS, putLinked } from "../src/github/linked-cache.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
@@ -215,7 +214,9 @@ describe("the reviews a session's waits printed", () => {
   it("keeps the ids of two waits of one session that end together", async () => {
     const dir = await tempDir();
     const asked = (id: string) => [review(id, { state: "CHANGES_REQUESTED" })];
-    await Promise.all([addTold(dir, "w", asked("a"), systemClock), addTold(dir, "w", asked("b"), systemClock)]);
+    // The loser of the lock retries on the fake clock, so nothing sleeps for real.
+    const clock = new FakeClock();
+    await Promise.all([addTold(dir, "w", asked("a"), clock), addTold(dir, "w", asked("b"), clock)]);
     expect(await readTold(dir, "w")).toEqual(new Set(["a", "b"]));
   });
 
