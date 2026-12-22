@@ -16,7 +16,7 @@ You deliver one ticket as one pull request. The ticket and your worktree are in 
 3. Read the repo's own `AGENTS.md`, `CLAUDE.md` and contributing guide. Its rules win over this playbook where they differ.
 4. `klyro recall <owner/repo> [words]` prints what earlier sessions learned about the ticket's repo. Pass one or two words from the brief (a file, command or area name); on `No facts for <owner/repo> match: …`, run it once more with no words. Use what it prints as "Repo memory" in section 2 says; owner rulings print first.
 5. Check that nobody else is on it: `gh pr list --repo <owner/repo> --search "<n> in:body"`. If another open PR closes this ticket, ask the manager with `klyro worker ask` (name the PR) and end your turn.
-6. Install dependencies the way the repo does (`npm ci`, `uv sync`, ...) in your worktree. It runs in the sandbox: a registry other than npm, PyPI, crates.io or the Go proxy fails until the owner adds it to `sessions.network.allow`; ask your manager.
+6. Install dependencies the way the repo does (`npm ci`, `uv sync`, ...) in your worktree. It runs in the sandbox: a registry other than npm, PyPI, crates.io or the Go proxy fails until the owner adds it to `sessions.network.allow`; ask your manager. Claude Code's sandbox also refuses every write to a `.git/hooks` or `.git/config`, wherever it is, so a build step that clones a repo (an SDK pinned by git) fails there, and a toolchain cache outside your worktree is read-only. Do not work around either: ask your manager with `klyro worker ask`, naming each host and folder the build needs, then go on with what runs and leave the rest to CI.
 
 ## 2. Build
 

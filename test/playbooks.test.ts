@@ -2567,3 +2567,25 @@ describe("the guard hook's budget step", () => {
     expect(hookLines).toEqual([]);
   });
 });
+
+describe("the playbook text on what a worker's sandbox refuses", () => {
+  const read = (...path: string[]) => readFile(join(pluginDir(), ...path), "utf8");
+
+  it("has a worker ask its manager, and the manager ask the owner, for a host or folder a build needs", async () => {
+    const worker = await read("skills", "worker", "SKILL.md");
+    for (const phrase of [
+      "Claude Code's sandbox also refuses every write to a `.git/hooks` or `.git/config`",
+      "Do not work around either: ask your manager with `klyro worker ask`, naming each host and folder the build needs",
+    ]) {
+      expect(worker).toContain(phrase);
+    }
+    const manager = await read("skills", "manager", "SKILL.md");
+    for (const phrase of [
+      "- **A host or folder the sandbox refuses**",
+      "`sessions.network.allow` and `sessions.sandbox.writable` are the owner's. Post one decision (the `klyro:decision-brief` skill)",
+      "A `git clone` inside the sandbox fails whatever the owner allows",
+    ]) {
+      expect(manager).toContain(phrase);
+    }
+  });
+});
