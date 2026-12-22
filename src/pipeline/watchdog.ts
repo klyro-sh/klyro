@@ -70,7 +70,7 @@ const GH_LOGIN = /gh auth login|HTTP 401: Bad credentials|No GitHub token: set G
 const PASSKEY = /needs your passkey/;
 
 /** A worker's causes that its manager clears, not the owner: raised to the Health page, never to Now. */
-const MANAGER_CAUSES: ReadonlySet<StallCause> = new Set(["permission-prompt", "menu", "unsent-prompt", "review-finding", "api-error", "unclassified"]);
+const MANAGER_CAUSES: ReadonlySet<StallCause> = new Set(["permission-prompt", "menu", "review-finding", "api-error", "unclassified"]);
 
 /** Claude Code's, for a session whose runtime the caller does not name. */
 const DEFAULT_STALL_SCREEN: RuntimeScreen = { reader: DEFAULT_SCREEN_READER, runtimeName: "Claude Code" };
@@ -171,17 +171,17 @@ export function stallLine(entry: StallEntry, now: number): string {
 
 /** The Health page's text once restarts did not get a worker past an API error. */
 function restartedText(session: string, what: string, n: number): string {
-  return `${session} stalled on ${what} after its automatic retries, and Klyro has restarted it ${n} time(s) in the last 7 days; open its terminal to look, then tell it what to do next`;
+  return `${session} stalled on ${what} after its automatic retries, and Klyro has restarted it ${n} time(s) in the last 7 days; its track's manager decides what it does next, and asks you if it needs you`;
 }
 
 /** The Health page's text when Klyro could not restart a worker stalled on an API error. */
 function couldNotRestartText(session: string, what: string): string {
-  return `${session} stalled on ${what} after its automatic retries, and Klyro could not restart it; open its terminal to look, then tell it what to do next`;
+  return `${session} stalled on ${what} after its automatic retries, and Klyro could not restart it; its track's manager decides what it does next, and asks you if it needs you`;
 }
 
 /** The Health page's text once automatic messages did not clear a review-finding. */
 function stopText(session: string, pr: string, n: number): string {
-  return `${session} stayed idle on ${pr} with changes requested after ${n} automatic message(s); check whether a re-review is due, or open its terminal and tell it what to do next`;
+  return `${session} stayed idle on ${pr} with changes requested after ${n} automatic message(s); its track's manager checks whether a re-review is due and tells it what to do next`;
 }
 
 type StallPull = NonNullable<StallTicket["pull"]>;
@@ -425,16 +425,16 @@ class Watchdog {
    * Writes the session's one item, for the owner or (`MANAGER_CAUSES`) for the Health page, replacing the session watch's for it. Written again on every run while the cause stands.
    * A string `action` is the run's action line instead of the default one, which is added only on the run that sets `raisedAt`; null adds none.
    */
-  private raise(entry: StallEntry, session: SessionView, activity: SessionActivity, text: string, action?: string | null): void {
+  private raise(entry: StallEntry, session: SessionView, activity: SessionActivity, text: string, action?: string | null, toOwner = entry.role !== "worker" || !MANAGER_CAUSES.has(entry.cause)): void {
     const name = session.record.name;
     const base = `stall:${entry.cause}:${name.toLowerCase()}`;
-    const key = entry.role === "worker" && MANAGER_CAUSES.has(entry.cause) ? managerKey(base) : base;
+    const key = toOwner ? base : managerKey(base);
     for (const [k, e] of Object.entries(this.state.escalated)) if (k !== key && e.session === name) delete this.state.escalated[k];
     const first = entry.raisedAt === undefined;
     const at = entry.raisedAt ?? this.now;
     entry.raisedAt = at;
     if (typeof action === "string") this.act(action);
-    else if (action === undefined && first) this.act(`raise ${name} (${entry.cause}) to ${key === base ? "Needs you" : "Health"}`);
+    else if (action === undefined && first) this.act(`raise ${name} (${entry.cause}) to ${toOwner ? "Needs you" : "Health"}`);
     this.state.escalated[key] = {
       kind: "stall",
       track: entry.track,
@@ -688,7 +688,8 @@ class Watchdog {
     const { reader, runtimeName } = this.screenFor(session.record.role);
     if (reader.typedText(screen) !== undefined) {
       const text = needsYouText("unsent-prompt", name, Math.floor((this.now - entry.since) / 60_000), runtimeName);
-      if (text !== undefined) this.raise(entry, session, activity, text);
+      // Only the owner can send or clear what is typed there.
+      if (text !== undefined) this.raise(entry, session, activity, text, undefined, true);
       return;
     }
     const built = await restorer.resumeStart(session.record);

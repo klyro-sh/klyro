@@ -26,6 +26,11 @@ export interface LoginResumeDeps {
   readonly screens?: NonNullable<WatchdogDeps["screens"]> | undefined;
 }
 
+/** Whether a session runs and its turn ended on a login problem that nothing resumed yet: the clerk's resume and the Now page's login item both ask this. */
+export function stoppedOnLogin({ state, activity }: Pick<SessionView, "state" | "activity">): boolean {
+  return state === "running" && activity?.state === "stalled" && isLoginError(activity.failure?.error);
+}
+
 /** Whether a session's work goes on: the triage always, a manager while its track is active, a worker while its track is and its ticket is open. */
 export function workGoesOn(record: Pick<SessionRecord, "role" | "ref" | "track">, tickets: ClerkState["tickets"], activeTracks: ReadonlySet<string>): boolean {
   if (record.role === "triage") return true;
@@ -59,7 +64,7 @@ export async function resumeSignedIn(
   for (const session of sessions) {
     const { record, activity } = session;
     const { name, role } = record;
-    if (session.state !== "running" || activity?.state !== "stalled" || !isLoginError(activity.failure?.error) || !workGoesOn(record, state.tickets, activeTracks)) continue;
+    if (activity === undefined || !stoppedOnLogin(session) || !workGoesOn(record, state.tickets, activeTracks)) continue;
     const key = `login-resume:${name.toLowerCase()}`;
     const last = state.sent[key];
     // Another session's turn that ended normally after this failure: the login works again, whatever the last try met.

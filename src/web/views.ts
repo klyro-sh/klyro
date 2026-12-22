@@ -1,5 +1,5 @@
-import { workGoesOn } from "../pipeline/login-resume.js";
-import { isLoginError, LOGIN_PROBLEM } from "../sessions/api-errors.js";
+import { stoppedOnLogin, workGoesOn } from "../pipeline/login-resume.js";
+import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
 import type { SessionRecord } from "../sessions/registry.js";
 import type { Clock } from "../clock.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
@@ -158,18 +158,18 @@ export class WebViews {
     const tickets = await (this.deps.tickets?.() ?? Promise.resolve({})).catch(() => ({}));
     const activeTracks = new Set(entries.filter((e) => !e.switches.paused).map((e) => formatTicketRef(e.ref).toLowerCase()));
     const resumable = new Set(sessions.signedOut.filter((record) => workGoesOn(record, tickets, activeTracks)).map((record) => record.name));
-    const stoppedOnLogin = (row: SessionRow): boolean => resumable.has(row.name);
-    const signedOut = sessions.rows.filter(stoppedOnLogin);
+    const onLoginItem = (row: SessionRow): boolean => resumable.has(row.name);
+    const signedOut = sessions.rows.filter(onLoginItem);
     if (signedOut.length > 0) needsYou.push(loginItem(signedOut));
     // Only a manager can help most stuck workers: they are no item here. A stuck manager's own item counts them.
     const stuckManagers = new Set(
       entries.filter((e) => !e.switches.paused && managerStuck(managerOf(e, sessions.rows))).map((e) => formatTicketRef(e.ref).toLowerCase()),
     );
     const raised = await (this.deps.escalations?.() ?? Promise.resolve([])).catch((): readonly RaisedItem[] => []);
-    const covered = (e: RaisedItem, row: SessionRow): boolean => stoppedOnLogin(row) || e.forManager === true;
+    const covered = (e: RaisedItem, row: SessionRow): boolean => onLoginItem(row) || e.forManager === true;
     const held = raised.filter((e) => {
       const row = stillStuckRow(e, sessions.rows);
-      return e.forManager === true && row !== undefined && !stoppedOnLogin(row) && stuckManagers.has(e.track.toLowerCase());
+      return e.forManager === true && row !== undefined && !onLoginItem(row) && stuckManagers.has(e.track.toLowerCase());
     });
     for (const item of await this.raisedItems(raised, sessions.rows, pulls, runs, boards, options.refresh === true, runnerWaits, covered)) needsYou.push(item);
     // One short line per stalled session, with no screen text; it replaces the `stalls` check's item.
@@ -186,7 +186,7 @@ export class WebViews {
     }
     for (const s of sessions.rows) {
       // The triage waiting, quiet or stalled; a manager's shows through its health check below.
-      if (s.role !== "triage" || s.activity === undefined || !OWNER_NOW.has(s.activity.state) || stoppedOnLogin(s)) continue;
+      if (s.role !== "triage" || s.activity === undefined || !OWNER_NOW.has(s.activity.state) || onLoginItem(s)) continue;
       needsYou.push({ kind: "session", text: `${s.name} is ${activityText(s.activity, now)}. ${s.activity.state === "stalled" ? STALLED_TEXT : "Answer it."}`, actions: sessionActions(s, ["open-terminal", "peek", "send"]), related: sessionNeedRelated(s, sessions.rows, pulls) });
     }
     if (holdsRead.error !== undefined) {
@@ -234,7 +234,7 @@ export class WebViews {
     for (const { entry, check: h } of managerChecks) {
       if (h.status === "ok") continue;
       const manager = managerOf(entry, sessions.rows);
-      if (manager !== undefined && stoppedOnLogin(manager)) continue;
+      if (manager !== undefined && onLoginItem(manager)) continue;
       const stuck = held.filter((e) => e.track.toLowerCase() === formatTicketRef(entry.ref).toLowerCase()).length;
       const waiting = stuck === 0 ? "" : `; ${stuck} stuck worker${stuck === 1 ? " waits" : "s wait"} on it`;
       needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}${waiting}`, ...(h.actions !== undefined ? { actions: h.actions } : {}), related: managerNeedRelated(entry, sessions.rows) });
@@ -348,12 +348,12 @@ export class WebViews {
     return { rows: withSessionRelated(listed.rows, pulls), ...(listed.error !== undefined ? { error: listed.error } : {}) };
   }
 
-  /** The sessions, and the records of the live ones whose turn ended on a login problem and that nothing resumed yet. */
+  /** The sessions, and the records of the running ones whose turn ended on a login problem and that nothing resumed yet. */
   private async listSessions(): Promise<{ rows: SessionRow[]; signedOut: readonly SessionRecord[]; error?: string }> {
     try {
       const views = await (await this.deps.sessions()).list();
       return {
-        signedOut: views.filter((v) => isLive(v) && v.activity?.state === "stalled" && isLoginError(v.activity.failure?.error)).map((v) => v.record),
+        signedOut: views.filter(stoppedOnLogin).map((v) => v.record),
         rows: views.map((v) => ({
           name: v.record.name,
           role: v.record.role,
@@ -697,7 +697,7 @@ function loginItem(rows: readonly SessionRow[]): NeedItem {
     kind: "session",
     text:
       `${rows.length} session${one ? "" : "s"} stopped on ${LOGIN_PROBLEM}. Sign in again in ${one ? "its terminal" : "the terminal of any one of them"}; ` +
-      `if you already did, nothing is left to do. Klyro tells ${one ? "it" : "each"} to carry on at its next clerk run.`,
+      `Klyro then tells ${one ? "it" : "each"} to carry on at its next clerk run, unless a line is typed in its prompt: send or clear that yourself.`,
     actions: first === undefined ? [] : sessionActions(first, ["open-terminal", "peek"]),
     related: rows.filter((row) => row.role !== "triage").map((row) => sessionLink(row.role === "worker" ? "worker-session" : "manager-session", row)),
   };
@@ -743,7 +743,7 @@ export function safeHref(href: string): string | undefined {
 }
 
 /** Whether a session row is still running: not exited and not gone. */
-function isLive(row: Pick<SessionRow, "state">): boolean {
+function isLive(row: SessionRow): boolean {
   return row.state !== "exited" && row.state !== "gone";
 }
 

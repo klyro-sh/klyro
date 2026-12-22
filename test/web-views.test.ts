@@ -542,7 +542,7 @@ describe("Now view", () => {
     // One sign-in clears both, so they share one item.
     const about = now.needsYou.filter((n) => /login|stalled/.test(n.text));
     expect(about.map((n) => n.text)).toEqual([
-      "2 sessions stopped on a login problem. Sign in again in the terminal of any one of them; if you already did, nothing is left to do. Klyro tells each to carry on at its next clerk run.",
+      "2 sessions stopped on a login problem. Sign in again in the terminal of any one of them; Klyro then tells each to carry on at its next clerk run, unless a line is typed in its prompt: send or clear that yourself.",
     ]);
     expect(about[0]?.actions?.map((a) => a.id)).toEqual(["open-terminal", "peek"]);
     expect(about[0]?.related?.map((r) => r.label)).toEqual(["klyro-manager-o-r-1"]);
@@ -563,6 +563,12 @@ describe("Now view", () => {
     ]);
     const login = async () => (await w.views.now()).needsYou.map((n) => n.text).filter((t) => /login|stalled/.test(t));
     expect(await login()).toEqual([expect.stringMatching(/^2 sessions stopped on a login problem\./)]);
+    // The clerk writes to running sessions only: another one is not on the shared item.
+    w.setSessions([
+      { ...session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), activity },
+      { ...session("klyro-worker-o-r-2", "worker", "o/r#2", "needs-attention"), activity },
+    ]);
+    expect(await login()).toEqual([expect.stringMatching(/^1 session stopped on a login problem\./)]);
     // Nothing on a paused track is told to carry on, so nothing asks for a sign-in either.
     await w.registry.setSwitch(parseTicketRef("o/r#1"), "paused", "true");
     expect(await login()).toEqual([]);

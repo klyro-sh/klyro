@@ -749,7 +749,7 @@ const sentDetail = (minutes: number, sha = HEAD) =>
 const noMessageDetail = (minutes: number, sha = HEAD) =>
   `${WORKER} (o/r#2) has been idle ${minutes} min on o/r#9, which has changes requested on ${sha.slice(0, 7)}. Klyro sent it no message. Peek with \`klyro session peek ${WORKER}\`, then tell it to settle each finding with \`klyro session send ${WORKER} "<text>"\`.`;
 const stopItem = (n: number) =>
-  `${WORKER} stayed idle on o/r#9 with changes requested after ${n} automatic message(s); check whether a re-review is due, or open its terminal and tell it what to do next`;
+  `${WORKER} stayed idle on o/r#9 with changes requested after ${n} automatic message(s); its track's manager checks whether a re-review is due and tells it what to do next`;
 
 /** A worker idle in review on o/r#9 with changes requested on HEAD; its stall entry starts at t0. */
 async function reviewWorld(options: Parameters<typeof world>[0] = {}) {
@@ -1244,8 +1244,8 @@ const stalledOn = (since: number, runAt = RUN_AT, failure: Partial<NonNullable<S
 });
 
 const restartedEscalation = (n: number) =>
-  `${WORKER} stalled on ${OVERLOAD} after its automatic retries, and Klyro has restarted it ${n} time(s) in the last 7 days; open its terminal to look, then tell it what to do next`;
-const couldNotEscalation = `${WORKER} stalled on ${OVERLOAD} after its automatic retries, and Klyro could not restart it; open its terminal to look, then tell it what to do next`;
+  `${WORKER} stalled on ${OVERLOAD} after its automatic retries, and Klyro has restarted it ${n} time(s) in the last 7 days; its track's manager decides what it does next, and asks you if it needs you`;
+const couldNotEscalation = `${WORKER} stalled on ${OVERLOAD} after its automatic retries, and Klyro could not restart it; its track's manager decides what it does next, and asks you if it needs you`;
 
 /** A clerk with a worker stalled on `overloaded` after its 3 retries, first seen at t0. */
 async function apiWorld(options: Parameters<typeof world>[0] = {}, failure: Partial<NonNullable<SessionActivity["failure"]>> = {}) {
@@ -1568,7 +1568,7 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
     expect(w.resumeStarts).toEqual([]);
     expect(w.restarts).toEqual([]);
     const s = await w.state();
-    expect(s.escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(
+    expect(s.escalated[`stall:api-error:${WORKER}`]?.text).toBe(
       `${WORKER} has had a line typed in its prompt and not sent for 15 min; open its terminal and send or clear it`,
     );
     expect(s.stallFixes).toEqual([]);
@@ -2312,7 +2312,7 @@ describe("stall watchdog with the role's runtime's screen reader", () => {
     await withScreens(w, reader).run();
     expect(w.resumeStarts).toEqual([]);
     expect(w.restarts).toEqual([]);
-    expect((await w.state()).escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(
+    expect((await w.state()).escalated[`stall:api-error:${WORKER}`]?.text).toBe(
       `${WORKER} has had a line typed in its prompt and not sent for 15 min; open its terminal and send or clear it`,
     );
   });
