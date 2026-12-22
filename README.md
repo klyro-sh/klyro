@@ -292,7 +292,7 @@ There are no npm scripts. To try the CLI from a checkout, run `./zuke compile` f
 Before you open a pull request:
 
 - Read [AGENTS.md](AGENTS.md) for the architecture, the code map and the rules every change follows, and [SPEC.md](SPEC.md) for what v1 is. A change beyond the spec updates it first.
-- Add a changelog entry under [`changes/`](changes/README.md). CI fails a pull request without one.
+- Add a changelog entry under [`changes/`](changes/README.md). CI fails a pull request without one, except Dependabot's.
 - Keep `./zuke` green. Tests never call the real GitHub API, and never sleep for real.
 
 ## Documentation

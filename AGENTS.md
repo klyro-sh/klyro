@@ -4,7 +4,7 @@ Klyro is an AI software factory on the owner's own machine: it runs Claude Code 
 
 - Build and test only through Zuke: `./zuke` runs the full check CI runs. There are no npm scripts.
 - Every dependency is pinned to an exact version; pin a new one to a version published more than about 7 days ago. On CI, the build checks registry signatures (`npm audit signatures` in the `audit` target; a local run skips it, since a worker's sandbox cannot reach sigstore), and `test/dependency-policy.test.ts` checks exact pins, licences, that the lockfile resolves only from the npm registry, and that the launchers install with `--ignore-scripts`. Dependabot (`.github/dependabot.yml`) proposes updates weekly after a 7-day cooldown.
-- Every pull request adds a changelog entry, `changes/<branch-name>.md`, written for the owner: [changes/README.md](changes/README.md) has the format. The `changelog` target fails a pull request without one, and the owner reads the entries on the Updates page before updating.
+- Every pull request adds a changelog entry, `changes/<branch-name>.md`, written for the owner: [changes/README.md](changes/README.md) has the format. The `changelog` target fails a pull request without one, except one Dependabot opened (by the author GitHub reports), and the owner reads the entries on the Updates page before updating.
 
 ## What Klyro is
 

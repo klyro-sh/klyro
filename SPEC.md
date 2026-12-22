@@ -804,7 +804,7 @@ The compile step stamps `dist/build.json` with its commit. `klyro doctor` warns 
 
 Every run, from the terminal or the page, writes its status to `<state>/update/status.json` and its output to `<state>/update/update.log`; the next run replaces both. A run the page starts also has its process's own output in `<state>/update/launch.log`, so one that dies before it records itself still shows why on the Updates page.
 
-**Updates page and changelog.** Each pull request to Klyro adds one entry, `changes/<branch-name>.md`, with a `type` (`feature`, `fix` or `change`) and a sentence or two for the owner (format in `changes/README.md`). On a pull request, the build's `changelog` target fails without one. The web app's Updates view (`/updates`) lists:
+**Updates page and changelog.** Each pull request to Klyro adds one entry, `changes/<branch-name>.md`, with a `type` (`feature`, `fix` or `change`) and a sentence or two for the owner (format in `changes/README.md`). On a pull request, the build's `changelog` target fails without one, unless GitHub reports Dependabot as the pull request's author: it cannot write one, so its updates are not listed. The web app's Updates view (`/updates`) lists:
 
 - what an update would bring: the entries added on the tracked branch since the clone's commit, newest first, each credited to its PR's merge commit, plus how many commits came without one;
 - the entries already installed;

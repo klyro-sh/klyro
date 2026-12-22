@@ -42,6 +42,43 @@ export async function auditDependencies(githubActions: string | undefined): Prom
   }
 }
 
+/** Dependabot's login. GitHub allows no brackets in a person's login, so only the app has it. */
+const DEPENDABOT = "dependabot[bot]";
+
+/**
+ * Who opened the pull request, from the event payload GitHub writes for the
+ * run (the file at GITHUB_EVENT_PATH). Undefined when there is no payload or
+ * it names no pull request author.
+ */
+async function pullRequestAuthor(eventPath: string | undefined): Promise<string | undefined> {
+  if (eventPath === undefined || eventPath === "") return undefined;
+  const event = JSON.parse(await readFile(eventPath, "utf8")) as { pull_request?: { user?: { login?: string } } };
+  return event.pull_request?.user?.login;
+}
+
+/**
+ * The changelog target's body: on a pull request, fails unless it adds an
+ * entry under changes/ or Dependabot opened it, since Dependabot cannot write
+ * one. The author comes from GitHub's event payload, never from the branch
+ * name or a commit, which a contributor chooses. `baseRef` and `eventPath` are
+ * the GITHUB_BASE_REF and GITHUB_EVENT_PATH values the target reads. Exported
+ * for test/changelog-target.test.ts.
+ */
+export async function checkChangelogEntry(baseRef: string | undefined, eventPath: string | undefined): Promise<void> {
+  if ((baseRef ?? "") === "") return;
+  // CI checks out the PR's merge commit, whose first parent is the base branch.
+  const added = await GitTasks.diffNames((s) => s.commits("HEAD^1", "HEAD").diffFilter("A").paths("changes/"));
+  // The same rule as isEntryFile in src/changelog.ts: a Markdown file directly in changes/, not its README.
+  if (added.some((file) => /^changes\/[^/]+\.md$/.test(file) && file !== "changes/README.md")) return;
+  if ((await pullRequestAuthor(eventPath)) === DEPENDABOT) {
+    console.log("changelog: Dependabot opened this pull request, so it needs no entry.");
+    return;
+  }
+  throw new Error(
+    "this pull request adds no changelog entry: add changes/<branch-name>.md with a `---`/`type: feature | fix | change`/`---` header and a sentence or two for the owner",
+  );
+}
+
 /**
  * Sets 0755 on `file`. tsc writes dist/bin.js as 0644, and `npm link` points the
  * owner's `klyro` command at it, so every build keeps that command runnable.
@@ -453,21 +490,12 @@ class KlyroBuild extends Build {
   /**
    * Every PR leaves a line for the owner in changes/, which the web app's
    * Updates page lists before they update. The test suite checks each entry's
-   * format; this checks that a pull request adds one.
+   * format; this checks that a pull request adds one, unless Dependabot opened
+   * it.
    */
   changelog = target()
-    .description("On a pull request, fail unless it adds a changelog entry under changes/")
-    .executes(async () => {
-      if ((EnvTasks.get("GITHUB_BASE_REF") ?? "") === "") return;
-      // CI checks out the PR's merge commit, whose first parent is the base branch.
-      const added = await GitTasks.diffNames((s) => s.commits("HEAD^1", "HEAD").diffFilter("A").paths("changes/"));
-      // The same rule as isEntryFile in src/changelog.ts: a Markdown file directly in changes/, not its README.
-      if (!added.some((file) => /^changes\/[^/]+\.md$/.test(file) && file !== "changes/README.md")) {
-        throw new Error(
-          "this pull request adds no changelog entry: add changes/<branch-name>.md with a `---`/`type: feature | fix | change`/`---` header and a sentence or two for the owner",
-        );
-      }
-    });
+    .description("On a pull request, fail unless it adds a changelog entry under changes/ or Dependabot opened it")
+    .executes(() => checkChangelogEntry(EnvTasks.get("GITHUB_BASE_REF"), EnvTasks.get("GITHUB_EVENT_PATH")));
 
   // --- AI review -----------------------------------------------------------
   //
