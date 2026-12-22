@@ -6,6 +6,7 @@ import { parseConfig } from "../src/config.js";
 import { commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { type BudgetLoader, GUARD_HOOKS, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
+import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
 import { SessionService } from "../src/sessions/service.js";
 import { BRIEF_END, BRIEF_START, BriefError, BriefMarkerError, briefHash, extractBrief, numberedSteps, parseBrief, renderBrief, SECURITY_TEMPLATE, withBrief } from "../src/tickets/brief.js";
 import { parseReviewRecord, ReviewRecordError } from "../src/tickets/review.js";
@@ -398,6 +399,24 @@ describe("brief lines", () => {
     expect(brief).toContain("add each \"blocked by\" dependency, before you write this brief with `--ready`");
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
     expect(manager).toContain("Add it before the later ticket moves to ready");
+  });
+
+  it("names in the worker playbook exactly the gh forms that run outside the sandbox", async () => {
+    const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+    const line = worker.split("\n").find((l) => l.startsWith("Only these `gh` forms run outside the sandbox:")) ?? "";
+    // `gh pr view|list` names two forms; the sentence after the first full stop names none.
+    const named = [...(line.split(". ")[0] ?? "").matchAll(/`(gh [^`]+)`/g)]
+      .map((m) => (m[1] ?? "").replace(/ ?…$/, ""))
+      .filter((form) => form !== "gh")
+      .flatMap((form) => {
+        const words = form.split(" ");
+        const last = words.pop() ?? "";
+        return last.split("|").map((one) => [...words, one].join(" "));
+      });
+    // Two spellings of `gh api repos/` that the playbook leaves out on purpose: it teaches the path first, without a slash.
+    const unnamed = ["gh api --paginate repos/", "gh api /repos/"];
+    const outside = EXCLUDED_COMMANDS.filter((c) => c.startsWith("gh ")).map((c) => c.replace(/ ?\*$/, ""));
+    expect([...named, ...unnamed].sort()).toEqual([...outside].sort());
   });
 
   it("tells the worker to leave Klyro's own proof list and target alone", async () => {
