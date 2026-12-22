@@ -25,7 +25,7 @@ import axeCore from "axe-core";
 import { type Browser, type BrowserContext, chromium, type Page, type Route } from "playwright-core";
 import { z } from "zod";
 import { CLOCK, FIXTURES } from "./fixtures.ts";
-import { axeCheck, clipped, escapes, headerWraps, overlap, pageScroll, type Problem } from "./page-checks.ts";
+import { axeCheck, clipped, controlHeights, escapes, headerWraps, overlap, pageScroll, type Problem } from "./page-checks.ts";
 import {
   appendSummary,
   baselineError,
@@ -291,6 +291,25 @@ async function headerFits(browser: Browser): Promise<Array<{ theme: Theme; lines
   return out;
 }
 
+/** Prints each kind of control's distinct heights on `/design` and `/settings`, at 360 and 1280px. */
+async function printControlHeights(browser: Browser): Promise<void> {
+  for (const path of ["/design", "/settings"]) {
+    for (const width of [360, 1280]) {
+      const { context, page } = await open(browser, "light", width);
+      try {
+        await context.route(`${ORIGIN}/**`, (route) => answer(route, `${path} light ${width} (control heights)`));
+        await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
+        await settle(page);
+        const byKind = new Map<string, Set<number>>();
+        for (const c of await page.evaluate(controlHeights)) byKind.set(c.kind, (byKind.get(c.kind) ?? new Set()).add(c.height));
+        for (const [kind, heights] of byKind) console.log(`control-size ${path} ${width} ${kind}: ${[...heights].join(", ")}`);
+      } finally {
+        await context.close();
+      }
+    }
+  }
+}
+
 function line(f: Failure): string {
   return `${f.path} ${f.theme} ${f.width} ${f.check} ${f.selector} ${f.detail}`;
 }
@@ -475,6 +494,8 @@ async function main(): Promise<number> {
       }
       console.log(`header /now ${theme} 1280: ${lines.length === 0 ? "ok" : `${lines.length} failed`}`);
     }
+
+    await printControlHeights(browser);
 
     if (compared) {
       for (const file of staleShots(await baselineEntries(), expectedShots(SHOT_PATHS))) {

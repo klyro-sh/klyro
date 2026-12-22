@@ -204,3 +204,41 @@ export function headerWraps(): Problem[] {
   }
   return out;
 }
+
+/** A visible control `controlHeights` measured: which kind of control it is, the element, and its height in px. */
+export interface ControlHeight {
+  readonly kind: "button" | "field" | "small-button" | "icon-button" | "icon-button-sm" | "toggle" | "checkbox" | "radio";
+  readonly selector: string;
+  readonly height: number;
+}
+
+/**
+ * `control-size`: every visible button, one-line field, small button, icon button, toggle, checkbox
+ * and radio, with its height. Tabs, menu items and textareas are left out: no height is set for them.
+ */
+export function controlHeights(): ControlHeight[] {
+  const name = (el: Element): string => {
+    if (el.id !== "") return `#${el.id}`;
+    const classes = [...el.classList].map((c) => `.${c}`).join("");
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return `${el.tagName.toLowerCase()}${classes}${text === "" ? "" : ` "${text}"`}`;
+  };
+  const kindOf = (el: Element): ControlHeight["kind"] | undefined => {
+    if (el.matches(".k-tab, .k-menu-item, textarea")) return undefined;
+    if (el.matches(".k-toggle")) return "toggle";
+    if (el.matches('input[type="checkbox"]')) return "checkbox";
+    if (el.matches('input[type="radio"]')) return "radio";
+    if (el.matches(".k-icon-button-sm")) return "icon-button-sm";
+    if (el.matches(".k-icon-button")) return "icon-button";
+    if (el.matches(".k-button-sm, .small-button")) return "small-button";
+    return el.matches("button") ? "button" : "field";
+  };
+  const out: ControlHeight[] = [];
+  for (const el of document.querySelectorAll("button, input, select, textarea")) {
+    const kind = kindOf(el);
+    const r = el.getBoundingClientRect();
+    if (kind === undefined || r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === "hidden") continue;
+    out.push({ kind, selector: name(el), height: Math.round(r.height * 100) / 100 });
+  }
+  return out;
+}
