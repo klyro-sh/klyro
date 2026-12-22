@@ -817,6 +817,78 @@ describe("runner overlap hold", () => {
     expect(await accepted.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B), parseTicketRef("o/r#52")] });
   });
 
+  it("holds a later ticket on the same files behind a held one on the same track, so the held one goes first", async () => {
+    // A working on src/a.ts holds B (src/a.ts, src/b.ts); D, later on the track, shares only src/b.ts, with B.
+    const D = "o/r#5";
+    const w = await world({ [A]: ["klyro:working"], [B]: ["klyro:ready"], [D]: ["klyro:ready"], [C]: ["klyro:ready"] });
+    w.gh.issue(A).body = naming(A, "src/a.ts");
+    w.gh.issue(B).body = naming(B, "src/a.ts", "src/b.ts");
+    w.gh.issue(D).body = naming(D, "src/b.ts", "src/d.ts");
+    w.gh.issue(C).body = naming(C, "src/c.ts");
+    const outcome = await w.runner().run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(C)] });
+    expect(notesOf(outcome)).toContain(`${D}: not claimed: it changes the same files as ${B} (ready, waiting first): src/b.ts`);
+    expect(w.labels(D)).toEqual(["klyro:ready"]);
+    // Only the hold for the ticket in flight is told.
+    expect((await overlapEvents(w)).map((e) => e.ticket)).toEqual([B]);
+
+    // A merges: B goes first, and D now waits for B in flight.
+    w.gh.issue(A).state = "CLOSED";
+    w.gh.issue(A).labels = ["klyro:done"];
+    const next = await w.runner().run();
+    expect(next).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
+    expect(w.labels(D)).toEqual(["klyro:ready"]);
+  });
+
+  it("holds a newer ticket of an earlier track behind an older held one of a later track", async () => {
+    // Both ready tickets wait for the ticket in flight; neither is claimed.
+    const w = await world({ ["o/r#70"]: ["klyro:ready"] });
+    w.gh.issue("o/r#70").body = naming("o/r#70", "src/a.ts");
+    await secondTrack(w, T2, [
+      ["o/r#51", "working", ["src/a.ts", "src/b.ts"]],
+      ["o/r#52", "ready", ["src/b.ts", "src/a.ts"]],
+    ]);
+    const outcome = await w.runner().run();
+    expect(outcome).toMatchObject({ kind: "nothing" });
+    expect(notesOf(outcome)).toEqual(
+      expect.arrayContaining([
+        "o/r#70: not claimed: it changes the same files as o/r#51 (working): src/a.ts",
+        "o/r#52: not claimed: it changes the same files as o/r#51 (working): src/a.ts, src/b.ts",
+      ]),
+    );
+
+    // A newer ticket on the first track that shares a file only with the held, older o/r#52 waits for it.
+    const v = await world({ ["o/r#71"]: ["klyro:ready"] });
+    v.gh.issue("o/r#71").body = naming("o/r#71", "src/b.ts");
+    await secondTrack(v, T2, [
+      ["o/r#51", "working", ["src/a.ts"]],
+      ["o/r#52", "ready", ["src/a.ts", "src/b.ts"]],
+    ]);
+    const held = await v.runner().run();
+    expect(held).toMatchObject({ kind: "nothing" });
+    expect(notesOf(held)).toContain("o/r#71: not claimed: it changes the same files as o/r#52 (ready, waiting first): src/b.ts");
+    expect(v.labels("o/r#71")).toEqual(["klyro:ready"]);
+
+    // An older ticket is not held behind a newer held one of another track.
+    const u = await world({ ["o/r#40"]: ["klyro:ready"] });
+    u.gh.issue("o/r#40").body = naming("o/r#40", "src/b.ts");
+    await secondTrack(u, T2, [
+      ["o/r#51", "working", ["src/a.ts"]],
+      ["o/r#52", "ready", ["src/a.ts", "src/b.ts"]],
+    ]);
+    expect(await u.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#40")] });
+
+    // An accepted pair does not wait.
+    const a = await world({ ["o/r#71"]: ["klyro:ready"] });
+    a.gh.issue("o/r#71").body = naming("o/r#71", "src/b.ts");
+    await secondTrack(a, T2, [
+      ["o/r#51", "working", ["src/a.ts"]],
+      ["o/r#52", "ready", ["src/a.ts", "src/b.ts"]],
+    ]);
+    await new OverlapStore({ stateDir: a.dir, clock: a.clock }).accept(parseTicketRef("o/r#71"), parseTicketRef("o/r#52"), "separate functions");
+    expect(await a.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#71")] });
+  });
+
   /** A (o/r#51) working on T2 with the owner's PR o/r#60 on src/a.ts; B (src/a.ts) and C (src/c.ts) ready on o/r#1. */
   async function split() {
     const w = await world({ [B]: ["klyro:ready"], [C]: ["klyro:ready"] });
