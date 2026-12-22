@@ -54,13 +54,13 @@ Cases the PR may leave unhandled, each with one line of why. `None.` if nothing.
 
 ## Current code
 
-Premises are checked against the repo's default branch as it is now, not a copy from an earlier day. Your folder holds no checkout, and a plain `git fetch` or `git pull` over HTTPS asks for a username: git has no sign-in here, only `gh` has. For each brief, make a fresh shallow checkout in a new folder inside your own, such as `code-<ticket number>`: `gh repo clone <owner/repo> <folder> -- --depth 1`. Read the code there, never in another checkout on the machine.
+Premises are checked against the repo's default branch as it is now, not a copy from an earlier day. Your folder holds no checkout, and a plain `git fetch` or `git pull` over HTTPS asks for a username: git has no sign-in here, only `gh` has. For each brief, make a fresh shallow checkout in a folder inside your own, such as `code-<ticket number>`: `gh repo clone <owner/repo> <folder> -- --depth 1`. Read the code there, never in another checkout on the machine. Delete the folder once the brief is written; if one is left from an earlier round, delete it before you clone, since `gh repo clone` refuses a folder with files in it.
 
 ## Before publishing
 
 Run these on every new brief and every revision; a revision needs a new review.
 
-1. **Check the facts.** List every factual claim the brief makes about the code (a function exists, a file does X, a flag defaults to Y). Check them against the default branch as it is now on GitHub (see "Current code" below). Start the `klyro:klyro-premise-checker` agent with only that numbered list and the path of that checkout. It answers each TRUE, FALSE or UNCLEAR with `file:line` evidence. Fix every FALSE claim; settle or remove every UNCLEAR one.
+1. **Check the facts.** List every factual claim the brief makes about the code (a function exists, a file does X, a flag defaults to Y). Check them against the default branch as it is now on GitHub (see "Current code" above). Start the `klyro:klyro-premise-checker` agent with only that numbered list and the path of that checkout. It answers each TRUE, FALSE or UNCLEAR with `file:line` evidence. Fix every FALSE claim; settle or remove every UNCLEAR one.
 2. **Check the size.** One brief, one PR, reviewable in one sitting. Split anything larger into several tickets, with "blocked by" dependencies where order matters.
 3. **Check it answers the worker's questions.** If a worker would have to ask which approach, which name, or whether X is in scope, the brief decides it.
 4. **Review it.** Start the `klyro:klyro-brief-reviewer` agent with the brief, the ticket's own text, and the file and line ranges the brief names, never whole files. Fix each finding in the brief, or decline it with a reason (an owner decision, or why it does not apply). Every finding is fixed or declined before `--ready`.

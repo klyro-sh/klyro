@@ -1897,6 +1897,9 @@ describe("plugin files", () => {
       "## Current code",
       "`gh repo clone <owner/repo> <folder> -- --depth 1`",
       "the path of that checkout",
+      '(see "Current code" above)',
+      "Delete the folder once the brief is written",
+      "delete it before you clone",
     ]) {
       expect(brief).toContain(phrase);
     }
