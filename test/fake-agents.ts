@@ -58,7 +58,7 @@ interface FakeSession extends CommandSession {
 }
 
 /** The most turns one `settle` runs. */
-const MOST_TURNS = 20;
+export const MOST_TURNS = 20;
 
 export class FakeAgents implements TmuxHost {
   /** Each shell line that ran, in order, over every session. */
@@ -208,13 +208,15 @@ export class FakeAgents implements TmuxHost {
     const event = this.event(hook, stdin);
     if (event.kind !== "tool-call") throw new Error(`the runtime read a ${hook} call as ${event.kind}`);
     const root = session.env.KLYRO_ROOT;
-    // As `guardContext` in src/plugin/guard-hook.ts builds it.
-    const context: GuardContext = {
+    if (root === undefined || event.cwd === undefined) throw new Error(`the ${hook} call of ${session.name} lost its folder`);
+    // As `guardContext` in src/plugin/guard-hook.ts builds it. Every field is required here, so one that
+    // GuardContext gains fails the type check until it is passed here too; `readFile` is for tests alone.
+    const context: Required<Omit<GuardContext, "readFile">> = {
       home: this.options.home,
       stateDir: this.options.stateDir,
       configDir: this.options.configDir,
-      ...(root !== undefined ? { root } : {}),
-      ...(event.cwd !== undefined ? { cwd: event.cwd } : {}),
+      root,
+      cwd: event.cwd,
     };
     let reason: string | undefined;
     if (event.tool === "shell") reason = guardBash(event.command, session.role, context);

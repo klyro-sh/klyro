@@ -28,7 +28,7 @@ import { briefHash, parseBrief } from "../src/tickets/brief.js";
 import { createReadCache, createTrackers } from "../src/tracker/registry.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
-import { type Command, FakeAgents, type Script, type ToolResult } from "./fake-agents.js";
+import { type Command, FakeAgents, MOST_TURNS, type Script, type ToolResult } from "./fake-agents.js";
 import { FakeGitHub, type FakePull } from "./fake-github.js";
 import { fakeRuntime } from "./fake-runtime.js";
 import { FakeClock, tempPaths } from "./helpers.js";
@@ -485,7 +485,7 @@ describe("the fake agents", () => {
     await w.sessions.startManager(TRACK);
     await w.sessions.startManager(OTHER_TRACK);
     await expect(w.agents.settle()).rejects.toThrow("the fake agents did not settle");
-    expect(w.agents.ran).toHaveLength(20);
+    expect(w.agents.ran).toHaveLength(MOST_TURNS);
   });
 
   it("run a turn only when one is queued, and read a file the guard allows", async () => {
