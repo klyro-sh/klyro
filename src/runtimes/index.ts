@@ -93,7 +93,7 @@ export function runtimeScreenFor(config: KlyroConfig, role: "manager" | "worker"
 
 /** The session roles whose transcripts the cost reports read. */
 export type TranscriptRole = "manager" | "worker" | "triage";
-const TRANSCRIPT_ROLES: readonly TranscriptRole[] = ["manager", "worker", "triage"];
+export const TRANSCRIPT_ROLES: readonly TranscriptRole[] = ["manager", "worker", "triage"];
 
 /** The transcript sources of the session roles' runtimes, and the runtimes and roles whose spend is unknown. */
 export interface TranscriptSources {
@@ -103,6 +103,10 @@ export interface TranscriptSources {
   readonly noUsage: readonly string[];
   /** The roles bound to those runtimes. */
   readonly unknownRoles: readonly TranscriptRole[];
+  /** By a source's `location`: the ids, sorted, of the roles' runtimes that share it. */
+  readonly runtimeIds: Readonly<Record<string, readonly string[]>>;
+  /** Each role's runtime id. */
+  readonly roleIds: Readonly<Record<TranscriptRole, string>>;
 }
 
 /**
@@ -117,16 +121,21 @@ export function transcriptSources(
   home: string,
   resolve: (id: string) => AgentRuntime = (id) => resolveRuntime(config, id),
 ): TranscriptSources {
-  const byRole = TRANSCRIPT_ROLES.map((role) => ({ role, id: roleRuntime(config, role) }));
-  const ids = [...new Set(byRole.map((r) => r.id))].sort();
+  const roleIds = Object.fromEntries(TRANSCRIPT_ROLES.map((role) => [role, roleRuntime(config, role)])) as Record<TranscriptRole, string>;
+  const ids = [...new Set(Object.values(roleIds))].sort();
   const sources = new Map<string, TranscriptSource>();
+  const runtimeIds: Record<string, string[]> = {};
   const noUsage: string[] = [];
   for (const id of ids) {
     const source = resolve(id).transcripts?.(env, home);
-    if (source === undefined) noUsage.push(id);
-    else if (!sources.has(source.location)) sources.set(source.location, source);
+    if (source === undefined) {
+      noUsage.push(id);
+      continue;
+    }
+    if (!sources.has(source.location)) sources.set(source.location, source);
+    (runtimeIds[source.location] ??= []).push(id);
   }
-  return { sources: [...sources.values()], noUsage, unknownRoles: byRole.filter((r) => noUsage.includes(r.id)).map((r) => r.role) };
+  return { sources: [...sources.values()], noUsage, unknownRoles: TRANSCRIPT_ROLES.filter((role) => noUsage.includes(roleIds[role])), runtimeIds, roleIds };
 }
 
 export { DEFAULT_SCREEN_READER } from "./default-screen.js";

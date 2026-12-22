@@ -609,7 +609,7 @@ describe("owner-reported friction", () => {
     const k = await setup();
     await k.run("friction", "add", "--what", "x", "--by-owner");
     expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry");
-    expect(await k.starts()).toEqual([{ at: k.clock.now(), pending: 1 }]);
+    expect(await k.starts()).toEqual([{ at: k.clock.now(), pending: 1, runtime: "claude-code" }]);
   });
 
   it("tells the triage where Klyro's fixes go: issues, tickets on a track, PRs, or PRs from a fork", async () => {
@@ -659,7 +659,7 @@ describe("owner-reported friction", () => {
       k.clock.advance(1000);
       await k.run("friction", "add", "--what", "newer", "--by-owner");
       expect(await k.daily()).toBe("triage: started klyro-triage for 1 entry, owner-reported");
-      expect(await k.starts()).toEqual([expect.not.objectContaining({ forced: true }), { at: k.clock.now(), pending: 1, forced: true }]);
+      expect(await k.starts()).toEqual([expect.not.objectContaining({ forced: true }), { at: k.clock.now(), pending: 1, forced: true, runtime: "claude-code" }]);
       expect((await k.lines("triage-runs.jsonl")).at(-1)).toContain('"forced":true');
     } finally {
       if (before === undefined) delete process.env.TZ;

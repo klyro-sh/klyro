@@ -5,14 +5,15 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { isNotFound } from "../../fsutil.js";
 import type { Env } from "../../paths.js";
-import { safeText } from "../../text.js";
+import { safeText, tableText } from "../../text.js";
 import type { TranscriptFile, TranscriptSource, UsageLine } from "../types.js";
 
 /**
  * Claude Code's transcripts (klyro-sh/klyro#259): its projects folder, its
  * folder names, its JSONL lines and its helpers' `subagents` layout. Only
- * numbers, timestamps, request and message ids, the working folder, a
- * helper's type (cut and escaped) and a conversation id leave this file.
+ * numbers, timestamps, request and message ids, the working folder, the model
+ * id (cleaned and cut), a helper's type (cut and escaped) and a conversation
+ * id leave this file.
  */
 
 /** What Klyro reads from a transcript line; everything else in it stays unread. Claude Code writes it, so no type here is checked. */
@@ -35,6 +36,8 @@ export interface TranscriptLine {
   readonly data?: { readonly type?: unknown; readonly hookEvent?: unknown };
   readonly message?: {
     readonly id?: string;
+    /** The model that wrote a reply. */
+    readonly model?: string;
     /** A user line's text or blocks; only whether it is an array, or how a string starts, is read. */
     readonly content?: unknown;
     readonly usage?: {
@@ -332,11 +335,16 @@ export async function helperType(transcript: string): Promise<string> {
     // Missing or broken: its tokens still count.
   }
   if (typeof type !== "string" || type.trim() === "") return "unknown";
-  return safeText([...type.slice(0, 120)].slice(0, 60).join("").replaceAll("\\", "\\\\").replaceAll("|", "\\|"));
+  return tableText([...type.slice(0, 120)].slice(0, 60).join(""));
 }
 
 function tokens(value: unknown): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
+/** A model id as a report may print it: transcript text, so only a few characters stay and it is cut. Undefined when it is no text. */
+function modelId(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value.replace(/[^A-Za-z0-9._:/@-]/gu, "?").slice(0, 60) : undefined;
 }
 
 /** Every line of `text` that parses as a JSON object, reduced to the fields a consumer may use. */
@@ -348,12 +356,13 @@ export function usageLines(text: string): UsageLine[] {
     if (record === undefined || Array.isArray(record)) continue;
     const at = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : Number.NaN;
     const message: unknown = record.message;
-    const fields = typeof message === "object" && message !== null ? (message as { id?: unknown; usage?: unknown }) : {};
+    const fields = typeof message === "object" && message !== null ? (message as { id?: unknown; usage?: unknown; model?: unknown }) : {};
     const usage = fields.usage;
     const counted =
       record.type === "assistant" && typeof usage === "object" && usage !== null
         ? (usage as Record<string, unknown>)
         : undefined;
+    const model = counted !== undefined ? modelId(fields.model) : undefined;
     lines.push({
       length: raw.length,
       ...(Number.isFinite(at) ? { at } : {}),
@@ -370,6 +379,7 @@ export function usageLines(text: string): UsageLine[] {
             },
           }
         : {}),
+      ...(model !== undefined ? { model } : {}),
     });
   }
   return lines;

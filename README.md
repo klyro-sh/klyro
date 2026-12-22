@@ -60,7 +60,7 @@ Klyro runs Claude Code sessions on your Mac or Linux box and takes tickets from 
 ```mermaid
 flowchart LR
   I["Track: parent issue<br/>Tickets: sub-issues"] --> M["Manager session<br/>writes and reviews briefs"]
-  M -->|klyro:ready| R["Runner<br/>every 15 min"]
+  M -->|klyro:ready| R["Runner<br/>every 15 min by default"]
   R -->|claims, starts| W["Worker session<br/>one ticket, one PR"]
   W -->|PR + quality gate| C["Clerk<br/>every 10 min"]
   C -->|green, approved, settled| G["Merged"]
@@ -73,7 +73,7 @@ flowchart LR
 | Piece | Runs as | Job |
 | --- | --- | --- |
 | `klyro` CLI | on demand | One binary for every command: tracks, tickets, sessions, the inbox, settings, install, update, doctor. |
-| Runner | scheduled, every 15 minutes | Claims the top startable ticket of each active track and starts its worker. With nothing startable it exits, no model call made. |
+| Runner | scheduled, every 15 minutes (`runner.intervalMinutes`) | Claims the top startable ticket of each active track and starts its worker. With nothing startable it exits, no model call made. |
 | Clerk | scheduled, every 10 minutes | Follows each PR and its CI, merges what is green, approved and settled, writes events for managers, keeps the ready floor, and runs the janitor at most hourly. |
 | Manager | Claude Code under tmux, one per track | Writes each ticket's brief, has it fact-checked and reviewed, answers its workers, asks you through the inbox. |
 | Worker | Claude Code under tmux, one per ticket | Delivers the ticket as one PR in its own git worktree, inside a sandbox, and works through review findings. |
@@ -182,7 +182,7 @@ The wizard can do the first three steps for you; these are the same steps by han
 
    `klyro session attach <name>` opens a session in your terminal; detach with Ctrl-b d. The web app's Sessions page (`http://localhost:6767/sessions`) shows the same terminal in the browser, and you can type into it there.
 
-4. The runner claims ready tickets every 15 minutes. To skip the wait:
+4. The runner claims ready tickets every 15 minutes; `klyro config set runner.intervalMinutes 5` makes it 5. To skip the wait:
 
    ```bash
    klyro runner

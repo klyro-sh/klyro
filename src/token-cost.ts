@@ -3,9 +3,10 @@ import { join, resolve, sep } from "node:path";
 import type { KlyroEvent } from "./events/bus.js";
 import { isNotFound } from "./fsutil.js";
 import { ticketFromPathSegments, ticketIdentity } from "./refs.js";
-import type { TranscriptRole, TranscriptSources } from "./runtimes/index.js";
+import { TRANSCRIPT_ROLES, type TranscriptRole, type TranscriptSources } from "./runtimes/index.js";
 import type { TranscriptFile, TranscriptSource } from "./runtimes/types.js";
-import { safeText } from "./text.js";
+import { readSessionRuntimes, type SessionStart } from "./session-runtimes.js";
+import { safeText, tableText } from "./text.js";
 
 const DAY = 24 * 60 * 60_000;
 
@@ -29,6 +30,14 @@ export interface TokenCostRow {
   readonly before: Spend;
 }
 
+/** What one row's requests on one runtime and model spent. */
+export interface RuntimeCostRow extends TokenCostRow {
+  /** The runtime id, or `unknown`. */
+  readonly runtime: string;
+  /** The model id as the transcript source cleaned it, or `unknown`. */
+  readonly model: string;
+}
+
 /** What workers spent between their PR's `pr-opened` and `merged` events. */
 export interface WaitingSpend {
   readonly tokens: number;
@@ -37,6 +46,8 @@ export interface WaitingSpend {
 
 export interface TokenCost {
   readonly rows: readonly TokenCostRow[];
+  /** The same requests by row, runtime and model: the rows' order, then the most spent first. */
+  readonly byRuntime: readonly RuntimeCostRow[];
   readonly merged: number;
   readonly waiting: { readonly now: WaitingSpend; readonly before: WaitingSpend };
   /** Tickets claimed or merged in the period with no worker transcript, as the events write them. */
@@ -49,6 +60,8 @@ export interface TokenCost {
   readonly noUsage: readonly string[];
   /** The roles on those runtimes: their spend is unknown, never zero. */
   readonly unknownRoles: readonly Role[];
+  /** The runtime ids of `unknownRoles`. */
+  readonly unknownRoleIds: Readonly<Partial<Record<Role, string>>>;
 }
 
 /** Why nothing could be read: the error code and the folder. */
@@ -63,6 +76,7 @@ interface Request {
   readonly newInput: number;
   readonly cachedInput: number;
   readonly output: number;
+  readonly model?: string;
 }
 
 /** One transcript that counts: whose row it belongs to, and its requests. */
@@ -71,6 +85,8 @@ interface Source {
   /** When its session's own transcript starts; the earlier session keeps a request two files hold. */
   readonly sessionStart: number;
   readonly label: string;
+  /** The runtime id of its session, or `unknown`; a helper has that of the session that started it. */
+  readonly runtime: string;
   /** The worker's ticket, lower case; a helper has the ticket of the worker that started it. */
   readonly ticket?: string;
   readonly requests: readonly Request[];
@@ -88,8 +104,8 @@ interface TicketSpan {
 /**
  * Sums what Klyro's sessions spent in the last `days` days and the `days`
  * before, from the transcripts of the roles' runtimes. Only numbers,
- * timestamps, request ids, the working folder and a helper's type are taken
- * from them. A role whose runtime has no transcript source is unknown.
+ * timestamps, request ids, the working folder, the model id and a helper's
+ * type are taken from them. A role whose runtime has no transcript source is unknown.
  */
 export async function readTokenCost(input: {
   readonly transcripts: TranscriptSources;
@@ -99,7 +115,7 @@ export async function readTokenCost(input: {
   readonly days: number;
 }): Promise<TokenCost | TokenCostUnavailable> {
   const { now, stateDir } = input;
-  const { sources, noUsage } = input.transcripts;
+  const { sources, noUsage, roleIds } = input.transcripts;
   // With no source at all, nothing is read, so no role's spend is known.
   const unknownRoles = sources.length === 0 ? [...ROLES] : input.transcripts.unknownRoles.map((role) => ROW[role]);
   const from = now - input.days * DAY;
@@ -112,13 +128,14 @@ export async function readTokenCost(input: {
   const roots = [...new Set([named, await realpath(named).catch(() => named)])];
   const needed = [...tickets].filter(([, t]) => t.active.some((at) => inNow(at) || inBefore(at))).map(([key]) => key);
 
-  const reader = new TranscriptReader(roots, before, new Set(unknownRoles));
+  const reader = new TranscriptReader(roots, before, new Set(unknownRoles), input.transcripts.runtimeIds, sources.length === 0 ? [] : await readSessionRuntimes(stateDir));
   for (const source of sources) {
     const problem = await reader.read(source, needed);
     if (problem !== undefined) return { unavailable: problem };
   }
 
   const rows = new Map<string, { now: Spend; before: Spend }>(ROLES.map((role) => [role, { now: ZERO, before: ZERO }]));
+  const byRuntime = new Map<string, RuntimeCostRow>();
   const waitingTokens = new Map<string, number>();
   const seen = new Set<string>();
   for (const source of reader.sources.sort((a, b) => a.sessionStart - b.sessionStart || (a.file < b.file ? -1 : 1))) {
@@ -130,6 +147,11 @@ export async function readTokenCost(input: {
       if (period !== undefined) {
         const row = rows.get(source.label) ?? { now: ZERO, before: ZERO };
         rows.set(source.label, { ...row, [period]: add(row[period], { requests: 1, ...request }) });
+        const { label, runtime } = source;
+        const model = request.model ?? UNKNOWN;
+        const key = JSON.stringify([label, runtime, model]);
+        const part = byRuntime.get(key) ?? { label, runtime, model, now: ZERO, before: ZERO };
+        byRuntime.set(key, { ...part, [period]: add(part[period], { requests: 1, ...request }) });
       }
       if (source.ticket !== undefined && span?.opened !== undefined && span.merged !== undefined && request.at >= span.opened && request.at < span.merged) {
         waitingTokens.set(source.ticket, (waitingTokens.get(source.ticket) ?? 0) + total({ requests: 1, ...request }));
@@ -146,8 +168,14 @@ export async function readTokenCost(input: {
 
   const helpers = [...rows].filter(([label]) => !(ROLES as readonly string[]).includes(label));
   helpers.sort(([a, x], [b, y]) => total(y.now) - total(x.now) || (a < b ? -1 : 1));
+  const ordered = [...ROLES.map((role) => ({ label: role, ...(rows.get(role) ?? { now: ZERO, before: ZERO }) })), ...helpers.map(([label, row]) => ({ label, ...row }))];
+  const position = new Map(ordered.map((row, i) => [row.label, i]));
+  const place = (row: RuntimeCostRow): number => position.get(row.label) ?? ordered.length;
   return {
-    rows: [...ROLES.map((role) => ({ label: role, ...(rows.get(role) ?? { now: ZERO, before: ZERO }) })), ...helpers.map(([label, row]) => ({ label, ...row }))],
+    rows: ordered,
+    byRuntime: [...byRuntime.values()].sort(
+      (a, b) => place(a) - place(b) || total(b.now) - total(a.now) || total(b.before) - total(a.before) || compareText(a.runtime, b.runtime) || compareText(a.model, b.model),
+    ),
     merged: [...tickets.values()].filter((t) => inNow(t.merged)).length,
     waiting: { now: waiting(inNow), before: waiting(inBefore) },
     unknown: missing(inNow),
@@ -155,6 +183,7 @@ export async function readTokenCost(input: {
     unreadable: reader.unreadable,
     noUsage,
     unknownRoles: ROLES.filter((role) => unknownRoles.includes(role)),
+    unknownRoleIds: Object.fromEntries(TRANSCRIPT_ROLES.filter((role) => unknownRoles.includes(ROW[role])).map((role) => [ROW[role], roleIds[role]])),
   };
 }
 
@@ -187,8 +216,37 @@ export function tokenCostLines(cost: TokenCost | TokenCostUnavailable): string[]
     ...(cost.unknownBefore > 0 && !workersUnknown ? ["", `The period before is incomplete: no transcript found for ${count(cost.unknownBefore, "ticket")}.`] : []),
     ...(cost.unreadable > 0 ? ["", `${count(cost.unreadable, "transcript")} could not be read.`] : []),
     ...(cost.noUsage.length > 0 ? ["", `Spend unknown, runtime ${cost.noUsage.map(safeText).join(", ")} reports no token usage.`] : []),
+    ...byRuntimeLines(cost),
   ];
 }
+
+/** The report's second table; nothing when no request was summed, as when every role is unknown. */
+function byRuntimeLines(cost: TokenCost): string[] {
+  if (cost.byRuntime.length === 0) return [];
+  const line = ({ label, runtime, model, now, before }: RuntimeCostRow): string =>
+    `| ${[label, tableText(runtime), model, short(now.requests), short(now.newInput), short(now.cachedInput), short(now.output), short(total(now)), short(total(before))].join(" | ")} |`;
+  const unknownLine = (role: Role): string => `| ${[role, tableText(cost.unknownRoleIds[role] ?? UNKNOWN), ...Array<string>(7).fill(UNKNOWN)].join(" | ")} |`;
+  const known = new Map<string, string[]>();
+  for (const row of cost.byRuntime) {
+    const lines = known.get(row.label) ?? [];
+    known.set(row.label, lines);
+    lines.push(line(row));
+  }
+  return [
+    "",
+    "By runtime and model:",
+    "",
+    "| Role | Runtime | Model | Requests | New input | Cached input | Output | Total | Total before |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ...cost.rows.flatMap(({ label }) => {
+      const role = cost.unknownRoles.find((r) => r === label);
+      return role !== undefined ? [unknownLine(role)] : (known.get(label) ?? []);
+    }),
+  ];
+}
+
+/** A runtime or model nothing names. */
+const UNKNOWN = "unknown";
 
 const ZERO: Spend = { requests: 0, newInput: 0, cachedInput: 0, output: 0 };
 
@@ -198,6 +256,10 @@ function add(a: Spend, b: Spend): Spend {
 
 function total(spend: Spend): number {
   return spend.newInput + spend.cachedInput + spend.output;
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function short(value: number): string {
@@ -232,6 +294,8 @@ class TranscriptReader {
   /** Tickets with a worker transcript, lower case. */
   readonly tickets = new Set<string>();
   unreadable = 0;
+  /** The recorded starts by every name their folder has. */
+  private readonly starts = new Map<string, SessionStart[]>();
 
   /**
    * `roots`: the state folder as named and by its real path. A file last
@@ -241,8 +305,19 @@ class TranscriptReader {
     private readonly roots: readonly string[],
     private readonly since: number,
     /** Roles whose spend is unknown: their sessions, and the helpers those started, are not summed. */
-    private readonly skip: ReadonlySet<Role> = new Set(),
-  ) {}
+    private readonly skip: ReadonlySet<Role>,
+    /** The runtime ids that share each source's location. */
+    private readonly runtimeIds: TranscriptSources["runtimeIds"],
+    starts: readonly SessionStart[],
+  ) {
+    for (const start of starts) {
+      for (const name of this.namesOf(start.cwd)) {
+        const known = this.starts.get(name);
+        if (known === undefined) this.starts.set(name, [start]);
+        else known.push(start);
+      }
+    }
+  }
 
   /** Reads every project folder of `source` that may be Klyro's; returns the reason when its folders cannot be listed. */
   async read(source: TranscriptSource, needed: readonly string[]): Promise<string | undefined> {
@@ -276,7 +351,8 @@ class TranscriptReader {
     const place = session?.cwd === undefined ? undefined : this.place(session.cwd);
     if (session === undefined || place === undefined || this.skip.has(place.role)) return;
     if (place.ticket !== undefined) this.tickets.add(place.ticket);
-    const shared = { sessionStart: session.firstAt, ...(place.ticket !== undefined ? { ticket: place.ticket } : {}) };
+    const runtime = this.runtimeOf(source, session.cwd ?? "", session.firstAt);
+    const shared = { sessionStart: session.firstAt, runtime, ...(place.ticket !== undefined ? { ticket: place.ticket } : {}) };
     if (ownIsNew) this.sources.push({ ...shared, file: own, label: place.role, requests: session.requests });
     for (const file of helpers) {
       const helper = await this.parse(source, file);
@@ -306,6 +382,31 @@ class TranscriptReader {
   /** Something that is not there (a session without helpers, a file Claude Code just deleted) is no error. */
   private failed(error: unknown): void {
     if (!isNotFound(error)) this.unreadable += 1;
+  }
+
+  /** `cwd` under each name of the state folder, or only itself when it is outside. */
+  private namesOf(cwd: string): ReadonlySet<string> {
+    const names = new Set([cwd]);
+    for (const root of this.roots) {
+      if (cwd.startsWith(`${root}${sep}`)) for (const other of this.roots) names.add(`${other}${cwd.slice(root.length)}`);
+    }
+    return names;
+  }
+
+  /**
+   * The runtime of the session that ran in `cwd` from `firstAt`: the one its
+   * latest recorded start names, if that id's transcripts are in `source`;
+   * else the only id whose transcripts are there; else unknown. An older start
+   * is never used: it was another session's.
+   */
+  private runtimeOf(source: TranscriptSource, cwd: string, firstAt: number): string {
+    const ids = this.runtimeIds[source.location] ?? [];
+    let latest: SessionStart | undefined;
+    for (const name of this.namesOf(cwd)) {
+      for (const start of this.starts.get(name) ?? []) if (start.at <= firstAt && (latest === undefined || start.at >= latest.at)) latest = start;
+    }
+    if (latest !== undefined && ids.includes(latest.runtime)) return latest.runtime;
+    return ids.length === 1 && ids[0] !== undefined ? ids[0] : UNKNOWN;
   }
 
   /** Whose session ran in `cwd`. It is only compared as text, never opened. */
@@ -343,7 +444,7 @@ function parseTranscript(source: TranscriptSource, text: string): ParsedTranscri
     if (usage === undefined) continue;
     const key = line.requestId !== undefined ? `request ${line.requestId}` : line.messageId !== undefined ? `message ${line.messageId}` : undefined;
     if (key === undefined) continue;
-    requests.push({ key, at, newInput: usage.input + usage.cacheCreation, cachedInput: usage.cacheRead, output: usage.output });
+    requests.push({ key, at, newInput: usage.input + usage.cacheCreation, cachedInput: usage.cacheRead, output: usage.output, ...(line.model !== undefined ? { model: line.model } : {}) });
   }
   return { firstAt, requests, ...(cwd !== undefined ? { cwd } : {}) };
 }
