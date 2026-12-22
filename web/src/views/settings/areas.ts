@@ -1,5 +1,5 @@
 import { SWITCHES } from "../../../../src/web/shared";
-import { type SettingHelp, SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
+import { SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help";
 
 /** The settings areas this page shows row by row, each with the catalogue keys (src/web/shared-settings-help.ts) it holds. */
 export const AREAS = [
@@ -33,7 +33,7 @@ export function settingHref(key: string, scope?: string): string {
 }
 
 /** The catalogue keys, in its order, whose key, title or help holds every word of the query. */
-export function searchSettings(query: string, help: Readonly<Record<string, SettingHelp>> = SETTINGS_HELP): string[] {
+export function searchSettings(query: string, help: SettingsHelp = SETTINGS_HELP): string[] {
   const words = query.toLowerCase().split(/\s+/).filter((word) => word !== "");
   if (words.length === 0) return [];
   return Object.entries(help)

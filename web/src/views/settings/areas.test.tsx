@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SWITCHES, WEB_CONFIG_KEYS } from "../../../../src/web/shared";
-import { type SettingHelp, SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
+import { type SettingHelp, SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help";
 import { AREAS, areaOf, searchSettings, settingHref } from "./areas";
 
 describe("settings areas", () => {
@@ -35,7 +35,7 @@ describe("settingHref", () => {
 describe("searchSettings", () => {
   const entry = (title: string, what: string, when: string): SettingHelp => ({ title, what, when, default: "Off.", risk: "low", takesEffect: "now", source: "src/x.ts", related: [] });
   // Not in alphabetical order, so a sorted answer would show.
-  const help = {
+  const help: SettingsHelp = {
     "kitchen.oven": entry("Oven heat", "How hot the bread bakes.", "Raise it for a darker crust."),
     "garden.hose": entry("Hose", "Waters the plants.", "Turn it off in the rain."),
     "attic.fan": entry("Fan", "Cools the bread store.", "Raise it in summer."),
@@ -49,8 +49,8 @@ describe("searchSettings", () => {
     for (const query of ["kitchen", "heat", "bakes", "crust", "kitchen heat bakes crust"]) expect(searchSettings(query, help), query).toEqual(["kitchen.oven"]);
   });
 
-  it("needs every word in the same entry", () => {
-    expect(searchSettings("oven zzzz", help)).toEqual([]);
+  it("needs every word, all in the same entry", () => {
+    expect(searchSettings("oven heat zzzz", help)).toEqual([]);
     expect(searchSettings("oven hose", help)).toEqual([]);
   });
 
