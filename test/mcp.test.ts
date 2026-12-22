@@ -817,9 +817,9 @@ describe("sessions and klyro mcp", () => {
   });
 
   it("denies klyro mcp to a worker", () => {
-    expect(WORKER_DENY).toContain("Bash(klyro mcp*)");
-    expect(WORKER_DENY).toContain("Bash(*dist/bin.js mcp*)");
-    expect(WORKER_DENY).toContain("Bash(env * klyro mcp*)");
+    expect(WORKER_DENY).toContain("klyro mcp*");
+    expect(WORKER_DENY).toContain("*dist/bin.js mcp*");
+    expect(WORKER_DENY).toContain("env * klyro mcp*");
   });
 });
 

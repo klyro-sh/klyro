@@ -1,12 +1,12 @@
 import type { Clock } from "../clock.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
-import { getConfigValue, type KlyroConfig, parseConfig } from "../config.js";
+import { getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
 import { optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
-import { CLERK_SESSION, errorReason, failedQuestionPull, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
+import { CLERK_SESSION, errorReason, failedQuestionPull, reviewStuckPull } from "../pipeline/clerk.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import type { EventBus } from "../events/bus.js";
-import type { Escalation, StallEntry } from "../pipeline/state.js";
+import type { Escalation, MergeHolds, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
 import { loginOf, severityOf, shown, type ReviewDetail } from "../github/review-panel.js";
@@ -67,8 +67,8 @@ export interface WebViewDeps {
   readonly stalls?: () => Promise<readonly StallEntry[]>;
   /** Ready tickets the runner holds behind a stalled worker's ticket (runner-waits.json), only those whose stall still stands in clerk.json. */
   readonly waits?: () => Promise<readonly RunnerWait[]>;
-  /** Tickets the clerk holds for the owner's merge approval (clerk.json heldForMerge), lowercased ref to the PR it recorded, if any. */
-  readonly mergeHolds?: () => Promise<ReadonlyMap<string, string | undefined>>;
+  /** Tickets the clerk holds for the owner's merge approval (clerk.json heldForMerge), lowercased ref to the PR and the merge question it recorded, if any. */
+  readonly mergeHolds?: () => Promise<MergeHolds>;
   /** Each ticket's open PR as clerk.json last recorded it: lowercased ticket ref to PR ref. */
   readonly openPulls?: () => Promise<ReadonlyMap<string, string>>;
   /** Each ticket's failed CI run on its PR's current head (ci-runs.json matched against clerk.json): lowercased ticket ref to its GitHub Actions run URL. */
@@ -106,9 +106,11 @@ export class WebViews {
     ]);
     const holds = holdsRead.map;
     const open = decisions.filter((d) => d.status === "open");
-    const answered: Decision[] = [];
+    // The merge questions the clerk recorded that the owner answered and the clerk has yet to act on.
+    const recorded = new Set([...holds.values()].map((h) => h.question));
+    const answered = new Set<string>();
     for (const d of decisions) {
-      if (d.status === "answered" && d.acted === undefined && isClerkMergeQuestion(d) && (await this.deps.settled(d))) answered.push(d);
+      if (d.status === "answered" && d.acted === undefined && recorded.has(d.posted.id) && (await this.deps.settled(d))) answered.add(d.posted.id);
     }
     // Each manager check with the track it is about, so its Needs-you item links to that track.
     const managerChecks = await Promise.all(
@@ -126,7 +128,8 @@ export class WebViews {
     for (const board of boards) {
       for (const t of board.columns.held) {
         // The owner answered; the clerk has yet to act on it.
-        if (answered.some((d) => d.posted.ticket?.toLowerCase() === t.ref.toLowerCase())) continue;
+        const question = holds.get(t.ref.toLowerCase())?.question;
+        if (question !== undefined && answered.has(question)) continue;
         const wait = mergeWait(t, holds, decisions);
         if (wait !== undefined) waits.set(t.ref.toLowerCase(), wait);
       }
@@ -264,12 +267,13 @@ export class WebViews {
 
   async settings(): Promise<SettingsView> {
     const [config, entries, log] = await Promise.all([this.deps.config(), this.deps.registry.list(), this.deps.settings.recent()]);
-    // A role's runtime id is in its choices only: the Roles page's runtime picker (klyro-sh/klyro#384) shows and changes it.
+    // Each role carries its configured runtime (null: the fallback) and, in its choices, the effective one; `runtimes` holds the ids the Roles page offers, the default and the blind pick's.
     const runtimeOf = configRuntimeOf(config);
     const choices = (role: "manager" | "worker" | "triage") => runtimeChoices(sessionRoleRuntime(config, role), runtimeOf);
-    const { runtime: _manager, ...manager } = { ...config.sessions.manager, choices: choices("manager") };
-    const { runtime: _worker, ...worker } = { ...config.sessions.worker, choices: choices("worker") };
-    const { runtime: _triage, ...triage } = { ...config.sessions.triage, choices: choices("triage") };
+    const manager = { ...config.sessions.manager, choices: choices("manager") };
+    const worker = { ...config.sessions.worker, choices: choices("worker") };
+    const triage = { ...config.sessions.triage, choices: choices("triage") };
+    const runtimes = { ids: Object.keys(runtimeEntries(config)), default: config.defaultRuntime, blindPick: config.inbox.blindPickRuntime };
     return {
       settings: {
         maxWorkingSessions: config.maxWorkingSessions,
@@ -278,6 +282,7 @@ export class WebViews {
         manager,
         worker,
         triage,
+        runtimes,
       },
       tracks: entries.map((entry) => ({ ref: formatTicketRef(entry.ref), switches: entry.switches })),
       log,
@@ -455,7 +460,7 @@ export class WebViews {
    * no hold, since an unverified merge item is worse than none; its error is
    * kept so the Now view can tell the owner.
    */
-  private async mergeHolds(): Promise<{ map: ReadonlyMap<string, string | undefined>; error?: string }> {
+  private async mergeHolds(): Promise<{ map: MergeHolds; error?: string }> {
     try {
       return { map: (await this.deps.mergeHolds?.()) ?? new Map() };
     } catch (error) {
@@ -888,26 +893,20 @@ interface MergeWait {
 /**
  * Where a held ticket waits for the owner's merge approval, or undefined when
  * it does not. Only the clerk's own record (clerk.json heldForMerge) makes a
- * ticket wait: any session can post a decision that looks like the clerk's
- * merge question. Only a question about the PR the clerk recorded for this
- * hold can name the link; the newest one does, unless the owner answered it
- * "hold". With none open, the link is that PR. When the link opens a merge
- * question, `decision` names that question's id.
+ * ticket wait and says which decision is its merge question: any session can
+ * post one that looks like it, so no other decision is searched. The link
+ * opens that question while it is open or its answer is not acted on yet, and
+ * `decision` then names it; an answer other than "merge", acted on, ends the
+ * wait. Otherwise the link is the recorded PR, or the ticket.
  */
-function mergeWait(t: TicketCard, holds: ReadonlyMap<string, string | undefined>, decisions: readonly Decision[]): MergeWait | undefined {
-  const key = t.ref.toLowerCase();
-  if (!holds.has(key)) return undefined;
-  const pr = holds.get(key);
-  let newest: Decision | undefined;
-  for (const d of decisions) {
-    if (!isClerkMergeQuestion(d) || d.posted.ticket?.toLowerCase() !== key) continue;
-    // A look-alike about another PR, or a hold with no PR recorded, never names the link.
-    if (pr === undefined || d.posted.pr?.toLowerCase() !== pr.toLowerCase()) continue;
-    if (newest === undefined || d.postedAt > newest.postedAt || (d.postedAt === newest.postedAt && d.posted.id > newest.posted.id)) newest = d;
-  }
-  if (newest !== undefined) {
-    if (newest.status === "open" || (newest.status === "answered" && newest.acted === undefined)) return { link: decisionHref(newest.posted.id), decision: newest.posted.id };
-    if (newest.status === "answered" && newest.acted !== undefined && newest.acted.chosen !== "merge") return undefined;
+function mergeWait(t: TicketCard, holds: MergeHolds, decisions: readonly Decision[]): MergeWait | undefined {
+  const hold = holds.get(t.ref.toLowerCase());
+  if (hold === undefined) return undefined;
+  const { pr, question } = hold;
+  const asked = question !== undefined ? decisions.find((d) => d.posted.id === question) : undefined;
+  if (asked !== undefined) {
+    if (asked.status === "open" || (asked.status === "answered" && asked.acted === undefined)) return { link: decisionHref(asked.posted.id), decision: asked.posted.id };
+    if (asked.status === "answered" && asked.acted?.chosen !== "merge") return undefined;
   }
   if (pr === undefined) return { link: t.url };
   try {

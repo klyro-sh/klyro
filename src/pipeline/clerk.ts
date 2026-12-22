@@ -1218,6 +1218,8 @@ export class TrackRun {
         this.act(`keep ${t} held: you answered ${decision.posted.id} with "${chosen}"`);
         if (!this.dry) await inbox.store.acted(decision.posted.id, chosen);
       } else if (ticket.status === "held") {
+        // A hold from before questions were recorded learns its own here, so the Now page knows the owner answered it.
+        if (decision.posted.id === base) await this.recordQuestion(t, base);
         return false;
       } else {
         // The owner set a held ticket back to review: ask again.
@@ -1225,6 +1227,8 @@ export class TrackRun {
       }
     }
 
+    // Any session can post under the next suffix of this chain, so only the id itself or a post made here is recorded.
+    let question = decision?.posted.id === base ? base : undefined;
     if (decision === undefined || askAgain) {
       let risk: RiskOutcome;
       if (!this.dry) {
@@ -1234,13 +1238,17 @@ export class TrackRun {
       }
       this.act(`ask in the inbox whether to merge ${pr}`);
       try {
-        if (!this.dry) decision = (await inbox.post(this.mergeQuestion(ticket, pull, base, files, scenarioPassed, risk), { fresh: askAgain })).decision;
+        if (!this.dry) {
+          const post = await inbox.post(this.mergeQuestion(ticket, pull, base, files, scenarioPassed, risk), { fresh: askAgain });
+          decision = post.decision;
+          question = post.created || decision.posted.id === base ? decision.posted.id : undefined;
+        }
       } catch (error) {
         this.questionFailed(t, pr, pull, errorReason(error));
         return false;
       }
     }
-    await this.askOwner(ticket, pull, decision?.posted.id, files);
+    await this.askOwner(ticket, pull, decision?.posted.id, files, question);
     return false;
   }
 
@@ -1570,7 +1578,17 @@ export class TrackRun {
     }
   }
 
-  private async askOwner(ticket: Ticket, pull: LinkedPull, decisionId: string | undefined, files: FileChecks): Promise<void> {
+  /** Records a new merge question on a hold the clerk already has. */
+  private async recordQuestion(t: string, question: string): Promise<void> {
+    const hold = this.state.heldForMerge[t.toLowerCase()];
+    if (this.dry || hold === undefined || hold.question === question) return;
+    hold.question = question;
+    // Saved at once: a later run could not tell a suffixed id is the clerk's own.
+    await this.save();
+  }
+
+  /** `question`: the merge question to record on the hold, only when the clerk can tell it is its own. */
+  private async askOwner(ticket: Ticket, pull: LinkedPull, decisionId: string | undefined, files: FileChecks, question?: string): Promise<void> {
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
     if (ticket.status !== "held") {
@@ -1578,12 +1596,14 @@ export class TrackRun {
       if (!this.dry) {
         // Recorded before the label moves, and saved at once: a held ticket
         // the clerk forgot would look like the owner's hold and stay put.
-        this.state.heldForMerge[t.toLowerCase()] = this.now;
+        this.state.heldForMerge[t.toLowerCase()] = { at: this.now, ...(question !== undefined ? { question } : {}) };
         await this.save();
         // Kept if this fails: a label half moved still reads as held, and a
         // ticket still in review clears the record on the next run.
         await this.deps.tracks.setStatus(ticket.ref, "held", { from: ["review"] });
       }
+    } else if (question !== undefined) {
+      await this.recordQuestion(t, question);
     }
     const why = this.holdReason(ticket, files);
     this.emit(mergeQuestionKey(pr, pull.headSha), {
