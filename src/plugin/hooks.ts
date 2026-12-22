@@ -5,7 +5,8 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
-import { readHeredocs, readHeredocsExactly } from "./heredocs.js";
+import { EXCLUDED_COMMANDS } from "../sessions/sandbox.js";
+import { type HeredocResult, readHeredocs, readHeredocsExactly } from "./heredocs.js";
 import { readSubstitutions } from "./substitutions.js";
 import { CLAUDE_CODE_CONTEXT_LIMIT, CLAUDE_CODE_RULES_APPENDIX } from "../runtimes/claude-code/rules.js";
 
@@ -119,7 +120,9 @@ function guardAt(command: string, role: string | undefined, context: GuardContex
   // Two readings of the command: the heredoc reader's, and main's older one
   // with its heredoc regex. A command passes only when neither finds a
   // reason, so the reader can only add refusals, never remove one.
-  const reason = checkReading(command, withoutQuoted(command), role, context) ?? checkReading(command, legacyWithoutQuoted(command), role, context);
+  const stripped = withoutQuoted(command);
+  const legacy = legacyWithoutQuoted(command);
+  const reason = checkReading(command, stripped, role, context) ?? checkReading(command, legacy, role, context);
   if (reason !== undefined) return reason;
   // Then each command substitution the shell would run, as its own command.
   const texts = substitutionTexts(command);
@@ -129,7 +132,8 @@ function guardAt(command: string, role: string | undefined, context: GuardContex
     const inner = guardAt(text, role, context, depth + 1);
     if (inner !== undefined) return inner;
   }
-  return undefined;
+  // Last, so every other reason wins where it applies.
+  return role === "worker" ? plainCallReason(command, stripped, legacy) : undefined;
 }
 
 /** A heredoc opener that is not part of `<<<`. */
@@ -151,13 +155,27 @@ const SUBSTITUTION_OPENER = /\$\(|`|[<>]\(/;
  */
 const SPLIT_HEREDOC_OPENER = /[^\s\\](?:\\\\)*\\\n/;
 
+/** readHeredocsExactly's result, or undefined when it was unsure or a line continuation may have misled it (SPLIT_HEREDOC_OPENER). */
+function readCertainly(command: string): HeredocResult | undefined {
+  const exact = readHeredocsExactly(command);
+  return exact !== undefined && SPLIT_HEREDOC_OPENER.test(exact.command) ? undefined : exact;
+}
+
+/**
+ * The heredoc reader's command for readSubstitutions: its `<<HEREDOC`
+ * placeholder must not be read as an opener again when an inner text is
+ * checked, so each becomes "‹‹HEREDOC", where "‹" is a `<` that is text.
+ */
+function maskPlaceholders(command: string): string {
+  return command.replaceAll("<<HEREDOC", "‹‹HEREDOC");
+}
+
 /**
  * The text of each command substitution in a command and in its unquoted
  * heredoc bodies, or undefined when the guard cannot read them all.
  */
 function substitutionTexts(command: string): string[] | undefined {
-  const exact = readHeredocsExactly(command);
-  const heredocs = exact !== undefined && SPLIT_HEREDOC_OPENER.test(exact.command) ? undefined : exact;
+  const heredocs = readCertainly(command);
   if (heredocs === undefined) {
     // The heredoc reader was unsure, or could not see an opener: body text
     // could pass for command text. The openers are looked for with every
@@ -170,9 +188,7 @@ function substitutionTexts(command: string): string[] | undefined {
   // and wrote its quotes as "·": those refusals count an opener anywhere
   // in the call, bodies included.
   const holdsOpener = SUBSTITUTION_OPENER.test(command.replaceAll("\\\n", ""));
-  // The reader's `<<HEREDOC` placeholder must not be read as an opener again
-  // when an inner text is checked: "‹" is a `<` that is text.
-  const found = readSubstitutions(heredocs.command.replaceAll("<<HEREDOC", "‹‹HEREDOC"), "command", holdsOpener);
+  const found = readSubstitutions(maskPlaceholders(heredocs.command), "command", holdsOpener);
   if (found === undefined) return undefined;
   const texts = [...found];
   for (const body of heredocs.bodies) {
@@ -189,10 +205,6 @@ const PART_SEPARATORS = /(&&|\|\||(?<!>)\|&|;|(?<!>)\||\n|(?<![<>])&(?!>))/;
 
 /** The checks guardBash runs on one reading (`stripped`) of the command. */
 function checkReading(command: string, stripped: string, role: string | undefined, context: GuardContext): string | undefined {
-  // Free text in a call that runs outside the worker's sandbox: checked first,
-  // so its reason is the one returned.
-  if (role === "worker" && FREE_TEXT_CALL.test(stripped) && (SHELL_EXPANSION.test(command) || !onlyPlainText(command))) return FREE_TEXT_REASON;
-  if (role === "worker" && CHANGE_READ_CALL.test(stripped) && (SHELL_EXPANSION.test(command) || !onlyPlainText(command.replace(REF_HASH, "")))) return CHANGE_READ_REASON;
   // A download piped or substituted into a shell runs code nobody read. Checked
   // before the split, which would cut the pipe in two.
   if (DOWNLOAD_TO_SHELL.some((pattern) => pattern.test(stripped))) return DOWNLOAD_REASON;
@@ -398,39 +410,75 @@ function unquoted(noHeredocs: string): string {
 
 /** Leading `VAR=value` assignments, then the program. The name holds no `=`, so each word has one reading and a long one costs linear time. */
 const START = String.raw`^(?:[^\s=]+=\S*\s+)*`;
-/** Finds one of these klyro subcommands anywhere in withoutQuoted's output, never as part of a longer word or a quoted text. */
-function klyroCall(commands: readonly string[]): RegExp {
-  return new RegExp(
-    String.raw`(?<![A-Za-z0-9_\-./\u00b7])klyro\s+(?:${commands.map((c) => c.split(" ").join(String.raw`\s+`)).join("|")})(?![A-Za-z0-9_-])`,
-  );
+/**
+ * Finds a call that names one of these commands, written as EXCLUDED_COMMANDS
+ * writes them, anywhere in a text such as withoutQuoted's output, never as
+ * part of a longer word or a quoted text. A command's name is its text before
+ * the first `*`. It ends at a word boundary, except one ending in `/`, which
+ * any text may follow.
+ */
+export function outsideCallPattern(commands: readonly string[]): RegExp {
+  const names = commands.map((command) => {
+    const name = (command.split("*")[0] ?? "").trim();
+    const words = name.split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"));
+    return words.join(String.raw`\s+`) + (name.endsWith("/") ? "" : "(?![A-Za-z0-9_-])");
+  });
+  return new RegExp(String.raw`(?<![A-Za-z0-9_\-./\u00b7])(?:${names.join("|")})`);
 }
+/** A command that runs outside a worker's sandbox, anywhere in the call. */
+const OUTSIDE_CALL = outsideCallPattern(EXCLUDED_COMMANDS);
+/** The same at the very start of a text. */
+const OUTSIDE_CALL_FIRST = new RegExp(`^${OUTSIDE_CALL.source}`);
 /**
  * The klyro subcommands that take free text from a worker and run outside its
  * sandbox. A new one is added here, and the guard checks it like the others.
  */
 export const FREE_TEXT_COMMANDS: readonly string[] = ["finding add", "forget", "friction", "remember", "worker ask", "worker report"];
 /** One of them anywhere in the call (after `&`, `|`, `(` or `!` too), read from withoutQuoted's output. */
-const FREE_TEXT_CALL = klyroCall(FREE_TEXT_COMMANDS);
+const FREE_TEXT_CALL = outsideCallPattern(FREE_TEXT_COMMANDS.map((c) => `klyro ${c}`));
 /** Command and process substitution, read from the whole call with its quotes: inside quotes too, as Claude Code keeps such a call in the sandbox. */
 const SHELL_EXPANSION = /`|\$\(|\$\{[\s|]|<\(|>\(|=\(/;
 /** What may stand outside single quotes in such a call: nothing the shell expands, splits or runs. */
 const PLAIN_CHAR = /^[A-Za-z0-9 \t_.\/:,=@+%-]$/;
-const FREE_TEXT_NAMES = FREE_TEXT_COMMANDS.map((c) => `klyro ${c}`);
-const FREE_TEXT_REASON =
-  `Put each text value of ${FREE_TEXT_NAMES.slice(0, -1).join(", ")} and ${FREE_TEXT_NAMES.at(-1) ?? ""} in single quotes, write a ' inside as '\\'', leave backticks, $(, \${, <(, >( and =( out even in quotes, and run the command on its own: it runs outside the sandbox, so the shell must find nothing to run.`;
-
-/**
- * The klyro commands that read a change with the owner's token, outside a
- * worker's sandbox. A new one is added here, and the guard checks it like the others.
- */
-export const CHANGE_READ_COMMANDS: readonly string[] = ["change view", "change checks", "change list"];
-/** One of them anywhere in the call, found as FREE_TEXT_CALL finds its commands. */
-const CHANGE_READ_CALL = klyroCall(CHANGE_READ_COMMANDS);
 /** The `#` of an unquoted `owner/repo#10`: inside a word, so the shell reads no comment there. */
 const REF_HASH = /(?<=[A-Za-z0-9_.-])#(?=[0-9])/g;
-const CHANGE_READ_NAMES = CHANGE_READ_COMMANDS.map((c) => `klyro ${c}`);
-const CHANGE_READ_REASON =
-  `Run ${CHANGE_READ_NAMES.slice(0, -1).join(", ")} or ${CHANGE_READ_NAMES.at(-1) ?? ""} on its own, with a plain owner/repo#n and, if you want it, --json: it runs outside the sandbox, so the shell must find nothing to run.`;
+/** The one redirect that may end such a call: it joins two output streams and names no file. */
+const JOINED_OUTPUT = /[ \t]2>&1$/;
+
+export const PLAIN_CALL_REASON =
+  "This command runs outside the sandbox, so the shell must find nothing to run. Start the call with the command, on its own: no pipe, redirect or variable, and no line break outside single quotes. Keep the command's own words outside quotes and put only the part that needs it in single quotes, with a ' inside written as '\\''. Leave backticks, $(, ${, <(, >( and =( out even in quotes. Put longer text in a file in your worktree and pass it with `--body-file <file>`, or `-F body=@<file>` with `gh api`.";
+
+/**
+ * Whether the guard reads the call for certain: the heredoc reader was exact,
+ * and every command substitution was read and holds no quote. Only then does
+ * withoutQuoted alone tell a call from a mention in quoted or body text.
+ */
+function readsForCertain(command: string): boolean {
+  const heredocs = readCertainly(command);
+  if (heredocs === undefined) return false;
+  const texts = readSubstitutions(maskPlaceholders(heredocs.command), "command", true);
+  return texts !== undefined && !texts.some((text) => /['"]/.test(text));
+}
+
+/**
+ * The one rule for a worker's call that names a command in EXCLUDED_COMMANDS:
+ * it starts with that command, and outside single quotes it holds only plain
+ * characters, the `#` of a ref and one `2>&1` that ends it. The commands in
+ * FREE_TEXT_COMMANDS take neither the `#` nor the `2>&1`.
+ *
+ * `stripped` and `legacy` are the guard's two readings of the command. When
+ * it cannot read the command for certain, the names are also looked for in
+ * the command's own text without quotes and backslashes, once with continued
+ * lines joined and once with their line breaks kept.
+ */
+function plainCallReason(command: string, stripped: string, legacy: string): string | undefined {
+  const own = readsForCertain(command) ? [] : [command.replaceAll("\\\n", ""), command].map((text) => text.replace(/['"\\]/g, ""));
+  const freeText = [stripped, legacy, ...own].some((text) => FREE_TEXT_CALL.test(text));
+  if (!freeText && ![stripped, ...own].some((text) => OUTSIDE_CALL.test(text))) return undefined;
+  const rest = freeText ? command : command.replace(JOINED_OUTPUT, "").replace(REF_HASH, "");
+  const plain = OUTSIDE_CALL_FIRST.test(command.trim()) && !SHELL_EXPANSION.test(command) && onlyPlainText(rest);
+  return plain ? undefined : PLAIN_CALL_REASON;
+}
 
 /**
  * True when, read left to right, everything outside single quotes is a plain
