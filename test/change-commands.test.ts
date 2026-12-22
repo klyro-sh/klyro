@@ -101,8 +101,12 @@ function world(answers: { reviewHead?: string; checks?: unknown; env?: Record<st
     });
     // Neither setting reaches the subcommands registered already.
     for (const command of [program, ...program.commands.flatMap((c) => [c, ...c.commands])]) command.exitOverride().configureOutput({ writeErr: () => {} });
-    await program.parseAsync(["node", "klyro", "change", ...args]);
-    expect(out).not.toContain(TOKEN);
+    try {
+      await program.parseAsync(["node", "klyro", "change", ...args]);
+    } finally {
+      // A run that fails is checked too.
+      expect(out).not.toContain(TOKEN);
+    }
     return out;
   };
   return { gh, seen, calls, klyro };
@@ -297,10 +301,13 @@ describe("what klyro change refuses", () => {
     }
   });
 
-  it("never puts the token in an error", async () => {
+  it.each([[[]], [["--json"]]])("never puts the token in an error or the output of a failed run: %j", async (options) => {
     const missing = world();
     const failed = world({ checks: { data: null, errors: [{ message: "zz-error-marker" }] } });
-    const errors = [await missing.klyro("view", "o/r#10").catch((e: unknown) => e), await failed.klyro("checks", "o/r#10").catch((e: unknown) => e)];
+    const errors = [
+      await missing.klyro("view", "o/r#10", ...options).catch((e: unknown) => e),
+      await failed.klyro("checks", "o/r#10", ...options).catch((e: unknown) => e),
+    ];
     expect(errors[0]).toMatchObject({ status: 404 });
     expect(String(errors[1])).toContain("zz-error-marker");
     for (const error of errors) {
