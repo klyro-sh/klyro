@@ -337,9 +337,11 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
         return { tool, status: "error", detail: `the diff changes ${ctx.changed.length} files, over ${SEMGREP_MAX_FILES}; scan it by hand`, findings: [] };
       }
       // semgrep's own limit per rule and file is 5 seconds of wall time, which a large file passes on a busy machine;
-      // a whole run is still bounded by TIMEOUT_MS.
-      const args = ["scan", "--config", ctx.semgrepConfig, "--json", "--quiet", "--metrics", "off", "--timeout", String(SEMGREP_RULE_TIMEOUT_S), "--", ...ctx.changed];
+      // a whole run is still bounded by TIMEOUT_MS. One rule out of time already fails the scan, so semgrep gives up
+      // on that file then (its default is after three) and the run ends in time to name the rule and the file.
+      const args = ["scan", "--config", ctx.semgrepConfig, "--json", "--quiet", "--metrics", "off", "--timeout", String(SEMGREP_RULE_TIMEOUT_S), "--timeout-threshold", "1", "--", ...ctx.changed];
       const result = await run(args);
+      if (result.code === 124) return { tool, status: "error", detail: `timed out after ${TIMEOUT_MS[tool] / 60_000} minutes; ${BUSY_MACHINE}`, findings: [] };
       if (result.code !== 0 && result.code !== 1) return failed(result.code, result.stderr);
       const lines = changedLines(ctx.diff);
       const known = new Set(ctx.changed);
@@ -546,11 +548,13 @@ function semgrepFailure(failed: readonly SemgrepFailure[]): string {
   for (const f of failed) byTarget.set(f.target, [...(byTarget.get(f.target) ?? []), f]);
   const what = listed([...byTarget].map(([target, fs]) => `${target} (${[...new Set(fs.map(reason))].join("; ")})`));
   const todo: string[] = [];
-  if (failed.some((f) => OUT_OF_RESOURCES.has(f.kind))) todo.push("a busy machine can cause running out of time or memory, so run `klyro check scan` again when fewer sessions run");
+  if (failed.some((f) => OUT_OF_RESOURCES.has(f.kind))) todo.push(BUSY_MACHINE);
   const other = failed.find((f) => !OUT_OF_RESOURCES.has(f.kind));
   if (other !== undefined) todo.push(`run semgrep by hand${other.target === "its rules" ? "" : ` on ${other.target}`}, with the config qualityGate.semgrepConfig names, to see the whole error`);
   return `it could not scan ${what}; ${todo.join("; ")}`;
 }
+
+const BUSY_MACHINE = "a busy machine can cause running out of time or memory, so run `klyro check scan` again when fewer sessions run";
 
 const OUT_OF_RESOURCES = new Set(["Timeout", "OutOfMemory"]);
 

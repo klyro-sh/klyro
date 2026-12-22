@@ -279,7 +279,7 @@ describe("klyro check scan", () => {
     expect(gitleaks?.args).toContain(`--log-opts=${MB}..${HEAD}`);
     expect(gitleaks?.args).toContain("--redact");
     const semgrep = calls.find((c) => c.program === "semgrep" && c.args[0] === "scan");
-    expect(semgrep?.args).toEqual(["scan", "--config", "p/default", "--json", "--quiet", "--metrics", "off", "--timeout", "180", "--", "src/a.ts"]);
+    expect(semgrep?.args).toEqual(["scan", "--config", "p/default", "--json", "--quiet", "--metrics", "off", "--timeout", "180", "--timeout-threshold", "1", "--", "src/a.ts"]);
   });
 
   it("scans dependencies only when a lockfile changed, and records a scanner that fails as an error", async () => {
@@ -354,6 +354,12 @@ describe("klyro check scan", () => {
       status: "error",
       detail:
         "it could not scan test/admin.test.ts (rule express-ssrf ran out of time, over 180 s); a busy machine can cause running out of time or memory, so run `klyro check scan` again when fewer sessions run",
+    });
+    const { run } = scanRunner(["src/a.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { code: 124 }) });
+    const wholeRun = await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: 0 });
+    expect(wholeRun.tools.find((t) => t.tool === "semgrep")).toMatchObject({
+      status: "error",
+      detail: "timed out after 10 minutes; a busy machine can cause running out of time or memory, so run `klyro check scan` again when fewer sessions run",
     });
     const syntax = { level: "error", type: "Syntax error", path: "test/admin.test.ts", message: "Syntax error at line 3\nmore" };
     expect((await semgrepOn(JSON.stringify({ results: [], errors: [syntax] })))?.detail).toBe(
