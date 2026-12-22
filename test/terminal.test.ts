@@ -829,6 +829,8 @@ describe("gated web terminal", () => {
         [undefined, `${own.slice(0, -1)}${own.endsWith("A") ? "B" : "A"}`],
         [undefined, await tokenFor("http://localhost:6767")],
         [numeric, own],
+        // Even one started for that very origin: sign-in belongs to localhost.
+        [numeric, await tokenFor(`http://${numeric}`)],
       ];
       for (const [host, token] of attempts) {
         const t = await dial(host);

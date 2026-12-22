@@ -176,10 +176,10 @@ export class SessionTerminals {
       state = "checking";
       const check = async () => this.deps.authorize(token, host);
       check().then((signedIn) => {
-        if (state === "settled") return;
+        // Refused, closed or closing meanwhile: a late yes starts nothing.
+        if (ws.readyState !== ws.OPEN) return;
         if (!signedIn || record === undefined) return refuseSignIn();
         settle();
-        if (ws.readyState !== ws.OPEN) return;
         ws.off("message", onMessage);
         this.serve(ws, record, size);
       }, refuseSignIn);
