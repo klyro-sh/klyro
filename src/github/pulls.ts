@@ -1,8 +1,9 @@
 import { type ChangeRef, formatChangeRef, type TicketRef } from "../refs.js";
 import type { GitHubClient } from "./client.js";
+import { type GqlRollup, ROLLUP_CONTEXTS_FIELDS, rollupChecks } from "./rollup.js";
 import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
-import type { ChangeRead, CheckRunSummary, ChecksState, CommitStatus, FindingThread, FindingThreadsRead, LinkedPull, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeRead, CheckRunSummary, CommitStatus, FindingThread, FindingThreadsRead, LinkedPull, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
 
@@ -27,7 +28,7 @@ query KlyroLinkedPulls($owner: String!, $repo: String!, $number: Int!, $withChec
           number url state isDraft mergedAt headRefName headRefOid baseRefName mergeable mergeStateStatus reviewDecision
           author { login }
           repository { nameWithOwner defaultBranchRef { name } }
-          commits(last: 1) { nodes { commit { oid statusCheckRollup { state } status { contexts { context state description creator { login } } }
+          commits(last: 1) { nodes { commit { oid statusCheckRollup { state ${ROLLUP_CONTEXTS_FIELDS} } status { contexts { context state description creator { login } } }
             checkSuites(first: ${CHECK_SUITES_PER_HEAD}, filterBy: {appId: $checksApp}) @include(if: $withChecks) {
               totalCount
               nodes { app { databaseId } checkRuns(first: ${CHECK_RUNS_PER_SUITE}, filterBy: {checkType: LATEST}) { totalCount nodes { databaseId name status conclusion } } }
@@ -59,7 +60,7 @@ interface GqlPull {
     nodes: Array<{
       commit: {
         oid: string;
-        statusCheckRollup: { state: string } | null;
+        statusCheckRollup: GqlRollup | null;
         status?: { contexts: Array<{ context: string; state: string; description?: string | null; creator: { login: string } | null }> } | null;
         checkSuites?: { totalCount?: number | null; nodes: Array<GqlCheckSuite | null> | null } | null;
       };
@@ -134,7 +135,8 @@ function toPull(node: GqlPull): LinkedPull {
     headSha: node.headRefOid,
     headRef: node.headRefName,
     // Checks on another commit than the head say nothing about the head.
-    checks: head?.oid === node.headRefOid ? checksState(head.statusCheckRollup?.state) : "pending",
+    // A cancelled run another run took over does not fail the head (src/github/rollup.ts).
+    checks: head?.oid === node.headRefOid ? rollupChecks(head.statusCheckRollup, reviewTimesAt(reviews, node.headRefOid)) : "pending",
     mergeState: oneOf(MERGE_STATES, node.mergeStateStatus.toLowerCase(), "unknown"),
     reviewDecision: oneOf(REVIEW_DECISIONS, node.reviewDecision?.toLowerCase(), "none"),
     approvedAtHead:
@@ -192,6 +194,11 @@ function checkRuns(suites: ReadonlyArray<GqlCheckSuite | null>): CheckRunSummary
   return runs;
 }
 
+/** When each review on the head was submitted. */
+function reviewTimesAt(reviews: readonly GqlReview[], head: string): string[] {
+  return reviews.filter((r) => r?.commit?.oid === head && typeof r.submittedAt === "string").map((r) => r?.submittedAt ?? "");
+}
+
 type GqlReview = NonNullable<NonNullable<GqlPull["latestOpinionatedReviews"]>["nodes"]>[number];
 
 /** The newest writer `CHANGES_REQUESTED` review with a safe id and a submit time. */
@@ -229,21 +236,6 @@ const REVIEW_DECISIONS: readonly ReviewDecision[] = ["approved", "changes_reques
 /** A value GitHub may extend later reads as `fallback` until Klyro knows it. */
 function oneOf<T extends string>(known: readonly T[], value: string | undefined, fallback: T): T {
   return (known as readonly string[]).includes(value ?? "") ? (value as T) : fallback;
-}
-
-function checksState(state: string | undefined): ChecksState {
-  switch (state) {
-    case "SUCCESS":
-      return "success";
-    case "FAILURE":
-    case "ERROR":
-      return "failure";
-    case "PENDING":
-    case "EXPECTED":
-      return "pending";
-    default:
-      return "none";
-  }
 }
 
 export class MergeError extends Error {

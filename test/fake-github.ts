@@ -56,6 +56,8 @@ export interface FakePull {
   reviewDecision: string | null;
   /** Rollup state of the head commit; null when no checks reported. */
   checks: string | null;
+  /** The rollup's contexts as GraphQL nodes; unset sends none, which reads as more than were read. */
+  rollupContexts?: Array<Record<string, unknown>>;
   /** Each reviewer's newest verdict, with the commit it was given on. */
   reviews: Array<{ state: string; oid: string; by?: string; writer?: boolean; id?: string; at?: string }>;
   /** Review threads, by id: who started each, and whether it is resolved. */
@@ -433,7 +435,13 @@ export class FakeGitHub {
               {
                 commit: {
                   oid: p.lastCommitOid ?? p.headRefOid,
-                  statusCheckRollup: p.checks === null ? null : { state: p.checks },
+                  statusCheckRollup:
+                    p.checks === null
+                      ? null
+                      : {
+                          state: p.checks,
+                          ...(p.rollupContexts !== undefined ? { contexts: { pageInfo: { hasNextPage: false }, nodes: p.rollupContexts } } : {}),
+                        },
                   status: { contexts: this.contextsOf(p) },
                   // @include(if: $withChecks): GitHub leaves the field out when it is false.
                   ...(body.variables["withChecks"] === true ? { checkSuites: this.checkSuitesOf(p) } : {}),

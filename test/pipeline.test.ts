@@ -1253,8 +1253,50 @@ describe("clerk", () => {
     expect((await new ClerkStateStore(join(w.dir, "clerk.json")).read()).pullHeads["o/r#2"]?.heads).toEqual([NEW_HEAD]);
   });
 
+  it("merges past a cancelled AI review run a later review took over, and still sends ci-failed for one nothing took over", async () => {
+    const reviewRun = (conclusion: string, completedAt: string) => ({
+      __typename: "CheckRun",
+      name: "AI review",
+      status: "COMPLETED",
+      conclusion,
+      startedAt: "2026-12-13T10:00:00Z",
+      completedAt,
+      checkSuite: { workflowRun: { event: "pull_request_target" } },
+    });
+    const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
+    // A review command cancelled the push's review, then approved the head itself.
+    w.gh.addPull("o/r#10", {
+      closes: ["o/r#2"],
+      checks: "FAILURE",
+      mergeStateStatus: "UNSTABLE",
+      rollupContexts: [reviewRun("CANCELLED", "2026-12-13T10:01:00Z")],
+      reviews: [{ state: "APPROVED", oid: HEAD, at: "2026-12-13T10:05:00Z" }],
+    });
+    await w.clerk().run();
+    w.clock.advance(SETTLE_MS);
+    await w.clerk().run();
+    expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
+    expect((await w.log()).map((e) => e.type)).toEqual(["merged"]);
+
+    // With no review after the cancel, the head stays failed: ci-failed, no merge.
+    const red = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
+    red.gh.addPull("o/r#10", {
+      closes: ["o/r#2"],
+      checks: "FAILURE",
+      mergeStateStatus: "UNSTABLE",
+      rollupContexts: [reviewRun("CANCELLED", "2026-12-13T10:06:00Z")],
+      reviews: [{ state: "APPROVED", oid: HEAD, at: "2026-12-13T10:05:00Z" }],
+    });
+    for (let i = 0; i < 2; i += 1) {
+      await red.clerk().run();
+      red.clock.advance(SETTLE_MS);
+    }
+    expect(red.gh.merges).toEqual([]);
+    expect((await red.log()).map((e) => e.type)).toEqual(["ci-failed"]);
+  });
+
   describe("quality gate", () => {
-    const pass = (sha: string, creator = "owner") =>
+    const pass =(sha: string, creator = "owner") =>
       ["klyro/security", "klyro/review", "klyro/proof"].map((context) => ({ repo: "o/r", sha, context, state: "success", creator }));
 
     it("blocks a green, approved PR until all three klyro statuses pass on its head, and tells the manager once per head", async () => {

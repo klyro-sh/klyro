@@ -990,7 +990,8 @@ export class TrackRun {
     const approved =
       pull.approvedAtHead && (pull.reviewDecision === "approved" || pull.reviewDecision === "none");
     const green = pull.checks === "success";
-    const mergeable = pull.mergeState === "clean" || pull.mergeState === "has_hooks";
+    // GitHub calls a head "unstable" while a check it counts failed; green here means the only such check is a cancelled run another run took over.
+    const mergeable = pull.mergeState === "clean" || pull.mergeState === "has_hooks" || (pull.mergeState === "unstable" && green);
     const gateGaps = this.switches.qualityGate ? qualityGateGaps(pull, this.viewer, this.deps.checksApp ?? null) : [];
     // The brief is read only where the answer matters: the switch is on and the head is green.
     const scenario: ScenarioCheck = this.switches.scenarioBeforeMerge && green ? await this.scenario(ticket, pull, false) : { state: "not-needed" };
