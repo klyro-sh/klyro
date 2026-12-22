@@ -2,14 +2,18 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { parseConfig } from "../src/config.js";
 import { MIN_CLAUDE_VERSION } from "../src/runtimes/claude-code/sandbox.js";
-import { resolveRuntime, RUNTIME_KINDS } from "../src/runtimes/index.js";
+import { runtimeDisplayNames } from "./runtime-names.js";
 
 /**
  * Keeps the texts that say what Klyro is the same, and true of what ships
  * today. Each check returns its problems, so a case can show that it fails on
  * a wrong text.
+ *
+ * The constants below are the source of truth for the wording: the texts must
+ * match them word for word (klyro-sh/klyro#269), so the pages cannot drift
+ * apart. To reword one, change its constant first, then every text a failing
+ * check names.
  */
 
 const TAGLINE = "An AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers.";
@@ -72,9 +76,7 @@ function providersProblems(text: string): string[] {
   return problems;
 }
 
-/** The display name of every runtime kind Klyro has. */
-const config = parseConfig({ runtimes: Object.fromEntries(RUNTIME_KINDS.map((kind) => [kind, { kind }])) });
-const DISPLAY_NAMES = RUNTIME_KINDS.map((kind) => resolveRuntime(config, kind).displayName);
+const DISPLAY_NAMES = runtimeDisplayNames();
 
 /** The names the "Providers" section leaves out; the planned sentence does not count. */
 const unnamedRuntimes = (text: string, names: readonly string[]) => {

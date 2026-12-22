@@ -14,12 +14,12 @@ import {
 } from "../src/config.js";
 import { buildProgram } from "../src/cli.js";
 import { configChangeSigned } from "../src/web/shared-admin.js";
-import { resolveRuntime, RUNTIME_KINDS } from "../src/runtimes/index.js";
 import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "../src/github/budget-guard.js";
 import { explainSetting, levenshtein, suggestSettings } from "../src/settings-explain.js";
 import { FakeClock, tempPaths } from "./helpers.js";
+import { runtimeDisplayNames } from "./runtime-names.js";
 
 describe("config", () => {
   it("defaults github.budgetGuardPercent to 20, takes 0 to 50, and refuses -1, 51 and 20.5", () => {
@@ -389,10 +389,9 @@ describe("config against the runtime catalog", () => {
   it("names no single runtime in klyro --help", () => {
     // test/descriptions.test.ts holds the description's exact words.
     const program = buildProgram();
-    const config = parseConfig({ runtimes: Object.fromEntries(RUNTIME_KINDS.map((kind) => [kind, { kind }])) });
     expect(program.description()).not.toBe("");
     expect(program.helpInformation().replace(/\s+/g, " ")).toContain(program.description());
-    for (const kind of RUNTIME_KINDS) expect(program.description()).not.toContain(resolveRuntime(config, kind).displayName);
+    for (const name of runtimeDisplayNames()) expect(program.description()).not.toContain(name);
   });
 
   it("clears a role's runtime to null with the value the Roles page sends for its empty option", async () => {
