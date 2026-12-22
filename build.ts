@@ -237,6 +237,78 @@ export async function lintWorkflows(deps: Partial<LintWorkflowsDeps> = {}): Prom
   if (code !== 0) throw new Error(`zizmor found problems (exit ${code})`);
 }
 
+/** How the title of every issue `reportMainFailure` files starts; an open one is commented on, not filed twice. */
+export const MAIN_FAILURE_TITLE = "CI failed on main";
+
+/** The login gh reports for an issue the workflow's own token opened. */
+const ACTIONS_AUTHOR = "app/github-actions";
+
+/** The track a failed main's issue goes to, so its manager briefs it and a worker fixes it: klyro-sh/klyro#14. */
+const MAIN_FAILURE_TRACK = 14;
+
+/** The macOS job's name, a required check on main; src/pipeline/macos-rerun.ts matches the same name. */
+const MACOS_CHECK = "Full check (macos-latest)";
+
+/** The fields of GitHub's "list jobs for a workflow run attempt" the report reads. */
+const runJobsSchema = z.object({
+  jobs: z.array(z.object({ name: z.string(), conclusion: z.string().nullable(), runner_name: z.string().nullable(), html_url: z.string() })),
+});
+
+/** What the issue says about a job, by its conclusion. */
+const FAILURE_WORDS: Record<string, string> = { failure: "failed", timed_out: "timed out" };
+
+/**
+ * The `reportMainFailure` target's body: reads the jobs of the CI run it is
+ * part of and files one issue for those that failed, or comments on the one
+ * still open. A job cancelled after it got a runner most likely timed out, so it
+ * counts as failed. One cancelled without a runner tested nothing and does not count:
+ * GitHub is short of macOS runners, and no change to Klyro fixes that.
+ * Exported so test/main-failure.test.ts can run it.
+ */
+export async function reportMainFailure(env: (name: string) => string | undefined = (name) => EnvTasks.get(name)): Promise<void> {
+  const need = (name: string): string => {
+    const value = env(name);
+    if (value === undefined || value === "") throw new Error(`reportMainFailure runs in CI only: ${name} is not set`);
+    return value;
+  };
+  const repo = need("GITHUB_REPOSITORY");
+  const sha = need("GITHUB_SHA");
+  const runId = need("GITHUB_RUN_ID");
+  const attempt = need("GITHUB_RUN_ATTEMPT");
+  const listed = await GhTasks.api(`repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`);
+  const failed = runJobsSchema
+    .parse(JSON.parse(listed.stdout))
+    .jobs.filter((job) => job.conclusion === "failure" || job.conclusion === "timed_out" || (job.conclusion === "cancelled" && (job.runner_name ?? "") !== ""));
+  if (failed.length === 0) {
+    console.log("No job failed: nothing to report. A job cancelled for want of a runner does not count.");
+    return;
+  }
+  const facts = [
+    `CI failed on \`main\` at ${sha}.`,
+    "",
+    ...failed.map((job) => `- [${job.name}](${job.html_url}): ${FAILURE_WORDS[job.conclusion ?? ""] ?? "cancelled while it ran, most likely a timeout"}`),
+    "",
+    `Run: https://github.com/${repo}/actions/runs/${runId}/attempts/${attempt}`,
+  ].join("\n");
+  const open = await GhTasks.issueListEntries((s) => s.repo(repo).state("open").limit(1000));
+  const known = open.find((issue) => issue.author === ACTIONS_AUTHOR && issue.title?.startsWith(MAIN_FAILURE_TITLE) === true);
+  if (known?.number !== undefined) {
+    const { number } = known;
+    await GhTasks.issueComment((s) => s.repo(repo).selector(number).body(facts));
+    return;
+  }
+  const macosNote = "\n\nThe macOS check runs only on `main`, so this failure may come from an earlier merge whose macOS job got no runner.";
+  const body = failed.some((job) => job.name === MACOS_CHECK) ? facts + macosNote : facts;
+  await GhTasks.issueCreate((s) =>
+    s
+      .repo(repo)
+      .title(`${MAIN_FAILURE_TITLE}: ${failed.map((job) => job.name).join(", ")}`)
+      .label("klyro:new")
+      .parent(MAIN_FAILURE_TRACK)
+      .body(body),
+  );
+}
+
 /**
  * Klyro's whole build. The ./zuke launcher installs the exact dependencies in
  * package-lock.json (npm ci) before the build starts, and only again when the
@@ -251,7 +323,9 @@ class KlyroBuild extends Build {
    * .github/workflows/ci.yml, and on CI the build fails if the committed file
    * is stale. Each full-check job runs `./zuke`. macOS is where Klyro
    * runs today; Ubuntu keeps it honest for the Linux adapter to come. macOS
-   * runs only after Ubuntu passes, to spare scarce macOS runners. On main each
+   * runs on main only, after Ubuntu passes: GitHub is short of macOS runners,
+   * and a PR waited hours for one. When a job fails on main, reportFailure
+   * files an issue on Klyro's own track. On main each
    * commit gets its own concurrency group, so merges never cancel each other's
    * run; a PR branch keeps one group, and a new push cancels its older run.
    */
@@ -278,13 +352,14 @@ class KlyroBuild extends Build {
           permissions: { contents: "read" },
         },
         {
-          // The same full check on macOS, once Ubuntu passes: macOS runners are
-          // scarce, so a PR that fails on Ubuntu does not hold one. Both names
-          // are required checks on main; keep them exact.
+          // The same full check on macOS, on main only, once Ubuntu passes. On a
+          // PR it is skipped, which the ruleset counts as passed. Both names are
+          // required checks on main; keep them exact.
           id: "checkMacos",
-          name: "Full check (macos-latest)",
+          name: MACOS_CHECK,
           runsOn: "macos-latest",
           needs: ["check"],
+          if: "github.event_name == 'push' && github.ref == 'refs/heads/main'",
           timeoutMinutes: 20,
           permissions: { contents: "read" },
         },
@@ -317,6 +392,20 @@ class KlyroBuild extends Build {
               with: { name: "webshots", path: "dist/webshots/", "if-no-files-found": "ignore", "retention-days": "7", overwrite: "true" },
             },
           ],
+        },
+        {
+          // Files an issue when a job of this run failed on main, or comments on
+          // the open one. Not for a run someone cancelled. A cancelled job counts
+          // here because a timeout reads as one; the target drops a job that
+          // never got a runner. Klyro's own repository only: a fork has no such track.
+          id: "reportFailure",
+          name: "Report a failed main",
+          runsOn: "ubuntu-latest",
+          needs: ["check", "checkMacos", "workflowLint", "web"],
+          if: "!cancelled() && github.repository == 'klyro-sh/klyro' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))",
+          timeoutMinutes: 10,
+          permissions: { actions: "read", contents: "read", issues: "write" },
+          steps: [{ name: "File the issue", run: "./zuke reportMainFailure", env: { GH_TOKEN: "${{ github.token }}" } }],
         },
       ],
     },
@@ -685,6 +774,10 @@ class KlyroBuild extends Build {
   lintWorkflows = target()
     .description("Lint .github/workflows and Dependabot's config with zizmor (downloads a pinned, hash-checked build)")
     .executes(() => lintWorkflows());
+
+  reportMainFailure = target()
+    .description("CI only: file an issue for the jobs that failed in this run on main, or comment on the open one")
+    .executes(() => reportMainFailure());
 
   /** The full check: what CI runs on every push and pull request. */
   default = target()
