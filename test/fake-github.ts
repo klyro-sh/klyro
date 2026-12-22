@@ -59,7 +59,7 @@ export interface FakePull {
   /** The rollup's contexts as GraphQL nodes; unset sends none, which reads as more than were read. */
   rollupContexts?: Array<Record<string, unknown>>;
   /** Each reviewer's newest verdict, with the commit it was given on. */
-  reviews: Array<{ state: string; oid: string; by?: string; writer?: boolean; id?: string; at?: string }>;
+  reviews: Array<{ state: string; oid: string; by?: string; type?: "User" | "Bot"; writer?: boolean; id?: string; at?: string }>;
   /** Review threads, by id: who started each, and whether it is resolved. */
   threads?: Array<{ id: string; resolved: boolean; by?: string; type?: "User" | "Bot" }>;
   closes: string[];
@@ -458,7 +458,7 @@ export class FakeGitHub {
                 id: r.id ?? null,
                 submittedAt: r.at ?? null,
                 state: r.state,
-                author: { login: r.by ?? "reviewer" },
+                author: { __typename: r.type ?? "User", login: r.by ?? "reviewer" },
                 commit: { oid: r.oid },
               })),
           },

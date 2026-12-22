@@ -92,7 +92,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
   const root = deps.root ?? CLONE_ROOT;
   const program = new Command()
     .name("klyro")
-    .description("Takes GitHub issues from a brief to a merged pull request with Claude Code sessions.")
+    .description("Takes GitHub issues from a brief to a merged pull request with AI coding sessions.")
     .version(packageVersion())
     // The GitHub budget record names the command that spent each call (src/github/budget.ts).
     .hook("preAction", (_program, action) => setBudgetCommand(commandPath(action)));

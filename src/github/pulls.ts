@@ -34,7 +34,7 @@ query KlyroLinkedPulls($owner: String!, $repo: String!, $number: Int!, $withChec
               nodes { app { databaseId } checkRuns(first: ${CHECK_RUNS_PER_SUITE}, filterBy: {checkType: LATEST}) { totalCount nodes { databaseId name status conclusion } } }
             } } } }
           closingIssuesReferences(first: 1) { totalCount }
-          latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { id submittedAt state author { login } commit { oid } } }
+          latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { id submittedAt state author { __typename login } commit { oid } } }
           reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { author { __typename login } } } } }
         }
       }
@@ -72,7 +72,7 @@ interface GqlPull {
       id?: string | null;
       submittedAt?: string | null;
       state: string;
-      author: { login: string } | null;
+      author: { __typename?: string; login: string } | null;
       commit: { oid: string } | null;
     } | null> | null;
   } | null;
@@ -136,7 +136,7 @@ function toPull(node: GqlPull): LinkedPull {
     headRef: node.headRefName,
     // Checks on another commit than the head say nothing about the head.
     // A cancelled run another run took over does not fail the head (src/github/rollup.ts).
-    checks: head?.oid === node.headRefOid ? rollupChecks(head.statusCheckRollup, reviewTimesAt(reviews, node.headRefOid)) : "pending",
+    checks: head?.oid === node.headRefOid ? rollupChecks(head.statusCheckRollup, botReviewTimesAt(reviews, node.headRefOid)) : "pending",
     mergeState: oneOf(MERGE_STATES, node.mergeStateStatus.toLowerCase(), "unknown"),
     reviewDecision: oneOf(REVIEW_DECISIONS, node.reviewDecision?.toLowerCase(), "none"),
     approvedAtHead:
@@ -194,9 +194,12 @@ function checkRuns(suites: ReadonlyArray<GqlCheckSuite | null>): CheckRunSummary
   return runs;
 }
 
-/** When each review on the head was submitted. */
-function reviewTimesAt(reviews: readonly GqlReview[], head: string): string[] {
-  return reviews.filter((r) => r?.commit?.oid === head && typeof r.submittedAt === "string").map((r) => r?.submittedAt ?? "");
+/**
+ * When each bot's review on the head was submitted. A review workflow posts as
+ * a bot, and `reviews` holds only accounts with write access.
+ */
+function botReviewTimesAt(reviews: readonly GqlReview[], head: string): string[] {
+  return reviews.filter((r) => r?.commit?.oid === head && r.author?.__typename === "Bot" && typeof r.submittedAt === "string").map((r) => r?.submittedAt ?? "");
 }
 
 type GqlReview = NonNullable<NonNullable<GqlPull["latestOpinionatedReviews"]>["nodes"]>[number];

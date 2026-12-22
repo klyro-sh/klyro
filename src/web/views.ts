@@ -1,6 +1,6 @@
 import type { Clock } from "../clock.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
-import { getConfigValue, type KlyroConfig, parseConfig } from "../config.js";
+import { getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
 import { optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, errorReason, failedQuestionPull, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
@@ -138,7 +138,11 @@ export class WebViews {
     for (const d of open) {
       needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions", related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, runs, d.posted.pr), decisionLink(d.posted.id)] });
     }
-    for (const item of await this.stillStuck(sessions.rows, pulls, runs, boards, options.refresh === true)) needsYou.push(item);
+    // Ready tickets the runner holds behind a stalled worker are not items of their own: the
+    // manager has an `overlap` event for each, and the stall clears or escalates by itself.
+    // The stalled session's own item names them. None when the waits cannot be read.
+    const runnerWaits = await (this.deps.waits?.() ?? Promise.resolve([])).catch((): readonly RunnerWait[] => []);
+    for (const item of await this.stillStuck(sessions.rows, pulls, runs, boards, options.refresh === true, runnerWaits)) needsYou.push(item);
     // One short line per stalled session, with no screen text; it replaces the `stalls` check's item.
     // When the stalled sessions cannot be read, the check's own item stays, so the warning is not lost.
     const stalls = await (this.deps.stalls?.() ?? Promise.resolve([])).then(
@@ -148,20 +152,7 @@ export class WebViews {
     for (const e of stalls ?? []) {
       const row = sessions.rows.find((r) => r.name === e.session);
       if (row === undefined) continue;
-      needsYou.push({ kind: "session", text: stallLine(e, now), actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, sessions.rows, pulls) });
-    }
-    // A ready ticket the runner holds behind a ticket whose worker has stalled; none when the waits cannot be read.
-    const runnerWaits = await (this.deps.waits?.() ?? Promise.resolve([])).catch((): readonly RunnerWait[] => []);
-    for (const w of runnerWaits) {
-      const row = sessions.rows.find((r) => r.name.toLowerCase() === w.session.toLowerCase());
-      const minutes = Math.max(0, Math.floor((now - w.since) / 60_000));
-      const pull = w.pull !== undefined ? ` (PR ${w.pull})` : "";
-      needsYou.push({
-        kind: "ticket",
-        text: `${w.ticket} waits on ${w.other}${pull}, whose worker has stalled ${minutes} min`,
-        ...(row !== undefined ? { actions: sessionActions(row, ["peek", "open-terminal"]) } : {}),
-        related: ticketNeedRelated(w.track, w.ticket, sessions.rows, pulls, runs),
-      });
+      needsYou.push({ kind: "session", text: `${stallLine(e, now)}${waitingOn(runnerWaits, e.session ?? "")}`, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, sessions.rows, pulls) });
     }
     for (const s of sessions.rows) {
       // The triage waiting, quiet or stalled; a manager's shows through its health check below.
@@ -273,12 +264,13 @@ export class WebViews {
 
   async settings(): Promise<SettingsView> {
     const [config, entries, log] = await Promise.all([this.deps.config(), this.deps.registry.list(), this.deps.settings.recent()]);
-    // A role's runtime id is in its choices only: the Roles page's runtime picker (klyro-sh/klyro#384) shows and changes it.
+    // Each role carries its configured runtime (null: the fallback) and, in its choices, the effective one; `runtimes` holds the ids the Roles page offers, the default and the blind pick's.
     const runtimeOf = configRuntimeOf(config);
     const choices = (role: "manager" | "worker" | "triage") => runtimeChoices(sessionRoleRuntime(config, role), runtimeOf);
-    const { runtime: _manager, ...manager } = { ...config.sessions.manager, choices: choices("manager") };
-    const { runtime: _worker, ...worker } = { ...config.sessions.worker, choices: choices("worker") };
-    const { runtime: _triage, ...triage } = { ...config.sessions.triage, choices: choices("triage") };
+    const manager = { ...config.sessions.manager, choices: choices("manager") };
+    const worker = { ...config.sessions.worker, choices: choices("worker") };
+    const triage = { ...config.sessions.triage, choices: choices("triage") };
+    const runtimes = { ids: Object.keys(runtimeEntries(config)), default: config.defaultRuntime, blindPick: config.inbox.blindPickRuntime };
     return {
       settings: {
         maxWorkingSessions: config.maxWorkingSessions,
@@ -287,6 +279,7 @@ export class WebViews {
         manager,
         worker,
         triage,
+        runtimes,
       },
       tracks: entries.map((entry) => ({ ref: formatTicketRef(entry.ref), switches: entry.switches })),
       log,
@@ -354,7 +347,14 @@ export class WebViews {
    * Each item names the ticket and PR by title; a review-stuck one also says
    * who holds the change request and what is open, read from GitHub now.
    */
-  private async stillStuck(rows: readonly SessionRow[], pulls: ReadonlyMap<string, string>, runs: ReadonlyMap<string, string>, boards: readonly TrackBoard[], refresh: boolean): Promise<NeedItem[]> {
+  private async stillStuck(
+    rows: readonly SessionRow[],
+    pulls: ReadonlyMap<string, string>,
+    runs: ReadonlyMap<string, string>,
+    boards: readonly TrackBoard[],
+    refresh: boolean,
+    waits: readonly RunnerWait[],
+  ): Promise<NeedItem[]> {
     const now = this.deps.clock.now();
     const raised = await (this.deps.escalations?.() ?? Promise.resolve([])).catch((): readonly Escalation[] => []);
     const titles = new Map<string, string>();
@@ -400,7 +400,7 @@ export class WebViews {
       if (row?.activity === undefined || row.activity.state !== e.state || row.activity.since !== new Date(e.since).toISOString()) continue;
       // The stall watchdog's fixed text already says what to do.
       if (e.kind === "stall") {
-        items.push({ kind: "session", text: e.text, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, rows, pulls) });
+        items.push({ kind: "session", text: `${e.text}${waitingOn(waits, e.session)}`, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, rows, pulls) });
         continue;
       }
       const next = ESCALATION_ACTION[e.state] ?? ESCALATION_ACTION.quiet;
@@ -530,6 +530,21 @@ export class WebViews {
 
 /** The most open findings an item names. */
 const FINDINGS_SHOWN = 5;
+
+/** Waiting tickets named on a stalled session's item at most; the rest are counted. */
+const WAITING_SHOWN = 5;
+
+/**
+ * `; <n> ready tickets wait on it: <refs>` for the ready tickets the runner
+ * holds behind `session`'s stall, or "" when none does. The waits are live
+ * ones only: context.ts joins them with clerk.json's stall on session, cause and start.
+ */
+function waitingOn(waits: readonly RunnerWait[], session: string): string {
+  const held = waits.filter((w) => w.session.toLowerCase() === session.toLowerCase()).map((w) => w.ticket);
+  if (held.length === 0) return "";
+  const rest = held.length > WAITING_SHOWN ? `; and ${held.length - WAITING_SHOWN} more` : "";
+  return `; ${held.length === 1 ? "1 ready ticket waits" : `${held.length} ready tickets wait`} on it: ${held.slice(0, WAITING_SHOWN).join(", ")}${rest}`;
+}
 
 /** The ticket the clerk recorded on its escalation, or undefined when it recorded none or it does not parse. */
 function ticketOf(ticket: string | undefined): TicketRef | undefined {

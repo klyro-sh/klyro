@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { type GqlRollupContext, rollupChecks } from "../src/github/rollup.js";
 
-const run = (name: string, conclusion: string | null, startedAt: string, event = "pull_request", completedAt = startedAt): GqlRollupContext => ({
+const run = (name: string, conclusion: string | null, startedAt: string, event = "pull_request", completedAt = startedAt, workflow = 1, app = 15368): GqlRollupContext => ({
   __typename: "CheckRun",
   name,
   status: conclusion === null ? "IN_PROGRESS" : "COMPLETED",
   conclusion,
   startedAt,
   completedAt,
-  checkSuite: { workflowRun: { event } },
+  checkSuite: { app: { databaseId: app }, workflowRun: { event, workflow: { databaseId: workflow } } },
 });
 const rollup = (state: string, nodes: GqlRollupContext[], hasNextPage = false) => ({ state, contexts: { pageInfo: { hasNextPage }, nodes } });
 
@@ -35,13 +35,29 @@ describe("rollupChecks", () => {
     expect(rollupChecks(rollup("FAILURE", [nodes[0] as GqlRollupContext, run("AI review", "FAILURE", "2026-12-13T10:01:00Z", "pull_request_target")]), [])).toBe("failure");
   });
 
-  it("does not count a cancelled pull_request_target run when a review on the head came after it", () => {
+  it("does not count a cancelled pull_request_target run when a bot's review on the head came after it", () => {
     const cancelled = run("AI review", "CANCELLED", "2026-12-13T10:00:00Z", "pull_request_target", "2026-12-13T10:02:00Z");
     const ok = run("Full check (ubuntu-latest)", "SUCCESS", "2026-12-13T10:00:00Z");
     expect(rollupChecks(rollup("FAILURE", [cancelled, ok]), ["2026-12-13T10:05:00Z"])).toBe("success");
     // No review after it, or a review before it was cancelled, keeps it a failure.
     expect(rollupChecks(rollup("FAILURE", [cancelled, ok]), [])).toBe("failure");
     expect(rollupChecks(rollup("FAILURE", [cancelled, ok]), ["2026-12-13T10:01:00Z"])).toBe("failure");
+  });
+
+  it("refuses: a newer run of the same name from another workflow, App or event did not take over", () => {
+    const at = "2026-12-13T10:01:00Z";
+    const cancelled = run("build", "CANCELLED", "2026-12-13T10:00:00Z");
+    expect(rollupChecks(rollup("FAILURE", [cancelled, run("build", "SUCCESS", at)]), [])).toBe("success");
+    expect(rollupChecks(rollup("FAILURE", [cancelled, run("build", "SUCCESS", at, "pull_request", at, 2)]), [])).toBe("failure");
+    expect(rollupChecks(rollup("FAILURE", [cancelled, run("build", "SUCCESS", at, "pull_request", at, 1, 7)]), [])).toBe("failure");
+    expect(rollupChecks(rollup("FAILURE", [cancelled, run("build", "SUCCESS", at, "push")]), [])).toBe("failure");
+  });
+
+  it("refuses: a failure the contexts read do not explain stays a failure", () => {
+    const superseded = [run("AI review", "CANCELLED", "2026-12-13T10:00:00Z"), run("AI review", "SUCCESS", "2026-12-13T10:01:00Z")];
+    expect(rollupChecks(rollup("FAILURE", []), [])).toBe("failure");
+    expect(rollupChecks(rollup("FAILURE", [superseded[1] as GqlRollupContext]), [])).toBe("failure");
+    expect(rollupChecks({ state: "FAILURE", contexts: { pageInfo: { hasNextPage: false }, nodes: [...superseded, null] } }, [])).toBe("failure");
   });
 
   it("refuses: a cancelled CI job with no newer run stays a failure, a review or not", () => {
