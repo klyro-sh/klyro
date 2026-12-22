@@ -91,6 +91,24 @@ const SEMGREP_JSON = JSON.stringify({
   errors: [],
 });
 
+// Copied from semgrep 1.189.0's JSON, `--config p/default`, on large test files of this repo.
+const SEMGREP_PARTIAL = {
+  code: 3,
+  level: "warn",
+  type: ["PartialParsing", [{ path: "test/playbooks.test.ts", start: { line: 580, col: 44, offset: 0 }, end: { line: 580, col: 45, offset: 1 } }]],
+  message: "Syntax error at line test/playbooks.test.ts:580:\n `/` was unexpected",
+  path: "test/playbooks.test.ts",
+  spans: [{ file: "test/playbooks.test.ts", start: { line: 580, col: 44, offset: 0 }, end: { line: 580, col: 45, offset: 1 } }],
+};
+const SEMGREP_TIMEOUT = {
+  code: 2,
+  level: "warn",
+  type: "Timeout",
+  rule_id: "javascript.express.security.audit.express-ssrf.express-ssrf",
+  message: "Timeout when running javascript.express.security.audit.express-ssrf.express-ssrf on test/admin.test.ts:\n ",
+  path: "test/admin.test.ts",
+};
+
 const DIFF_U0 = [
   "diff --git a/src/a.ts b/src/a.ts",
   "--- a/src/a.ts",
@@ -142,7 +160,23 @@ describe("scanner output", () => {
     ]);
     expect(() => parseSemgrep("not json")).toThrow();
     const errors = JSON.stringify({ results: [], errors: [{ level: "warn", path: "src/b.ts", message: "Syntax error" }, { level: "error", message: "rules failed" }] });
-    expect(parseSemgrep(errors).failedOn).toEqual(["src/b.ts", "its rules"]);
+    expect(parseSemgrep(errors).failed.map((f) => f.target)).toEqual(["src/b.ts", "its rules"]);
+  });
+
+  it("counts a file semgrep read only in part as scanned, and names the line it skipped", () => {
+    const out = parseSemgrep(JSON.stringify({ results: [], errors: [SEMGREP_PARTIAL] }));
+    expect(out.failed).toEqual([]);
+    expect(out.partial).toEqual(["test/playbooks.test.ts:580"]);
+    // The same error at level error is a file semgrep could not scan.
+    expect(parseSemgrep(JSON.stringify({ results: [], errors: [{ ...SEMGREP_PARTIAL, level: "error" }] })).failed.map((f) => f.target)).toEqual(["test/playbooks.test.ts"]);
+  });
+
+  it("fails on a rule that ran out of time or memory, and says which rule", () => {
+    const oom = { ...SEMGREP_TIMEOUT, type: "OutOfMemory", path: "src/big.ts", message: "Out of memory" };
+    expect(parseSemgrep(JSON.stringify({ results: [], errors: [SEMGREP_TIMEOUT, oom] })).failed).toEqual([
+      { target: "test/admin.test.ts", kind: "Timeout", rule: SEMGREP_TIMEOUT.rule_id, message: `Timeout when running ${SEMGREP_TIMEOUT.rule_id} on test/admin.test.ts:` },
+      { target: "src/big.ts", kind: "OutOfMemory", rule: SEMGREP_TIMEOUT.rule_id, message: "Out of memory" },
+    ]);
   });
 
   it("needs a JSON document from every scanner: empty output is not a pass", () => {
@@ -245,7 +279,7 @@ describe("klyro check scan", () => {
     expect(gitleaks?.args).toContain(`--log-opts=${MB}..${HEAD}`);
     expect(gitleaks?.args).toContain("--redact");
     const semgrep = calls.find((c) => c.program === "semgrep" && c.args[0] === "scan");
-    expect(semgrep?.args).toEqual(["scan", "--config", "p/default", "--json", "--quiet", "--metrics", "off", "--", "src/a.ts"]);
+    expect(semgrep?.args).toEqual(["scan", "--config", "p/default", "--json", "--quiet", "--metrics", "off", "--timeout", "180", "--", "src/a.ts"]);
   });
 
   it("scans dependencies only when a lockfile changed, and records a scanner that fails as an error", async () => {
@@ -305,6 +339,26 @@ describe("klyro check scan", () => {
       status: "error",
       detail: expect.stringContaining("could not scan other.ts"),
     });
+  });
+
+  it("passes a scan semgrep read only in part and says so; fails one where a rule ran out of time, with what to do", async () => {
+    const semgrepOn = async (stdout: string) => {
+      const { run } = scanRunner(["test/playbooks.test.ts", "test/admin.test.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout }) });
+      return (await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep");
+    };
+    expect(await semgrepOn(JSON.stringify({ results: [], errors: [SEMGREP_PARTIAL] }))).toMatchObject({
+      status: "ran",
+      detail: "0 findings; read only in part, past a syntax semgrep does not know: test/playbooks.test.ts:580",
+    });
+    expect(await semgrepOn(JSON.stringify({ results: [], errors: [SEMGREP_PARTIAL, SEMGREP_TIMEOUT] }))).toMatchObject({
+      status: "error",
+      detail:
+        "it could not scan test/admin.test.ts (rule express-ssrf ran out of time, over 180 s); a busy machine can cause running out of time or memory, so run `klyro check scan` again when fewer sessions run",
+    });
+    const syntax = { level: "error", type: "Syntax error", path: "test/admin.test.ts", message: "Syntax error at line 3\nmore" };
+    expect((await semgrepOn(JSON.stringify({ results: [], errors: [syntax] })))?.detail).toBe(
+      "it could not scan test/admin.test.ts (Syntax error at line 3); run semgrep by hand on test/admin.test.ts, with the config qualityGate.semgrepConfig names, to see the whole error",
+    );
   });
 
   it("makes a diff that switches the scanners off for itself a high finding", () => {

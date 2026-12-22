@@ -105,6 +105,8 @@ const LOCKFILES = new Set([
 
 /** More changed files than this and semgrep is skipped with a note, rather than run on a command line too long. */
 const SEMGREP_MAX_FILES = 500;
+/** semgrep's --timeout: seconds one rule may take on one file before semgrep gives up on it. */
+const SEMGREP_RULE_TIMEOUT_S = 180;
 
 export class ScanError extends Error {
   constructor(message: string) {
@@ -334,17 +336,24 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
       if (ctx.changed.length > SEMGREP_MAX_FILES) {
         return { tool, status: "error", detail: `the diff changes ${ctx.changed.length} files, over ${SEMGREP_MAX_FILES}; scan it by hand`, findings: [] };
       }
-      const args = ["scan", "--config", ctx.semgrepConfig, "--json", "--quiet", "--metrics", "off", "--", ...ctx.changed];
+      // semgrep's own limit per rule and file is 5 seconds of wall time, which a large file passes on a busy machine;
+      // a whole run is still bounded by TIMEOUT_MS.
+      const args = ["scan", "--config", ctx.semgrepConfig, "--json", "--quiet", "--metrics", "off", "--timeout", String(SEMGREP_RULE_TIMEOUT_S), "--", ...ctx.changed];
       const result = await run(args);
       if (result.code !== 0 && result.code !== 1) return failed(result.code, result.stderr);
       const lines = changedLines(ctx.diff);
       const known = new Set(ctx.changed);
-      return parsed(tool, () => {
-        const { findings, failedOn } = parseSemgrep(result.stdout);
-        if (failedOn.length > 0) throw new Error(`it could not scan ${failedOn.slice(0, 3).join(", ")}${failedOn.length > 3 ? ` and ${failedOn.length - 3} more` : ""}`);
-        // A finding is dropped only when its file's changed lines are known and it is on none of them.
-        return findings.filter((f) => f.line === undefined || !known.has(f.file) || !lines.has(f.file) || touches(lines, f.file, f.line));
-      });
+      let output: SemgrepOutput;
+      try {
+        output = parseSemgrep(result.stdout);
+      } catch (error) {
+        return { tool, status: "error", detail: `its output did not parse: ${(error as Error).message}`, findings: [] };
+      }
+      if (output.failed.length > 0) return { tool, status: "error", detail: semgrepFailure(output.failed), findings: [] };
+      // A finding is dropped only when its file's changed lines are known and it is on none of them.
+      const findings = output.findings.filter((f) => f.line === undefined || !known.has(f.file) || !lines.has(f.file) || touches(lines, f.file, f.line));
+      const partly = output.partial.length > 0 ? `; read only in part, past a syntax semgrep does not know: ${listed(output.partial)}` : "";
+      return { tool, status: "ran", detail: `${findings.length} finding${findings.length === 1 ? "" : "s"}${partly}`, findings };
     }
   }
 }
@@ -458,19 +467,63 @@ const semgrepSchema = z.looseObject({
       }),
     )
     .default([]),
-  errors: z.array(z.looseObject({ path: z.string().optional(), level: z.string().optional() })).default([]),
+  errors: z
+    .array(
+      z.looseObject({
+        path: z.string().optional(),
+        level: z.string().optional(),
+        // A name ("Timeout"), or a name and its places (["PartialParsing", [{ start: { line } }]]).
+        type: z.union([z.string(), z.tuple([z.string()]).rest(z.unknown())]).optional(),
+        rule_id: z.string().optional(),
+        message: z.string().optional(),
+      }),
+    )
+    .default([]),
 });
+
+/** A file or the run semgrep could not scan, and why. */
+export interface SemgrepFailure {
+  /** The file, or "its rules" for an error that stops the whole run. */
+  target: string;
+  /** semgrep's error type, such as Timeout, OutOfMemory or Syntax error. */
+  kind: string;
+  /** The rule it was running, when semgrep names one. */
+  rule?: string;
+  /** The first line of semgrep's message. */
+  message?: string;
+}
+
+export interface SemgrepOutput {
+  findings: ScanFinding[];
+  /** What semgrep could not scan: the gate fails on any of these. */
+  failed: SemgrepFailure[];
+  /** Files semgrep scanned except for a part it could not parse, as `file:line`. */
+  partial: string[];
+}
 
 /**
  * semgrep's JSON; ERROR is high, WARNING medium, INFO low, and its newer
- * labels map as named. `failedOn` lists what it could not scan: a file it
- * names in an error, or "its rules" for an error that stops the whole run.
+ * labels map as named. A PartialParsing warning means semgrep skipped a part
+ * of the file it could not parse and ran its rules on the rest: the file is
+ * listed in `partial`, and the scan still counts. Any other error that names
+ * a file (a rule that ran out of time or memory, a file it could not parse at
+ * all) goes in `failed`, as does an error that stops the whole run.
  */
-export function parseSemgrep(stdout: string): { findings: ScanFinding[]; failedOn: string[] } {
+export function parseSemgrep(stdout: string): SemgrepOutput {
   const data = semgrepSchema.parse(JSON.parse(stdout));
-  const failedOn = [
-    ...new Set(data.errors.flatMap((e) => (e.path !== undefined ? [e.path] : e.level?.toLowerCase() === "error" ? ["its rules"] : []))),
-  ];
+  const failed: SemgrepFailure[] = [];
+  const partial = new Set<string>();
+  for (const e of data.errors) {
+    const kind = (Array.isArray(e.type) ? e.type[0] : e.type) ?? "error";
+    if (e.path !== undefined && kind === "PartialParsing" && e.level?.toLowerCase() !== "error") {
+      const line = Array.isArray(e.type) ? partialLine(e.type[1]) : undefined;
+      partial.add(line === undefined ? e.path : `${e.path}:${line}`);
+      continue;
+    }
+    if (e.path === undefined && e.level?.toLowerCase() !== "error") continue;
+    const message = e.message === undefined ? undefined : firstLine(e.message);
+    failed.push({ target: e.path ?? "its rules", kind, ...(e.rule_id !== undefined && { rule: e.rule_id }), ...(message !== undefined && message !== "" && { message }) });
+  }
   const findings = data.results.map((r) => ({
     tool: "semgrep",
     rule: r.check_id,
@@ -479,7 +532,42 @@ export function parseSemgrep(stdout: string): { findings: ScanFinding[]; failedO
     line: r.start.line,
     message: firstLine(r.extra.message ?? r.check_id),
   })) satisfies ScanFinding[];
-  return { findings, failedOn };
+  return { findings, failed, partial: [...partial] };
+}
+
+function partialLine(places: unknown): number | undefined {
+  const parsed = z.array(z.looseObject({ start: z.looseObject({ line: z.number() }) })).safeParse(places);
+  return parsed.success ? parsed.data[0]?.start.line : undefined;
+}
+
+/** The detail for a semgrep run that could not scan something: what, why, and what to do. */
+function semgrepFailure(failed: readonly SemgrepFailure[]): string {
+  const byTarget = new Map<string, SemgrepFailure[]>();
+  for (const f of failed) byTarget.set(f.target, [...(byTarget.get(f.target) ?? []), f]);
+  const what = listed([...byTarget].map(([target, fs]) => `${target} (${[...new Set(fs.map(reason))].join("; ")})`));
+  const todo: string[] = [];
+  if (failed.some((f) => OUT_OF_RESOURCES.has(f.kind))) todo.push("a busy machine can cause running out of time or memory, so run `klyro check scan` again when fewer sessions run");
+  const other = failed.find((f) => !OUT_OF_RESOURCES.has(f.kind));
+  if (other !== undefined) todo.push(`run semgrep by hand${other.target === "its rules" ? "" : ` on ${other.target}`}, with the config qualityGate.semgrepConfig names, to see the whole error`);
+  return `it could not scan ${what}; ${todo.join("; ")}`;
+}
+
+const OUT_OF_RESOURCES = new Set(["Timeout", "OutOfMemory"]);
+
+function reason(f: SemgrepFailure): string {
+  const rule = f.rule === undefined ? "" : ` ${f.rule.split(".").at(-1) ?? f.rule}`;
+  switch (f.kind) {
+    case "Timeout":
+      return `rule${rule} ran out of time, over ${SEMGREP_RULE_TIMEOUT_S} s`;
+    case "OutOfMemory":
+      return `rule${rule} ran out of memory`;
+    default:
+      return f.message?.replace(/:$/, "") ?? f.kind;
+  }
+}
+
+function listed(items: readonly string[]): string {
+  return `${items.slice(0, 3).join(", ")}${items.length > 3 ? ` and ${items.length - 3} more` : ""}`;
 }
 
 function semgrepSeverity(label: string | undefined): Severity {
