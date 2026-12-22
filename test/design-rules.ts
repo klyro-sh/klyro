@@ -16,7 +16,8 @@ const KEYWORDS = new Set(["0", "auto", "inherit", "none"]);
 /** The weight and width of text: a token, or one of these two keywords; inside @font-face, the font's own ranges. */
 const FONT_PROPERTIES = /^font-(weight|stretch)$/;
 const FONT_KEYWORDS = new Set(["normal", "inherit"]);
-const WEIGHT_WORD = /\b(bold|bolder|lighter)\b/i;
+/** A weight in the font shorthand: a keyword, or a number with no unit. */
+const SHORTHAND_WEIGHT = /(?<!\S)(?:bold|bolder|lighter|\d+(?:\.\d+)?)(?!\S)/i;
 
 export interface Violation {
   readonly file: string;
@@ -103,9 +104,9 @@ export function cssViolations(css: string, file: string): Violation[] {
     if (property === "font") {
       // The size, before any /line-height, must be a token; family names and keywords carry no digit.
       const rest = bare(value).replace(/\/\s*\S+/g, " ");
-      if (/\d/.test(rest)) add("font size is not a token");
-      const weight = WEIGHT_WORD.exec(rest);
+      const weight = SHORTHAND_WEIGHT.exec(rest);
       if (weight !== null) add(`not a token: ${weight[0]}`);
+      if (/\d/.test(rest.replace(SHORTHAND_WEIGHT, " "))) add("font size is not a token");
     }
   }
   return found;

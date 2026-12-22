@@ -251,6 +251,9 @@ describe("the literal rule", () => {
       ".g { font-weight: 700; }",
       "@media print { .h { font-stretch: 90%; } }",
       ".ok { font-weight: var(--weight-strong); font-stretch: var(--width-heading); line-height: 1.2; }",
+      ".i { font: 600 var(--text-md) var(--font-sans); }",
+      ".j { font: italic 700 14px/1.5 Arial; }",
+      ".k { font: 14px Arial; }",
       ".ok { font-weight: normal; font-stretch: inherit; }",
     ].join("\n");
     expect(cssViolations(css, "x.css").map((v) => `${v.line} ${v.property}: ${v.why}`)).toEqual([
@@ -262,6 +265,10 @@ describe("the literal rule", () => {
       "6 font-weight: not a token: none",
       "8 font-weight: not a token: 700",
       "9 font-stretch: not a token: 90%",
+      "11 font: not a token: 600",
+      "12 font: not a token: 700",
+      "12 font: font size is not a token",
+      "13 font: font size is not a token",
     ]);
   });
 
