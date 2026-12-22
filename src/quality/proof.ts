@@ -576,7 +576,11 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   if (headResult.code !== 0) throw new Error(`HEAD does not resolve in ${safeText(top)}: ${safeText(headResult.stderr.trim())}`);
   const head = headResult.stdout.trim();
   const mb = await git(["merge-base", base, "HEAD"]);
-  if (mb.code !== 0) throw new Error(`${safeText(base)} and HEAD have no merge base`);
+  if (mb.code !== 0) {
+    // A `git fetch --depth` anywhere in the clone makes it shallow and cuts the history the merge base is in.
+    const shallow = (await git(["rev-parse", "--is-shallow-repository"])).stdout.trim() === "true";
+    throw new Error(`${safeText(base)} and HEAD have no merge base${shallow ? "; the clone is shallow: run `klyro worker fetch`, which fetches its full history, and prove again" : ""}`);
+  }
   const mergeBase = mb.stdout.trim();
 
   const write = async (result: ProofResult, code: number, line: string): Promise<ProveEnd> => {

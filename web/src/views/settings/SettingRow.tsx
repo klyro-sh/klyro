@@ -1,9 +1,13 @@
-import { type ReactNode, useState } from "react";
+import { createContext, type MouseEvent, type ReactNode, useContext, useState } from "react";
 import { type SettingHelp, SETTINGS_HELP, type SettingTakesEffect } from "../../../../src/web/shared-settings-help";
 import { Badge, Button, Select, type SelectOption, TextField } from "../../components";
+import { settingHref } from "./areas";
 import { invalid } from "./validate";
 
 export { invalid };
+
+/** Opens a setting's address without loading the page again; undefined leaves a Link to the browser. */
+export const SettingLinks = createContext<((event: MouseEvent<HTMLAnchorElement>, href: string) => void) | undefined>(undefined);
 
 const TAKES_EFFECT: Readonly<Record<SettingTakesEffect, string>> = {
   now: "Takes effect at once.",
@@ -11,7 +15,7 @@ const TAKES_EFFECT: Readonly<Record<SettingTakesEffect, string>> = {
   restart: "Applies after klyro inbox serve restarts.",
 };
 
-/** A catalogue entry; every key this page shows has one (areas.test.ts checks it). */
+/** A catalogue entry; every key this page shows has one (areas.test.tsx checks it). */
 export function helpOf(key: string): SettingHelp {
   const help = SETTINGS_HELP[key];
   if (help === undefined) throw new Error(`No help for the setting ${key}`);
@@ -74,6 +78,8 @@ export interface SettingRowProps {
 export function SettingRow({ setting, saved, fallback, draft, error, onReset, change, onSave, busy = false, scope, command, children }: SettingRowProps) {
   const help = helpOf(setting);
   const label = settingLabel(setting, scope);
+  const go = useContext(SettingLinks);
+  const href = settingHref(setting, scope);
   return (
     <div className="setting-row" data-setting={setting} data-scope={scope}>
       {children}
@@ -89,6 +95,9 @@ export function SettingRow({ setting, saved, fallback, draft, error, onReset, ch
         <Button variant="secondary" size="sm" aria-label={`Reset ${label} to default`} disabled={saved === fallback && draft === fallback} onClick={onReset}>
           Reset
         </Button>
+        <a href={href} aria-label={`Link to ${label}`} onClick={(e) => go?.(e, href)}>
+          Link
+        </a>
       </div>
       {change !== undefined && error === undefined && (
         <div className="pending">
