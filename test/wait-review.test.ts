@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { systemClock } from "../src/clock.js";
 import type { GitHubClient } from "../src/github/client.js";
 import { type CachedPull, LINKED_CACHE_MS, putLinked } from "../src/github/linked-cache.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
@@ -200,15 +201,22 @@ describe("the reviews a session's waits printed", () => {
   it("reads none from a missing or broken file, and keeps only changes-requested ids, newest TOLD_LIMIT", async () => {
     const dir = await tempDir();
     expect(await readTold(dir, "w")).toEqual(new Set());
-    await addTold(dir, "w", new Set(), [review("c"), review("x", { state: "CHANGES_REQUESTED" })]);
+    await addTold(dir, "w", [review("c"), review("x", { state: "CHANGES_REQUESTED" })], new FakeClock());
     expect(await readTold(dir, "w")).toEqual(new Set(["x"]));
-    const many = new Set(Array.from({ length: TOLD_LIMIT }, (_, i) => `old${i}`));
-    await addTold(dir, "w", many, [review("y", { state: "CHANGES_REQUESTED" })]);
+    writeFileSync(toldFile(dir, "w"), JSON.stringify({ version: 1, ids: Array.from({ length: TOLD_LIMIT }, (_, i) => `old${i}`) }));
+    await addTold(dir, "w", [review("y", { state: "CHANGES_REQUESTED" })], new FakeClock());
     const kept = await readTold(dir, "w");
     expect(kept.size).toBe(TOLD_LIMIT);
     expect(kept.has("y") && !kept.has("old0")).toBe(true);
     writeFileSync(toldFile(dir, "w"), "{not json");
     expect(await readTold(dir, "w")).toEqual(new Set());
+  });
+
+  it("keeps the ids of two waits of one session that end together", async () => {
+    const dir = await tempDir();
+    const asked = (id: string) => [review(id, { state: "CHANGES_REQUESTED" })];
+    await Promise.all([addTold(dir, "w", asked("a"), systemClock), addTold(dir, "w", asked("b"), systemClock)]);
+    expect(await readTold(dir, "w")).toEqual(new Set(["a", "b"]));
   });
 
   it("never uses a name that is not a session's as a path", async () => {
@@ -430,6 +438,63 @@ describe("klyro worker wait-review", () => {
       program.exitOverride();
       await expect(program.parseAsync(["node", "klyro", "worker", "wait-review", "--timeout", timeout])).rejects.toThrow(/--timeout takes whole minutes from 1 to 120/);
     }
+  });
+
+  it("records a standing review only once it printed it, and the next wait on the same head waits on", async () => {
+    const paths = await tempPaths();
+    const worktree = await tempDir();
+    await new SessionRegistry(join(paths.stateDir, "sessions.json")).put({
+      name: "klyro-worker-a",
+      role: "worker",
+      ref: "o/r#2",
+      cwd: worktree,
+      worktree: { repoDir: join(paths.stateDir, "repos", "o", "r"), path: worktree, branch: "klyro/2" },
+      startedAt: "2026-12-10T12:00:00.000Z",
+    } as SessionRecord);
+    let checks = "PENDING";
+    const answer = (query: string) => {
+      if (query.includes("viewer")) return { viewer: { login: "owner" }, rateLimit: { remaining: 1, limit: 1, resetAt: "" } };
+      if (query.includes("KlyroLinkedPulls")) return { repository: { issue: { closedByPullRequestsReferences: { nodes: [pullNode(7, "OPEN")] } } } };
+      const pullRequest = {
+        state: "OPEN",
+        headRefOid: HEAD,
+        reviewDecision: "CHANGES_REQUESTED",
+        author: { login: "owner" },
+        commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { state: checks } } }] },
+        reviews: { nodes: [{ id: "r1", state: "CHANGES_REQUESTED", author: { login: "bee" }, commit: { oid: HEAD } }] },
+      };
+      return { repository: { pullRequest } };
+    };
+    const fetch = (async (_url: string | URL | Request, init?: RequestInit) =>
+      new Response(JSON.stringify({ data: answer((JSON.parse(String(init?.body)) as { query: string }).query) }), {
+        headers: { "content-type": "application/json" },
+      })) as typeof globalThis.fetch;
+    const wait = async () => {
+      let output = "";
+      const program = buildProgram({
+        env: { GITHUB_TOKEN: "t", KLYRO_ROLE: "worker", KLYRO_SESSION: "klyro-worker-a", KLYRO_REF: "o/r#2" },
+        paths,
+        run: fakeRunner(() => undefined).run,
+        out: (text) => {
+          output += text;
+        },
+        fail: () => {},
+        interactive: async () => 0,
+        github: { fetch, throttle: false },
+        clock: new FakeClock(),
+      });
+      program.exitOverride();
+      await program.parseAsync(["node", "klyro", "worker", "wait-review", "--timeout", "3"]);
+      return output;
+    };
+    const told = () => readTold(paths.stateDir, "klyro-worker-a");
+    // The checks still run at the timeout, so the review was not printed and is not recorded.
+    await expect(wait()).rejects.toThrow(/No new review landed on o\/r#7/);
+    expect(await told()).toEqual(new Set());
+    checks = "SUCCESS";
+    expect(await wait()).toContain("A review landed on o/r#7");
+    expect(await told()).toEqual(new Set(["r1"]));
+    await expect(wait()).rejects.toThrow(/No new review landed on o\/r#7/);
   });
 });
 

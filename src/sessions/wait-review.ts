@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { type Clock, systemClock } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { withLock } from "../lock.js";
 import type { CodeHost, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
 import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-guard.js";
@@ -197,12 +198,19 @@ export async function readTold(stateDir: string, session: string): Promise<Set<s
   }
 }
 
-/** Adds the changes-requested reviews a wait printed, keeping the newest TOLD_LIMIT ids. */
-export async function addTold(stateDir: string, session: string, told: ReadonlySet<string>, reviews: readonly SeenReview[]): Promise<void> {
-  const added = reviews.filter((r) => r.state === "CHANGES_REQUESTED" && !told.has(r.id)).map((r) => r.id);
-  if (added.length === 0) return;
-  const ids = [...told, ...added].slice(-TOLD_LIMIT);
-  await writeFileAtomic(toldFile(stateDir, session), `${JSON.stringify({ version: 1, ids })}\n`);
+/**
+ * Adds the changes-requested reviews a wait printed, keeping the newest
+ * TOLD_LIMIT ids. It reads the file again under a lock, so two waits of one
+ * session that end together keep each other's ids.
+ */
+export async function addTold(stateDir: string, session: string, reviews: readonly SeenReview[], clock: Clock): Promise<void> {
+  const asked = reviews.filter((r) => r.state === "CHANGES_REQUESTED").map((r) => r.id);
+  if (asked.length === 0) return;
+  const file = toldFile(stateDir, session);
+  await withLock(`${file}.lock`, { clock, waitMs: 10_000, retryMs: 20 }, async () => {
+    const ids = [...new Set([...(await readTold(stateDir, session)), ...asked])].slice(-TOLD_LIMIT);
+    await writeFileAtomic(file, `${JSON.stringify({ version: 1, ids })}\n`);
+  });
 }
 
 function approvedOnHead(snapshot: ReviewSnapshot): boolean {
@@ -248,6 +256,15 @@ export interface WorkerPullDeps {
   readonly clock?: Clock;
 }
 
+/** The worker session this command runs in; refuses anywhere else. */
+export function waitingSession(env: WorkerPullDeps["env"]): string {
+  const session = env.KLYRO_SESSION;
+  if (env.KLYRO_ROLE !== "worker" || session === undefined || session === "") {
+    throw new Refusal("`klyro worker wait-review` runs only inside a Klyro worker session");
+  }
+  return session;
+}
+
 /**
  * The open PR of this worker's ticket: the owner's own PR from the session's
  * branch, never one another account opened to close the same ticket. The
@@ -255,10 +272,7 @@ export interface WorkerPullDeps {
  * `KLYRO_REF`, when set, must name the same ticket.
  */
 export async function workerOpenPull(deps: WorkerPullDeps, host: Pick<CodeHost, "owner" | "changesClosing">): Promise<ChangeRef> {
-  const session = deps.env.KLYRO_SESSION;
-  if (deps.env.KLYRO_ROLE !== "worker" || session === undefined || session === "") {
-    throw new Refusal("`klyro worker wait-review` runs only inside a Klyro worker session");
-  }
+  const session = waitingSession(deps.env);
   const record = await new SessionRegistry(join(deps.stateDir, "sessions.json")).get(session);
   if (record === undefined || record.role !== "worker") throw new Refusal(`Klyro has no worker on record for ${session}`);
   const ticket = parseTicketRef(record.ref);
