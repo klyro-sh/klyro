@@ -9,7 +9,8 @@ import { pluginDir } from "../src/plugin/hooks.js";
 import { changeSize, checkAdditions, MAX_ADDITIONS, readAgents, RoleError, rolesView, sessionParams } from "../src/roles.js";
 import { buildRolePlugin, rolePluginRoot } from "./role-plugin.js";
 import { MAX_ISSUED, PasskeyStore, Signer } from "../src/decisions/passkey.js";
-import { buildSessionSettings, WORKER_DENY } from "../src/sessions/sandbox.js";
+import { renderClaudeSettings } from "../src/runtimes/claude-code/settings.js";
+import { buildSecurityPolicy, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService, TRIAGE_SESSION, type TmuxHost } from "../src/sessions/service.js";
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
@@ -422,8 +423,9 @@ describe("the CLI", () => {
 
 describe("workers cannot change roles", () => {
   it("denies every `klyro role` command to a worker, and `role set` and `role prompt` to every session's guard", () => {
-    expect(WORKER_DENY).toContain("Bash(klyro role *)");
-    const deny = (buildSessionSettings({ role: "worker", stateDir: "/s", configDir: "/c", sandbox: false, failIfUnavailable: false, allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "off" }).permissions as { deny: string[] }).deny;
+    expect(WORKER_DENY).toContain("klyro role *");
+    const policy = buildSecurityPolicy({ role: "worker", stateDir: "/s", configDir: "/c", sandbox: false, failIfUnavailable: false, allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "off" });
+    const deny = (renderClaudeSettings(policy).permissions as { deny: string[] }).deny;
     expect(deny).toContain("Bash(klyro role *)");
     // Nobody's file tools may change the generated plugin copies or the additions in the config folder.
     expect(deny).toContain("Edit(//s/role-plugin/**)");

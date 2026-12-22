@@ -34,7 +34,8 @@ import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
-import { type ClerkState, ClerkStateStore, type StallEntry } from "../src/pipeline/state.js";
+import { type ClerkState, ClerkStateStore, emptyState, mergeHolds, type StallEntry } from "../src/pipeline/state.js";
+import { sampleDecision } from "./decision-fixtures.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
 import { SessionRestore } from "../src/sessions/restore.js";
@@ -343,6 +344,7 @@ async function world(
     labels: (ref: string) => gh.issue(ref).labels.filter((l) => l !== "klyro:track"),
     tracksReadBrief: (ref: string) => tracks.readBrief(parseTicketRef(ref)),
     claimHooks,
+    clerkTracks,
     clerkFail,
     clerkConfig,
     eventReads: () => eventReads,
@@ -2718,6 +2720,150 @@ describe("clerk", () => {
       expect(await w.inbox.store.list()).toEqual([]);
     });
 
+    describe("the merge question it records on a hold", () => {
+      const KEY = "o/r#2";
+      const BASE = mergeQuestionId({ ref: parseChangeRef("o/r#10"), headSha: HEAD });
+      const holdOf = async (w: Awaited<ReturnType<typeof world>>) => (await w.state.read()).heldForMerge[KEY];
+      /** A PR one clerk run away from its merge question. */
+      async function aboutToAsk(inbox = true) {
+        const w = await world({ [KEY]: ["klyro:review"] }, { readyFloor: "0" }, { inbox });
+        w.gh.addPull("o/r#10", { closes: [KEY] });
+        await w.clerk().run();
+        w.clock.advance(SETTLE_MS);
+        return w;
+      }
+      /** A decision another session posts, shaped like the clerk's merge question. */
+      const lookAlike = (id: string) =>
+        sampleDecision({ id, track: TRACK, session: "clerk", kind: "approval", ticket: KEY, pr: "o/r#10", question: "Merge o/r#10 for o/r#2?" });
+      const countWrites = (w: Awaited<ReturnType<typeof world>>) => {
+        const snapshots: ClerkState[] = [];
+        const write = w.state.write.bind(w.state);
+        w.state.write = async (state, at) => {
+          snapshots.push(structuredClone(state));
+          return write(state, at);
+        };
+        return snapshots;
+      };
+
+      it("is the id of the question it posted, saved before the label moves", async () => {
+        const w = await aboutToAsk();
+        const snapshots = countWrites(w);
+        const setStatus = w.clerkTracks.setStatus;
+        let atMove: ClerkState | undefined;
+        w.clerkTracks.setStatus = async (...args) => {
+          if (args[1] === "held") atMove = snapshots.at(-1);
+          return setStatus(...args);
+        };
+        await w.clerk().run();
+        const [asked] = await w.inbox.store.list();
+        expect(asked?.posted.id).toBe(BASE);
+        expect(atMove?.heldForMerge[KEY]).toEqual({ at: w.clock.now(), question: BASE });
+        expect((await holdOf(w))?.question).toBe(BASE);
+      });
+
+      it("changes to the new id when it asks again on a held ticket, and keeps the time", async () => {
+        const w = await heldWithQuestion();
+        const first = await holdOf(w);
+        await w.inbox.store.withdraw(BASE, "asked again");
+        w.clock.advance(60_000);
+        const snapshots = countWrites(w);
+        await w.clerk().run();
+        expect((await w.inbox.store.latest(BASE))?.posted.id).toBe(`${BASE}-2`);
+        expect(await holdOf(w)).toEqual({ at: first?.at, question: `${BASE}-2` });
+        // Saved right after the post, not only at the end of the run.
+        expect(snapshots.length).toBeGreaterThan(1);
+        expect(snapshots[0]?.heldForMerge[KEY]?.question).toBe(`${BASE}-2`);
+        // The next run reads that suffixed question back and keeps it.
+        await w.clerk().run();
+        expect(await holdOf(w)).toEqual({ at: first?.at, question: `${BASE}-2` });
+      });
+
+      it("is never a look-alike posted before it", async () => {
+        const w = await aboutToAsk();
+        await w.inbox.post(lookAlike("merge-10-other"));
+        await w.clerk().run();
+        expect(await holdOf(w)).toEqual({ at: w.clock.now(), question: BASE });
+      });
+
+      it("is left out on a new hold whose newest question has a suffix it did not create", async () => {
+        const w = await aboutToAsk();
+        await w.inbox.post(lookAlike(BASE));
+        await w.inbox.store.withdraw(BASE, "gone");
+        await w.inbox.post(lookAlike(BASE));
+        await w.clerk().run();
+        expect((await w.inbox.store.list()).map((d) => d.posted.id).sort()).toEqual([BASE, `${BASE}-2`]);
+        expect(w.labels(KEY)).toEqual(["klyro:held"]);
+        expect(await holdOf(w)).toEqual({ at: w.clock.now() });
+      });
+
+      it("stays the earlier one on a held ticket when a suffix it did not create turns up", async () => {
+        const w = await heldWithQuestion();
+        const first = await holdOf(w);
+        await w.inbox.store.withdraw(BASE, "gone");
+        await w.inbox.post(lookAlike(BASE));
+        await w.clerk().run();
+        expect((await w.inbox.store.list()).map((d) => d.posted.id).sort()).toEqual([BASE, `${BASE}-2`]);
+        expect(first?.question).toBe(BASE);
+        expect(await holdOf(w)).toEqual(first);
+      });
+
+      it("ends with its hold: a later hold records its own new question", async () => {
+        const w = await heldWithQuestion();
+        await signedMerge(w, "hold");
+        await w.clerk().run();
+        expect((await holdOf(w))?.question).toBe(BASE);
+        w.gh.issue(KEY).labels = ["klyro:review"];
+        w.clock.advance(60_000);
+        await w.clerk().run();
+        expect(w.labels(KEY)).toEqual(["klyro:held"]);
+        // A new `at`: the old entry was deleted, not updated.
+        expect(await holdOf(w)).toEqual({ at: w.clock.now(), question: `${BASE}-2` });
+      });
+
+      it("is recorded on a hold from an older clerk whose question the owner already answered Hold it", async () => {
+        const w = await heldWithQuestion();
+        await signedMerge(w, "hold");
+        await w.clerk().run();
+        const old = await w.state.read();
+        const at = old.heldForMerge[KEY]?.at ?? 0;
+        old.heldForMerge[KEY] = { at };
+        await w.state.write(old, w.clock.now());
+        await w.clerk(true).run();
+        expect(await holdOf(w)).toEqual({ at });
+        await w.clerk().run();
+        expect(await holdOf(w)).toEqual({ at, question: BASE });
+        // What the Now page reads of it.
+        expect(mergeHolds(await w.state.read())).toEqual(new Map([[KEY, { pr: "o/r#10", question: BASE }]]));
+      });
+
+      it("is not written on a dry run", async () => {
+        const w = await aboutToAsk();
+        const before = (await w.state.read()).heldForMerge;
+        const report = await w.clerk(true).run();
+        expect(report.actions).toContain("would hold o/r#2 for your merge approval");
+        expect((await w.state.read()).heldForMerge).toEqual(before);
+      });
+
+      it("adds no save while the question is unchanged", async () => {
+        const w = await heldWithQuestion();
+        const first = await holdOf(w);
+        const snapshots = countWrites(w);
+        await w.clerk().run();
+        const second = snapshots.length;
+        expect(await holdOf(w)).toEqual(first);
+        await w.clerk().run();
+        expect(snapshots.length - second).toBe(second);
+        expect(await holdOf(w)).toEqual(first);
+      });
+
+      it("is left out without an inbox", async () => {
+        const w = await aboutToAsk(false);
+        await w.clerk().run();
+        expect(w.labels(KEY)).toEqual(["klyro:held"]);
+        expect(await holdOf(w)).toEqual({ at: w.clock.now() });
+      });
+    });
+
     it("keeps merge question ids short for any repo name", () => {
       const id = mergeQuestionId({ ref: parseChangeRef(`${"o".repeat(39)}/${"r".repeat(100)}#123456`), headSha: HEAD });
       expect(id).toMatch(/^merge-123456-[0-9a-f]{10}-a{12}$/);
@@ -4099,6 +4245,30 @@ describe("ClerkStateStore", () => {
     expect(Object.keys((await store.read()).reviewSeen)).toEqual(["o/r#2"]);
   });
 
+  it("reads a merge hold an older clerk saved as a plain time, and keeps the rest of the file", async () => {
+    const dir = await tempDir();
+    await writeFile(join(dir, "clerk.json"), JSON.stringify({ version: 1, sent: { a: 1 }, approvals: { "o/r#9@h": 2 }, heldForMerge: { "o/r#4": 123 } }));
+    const back = await new ClerkStateStore(join(dir, "clerk.json")).read();
+    expect(back).toEqual({ ...emptyState(), sent: { a: 1 }, approvals: { "o/r#9@h": 2 }, heldForMerge: { "o/r#4": { at: 123 } } });
+  });
+
+  it("gives the Now page each hold's PR and question, and only what is recorded", () => {
+    const pull = { pr: "o/r#9", head: "h", approved: true, changesRequested: false };
+    const ticket = { track: "o/r#1", status: "held", closed: false, ciPending: false };
+    const state = { ...emptyState(), heldForMerge: { "O/r#4": { at: 1, question: "merge-4" }, "o/r#5": { at: 1 } }, tickets: { "O/r#4": { ...ticket, pull }, "o/r#5": ticket, "o/r#6": { ...ticket, pull } } };
+    expect(mergeHolds(state)).toEqual(new Map([["o/r#4", { pr: "o/r#9", question: "merge-4" }], ["o/r#5", {}]]));
+  });
+
+  it("round-trips a merge hold with its question, and starts over on a hold with an unknown key", async () => {
+    const dir = await tempDir();
+    const store = new ClerkStateStore(join(dir, "clerk.json"));
+    const heldForMerge = { "o/r#4": { at: 5, question: "merge-x" } };
+    await store.write({ ...emptyState(), heldForMerge }, 10);
+    expect((await store.read()).heldForMerge).toEqual(heldForMerge);
+    await writeFile(join(dir, "clerk.json"), JSON.stringify({ version: 1, sent: { a: 1 }, heldForMerge: { "o/r#4": { at: 5, extra: true } } }));
+    expect(await store.read()).toEqual(emptyState());
+  });
+
   it("loads a state file saved before reviewSeen existed", async () => {
     const dir = await tempDir();
     await writeFile(join(dir, "clerk.json"), JSON.stringify({ version: 1, sent: { a: 1 } }));
@@ -5162,7 +5332,7 @@ describe("the budget guard", () => {
       await w.clerk().run();
       expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
       const held = await w.state.read();
-      held.heldForMerge["o/r#2"] = w.clock.now();
+      held.heldForMerge["o/r#2"] = { at: w.clock.now() };
       await w.state.write(held, w.clock.now());
       w.gh.issue("o/r#2").labels = ["klyro:held"];
       pull.state = "CLOSED";
