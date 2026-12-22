@@ -401,7 +401,12 @@ function queryOf(init: RequestInit | undefined): [string, Record<string, unknown
 
 /** GitHub's answer as the owner `Owner`, with `nodes` closing the ticket. */
 function linkedAnswer(nodes: ReturnType<typeof pullNode>[], query: string, vars: Record<string, unknown>): unknown {
-  if (query.includes("KlyroLinkedChanges")) return { viewer: { login: "Owner" }, t0: { issue: { closedByPullRequestsReferences: { nodes } } } };
+  if (query.includes("KlyroLinkedChanges")) {
+    // The name the query itself gives the ticket's repository.
+    const alias = /(\w+): repository\(/.exec(query)?.[1];
+    if (alias === undefined) throw new Error(`no aliased repository in the query: ${query}`);
+    return { viewer: { login: "Owner" }, [alias]: { issue: { closedByPullRequestsReferences: { nodes } } } };
+  }
   if (query.includes("KlyroPullDetails")) return { repository: { pullRequest: nodes.find((n) => n.number === vars.number) ?? null } };
   return { viewer: { login: "Owner" }, rateLimit: { remaining: 1, limit: 1, resetAt: "" } };
 }
