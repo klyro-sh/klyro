@@ -56,7 +56,7 @@ export class GitHubCodeHost implements CodeHost {
     return (await fetchViewer(this.client)).login;
   }
 
-  changesClosing(ticket: TicketRef, options?: { checksApp?: number | null; listed?: readonly ListedChange[] }): Promise<LinkedPull[]> {
+  changesClosing(ticket: TicketRef, options?: { checksApp?: number | null }): Promise<LinkedPull[]> {
     return fetchLinkedPulls(this.client, ticket, options);
   }
 

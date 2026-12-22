@@ -190,10 +190,9 @@ async function world(
       sessions: sessionHost,
       events,
       pulls: {
-        list: (tickets) => fetchLinkedChanges(client, tickets),
-        linked: async (t, listed) => {
+        linked: async (t) => {
           if (clerkFail.linked !== undefined) throw clerkFail.linked;
-          return fetchLinkedPulls(client, t, { ...(options.checksApp !== undefined ? { checksApp: options.checksApp } : {}), ...(listed !== undefined ? { listed } : {}) });
+          return fetchLinkedPulls(client, t, options.checksApp !== undefined ? { checksApp: options.checksApp } : {});
         },
         merge: async (p, sha) => {
           if (clerkFail.merge !== undefined) throw clerkFail.merge;
@@ -5427,11 +5426,9 @@ function listedTickets(gh: FakeGitHub): unknown[] {
 }
 
 describe("the clerk's PR reads", () => {
-  const reads = (gh: FakeGitHub, operation: string) => gh.requests.filter((r) => r.operation === operation);
-
-  it("lists all tickets' PRs in one request and reads in full only the open ones", async () => {
+  it("lists each ticket's PRs at its turn and reads in full only the open ones", async () => {
     const w = await world(
-      { "o/r#2": ["klyro:review"], "o/r#3": ["klyro:working"], "o/r#4": ["klyro:review"], "o/r#5": ["klyro:review"], "o/r#6": ["klyro:ready"] },
+      { "o/r#2": ["klyro:review"], "o/r#3": ["klyro:working"], "o/r#4": ["klyro:review"], "o/r#5": ["klyro:review"] },
       { readyFloor: "0" },
     );
     w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "PENDING" });
@@ -5439,47 +5436,29 @@ describe("the clerk's PR reads", () => {
     w.gh.addPull("o/r#12", { closes: ["o/r#5"], state: "MERGED" });
     w.gh.requests.length = 0;
     await w.clerk().run();
-    expect(reads(w.gh, "KlyroLinkedChanges")).toHaveLength(1);
-    expect(reads(w.gh, "KlyroPullDetails").map((r) => r.variables?.number)).toEqual([10]);
-    const { tickets } = await w.state.read();
-    expect(tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+    const reads = w.gh.requests.filter((r) => r.operation === "KlyroLinkedChanges" || r.operation === "KlyroPullDetails").map((r) => r.operation);
+    expect(reads).toEqual(["KlyroLinkedChanges", "KlyroPullDetails", "KlyroLinkedChanges", "KlyroLinkedChanges", "KlyroLinkedChanges"]);
+    expect(listedTickets(w.gh)).toEqual([2, 3, 4, 5]);
+    expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
     expect(w.gh.issue("o/r#5").labels).toEqual(["klyro:done"]);
   });
 
-  it("lists a ticket again on its own when the shared list could not read it", async () => {
-    const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:review"] }, { readyFloor: "0" });
-    w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "PENDING" });
-    w.gh.addPull("o/r#11", { closes: ["o/r#3"], checks: "PENDING" });
-    w.gh.failBatched.set("o/r#3", "Something went wrong");
-    w.gh.requests.length = 0;
-    const report = await w.clerk().run();
-    expect(listedTickets(w.gh)).toEqual([2, 3, 3]);
-    expect(report.notes).toContain("o/r#3: Something went wrong");
-    expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
-  });
-
-  it("merges on the live read of the PR, not on the list", async () => {
+  it("takes an open PR's state and head from its own read when they changed since the list", async () => {
     const gh = new FakeGitHub();
     gh.addIssue("o/r#2");
-    gh.addIssue("o/r#3");
     const pull = gh.addPull("o/r#10", { closes: ["o/r#2"] });
-    const client = createGitHubClient({ token: "t", fetch: gh.fetch, throttle: false });
-    const ticket = parseTicketRef("o/r#2");
-    const [list] = await fetchLinkedChanges(client, [ticket]);
-    if (list?.status !== "fulfilled") throw new Error("not listed");
-    const read = async () => fetchLinkedPulls(client, ticket, { listed: list.value });
-
-    pull.headRefOid = "e".repeat(40);
+    let change = () => {};
+    const fetch: typeof gh.fetch = async (input, init) => {
+      const response = await gh.fetch(input, init);
+      if (gh.requests.at(-1)?.operation === "KlyroLinkedChanges") change();
+      return response;
+    };
+    const client = createGitHubClient({ token: "t", fetch, throttle: false });
+    const read = async () => fetchLinkedPulls(client, parseTicketRef("o/r#2"));
+    change = () => { pull.headRefOid = "e".repeat(40); };
     expect(await read()).toMatchObject([{ state: "open", headSha: "e".repeat(40), approvedAtHead: false }]);
-    pull.state = "MERGED";
+    change = () => { pull.state = "MERGED"; };
     expect((await read()).map((p) => p.state)).toEqual(["merged"]);
-    // Its body now closes another ticket: it no longer speaks for this one.
-    pull.state = "OPEN";
-    pull.closes = ["o/r#3"];
-    expect(await read()).toEqual([]);
-    // One that closes several is kept: the clerk never merges it, and says so.
-    pull.closes = ["o/r#3", "o/r#2"];
-    expect(await read()).toMatchObject([{ closesCount: 2 }]);
   });
 });
 

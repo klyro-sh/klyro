@@ -494,9 +494,8 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     pulls: {
       // Only the clerk reads check runs, and only from the owner's own App.
       // Each successful read is kept a short while for the worker's own reads (src/github/linked-cache.ts); a dry run writes nothing.
-      list: (tickets) => readByProvider(tickets, (refs, first) => codeHostFor(hosts, first).changesClosingEach(refs)),
-      linked: async (ticket, listed) => {
-        const pulls = await codeHostFor(hosts, ticket).changesClosing(ticket, { checksApp: config.github.checksApp.id, ...(listed !== undefined ? { listed } : {}) });
+      linked: async (ticket) => {
+        const pulls = await codeHostFor(hosts, ticket).changesClosing(ticket, { checksApp: config.github.checksApp.id });
         if (options.dryRun !== true) await putLinked(deps.paths.cacheDir, ticket, pulls, clock.now());
         return pulls;
       },

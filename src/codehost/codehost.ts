@@ -93,7 +93,7 @@ export interface LinkedPull {
    * commit, and no such reviewer's newest verdict asks for changes.
    */
   readonly approvedAtHead: boolean;
-  /** How many issues this PR closes on merge. */
+  /** How many issues this PR closes on merge; 0 on a closed or merged one, where it is not read. */
   readonly closesCount: number;
   readonly mergedAt?: string;
   /** GitHub login of the PR's author. */
@@ -243,11 +243,9 @@ export interface CodeHost {
   /**
    * Changes that close the ticket on merge, open ones first; with checksApp,
    * that App's check runs on each open one's head. Only an open change's
-   * checks, reviews and threads are read, live; a closed or merged one's are
-   * empty. `listed` is this ticket's result of `changesClosingEach`, when the
-   * caller has it, and saves the list read.
+   * checks, reviews and threads are read; a closed or merged one's are empty.
    */
-  changesClosing(ticket: TicketRef, options?: { checksApp?: number | null; listed?: readonly ListedChange[] }): Promise<LinkedPull[]>;
+  changesClosing(ticket: TicketRef, options?: { checksApp?: number | null }): Promise<LinkedPull[]>;
   /** The changes `changesClosing` would list, for many tickets in few requests: one result per ticket, in order. Never rejects. */
   changesClosingEach(tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<ListedChange[]>>>;
   readChange(change: ChangeRef): Promise<ChangeRead>;

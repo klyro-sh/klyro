@@ -1,8 +1,8 @@
-import { type ChangeRef, formatChangeRef, formatTicketRef, sameTicket, type TicketRef } from "../refs.js";
+import { type ChangeRef, formatChangeRef, formatTicketRef, type TicketRef } from "../refs.js";
 import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
 import { type GqlRollup, ROLLUP_CONTEXTS_FIELDS, rollupChecks } from "./rollup.js";
-import { changeFromParts, githubParts, refFromNameWithOwner, ticketFromParts } from "./refs.js";
+import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import type { ChangeRead, CheckRunSummary, CommitStatus, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 
@@ -38,7 +38,7 @@ query KlyroPullDetails($owner: String!, $repo: String!, $number: Int!, $withChec
           totalCount
           nodes { app { databaseId } checkRuns(first: ${CHECK_RUNS_PER_SUITE}, filterBy: {checkType: LATEST}) { totalCount nodes { databaseId name status conclusion } } }
         } } } }
-      closingIssuesReferences(first: 1) { totalCount nodes { number repository { nameWithOwner } } }
+      closingIssuesReferences(first: 1) { totalCount }
       latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { id submittedAt state author { __typename login } commit { oid } } }
       reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { author { __typename login } } } } }
     }
@@ -69,7 +69,7 @@ interface GqlPull {
       };
     } | null> | null;
   };
-  closingIssuesReferences: { totalCount: number; nodes?: Array<{ number: number; repository: { nameWithOwner: string } } | null> | null } | null;
+  closingIssuesReferences: { totalCount: number } | null;
   latestOpinionatedReviews: {
     nodes: Array<{
       id?: string | null;
@@ -100,32 +100,21 @@ interface GqlCheckSuite {
  * Every pull request that closes `ticket` on merge, open ones first. With
  * `checksApp`, each open one also carries that App's check runs on its head.
  *
- * Lists them first (`listed`, when the caller already has the list), then
- * reads each open one live, in one request each: its state, head, reviews and
- * checks all come from that read. A closed or merged one keeps what the list
- * says, with nothing said of its checks and reviews.
+ * Lists them first, then reads each open one in one request each: its state,
+ * head, reviews and checks all come from that read. A closed or merged one
+ * keeps what the list says, with nothing said of its checks and reviews.
  */
 export async function fetchLinkedPulls(
   client: GitHubClient,
   ticket: TicketRef,
-  options: { checksApp?: number | null; listed?: readonly ListedChange[] } = {},
+  options: { checksApp?: number | null } = {},
 ): Promise<LinkedPull[]> {
-  let { listed } = options;
-  if (listed === undefined) {
-    const [result] = await fetchLinkedChanges(client, [ticket]);
-    if (result === undefined) throw new Error(`${formatTicketRef(ticket)} was not read`);
-    if (result.status === "rejected") throw result.reason;
-    listed = result.value;
-  }
+  const [listed] = await fetchLinkedChanges(client, [ticket]);
+  if (listed === undefined) throw new Error(`${formatTicketRef(ticket)} was not read`);
+  if (listed.status === "rejected") throw listed.reason;
   const pulls: LinkedPull[] = [];
-  for (const change of listed) {
-    if (change.state !== "open") {
-      pulls.push(finishedPull(change));
-      continue;
-    }
-    const node = await fetchPullDetails(client, change.ref, options.checksApp);
-    // Its body was edited since the list: it closes another ticket now.
-    if (!closesAnother(node, ticket)) pulls.push(toPull(node));
+  for (const change of listed.value) {
+    pulls.push(change.state === "open" ? toPull(await fetchPullDetails(client, change.ref, options.checksApp)) : finishedPull(change));
   }
   return pulls.sort(openFirst);
 }
@@ -140,14 +129,6 @@ async function fetchPullDetails(client: GitHubClient, pull: ChangeRef, app: numb
   const node = data.repository?.pullRequest;
   if (node === null || node === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pull)}`);
   return node;
-}
-
-/** Whether the one ticket the pull request closes is not `ticket`. A pull request that closes several never merges, so it is kept. */
-function closesAnother(node: GqlPull, ticket: TicketRef): boolean {
-  const closes = node.closingIssuesReferences;
-  const [only] = closes?.nodes ?? [];
-  if (closes?.totalCount !== 1 || only === null || only === undefined) return false;
-  return !sameTicket(ticketFromParts(refFromNameWithOwner(only.repository.nameWithOwner, only.number)), ticket);
 }
 
 /** A closed or merged pull request as the list gives it. Nothing merges or is gated on it, so its checks and reviews are not read. */

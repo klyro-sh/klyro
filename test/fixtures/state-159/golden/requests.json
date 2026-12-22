@@ -42,13 +42,7 @@
     "variables": {
       "owner0": "Zed",
       "repo0": "App",
-      "number0": 10,
-      "owner1": "Zed",
-      "repo1": "App",
-      "number1": 12,
-      "owner2": "Zed",
-      "repo2": "App",
-      "number2": 13
+      "number0": 10
     }
   },
   {
@@ -78,6 +72,16 @@
   {
     "method": "POST",
     "path": "/graphql",
+    "operation": "KlyroLinkedChanges",
+    "variables": {
+      "owner0": "Zed",
+      "repo0": "App",
+      "number0": 12
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
     "operation": "KlyroPullDetails",
     "variables": {
       "owner": "Zed",
@@ -92,6 +96,16 @@
     "path": "/repos/Zed/App/actions/workflows/ci.yml/runs",
     "authorization": "token t",
     "query": "?head_sha=cccccccccccccccccccccccccccccccccccccccc&per_page=5"
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedChanges",
+    "variables": {
+      "owner0": "Zed",
+      "repo0": "App",
+      "number0": 13
+    }
   },
   {
     "method": "POST",
@@ -128,13 +142,7 @@
     "variables": {
       "owner0": "Zed",
       "repo0": "App",
-      "number0": 10,
-      "owner1": "Zed",
-      "repo1": "App",
-      "number1": 12,
-      "owner2": "Zed",
-      "repo2": "App",
-      "number2": 13
+      "number0": 10
     }
   },
   {
@@ -302,6 +310,16 @@
   {
     "method": "POST",
     "path": "/graphql",
+    "operation": "KlyroLinkedChanges",
+    "variables": {
+      "owner0": "Zed",
+      "repo0": "App",
+      "number0": 12
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
     "operation": "KlyroPullDetails",
     "variables": {
       "owner": "Zed",
@@ -309,6 +327,16 @@
       "number": 22,
       "withChecks": false,
       "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedChanges",
+    "variables": {
+      "owner0": "Zed",
+      "repo0": "App",
+      "number0": 13
     }
   },
   {
@@ -386,10 +414,7 @@
     "variables": {
       "owner0": "Zed",
       "repo0": "App",
-      "number0": 12,
-      "owner1": "Zed",
-      "repo1": "App",
-      "number1": 13
+      "number0": 12
     }
   },
   {
@@ -402,6 +427,16 @@
       "number": 22,
       "withChecks": false,
       "checksApp": null
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/graphql",
+    "operation": "KlyroLinkedChanges",
+    "variables": {
+      "owner0": "Zed",
+      "repo0": "App",
+      "number0": 13
     }
   },
   {

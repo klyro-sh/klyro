@@ -491,7 +491,7 @@ export class FakeGitHub {
           },
         ],
       },
-      closingIssuesReferences: { totalCount: p.closes.length, nodes: p.closes.slice(0, 1).map((ref) => ({ number: Number(ref.split("#")[1]), repository: { nameWithOwner: ref.split("#")[0] } })) },
+      closingIssuesReferences: { totalCount: p.closes.length },
       latestOpinionatedReviews: {
         nodes: p.reviews
           // GitHub drops reviewers without write access when writersOnly is set.
