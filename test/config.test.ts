@@ -5,6 +5,7 @@ import {
   ConfigError,
   GATE_NAMES,
   gateLooser,
+  GLOBAL_GATE_NAMES,
   getConfigValue,
   loadConfig,
   parseConfig,
@@ -349,8 +350,8 @@ describe("config", () => {
 describe("gates", () => {
   it("default to what the track switches default to", () => {
     const { gates } = parseConfig({});
-    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true });
-    expect(Object.keys(gates).sort()).toEqual([...GATE_NAMES].sort());
+    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask" });
+    expect(Object.keys(gates).sort()).toEqual([...GATE_NAMES, ...GLOBAL_GATE_NAMES].sort());
     for (const name of GATE_NAMES) {
       expect(gates[name], name).toBe(DEFAULT_SWITCHES[name]);
       expect(gateLooser(name, gates[name]), name).toBe(false);
@@ -362,6 +363,13 @@ describe("gates", () => {
     expect(setConfigValue({}, "gates.autoMerge", "true")).toEqual({ gates: { autoMerge: true } });
     expect(() => setConfigValue({}, "gates.autoMerge", "yes")).toThrow(ConfigError);
     expect(() => setConfigValue({}, "gates.other", "true")).toThrow(ConfigError);
+  });
+
+  it("accept results only as ask or auto, and only auto is looser", () => {
+    expect(setConfigValue({}, "gates.acceptResults", "auto")).toEqual({ gates: { acceptResults: "auto" } });
+    expect(() => setConfigValue({}, "gates.acceptResults", "yes")).toThrow(ConfigError);
+    expect(gateLooser("acceptResults", "auto")).toBe(true);
+    expect(gateLooser("acceptResults", "ask")).toBe(false);
   });
 });
 

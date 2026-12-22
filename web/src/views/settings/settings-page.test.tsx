@@ -154,6 +154,21 @@ describe("Settings rows", () => {
     expect(document.body.textContent).not.toContain("looser than default");
   });
 
+  it("marks gates.acceptResults under All settings when it is auto, and not when it is ask", async () => {
+    const field: ConfigField = { key: "gates.acceptResults", group: "gates", type: "enum", nullable: false, choices: ["ask", "auto"], value: '"auto"', default: '"ask"', set: true, signed: true };
+    const show = async (shown: ConfigField) => {
+      at("/settings?section=advanced");
+      routes["GET /api/settings"] = settingsView;
+      routes["GET /api/admin/config"] = { ...configView(), fields: [...configView().fields, shown] };
+      render(<App />);
+      return (await screen.findByLabelText(/^gates\.acceptResults/)).closest(".row") as HTMLElement;
+    };
+    expect(within(await show({ ...field, looser: true })).getByText("looser than default")).toBeTruthy();
+    cleanup();
+    await show({ ...field, value: '"ask"' });
+    expect(document.body.textContent).not.toContain("looser than default");
+  });
+
   it("shows why a value is refused, offers no Save, and sends nothing", async () => {
     at("/settings");
     routes["GET /api/settings"] = settingsView;

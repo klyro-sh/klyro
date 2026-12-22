@@ -239,4 +239,11 @@ describe("settings help catalogue", () => {
     expect(await badSources(withEntry("timeZone", { ...entry("timeZone"), source: "src/nope.ts" }))).toEqual(["timeZone: source src/nope.ts does not exist"]);
     expect(await badSources(withEntry("timeZone", { ...entry("timeZone"), source: "test/helpers.ts" }))).toEqual(["timeZone: source test/helpers.ts is not a file under src/"]);
   });
+
+  it("says what gates.acceptResults gives up before it is changed", () => {
+    expect(SETTINGS_HELP["gates.acceptResults"]).toMatchObject({ risk: "high", takesEffect: "now", related: ["gates.autoMerge", "gates.requireSignature"] });
+    expect(SETTINGS_HELP["gates.acceptResults"]?.confirm).toEqual({
+      text: "With auto, Klyro closes a ships: none ticket when its result marks every acceptance item PASS, without asking you. The result is posted under your login (a worker's report posts there too), and Klyro does not read it against the brief. Change it?",
+    });
+  });
 });

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ConfigError, GATE_NAMES, gateLooser, type GateName, type KlyroConfig, loadConfig, parseConfig, providersInUse } from "./config.js";
+import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse } from "./config.js";
 import { formatTicketRef, type ProviderId } from "./refs.js";
 import { type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import type { Runner } from "./exec.js";
@@ -629,6 +629,7 @@ async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Pr
   const onOff = (name: GateName, value: boolean) => `${name} is ${value ? "on" : "off"}`;
   const gates = config?.gates;
   const looser = gates === undefined ? [] : GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${onOff(name, gates[name])}`);
+  if (gates !== undefined) looser.push(...GLOBAL_GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${name} is ${gates[name]}`));
   for (const entry of await trackRegistry(deps.paths).list()) {
     // A gate the track only inherits is already named as gates.<name>.
     const own = looserGates(entry).filter((gate) => gate.from === "track");

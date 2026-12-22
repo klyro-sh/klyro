@@ -55,7 +55,7 @@ export const EVENT_TYPES = [
   "result-blocked",
   /** The clerk trusted a worker folder under the owner's standing approval for its repository; nothing to do. */
   "repo-trust-used",
-  /** A gate the owner loosened (`autoMerge` on, `requireSignature` off) let a merge or an answer go ahead without asking; nothing to do. */
+  /** A gate the owner loosened (`autoMerge` on, `requireSignature` off, `gates.acceptResults` at `auto`) let a merge, an answer or a `ships: none` result go ahead without asking; nothing to do. */
   "gate-skipped",
   /** The stall watchdog found a worker idle on a review that asks for changes, or with a line typed and not sent; once per cause and head. */
   "stall",

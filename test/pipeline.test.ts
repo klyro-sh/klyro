@@ -207,9 +207,13 @@ async function world(
   /** The owner's config the clerk reads each run: `sensitivePaths`. */
   const clerkConfig = { sensitivePaths: [] as string[] };
   /** Failures the clerk's own brief and PR body reads hit, so a test can break one without the runner's reads. */
-  const clerkFail = { comment: undefined as Error | undefined, merge: undefined as Error | undefined, readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, close: undefined as Error | undefined, linked: undefined as Error | undefined };
+  const clerkFail = { commentTicket: undefined as Error | "missing" | undefined, comment: undefined as Error | undefined, merge: undefined as Error | undefined, readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, close: undefined as Error | undefined, linked: undefined as Error | undefined };
   /** Each comment the clerk posted on a PR, as [pr, body]. */
   const comments: Array<[string, string]> = [];
+  /** Each comment the clerk posted on a ticket, as [ticket, body]. */
+  const ticketComments: Array<[string, string]> = [];
+  /** Runs right before the clerk closes a ticket. */
+  const closeHooks = { before: undefined as (() => Promise<void>) | undefined };
   /** Runs right before and right after GitHub merges a PR; `after` throwing is a merge whose reply was lost. */
   const mergeHooks = { before: undefined as (() => Promise<void>) | undefined, after: undefined as (() => void) | undefined };
   const clerkTracks = {
@@ -249,7 +253,16 @@ async function world(
           if (clerkFail.comment !== undefined) throw clerkFail.comment;
           comments.push([formatChangeRef(p), body]);
         },
+        ...(clerkFail.commentTicket === "missing"
+          ? {}
+          : {
+              commentTicket: async (r: TicketRef, body: string) => {
+                if (clerkFail.commentTicket instanceof Error) throw clerkFail.commentTicket;
+                ticketComments.push([formatTicketRef(r), body]);
+              },
+            }),
         closeIssue: async (r) => {
+          await closeHooks.before?.();
           if (clerkFail.close !== undefined) throw clerkFail.close;
           return closeIssue(client, r);
         },
@@ -267,6 +280,8 @@ async function world(
       },
       state,
       sensitivePaths: clerkConfig.sensitivePaths,
+      // Only when the test's gates name it, so a clerk without it is the one every other test runs.
+      ...(options.gates?.acceptResults !== undefined ? { gates: { acceptResults: gates.acceptResults } } : {}),
       stateDir: dir,
       clock,
       dryRun,
@@ -400,6 +415,8 @@ async function world(
     clerkTracks,
     clerkFail,
     comments,
+    ticketComments,
+    closeHooks,
     mergeHooks,
     clerkConfig,
     eventReads: () => eventReads,
@@ -6458,5 +6475,340 @@ describe("the budget guard", () => {
       expect(report.notes.some((n) => n.includes("read only tickets with an open PR"))).toBe(true);
       expect(await marks(w.dir)).toEqual([]);
     });
+  });
+});
+
+describe("gates.acceptResults", () => {
+  const T = "o/r#2";
+  const DAY = 24 * 60 * 60_000;
+  const SHIPS = { ...BRIEF, ships: "none" as const };
+  const LIST = `## Acceptance\n- PASS 1: ${BRIEF.acceptance[0]}\n`;
+  const REASON = `${T}'s result was accepted under gates.acceptResults`;
+  const reviewed = (brief: typeof BRIEF, ref = T) => withBrief("", brief, briefHash(brief, parseTicketRef(ref)));
+
+  interface Options {
+    readonly brief?: string;
+    readonly result?: string | null;
+    readonly gate?: "ask" | "auto";
+    readonly tickets?: Record<string, string[]>;
+  }
+
+  /** Ticket o/r#2 in review with a reviewed ships: none brief and a result whose list passes. */
+  async function auto(options: Options = {}) {
+    const w = await world(options.tickets ?? { [T]: ["klyro:review"] }, { readyFloor: "0", requireSignature: "false" }, { inbox: true, gates: { acceptResults: options.gate ?? "auto" } });
+    w.gh.issue(T).body = options.brief ?? reviewed(SHIPS);
+    const comment = options.result === null ? undefined : w.gh.addComment(T, options.result ?? `${RESULT_MARKER}\nSECRET-MARKER\n\n${LIST}`);
+    const id = comment?.id ?? 0;
+    const key = `gate-skipped:acceptresults:${T}:${id}`;
+    const line =
+      `Klyro: accepted result ${id} without owner approval: \`gates.acceptResults\` is auto. Klyro checked that the brief says ships: none and was reviewed as it stands with no risk: line, ` +
+      "that this result comment is posted under your login (a worker's report posts there too) and marks every acceptance item PASS, and that no PR is linked; it did not read the result against the brief.";
+    const event = { type: "gate-skipped", ticket: T, detail: `${T}: result ${id} accepted without owner approval: \`gates.acceptResults\` is auto.` };
+    const questions = async () => (await w.inbox.store.list()).filter((d) => d.posted.id.startsWith("accept-"));
+    const typed = async (type: string) => (await w.log()).filter((e) => e.type === type);
+    const saved = async () => JSON.parse(await readFile(join(w.dir, "clerk.json"), "utf8")) as ClerkState;
+    const reopen = () => {
+      w.gh.issue(T).state = "OPEN";
+      w.gh.issue(T).labels = ["klyro:review"];
+    };
+    /** One more clerk run, a minute later. */
+    const next = async () => {
+      w.clock.advance(60_000);
+      return w.clerk().run();
+    };
+    const open = () => {
+      expect(w.gh.issue(T).state).toBe("OPEN");
+      expect(w.labels(T)).toEqual(["klyro:review"]);
+    };
+    const done = () => {
+      expect(w.gh.issue(T).state).toBe("CLOSED");
+      expect(w.labels(T)).toEqual(["klyro:done"]);
+    };
+    /** Nothing was accepted under the gate: no comment, event or key. */
+    const noAccept = async () => {
+      open();
+      expect(w.ticketComments).toEqual([]);
+      // An unsigned answer leaves a gate-skipped event of its own.
+      expect((await typed("gate-skipped")).filter((e) => e.detail.includes("gates.acceptResults"))).toEqual([]);
+      const state = await saved();
+      expect(state.outbox).toEqual([]);
+      expect(Object.keys(state.sent).filter((k) => k.startsWith("gate-skipped:acceptresults:"))).toEqual([]);
+    };
+    return { ...w, comment, key, line, event, questions, typed, saved, reopen, next, open, done, noAccept };
+  }
+
+  /** A question the clerk posted while the gate was still ask; the gate is then auto. */
+  async function asked() {
+    const w = await auto({ gate: "ask" });
+    await w.clerk().run();
+    const [question] = await w.questions();
+    w.gates.acceptResults = "auto";
+    return { ...w, id: question?.posted.id ?? "" };
+  }
+
+  it("accepts a result that passes, with its record saved before the close, and writes each event once", async () => {
+    const w = await auto();
+    let atClose: ClerkState | undefined;
+    w.closeHooks.before = async () => {
+      atClose = await w.saved();
+    };
+    const report = await w.clerk().run();
+    expect(await w.questions()).toEqual([]);
+    expect(w.ticketComments).toEqual([[T, w.line]]);
+    w.done();
+    expect(await w.typed("result-accepted")).toMatchObject([{ ticket: T, detail: `${T}'s result was accepted under \`gates.acceptResults\`; ${T} is done` }]);
+    expect(report.actions).toEqual([`close ${T} (accepted under gates.acceptResults)`, `move ${T} to done`]);
+    const outbox = [{ track: TRACK, event: w.event }];
+    expect(atClose?.sent[w.key]).toBe(w.clock.now());
+    expect(atClose?.outbox).toEqual(outbox);
+    expect((await w.saved()).outbox).toEqual(outbox);
+    expect(await w.typed("gate-skipped")).toEqual([]);
+
+    await w.next();
+    expect(await w.typed("gate-skipped")).toMatchObject([w.event]);
+    const events = await w.log();
+    await w.next();
+    expect(await w.log()).toEqual(events);
+    expect(w.ticketComments).toHaveLength(1);
+  });
+
+  it("writes the event exactly once when the clerk stops right after the record was saved", async () => {
+    const w = await auto();
+    const file = join(w.dir, "clerk.json");
+    let atClose = "";
+    w.closeHooks.before = async () => {
+      atClose = await readFile(file, "utf8");
+      throw new Error("stopped");
+    };
+    await w.clerk().run();
+    await writeFile(file, atClose);
+    w.closeHooks.before = undefined;
+    await w.next();
+    await w.next();
+    expect(await w.typed("gate-skipped")).toMatchObject([w.event]);
+  });
+
+  it.each([
+    ["no section", "Found it.", "the result has no ## Acceptance section"],
+    ["an item missing", "## Acceptance\n", "item 1 is missing"],
+    ["an item that does not match", "## Acceptance\n- PASS 1: something else\n", "item 1 does not match the brief's text"],
+    ["an item marked FAIL", LIST.replace("PASS", "FAIL"), "item 1 is marked FAIL"],
+  ])("asks, and says why, when the list has %s", async (_, text, problem) => {
+    const w = await auto({ result: `${RESULT_MARKER}\n${text}` });
+    await w.clerk().run();
+    const [question, ...more] = await w.questions();
+    expect(more).toEqual([]);
+    expect(question?.posted.evidence).toContainEqual({ fact: `gates.acceptResults is auto, but the result's acceptance list did not pass: ${problem}`, source: w.comment?.url });
+    await w.noAccept();
+  });
+
+  it.each([
+    ["has a risk: line", reviewed({ ...SHIPS, risk: "medium" })],
+    ["was never reviewed", withBrief("", SHIPS)],
+    ["changed since its review", withBrief("", SHIPS, "0".repeat(64))],
+  ])("asks when the brief %s", async (_, brief) => {
+    const w = await auto({ brief });
+    await w.clerk().run();
+    const [question, ...more] = await w.questions();
+    expect(more).toEqual([]);
+    expect(JSON.stringify(question)).not.toContain("gates.acceptResults");
+    await w.noAccept();
+  });
+
+  it("neither asks nor accepts with an untrusted brief, a linked PR or no result", async () => {
+    const untrusted = await auto();
+    untrusted.gh.issue(T).lastEditedBy = "mallory";
+    const linked = await auto();
+    linked.gh.addPull("o/r#10", { closes: [T], state: "CLOSED" });
+    for (const w of [untrusted, linked, await auto({ result: null })]) {
+      await w.clerk().run();
+      expect(await w.questions()).toEqual([]);
+      expect(await w.typed("result-blocked")).toHaveLength(1);
+      await w.noAccept();
+    }
+  });
+
+  it("asks again about a result the owner held before", async () => {
+    const w = await asked();
+    await w.inbox.answer(w.id, { chosen: "hold", by: "cli" });
+    await w.next();
+    expect(w.labels(T)).toEqual(["klyro:held"]);
+    w.reopen();
+    await w.next();
+    expect((await w.inbox.store.get(`${w.id}-2`)).status).toBe("open");
+    await w.noAccept();
+  });
+
+  it("asks about a reopened ticket with the same result, and leaves it alone once closed by hand", async () => {
+    const w = await auto();
+    await w.clerk().run();
+    w.reopen();
+    await w.next();
+    w.open();
+    expect((await w.questions()).map((d) => d.status)).toEqual(["open"]);
+    w.gh.issue(T).state = "CLOSED";
+    await w.next();
+    await w.next();
+    expect(w.labels(T)).toEqual(["klyro:review"]);
+    expect(w.ticketComments).toHaveLength(1);
+    expect(await w.typed("gate-skipped")).toHaveLength(1);
+  });
+
+  it.each([false, true])("asks about a reopened ticket 31 days later too (question already open: %s)", async (open) => {
+    const w = await auto();
+    await w.clerk().run();
+    w.reopen();
+    if (open) await w.next();
+    const state = await w.saved();
+    state.sent["other:key"] = w.clock.now();
+    await writeFile(join(w.dir, "clerk.json"), JSON.stringify(state));
+    w.clock.advance(31 * DAY);
+    await w.next();
+    await w.next();
+    w.open();
+    expect((await w.questions()).map((d) => d.status)).toEqual(["open"]);
+    expect(w.ticketComments).toHaveLength(1);
+    expect(await w.typed("gate-skipped")).toHaveLength(1);
+    const { sent } = await w.saved();
+    expect(sent).toHaveProperty([w.key]);
+    expect(sent).not.toHaveProperty(["other:key"]);
+  });
+
+  it("withdraws a question asked before the switch, and accepts", async () => {
+    const w = await asked();
+    await w.next();
+    expect(await w.inbox.store.get(w.id)).toMatchObject({ status: "withdrawn", withdrawn: { reason: REASON } });
+    w.done();
+    expect(w.ticketComments).toEqual([[T, w.line]]);
+  });
+
+  it("leaves an unsigned answer to the owner", async () => {
+    const w = await asked();
+    await w.registry.setSwitch(parseTicketRef(TRACK), "requireSignature", "true");
+    await w.inbox.store.answer(w.id, { chosen: "accept", note: "", by: "page" });
+    const report = await w.next();
+    expect(report.notes).toContain(`${T}: the answer to ${w.id} is not signed (no signature); answer it again on the inbox page`);
+    await w.noAccept();
+  });
+
+  it("keeps an answer the owner gives while the clerk withdraws the question", async () => {
+    const w = await asked();
+    const withdraw = w.inbox.store.withdraw.bind(w.inbox.store);
+    vi.spyOn(w.inbox.store, "withdraw").mockImplementationOnce(async (...args) => {
+      await w.inbox.store.answer(w.id, { chosen: "hold", note: "", by: "cli" });
+      return withdraw(...args);
+    });
+    const report = await w.next();
+    expect(report.notes.join("\n")).toMatch(/o\/r#2: accept-\S+ was answered or could not be withdrawn \(.+\); not accepted, followed next run/);
+    expect(await w.inbox.store.get(w.id)).toMatchObject({ status: "answered", answer: { chosen: "hold" } });
+    await w.noAccept();
+    await w.next();
+    expect(w.labels(T)).toEqual(["klyro:held"]);
+  });
+
+  it.each([
+    ["fails", new Error("GitHub is down"), "GitHub is down"],
+    ["is not there", "missing" as const, "this tracker cannot post comments"],
+  ])("accepts nothing while the record comment %s, and accepts once it works", async (_, fail, message) => {
+    const w = await auto();
+    w.clerkFail.commentTicket = fail;
+    const report = await w.clerk().run();
+    expect(report.notes).toContain(`${T}: the gate record comment could not be posted (${message}); not accepted, tried again next run`);
+    expect(await w.log()).toEqual([]);
+    await w.noAccept();
+    w.clerkFail.commentTicket = undefined;
+    await w.next();
+    w.done();
+    expect(w.ticketComments).toEqual([[T, w.line]]);
+  });
+
+  it("closes nothing when the record cannot be saved, and accepts on the next run", async () => {
+    const w = await auto();
+    const write = vi.spyOn(w.state, "write").mockRejectedValueOnce(new Error("disk full"));
+    const report = await w.clerk().run();
+    write.mockRestore();
+    expect(report.notes).toContain(`${T}: disk full`);
+    w.open();
+    const state = await w.saved();
+    expect(state.outbox).toEqual([]);
+    expect(state.sent).not.toHaveProperty([w.key]);
+    await w.next();
+    w.done();
+    await w.next();
+    expect(await w.typed("gate-skipped")).toHaveLength(1);
+  });
+
+  it("asks the owner after a close that failed", async () => {
+    const w = await auto();
+    w.clerkFail.close = new Error("GitHub is down");
+    await w.clerk().run();
+    w.open();
+    w.clerkFail.close = undefined;
+    await w.next();
+    await w.next();
+    w.open();
+    expect((await w.questions()).map((d) => d.status)).toEqual(["open"]);
+    expect(w.ticketComments).toHaveLength(1);
+    expect(await w.typed("gate-skipped")).toHaveLength(1);
+  });
+
+  it.each([false, true])("finishes a closed ticket whose move to done failed (question asked before: %s)", async (before) => {
+    const w = before ? await asked() : await auto();
+    w.clock.advance(60_000);
+    w.clerkFail.done = new Error("GitHub is down");
+    await w.clerk().run();
+    expect(w.gh.issue(T).state).toBe("CLOSED");
+    expect(w.labels(T)).toEqual(["klyro:review"]);
+    w.clerkFail.done = undefined;
+    await w.next();
+    w.done();
+    expect(await w.questions()).toHaveLength(before ? 1 : 0);
+    expect(w.ticketComments).toHaveLength(1);
+    expect(await w.typed("gate-skipped")).toHaveLength(1);
+    expect(await w.typed("result-accepted")).toHaveLength(1);
+  });
+
+  it("does not take the accept of o/r#219 for one of o/r#21", async () => {
+    const w = await auto({ tickets: { [T]: ["klyro:new"], "o/r#21": ["klyro:review"], "o/r#219": ["klyro:review"] } });
+    for (const ref of ["o/r#21", "o/r#219"]) {
+      w.gh.issue(ref).body = reviewed(SHIPS, ref);
+      w.gh.addComment(ref, `${RESULT_MARKER}\n${LIST}`);
+    }
+    w.gh.issue("o/r#21").state = "CLOSED";
+    await w.clerk().run();
+    await w.next();
+    expect(w.labels("o/r#219")).toEqual(["klyro:done"]);
+    expect(w.labels("o/r#21")).toEqual(["klyro:review"]);
+    // Its brief is not even read: no key of its own is there.
+    const { sent } = await w.saved();
+    expect(Object.keys(sent).filter((k) => k.startsWith("gate-skipped:acceptresults:"))).toEqual([expect.stringMatching(/^gate-skipped:acceptresults:o\/r#219:\d+$/)]);
+    const briefReads = w.gh.requests.filter((r) => r.operation === "KlyroIssueBrief").map((r) => r.variables?.["number"]);
+    expect(briefReads).toContain(219);
+    expect(briefReads).not.toContain(21);
+  });
+
+  it("only says what it would do on a dry run", async () => {
+    const w = await asked();
+    const events = await w.log();
+    const before = await readFile(join(w.dir, "clerk.json"), "utf8");
+    const report = await w.clerk(true).run();
+    expect(report.actions).toEqual([`would accept ${T}'s result without asking you (gates.acceptResults is auto)`]);
+    w.open();
+    expect(w.ticketComments).toEqual([]);
+    expect((await w.inbox.store.get(w.id)).status).toBe("open");
+    expect(await w.log()).toEqual(events);
+    expect(await readFile(join(w.dir, "clerk.json"), "utf8")).toBe(before);
+  });
+
+  it("reads the gate from the config and comments on the ticket when klyro clerk runs", async () => {
+    const { gh, paths, klyro } = await cliWorld(fakeRunner((name) => (name === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run);
+    gh.addIssue(TRACK, { labels: ["klyro:track"], subIssues: [T] });
+    gh.addIssue(T, { labels: ["klyro:review"], body: reviewed(SHIPS) });
+    const result = gh.addComment(T, `${RESULT_MARKER}\n${LIST}`);
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify({ janitor: { enabled: false }, gates: { acceptResults: "auto" } }));
+    for (const argv of [["track", "add", TRACK], ["clerk"]]) expect(await klyro(...argv), argv.join(" ")).toMatchObject({ failed: 0, error: undefined });
+    expect(gh.issue(T)).toMatchObject({ state: "CLOSED", labels: ["klyro:done"] });
+    expect(gh.issue(T).comments.map((c) => c.body)).toEqual([result.body, expect.stringMatching(new RegExp(`^Klyro: accepted result ${result.id} without owner approval: `))]);
   });
 });

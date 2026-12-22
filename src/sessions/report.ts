@@ -128,5 +128,5 @@ export async function reportResult(deps: ReportDeps, file: string): Promise<stri
   const items = brief.brief.acceptance;
   const problem = checklistProblem(text, items);
   const list = problem === undefined ? `Its acceptance list marks all ${items.length} items PASS.` : `Its acceptance list does not pass: ${problem}.`;
-  return `Posted the result on ${name}: ${posted.url}. ${name} is now in review; the owner accepts it in the inbox. ${list}`;
+  return `Posted the result on ${name}: ${posted.url}. ${name} is now in review; the owner accepts it in the inbox, or Klyro accepts it under gates.acceptResults. ${list}`;
 }
