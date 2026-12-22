@@ -93,8 +93,8 @@ export interface LinkedPull {
    * commit, and no such reviewer's newest verdict asks for changes.
    */
   readonly approvedAtHead: boolean;
-  /** How many issues this PR closes on merge; 0 on a closed or merged one, where it is not read. */
-  readonly closesCount: number;
+  /** How many issues this PR closes on merge; undefined on a closed or merged one, where it is not read. */
+  readonly closesCount?: number;
   readonly mergedAt?: string;
   /** GitHub login of the PR's author. */
   readonly author: string;

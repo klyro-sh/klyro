@@ -4764,7 +4764,8 @@ describe("check runs from the owner's Klyro GitHub App", () => {
         await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(clock.now()));
         const fetch: typeof gh.fetch = async (input, init) => {
           // One ticket's PR read fails, as a GitHub error would.
-          if (options.failOn !== undefined && typeof init?.body === "string" && init.body.includes("KlyroPullDetails") && init.body.includes(`"number":${10 + options.failOn}`)) {
+          const failedPull = gh.pulls.find((p) => p.closes.includes(`o/r#${options.failOn}`));
+          if (typeof init?.body === "string" && failedPull !== undefined && init.body.includes("KlyroPullDetails") && init.body.includes(`"number":${failedPull.number}`)) {
             return new Response(JSON.stringify({ data: null, errors: [{ message: "Something went wrong" }] }), { status: 200, headers: { "content-type": "application/json" } });
           }
           return gh.fetch(input, init);
@@ -5471,6 +5472,8 @@ describe("the clerk's PR reads", () => {
     expect(await read()).toMatchObject([{ state: "open", headSha: "e".repeat(40), approvedAtHead: false }]);
     change = () => { pull.state = "MERGED"; };
     expect((await read()).map((p) => p.state)).toEqual(["merged"]);
+    // Listed as merged, so not read in full: how many tickets it closed is unknown, not 0.
+    expect((await read())[0]?.closesCount).toBeUndefined();
   });
 });
 

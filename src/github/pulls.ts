@@ -139,7 +139,6 @@ function finishedPull(change: ListedChange): LinkedPull {
     mergeState: "unknown",
     reviewDecision: "none",
     approvedAtHead: false,
-    closesCount: 0,
     conflicting: false,
     statuses: [],
     checkRuns: [],
