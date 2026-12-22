@@ -78,11 +78,14 @@ describe("the guard keeps the result marker to klyro worker report", () => {
     expect(guardBash("cat <<'EOF' > contest.md\nFinding F1 is wrong\nEOF\ngh pr comment 5 --body-file contest.md", "worker", context)).toBe(UNCHECKED);
     expect(guardBash("gh api repos/o/r/issues/2/comments -F body=@later.md", "worker", context)).toBe(UNCHECKED);
     expect(UNCHECKED).toMatch(/Write the body to a file in your worktree first, in its own command/);
+    // gh api takes neither --body-file nor --body, so the advice names its flags too.
+    expect(UNCHECKED).toContain("for gh api -F body=@<file> or --input <file>");
   });
 
   it("posts a contest comment from a body file written by an earlier command", async () => {
     await writeFile(join(root, "contest.md"), "Contesting finding F1: the input is validated in parse().\n");
     expect(guardBash("gh pr comment 5 --body-file contest.md", "worker", context)).toBeUndefined();
+    expect(guardBash("gh api repos/o/r/issues/2/comments -F body=@contest.md", "worker", context)).toBeUndefined();
   });
 
   it("never reads through a symlink that leaves the worktree", async () => {
