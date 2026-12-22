@@ -1160,16 +1160,40 @@ export class TrackRun {
     const waitsOnReview = ticket.status === "review" && green && !approved && !pull.conflicting && pull.mergeState !== "dirty" && gateGaps.length === 0;
     this.watchReview(t, pr, pull, waitsOnReview, scenario, workerBusy);
 
+    // Only GitHub's answer is missing: it works the merge state out again for every open PR after the base branch moves.
+    // Nothing merges this run, and the timers stay as they are. `scenario()` has already noted a failed read.
+    if (approved && green && pull.mergeState === "unknown" && !pull.conflicting && gateGaps.length === 0 && scenario.state !== "missing") {
+      if (scenario.state !== "unread") this.report.notes.push(`${pr}: ready, but GitHub has not worked out yet whether it can merge; checked again next run`);
+      return;
+    }
+
+    const dropSettle = (keepBlocked = false) => {
+      if (this.state.readySince[key]?.head === pull.headSha) {
+        const reason = !approved
+          ? "not approved"
+          : !green
+            ? `checks ${pull.checks}`
+            : pull.conflicting || pull.mergeState === "dirty"
+              ? "conflicts"
+              : gateGaps.length > 0
+                ? "quality gate not passed"
+                : scenario.state === "missing"
+                  ? "scenario not passed"
+                  : `merge state ${pull.mergeState}`;
+        this.report.notes.push(`${pr}: no longer ready (${reason}); its settle time starts over`);
+      }
+      return this.notReady(key, keepBlocked);
+    };
     if (!(approved && green && mergeable)) {
       // Blocked while green, or blocked with checks pending: a required check
       // that never reports shows as expected, which reads as pending.
       const stuck =
         approved && (pull.checks === "none" || ((green || pull.checks === "pending") && pull.mergeState === "blocked"));
       this.watchStuck(t, pr, pull, stuck);
-      return this.notReady(key, stuck);
+      return dropSettle(stuck);
     }
     delete this.state.blockedSince[key];
-    if (gateGaps.length > 0 || scenario.state === "missing") return this.notReady(key);
+    if (gateGaps.length > 0 || scenario.state === "missing") return dropSettle();
     // Not read this run, so nothing is known: wait for the next one.
     if (scenario.state === "unread") return;
 
