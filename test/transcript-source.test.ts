@@ -61,6 +61,14 @@ describe("the Claude Code transcript source", () => {
     // b2 and b3 still run; an assistant's text naming an id ends nothing, and a non-string id is no shell.
     expect(await source.backgroundShells?.(file, Date.parse(at(0)))).toBe(2);
     expect(await source.backgroundShells?.(file, Date.parse(at(2)))).toBe(1);
+    // A notice queued while the turn still runs, and a shell the model stopped, end theirs; other queued text does not.
+    const queue = (commandMode: string, id: string) => JSON.stringify({ type: "attachment", timestamp: at(5), attachment: { type: "queued_command", commandMode, prompt: `<task-notification>\n<task-id>${id}</task-id>\n</task-notification>` } });
+    const stopped = JSON.stringify({ type: "user", timestamp: at(6), toolUseResult: { message: "stopped", task_id: "b5", task_type: "local_bash", command: "sleep 9" } });
+    const more = join(dir, "more.jsonl");
+    await writeFile(more, [launch("b4", 0), launch("b5", 1), launch("b6", 2), queue("task-notification", "b4"), queue("prompt", "b6")].join("\n"));
+    expect(await source.backgroundShells?.(more, 0)).toBe(2);
+    await writeFile(more, [launch("b4", 0), launch("b5", 1), launch("b6", 2), queue("task-notification", "b4"), queue("prompt", "b6"), stopped].join("\n"));
+    expect(await source.backgroundShells?.(more, 0)).toBe(1);
     expect(await source.backgroundShells?.(join(dir, "missing.jsonl"), 0)).toBe(0);
     expect(await source.backgroundShells?.(dir, 0)).toBe(0);
   });

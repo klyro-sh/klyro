@@ -27,8 +27,10 @@ export interface TranscriptLine {
   readonly isMeta?: boolean;
   /** The summary a compaction writes as a user line. */
   readonly isCompactSummary?: boolean;
-  /** A tool result's extra fields; only a background shell's id is read. */
-  readonly toolUseResult?: { readonly backgroundTaskId?: unknown };
+  /** A tool result's extra fields; only a background shell's id is read: one it started, or one TaskStop stopped (`task_id`). */
+  readonly toolUseResult?: { readonly backgroundTaskId?: unknown; readonly task_id?: unknown };
+  /** An `attachment` line's fields; only a `queued_command` that carries a background shell's end notice is read. */
+  readonly attachment?: { readonly type?: unknown; readonly commandMode?: unknown; readonly prompt?: unknown };
   /** A `progress` line's kind (`bash_progress`, `hook_progress`, …) and, for a hook, its event. */
   readonly data?: { readonly type?: unknown; readonly hookEvent?: unknown };
   readonly message?: {
@@ -216,16 +218,30 @@ async function scanBack(handle: TranscriptFileHandle, size: number): Promise<num
   return undefined;
 }
 
-/** The id inside the notice Claude Code writes as a user line when a background shell ends: `<task-notification>…<task-id>ID</task-id>`. */
+/** The id inside the notice Claude Code writes when a background shell ends: `<task-notification>…<task-id>ID</task-id>`. */
 const TASK_ENDED = /^\s*<task-notification>[\s\S]*?<task-id>([A-Za-z0-9_-]{1,100})<\/task-id>/;
+
+/**
+ * The id of the background shell a line says has ended. Claude Code writes the
+ * notice as a user line when it wakes an idle session, and as a queued
+ * `task-notification` attachment when the turn still runs; a shell the model
+ * stopped with TaskStop gets no notice, only that tool's result.
+ */
+function endedShell(line: TranscriptLine): string | undefined {
+  const stopped = line.toolUseResult?.task_id;
+  if (typeof stopped === "string") return stopped;
+  const queued = line.type === "attachment" && line.attachment?.type === "queued_command" && line.attachment.commandMode === "task-notification";
+  const notice: unknown = queued ? line.attachment?.prompt : line.type === "user" ? line.message?.content : undefined;
+  return typeof notice === "string" ? TASK_ENDED.exec(notice)?.[1] : undefined;
+}
 
 /** Each file's last read: when each shell that has not ended started, kept while its inode and size stay the same. */
 const shellReads = new Map<string, { readonly ino: number; readonly size: number; readonly startedAt: readonly number[] }>();
 
 /**
  * How many background shells a transcript shows started at or after `since`
- * and not ended: a tool result with a `backgroundTaskId`, and no later
- * `<task-notification>` user line naming that id. Reads at most
+ * and not ended: a tool result with a `backgroundTaskId`, and no later line
+ * that says that id ended (`endedShell`). Reads at most
  * TRANSCRIPT_SCAN_BYTES from the file's end; a shell started before that
  * counts as ended. The file is read again only once it changed. Only a count
  * leaves it. 0 when the file cannot be read or is not a regular file.
@@ -263,8 +279,7 @@ export async function runningBackgroundShells(file: string, since: number, fs: T
       const id = line.toolUseResult?.backgroundTaskId;
       const at = typeof line.timestamp === "string" ? Date.parse(line.timestamp) : Number.NaN;
       if (typeof id === "string" && Number.isFinite(at)) running.set(id, at);
-      const content: unknown = line.type === "user" ? line.message?.content : undefined;
-      const ended = typeof content === "string" ? TASK_ENDED.exec(content)?.[1] : undefined;
+      const ended = endedShell(line);
       if (ended !== undefined) running.delete(ended);
     }
     const startedAt = [...running.values()];
