@@ -897,7 +897,7 @@ const settingsView: SettingsView = {
     triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
     runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null },
   },
-  tracks: [{ ref: "o/r#1", switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true } }],
+  tracks: [{ ref: "o/r#1", switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true }, looser: [] }],
   log: [],
   defaults: SETTINGS_DEFAULTS,
 };

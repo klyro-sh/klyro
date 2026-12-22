@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import type { AdminAction, ConfigField, ConfigView, RemoteView } from "../../../src/web/shared-admin";
 import { adminCommand, configCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
+import { Badge } from "../components";
 import { ago, api } from "../api";
 import { createPasskey } from "../passkey";
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { type SectionId, useDraft } from "./Settings";
 import { areaOf } from "./settings/areas";
+import { SignOut } from "./settings/SignOut";
 import { confirmed, type SettingResult as Result } from "./settings/SettingRow";
 
 /** Loads the remote access view, which also says whether a passkey is registered; again when the passkeys or remote access change. */
@@ -86,6 +88,7 @@ export function AdminSections({
         <AllSettings config={config} />
       </div>
       <div hidden={section !== "access"}>
+        <SignOut />
         <PasskeySection remote={remote} reload={passkeyChanged} />
         <RemoteSection remote={remote} setRemote={setRemote} reload={reload} />
       </div>
@@ -184,6 +187,7 @@ function Field({ field, save }: { field: ConfigField; save: (field: ConfigField,
     <>
       {field.key}
       {field.signed && <span className="badge ask">passkey</span>}
+      {field.looser === true && <> <Badge tone="warn">looser than default</Badge></>}
       {!field.set && <span className="muted small"> default</span>}
     </>
   );

@@ -3,7 +3,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RolesView, SettingsView } from "../../../../src/web/shared";
-import type { RemoteView } from "../../../../src/web/shared-admin";
+import type { ConfigField, RemoteView } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { AREAS, areaOf, settingHref } from "./areas";
@@ -42,7 +42,7 @@ const settingsView: SettingsView = {
     triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
     runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null },
   },
-  tracks: [{ ref: "o/r#1", switches: SWITCHES }],
+  tracks: [{ ref: "o/r#1", switches: SWITCHES, looser: [] }],
   log: [],
   defaults: SETTINGS_DEFAULTS,
 };
@@ -64,7 +64,7 @@ const remoteView = (registered: boolean): RemoteView => ({
 const withSettings = (settings: Partial<SettingsView["settings"]>, switches: Partial<typeof SWITCHES> = {}): SettingsView => ({
   ...settingsView,
   settings: { ...settingsView.settings, ...settings },
-  tracks: [{ ref: "o/r#1", switches: { ...SWITCHES, ...switches } }],
+  tracks: [{ ref: "o/r#1", switches: { ...SWITCHES, ...switches }, looser: [] }],
 });
 const rowOf = (label: string) => (screen.getByLabelText(label) as HTMLElement).closest("[data-setting]") as HTMLElement;
 const sentBodies = () => calls.filter((c) => c.body !== undefined);
@@ -119,6 +119,54 @@ describe("Settings rows", () => {
     const row = rowOf("Most workers at once");
     expect(within(row).queryByText("changed")).toBeNull();
     expect((within(row).getByRole("button", { name: "Reset Most workers at once to default" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("marks a gate looser than its default, with what loosens it", async () => {
+    const badge = async (from: "gates" | "track") => {
+      at("/settings?section=tracks");
+      routes["GET /api/settings"] = { ...settingsView, tracks: [{ ref: "o/r#1", switches: { ...SWITCHES, autoMerge: true }, looser: [{ name: "autoMerge", from }] }] };
+      render(<App />);
+      const label = settingLabel("track.autoMerge", "o/r#1");
+      await screen.findByLabelText(label);
+      const marked = screen.getAllByText(/looser than default/);
+      expect(marked).toHaveLength(1);
+      expect(rowOf(label).contains(marked[0]!)).toBe(true);
+      cleanup();
+      return marked[0]!.textContent;
+    };
+    expect(await badge("gates")).toBe("looser than default, from gates.autoMerge");
+    expect(await badge("track")).toBe("looser than default, set on this track");
+  });
+
+  it("marks a looser gate under All settings, and nothing when no gate is looser", async () => {
+    const gate: ConfigField = { key: "gates.autoMerge", group: "gates", type: "boolean", nullable: false, value: "true", default: "false", set: true, signed: true };
+    const show = async (field: ConfigField) => {
+      at("/settings?section=advanced");
+      routes["GET /api/settings"] = settingsView;
+      routes["GET /api/admin/config"] = { ...configView(), fields: [...configView().fields, field] };
+      render(<App />);
+      return (await screen.findByLabelText(/^gates\.autoMerge/)).closest(".row") as HTMLElement;
+    };
+    expect(within(await show({ ...gate, looser: true })).getByText("looser than default")).toBeTruthy();
+    expect(screen.getAllByText(/looser than default/)).toHaveLength(1);
+    cleanup();
+    await show({ ...gate, value: "false" });
+    expect(document.body.textContent).not.toContain("looser than default");
+  });
+
+  it("marks gates.acceptResults under All settings when it is auto, and not when it is ask", async () => {
+    const field: ConfigField = { key: "gates.acceptResults", group: "gates", type: "enum", nullable: false, choices: ["ask", "auto"], value: '"auto"', default: '"ask"', set: true, signed: true };
+    const show = async (shown: ConfigField) => {
+      at("/settings?section=advanced");
+      routes["GET /api/settings"] = settingsView;
+      routes["GET /api/admin/config"] = { ...configView(), fields: [...configView().fields, shown] };
+      render(<App />);
+      return (await screen.findByLabelText(/^gates\.acceptResults/)).closest(".row") as HTMLElement;
+    };
+    expect(within(await show({ ...field, looser: true })).getByText("looser than default")).toBeTruthy();
+    cleanup();
+    await show({ ...field, value: '"ask"' });
+    expect(document.body.textContent).not.toContain("looser than default");
   });
 
   it("shows why a value is refused, offers no Save, and sends nothing", async () => {
@@ -295,7 +343,7 @@ describe("Settings links and search", () => {
   const AUTO_MERGE = "/settings?setting=track.autoMerge&in=o%2Fr%231";
   const autoMergeOff: SettingsView = {
     ...settingsView,
-    tracks: ["o/r#1", "o/r#2"].map((ref) => ({ ref, switches: { ...SWITCHES, autoMerge: false } })),
+    tracks: ["o/r#1", "o/r#2"].map((ref) => ({ ref, switches: { ...SWITCHES, autoMerge: false }, looser: [] })),
   };
   let scrolled: ReturnType<typeof vi.fn>;
   let confirm: ReturnType<typeof vi.fn>;

@@ -134,7 +134,7 @@ describe("klyro worker report", () => {
     const out = await w.report(await w.write("result.md", text));
     expect(w.comments()).toHaveLength(1);
     expect(w.labels()).toEqual(["klyro:review"]);
-    expect(out).toBe(`Posted the result on o/r#2: ${w.comments()[0]?.url}. o/r#2 is now in review; the owner accepts it in the inbox. Its acceptance list ${ending}\n`);
+    expect(out).toBe(`Posted the result on o/r#2: ${w.comments()[0]?.url}. o/r#2 is now in review; the owner accepts it in the inbox, or Klyro accepts it under gates.acceptResults. Its acceptance list ${ending}\n`);
   });
 
   it("refuses a file outside the worktree", async () => {

@@ -3,6 +3,9 @@ import { dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ConfigError,
+  GATE_NAMES,
+  gateLooser,
+  GLOBAL_GATE_NAMES,
   getConfigValue,
   loadConfig,
   parseConfig,
@@ -12,6 +15,7 @@ import {
 } from "../src/config.js";
 import { buildProgram } from "../src/cli.js";
 import { configChangeSigned } from "../src/web/shared-admin.js";
+import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "../src/github/budget-guard.js";
 import { explainSetting, levenshtein, suggestSettings } from "../src/settings-explain.js";
@@ -340,6 +344,32 @@ describe("config", () => {
     const before = await readFile(paths.configFile, "utf8");
     await expect(saveConfig(paths.configFile, { maxWorkingSessions: 99 })).rejects.toThrow(ConfigError);
     expect(await readFile(paths.configFile, "utf8")).toBe(before);
+  });
+});
+
+describe("gates", () => {
+  it("default to what the track switches default to", () => {
+    const { gates } = parseConfig({});
+    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask" });
+    expect(Object.keys(gates).sort()).toEqual([...GATE_NAMES, ...GLOBAL_GATE_NAMES].sort());
+    for (const name of GATE_NAMES) {
+      expect(gates[name], name).toBe(DEFAULT_SWITCHES[name]);
+      expect(gateLooser(name, gates[name]), name).toBe(false);
+      expect(gateLooser(name, !gates[name]), name).toBe(true);
+    }
+  });
+
+  it("are set one by one, to true or false only", () => {
+    expect(setConfigValue({}, "gates.autoMerge", "true")).toEqual({ gates: { autoMerge: true } });
+    expect(() => setConfigValue({}, "gates.autoMerge", "yes")).toThrow(ConfigError);
+    expect(() => setConfigValue({}, "gates.other", "true")).toThrow(ConfigError);
+  });
+
+  it("accept results only as ask or auto, and only auto is looser", () => {
+    expect(setConfigValue({}, "gates.acceptResults", "auto")).toEqual({ gates: { acceptResults: "auto" } });
+    expect(() => setConfigValue({}, "gates.acceptResults", "yes")).toThrow(ConfigError);
+    expect(gateLooser("acceptResults", "auto")).toBe(true);
+    expect(gateLooser("acceptResults", "ask")).toBe(false);
   });
 });
 

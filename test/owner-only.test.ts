@@ -2,9 +2,10 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
+import { API_ROUTES } from "../src/web/api.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
@@ -21,6 +22,8 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["track remove o/r#1", TRACK_REMOVE_OWNER_ONLY],
   ["decision answer d1 merge", DECISION_ANSWER_OWNER_ONLY],
   ["ticket approve-merge o/r#1", APPROVE_MERGE_OWNER_ONLY],
+  ["config set gates.autoMerge true", GATE_OWNER_ONLY],
+  ["config set gates.acceptResults auto", GATE_OWNER_ONLY],
 ];
 
 /**
@@ -60,6 +63,7 @@ async function world() {
   await klyro({}, "track", "set", "o/r#1", "requireSignature", "false");
   await klyro({}, "decision", "post", "--file", "-");
   const files = {
+    config: paths.configFile,
     tracks: join(paths.configDir, "tracks.json"),
     decision: join(paths.stateDir, "decisions", "d1.json"),
     clerk: join(paths.stateDir, "clerk.json"),
@@ -89,6 +93,17 @@ describe("the owner's commands", () => {
     expect(gh.requests.length).toBe(requests);
   });
 
+  it("refuse the whole gates section too, and no other config key", async () => {
+    const { klyro, files } = await world();
+    const before = await readFile(files.config);
+    for (const env of [{ KLYRO_ROLE: "manager" }, { KLYRO_ROLE: "triage" }, { KLYRO_SESSION: "" }] as Env[]) {
+      await expect(klyro(env, "config", "set", "gates", '{"autoMerge":true}')).rejects.toThrow(GATE_OWNER_ONLY);
+    }
+    expect((await readFile(files.config)).equals(before)).toBe(true);
+    await klyro({ KLYRO_ROLE: "manager" }, "config", "set", "maxWorkingSessions", "4");
+    expect(JSON.parse(await readFile(files.config, "utf8"))).toMatchObject({ maxWorkingSessions: 4 });
+  });
+
   it("refuse before an argument is parsed", async () => {
     const { klyro } = await world();
     await expect(klyro({ KLYRO_ROLE: "manager" }, "track", "set", "not-a-ref", "autoMerge", "true")).rejects.toThrow(TRACK_SET_OWNER_ONLY);
@@ -107,6 +122,11 @@ describe("the owner's commands", () => {
     await klyro({}, "track", "set", "o/r#1", "autoMerge", "true");
     expect((await json(files.tracks)).tracks).toMatchObject([{ ref: "o/r#1", switches: { autoMerge: true } }]);
 
+    await klyro({}, "config", "set", "gates.autoMerge", "true");
+    expect((await json(files.config)).gates).toEqual({ autoMerge: true });
+    await klyro({}, "config", "set", "gates", '{"requireSignature":false}');
+    expect((await json(files.config)).gates).toEqual({ requireSignature: false });
+
     await klyro({}, "track", "remove", "o/r#1");
     expect((await json(files.tracks)).tracks).toEqual([]);
   });
@@ -120,6 +140,7 @@ describe("guard", () => {
       `klyro ${command}`,
       `npx klyro ${command}`,
       `env -u KLYRO_SESSION klyro ${command}`,
+      `env -u KLYRO_ROLE klyro ${command}`,
       `node dist/bin.js ${command}`,
       `bash -c 'klyro ${command}'`,
       `timeout 5 klyro ${command}`,
@@ -141,6 +162,7 @@ describe("guard", () => {
       ["klyro", "decision", "answer"],
       ["klyro", "ticket", "approve-merge"],
       ["klyro", "identity", "code"],
+      ["klyro", "config", "set", "gates.autoMerge"],
     ];
     for (const words of calls) {
       const forms = [words.join(" ").toUpperCase()];
@@ -151,6 +173,27 @@ describe("guard", () => {
       }
       for (const form of forms) for (const role of roles) expect(guardBash(`${form} x`, role), `${role} ${form}`).toBeDefined();
     }
+  });
+
+  it("refuses a gate's key quoted or after --, for every role, and leaves other config calls alone", () => {
+    for (const key of ["gates.autoMerge", "gates"]) {
+      for (const form of [`"${key}"`, `'${key}'`, `-- ${key}`]) {
+        const call = `klyro config set ${form} true`;
+        for (const role of roles) expect(guardBash(call, role), `${role} ${call}`).toBe(GATE_OWNER_ONLY);
+      }
+    }
+    for (const call of ["klyro config set maxWorkingSessions 4", "klyro config set gatesx 1", "klyro config get gates"]) expect(guardBash(call, "manager"), call).toBeUndefined();
+  });
+
+  it("refuses every POST route of the page but the update check, for every role", () => {
+    const calls = API_ROUTES.filter((r) => r.method === "POST").map((r) => [r.path, `curl -X POST http://localhost:6767/api/v1${r.path.replace(/\{\w+\}/g, "d1")}`] as const);
+    expect(calls.length).toBeGreaterThan(30);
+    for (const [path, call] of calls) {
+      if (path === "/updates/check") continue;
+      for (const role of roles) expect(guardBash(call, role), `${role} ${call}`).toMatch(/^Only the owner answers decisions, changes settings/);
+    }
+    for (const read of ["/decisions", "/sessions", "/updates"]) expect(guardBash(`curl http://localhost:6767/api/v1${read}`, "manager"), read).toBeUndefined();
+    expect(guardBash("curl -X POST http://localhost:6767/api/v1/updates/check", "manager")).toBeUndefined();
   });
 
   it("refuses the page's owner routes through every HTTP client and wrapper, for every role", () => {
@@ -204,6 +247,7 @@ describe("guard", () => {
     ["quoted separators after klyro", `klyro '${" ".repeat(20_000)}'`],
     ["repeats of klyro", "klyro ".repeat(20_000)],
     ["options after klyro track", `klyro track${" -x".repeat(20_000)}`],
+    ["options after klyro config set", `klyro config set${" -x".repeat(20_000)}`],
     ["separators after klyro change", `klyro change${" ".repeat(20_000)}`],
     ["repeats of klyro change", "klyro change ".repeat(20_000)],
     ["separators around klyro worker", `klyro${" ".repeat(20_000)}worker${" ".repeat(20_000)}`],

@@ -28,6 +28,22 @@ export const SETTINGS_DEFAULTS: SettingsView["defaults"] = {
 /** A role's choices for the Claude Code runtime, as GET /api/roles sends them. */
 export const CHOICES: RoleChoices = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
 
+/** GET /api/settings with the default config, no track and no change logged. */
+export const SETTINGS_VIEW: SettingsView = {
+  settings: {
+    maxWorkingSessions: 3,
+    timeZone: "UTC",
+    awayHours: null,
+    manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
+    worker: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
+    triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
+    runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null },
+  },
+  tracks: [],
+  log: [],
+  defaults: SETTINGS_DEFAULTS,
+};
+
 const signed = (key: string, type: ConfigField["type"], value: string, more: Partial<ConfigField> = {}): ConfigField => ({ key, group: key.split(".")[0] ?? key, type, nullable: false, value, default: value, set: false, signed: true, ...more });
 
 /** The Safety section's keys at their defaults, as GET /api/admin/config sends them. */

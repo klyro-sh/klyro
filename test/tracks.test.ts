@@ -23,7 +23,9 @@ import { SearchCache } from "../src/github/search-cache.js";
 import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
 import { KLYRO_LABELS } from "../src/github/labels.js";
-import { TrackRegistry } from "../src/tracks/registry.js";
+import { DEFAULT_GATE_SOURCES, looserGates, RegistryError, TrackRegistry } from "../src/tracks/registry.js";
+import { klyroFiles, trackRegistry } from "../src/context.js";
+import { switchChangeSigned } from "../src/web/shared-admin.js";
 import { TrackService } from "../src/tracks/service.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -225,6 +227,104 @@ describe("TrackRegistry", () => {
     expect(await registry.remove(ref)).toBe(true);
     expect(await registry.remove(ref)).toBe(false);
   });
+
+  describe("the gates", () => {
+    const ref = parseTicketRef("o/r#1");
+    const DEFAULTS = { autoMerge: false, holdNewDependencies: true, requireSignature: true };
+    const ALL_DEFAULT = { autoMerge: "default", holdNewDependencies: "default", requireSignature: "default" };
+
+    /** The registry src/context.ts builds, on track o/r#1; `config` is config.json's text. */
+    async function gated(config?: string) {
+      const paths = await tempPaths();
+      await mkdir(paths.configDir, { recursive: true });
+      if (config !== undefined) await writeFile(paths.configFile, config);
+      const registry = trackRegistry(paths);
+      await registry.add(ref, new Date(0));
+      const file = klyroFiles.tracks(paths.configDir);
+      return { registry, file, paths, entry: async () => (await registry.list())[0] };
+    }
+
+    it("read their defaults with no config file, and with one that cannot be read", async () => {
+      for (const config of [undefined, "not json", '{"gates":{"autoMerge":true},"nope":1}']) {
+        const { entry } = await gated(config);
+        expect(await entry(), String(config)).toMatchObject({ switches: DEFAULTS, gateSources: ALL_DEFAULT });
+      }
+    });
+
+    it("read the config's gates on a track with no switch of its own, and follow a change", async () => {
+      const w = await gated('{"gates":{"autoMerge":true}}');
+      expect(await w.entry()).toMatchObject({ switches: { ...DEFAULTS, autoMerge: true }, gateSources: { ...ALL_DEFAULT, autoMerge: "gates" } });
+      expect((await w.registry.get(ref))?.gateSources.autoMerge).toBe("gates");
+      // The other switches never read the config.
+      expect(await w.registry.setSwitch(ref, "paused", "true")).toMatchObject({ autoMerge: true, paused: true, readyFloor: 2 });
+      await writeFile(w.paths.configFile, '{"gates":{"requireSignature":false,"holdNewDependencies":false}}');
+      expect(await w.entry()).toMatchObject({
+        switches: { autoMerge: false, holdNewDependencies: false, requireSignature: false },
+        gateSources: { autoMerge: "default", holdNewDependencies: "gates", requireSignature: "gates" },
+      });
+    });
+
+    it("read a track's own switch first, looser or tighter", async () => {
+      const w = await gated('{"gates":{"autoMerge":true}}');
+      await w.registry.setSwitch(ref, "autoMerge", "false");
+      await w.registry.setSwitch(ref, "requireSignature", "false");
+      expect(await w.entry()).toMatchObject({
+        switches: { autoMerge: false, requireSignature: false },
+        gateSources: { autoMerge: "track", holdNewDependencies: "default", requireSignature: "track" },
+      });
+    });
+
+    it("are listed as looser with their source, and not when a track tightens one", async () => {
+      const looser = async (config: string | undefined, stored: Record<string, string> = {}) => {
+        const w = await gated(config);
+        for (const [name, value] of Object.entries(stored)) await w.registry.setSwitch(ref, name, value);
+        return looserGates((await w.entry())!);
+      };
+      const on = '{"gates":{"autoMerge":true}}';
+      expect(await looser(undefined)).toEqual([]);
+      expect(await looser(on)).toEqual([{ name: "autoMerge", from: "gates" }]);
+      expect(await looser(on, { autoMerge: "false" })).toEqual([]);
+      expect(await looser(undefined, { requireSignature: "false", autoMerge: "true" })).toEqual([
+        { name: "autoMerge", from: "track" },
+        { name: "requireSignature", from: "track" },
+      ]);
+    });
+
+    it("are from the default when the config spells the default out", async () => {
+      const { entry } = await gated(JSON.stringify({ gates: DEFAULTS }));
+      expect(await entry()).toMatchObject({ switches: DEFAULTS, gateSources: ALL_DEFAULT });
+    });
+
+    it("never take gates.acceptResults, which is no track switch", async () => {
+      const plain = await (await gated('{"gates":{"autoMerge":true}}')).entry();
+      const auto = await (await gated('{"gates":{"autoMerge":true,"acceptResults":"auto"}}')).entry();
+      expect(auto?.switches).not.toHaveProperty("acceptResults");
+      expect(auto?.gateSources).not.toHaveProperty("acceptResults");
+      expect([auto?.switches, auto?.gateSources]).toEqual([plain?.switches, plain?.gateSources]);
+    });
+
+    it("give up a track's own value on exactly default, and on no other text", async () => {
+      const w = await gated('{"gates":{"autoMerge":true}}');
+      await w.registry.setSwitch(ref, "autoMerge", "false");
+      await w.registry.setSwitch(ref, "readyFloor", "5");
+      const before = await readFile(w.file, "utf8");
+      for (const value of ['"default"', " default", "default ", "Default"]) {
+        await expect(w.registry.setSwitch(ref, "autoMerge", value), value).rejects.toThrow(RegistryError);
+      }
+      expect(await readFile(w.file, "utf8")).toBe(before);
+      expect(await w.registry.setSwitch(ref, "autoMerge", "default")).toMatchObject({ autoMerge: true });
+      expect(await w.registry.setSwitch(ref, "readyFloor", "default")).toMatchObject({ readyFloor: 2 });
+      expect(JSON.parse(await readFile(w.file, "utf8")).tracks[0].switches).toEqual({});
+      await expect(w.registry.setSwitch(ref, "nope", "default")).rejects.toThrow(/not a track switch/);
+    });
+
+    it("sign a reset of each switch that is signed when loosened", () => {
+      for (const name of ["autoMerge", "requireSignature", "holdNewDependencies", "qualityGate"]) expect(switchChangeSigned(name, "default"), name).toBe(true);
+      expect(switchChangeSigned("paused", "default")).toBe(false);
+      expect(switchChangeSigned("autoMerge", '"default"')).toBe(false);
+      expect(switchChangeSigned("autoMerge", " default")).toBe(false);
+    });
+  });
 });
 
 describe("TrackService", () => {
@@ -248,6 +348,26 @@ describe("TrackService", () => {
     expect(view.entry?.switches.autoMerge).toBe(false);
     expect(await svc.remove(parseTicketRef("octo/app#1"))).toBe(true);
     expect(gh.issue("octo/app#1").labels).toEqual([]);
+  });
+
+  it("keeps a track whose own gate is set while its label is being removed, when asked to keep own gates", async () => {
+    const gh = new FakeGitHub();
+    sampleTrack(gh);
+    const ref = parseTicketRef("octo/app#1");
+    const registry = new TrackRegistry(join(await tempDir(), "tracks.json"));
+    const clock = new FakeClock();
+    const fetch: typeof gh.fetch = async (input, init) => {
+      if (init?.method === "DELETE") await registry.setSwitch(ref, "autoMerge", "false");
+      return gh.fetch(input, init);
+    };
+    const api = createGitHubClient({ token: "t", fetch, throttle: false, onWarn: () => {} });
+    const svc = new TrackService({ trackers: createTrackers(api), registry, cache: new SearchCache({ dir: await tempDir(), clock, spacingMs: 0 }), clock });
+    await svc.add(ref);
+    await expect(svc.remove(ref, { keepOwnGates: true })).rejects.toThrow("octo/app#1 has its own autoMerge setting, which removing the track would drop");
+    expect((await registry.get(ref))?.switches.autoMerge).toBe(false);
+    expect(gh.issue("octo/app#1").labels).toContain("klyro:track");
+    // The owner's terminal is not refused.
+    expect(await svc.remove(ref)).toBe(true);
   });
 
   it("keeps the track registered when removing its label fails, so remove can be retried", async () => {
@@ -339,6 +459,7 @@ describe("formatTrack", () => {
       ref: track.ref,
       addedAt: "2026-12-10T00:00:00.000Z",
       switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true },
+      gateSources: DEFAULT_GATE_SOURCES,
     };
     expect(formatTrack({ track, fresh: true, entry })).toContain("next: octo/lib#4\n");
     expect(formatTrack({ track, fresh: false, entry })).toContain("next: octo/lib#4 (from the cached copy; may be out of date)");
@@ -404,6 +525,18 @@ describe("klyro track and ticket commands", () => {
     await writeFile(configFile, JSON.stringify({ selfImprovement: { repo: "octo/lib", track: "octo/app#1" } }));
     expect(await klyro("ticket", "add", "octo/app#1", "--title", "Fix lib", "--body-file", file, "--repo", "octo/lib")).toBe("octo/lib#5 is a new ticket on octo/app#1.\n");
     expect(gh.issue("octo/app#10")).toMatchObject({ title: "Fix it", body: "evidence\n", labels: ["klyro:new"] });
+  });
+
+  it("resets a track's own gate with default, so the track reads the config's", async () => {
+    const gh = new FakeGitHub();
+    sampleTrack(gh);
+    const klyro = await cli(gh);
+    await klyro("track", "add", "octo/app#1");
+    await klyro("config", "set", "gates.autoMerge", "true");
+    expect(await klyro("track", "set", "octo/app#1", "autoMerge", "false")).toContain("autoMerge=false");
+    expect(await klyro("track", "set", "octo/app#1", "autoMerge", "default")).toContain("autoMerge=true");
+    expect(JSON.parse(await readFile(klyroFiles.tracks(klyro.paths.configDir), "utf8")).tracks[0].switches).toEqual({});
+    expect(JSON.parse(await klyro("track", "list", "--json"))).toMatchObject([{ switches: { autoMerge: true }, gateSources: { autoMerge: "gates", requireSignature: "default" } }]);
   });
 
   it("adds a track, shows it, moves a ticket and lists tracks", async () => {

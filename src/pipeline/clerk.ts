@@ -12,7 +12,7 @@ import type { SessionRestore } from "../sessions/restore.js";
 import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
 import { type ChangeRef, changeIdentity, changeRepo, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketRepo, ticketRepoKey } from "../refs.js";
-import { DEFAULT_SWITCHES, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
+import { DEFAULT_SWITCHES, type GateSources, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
@@ -138,6 +138,8 @@ export interface PullHost {
   linked(ticket: TicketRef): Promise<LinkedPull[]>;
   merge(pull: ChangeRef, headSha: string): Promise<void>;
   closeIssue(ref: TicketRef): Promise<void>;
+  /** Posts a comment on a ticket from the owner's login: only the record of a result accepted under `gates.acceptResults` (src/gates.ts). */
+  commentTicket?(ref: TicketRef, body: string): Promise<void>;
   /** The signed-in GitHub login. Klyro merges only PRs this login opened. */
   viewer(): Promise<string>;
   /**
@@ -204,6 +206,8 @@ export interface ClerkDeps {
   readonly checksApp?: number | null;
   /** The owner's own sensitive-path globs (config `sensitivePaths`), added to the built-in list in src/pipeline/sensitive-paths.ts. */
   readonly sensitivePaths?: readonly string[];
+  /** The config's gates with no track switch, as this run read them; missing means `ask`. */
+  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults">;
   /** `github.budgetGuardPercent`: below this share of the owner's GitHub budget, a run reads only tickets with an open PR. */
   readonly budgetGuardPercent: number;
 }
@@ -345,7 +349,7 @@ export class Clerk {
         state.tickets[formatTicketRef(ticket.ref).toLowerCase()] = { track: name, status: ticket.status, closed: ticket.closed, ciPending: false };
       }
       const save = () => (this.deps.dryRun === true ? Promise.resolve() : this.deps.state.write(state, this.deps.clock.now()));
-      const run = new TrackRun(this.deps, state, report, entry.ref, entry.switches, viewer, save);
+      const run = new TrackRun(this.deps, state, report, entry.ref, entry.switches, entry.gateSources, viewer, save);
       for (const ticket of view.track.tickets) {
         if (!needsClerk(ticket)) continue;
         if (low !== undefined && !withPull.has(formatTicketRef(ticket.ref).toLowerCase())) {
@@ -737,6 +741,8 @@ export class TrackRun {
     private readonly report: ClerkReport,
     private readonly track: TicketRef,
     private readonly switches: TrackSwitches,
+    /** Where each gate's value in `switches` comes from, for the records. */
+    private readonly gateSources: GateSources,
     private readonly viewer: string,
     /** Writes the clerk's state now, right after a change on GitHub it must not forget. */
     private readonly save: () => Promise<void>,
@@ -754,6 +760,10 @@ export class TrackRun {
         }
         this.finished.add(t);
       },
+      sent: (key) => this.state.sent[key] !== undefined,
+      sentAt: (key) => this.state.sent[key],
+      sentWith: (prefix) => Object.keys(this.state.sent).some((key) => key.startsWith(prefix)),
+      recordNow: (key, event) => this.recordNow(key, event),
     });
     this.held = new HeldFindings(deps, {
       track,
@@ -790,6 +800,24 @@ export class TrackRun {
     if (this.state.sent[key] !== undefined || this.pending.some((p) => p.key === key)) return false;
     this.pending.push({ key, event });
     return true;
+  }
+
+  /**
+   * Saves the event in the outbox with its key marked sent, in one write, so
+   * a stop right after loses neither; the next run writes it. A failed save
+   * throws and leaves both out.
+   */
+  private async recordNow(key: string, event: NewEvent): Promise<void> {
+    const item = { track: formatTicketRef(this.track), event: { ...event } };
+    this.state.outbox.push(item);
+    this.state.sent[key] = this.now;
+    try {
+      await this.save();
+    } catch (error) {
+      this.state.outbox = this.state.outbox.filter((queued) => queued !== item);
+      delete this.state.sent[key];
+      throw error;
+    }
   }
 
   private act(line: string): void {
@@ -930,8 +958,8 @@ export class TrackRun {
     if (ticket.closed) {
       // Closed by hand while a question waited: the close is the owner's call, so a later answer must not move it.
       await this.accepts.withdraw(ticket, undefined, `${t} was closed`, true);
-      // A ships: none ticket closed after its result was accepted, with its status not yet written.
-      if (linked.length === 0 && !isFinished(ticket) && (await this.accepts.hasAcceptAnswer(ticket))) await this.accepts.check(ticket, linked, true);
+      // A ships: none ticket closed after its result was accepted, by the owner or under gates.acceptResults, with its status not yet written.
+      if (linked.length === 0 && !isFinished(ticket) && (this.accepts.autoAccepted(ticket) || (await this.accepts.hasAcceptAnswer(ticket)))) await this.accepts.check(ticket, linked, true);
       for (const p of pulls) {
         await this.withdrawStaleMergeQuestions(p, `${t} was closed`, true);
         await this.held.withdraw(p.ref, `${t} was closed`);
@@ -1368,6 +1396,11 @@ export class TrackRun {
           `${pr}: the answer to ${decision.posted.id} is not signed (${view.signature.state === "invalid" ? view.signature.why : "no signature"}); answer it again on the inbox page`,
         );
       } else if (chosen === "merge") {
+        if (view.signature.state !== "signed" && this.switches.requireSignature) {
+          // The inbox read a gate loosened after this run read it: the next run reads it again and records its source.
+          this.report.notes.push(`${pr}: the answer to ${decision.posted.id} is not signed, and requireSignature was on when this run started; read again next run`);
+          return undefined;
+        }
         // Marked before the merge: a merge that fails is tried again on the same answer.
         if (!this.dry && decision.acted === undefined) await inbox.store.acted(decision.posted.id, "merge");
         return view.signature.state === "signed" ? "signed" : "unsigned";
@@ -1781,7 +1814,7 @@ export class TrackRun {
     if (skipped !== undefined && !this.dry) {
       // Saved before the merge: a stop or a lost reply right after it must still leave the record.
       const records = (this.state.gateRecords ??= {});
-      records[pr.toLowerCase()] = { at: this.now, track: formatTicketRef(this.track), ticket: t, pr, head: pull.headSha, gate: skipped, line: mergeRecordLine(skipped), confirmed: false };
+      records[pr.toLowerCase()] = { at: this.now, track: formatTicketRef(this.track), ticket: t, pr, head: pull.headSha, gate: skipped, line: mergeRecordLine(skipped, this.gateSources[skipped]), confirmed: false };
       try {
         await this.save();
       } catch (error) {

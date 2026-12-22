@@ -1,10 +1,10 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 import { buildCbom, type Cbom } from "../src/crypto/cbom.js";
 import { CRYPTO_INVENTORY, type CryptoAlgorithm, WEBAUTHN_ALGORITHM_IDS } from "../src/crypto/inventory.js";
 import { HYBRID_GROUP } from "../src/remote/key-exchange.js";
+import { stripComments } from "./strip-comments.js";
 
 /**
  * Keeps Klyro's code inside docs/security/crypto-policy.md. It reads every
@@ -60,18 +60,6 @@ interface Scan {
   errors: string[];
   /** The inventory entries this file uses, by name. */
   uses: Set<string>;
-}
-
-/**
- * The text with comments blanked out (newlines kept), so a comment that names
- * a call is not a call. A real parser finds the comments, so a regex literal
- * or a string that holds `//` or a quote cannot confuse it.
- */
-function stripComments(text: string, file = "scan.ts"): string {
-  const { comments } = parseSync(file, text, { lang: file.endsWith(".tsx") ? "tsx" : "ts" });
-  let out = text;
-  for (const { start, end } of comments) out = out.slice(0, start) + text.slice(start, end).replace(/[^\n]/g, " ") + out.slice(end);
-  return out;
 }
 
 /** The top-level arguments of the call whose `(` is at `open`, as source text. */

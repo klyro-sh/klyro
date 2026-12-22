@@ -31,6 +31,9 @@ import { FakeClock, tempDir } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const HOST = "mac.tail1234.ts.net";
+/** Assertions with no client data to read, and what each route answers to them. */
+const MALFORMED = [{}, { response: {} }];
+const UNREADABLE = "the passkey response cannot be read";
 const servers: RunningInboxServer[] = [];
 afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
@@ -474,6 +477,15 @@ describe("All settings", () => {
     expect(defaults.get("providers.repoCodeHosts")).toMatchObject({ type: "object", default: "{}", signed: true });
   });
 
+  it("marks a gate looser than its default, and no other field", () => {
+    const looser = (raw: RawConfig) => configFields(parseConfig(raw), raw).filter((f) => "looser" in f).map((f) => [f.key, f.looser]);
+    expect(looser({ gates: { autoMerge: true, requireSignature: false } }).sort()).toEqual([["gates.autoMerge", true], ["gates.requireSignature", true]]);
+    expect(looser({ gates: { acceptResults: "auto" } })).toEqual([["gates.acceptResults", true]]);
+    expect(looser({ gates: { acceptResults: "ask" } })).toEqual([]);
+    expect(looser({})).toEqual([]);
+    expect(looser({ gates: { autoMerge: false, requireSignature: true } })).toEqual([]);
+  });
+
   describe("the claude-code runtime's settings", () => {
     const COMMAND = "runtimes.claude-code.command";
     const MODE = "runtimes.claude-code.permissionMode";
@@ -622,6 +634,11 @@ describe("All settings", () => {
       "providers.codeHost",
       "providers.repoCodeHosts",
       "sensitivePaths",
+      "gates",
+      "gates.autoMerge",
+      "gates.holdNewDependencies",
+      "gates.requireSignature",
+      "gates.acceptResults",
       // A parent holds signed keys: setting it whole would replace them.
       "sessions",
       "sessions.sandbox",
@@ -636,7 +653,7 @@ describe("All settings", () => {
       expect(configChangeSigned(key), key).toBe(true);
     }
     for (const key of ["identity.signIn", "identity"]) expect(configChangeSigned(key), key).toBe(true);
-    for (const key of ["maxWorkingSessions", "janitor.enabled", "sessions.manager.model", "sessions.pluginX", "sessions.sandboxX", "remoteX", "github.searchSpacingMs", "sensitivePathsX"]) expect(configChangeSigned(key), key).toBe(false);
+    for (const key of ["maxWorkingSessions", "janitor.enabled", "sessions.manager.model", "sessions.pluginX", "sessions.sandboxX", "remoteX", "github.searchSpacingMs", "sensitivePathsX", "gatesX"]) expect(configChangeSigned(key), key).toBe(false);
     // Every signed key is a key the page lists.
     const keys = new Set(configFields(parseConfig({}), {}).map((f) => f.key));
     for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "selfImprovement.track", "github.acceptedBypass", "github.checksApp.id", "runtimes", "defaultRuntime", "sessions.worker.runtime", "inbox.blindPickRuntime"]) expect(keys.has(key), key).toBe(true);
@@ -795,6 +812,24 @@ describe("All settings", () => {
     expect((await s.api("/api/admin/config", { key: "maxWorkingSessions", value: "5" })).status).toBe(403);
   });
 
+  it.each([
+    ["gates.autoMerge", "true", { autoMerge: true }],
+    ["gates.acceptResults", "auto", { acceptResults: "auto" }],
+  ])("changes %s only with a registered passkey's signature over that exact change", async (name, value, saved) => {
+    const s = await serve();
+    const change = { key: name, value };
+    const before = await readFile(s.configFile, "utf8");
+    expect((await s.api("/api/admin/config", change)).status).toBe(409);
+    const key = await s.register();
+    expect((await s.api("/api/admin/config", change)).status).toBe(403);
+    const other = await s.sign(key, { kind: "config", key: "gates.requireSignature", value: "true" });
+    expect((await s.api("/api/admin/config", { ...change, assertion: other })).status).toBe(403);
+    expect(await readFile(s.configFile, "utf8")).toBe(before);
+    const assertion = await s.sign(key, { kind: "config", ...change });
+    expect((await s.api("/api/admin/config", { ...change, assertion })).status).toBe(200);
+    expect(JSON.parse(await readFile(s.configFile, "utf8")).gates).toEqual(saved);
+  });
+
   it("never sets a signed or parent config key through the older settings route", async () => {
     const s = await serve();
     await s.register();
@@ -856,6 +891,30 @@ describe("passkey", () => {
     // The old key no longer signs.
     const options = await s.api("/api/admin/sign", { action: { kind: "admin", action: { id: "remote-off" } } });
     expect((await s.api("/api/admin/action", { action: { id: "remote-off" }, assertion: old.sign(options.body as { challenge: string }) })).status).toBe(403);
+  });
+});
+
+describe("an assertion that cannot be read", () => {
+  it("is refused as a wrong signature is on every signed route, and changes and runs nothing", async () => {
+    const s = await serve();
+    await s.register();
+    const state = async () => ({ config: await readFile(s.configFile, "utf8"), tracks: await readFile(join(s.dir, "tracks.json"), "utf8"), passkey: await s.passkeys.read() });
+    const before = await state();
+    for (const [path, body] of [
+      ["/api/v1/health/run", { action: "uninstall" }],
+      ["/api/v1/admin/config", { key: "maxWorkingSessions", value: "5" }],
+      ["/api/v1/settings", { kind: "switch", track: "o/r#1", name: "requireSignature", value: "false" }],
+      ["/api/v1/admin/action", { action: { id: "remote-setup", httpsPort: 8443 } }],
+      ["/api/v1/admin/passkey/replace", {}],
+      ["/api/v1/admin/remote/enroll", {}],
+    ] as const) {
+      for (const assertion of MALFORMED) {
+        expect(await s.api(path, { ...body, assertion }), `${path} ${JSON.stringify(assertion)}`).toEqual({ status: 403, body: { error: UNREADABLE } });
+      }
+    }
+    expect(await state()).toEqual(before);
+    expect([s.ran, s.launched, s.serveCalls]).toEqual([[], [], []]);
+    await expect(readFile(join(s.stateDir, "remote-enroll.json"), "utf8")).rejects.toThrow("ENOENT");
   });
 });
 
@@ -1249,6 +1308,22 @@ describe("owner ruling routes", () => {
     expect((await s.api("/api/memory/ruling", { ...c.ruling, text: "Another ruling", assertion: s.key.sign(c.options) })).status).toBe(409);
     expect((await s.api("/api/memory/ruling", { ...c.ruling })).status).toBe(400);
     await expect(readFile(s.file, "utf8")).rejects.toThrow("ENOENT");
+  });
+
+  it("refuses an assertion that cannot be read with a 409 and one text, and leaves the memory file as it was", async () => {
+    const s = await ruled();
+    const c = await s.challenge("A ruling");
+    expect((await s.api("/api/v1/memory/ruling", { ...c.ruling, assertion: s.key.sign(c.options) })).status).toBe(200);
+    const before = await readFile(s.file, "utf8");
+    const next = await s.challenge("Another ruling");
+    const retire = await s.api("/api/v1/memory/forget/challenge", { repo: "o/r", id: c.ruling.id, reason: "stale" });
+    expect(retire.status).toBe(200);
+    for (const assertion of MALFORMED) {
+      const refused = { status: 409, body: { error: UNREADABLE } };
+      expect(await s.api("/api/v1/memory/ruling", { ...next.ruling, assertion }), JSON.stringify(assertion)).toEqual(refused);
+      expect(await s.api("/api/v1/memory/forget", { ...(retire.body.retire as object), assertion }), JSON.stringify(assertion)).toEqual(refused);
+    }
+    expect(await readFile(s.file, "utf8")).toBe(before);
   });
 
   it("retires a verified ruling only with a signed retire challenge, and an ordinary fact without one", async () => {

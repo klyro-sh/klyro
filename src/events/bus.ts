@@ -49,13 +49,13 @@ export const EVENT_TYPES = [
   "worktree-kept",
   /** A `ships: none` ticket in review reported its result, and the clerk asked the owner to accept it in the inbox; once per question. */
   "result-needs-acceptance",
-  /** The owner accepted a `ships: none` ticket's result, and the clerk closed it and moved it to done. */
+  /** The owner, or the clerk under `gates.acceptResults`, accepted a `ships: none` ticket's result, and the clerk closed it and moved it to done. */
   "result-accepted",
   /** A `ships: none` ticket in review cannot be asked about: no result from the owner's login, a brief someone else edited, or a linked PR. */
   "result-blocked",
   /** The clerk trusted a worker folder under the owner's standing approval for its repository; nothing to do. */
   "repo-trust-used",
-  /** A gate the owner loosened (`autoMerge` on, `requireSignature` off) let a merge or an answer go ahead without asking; nothing to do. */
+  /** A gate the owner loosened (`autoMerge` on, `requireSignature` off, `gates.acceptResults` at `auto`) let a merge, an answer or a `ships: none` result go ahead without asking; nothing to do. */
   "gate-skipped",
   /** The stall watchdog found a worker idle on a review that asks for changes, or with a line typed and not sent; once per cause and head. */
   "stall",

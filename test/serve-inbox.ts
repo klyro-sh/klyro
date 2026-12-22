@@ -8,7 +8,7 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
-import { loadConfig } from "../src/config.js";
+import { gatesReader, loadConfig } from "../src/config.js";
 import { SettingsService } from "../src/settings.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { rolesView } from "../src/roles.js";
@@ -39,7 +39,9 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
     await writeFile(join(dir, "secret.js"), "secret");
   }
   const clock = new FakeClock();
-  const registry = new TrackRegistry(join(dir, "tracks.json"));
+  const configFile = join(dir, "config.json");
+  if (options.config !== null) await writeFile(configFile, options.config ?? JSON.stringify({ timeZone: "UTC" }));
+  const registry = new TrackRegistry(join(dir, "tracks.json"), clock, gatesReader(configFile));
   await registry.add(parseTicketRef("o/r#1"), new Date(0));
   for (const [name, value] of Object.entries(options.switches ?? {})) await registry.setSwitch(parseTicketRef("o/r#1"), name, value);
   const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
@@ -53,8 +55,6 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
     url: "http://localhost/inbox",
     now: () => clock.now(),
   });
-  const configFile = join(dir, "config.json");
-  if (options.config !== null) await writeFile(configFile, options.config ?? JSON.stringify({ timeZone: "UTC" }));
   const configDir = join(dir, "config");
   const settings = new SettingsService({ configFile, registry, logFile: join(dir, "settings.log"), clock, configDir, pluginDir: pluginDir() });
   const roles = {

@@ -6,11 +6,12 @@ import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { BATCH_MAX, type Decision, decisionSchema, digestOf, needsSignature, postProblems } from "../src/decisions/model.js";
-import { actionChallenge, answerChallenge, batchList, checkSignedAnswer, PasskeyStore, rulingChallenge, rulingRetireChallenge, Signer } from "../src/decisions/passkey.js";
+import { actionChallenge, answerChallenge, batchList, checkSignedAnswer, PasskeyStore, rulingChallenge, rulingRetireChallenge, SignatureError, Signer } from "../src/decisions/passkey.js";
 import { trustQuestion } from "../src/pipeline/trust.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { BLIND_TIMEOUT_MS } from "../src/decisions/blind.js";
 import { Inbox } from "../src/decisions/inbox.js";
+import { trackRegistry } from "../src/context.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
@@ -318,6 +319,26 @@ describe("trust-folder decisions", () => {
     expect(decision.posted.trust?.folder).toBe("/work/o/r/2");
   });
 
+  it("reads the tracks once for the views of several decisions, and not at all for none", async () => {
+    const w = await world();
+    let reads = 0;
+    const inbox = new Inbox({
+      store: w.store,
+      passkeys: w.passkeys,
+      registry: { list: async () => { reads += 1; return []; } },
+      events: { append: async () => [] as never },
+      blindPick: async () => ({ state: "failed", error: "off" }),
+      url: "http://localhost/inbox",
+      now: () => w.clock.now(),
+    });
+    const decisions = [];
+    for (const id of ["a", "b", "c"]) decisions.push((await w.store.post(sampleDecision({ id, askFirst: "production" }))).decision);
+    expect((await inbox.viewsOf(decisions)).map((v) => v.needsSignature)).toEqual([true, true, true]);
+    expect(reads).toBe(1);
+    expect(await inbox.viewsOf([])).toEqual([]);
+    expect(reads).toBe(1);
+  });
+
   it("posts a decision whose id starts with accept- only with the clerk's option, in any case", async () => {
     const w = await world();
     const inbox = new Inbox({
@@ -414,13 +435,15 @@ describe("an unsigned answer to an ask-first decision", () => {
   const UNRECORDED = "The gate-skipped record of this unsigned answer was not written; the decision file still shows it unsigned.";
 
   /** Track o/r#1 with its requireSignature switch, the files `klyro` reads, and one inbox over them. */
-  async function answerWorld(requireSignature: "true" | "false") {
+  async function answerWorld(requireSignature: "true" | "false" | undefined, config = {}) {
     const paths = await tempPaths();
     const clock = new FakeClock();
-    const registry = new TrackRegistry(join(paths.configDir, "tracks.json"));
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify(config));
+    const registry = trackRegistry(paths);
     const track = parseTicketRef("o/r#1");
     await registry.add(track, new Date(clock.now()));
-    await registry.setSwitch(track, "requireSignature", requireSignature);
+    if (requireSignature !== undefined) await registry.setSwitch(track, "requireSignature", requireSignature);
     const store = new DecisionStore({ dir: join(paths.stateDir, "decisions"), clock });
     const events = new EventBus({ dir: join(paths.stateDir, "events"), clock });
     const inbox = new Inbox({
@@ -461,6 +484,22 @@ describe("an unsigned answer to an ask-first decision", () => {
     const log = await w.log();
     expect(log.map((e) => e.type)).toEqual(["decision-answered", "gate-skipped"]);
     expect(log[1]).toMatchObject({ ticket: "o/r#2", pr: "o/r#10", detail: DETAIL });
+  });
+
+  it("is taken with gates.requireSignature off, which its event names, but not on an unregistered track or for a trust decision", async () => {
+    const w = await answerWorld(undefined, { gates: { requireSignature: false } });
+    await w.klyro("decision", "answer", "deploy", "disk");
+    expect((await w.log()).filter((e) => e.type === "gate-skipped").map((e) => e.detail)).toEqual([
+      "deploy: answer accepted without a passkey signature: `gates.requireSignature` is off.",
+    ]);
+
+    await w.store.post(sampleDecision({ id: "elsewhere", askFirst: "production", track: "o/r#99" }));
+    await w.store.post(sampleTrustDecision());
+    for (const id of ["elsewhere", "trust-w-1"]) {
+      const chosen = (await w.store.get(id)).posted.options[0]?.id ?? "";
+      await expect(w.klyro("decision", "answer", id, chosen), id).rejects.toThrow(/asks before/);
+      expect((await w.store.get(id)).status, id).toBe("open");
+    }
   });
 
   it("is refused with requireSignature on, with no event", async () => {
@@ -921,6 +960,150 @@ describe("klyro passkey remove", () => {
     expect(await w.remove()).toMatch(/^Removed the passkey\. Register a new one on the inbox page\.\n/);
     expect(await w.passkeys.read()).toBeUndefined();
     expect(await readFile(devices, "utf8")).toBe("{");
+  });
+});
+
+describe("a passkey response with no client data to read", () => {
+  /** None of these names a challenge; the last one's client data is the JSON text null. */
+  const SHAPES = [{}, { response: null }, { response: {} }, { response: { clientDataJSON: "x" } }, { response: { clientDataJSON: "bnVsbA" } }];
+  const AT = "2026-12-10T12:00:00.000Z";
+  const RULING = { repo: "o/r", id: "M-000001", text: "Run ./zuke", at: AT };
+  const RETIRE = { repo: "o/r", id: "M-000001", reason: "stale", at: AT };
+
+  async function registered() {
+    const w = await world();
+    const key = new SoftAuthenticator();
+    await w.signer.register(key.register(await w.signer.registrationOptions()) as never);
+    return { ...w, key };
+  }
+
+  interface Ceremony {
+    /** The right response to the one challenge issued. */
+    readonly right: { readonly response: object };
+    readonly send: (response: unknown) => Promise<unknown>;
+  }
+
+  /** Each method that takes an assertion, with a challenge issued for it and the right response to it. */
+  const assertions: ReadonlyArray<readonly [string, () => Promise<Ceremony>]> = [
+    [
+      "verifyAnswer",
+      async () => {
+        const w = await registered();
+        const { decision } = await w.store.post(sampleDecision({ id: "merge-x", askFirst: "merge" }));
+        return { right: w.key.sign(await w.signer.answerOptions(decision, "disk", "")), send: (r) => w.signer.verifyAnswer(decision, "disk", "", r as never) };
+      },
+    ],
+    [
+      "verifyBatch",
+      async () => {
+        const w = await registered();
+        const { decision } = await w.store.post(sampleTrustDecision());
+        return { right: w.key.sign(await w.signer.batchOptions([decision], "trust")), send: (r) => w.signer.verifyBatch([decision], "trust", r as never) };
+      },
+    ],
+    [
+      "verifyAction",
+      async () => {
+        const w = await registered();
+        return { right: w.key.sign(await w.signer.actionOptions({ kind: "update" })), send: (r) => w.signer.verifyAction({ kind: "update" }, r as never) };
+      },
+    ],
+    [
+      "verifySignIn",
+      async () => {
+        const w = await registered();
+        return { right: w.key.sign(await w.signer.signInOptions()), send: (r) => w.signer.verifySignIn(r as never) };
+      },
+    ],
+    [
+      "verifyPrompt",
+      async () => {
+        const w = await registered();
+        return { right: w.key.sign(await w.signer.promptOptions("worker", "Be brief.")), send: (r) => w.signer.verifyPrompt("worker", "Be brief.", r as never) };
+      },
+    ],
+    [
+      "verifyRuling",
+      async () => {
+        const w = await registered();
+        return { right: w.key.sign(await w.signer.rulingOptions(RULING)), send: (r) => w.signer.verifyRuling(RULING, r as never) };
+      },
+    ],
+    [
+      "verifyRulingRetire",
+      async () => {
+        const w = await registered();
+        return { right: w.key.sign(await w.signer.rulingRetireOptions(RETIRE)), send: (r) => w.signer.verifyRulingRetire(RETIRE, r as never) };
+      },
+    ],
+  ];
+  const register = async (): Promise<Ceremony> => {
+    const w = await world();
+    return { right: new SoftAuthenticator().register(await w.signer.registrationOptions()), send: (r) => w.signer.register(r as never) };
+  };
+
+  it.each([...assertions, ["register", register] as const])("is refused by %s as a signature, and leaves the issued challenge good for one use", async (_name, start) => {
+    for (const shape of SHAPES) {
+      const c = await start();
+      await expect(c.send(shape), JSON.stringify(shape)).rejects.toBeInstanceOf(SignatureError);
+      await c.send(c.right);
+      await expect(c.send(c.right), JSON.stringify(shape)).rejects.toThrow(/not issued here, or was already used/);
+    }
+  });
+
+  it.each(assertions)("differs from a wrong signature, which %s refuses too but whose challenge is used up", async (_name, start) => {
+    const { right, send } = await start();
+    const signature = Buffer.from((right.response as { signature: string }).signature, "base64url");
+    signature[signature.length - 1]! ^= 1;
+    const wrong = send({ ...right, response: { ...right.response, signature: signature.toString("base64url") } });
+    await expect(wrong).rejects.toBeInstanceOf(SignatureError);
+    await expect(wrong).rejects.toThrow(/does not verify/);
+    await expect(send(right)).rejects.toThrow(/not issued here, or was already used/);
+  });
+
+  it("makes a stored answer invalid, with one text for every shape, and never settled", async () => {
+    const w = await registered();
+    const inbox = new Inbox({
+      store: w.store,
+      passkeys: w.passkeys,
+      registry: { list: async () => [] },
+      events: { append: async () => [] as never },
+      blindPick: async () => ({ state: "failed", error: "off" }),
+      url: "http://localhost/inbox",
+      now: () => w.clock.now(),
+    });
+    const { decision } = await w.store.post(sampleDecision({ id: "merge-x", askFirst: "merge" }));
+    const signature = await w.signer.verifyAnswer(decision, "disk", "", w.key.sign(await w.signer.answerOptions(decision, "disk", "")) as never);
+    const answered = await w.store.answer("merge-x", { chosen: "disk", by: "page", signature });
+    expect((await inbox.viewOf(answered)).settled).toBe(true);
+    const file = join(w.dir, "decisions", "merge-x.json");
+    const stored = JSON.parse(await readFile(file, "utf8"));
+    for (const assertion of SHAPES) {
+      await writeFile(file, JSON.stringify({ ...stored, answer: { ...stored.answer, signature: { ...stored.answer.signature, assertion } } }));
+      const edited = await w.store.get("merge-x");
+      const invalid = { state: "invalid", why: "the passkey response cannot be read" };
+      expect(await checkSignedAnswer(edited, w.passkeys), JSON.stringify(assertion)).toEqual(invalid);
+      expect(await inbox.viewOf(edited), JSON.stringify(assertion)).toMatchObject({ settled: false, signature: invalid });
+    }
+  });
+
+  it("is not read before the checks that come first", async () => {
+    const w = await registered();
+    const text = (refused: Promise<unknown>) =>
+      refused.then(
+        () => "accepted",
+        (error: unknown) => (error instanceof SignatureError ? error.message : `not a SignatureError: ${String(error)}`),
+      );
+    const empty = {} as never;
+    const merge = (await w.store.post(sampleDecision({ id: "merge-x", askFirst: "merge" }))).decision;
+    expect(await text(w.signer.verifyBatch([merge], "disk", empty))).toBe("merge-x is not a trust decision; answer it on its own");
+    const remoteKeys = { forOrigin: async () => [], list: async () => [] } as never;
+    const remote = new Signer({ passkeys: w.passkeys, remoteKeys, clock: w.clock, origin: "https://mac.tail1234.ts.net" });
+    expect(await text(remote.verifyPrompt("worker", "x", empty))).toBe("a role's prompt is changed only on the localhost page");
+    expect(await text(remote.verifyRuling(RULING, empty))).toBe("an owner ruling is signed only on the localhost page");
+    await w.passkeys.remove();
+    expect(await text(w.signer.verifyPrompt("worker", "x", empty))).toBe("no passkey is registered");
+    expect(await text(w.signer.verifyRuling(RULING, empty))).toBe("an owner ruling needs your passkey; register one under Passkey in Settings first");
   });
 });
 

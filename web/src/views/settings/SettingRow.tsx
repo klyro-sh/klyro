@@ -101,6 +101,8 @@ export interface SettingRowProps {
   scope?: string | undefined;
   /** For a control that applies on click, such as a switch: the command a click runs, shown before it runs. */
   command?: string | undefined;
+  /** For a gate looser than its default: the badge that says so and what loosens it. */
+  looser?: string | undefined;
   /** What the last change did. A row that passes one, even with no text, always holds its status line, so a new text is announced. */
   result?: SettingResult | undefined;
   /** The control, labelled settingLabel(setting, scope). */
@@ -108,7 +110,7 @@ export interface SettingRowProps {
 }
 
 /** One setting: its control, the catalogue's help, its default and when a change applies, a Reset, and Save once changed. */
-export function SettingRow({ setting, saved, fallback, draft, error, onReset, change, onSave, busy = false, scope, command, result, children }: SettingRowProps) {
+export function SettingRow({ setting, saved, fallback, draft, error, onReset, change, onSave, busy = false, scope, command, looser, result, children }: SettingRowProps) {
   const help = helpOf(setting);
   const label = settingLabel(setting, scope);
   const go = useContext(SettingLinks);
@@ -126,6 +128,7 @@ export function SettingRow({ setting, saved, fallback, draft, error, onReset, ch
         <span>{TAKES_EFFECT[help.takesEffect]}</span>
         {command !== undefined && <code className="setting-command">{command}</code>}
         {saved !== fallback && <Badge tone="accent">changed</Badge>}
+        {looser !== undefined && <Badge tone="warn">{looser}</Badge>}
         <Button variant="secondary" size="sm" aria-label={`Reset ${label} to default`} disabled={saved === fallback && draft === fallback} onClick={onReset}>
           Reset
         </Button>

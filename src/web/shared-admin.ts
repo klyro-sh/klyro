@@ -303,6 +303,8 @@ export interface ConfigField {
   readonly set: boolean;
   /** A change weakens a safety check, so it needs the passkey once one is registered. */
   readonly signed: boolean;
+  /** A `gates.<name>` key whose value in use is looser than its default. */
+  readonly looser?: true;
   /** Edited elsewhere (such as the Roles section), shown read-only here. */
   readonly readOnly?: string;
 }
@@ -313,6 +315,19 @@ export interface ConfigView {
   readonly fields: readonly ConfigField[];
   /** Changes that need a signature need one now: a passkey is registered. */
   readonly passkey: boolean;
+}
+
+/** What `GET /identity` answers: whether the localhost page needs a sign-in, and has one. */
+export interface IdentityView {
+  readonly signIn: boolean;
+  /** Whether a local passkey is registered; false too when its file cannot be read. */
+  readonly passkey: boolean;
+  /** Whether the request's token is a live session. */
+  readonly signedIn: boolean;
+  /** How to get back in without a passkey this page knows. */
+  readonly recovery: string;
+  /** Set while remote access leaves a way around sign-in. */
+  readonly warning?: string;
 }
 
 /** How the owner gets back in, for the sign-in page and its API (SPEC "Enrolling and recovery"). */
@@ -328,6 +343,7 @@ export const SIGN_IN_REMOTE_WARNING =
 
 /** Config keys a change of which weakens a security check: signed with the passkey once one is registered (SPEC "Web UI"). */
 export const SIGNED_CONFIG_PREFIXES = [
+  "gates.",
   "remote.",
   "identity.",
   "sessions.sandbox.",
@@ -383,7 +399,8 @@ function switchValue(value: string): unknown {
 }
 
 export function switchChangeSigned(name: string, value: string): boolean {
-  return Object.hasOwn(SIGNED_SWITCHES, name) && SIGNED_SWITCHES[name] === switchValue(value);
+  // `default` removes the track's own value, which can loosen it through the config's gates.
+  return Object.hasOwn(SIGNED_SWITCHES, name) && (value === "default" || SIGNED_SWITCHES[name] === switchValue(value));
 }
 
 // ---- Passkey and remote access ----

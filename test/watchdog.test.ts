@@ -33,7 +33,7 @@ import type { ScreenReader } from "../src/runtimes/types.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
 import type { ResumeOutcome, ResumeStart, SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";
-import { DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js";
+import { DEFAULT_GATE_SOURCES, DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { DIM_SCREEN, EMPTY_SCREEN, GREY_SCREEN, SUGGESTION, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
@@ -269,7 +269,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
           throw new Error("not in tests");
         },
       },
-      registry: { list: async () => (registered ? [{ ref: parseTicketRef(TRACK), addedAt: new Date(t0).toISOString(), switches }] : []) },
+      registry: { list: async () => (registered ? [{ ref: parseTicketRef(TRACK), addedAt: new Date(t0).toISOString(), switches, gateSources: DEFAULT_GATE_SOURCES }] : []) },
       sessions: {
         list: async () => [...sessions],
         stop: async () => ({}) as never,
@@ -510,7 +510,7 @@ describe("stall watchdog in the clerk run", () => {
     const s = emptyState();
     s.tickets["o/r#2"] = { track: TRACK, status: "review", closed: false, ciPending: false, pull: { ...stored } };
     const report: ClerkReport = { busy: false, actions: [], notes: [], events: 0 };
-    const run = new TrackRun(w.deps(), s, report, parseTicketRef(TRACK), { ...DEFAULT_SWITCHES }, "owner", async () => {});
+    const run = new TrackRun(w.deps(), s, report, parseTicketRef(TRACK), { ...DEFAULT_SWITCHES }, DEFAULT_GATE_SOURCES, "owner", async () => {});
     w.linked.set(2, [pull(9, { state: "closed" })]);
     await run.ticket(ticket(2, "review"), true, "idle");
     expect(s.tickets["o/r#2"]).toMatchObject({ track: TRACK, status: "review" });

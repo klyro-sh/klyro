@@ -497,7 +497,7 @@ export class Signer {
     response: RegistrationResponseJSON,
     { label = "remote passkey", only }: { readonly label?: string; readonly only?: readonly RegistrationChallenge[] } = {},
   ): Promise<{ id: string; codeTaken: boolean; replaced?: string }> {
-    const challenge = clientChallenge(response.response?.clientDataJSON);
+    const challenge = clientChallenge(response);
     const issued = this.take(challenge, "register");
     const replaces = issued.kind === "register" ? issued.replace : undefined;
     const replacing = replaces !== undefined;
@@ -567,7 +567,7 @@ export class Signer {
   /** Checks a sign-in assertion against a challenge issued for sign-in on this page; returns the key that signed. */
   verifySignIn(assertion: AuthenticationResponseJSON): Promise<{ credentialId: string }> {
     return this.serial(async () => {
-      const challenge = clientChallenge(assertion.response?.clientDataJSON);
+      const challenge = clientChallenge(assertion);
       const issued = this.take(challenge, "sign-in");
       if (issued.kind !== "sign-in") throw new SignatureError("that challenge was not issued for sign-in");
       const key = await this.keyFor(assertion);
@@ -625,7 +625,7 @@ export class Signer {
       // Refused before the challenge is taken, so a bad request does not use it up.
       const kind = batchKindProblem(decisions);
       if (kind !== undefined) throw new SignatureError(kind);
-      const challenge = clientChallenge(assertion.response.clientDataJSON);
+      const challenge = clientChallenge(assertion);
       const issued = this.take(challenge, "batch");
       if (issued.kind !== "batch") throw new SignatureError("that challenge was not issued for a batch answer");
       const list = batchList(decisions, chosen);
@@ -660,7 +660,7 @@ export class Signer {
   /** Checks that `assertion` signs exactly `action`; returns the key that signed it. */
   verifyAction(action: SignedAction, assertion: AuthenticationResponseJSON): Promise<{ credentialId: string }> {
     return this.serial(async () => {
-      const challenge = clientChallenge(assertion.response.clientDataJSON);
+      const challenge = clientChallenge(assertion);
       const issued = this.take(challenge, "action");
       if (issued.kind !== "action" || issued.action !== canonicalAction(action)) throw new SignatureError("the signature is for another change");
       const key = await this.keyFor(assertion);
@@ -694,7 +694,7 @@ export class Signer {
   }
 
   private async verifyAnswerNow(decision: Decision, chosen: string, note: string, assertion: AuthenticationResponseJSON): Promise<AnswerSignature> {
-    const challenge = clientChallenge(assertion.response.clientDataJSON);
+    const challenge = clientChallenge(assertion);
     const issued = this.take(challenge, "answer");
     if (issued.kind !== "answer") throw new SignatureError("that challenge was not issued for an answer");
     if (issued.id !== decision.posted.id || issued.chosen !== chosen || issued.note !== note) {
@@ -730,7 +730,7 @@ export class Signer {
       if (!this.local) throw new SignatureError("a role's prompt is changed only on the localhost page");
       const key = await this.deps.passkeys?.read();
       if (key === undefined) throw new SignatureError("no passkey is registered");
-      const challenge = clientChallenge(assertion.response.clientDataJSON);
+      const challenge = clientChallenge(assertion);
       const issued = this.take(challenge, "prompt");
       if (issued.kind !== "prompt" || issued.role !== role || issued.text !== text) throw new SignatureError("the signature is for another change");
       const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
@@ -785,7 +785,7 @@ export class Signer {
       if (!this.local) throw new SignatureError(RULING_LOCAL_ONLY);
       const key = await this.deps.passkeys?.read();
       if (key === undefined) throw new SignatureError(RULING_NEEDS_PASSKEY);
-      const challenge = clientChallenge(assertion.response.clientDataJSON);
+      const challenge = clientChallenge(assertion);
       const issued = this.take(challenge, kind);
       if (issued.kind !== kind || issued.content !== canonicalJson(content)) throw new SignatureError("the signature is for another ruling");
       // The challenge is rebuilt from the issued nonce, so a signature over any other nonce is refused too.
@@ -819,20 +819,35 @@ export class Signer {
   }
 }
 
-/** The challenge a browser's response answers; a response without one, or with no client data at all, is a SignatureError. */
-function clientChallenge(clientDataJSON: string | undefined): string {
-  try {
-    const data = JSON.parse(Buffer.from(clientDataJSON ?? "", "base64url").toString("utf8")) as { challenge?: unknown };
-    if (typeof data.challenge === "string") return data.challenge;
-  } catch {
-    // reported below
+/**
+ * The client data of a browser's passkey response. The response comes from a
+ * request body or a stored file, so it may have any shape: client data that is
+ * not a JSON object in base64url text is a SignatureError, never another error.
+ */
+function clientData(response: unknown): { readonly challenge?: unknown; readonly origin?: unknown } {
+  const encoded = (response as { response?: { clientDataJSON?: unknown } | null } | null | undefined)?.response?.clientDataJSON;
+  if (typeof encoded === "string") {
+    try {
+      const data: unknown = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+      if (typeof data === "object" && data !== null && !Array.isArray(data)) return data;
+    } catch {
+      // reported below
+    }
   }
-  throw new SignatureError("the passkey response has no readable challenge");
+  throw new SignatureError("the passkey response cannot be read");
 }
 
-function clientOrigin(clientDataJSON: string): string {
-  const data = JSON.parse(Buffer.from(clientDataJSON, "base64url").toString("utf8")) as { origin?: unknown };
-  return typeof data.origin === "string" ? data.origin : "";
+/** The challenge a browser's response answers; a response without a readable one is a SignatureError. */
+function clientChallenge(response: unknown): string {
+  const { challenge } = clientData(response);
+  if (typeof challenge !== "string") throw new SignatureError("the passkey response has no readable challenge");
+  return challenge;
+}
+
+/** The page a browser's response was made on, or "" when its client data names none. */
+function clientOrigin(response: unknown): string {
+  const { origin } = clientData(response);
+  return typeof origin === "string" ? origin : "";
 }
 
 async function verifyAssertion(
@@ -887,7 +902,7 @@ export async function checkSignedAnswer(decision: Decision, passkeys: PasskeySto
   if (local?.id !== answer.signature.credentialId && remote === undefined) return { state: "invalid", why: "signed with another passkey than the registered one" };
   const assertion = answer.signature.assertion as unknown as AuthenticationResponseJSON;
   try {
-    const origin = clientOrigin(assertion.response.clientDataJSON);
+    const origin = clientOrigin(assertion);
     if (remote === undefined) {
       if (!ORIGIN.test(origin)) return { state: "invalid", why: `signed on ${origin || "an unknown page"}, not the local inbox` };
     } else if (origin !== remote.origin) {
@@ -929,7 +944,7 @@ export async function checkSignedRuling(repo: string, fact: RulingFact, key: Own
   if (key.id !== ruling.credentialId) return { state: "invalid", why: "signed with another passkey than the registered one" };
   try {
     const assertion = ruling.assertion as unknown as AuthenticationResponseJSON;
-    const origin = clientOrigin(assertion.response.clientDataJSON);
+    const origin = clientOrigin(assertion);
     if (!ORIGIN.test(origin)) return { state: "invalid", why: "not signed on the localhost page" };
     const nonce = Buffer.from(ruling.nonce, "base64url");
     const challenge = Buffer.from(rulingChallenge(nonce, { repo, id: fact.id, text: fact.text, at: ruling.at })).toString("base64url");

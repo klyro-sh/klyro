@@ -5,42 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubOs } from "../../test-media";
 import { onThemeChange, setTheme } from "../../theme";
 import { LiveTerminal } from "./LiveTerminal";
+import { made } from "./test-xterm";
 
-/** The terminals LiveTerminal made, with the options it gave them. */
-const made: Array<{ options: Record<string, unknown> }> = [];
-
-// xterm.js needs a real browser's layout: a stand-in keeps the options LiveTerminal sets.
-vi.mock("@xterm/xterm", () => ({
-  Terminal: class {
-    options: Record<string, unknown>;
-    cols = 80;
-    rows = 24;
-    textarea = undefined;
-    constructor(options: Record<string, unknown>) {
-      this.options = { ...options };
-      made.push(this);
-    }
-    loadAddon() {}
-    open() {}
-    attachCustomKeyEventHandler() {}
-    onData() {
-      return { dispose() {} };
-    }
-    onBinary() {
-      return { dispose() {} };
-    }
-    onResize() {
-      return { dispose() {} };
-    }
-    write() {}
-    reset() {}
-    blur() {}
-    dispose() {}
-  },
-}));
-vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
-vi.mock("@xterm/addon-search", () => ({ SearchAddon: class { findNext() {} findPrevious() {} } }));
-vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
+vi.mock("@xterm/xterm", async () => (await import("./test-xterm")).xterm);
+vi.mock("@xterm/addon-fit", async () => (await import("./test-xterm")).addonFit);
+vi.mock("@xterm/addon-search", async () => (await import("./test-xterm")).addonSearch);
+vi.mock("@xterm/addon-web-links", async () => (await import("./test-xterm")).addonWebLinks);
 
 const LIGHT = { background: "#fafafa", foreground: "#111111" };
 const DARK = { background: "#000000", foreground: "#eeeeee" };

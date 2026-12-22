@@ -31,7 +31,7 @@ import { SessionService } from "./sessions/service.js";
 import type { SandboxSupport } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile } from "./paths.js";
-import { TrackRegistry } from "./tracks/registry.js";
+import { trackRegistry, tracksFile } from "./tracks/registry.js";
 import { TrackService } from "./tracks/service.js";
 import { createReadCache, createTrackers, trackerFor } from "./tracker/registry.js";
 import { type CodeHosts, codeHostFor, createCodeHosts } from "./codehost/registry.js";
@@ -64,7 +64,7 @@ export const klyroFiles = {
   passkey: passkeyFile,
   remoteKeys: (stateDir: string) => join(stateDir, "remote-keys.json"),
   remoteServe: (stateDir: string) => join(stateDir, "remote-serve.json"),
-  tracks: (configDir: string) => join(configDir, "tracks.json"),
+  tracks: tracksFile,
 } as const;
 
 export interface ContextDeps {
@@ -107,9 +107,7 @@ export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTermina
   });
 }
 
-export function trackRegistry(paths: KlyroPaths): TrackRegistry {
-  return new TrackRegistry(klyroFiles.tracks(paths.configDir));
-}
+export { trackRegistry };
 
 /** The clerk's state file, clerk.json: one place builds its store for the clerk, the janitor, the inbox and the Health page. */
 export function clerkStateStore(deps: { readonly paths: Pick<ContextDeps["paths"], "stateDir"> }): ClerkStateStore {
@@ -554,6 +552,9 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
       },
       merge: (pull, sha) => codeHostFor(hosts, pull).merge(pull, sha),
       closeIssue: (ref) => trackerFor(trackers, ref).closeTicket(ref),
+      commentTicket: async (ref, body) => {
+        await trackerFor(trackers, ref).comment(ref, body);
+      },
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
       body: (pull) => codeHostFor(hosts, pull).readChange(pull).then((p) => p.body),
       findingThreads: (pull) => codeHostFor(hosts, pull).findingThreads(pull),
@@ -586,6 +587,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     signedIn: async (role) => (await resolveRuntime(config, roleRuntime(config, role)).probe(deps.run)).signedIn,
     checksApp: config.github.checksApp.id,
     sensitivePaths: config.sensitivePaths,
+    gates: config.gates,
     budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),
   });

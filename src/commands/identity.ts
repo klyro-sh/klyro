@@ -23,7 +23,7 @@ export function registerIdentityCommands(program: Command, deps: ContextDeps, io
     const { inbox, identity: signIn } = (await loadConfig(deps.paths.configFile)).config;
     print(`Code: ${code}`);
     print(`It works once, within 10 minutes, at http://localhost:${inbox.port}/now; a new code replaces it.`);
-    print("The page's sign-in screen comes with klyro-sh/klyro#211.");
+    print("Enter it on the page's sign-in screen.");
     if (!signIn.signIn) print("Sign-in is off: the code works only once `klyro config set identity.signIn true` turned it on.");
   };
 

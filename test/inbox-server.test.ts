@@ -13,7 +13,7 @@ import { guardBash } from "../src/plugin/hooks.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { findingQuestion, findingQuestionId, type HeldFinding } from "../src/pipeline/held-findings.js";
 import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
-import { parseConfig } from "../src/config.js";
+import { parseConfig, type RawConfig } from "../src/config.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { decisionsSchema, settingsHelpSchema, settingsSchema, shippedSchema } from "../src/web/schemas.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
@@ -306,6 +306,26 @@ describe("web app API", () => {
     expect((await api("/api/settings", { kind: "switch", track: "o/r#7", name: "paused", value: "true" })).status).toBe(400);
     expect((await api("/api/settings", { kind: "switch", track: "not a ref", name: "paused", value: "true" })).status).toBe(400);
     expect((await api("/api/settings", { kind: "config", key: "timeZone", value: "UTC" }, { Origin: "http://evil.example" })).status).toBe(403);
+  });
+
+  it.each([
+    ["true", {}, {}, { autoMerge: true }],
+    ["default", { autoMerge: "false" }, { gates: { autoMerge: true } }, {}],
+  ])("takes autoMerge %s unsigned only before a passkey is registered", async (value, switches: Record<string, string>, config: RawConfig, stored) => {
+    const change = { kind: "switch", track: "o/r#1", name: "autoMerge", value };
+    const open = await serve({ switches, config: JSON.stringify({ timeZone: "UTC", ...config }) });
+    const set = await open.api("/api/v1/settings", change);
+    expect(set.status).toBe(200);
+    expect(set.body.settings).toMatchObject({ tracks: [{ ref: "o/r#1", switches: { autoMerge: true } }] });
+    expect(JSON.parse(await readFile(join(open.dir, "tracks.json"), "utf8")).tracks[0].switches).toEqual(stored);
+
+    const locked = await serve({ switches, config: JSON.stringify({ timeZone: "UTC", ...config }) });
+    const key = new SoftAuthenticator(locked.origin);
+    const options = await locked.api("/api/passkey/options", {});
+    expect((await locked.api("/api/passkey/register", { response: key.register(options.body as { challenge: string }) })).status).toBe(200);
+    const before = await readFile(join(locked.dir, "tracks.json"), "utf8");
+    expect((await locked.api("/api/v1/settings", change)).status).toBe(403);
+    expect(await readFile(join(locked.dir, "tracks.json"), "utf8")).toBe(before);
   });
 
   it("refuses a switch on text that is no ref with 400 and the ref parser's message", async () => {
@@ -616,6 +636,26 @@ describe("batch answers to trust decisions on the page", () => {
     expect(JSON.stringify(answered.body)).not.toContain("rawPosted");
     expect(s.recorded).toEqual(["trust-a", "trust-b"]);
     expect((await s.events.read(parseTicketRef("o/r#1"))).map((e) => e.type)).toEqual(["decision-answered", "decision-answered"]);
+  });
+
+  it("refuses an assertion that cannot be read, for one answer, a batch and a role's prompt, and stores nothing", async () => {
+    const s = await batchServer();
+    const { decision } = await s.inbox.post(sampleDecision({ id: "deploy", askFirst: "production" }));
+    for (const assertion of [{}, { response: {} }]) {
+      for (const [path, body] of [
+        ["/api/v1/decisions/deploy/answer", { chosen: "disk", note: "", digest: decision.digest }],
+        ["/api/v1/decision-batch/answer", { entries: s.entries, chosen: "trust" }],
+        ["/api/v1/roles/prompt", { role: "worker", text: "Prefer small commits." }],
+      ] as const) {
+        expect(await s.api(path, { ...body, assertion }), `${path} ${JSON.stringify(assertion)}`).toMatchObject({ status: 403, body: { error: "the passkey response cannot be read" } });
+      }
+    }
+    for (const id of ["deploy", "trust-a", "trust-b"]) {
+      const stored = await s.inbox.store.get(id);
+      expect([stored.status, stored.answer], id).toEqual(["open", undefined]);
+    }
+    expect(s.recorded).toEqual([]);
+    await expect(readFile(join(s.configDir, "prompts", "worker.md"), "utf8")).rejects.toThrow("ENOENT");
   });
 
   it("refuses an empty or too long list, and an id outside the decisions folder, before issuing a challenge", async () => {

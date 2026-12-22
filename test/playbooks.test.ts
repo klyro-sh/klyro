@@ -398,6 +398,7 @@ describe("brief lines", () => {
     expect(listLines.some((line) => line.includes("ships: none") && line.includes("high"))).toBe(true);
     for (const text of ["ships: none", "klyro worker report --file", "RESULT REPORTED:"]) expect(worker).toContain(text);
     const noPr = worker.slice(worker.indexOf("## No-PR tickets"), worker.indexOf("## 3. Open the PR"));
+    expect(noPr).toContain("or Klyro accepts it under gates.acceptResults");
     for (const text of ["- PASS <n>: <item text>", "- FAIL <n>: <item text>", "klyro brief show <ticket> --acceptance", "keep the file"]) expect(noPr).toContain(text);
     expect(await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8")).toContain("RESULT REPORTED:");
     const commands = await readFile(join(pluginDir(), "skills", "klyro", "SKILL.md"), "utf8");

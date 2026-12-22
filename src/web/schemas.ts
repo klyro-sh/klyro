@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GATE_NAMES } from "../config.js";
 import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
 import {
   AUTO_OUTCOMES,
@@ -21,6 +22,7 @@ import {
 } from "./shared.js";
 import { awayAction, ownerActionSchema } from "./schemas-actions.js";
 import type { Assert, Matches, Mutable } from "./schema-checks.js";
+import type { IdentityView } from "./shared-admin.js";
 import type { SettingHelp } from "./shared-settings-help.js";
 
 /**
@@ -175,7 +177,7 @@ export const settingsSchema = z
       triage: role,
       runtimes: z.strictObject({ ids: z.array(z.string()).readonly(), default: z.string(), blindPick: z.string().nullable() }).meta({ id: "RuntimeValues" }),
     }),
-    tracks: z.array(z.strictObject({ ref: z.string(), switches })),
+    tracks: z.array(z.strictObject({ ref: z.string(), switches, looser: z.array(z.strictObject({ name: z.enum(GATE_NAMES), from: z.enum(["track", "gates"]) })) })),
     log: z.array(z.strictObject({ at: iso, by: z.enum(["page", "cli", "remote"]), command: z.string(), note: z.string().optional() })),
     defaults: z.strictObject({
       config: z.strictObject(Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, z.string()])) as Record<(typeof WEB_CONFIG_KEYS)[number], z.ZodString>),
@@ -304,7 +306,7 @@ export const decisionViewSchema = z
 export const answeredSchema = decisionViewSchema
   .extend({
     told: z.boolean(),
-    gateSkipped: z.boolean().meta({ description: "The answer counts without a passkey signature only because the track's requireSignature switch is off." }),
+    gateSkipped: z.boolean().meta({ description: "The answer counts without a passkey signature only because requireSignature is off, on the track or in the config's gates." }),
   })
   .meta({ id: "AnsweredDecision" });
 export const batchAnsweredSchema = z.strictObject({ decisions: z.array(decisionViewSchema), told: z.boolean() }).meta({ id: "BatchAnsweredDecisions" });
@@ -449,6 +451,7 @@ export type SchemaChecks = [
   Assert<Matches<z.infer<typeof sessionsSchema>, SessionsResponse>>,
   Assert<Matches<z.infer<typeof rolesSchema>, RolesView>>,
   Assert<Matches<z.infer<typeof settingHelpSchema>, SettingHelp>>,
+  Assert<Matches<z.infer<typeof identitySchema>, IdentityView>>,
   // Decisions are open objects: only the schema's side must fit the type.
   Assert<[Mutable<z.infer<typeof decisionsSchema>>] extends [Mutable<DecisionsResponse>] ? true : false>,
   Assert<[Mutable<z.infer<typeof decisionViewSchema>>] extends [Mutable<DecisionViewJson>] ? true : false>,

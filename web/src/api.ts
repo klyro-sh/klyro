@@ -1,12 +1,32 @@
-/** Calls Klyro's JSON API. Every call sends the header the server requires of its own page. */
-export async function api<T>(path: string, body?: unknown): Promise<T> {
+import { authorization, refusedToken, storedToken } from "./session";
+
+/** An answer that is not a success: the server's own text, with the status it came with. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Calls Klyro's JSON API. Every call sends the header the server requires of its own page, and the
+ * sign-in token when there is one, only to the page's own origin. A 401 from there is a refused token.
+ */
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const url = new URL(path, location.href);
+  const own = url.origin === location.origin;
+  const token = own ? storedToken() : undefined;
   const response = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
-    headers: { "X-Klyro": "1", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+    headers: { "X-Klyro": "1", ...authorization(token), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(signal === undefined ? {} : { signal }),
   });
+  if (own && response.status === 401) refusedToken(token, url.pathname !== "/api/identity");
   const data = (await response.json().catch(() => ({}))) as { error?: string };
-  if (!response.ok) throw new Error(data.error ?? `request failed (${response.status})`);
+  if (!response.ok) throw new ApiError(data.error ?? `request failed (${response.status})`, response.status);
   return data as T;
 }
 
