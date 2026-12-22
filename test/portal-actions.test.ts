@@ -9,6 +9,7 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { SessionError, SessionService, type SessionView } from "../src/sessions/service.js";
 import { InvalidRequest, Refusal } from "../src/refusal.js";
+import { RoleError } from "../src/role-error.js";
 import { parseBrief, withBrief } from "../src/tickets/brief.js";
 import { SettingsService } from "../src/settings.js";
 import { parseTicketRef } from "../src/refs.js";
@@ -518,13 +519,24 @@ describe("a worker started by hand, on a fake GitHub", () => {
     expect(await new EventBus({ dir: join(deps.paths.stateDir, "events"), clock: deps.clock }).read(parseTicketRef("o/r#8"))).toEqual([]);
   });
 
-  it("says where the ticket is left when the start's error cannot be changed", async () => {
-    const { gh, actions } = await hand("ready", Object.freeze(new SessionError("no slot")));
-    const refused = actions.startSession("worker", "o/r#2");
-    await expect(refused).rejects.toThrow("no slot; o/r#2 is ready again");
+  it("says where the ticket is left in a new error, and leaves the start's own error as it was", async () => {
+    const slots = new SessionError("no slot");
+    const refused = (await hand("ready", slots)).actions.startSession("worker", "o/r#2");
+    await expect(refused).rejects.toMatchObject({ message: "no slot; o/r#2 is ready again" });
     await expect(refused).rejects.toBeInstanceOf(Refusal);
-    expect(gh.issue("o/r#2").labels).toEqual(["klyro:ready"]);
+    expect(slots.message).toBe("no slot");
+    vi.restoreAllMocks();
+    // A role's bad settings are a reason too, not a server error.
+    await expect((await hand("ready", new RoleError("bad model"))).actions.startSession("worker", "o/r#2")).rejects.toBeInstanceOf(Refusal);
+    vi.restoreAllMocks();
+    // An unexpected failure is no refusal: the page answers it as a failure of its own.
+    const broken = new TypeError("x is not a function");
+    const failed = (await hand("ready", broken)).actions.startSession("worker", "o/r#2");
+    await expect(failed).rejects.toMatchObject({ message: "x is not a function; o/r#2 is ready again", cause: broken });
+    await expect(failed).rejects.not.toBeInstanceOf(Refusal);
+    expect(broken.message).toBe("x is not a function");
   });
+
 
   it("lets `klyro worker ask` in a worker started without a track find it from the ticket's parent", async () => {
     const { deps, events } = await hand("working");

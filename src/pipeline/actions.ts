@@ -1,10 +1,14 @@
 import { type ContextDeps, createClerk, createJanitor, createRestore, createRunner, createSessionService, createTrackService, eventBus, trackRegistry } from "../context.js";
-import type { SessionView } from "../sessions/service.js";
+import { GitError } from "../sessions/git.js";
+import { SessionError, type SessionView } from "../sessions/service.js";
+import { TmuxError } from "../sessions/tmux.js";
 import { formatJanitorReport, type JanitorReport } from "../janitor/janitor.js";
 import type { ClerkReport } from "./clerk.js";
 import type { RunnerOutcome } from "./runner.js";
 import { resetTime } from "../github/budget-guard.js";
 import { Refusal } from "../refusal.js";
+import { ConfigError } from "../config.js";
+import { RoleError } from "../role-error.js";
 import { safeText } from "../text.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { formatChangeRef, formatTicketRef, sameTicket, type TicketRef } from "../refs.js";
@@ -163,9 +167,11 @@ export async function startWorkerByHand(
         () => `; ${name} is ready again`,
         (e: unknown) => `; ${name} could not be set back to ready (${(e as Error).message}); fix its label`,
       );
-      // The error keeps its kind, so the page answers as before; its message says where the ticket is left.
-      // Where the message cannot be written, a Refusal says it instead.
-      if (error instanceof Error && !Reflect.set(error, "message", `${error.message}${left}`)) throw new Refusal(`${error.message}${left}`, { cause: error });
+      // A new error says where the ticket is left: a Refusal, whose text the page shows, for the kinds of error a start gives a reason with.
+      if (error instanceof Error) {
+        const refused = [SessionError, TmuxError, GitError, ConfigError, RoleError, Refusal].some((kind) => error instanceof kind);
+        throw new (refused ? Refusal : Error)(`${error.message}${left}`, { cause: error });
+      }
     }
     throw error;
   }
