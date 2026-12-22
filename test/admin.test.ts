@@ -31,6 +31,9 @@ import { FakeClock, tempDir } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const HOST = "mac.tail1234.ts.net";
+/** Assertions with no client data to read, and what each route answers to them. */
+const MALFORMED = [{}, { response: {} }];
+const UNREADABLE = "the passkey response cannot be read";
 const servers: RunningInboxServer[] = [];
 afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
@@ -891,6 +894,30 @@ describe("passkey", () => {
   });
 });
 
+describe("an assertion that cannot be read", () => {
+  it("is refused as a wrong signature is on every signed route, and changes and runs nothing", async () => {
+    const s = await serve();
+    await s.register();
+    const state = async () => ({ config: await readFile(s.configFile, "utf8"), tracks: await readFile(join(s.dir, "tracks.json"), "utf8"), passkey: await s.passkeys.read() });
+    const before = await state();
+    for (const [path, body] of [
+      ["/api/v1/health/run", { action: "uninstall" }],
+      ["/api/v1/admin/config", { key: "maxWorkingSessions", value: "5" }],
+      ["/api/v1/settings", { kind: "switch", track: "o/r#1", name: "requireSignature", value: "false" }],
+      ["/api/v1/admin/action", { action: { id: "remote-setup", httpsPort: 8443 } }],
+      ["/api/v1/admin/passkey/replace", {}],
+      ["/api/v1/admin/remote/enroll", {}],
+    ] as const) {
+      for (const assertion of MALFORMED) {
+        expect(await s.api(path, { ...body, assertion }), `${path} ${JSON.stringify(assertion)}`).toEqual({ status: 403, body: { error: UNREADABLE } });
+      }
+    }
+    expect(await state()).toEqual(before);
+    expect([s.ran, s.launched, s.serveCalls]).toEqual([[], [], []]);
+    await expect(readFile(join(s.stateDir, "remote-enroll.json"), "utf8")).rejects.toThrow("ENOENT");
+  });
+});
+
 describe("remote access", () => {
   it("sets up and turns off through the same code as `klyro remote`, signed once a passkey exists", async () => {
     const s = await serve();
@@ -1281,6 +1308,22 @@ describe("owner ruling routes", () => {
     expect((await s.api("/api/memory/ruling", { ...c.ruling, text: "Another ruling", assertion: s.key.sign(c.options) })).status).toBe(409);
     expect((await s.api("/api/memory/ruling", { ...c.ruling })).status).toBe(400);
     await expect(readFile(s.file, "utf8")).rejects.toThrow("ENOENT");
+  });
+
+  it("refuses an assertion that cannot be read with a 409 and one text, and leaves the memory file as it was", async () => {
+    const s = await ruled();
+    const c = await s.challenge("A ruling");
+    expect((await s.api("/api/v1/memory/ruling", { ...c.ruling, assertion: s.key.sign(c.options) })).status).toBe(200);
+    const before = await readFile(s.file, "utf8");
+    const next = await s.challenge("Another ruling");
+    const retire = await s.api("/api/v1/memory/forget/challenge", { repo: "o/r", id: c.ruling.id, reason: "stale" });
+    expect(retire.status).toBe(200);
+    for (const assertion of MALFORMED) {
+      const refused = { status: 409, body: { error: UNREADABLE } };
+      expect(await s.api("/api/v1/memory/ruling", { ...next.ruling, assertion }), JSON.stringify(assertion)).toEqual(refused);
+      expect(await s.api("/api/v1/memory/forget", { ...(retire.body.retire as object), assertion }), JSON.stringify(assertion)).toEqual(refused);
+    }
+    expect(await readFile(s.file, "utf8")).toBe(before);
   });
 
   it("retires a verified ruling only with a signed retire challenge, and an ordinary fact without one", async () => {

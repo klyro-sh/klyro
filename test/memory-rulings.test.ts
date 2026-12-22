@@ -122,6 +122,15 @@ describe("Signer owner rulings", () => {
     expect((await w.check({ ...base, ruling: ruling(w.key.sign(options)) })).state).toBe("signed");
   });
 
+  it("counts no stored ruling whose assertion cannot be read, and does not throw", async () => {
+    const w = await world();
+    const fact = await w.rule(w.content("M-00000a", TEXT));
+    const ruling = fact.ruling as NonNullable<Fact["ruling"]>;
+    for (const assertion of [{}, { response: null }, { response: {} }, { response: { clientDataJSON: "x" } }, { response: { clientDataJSON: "bnVsbA" } }]) {
+      expect(await w.check({ ...fact, ruling: { ...ruling, assertion } }), JSON.stringify(assertion)).toEqual({ state: "invalid", why: "the signature does not verify over this fact" });
+    }
+  });
+
   it("signs only on the localhost page, and only once a passkey is registered", async () => {
     const w = await world();
     const remote = new Signer({ passkeys: w.passkeys, remoteKeys: { forOrigin: async () => [], list: async () => [] } as never, clock: w.clock, origin: "https://mac.tail1234.ts.net" });
