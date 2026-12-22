@@ -488,6 +488,23 @@ describe("a worker started by hand, on a fake GitHub", () => {
     expect(start.mock.calls.map(([ref, options]) => [ref.key, options?.track])).toEqual([["o/r#3", undefined]]);
   });
 
+  it("leaves a ready ticket ready when no track registered here can follow it", async () => {
+    const { gh, actions, start, events } = await hand("ready");
+    gh.addIssue("o/r#8", { title: "Not a track here", subIssues: ["o/r#9"] });
+    gh.addIssue("o/r#9", { title: "Ticket", labels: ["klyro:ready"] });
+    const stays = "  o/r#9 stays ready: the clerk follows only the PRs of tracks registered here";
+    expect((await actions.startSession("worker", "o/r#9")).lines).toEqual([
+      "  its parent o/r#8 is not a track here",
+      "  no track: `klyro worker ask` in this worker reaches no manager; name one with --track <track>",
+      stays,
+    ]);
+    // A named track that is not registered here does not follow it either.
+    expect((await actions.startSession("worker", "o/r#9", "o/r#8")).lines).toEqual(["Its track is o/r#8.", stays]);
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(gh.issue("o/r#9").labels).toEqual(["klyro:ready"]);
+    expect(await events()).toEqual([]);
+  });
+
   it("lets `klyro worker ask` in a worker started without a track find it from the ticket's parent", async () => {
     const { deps, events } = await hand("working");
     const program = buildProgram({

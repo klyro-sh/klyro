@@ -109,7 +109,8 @@ async function registeredTrack(deps: ContextDeps, issue: TicketRef): Promise<Tic
  * `klyro worker ask` reaches that track's manager. A ticket still `ready`
  * moves to `working` first, as the runner's claim does, so the clerk follows
  * its PR, and the track hears `claimed`; a worker that does not start gives
- * it back. A ticket that cannot be read is started as it is, with a note. A
+ * it back. With no track registered here nothing would follow the PR, so the
+ * ticket keeps its status, with a note. A ticket that cannot be read is started as it is, with a note. A
  * ready ticket that cannot be moved starts no worker: the runner may have
  * claimed it just then, and the clerk follows no PR of a ticket left `ready`.
  */
@@ -134,6 +135,10 @@ export async function startWorkerByHand(
     notes.push(`${name} could not be read (${(error as Error).message}); its status is left as it is`);
   }
   if (track === undefined) notes.push(`no track: \`klyro worker ask\` in this worker reaches no manager; name one with --track <track>`);
+  if (ready && (track === undefined || (await registeredTrack(deps, track)) === undefined)) {
+    ready = false;
+    notes.push(`${name} stays ready: the clerk follows only the PRs of tracks registered here`);
+  }
   if (ready) {
     await tracks.setStatus(ref, "working", { from: ["ready"] }).catch((e: unknown) => {
       throw new Refusal(`${name} could not be moved from ready to working (${(e as Error).message}); no worker was started, so try again`);
