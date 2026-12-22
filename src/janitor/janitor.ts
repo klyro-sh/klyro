@@ -12,6 +12,7 @@ import { LockTimeoutError, withLock } from "../lock.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import type { ClerkState } from "../pipeline/state.js";
 import { readActivity } from "../sessions/activity.js";
+import { handoffRoot, SESSION_NAME } from "../sessions/handoff.js";
 import type { SessionRecord, SessionRegistry } from "../sessions/registry.js";
 import { cloneProblem, driverOff, guardRepo, NOT_A_WORKTREE, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type TrustedWorktree, trustWorktree } from "../sessions/safe-git.js";
 import { awaitsRestore } from "../sessions/restore.js";
@@ -606,14 +607,17 @@ export class Janitor {
     }
   }
 
-  /** `sessions/<name>/` folders and `sent/` files of sessions no longer in sessions.json. */
+  /** `sessions/<name>/` and `handoff/<name>/` folders and `sent/` files of sessions no longer in sessions.json. */
   private async sweepSessionFiles(report: JanitorReport, dry: boolean): Promise<void> {
     const work = async () => {
       const names = new Set((await this.deps.registry.list()).map((r) => r.name));
       const sent = new Set([...names].map((n) => sentFile(this.deps.stateDir, n)));
       const stale: string[] = [];
       for (const dir of await readdir(join(this.deps.stateDir, "sessions")).catch((): string[] => [])) {
-        if (/^[A-Za-z0-9_-]{1,200}$/.test(dir) && !names.has(dir)) stale.push(join(this.deps.stateDir, "sessions", dir));
+        if (SESSION_NAME.test(dir) && !names.has(dir)) stale.push(join(this.deps.stateDir, "sessions", dir));
+      }
+      for (const dir of await readdir(handoffRoot(this.deps.stateDir)).catch((): string[] => [])) {
+        if (SESSION_NAME.test(dir) && !names.has(dir)) stale.push(join(handoffRoot(this.deps.stateDir), dir));
       }
       for (const file of await readdir(join(this.deps.stateDir, "sent")).catch((): string[] => [])) {
         const path = join(this.deps.stateDir, "sent", file);

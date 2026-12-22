@@ -14,6 +14,10 @@
 .setting-track summary, .setting-role summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
 .setting-role details details { margin: var(--space-4) 0; }
 .setting-command { padding: var(--space-1) var(--space-3); border-radius: var(--radius-sm); background: var(--bg); overflow-wrap: anywhere; }
+.setting-note { overflow-wrap: anywhere; }
+/* A list's whole command is one long word to the browser: it must not push the row past the page's edge. */
+.setting-row .pending code { min-width: 0; overflow-wrap: anywhere; }
+.setting-row .status { min-height: 0; margin: 0; overflow-wrap: anywhere; }
 /* Both classes: .k-field sets margin 0, and components.css loads after this file. */
 .k-field.setting-search { max-width: 24rem; margin-bottom: var(--space-6); }
 .setting-results { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }

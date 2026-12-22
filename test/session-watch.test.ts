@@ -24,7 +24,7 @@ import { SessionService } from "../src/sessions/service.js";
 import type { TmuxSession } from "../src/sessions/tmux.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
-import { claudeTranscripts, lastEntryAt, TRANSCRIPT_SCAN_BYTES, type TranscriptFileSystem } from "../src/runtimes/claude-code/transcripts.js";
+import { claudeTranscripts, lastEntryAt, runningBackgroundShells, TRANSCRIPT_SCAN_BYTES, type TranscriptFileSystem } from "../src/runtimes/claude-code/transcripts.js";
 import { activityText, duration } from "../src/web/shared.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -338,6 +338,19 @@ describe("the transcript's last activity entry", () => {
     const again = counting();
     expect(await lastEntryAt(none, again.fs)).toBe(T0 + HOUR);
     expect(again.bytes()).toBe(0);
+  });
+
+  it("reads background shells again only once the file changed, and still ages them out", async () => {
+    const shell = (id: string, at: number) => entry("user", at, { toolUseResult: { backgroundTaskId: id } });
+    const file = await transcript(shell("b1", T0) + shell("b2", T0 + HOUR), T0 + HOUR);
+    expect(await runningBackgroundShells(file, T0)).toBe(2);
+    const count = counting();
+    expect(await runningBackgroundShells(file, T0 + 1, count.fs)).toBe(1);
+    expect(await runningBackgroundShells(file, T0 + 2 * HOUR, count.fs)).toBe(0);
+    expect(count.bytes()).toBe(0);
+    await appendFile(file, shell("b3", T0 + 2 * HOUR));
+    expect(await runningBackgroundShells(file, T0 + 2 * HOUR, count.fs)).toBe(1);
+    expect(count.bytes()).toBeGreaterThan(0);
   });
 
   it("falls back to the modification time when no entry can be parsed", async () => {
@@ -660,6 +673,21 @@ describe("session service", () => {
     expect((await svc.list())[0]?.activity).toEqual({ state: "quiet", since: T0 - 25 * MIN });
     await recordActivity(stateDir, "w", { event: "stop" }, T0 - 25 * MIN);
     expect((await svc.list())[0]?.activity).toEqual({ state: "idle", since: T0 - 25 * MIN });
+  });
+
+  it("counts an idle session's background shells started in this run that have not ended", async () => {
+    const { svc, stateDir } = await setup();
+    const transcript = join(stateDir, "t.jsonl");
+    const launch = (id: string, at: number) => entry("user", at, { message: { content: [{ type: "tool_result" }] }, toolUseResult: { backgroundTaskId: id } });
+    const ended = (id: string, at: number) => entry("user", at, { message: { content: `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>` } });
+    // b0 began before this run of the session started, so it died with the earlier run.
+    await writeFile(transcript, launch("b0", T0 - 70 * MIN) + launch("b1", T0 - 20 * MIN) + launch("b2", T0 - 19 * MIN) + ended("b1", T0 - 18 * MIN) + entry("assistant", T0 - 17 * MIN));
+    await recordActivity(stateDir, "w", { event: "start", transcriptPath: transcript }, T0 - 30 * MIN);
+    await recordActivity(stateDir, "w", { event: "stop" }, T0 - 17 * MIN);
+    expect((await svc.list())[0]?.activity).toEqual({ state: "idle", since: T0 - 17 * MIN, background: 1 });
+    await appendFile(transcript, ended("b2", T0 - 5 * MIN));
+    await recordActivity(stateDir, "w", { event: "stop" }, T0 - 5 * MIN);
+    expect((await svc.list())[0]?.activity).toEqual({ state: "idle", since: T0 - 5 * MIN });
   });
 
   it("picks a menu option only while the screen shows a menu that lists it", async () => {

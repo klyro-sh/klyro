@@ -531,6 +531,20 @@ describe("Janitor: session files", () => {
     expect(await exists(join(stateDir, "sessions", "klyro-worker-o-r-2-abcdef"))).toBe(false);
     expect(await exists(sentFile(stateDir, "klyro-worker-o-r-2-abcdef"))).toBe(false);
   });
+
+  it("removes the handoff folders of sessions no longer listed, and keeps the listed ones'", async () => {
+    const { janitor, stateDir, registry } = await setup();
+    const kept = worker(name("o/r#1"));
+    await registry.put(kept);
+    for (const n of [kept.name, "klyro-worker-o-r-2-abcdef"]) {
+      await mkdir(join(stateDir, "handoff", n), { recursive: true });
+      await writeFile(join(stateDir, "handoff", n, "brief-o-r-1.md"), "x\n");
+    }
+    const report = await janitor.sweep();
+    expect(report.counts.sessionFiles).toBe(1);
+    expect(await exists(join(stateDir, "handoff", kept.name, "brief-o-r-1.md"))).toBe(true);
+    expect(await exists(join(stateDir, "handoff", "klyro-worker-o-r-2-abcdef"))).toBe(false);
+  });
 });
 
 describe("Janitor: Docker", () => {

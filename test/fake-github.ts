@@ -398,66 +398,13 @@ export class FakeGitHub {
         },
       });
     }
-    if (operation === "KlyroLinkedPulls") {
-      if (issue === undefined) return json(200, { data: { repository: { issue: null } } });
-      const key = `${issue.owner}/${issue.repo}#${issue.number}`.toLowerCase();
-      const nodes = this.pulls
-        .filter((p) => p.closes.some((ref) => ref.toLowerCase() === key))
-        .map((p) => ({
-          number: p.number,
-          url: `https://github.com/${p.owner}/${p.repo}/pull/${p.number}`,
-          state: p.state,
-          isDraft: p.isDraft,
-          mergedAt: p.state === "MERGED" ? "2026-12-10T11:00:00Z" : null,
-          headRefName: p.headRefName,
-          headRefOid: p.headRefOid,
-          baseRefName: p.baseRefName,
-          mergeable: p.mergeable,
-          mergeStateStatus: p.mergeStateStatus,
-          reviewDecision: p.reviewDecision,
-          author: { login: p.author },
-          repository: { nameWithOwner: `${p.owner}/${p.repo}`, defaultBranchRef: { name: p.defaultBranch } },
-          commits: {
-            nodes: [
-              {
-                commit: {
-                  oid: p.lastCommitOid ?? p.headRefOid,
-                  statusCheckRollup:
-                    p.checks === null
-                      ? null
-                      : {
-                          state: p.checks,
-                          ...(p.rollupContexts !== undefined ? { contexts: { pageInfo: { hasNextPage: false }, nodes: p.rollupContexts } } : {}),
-                        },
-                  status: { contexts: this.contextsOf(p) },
-                  // @include(if: $withChecks): GitHub leaves the field out when it is false.
-                  ...(body.variables["withChecks"] === true ? { checkSuites: this.checkSuitesOf(p) } : {}),
-                },
-              },
-            ],
-          },
-          closingIssuesReferences: { totalCount: p.closes.length },
-          latestOpinionatedReviews: {
-            nodes: p.reviews
-              // GitHub drops reviewers without write access when writersOnly is set.
-              .filter((r) => r.writer !== false || !body.query.includes("writersOnly: true"))
-              .map((r) => ({
-                id: r.id ?? null,
-                submittedAt: r.at ?? null,
-                state: r.state,
-                author: { __typename: r.type ?? "User", login: r.by ?? "reviewer" },
-                commit: { oid: r.oid },
-              })),
-          },
-          reviewThreads: {
-            nodes: (p.threads ?? []).map((t) => ({
-              id: t.id,
-              isResolved: t.resolved,
-              comments: { nodes: t.by === undefined ? [] : [{ author: { __typename: t.type ?? "User", login: t.by } }] },
-            })),
-          },
-        }));
-      return json(200, { data: { repository: { issue: { closedByPullRequestsReferences: { nodes } } } } });
+    if (operation === "KlyroPullDetails") {
+      const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${v.owner}/${v.repo}#${v.number}`.toLowerCase());
+      if (pull === undefined) return json(200, {
+        data: { repository: { pullRequest: null } },
+        errors: [{ type: "NOT_FOUND", path: ["repository", "pullRequest"], message: `Could not resolve to a PullRequest with the number of ${v.number}.` }],
+      });
+      return json(200, { data: { repository: { pullRequest: this.pullFields(pull, body.query, body.variables) } } });
     }
     return json(200, { errors: [{ message: `fake: unknown operation ${operation}` }] });
   }
@@ -491,12 +438,80 @@ export class FakeGitHub {
                 closedByPullRequestsReferences: {
                   nodes: this.pulls
                     .filter((p) => p.closes.some((ref) => ref.toLowerCase() === key))
-                    .map((p) => ({ number: p.number, state: p.state, isDraft: p.isDraft, author: { login: p.author }, repository: { nameWithOwner: `${p.owner}/${p.repo}` } })),
+                    .map((p) => ({
+                      number: p.number,
+                      url: `https://github.com/${p.owner}/${p.repo}/pull/${p.number}`,
+                      state: p.state,
+                      isDraft: p.isDraft,
+                      mergedAt: p.state === "MERGED" ? "2026-12-10T11:00:00Z" : null,
+                      headRefName: p.headRefName,
+                      headRefOid: p.headRefOid,
+                      baseRefName: p.baseRefName,
+                      author: { login: p.author },
+                      repository: { nameWithOwner: `${p.owner}/${p.repo}`, defaultBranchRef: { name: p.defaultBranch } },
+                    })),
                 },
               },
       };
     }
     return json(200, { data, ...(errors.length > 0 ? { errors } : {}) });
+  }
+
+  private pullFields(p: FakePull, query: string, variables: Record<string, unknown>): Record<string, unknown> {
+    return {
+      number: p.number,
+      url: `https://github.com/${p.owner}/${p.repo}/pull/${p.number}`,
+      state: p.state,
+      isDraft: p.isDraft,
+      mergedAt: p.state === "MERGED" ? "2026-12-10T11:00:00Z" : null,
+      headRefName: p.headRefName,
+      headRefOid: p.headRefOid,
+      baseRefName: p.baseRefName,
+      mergeable: p.mergeable,
+      mergeStateStatus: p.mergeStateStatus,
+      reviewDecision: p.reviewDecision,
+      author: { login: p.author },
+      repository: { nameWithOwner: `${p.owner}/${p.repo}`, defaultBranchRef: { name: p.defaultBranch } },
+      commits: {
+        nodes: [
+          {
+            commit: {
+              oid: p.lastCommitOid ?? p.headRefOid,
+              statusCheckRollup:
+                p.checks === null
+                  ? null
+                  : {
+                      state: p.checks,
+                      ...(p.rollupContexts !== undefined ? { contexts: { pageInfo: { hasNextPage: false }, nodes: p.rollupContexts } } : {}),
+                    },
+              status: { contexts: this.contextsOf(p) },
+              // @include(if: $withChecks): GitHub leaves the field out when it is false.
+              ...(variables["withChecks"] === true ? { checkSuites: this.checkSuitesOf(p) } : {}),
+            },
+          },
+        ],
+      },
+      closingIssuesReferences: { totalCount: p.closes.length },
+      latestOpinionatedReviews: {
+        nodes: p.reviews
+          // GitHub drops reviewers without write access when writersOnly is set.
+          .filter((r) => r.writer !== false || !query.includes("writersOnly: true"))
+          .map((r) => ({
+            id: r.id ?? null,
+            submittedAt: r.at ?? null,
+            state: r.state,
+            author: { __typename: r.type ?? "User", login: r.by ?? "reviewer" },
+            commit: { oid: r.oid },
+          })),
+      },
+      reviewThreads: {
+        nodes: (p.threads ?? []).map((t) => ({
+          id: t.id,
+          isResolved: t.resolved,
+          comments: { nodes: t.by === undefined ? [] : [{ author: { __typename: t.type ?? "User", login: t.by } }] },
+        })),
+      },
+    };
   }
 
   private briefFields(issue: FakeIssue): Record<string, unknown> {
@@ -779,6 +794,9 @@ export class FakeGitHub {
     m = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/comments$/.exec(path);
     if (m && method === "POST") {
       const issue = this.issues.get(`${m[1]}/${m[2]}#${m[3]}`.toLowerCase());
+      // GitHub takes a PR's top-level comments on the same route; the fake keeps only the request.
+      const [owner, repo, number] = [m[1], m[2], Number(m[3])];
+      if (issue === undefined && this.pulls.some((p) => p.owner === owner && p.repo === repo && p.number === number)) return json(201, { id: this.nextCommentId++ });
       if (issue === undefined) return json(404, { message: "Not Found" });
       const comment = this.addComment(`${m[1]}/${m[2]}#${m[3]}`, String(body?.body), this.viewer);
       return json(201, { id: comment.id, html_url: comment.url });
@@ -841,6 +859,7 @@ const ISSUE_BRIEF_NAMES = new Set([
 const LINKED_CHANGES_NAMES = new Set([
   "query", "owner", "repo", "number", "String", "Int", "name", "viewer", "login", "repository", "issue",
   "closedByPullRequestsReferences", "first", "includeClosedPrs", "true", "nodes", "state", "isDraft", "author", "nameWithOwner",
+  "url", "mergedAt", "headRefName", "headRefOid", "baseRefName", "defaultBranchRef",
 ]);
 
 /** The names a KlyroResultComment query may use, as GitHub's Issue, IssueCommentConnection and IssueComment types have them. */

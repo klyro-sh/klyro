@@ -40,7 +40,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
 });
 
-async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; identity?: boolean } = {}) {
+async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; identity?: boolean; switches?: Record<string, string> } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   if (options.ui !== false) {
@@ -54,6 +54,7 @@ async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean;
   const clock = new FakeClock();
   const registry = new TrackRegistry(join(dir, "tracks.json"));
   await registry.add(parseTicketRef("o/r#1"), new Date(0));
+  for (const [name, value] of Object.entries(options.switches ?? {})) await registry.setSwitch(parseTicketRef("o/r#1"), name, value);
   const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
   const passkeys = new PasskeyStore(join(dir, "passkey.json"));
   const inbox = new Inbox({
@@ -211,6 +212,14 @@ describe("inbox server", () => {
     expect((await identity.devices()).map((d) => d.credentialId)).toEqual([record.id]);
   });
 
+  it("returns gateSkipped for an unsigned ask-first answer on a track with requireSignature off", async () => {
+    const { api, inbox, events } = await serve({ switches: { requireSignature: "false" } });
+    const { decision } = await inbox.post(sampleDecision({ id: "deploy", askFirst: "production" }));
+    const answered = await api("/api/v1/decisions/deploy/answer", { chosen: "disk", note: "", digest: decision.digest });
+    expect(answered).toMatchObject({ status: 200, body: { settled: true, told: true, gateSkipped: true, signature: { state: "unsigned" } } });
+    expect((await events.read(parseTicketRef("o/r#1"))).map((e) => e.type)).toEqual(["decision-answered", "gate-skipped"]);
+  });
+
   it("registers a passkey, signs an ask-first answer, and tells the track's manager", async () => {
     const recorded: string[] = [];
     const { api, origin, inbox, events } = await serve({ onAnswered: (id) => recorded.push(id) });
@@ -233,7 +242,7 @@ describe("inbox server", () => {
       assertion: key.sign(challenge.body as { challenge: string }),
     });
     expect(answered.status).toBe(200);
-    expect(answered.body).toMatchObject({ settled: true, told: true, signature: { state: "signed" } });
+    expect(answered.body).toMatchObject({ settled: true, told: true, gateSkipped: false, signature: { state: "signed" } });
     expect((await events.read(parseTicketRef("o/r#1"))).map((e) => e.type)).toEqual(["decision-answered"]);
 
     // A stale page, or a signature for another option, is refused.

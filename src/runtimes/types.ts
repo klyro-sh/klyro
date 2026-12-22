@@ -110,6 +110,12 @@ export interface TranscriptSource {
   helperType(file: string): Promise<string | undefined>;
   /** When the session last did work, in its own transcript or its helpers'. */
   lastWorkAt(transcriptPath: string): Promise<number | undefined>;
+  /**
+   * How many background shells the session started at or after `since` that
+   * have not ended yet: the runtime resumes the turn when each ends. A runtime
+   * without background shells leaves it out.
+   */
+  backgroundShells?(transcriptPath: string, since: number): Promise<number>;
   /** Whether any transcript in the folders of `paths` changed after `since`. */
   writtenAfter(paths: readonly string[], since: number): Promise<boolean>;
   /** The id of the conversation in `path` that a session working in `cwd` may resume, or why not. */

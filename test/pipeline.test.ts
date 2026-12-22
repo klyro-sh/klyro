@@ -166,7 +166,11 @@ async function world(
   /** The owner's config the clerk reads each run: `sensitivePaths`. */
   const clerkConfig = { sensitivePaths: [] as string[] };
   /** Failures the clerk's own brief and PR body reads hit, so a test can break one without the runner's reads. */
-  const clerkFail = { merge: undefined as Error | undefined, readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, close: undefined as Error | undefined, linked: undefined as Error | undefined };
+  const clerkFail = { comment: undefined as Error | undefined, merge: undefined as Error | undefined, readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, close: undefined as Error | undefined, linked: undefined as Error | undefined };
+  /** Each comment the clerk posted on a PR, as [pr, body]. */
+  const comments: Array<[string, string]> = [];
+  /** Runs right before and right after GitHub merges a PR; `after` throwing is a merge whose reply was lost. */
+  const mergeHooks = { before: undefined as (() => Promise<void>) | undefined, after: undefined as (() => void) | undefined };
   const clerkTracks = {
     read: (ref: TicketRef) => tracks.read(ref),
     setStatus: async (...args: Parameters<TrackService["setStatus"]>) => {
@@ -195,8 +199,14 @@ async function world(
           return fetchLinkedPulls(client, t, options.checksApp !== undefined ? { checksApp: options.checksApp } : {});
         },
         merge: async (p, sha) => {
+          await mergeHooks.before?.();
           if (clerkFail.merge !== undefined) throw clerkFail.merge;
-          return squashMerge(client, p, sha);
+          await squashMerge(client, p, sha);
+          mergeHooks.after?.();
+        },
+        comment: async (p, body) => {
+          if (clerkFail.comment !== undefined) throw clerkFail.comment;
+          comments.push([formatChangeRef(p), body]);
         },
         closeIssue: async (r) => {
           if (clerkFail.close !== undefined) throw clerkFail.close;
@@ -346,6 +356,8 @@ async function world(
     claimHooks,
     clerkTracks,
     clerkFail,
+    comments,
+    mergeHooks,
     clerkConfig,
     eventReads: () => eventReads,
     typing,
@@ -1334,7 +1346,7 @@ describe("clerk", () => {
     expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: NEW_HEAD }]);
     expect(w.gh.issue("o/r#2").state).toBe("CLOSED");
     expect(w.labels("o/r#2")).toEqual(["klyro:done"]);
-    expect((await w.log()).map((e) => e.type)).toEqual(["merged"]);
+    expect((await w.log()).map((e) => e.type)).toEqual(["merged", "gate-skipped"]);
     // The PR's head is kept for the janitor: the branch counts as pushed after GitHub deletes it.
     expect((await new ClerkStateStore(join(w.dir, "clerk.json")).read()).pullHeads["o/r#2"]?.heads).toEqual([NEW_HEAD]);
   });
@@ -1362,7 +1374,7 @@ describe("clerk", () => {
     w.clock.advance(SETTLE_MS);
     await w.clerk().run();
     expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
-    expect((await w.log()).map((e) => e.type)).toEqual(["merged"]);
+    expect((await w.log()).map((e) => e.type)).toEqual(["merged", "gate-skipped"]);
 
     // Nothing took over: the bot's review came before the cancel, or the later one is a person's, or by a bot without write access.
     const early = { state: "APPROVED", oid: HEAD, type: "Bot" as const, at: "2026-12-13T10:00:30Z" };
@@ -1574,7 +1586,7 @@ describe("clerk", () => {
       w.clock.advance(SETTLE_MS);
       await w.clerk().run();
       expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
-      expect((await w.log()).map((e) => e.type)).toEqual(["merged"]);
+      expect((await w.log()).map((e) => e.type)).toEqual(["merged", "gate-skipped"]);
     });
   });
 
@@ -1828,7 +1840,7 @@ describe("clerk", () => {
       const w = await setup({ scenarioBeforeMerge: "false" });
       await w.settle();
       expect(w.gh.merges).toEqual(MERGED);
-      expect((await w.log()).map((e) => e.type)).toEqual(["merged"]);
+      expect((await w.log()).map((e) => e.type)).toEqual(["merged", "gate-skipped"]);
       expect(w.gh.requests.filter((r) => r.operation === "KlyroIssueBrief")).toHaveLength(1);
     });
   });
@@ -2272,6 +2284,7 @@ describe("clerk", () => {
 
   describe("macOS re-run", () => {
     const RERUN_KEY = `macos-rerun:o/r#10:${HEAD}`;
+    const rerunKey = (n: number) => (n === 1 ? RERUN_KEY : `${RERUN_KEY}:${n}`);
     const readKey = (attempt: number) => `macos-read:o/r#10:${HEAD}:${attempt}`;
     const RUN_URL = "https://github.com/o/r/actions/runs/7";
     const MACOS_URL = `${RUN_URL}/job/2`;
@@ -2341,19 +2354,22 @@ describe("clerk", () => {
       }
     });
 
-    it("re-runs a runner-less macOS loss once, and holds ci-failed that run", async () => {
+    it("re-runs a first runner-less macOS loss, and holds ci-failed that run", async () => {
       const { ci, once, sent, failed } = await ciWorld(LOST);
       const report = await once();
       expect(ci.reruns).toEqual([7]);
-      expect(report.actions).toContain(`re-run ${MACOS_JOB} on o/r#10 at ${HEAD.slice(0, 7)} (no runner)`);
+      expect(report.actions).toContain(`re-run ${MACOS_JOB} on o/r#10 at ${HEAD.slice(0, 7)} (no runner, re-run 1 of 3)`);
       expect(await sent()).toHaveProperty([RERUN_KEY]);
       expect(await sent()).toHaveProperty([readKey(1)]);
       expect(await failed()).toEqual([]);
     });
 
-    it("waits for the re-run to complete, then sends ci-failed once on a second loss and never reads again", async () => {
+    it("waits for each re-run to complete, re-runs the 2nd and 3rd losses, never a 4th, and tells the manager once", async () => {
       const { ci, once, sent, failed } = await ciWorld(LOST);
-      await once();
+      const sha = HEAD.slice(0, 7);
+      const report1 = await once();
+      expect(report1.actions).toContain(`re-run ${MACOS_JOB} on o/r#10 at ${sha} (no runner, re-run 1 of 3)`);
+      expect(ci.reruns).toEqual([7]);
       // The re-run is queued: attempt 2 is not completed yet.
       ci.answer = run([job("Full check (ubuntu-latest)"), job(MACOS_JOB, { status: "queued", conclusion: null, runnerName: null, steps: 0 })], { status: "in_progress", attempt: 2 });
       await once();
@@ -2363,21 +2379,68 @@ describe("clerk", () => {
       ci.answer = LOST;
       await once();
       expect(await sent()).not.toHaveProperty([readKey(2)]);
-      expect(await failed()).toEqual([]);
-      // Lost again on attempt 2.
+      expect(ci.reruns).toEqual([7]);
+      // Lost again on attempt 2: the 2nd re-run.
       ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 2 });
+      const report2 = await once();
+      expect(report2.actions).toContain(`re-run ${MACOS_JOB} on o/r#10 at ${sha} (no runner, re-run 2 of 3)`);
+      expect(ci.reruns).toEqual([7, 7]);
+      expect(await sent()).toHaveProperty([rerunKey(2)]);
+      expect(await sent()).toHaveProperty([readKey(2)]);
+      expect(await failed()).toEqual([]);
+      // Attempt 2 is still the newest listed: not counted for attempt 3.
       await once();
+      expect(ci.reruns).toEqual([7, 7]);
+      // Lost again on attempt 3: the 3rd re-run.
+      ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 3 });
+      const report3 = await once();
+      expect(report3.actions).toContain(`re-run ${MACOS_JOB} on o/r#10 at ${sha} (no runner, re-run 3 of 3)`);
+      expect(ci.reruns).toEqual([7, 7, 7]);
+      expect(await sent()).toHaveProperty([rerunKey(3)]);
+      expect(await failed()).toEqual([]);
+      // Lost again on attempt 4: no 4th re-run, and one plain ci-failed.
+      ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 4 });
+      const report4 = await once();
+      expect(report4.actions.filter((a) => a.includes("re-run"))).toEqual([]);
+      expect(ci.reruns).toEqual([7, 7, 7]);
+      expect(await sent()).not.toHaveProperty([rerunKey(4)]);
       const events = await failed();
       expect(events).toHaveLength(1);
-      expect(events[0]?.detail).toContain("got no runner twice");
-      expect(events[0]?.detail).toContain(`Run: ${RUN_URL}`);
-      expect(events[0]?.detail).toContain(`job: ${MACOS_URL}`);
-      expect(ci.reruns).toEqual([7]);
+      expect(events[0]?.detail).toBe(
+        `o/r#10: GitHub had no runner for ${MACOS_JOB} on ${sha}, 4 times; the clerk re-ran it 3 times and stops. Run: ${RUN_URL}; job: ${MACOS_URL}`,
+      );
+      // Never read or re-run again, and never told again.
       const reads = ci.reads;
       await once();
+      await once();
       expect(ci.reads).toBe(reads);
+      expect(ci.reruns).toEqual([7, 7, 7]);
       expect(await failed()).toHaveLength(1);
+    });
+
+    it("counts a re-run keyed before the update (the once-per-head key) as the first", async () => {
+      const { w, ci, once, failed } = await ciWorld(run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 2 }));
+      const state = await w.state.read();
+      state.sent[RERUN_KEY] = w.clock.now();
+      state.sent[readKey(1)] = w.clock.now();
+      await w.state.write(state, w.clock.now());
+      const report = await once();
+      expect(report.actions).toContain(`re-run ${MACOS_JOB} on o/r#10 at ${HEAD.slice(0, 7)} (no runner, re-run 2 of 3)`);
       expect(ci.reruns).toEqual([7]);
+      expect(await failed()).toEqual([]);
+    });
+
+    it("never re-runs a failed job with steps, after a re-run either", async () => {
+      const { ci, once, failed } = await ciWorld(LOST);
+      await once();
+      expect(ci.reruns).toEqual([7]);
+      ci.answer = run([job("Full check (ubuntu-latest)"), job(MACOS_JOB, { conclusion: "failure", steps: 12, url: MACOS_URL })], { attempt: 2 });
+      await once();
+      await once();
+      expect(ci.reruns).toEqual([7]);
+      const events = await failed();
+      expect(events).toHaveLength(1);
+      expect(events[0]?.detail).toBe(`o/r#10: checks failed on ${HEAD.slice(0, 7)}`);
     });
 
     it("waits while ci.yml is still running behind another workflow's failure, then re-runs its loss once", async () => {
@@ -2504,7 +2567,7 @@ describe("clerk", () => {
     it("lists the re-run in a dry run and makes no POST", async () => {
       const { ci, once, failed } = await ciWorld(LOST, "FAILURE", true);
       const report = await once();
-      expect(report.actions).toContain(`would re-run ${MACOS_JOB} on o/r#10 at ${HEAD.slice(0, 7)} (no runner)`);
+      expect(report.actions).toContain(`would re-run ${MACOS_JOB} on o/r#10 at ${HEAD.slice(0, 7)} (no runner, re-run 1 of 3)`);
       expect(ci.reruns).toEqual([]);
       expect(await failed()).toEqual([]);
     });
@@ -2535,10 +2598,14 @@ describe("clerk", () => {
       expect(await ciRunsOf(w.dir)).toEqual(expected);
     });
 
-    it("records the run of a second macOS loss", async () => {
+    it("records the run of the loss after the last re-run", async () => {
       const { w, ci, once } = await ciWorld(LOST);
       await once();
-      ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 2 });
+      for (const attempt of [2, 3]) {
+        ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt });
+        await once();
+      }
+      ci.answer = run([job("Full check (ubuntu-latest)"), lostMacos()], { attempt: 4 });
       const at = w.clock.now();
       await once();
       expect(await ciRunsOf(w.dir)).toEqual([["o/r#2", { pr: "o/r#10", head: HEAD, url: RUN_URL, at }]]);
@@ -3801,7 +3868,7 @@ describe("clerk", () => {
     expect(w.labels("o/r#2")).toEqual(["klyro:done"]);
     await rm(join(w.dir, "events"));
     await w.clerk().run();
-    expect((await w.log()).map((e) => e.type)).toEqual(["merged"]);
+    expect((await w.log()).map((e) => e.type)).toEqual(["merged", "gate-skipped"]);
   });
 
   it("does not finish a ticket whose PR was merged by hand into another branch", async () => {
@@ -4145,6 +4212,385 @@ describe("clerk", () => {
     expect(w.labels("o/r#2")).toEqual(["klyro:working"]);
     expect(await w.log()).toEqual([]);
     await expect(readFile(join(w.dir, "clerk.json"))).rejects.toThrow();
+  });
+});
+
+describe("clerk: the record of a merge that skipped a gate", () => {
+  const AUTO_LINE = "Klyro: merged without owner approval: the track's `autoMerge` switch is on.";
+  const UNSIGNED_LINE = "Klyro: merged on an owner answer without a passkey signature: the track's `requireSignature` switch is off.";
+  const PR = "o/r#10";
+  const DAY = 24 * 60 * 60_000;
+
+  type World = Awaited<ReturnType<typeof world>>;
+  const skipped = async (w: World) => (await w.log()).filter((e) => e.type === "gate-skipped");
+  const stateFile = async (w: World) => JSON.parse(await readFile(join(w.dir, "clerk.json"), "utf8")) as Record<string, unknown> & { gateRecords?: Record<string, { confirmed: boolean; head: string }> };
+  const record = (fields: Partial<NonNullable<ClerkState["gateRecords"]>[string]> = {}) => ({
+    at: 0,
+    track: TRACK,
+    ticket: "o/r#2",
+    pr: PR,
+    head: HEAD,
+    gate: "autoMerge" as const,
+    line: AUTO_LINE,
+    confirmed: true,
+    ...fields,
+  });
+
+  /** One review ticket whose PR has settled: the next clerk run merges it, or asks about it. */
+  async function settled(switches: Record<string, string>, pull: Partial<FakePull> = {}, inbox = true) {
+    const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0", ...switches }, { inbox });
+    const fake = w.gh.addPull(PR, { closes: ["o/r#2"], ...pull });
+    await w.clerk().run();
+    w.clock.advance(SETTLE_MS);
+    return { ...w, pull: fake, id: mergeQuestionId({ ref: parseChangeRef(PR), headSha: HEAD }) };
+  }
+
+  async function answerSigned(w: Awaited<ReturnType<typeof settled>>) {
+    const signer = new Signer({ passkeys: w.passkeys, clock: w.clock, origin: "http://localhost:6767" });
+    const key = new SoftAuthenticator("http://localhost:6767");
+    await signer.register(key.register(await signer.registrationOptions()) as never);
+    const decision = await w.inbox.store.get(w.id);
+    const options = await signer.answerOptions(decision, "merge", "");
+    return w.inbox.answer(w.id, { chosen: "merge", digest: decision.digest, by: "page", assertion: key.sign(options) as never }, signer);
+  }
+
+  /** The one record this merge leaves: its comment, its event, and nothing left waiting. */
+  async function expectRecorded(w: World, line: string) {
+    expect(w.comments).toEqual([[PR, line]]);
+    expect(await skipped(w)).toMatchObject([{ ticket: "o/r#2", pr: PR, detail: `${PR}: ${line.replace("Klyro: ", "")}` }]);
+    expect(await stateFile(w)).not.toHaveProperty("gateRecords");
+  }
+
+  async function expectNoRecord(w: World) {
+    expect(w.comments).toEqual([]);
+    expect(await skipped(w)).toEqual([]);
+    expect(await stateFile(w)).not.toHaveProperty("gateRecords");
+  }
+
+  it("records nothing with the default switches: a merge on a signed answer", async () => {
+    const w = await settled({});
+    await w.clerk().run();
+    expect((await answerSigned(w)).gateSkipped).toBe(false);
+    await w.clerk().run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.labels("o/r#2")).toEqual(["klyro:done"]);
+    await expectNoRecord(w);
+  });
+
+  it("records a merge nobody was asked about because autoMerge is on, once", async () => {
+    const w = await settled({ autoMerge: "true" });
+    const report = await w.clerk().run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(await w.inbox.store.list({})).toEqual([]);
+    await expectRecorded(w, AUTO_LINE);
+    expect(report.actions.some((a) => a.includes("gate record"))).toBe(false);
+    await w.clerk().run();
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("records nothing for a sensitive PR merged on a signed answer with autoMerge on, whatever holdNewDependencies says", async () => {
+    for (const holdNewDependencies of ["true", "false"]) {
+      const w = await settled({ autoMerge: "true", holdNewDependencies }, { files: [{ filename: "package.json", status: "modified", patch: "@@ -1 +1 @@\n-a\n+b" }] });
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      expect((await w.inbox.store.get(w.id)).status).toBe("open");
+      await answerSigned(w);
+      await w.clerk().run();
+      expect(w.gh.merges).toHaveLength(1);
+      await expectNoRecord(w);
+    }
+  });
+
+  it("records a merge on a klyro ticket approve-merge go-ahead with requireSignature off, and does not merge on one with it on", async () => {
+    const w = await settled({ requireSignature: "false" });
+    await w.clerk().approveMerge(parseTicketRef("o/r#2"));
+    await w.clerk().run();
+    expect(w.gh.merges).toHaveLength(1);
+    await expectRecorded(w, UNSIGNED_LINE);
+
+    const on = await settled({});
+    await on.clerk().approveMerge(parseTicketRef("o/r#2"));
+    await on.clerk().run();
+    expect(on.gh.merges).toEqual([]);
+    await expectNoRecord(on);
+  });
+
+  it("records nothing for an approve-merge go-ahead on a clerk without an inbox", async () => {
+    const w = await settled({ requireSignature: "false" }, {}, false);
+    await w.clerk().approveMerge(parseTicketRef("o/r#2"));
+    await w.clerk().run();
+    expect(w.gh.merges).toHaveLength(1);
+    await expectNoRecord(w);
+  });
+
+  it("records a merge on an unsigned inbox answer with requireSignature off, and does not merge on one with it on", async () => {
+    const w = await settled({ requireSignature: "false" });
+    await w.clerk().run();
+    expect(await w.inbox.answer(w.id, { chosen: "merge", by: "cli" })).toMatchObject({ told: true, gateSkipped: true });
+    await w.clerk().run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments).toEqual([[PR, UNSIGNED_LINE]]);
+    // The answer's own event, then the merge's.
+    expect((await skipped(w)).map((e) => e.detail)).toEqual([
+      `${w.id}: answer accepted without a passkey signature: the track's \`requireSignature\` switch is off.`,
+      `${PR}: ${UNSIGNED_LINE.replace("Klyro: ", "")}`,
+    ]);
+    expect(await stateFile(w)).not.toHaveProperty("gateRecords");
+
+    const on = await settled({});
+    await on.clerk().run();
+    // Written past the inbox's own refusal, as a hand edit would.
+    await on.inbox.store.answer(on.id, { chosen: "merge", note: "", by: "cli" });
+    await on.clerk().run();
+    expect(on.gh.merges).toEqual([]);
+    await expectNoRecord(on);
+  });
+
+  it("has the record on disk, unconfirmed and at the PR's head, when it calls GitHub to merge", async () => {
+    const w = await settled({ autoMerge: "true" });
+    let seen: unknown;
+    w.mergeHooks.before = async () => {
+      seen = (await stateFile(w)).gateRecords;
+    };
+    await w.clerk().run();
+    expect(seen).toEqual({ [PR]: record({ at: w.clock.now(), confirmed: false }) });
+  });
+
+  it("does not merge when the record cannot be saved, and merges on a later run", async () => {
+    const w = await settled({ autoMerge: "true" });
+    const write = vi.spyOn(w.state, "write").mockRejectedValueOnce(new Error("disk full"));
+    const report = await w.clerk().run();
+    expect(w.gh.merges).toEqual([]);
+    expect(report.notes).toContain(`${PR}: the record of this merge could not be saved (disk full); not merged this run`);
+    expect(report.actions.filter((a) => a.includes("squash-merge"))).toEqual([]);
+    write.mockRestore();
+    await expectNoRecord(w);
+    await w.clerk().run();
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("leaves the ticket where it is when the merge cannot be saved as confirmed, and records it on the next run", async () => {
+    const w = await settled({ autoMerge: "true" });
+    const real = w.state.write.bind(w.state);
+    let writes = 0;
+    const write = vi.spyOn(w.state, "write").mockImplementation(async (...args) => {
+      writes += 1;
+      if (writes === 2) throw new Error("disk full");
+      return real(...args);
+    });
+    const report = await w.clerk().run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(report.notes).toContain("o/r#2: disk full");
+    expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+    expect(w.comments).toEqual([]);
+    expect((await stateFile(w)).gateRecords?.[PR]?.confirmed).toBe(false);
+    write.mockRestore();
+    await w.clerk().run();
+    expect(w.labels("o/r#2")).toEqual(["klyro:done"]);
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("records a merge whose reply was lost on the next run, which finishes the ticket", async () => {
+    const w = await settled({ autoMerge: "true" });
+    w.mergeHooks.after = () => {
+      throw new Error("socket hang up");
+    };
+    await w.clerk().run();
+    expect(w.gh.merges).toHaveLength(1);
+    expect(w.comments).toEqual([]);
+    expect((await stateFile(w)).gateRecords?.[PR]?.confirmed).toBe(false);
+    await w.clerk().run();
+    expect(w.labels("o/r#2")).toEqual(["klyro:done"]);
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("records a merge whose reply was lost while another PR of the ticket is open", async () => {
+    const w = await settled({ autoMerge: "true" });
+    w.mergeHooks.after = () => {
+      throw new Error("socket hang up");
+    };
+    await w.clerk().run();
+    w.gh.addPull("o/r#11", { closes: ["o/r#2"], headRefOid: NEW_HEAD, isDraft: true });
+    w.gh.issue("o/r#2").state = "OPEN";
+    await w.clerk().run();
+    expect(w.labels("o/r#2")).toEqual(["klyro:review"]);
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("keeps the record when the PR cannot be read again after a failed merge call", async () => {
+    const w = await settled({ autoMerge: "true" });
+    w.mergeHooks.after = () => {
+      w.clerkFail.linked = new Error("GitHub is down");
+      throw new Error("socket hang up");
+    };
+    await w.clerk().run();
+    expect((await stateFile(w)).gateRecords?.[PR]?.confirmed).toBe(false);
+    w.clerkFail.linked = undefined;
+    await w.clerk().run();
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("forgets the record of a merge GitHub refused in the same run, and records the later merge once", async () => {
+    const w = await settled({ autoMerge: "true" });
+    w.clerkFail.merge = new Error("Base branch was modified");
+    await w.clerk().run();
+    await expectNoRecord(w);
+    w.clerkFail.merge = undefined;
+    await w.clerk().run();
+    w.clock.advance(SETTLE_MS);
+    await w.clerk().run();
+    expect(w.gh.merges).toHaveLength(1);
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("forgets an unconfirmed record whose PR was closed without a merge, or merged at another head", async () => {
+    for (const change of [{ state: "CLOSED" as const }, { state: "MERGED" as const, headRefOid: NEW_HEAD }]) {
+      const w = await settled({ autoMerge: "true" });
+      await w.state.write({ ...(await w.state.read()), gateRecords: { [PR]: record({ at: w.clock.now(), confirmed: false }) } }, w.clock.now());
+      Object.assign(w.pull, change);
+      await w.clerk().run();
+      await expectNoRecord(w);
+    }
+  });
+
+  it("posts a comment that failed again on the next run, with one event and no third try", async () => {
+    const w = await settled({ autoMerge: "true" });
+    w.clerkFail.comment = new Error("Resource not accessible");
+    const report = await w.clerk().run();
+    expect(w.labels("o/r#2")).toEqual(["klyro:done"]);
+    expect(report.notes).toContain(`${PR}: the gate record comment could not be posted (Resource not accessible); posted again next run`);
+    expect(await skipped(w)).toHaveLength(1);
+    expect((await stateFile(w)).gateRecords?.[PR]?.confirmed).toBe(true);
+    w.clerkFail.comment = undefined;
+    await w.clerk().run();
+    await expectRecorded(w, AUTO_LINE);
+    await w.clerk().run();
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("posts no second comment when the run stops after the comment, before its last write", async () => {
+    const w = await settled({ autoMerge: "true" });
+    const real = w.state.write.bind(w.state);
+    // The record, its confirmation and the drop reach the disk; the run's last write does not.
+    let writes = 0;
+    const write = vi.spyOn(w.state, "write").mockImplementation(async (...args) => {
+      writes += 1;
+      if (writes > 3) throw new Error("killed");
+      return real(...args);
+    });
+    await expect(w.clerk().run()).rejects.toThrow("killed");
+    await expectRecorded(w, AUTO_LINE);
+    write.mockRestore();
+    await w.clerk().run();
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("notes a drop that cannot be saved at once, and goes on to the run's last write", async () => {
+    const w = await settled({ autoMerge: "true" });
+    const real = w.state.write.bind(w.state);
+    let writes = 0;
+    const write = vi.spyOn(w.state, "write").mockImplementation(async (...args) => {
+      writes += 1;
+      if (writes === 3) throw new Error("disk full");
+      return real(...args);
+    });
+    const report = await w.clerk().run();
+    write.mockRestore();
+    expect(report.notes).toContain(`${TRACK}: the posted gate records could not be saved as posted (disk full); saved again at the end of the run`);
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("keeps the event in the outbox when it cannot be written, and still drops the posted record", async () => {
+    const w = await settled({ autoMerge: "true" });
+    const append = vi.spyOn(w.events, "append").mockRejectedValueOnce(new Error("disk full"));
+    await w.clerk().run();
+    append.mockRestore();
+    expect(w.comments).toHaveLength(1);
+    expect(await stateFile(w)).not.toHaveProperty("gateRecords");
+    await w.clerk().run();
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("records a merge the clerk stopped after, from the state saved right before the merge", async () => {
+    const w = await settled({ autoMerge: "true" });
+    let saved = "";
+    w.mergeHooks.before = async () => {
+      saved = await readFile(join(w.dir, "clerk.json"), "utf8");
+    };
+    // The process ends right after GitHub merged: nothing later in this run reaches the disk or the PR.
+    w.mergeHooks.after = () => {
+      throw new Error("killed");
+    };
+    await w.clerk().run();
+    await writeFile(join(w.dir, "clerk.json"), saved);
+    await rm(join(w.dir, "events"), { recursive: true });
+    await w.clerk().run();
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("records a merge from the last state saved before the ticket was set to done, though the ticket needs no clerk any more", async () => {
+    const w = await settled({ autoMerge: "true" });
+    let saved = "";
+    const setStatus = w.clerkTracks.setStatus;
+    w.clerkTracks.setStatus = async (...args) => {
+      if (args[1] === "done") saved = await readFile(join(w.dir, "clerk.json"), "utf8");
+      return setStatus(...args);
+    };
+    await w.clerk().run();
+    expect((JSON.parse(saved) as { gateRecords: Record<string, unknown> }).gateRecords).toMatchObject({ [PR]: { confirmed: true } });
+    await writeFile(join(w.dir, "clerk.json"), saved);
+    await rm(join(w.dir, "events"), { recursive: true });
+    w.comments.length = 0;
+    expect(w.gh.issue("o/r#2").state).toBe("CLOSED");
+    expect(w.labels("o/r#2")).toEqual(["klyro:done"]);
+    await w.clerk().run();
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("drops records a month old or of a track that is gone, with a note and no comment, even when GitHub cannot be reached", async () => {
+    for (const down of [false, true]) {
+      const w = await world({ "o/r#2": ["klyro:new"] }, { readyFloor: "0" });
+      w.setGithubDown(down);
+      w.clock.advance(40 * DAY);
+      const now = w.clock.now();
+      const old = now - 31 * DAY;
+      const gateRecords = {
+        "o/r#10": record({ at: old }),
+        "o/r#11": record({ at: now, pr: "o/r#11", track: "o/gone#1" }),
+        "o/r#12": record({ at: old, pr: "o/r#12", confirmed: false }),
+        "o/r#13": record({ at: now, pr: "o/r#13", track: "o/gone#1", confirmed: false }),
+      };
+      await w.state.write({ ...emptyState(), gateRecords }, now);
+      const report = await w.clerk().run();
+      expect(report.notes.filter((n) => /gate record/.test(n))).toEqual([
+        "o/r#10: the gate record comment was never posted; dropped",
+        "o/r#11: the gate record comment was never posted; dropped",
+        "o/r#12: whether Klyro merged it was never learned; its gate record was dropped",
+        "o/r#13: whether Klyro merged it was never learned; its gate record was dropped",
+      ]);
+      await expectNoRecord(w);
+    }
+  });
+
+  it("posts a waiting record of a track named in another letter case", async () => {
+    const w = await world({ "o/r#2": ["klyro:new"] }, { readyFloor: "0" });
+    await w.state.write({ ...emptyState(), gateRecords: { [PR]: record({ at: w.clock.now(), track: "O/R#1" }) } }, w.clock.now());
+    await w.clerk().run();
+    await expectRecorded(w, AUTO_LINE);
+  });
+
+  it("only says in a dry run what it would post, and leaves every record", async () => {
+    const w = await world({ "o/r#2": ["klyro:new"] }, { readyFloor: "0" });
+    w.clock.advance(40 * DAY);
+    const gateRecords = { [PR]: record({ at: w.clock.now() }), "o/r#11": record({ pr: "o/r#11", at: w.clock.now() - 31 * DAY, confirmed: false }) };
+    await w.state.write({ ...emptyState(), gateRecords }, w.clock.now());
+    const before = await readFile(join(w.dir, "clerk.json"), "utf8");
+    const report = await w.clerk(true).run();
+    expect(report.actions).toContain("would post the gate record comment on o/r#10");
+    expect(report.notes).toEqual([]);
+    expect(w.comments).toEqual([]);
+    expect(await skipped(w)).toEqual([]);
+    expect(await readFile(join(w.dir, "clerk.json"), "utf8")).toBe(before);
   });
 });
 
@@ -4700,7 +5146,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       for (const options of [undefined, {}, { checksApp: null }]) {
         const [pull] = await fetchLinkedPulls(client, parseTicketRef("o/r#2"), options);
         const request = gh.requests.at(-1);
-        expect(request?.operation).toBe("KlyroLinkedPulls");
+        expect(request?.operation).toBe("KlyroPullDetails");
         expect(request?.variables).toMatchObject({ withChecks: false, checksApp: null });
         expect(pull?.checkRuns).toEqual([]);
       }
@@ -4742,7 +5188,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
         await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(clock.now()));
         const clerk = await createClerk({ env: { GITHUB_TOKEN: "t" }, paths, run: fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run, github: { fetch: gh.fetch, throttle: false }, clock });
         await clerk.run();
-        const linked = gh.requests.filter((r) => r.operation === "KlyroLinkedPulls");
+        const linked = gh.requests.filter((r) => r.operation === "KlyroPullDetails");
         expect(linked.length).toBeGreaterThan(0);
         for (const request of linked) expect(request.variables).toMatchObject(expected);
       }
@@ -4763,8 +5209,9 @@ describe("check runs from the owner's Klyro GitHub App", () => {
         }
         await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(clock.now()));
         const fetch: typeof gh.fetch = async (input, init) => {
-          // One ticket's linked PR read fails, as a GitHub error would.
-          if (options.failOn !== undefined && typeof init?.body === "string" && init.body.includes("KlyroLinkedPulls") && init.body.includes(`"number":${options.failOn}`)) {
+          // One ticket's PR read fails, as a GitHub error would.
+          const failedPull = gh.pulls.find((p) => p.closes.includes(`o/r#${options.failOn}`));
+          if (typeof init?.body === "string" && failedPull !== undefined && init.body.includes("KlyroPullDetails") && init.body.includes(`"number":${failedPull.number}`)) {
             return new Response(JSON.stringify({ data: null, errors: [{ message: "Something went wrong" }] }), { status: 200, headers: { "content-type": "application/json" } });
           }
           return gh.fetch(input, init);
@@ -4781,7 +5228,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       it("keeps one file per open ticket it read", async () => {
         const { gh, paths, clock, clerk } = await built([2, 3]);
         await clerk.run();
-        expect(gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").length).toBeGreaterThanOrEqual(2);
+        expect(gh.requests.filter((r) => r.operation === "KlyroPullDetails").length).toBeGreaterThanOrEqual(2);
         expect(await files(paths.cacheDir)).toHaveLength(2);
         expect(await cached(paths.cacheDir, 2, clock.now())).toEqual([expect.objectContaining({ ref: parseChangeRef("o/r#12"), state: "open", author: "owner", headRef: "klyro/12", baseRef: "main" })]);
         expect(await cached(paths.cacheDir, 3, clock.now())).toEqual([expect.objectContaining({ ref: parseChangeRef("o/r#13") })]);
@@ -4797,7 +5244,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
       it("writes nothing on a dry run, though it reads each ticket's PRs", async () => {
         const { gh, paths, clerk } = await built([2, 3], { dryRun: true });
         await clerk.run();
-        expect(gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").length).toBeGreaterThanOrEqual(2);
+        expect(gh.requests.filter((r) => r.operation === "KlyroPullDetails").length).toBeGreaterThanOrEqual(2);
         expect(await files(paths.cacheDir)).toEqual([]);
       });
 
@@ -5310,6 +5757,22 @@ describe("clerk: carry-on lines and the nudge", () => {
     expect(await idleEvents(w)).toHaveLength(1);
   });
 
+  it("neither nudges nor reports a worker idle while its background shells run, and does once they ended", async () => {
+    const w = await idleWorld();
+    const idle = w.sessions[1];
+    if (idle?.activity === undefined) throw new Error("no worker");
+    w.sessions[1] = { ...idle, activity: { ...idle.activity, background: 1 } };
+    await w.clerk().run();
+    w.clock.advance(10 * 60_000);
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([]);
+    expect(await idleEvents(w)).toEqual([]);
+    // The shell ended and the session is still idle: the nudge goes out as before.
+    w.sessions[1] = idle;
+    await w.clerk().run();
+    expect(w.typing.sent).toHaveLength(1);
+  });
+
   it("raises nothing on the nudge run, even with no manager listening", async () => {
     const w = await idleWorld();
     w.sessions.splice(0, 1);
@@ -5418,6 +5881,64 @@ describe("clerk: carry-on lines and the nudge", () => {
   });
 });
 
+/** The numbers of the tickets whose PRs were listed, in order. */
+function listedTickets(gh: FakeGitHub): unknown[] {
+  return gh.requests
+    .filter((r) => r.operation === "KlyroLinkedChanges")
+    .flatMap((r) => Object.entries(r.variables ?? {}).filter(([name]) => name.startsWith("number")).map(([, n]) => n));
+}
+
+describe("the clerk's PR reads", () => {
+  it("lists each ticket's PRs at its turn and reads in full only the open ones", async () => {
+    const w = await world(
+      { "o/r#2": ["klyro:review"], "o/r#3": ["klyro:working"], "o/r#4": ["klyro:review"], "o/r#5": ["klyro:review"] },
+      { readyFloor: "0" },
+    );
+    w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "PENDING" });
+    w.gh.addPull("o/r#11", { closes: ["o/r#4"], state: "CLOSED" });
+    w.gh.addPull("o/r#12", { closes: ["o/r#5"], state: "MERGED" });
+    w.gh.requests.length = 0;
+    await w.clerk().run();
+    const reads = w.gh.requests.filter((r) => r.operation === "KlyroLinkedChanges" || r.operation === "KlyroPullDetails").map((r) => r.operation);
+    expect(reads).toEqual(["KlyroLinkedChanges", "KlyroPullDetails", "KlyroLinkedChanges", "KlyroLinkedChanges", "KlyroLinkedChanges"]);
+    expect(listedTickets(w.gh)).toEqual([2, 3, 4, 5]);
+    expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+    expect(w.gh.issue("o/r#5").labels).toEqual(["klyro:done"]);
+  });
+
+  it("fails the ticket when its PRs could not be listed, rather than reading it as having none", async () => {
+    const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:review"] }, { readyFloor: "0" });
+    w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "PENDING" });
+    w.gh.addPull("o/r#11", { closes: ["o/r#3"], checks: "PENDING" });
+    await w.clerk().run();
+    w.gh.failBatched.set("o/r#3", "Something went wrong");
+    const report = await w.clerk().run();
+    expect(report.notes).toContain("o/r#3: Something went wrong");
+    expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+    expect(w.gh.issue("o/r#3").labels).toEqual(["klyro:review"]);
+  });
+
+  it("takes an open PR's state and head from its own read when they changed since the list", async () => {
+    const gh = new FakeGitHub();
+    gh.addIssue("o/r#2");
+    const pull = gh.addPull("o/r#10", { closes: ["o/r#2"] });
+    let change = () => {};
+    const fetch: typeof gh.fetch = async (input, init) => {
+      const response = await gh.fetch(input, init);
+      if (gh.requests.at(-1)?.operation === "KlyroLinkedChanges") change();
+      return response;
+    };
+    const client = createGitHubClient({ token: "t", fetch, throttle: false });
+    const read = async () => fetchLinkedPulls(client, parseTicketRef("o/r#2"));
+    change = () => { pull.headRefOid = "e".repeat(40); };
+    expect(await read()).toMatchObject([{ state: "open", headSha: "e".repeat(40), approvedAtHead: false }]);
+    change = () => { pull.state = "MERGED"; };
+    expect((await read()).map((p) => p.state)).toEqual(["merged"]);
+    // Listed as merged, so not read in full: how many tickets it closed is unknown, not 0.
+    expect((await read())[0]?.closesCount).toBeUndefined();
+  });
+});
+
 describe("the budget guard", () => {
   /** Writes a client line that says graphql is at 999/5000 until 30 minutes from now. */
   const lowBudget = (w: { dir: string; clock: FakeClock }): number => {
@@ -5487,8 +6008,9 @@ describe("the budget guard", () => {
       const reset = lowBudget(w);
       w.gh.requests.length = 0;
       const report = await w.clerk().run();
-      const linked = w.gh.requests.filter((r) => r.operation === "KlyroLinkedPulls");
-      expect(linked.map((r) => r.variables?.number)).toEqual([2]);
+      const linked = w.gh.requests.filter((r) => r.operation === "KlyroPullDetails");
+      expect(linked.map((r) => r.variables?.number)).toEqual([10]);
+      expect(listedTickets(w.gh)).toEqual([2]);
       expect(report.notes).toContain(`GitHub's graphql budget is below 20% until ${new Date(reset * 1000).toISOString().slice(11, 16)} UTC: read only tickets with an open PR`);
       expect((await w.state.read()).gateMissingSince["o/r#11#review"]).toEqual({ head: HEAD, since: expect.any(Number) });
       expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
@@ -5518,7 +6040,7 @@ describe("the budget guard", () => {
       w.gh.issue("o/r#2").labels = ["klyro:review"];
       w.gh.requests.length = 0;
       await w.clerk().run();
-      expect(w.gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").map((r) => r.variables?.number)).toEqual([2]);
+      expect(listedTickets(w.gh)).toEqual([2]);
     });
 
     it("drops the PR of a ticket it read in full, a clerk hold included, once that PR is closed", async () => {
@@ -5534,7 +6056,7 @@ describe("the budget guard", () => {
       lowBudget(w);
       w.gh.requests.length = 0;
       await w.clerk().run();
-      expect(w.gh.requests.filter((r) => r.operation === "KlyroLinkedPulls").map((r) => r.variables?.number)).toEqual([2]);
+      expect(listedTickets(w.gh)).toEqual([2]);
       expect((await w.state.read()).tickets["o/r#2"]?.pull).toBeUndefined();
     });
 

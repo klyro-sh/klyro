@@ -93,8 +93,8 @@ export interface LinkedPull {
    * commit, and no such reviewer's newest verdict asks for changes.
    */
   readonly approvedAtHead: boolean;
-  /** How many issues this PR closes on merge. */
-  readonly closesCount: number;
+  /** How many issues this PR closes on merge; undefined on a closed or merged one, where it is not read. */
+  readonly closesCount?: number;
   readonly mergedAt?: string;
   /** GitHub login of the PR's author. */
   readonly author: string;
@@ -197,6 +197,25 @@ export interface ReviewSnapshot {
   readonly reviews: readonly SeenReview[];
 }
 
+/** One check on a change's head: a check run or a commit status. url is an https link to its details, or empty. */
+export interface ChangeCheck {
+  readonly name: string;
+  readonly state: "success" | "failure" | "pending" | "skipped";
+  readonly url: string;
+}
+
+/**
+ * The checks on a change's head. stale: the last commit is not the head yet,
+ * so no check is listed. truncated: the host holds more checks than were read.
+ */
+export interface ChangeChecks {
+  readonly headSha: string;
+  readonly stale: boolean;
+  readonly truncated: boolean;
+  /** Failures first, then pending, success and skipped; by name within each. */
+  readonly checks: readonly ChangeCheck[];
+}
+
 /** A commit status to set on a change's head. Its context is Klyro's own name, such as `klyro/review`. */
 export interface StatusWrite {
   context: string;
@@ -230,6 +249,9 @@ export interface CiRun {
   readonly jobs: readonly CiJob[];
 }
 
+/** A change that closes a ticket as a list of them gives it: everything but its checks, reviews and threads. */
+export type ListedChange = Pick<LinkedPull, "ref" | "url" | "state" | "draft" | "headSha" | "headRef" | "mergedAt" | "author" | "baseRef" | "defaultBranch">;
+
 /** Which change closes a ticket, and whose it is: all that a check of many tickets needs. */
 export type LinkedChange = Pick<LinkedPull, "ref" | "state" | "draft" | "author">;
 
@@ -237,13 +259,19 @@ export interface CodeHost {
   readonly provider: ProviderId;
   /** The login Klyro writes with: the owner. Only changes it opened and statuses it set count. */
   owner(): Promise<string>;
-  /** Changes that close the ticket on merge, open ones first; with checksApp, that App's check runs on each head. */
+  /**
+   * Changes that close the ticket on merge, open ones first; with checksApp,
+   * that App's check runs on each open one's head. Only an open change's
+   * checks, reviews and threads are read; a closed or merged one's are empty.
+   */
   changesClosing(ticket: TicketRef, options?: { checksApp?: number | null }): Promise<LinkedPull[]>;
-  /** The changes `changesClosing` lists, for many tickets in few requests: one result per ticket, in order. Never rejects. */
-  changesClosingEach(tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<LinkedChange[]>>>;
+  /** The changes `changesClosing` would list, for many tickets in few requests: one result per ticket, in order. Never rejects. */
+  changesClosingEach(tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<ListedChange[]>>>;
   readChange(change: ChangeRef): Promise<ChangeRead>;
   changeFiles(change: ChangeRef): Promise<PullFile[]>;
   readReview(change: ChangeRef): Promise<ReviewSnapshot>;
+  /** Every check on the change's head, read fresh. */
+  changeChecks(change: ChangeRef): Promise<ChangeChecks>;
   writeChangeBody(change: ChangeRef, body: string): Promise<void>;
   /** The PR's review threads with their comments, its head and its changes-requested reviews, in one read. */
   findingThreads(change: ChangeRef): Promise<FindingThreadsRead>;

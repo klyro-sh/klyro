@@ -2725,6 +2725,10 @@
           },
           "told": {
             "type": "boolean"
+          },
+          "gateSkipped": {
+            "type": "boolean",
+            "description": "The answer counts without a passkey signature only because the track's requireSignature switch is off."
           }
         },
         "required": [
@@ -2732,7 +2736,8 @@
           "needsSignature",
           "signature",
           "settled",
-          "told"
+          "told",
+          "gateSkipped"
         ],
         "additionalProperties": false
       },
@@ -6438,6 +6443,11 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 1000
+          },
+          "token": {
+            "description": "A sign-in session's token, in the first message; nothing uses it until sign-in lands",
+            "type": "string",
+            "maxLength": 200
           }
         },
         "required": [

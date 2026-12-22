@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { SKIPPABLE_GATES } from "../gates.js";
 import { ACTIVITY_STATES } from "../sessions/activity.js";
 
 const headSince = z.strictObject({ head: z.string(), since: z.number() });
@@ -154,6 +155,25 @@ const mergeHoldSchema = z.strictObject({
 /** A ticket the clerk holds for the owner's merge approval. */
 export type MergeHold = z.infer<typeof mergeHoldSchema>;
 
+const gateRecordSchema = z.strictObject({
+  /** When the clerk stored it, right before its merge call (epoch ms). */
+  at: z.number(),
+  track: z.string(),
+  ticket: z.string(),
+  pr: z.string(),
+  /** The head the clerk merges; a PR merged at another one is not this merge. */
+  head: z.string(),
+  /** The gate that let the merge go ahead. */
+  gate: z.enum(SKIPPABLE_GATES),
+  /** The comment to post on the PR (src/gates.ts). */
+  line: z.string(),
+  /** GitHub has the PR merged at `head`: only then is the record written. */
+  confirmed: z.boolean(),
+});
+
+/** A merge that skipped a gate, waiting for its comment on the PR. */
+export type GateRecord = z.infer<typeof gateRecordSchema>;
+
 const stateSchema = z.strictObject({
   version: z.literal(1),
   /** Dedupe keys of events already written, with when, so each is sent once. */
@@ -174,6 +194,12 @@ const stateSchema = z.strictObject({
     .default([]),
   /** Owner merge approvals, keyed `<pr>@<head sha>`: a push makes them stale. */
   approvals: z.record(z.string(), z.number()).default({}),
+  /**
+   * Merges that skipped a gate the owner loosened, keyed by the lowercased PR,
+   * until their comment is posted. The key is there only while one waits, so a
+   * Klyro from before it still reads the file of a track with the default switches.
+   */
+  gateRecords: z.record(z.string(), gateRecordSchema).optional(),
   /** Stuck workers raised to the owner, keyed by cause; rebuilt on each run. */
   escalated: z.record(z.string(), escalationSchema).default({}),
   /**
@@ -305,6 +331,7 @@ export class ClerkStateStore {
     const kept = new Set(openCount >= STALL_FIXES_KEPT ? [] : settled.slice(-(STALL_FIXES_KEPT - openCount)));
     state.stallFixes = state.stallFixes.filter((f) => open(f) || kept.has(f));
     for (const [key, entry] of Object.entries(state.reviewSeen)) if (now - entry.at > SENT_RETENTION_MS) delete state.reviewSeen[key];
+    if (state.gateRecords !== undefined && Object.keys(state.gateRecords).length === 0) delete state.gateRecords;
     await writeFileAtomic(this.file, `${JSON.stringify(state, null, 2)}\n`);
   }
 }

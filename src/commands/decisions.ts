@@ -97,8 +97,10 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
     .description("Answer from the terminal (owner only); an answer that needs a passkey is refused here")
     .option("--note <text>", "a note for the asker")
     .action(async (id: string, option: string, options: { note?: string }) => {
-      const { view, told } = await (await inbox()).answer(id, { chosen: option, ...(options.note !== undefined ? { note: options.note } : {}), by: "cli" });
-      print(`Answered ${id}: ${option} (${optionLabel(view.decision, option)}).${told ? "" : " The track's manager could not be told."}`);
+      const { view, told, gateSkipped } = await (await inbox()).answer(id, { chosen: option, ...(options.note !== undefined ? { note: options.note } : {}), by: "cli" });
+      const untold = told ? "" : " The track's manager could not be told.";
+      const unrecorded = !told && gateSkipped ? " The gate-skipped record of this unsigned answer was not written; the decision file still shows it unsigned." : "";
+      print(`Answered ${id}: ${option} (${optionLabel(view.decision, option)}).${untold}${unrecorded}`);
     });
 
   decision
@@ -152,7 +154,11 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const settings = settingsService(deps);
       // One feed for both pages: it reads the files only while a client listens.
       const feed = new LiveFeed({ store: box.store, registry: trackRegistry(deps.paths), events: eventBus(deps), clock, watch: feedWatch(deps), log: print });
-      const terminal = sessionTerminals(deps, print);
+      const terminal = sessionTerminals(deps, {
+        // Off until the localhost page has sign-in (klyro-sh/klyro#209).
+        signInOn: async () => false,
+        log: print,
+      });
       const away = awayControl(deps);
       const admin = createAdminService(deps, views, passkeys);
       const onAnswered = clerkAfterMergeAnswer(() => clerkOnce(deps, { dryRun: false }), print);

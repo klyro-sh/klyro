@@ -139,6 +139,13 @@ describe("classifyStall", () => {
     expect(classifyStall({ ...base, activity: act("waiting-manager"), screen: "usage limit reached" })).toBeUndefined();
   });
 
+  it("is undefined for an idle session whose background shells still run: Claude Code resumes it", () => {
+    for (const [cause, input] of CAUSES) {
+      if (input.activity.state !== "idle") continue;
+      expect(classifyStall({ ...input, activity: { ...input.activity, background: 1 } }), cause).toBeUndefined();
+    }
+  });
+
   it("is undefined for a session that should not be working", () => {
     const idle = act("idle");
     const review = { status: "review", closed: false, ciPending: false, pull: { pr: "o/r#9", head: "h", approved: false, changesRequested: false } };

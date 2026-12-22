@@ -355,6 +355,9 @@ type Issued =
   | { readonly kind: "ruling" | "ruling-retire"; readonly expires: number; readonly content: string; readonly nonce: string }
   | { readonly kind: "batch"; readonly expires: number; readonly list: readonly BatchEntry[]; readonly nonce: string };
 
+/** A registration challenge a caller can name: `code` was issued with `codeTaken`, `replacement` with `replace`. A plain one, issued with neither, has no name, so a restricted registration never takes it. */
+export type RegistrationChallenge = "code" | "replacement";
+
 /** A public key that signs on one page. */
 interface SigningKey {
   readonly id: string;
@@ -481,13 +484,22 @@ export class Signer {
   /**
    * Registers a passkey with options this signer issued. Returns its id,
    * whether its options were issued after an enrollment code was taken, and,
-   * after a replacement, the id of the local passkey it replaced.
+   * after a replacement, the id of the local passkey it replaced. With `only`,
+   * any challenge it does not name, a plain first registration's included, is
+   * refused before the response is verified or anything is saved. The challenge
+   * is used up either way.
    */
-  async register(response: RegistrationResponseJSON, label = "remote passkey"): Promise<{ id: string; codeTaken: boolean; replaced?: string }> {
+  async register(
+    response: RegistrationResponseJSON,
+    { label = "remote passkey", only }: { readonly label?: string; readonly only?: readonly RegistrationChallenge[] } = {},
+  ): Promise<{ id: string; codeTaken: boolean; replaced?: string }> {
     const challenge = clientChallenge(response.response.clientDataJSON);
     const issued = this.take(challenge, "register");
     const replacing = issued.kind === "register" && issued.replace === true;
     const codeTaken = issued.kind === "register" && issued.codeTaken === true;
+    if (only !== undefined && !(codeTaken && only.includes("code")) && !(replacing && only.includes("replacement"))) {
+      throw new SignatureError("the passkey was not registered: this page does not take that kind of registration; start again");
+    }
     if (this.local && !replacing && (await this.registered())) throw new SignatureError("a passkey is already registered");
     let verification;
     try {

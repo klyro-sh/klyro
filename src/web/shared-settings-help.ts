@@ -14,6 +14,11 @@
 
 import type { SwitchKey } from "./shared.js";
 
+/** The numeric id of the GitHub Actions App, whose check runs any workflow in a PR can create. */
+export const GITHUB_ACTIONS_APP_ID = 15368;
+/** The refusal of that id, from the schema and on the Settings page. */
+export const GITHUB_ACTIONS_APP_REFUSED = `must be your own Klyro GitHub App's id, not GitHub Actions' (${GITHUB_ACTIONS_APP_ID})`;
+
 /** "high": a change weakens a safety check or opens a way in, so the owner is asked once more. */
 export type SettingRisk = "low" | "high";
 
@@ -33,9 +38,10 @@ export interface SettingOption {
 }
 
 /**
- * The question asked before a high-risk change. A switch's `value` is the value
- * that asks, exactly as SIGNED_SWITCHES (src/web/shared-admin.ts) holds it; a
- * config key asks on any change, so it has none.
+ * The question asked before a high-risk change. With a `value` it is asked only
+ * when the setting is set to that value: a switch's is exactly the one
+ * SIGNED_SWITCHES (src/web/shared-admin.ts) holds. A config key without one asks
+ * on any change.
  */
 export interface SettingConfirm {
   readonly value?: boolean;
@@ -336,7 +342,7 @@ const CONFIG_HELP: SettingsHelp = {
     default: "true: sessions start sandboxed.",
     options: onOff("Deny rules for every session, and the Bash sandbox for workers.", "No deny rules and no sandbox: a session can read your credentials and reach any host."),
     risk: "high",
-    confirm: { text: "New sessions will start without deny rules or the Bash sandbox, so a prompt injection could read your credentials. Turn the sandbox off?" },
+    confirm: { value: false, text: "New sessions will start without deny rules or the Bash sandbox, so a prompt injection could read your credentials. Turn the sandbox off?" },
     takesEffect: "next-session",
     source: "src/sessions/sandbox.ts",
     related: ["sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow"],
@@ -351,7 +357,7 @@ const CONFIG_HELP: SettingsHelp = {
       { value: "guard-only", text: "Starts the worker with the deny rules and the plugin's guard, but no OS sandbox." },
     ],
     risk: "high",
-    confirm: { text: "Workers may then run without the OS sandbox, held only by deny rules and the guard. Change it?" },
+    confirm: { text: "Where the Bash sandbox cannot run, guard-only starts workers without it, held only by deny rules and the guard; refuse starts no worker. Change it?" },
     takesEffect: "next-session",
     source: "src/sessions/service.ts",
     related: ["sessions.sandbox.enabled"],

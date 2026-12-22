@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SWITCHES, WEB_CONFIG_KEYS } from "../../../../src/web/shared";
+import { configChangeSigned } from "../../../../src/web/shared-admin";
 import { type SettingHelp, SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help";
 import { AREAS, areaOf, searchSettings, settingHref } from "./areas";
 
@@ -16,6 +17,22 @@ describe("settings areas", () => {
     }
   });
 
+  it("holds exactly the nine signed keys of Safety", () => {
+    const safety: readonly string[] = AREAS.find((area) => area.id === "safety")?.keys ?? [];
+    expect(safety).toEqual([
+      "sessions.sandbox.enabled",
+      "sessions.sandbox.whenUnavailable",
+      "sessions.sandbox.writable",
+      "sessions.network.allow",
+      "qualityGate.requiredScanners",
+      "qualityGate.semgrepConfig",
+      "github.checksApp.id",
+      "sensitivePaths",
+      "github.acceptedBypass",
+    ]);
+    expect(safety.filter((key) => !configChangeSigned(key))).toEqual([]);
+  });
+
   it("names the area of a key, and none for a key no area shows", () => {
     expect(areaOf("track.autoMerge")).toBe("tracks");
     expect(areaOf("maxWorkingSessions")).toBe("general");
@@ -27,6 +44,7 @@ describe("settings areas", () => {
 describe("settingHref", () => {
   it("names the setting and its scope, encoded, and All settings for a key with no area", () => {
     expect(settingHref("track.autoMerge", "o/r#1")).toBe("/settings?setting=track.autoMerge&in=o%2Fr%231");
+    expect(settingHref("sessions.network.allow")).toBe("/settings?setting=sessions.network.allow");
     expect(settingHref("maxWorkingSessions")).toBe("/settings?setting=maxWorkingSessions");
     expect(settingHref("janitor.enabled")).toBe("/settings?section=advanced");
   });

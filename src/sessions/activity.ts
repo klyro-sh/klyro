@@ -69,6 +69,12 @@ export const QUIET_MS = 10 * 60_000;
  * own lines just after the hook ran.
  */
 export const RECORD_TOLERANCE_MS = 15_000;
+/**
+ * A background shell started longer ago than this no longer keeps an idle
+ * session waiting, ended or not: `klyro prove` runs the test command at most
+ * twice for an hour, and `klyro worker wait-review` at most two hours.
+ */
+export const BACKGROUND_SHELL_MAX_MS = 3 * 60 * 60_000;
 /** A retry that has not resumed the session this long after it was due is not coming: the session is stalled. */
 export const RETRY_GRACE_MS = 2 * 60_000;
 
@@ -106,6 +112,11 @@ export interface SessionActivity {
   readonly since: number;
   /** The prompt's text or the question, when there is one. */
   readonly detail?: string;
+  /**
+   * For `idle`: background shells the session started that have not ended.
+   * The runtime resumes the turn when each ends, so the session is waiting, not idle.
+   */
+  readonly background?: number;
   /** For `retrying` and `stalled`: the run of API errors it is in. */
   readonly failure?: {
     /** Automatic retries scheduled before this failure. */
@@ -117,6 +128,11 @@ export interface SessionActivity {
     /** The API error word, when the record has one. */
     readonly error?: ApiErrorWord;
   };
+}
+
+/** An idle session with background shells still running: its runtime resumes the turn when they end. */
+export function waitsOnBackgroundShells(activity: SessionActivity): boolean {
+  return activity.state === "idle" && (activity.background ?? 0) > 0;
 }
 
 /** Session names are tmux-safe (`[A-Za-z0-9_-]`); anything else is never used as a path. */

@@ -7,7 +7,7 @@ import { isClerkFindingQuestion, MAX_FACT, type postSchema } from "../decisions/
 import { DecisionNotFoundError } from "../decisions/store.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { LockTimeoutError } from "../lock.js";
-import type { SessionActivity } from "../sessions/activity.js";
+import { type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { API_ERRORS, type ApiErrorWord } from "../sessions/api-errors.js";
 import { restartPrompt, RETRY_WAITS_MS } from "../sessions/failures.js";
 import type { Role } from "../sessions/registry.js";
@@ -100,6 +100,8 @@ function lastNonBlank(screen: string | undefined, n: number): string {
 function shouldWork(input: Omit<StallInput, "screen">): boolean {
   const { role, activity, ticket } = input;
   if (activity.state === "working" || activity.state === "retrying" || activity.state === "exited" || activity.state === "gone") return false;
+  // The runtime resumes a turn that ended while background shells run once they end.
+  if (waitsOnBackgroundShells(activity)) return false;
   if (role === "manager") return input.waiting > 0;
   // A worker waiting on its manager: the manager is the one that should act.
   if (activity.state === "waiting-manager") return false;

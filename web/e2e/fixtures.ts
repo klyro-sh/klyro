@@ -453,6 +453,10 @@ export const config = {
   stateDir: "~/.local/state/klyro",
   fields: [
     { key: "maxWorkingSessions", group: "general", type: "integer", nullable: false, min: 1, max: 20, value: "3", default: "2", set: true, signed: false },
+    { key: "sensitivePaths", group: "general", type: "list", nullable: false, value: '["deploy/**"]', default: "[]", set: true, signed: true },
+    { key: "sessions.sandbox.enabled", group: "sessions", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
+    { key: "sessions.sandbox.whenUnavailable", group: "sessions", type: "enum", nullable: false, choices: ["refuse", "guard-only"], value: '"refuse"', default: '"refuse"', set: false, signed: true },
+    { key: "sessions.sandbox.writable", group: "sessions", type: "list", nullable: false, value: JSON.stringify([`/Users/me/.cache/${TOKEN}`]), default: "[]", set: true, signed: true },
     {
       key: "sessions.network.allow",
       group: "sessions",
@@ -463,6 +467,10 @@ export const config = {
       set: true,
       signed: true,
     },
+    { key: "qualityGate.requiredScanners", group: "qualityGate", type: "list", nullable: false, choices: ["gitleaks", "osv-scanner", "semgrep"], value: '["gitleaks"]', default: '["gitleaks"]', set: false, signed: true },
+    { key: "qualityGate.semgrepConfig", group: "qualityGate", type: "string", nullable: false, value: '"p/default"', default: '"p/default"', set: false, signed: true },
+    { key: "github.acceptedBypass", group: "github", type: "list", nullable: false, value: JSON.stringify([LONG_REPO]), default: "[]", set: true, signed: true },
+    { key: "github.checksApp.id", group: "github", type: "integer", nullable: true, max: Number.MAX_SAFE_INTEGER, value: "null", default: "null", set: false, signed: true },
     {
       key: "sessions.manager.model",
       group: "sessions",

@@ -1,12 +1,15 @@
-import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help.js";
+import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, SETTINGS_HELP } from "../../../../src/web/shared-settings-help.js";
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /**
- * The message for a value the server would refuse, checked as src/config.ts checks it; undefined when it is fine.
+ * The message for a single value the server would refuse (a list's is invalidList's), checked as src/config.ts checks it; undefined when it is fine.
  * No JSX and no browser API, so test/settings-validate.test.ts checks it against the server's own setConfigValue.
  */
 export function invalid(setting: string, value: string): string | undefined {
+  // The server reads the value as JSON first, so 123 or true would not be stored as text.
+  if (setting === "qualityGate.semgrepConfig" && (value === "" || jsonValue(value) !== undefined)) return "Must be one ruleset, such as p/default.";
+  if (setting === "github.checksApp.id") return invalidAppId(value);
   // POST /api/settings takes a value of at most 200 characters (settingsChange in src/web/schemas.ts).
   if (value.length > 200) return "At most 200 characters.";
   const help = SETTINGS_HELP[setting];
@@ -36,6 +39,37 @@ export function invalid(setting: string, value: string): string | undefined {
     return "Must be a model name, such as opus.";
   }
   return undefined;
+}
+
+/** The message for a list setting's whole value, as JSON; its items are checked as they are added (invalidItem). */
+export function invalidList(setting: string, value: string): string | undefined {
+  // POST /api/admin/sign and POST /api/admin/config take a value of at most 4000 characters (src/web/schemas-admin.ts).
+  if (value.length > 4000) return "At most 4000 characters in all.";
+  if (setting === "sensitivePaths" && (JSON.parse(value) as unknown[]).length > 200) return "At most 200 entries.";
+  return undefined;
+}
+
+function invalidAppId(value: string): string | undefined {
+  if (value === "null") return undefined;
+  const id = jsonNumber(value);
+  if (!Number.isSafeInteger(id) || id < 1) return "Must be a whole number, 1 or more.";
+  return id === GITHUB_ACTIONS_APP_ID ? GITHUB_ACTIONS_APP_REFUSED : undefined;
+}
+
+/** The message for a new item of a list setting; undefined when it is fine. Only a folder is checked more strictly than src/config.ts does. */
+export function invalidItem(setting: string, item: string): string | undefined {
+  switch (setting) {
+    case "sessions.network.allow":
+      return /^(\*\.)?[A-Za-z0-9.-]+(:\d+)?$/.test(item) ? undefined : "Must be a host such as example.com or *.example.com.";
+    case "sessions.sandbox.writable":
+      return item.startsWith("/") && !item.split("/").includes("..") ? undefined : "Must be an absolute folder path such as /Users/me/.cache/tool, with no .. in it.";
+    case "github.acceptedBypass":
+      return /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(item) ? undefined : "Must be owner/repo.";
+    case "sensitivePaths":
+      return item !== "" && item.length <= 200 && !/^\.{0,2}\//.test(item) ? undefined : "Must be relative to the repo's top folder, such as deploy/**, and at most 200 characters.";
+    default:
+      return undefined;
+  }
 }
 
 /** The message for one away-hours time the server would refuse; undefined when it is fine. */

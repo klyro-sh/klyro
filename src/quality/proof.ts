@@ -6,6 +6,7 @@ import { isEntryFile } from "../changelog.js";
 import { type After, type Clock, realAfter, systemClock } from "../clock.js";
 import type { Runner, RunResult } from "../exec.js";
 import { safeText } from "../text.js";
+import { JOURNAL_NAME } from "./journal.js";
 import { defuseMarkers, inline, isTestPath, sha } from "./report.js";
 import { jsonProblem, schemaProblems } from "./problems.js";
 
@@ -20,7 +21,7 @@ import { jsonProblem, schemaProblems } from "./problems.js";
  */
 
 export const PROOF_SETTINGS = ".klyro/proof.json";
-export const JOURNAL_NAME = "klyro-proof.json";
+export { JOURNAL_NAME };
 /** Output kept per run: only its end is ever shown. */
 const TAIL_BYTES = 64 * 1024;
 /** Lines of a failed run's output printed to the terminal. */

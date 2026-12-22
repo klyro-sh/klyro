@@ -44,7 +44,7 @@ import { promptsDir, rolesView } from "./roles.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "./runtimes/index.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
 import { WebViews } from "./web/views.js";
-import { SessionTerminals } from "./web/terminal.js";
+import { SessionTerminals, type SessionTerminalsDeps } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
 import { triageResumedFile, triageRunsFile } from "./triage-cost.js";
@@ -93,8 +93,17 @@ export function sessionRegistry(paths: KlyroPaths): SessionRegistry {
 }
 
 /** The web terminal: sessions' screens and their WebSocket, for the registry's sessions only. */
-export function sessionTerminals(deps: ContextDeps, log?: (line: string) => void): SessionTerminals {
-  return new SessionTerminals({ registry: sessionRegistry(deps.paths), run: deps.run, env: deps.env, clock: deps.clock ?? systemClock, ...(log !== undefined ? { log } : {}) });
+export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTerminalsDeps, "signInOn" | "log" | "spawn" | "after">): SessionTerminals {
+  const identity = identityStore(deps);
+  return new SessionTerminals({
+    ...options,
+    registry: sessionRegistry(deps.paths),
+    run: deps.run,
+    env: deps.env,
+    clock: deps.clock ?? systemClock,
+    // Passkeys, and so sign-in sessions, belong to localhost: a page on 127.0.0.1 has none.
+    authorize: async (token, host) => /^localhost:\d+$/.test(host) && (await identity.check(token, `http://${host}`)) !== undefined,
+  });
 }
 
 export function trackRegistry(paths: KlyroPaths): TrackRegistry {
