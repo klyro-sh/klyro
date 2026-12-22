@@ -359,7 +359,10 @@ describe("runner", () => {
     expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#3")], failed: [] });
     expect(w.labels("o/r#3")).toEqual(["klyro:working"]);
     expect(w.labels("o/r#4")).toEqual(["klyro:ready"]);
-    expect((await w.log()).map((e) => [e.type, e.ticket])).toEqual([["claimed", "o/r#3"]]);
+    const log = await w.log();
+    expect(log.map((e) => [e.type, e.ticket])).toEqual([["claimed", "o/r#3"]]);
+    // The manager reads the session to message from the detail.
+    expect(log[0]?.detail).toMatch(/^worker \S+ started on o\/r#3$/);
   });
 
   it("claims one named ticket with a run's checks, and says why it refuses one", async () => {
@@ -1253,6 +1256,67 @@ describe("clerk", () => {
     expect((await w.log()).map((e) => e.type)).toEqual(["merged"]);
     // The PR's head is kept for the janitor: the branch counts as pushed after GitHub deletes it.
     expect((await new ClerkStateStore(join(w.dir, "clerk.json")).read()).pullHeads["o/r#2"]?.heads).toEqual([NEW_HEAD]);
+  });
+
+  it("merges past a cancelled AI review run a later review took over, and still sends ci-failed for one nothing took over", async () => {
+    const reviewRun = (conclusion: string, completedAt: string) => ({
+      __typename: "CheckRun",
+      name: "AI review",
+      status: "COMPLETED",
+      conclusion,
+      startedAt: "2026-12-13T10:00:00Z",
+      completedAt,
+      checkSuite: { app: { databaseId: 15368 }, workflowRun: { event: "pull_request_target", workflow: { databaseId: 1 } } },
+    });
+    const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
+    // A review command cancelled the push's review, then approved the head itself.
+    w.gh.addPull("o/r#10", {
+      closes: ["o/r#2"],
+      checks: "FAILURE",
+      mergeStateStatus: "UNSTABLE",
+      rollupContexts: [reviewRun("CANCELLED", "2026-12-13T10:01:00Z")],
+      reviews: [{ state: "APPROVED", oid: HEAD, type: "Bot", at: "2026-12-13T10:05:00Z" }],
+    });
+    await w.clerk().run();
+    w.clock.advance(SETTLE_MS);
+    await w.clerk().run();
+    expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
+    expect((await w.log()).map((e) => e.type)).toEqual(["merged"]);
+
+    // Nothing took over: the bot's review came before the cancel, or the later one is a person's, or by a bot without write access.
+    const early = { state: "APPROVED", oid: HEAD, type: "Bot" as const, at: "2026-12-13T10:00:30Z" };
+    const late = "2026-12-13T10:05:00Z";
+    for (const reviews of [
+      [early],
+      [early, { state: "APPROVED", oid: HEAD, by: "writer", at: late }],
+      [early, { state: "APPROVED", oid: HEAD, by: "outsider", writer: false, at: late }],
+      [early, { state: "APPROVED", oid: HEAD, by: "outside-app", type: "Bot" as const, writer: false, at: late }],
+    ]) {
+      const red = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
+      red.gh.addPull("o/r#10", {
+        closes: ["o/r#2"],
+        checks: "FAILURE",
+        mergeStateStatus: "UNSTABLE",
+        rollupContexts: [reviewRun("CANCELLED", "2026-12-13T10:01:00Z")],
+        reviews,
+      });
+      for (let i = 0; i < 2; i += 1) {
+        await red.clerk().run();
+        red.clock.advance(SETTLE_MS);
+      }
+      expect(red.gh.merges).toEqual([]);
+      expect((await red.log()).map((e) => e.type)).toEqual(["ci-failed"]);
+    }
+  });
+
+  it("holds an unstable head whose checks GitHub itself calls green: no cancelled run explains it", async () => {
+    const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
+    w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "SUCCESS", mergeStateStatus: "UNSTABLE", reviews: [{ state: "APPROVED", oid: HEAD }] });
+    for (let i = 0; i < 2; i += 1) {
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+    }
+    expect(w.gh.merges).toEqual([]);
   });
 
   describe("quality gate", () => {
@@ -5044,6 +5108,56 @@ describe("clerk: carry-on lines and the nudge", () => {
     // Still idle: the line is not sent again.
     await w.clerk().run();
     expect(w.typing.sent).toEqual([[W, CHECKS]]);
+  });
+
+  it("answers one finish of a head's checks once: a second ci wait on the same head gets no line", async () => {
+    const w = await ciWorld();
+    await stoppedWait(w, W, { on: "ci" });
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, CHECKS]]);
+    // The worker woke, recorded another ci wait on the unchanged head and ended its turn again.
+    w.clock.advance(REPORT_AFTER_MS);
+    await stoppedWait(w, W, { on: "ci" });
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, CHECKS]]);
+  });
+
+  it("sends no line while a job re-runs on the head, and one more once the re-run finished", async () => {
+    const w = await ciWorld();
+    await stoppedWait(w, W, { on: "ci" });
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, CHECKS]]);
+    // A job is re-run on the same head: its checks are pending again.
+    w.pull.checks = "PENDING";
+    w.clock.advance(REPORT_AFTER_MS);
+    await stoppedWait(w, W, { on: "ci" });
+    await w.clerk().run();
+    expect((await saved(w)).sent).not.toHaveProperty([`checks-done:o/r#10:${HEAD}`]);
+    expect(w.typing.sent).toEqual([[W, CHECKS]]);
+    w.pull.checks = "SUCCESS";
+    w.clock.advance(REPORT_AFTER_MS);
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, CHECKS], [W, CHECKS]]);
+  });
+
+  it("sends a ready PR's ci line again when a re-run fails again, though ci-failed goes out once per head", async () => {
+    const w = await ciWorld("FAILURE");
+    w.pull.isDraft = false;
+    const ciFailed = async () => (await w.log()).filter((e) => e.type === "ci-failed");
+    await stoppedWait(w, W, { on: "ci" });
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, CHECKS]]);
+    expect(await ciFailed()).toHaveLength(1);
+    w.pull.checks = "PENDING";
+    w.clock.advance(REPORT_AFTER_MS);
+    await stoppedWait(w, W, { on: "ci" });
+    await w.clerk().run();
+    expect((await saved(w)).sent).not.toHaveProperty([`checks-done:o/r#10:${HEAD}`]);
+    w.pull.checks = "FAILURE";
+    w.clock.advance(REPORT_AFTER_MS);
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([[W, CHECKS], [W, CHECKS]]);
+    expect(await ciFailed()).toHaveLength(1);
   });
 
   it("marks a head's checks done only when they passed or failed", async () => {

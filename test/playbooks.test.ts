@@ -393,6 +393,26 @@ describe("brief lines", () => {
     expect(commands.split("\n").some((line) => line.startsWith("|") && line.includes("klyro worker report"))).toBe(true);
   });
 
+  it("has the manager send a recorded unsigned-commit answer to each new worker when it is claimed", async () => {
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    const claimed = manager.split("\n").find((line) => line.startsWith("| `claimed` |"));
+    expect(claimed).toContain("unsigned commits");
+    expect(claimed).toContain("klyro session send <session>");
+    expect(manager).toContain("send it to each new worker as the `claimed` row says");
+    // `claimed` fires once tmux has the session, before Claude Code draws its input box or its trust
+    // prompt, where a sent Enter could pick an answer: the manager sends only once peek sees an empty box.
+    expect(claimed).toContain("`klyro session peek <session>`");
+    expect(claimed).toContain("If it ends with `Input box: nothing typed.`, send the answer now");
+    expect(claimed).toContain("send nothing, do not peek again");
+  });
+
+  it("has the manager add blocked-by dependencies before a ticket moves to ready", async () => {
+    const brief = await readFile(join(pluginDir(), "skills", "brief", "SKILL.md"), "utf8");
+    expect(brief).toContain("add each \"blocked by\" dependency, before you write this brief with `--ready`");
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    expect(manager).toContain("Add it before the later ticket moves to ready");
+  });
+
   it("tells the worker to leave Klyro's own proof list and target alone", async () => {
     const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
     expect(worker).toContain(

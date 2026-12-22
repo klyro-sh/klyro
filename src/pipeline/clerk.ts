@@ -531,7 +531,7 @@ export class Clerk {
    * fixed line; `sentAt` is claimed before the send and cleared if it fails.
    */
   private async sendDueWaitLine(state: ClerkState, report: ClerkReport, name: string, wait: Wait, info: ClerkState["tickets"][string]): Promise<boolean> {
-    const line = this.carryOnLine(state, wait, info);
+    const line = this.carryOnLine(state, name, wait, info);
     if (line === undefined || !(await this.screenClear(name))) return false;
     if (this.deps.dryRun === true) {
       report.actions.push(`would tell ${name} to carry on (${wait.on})`);
@@ -543,6 +543,12 @@ export class Clerk {
     } catch (error) {
       report.notes.push(`${name}: carry-on not sent (${errorReason(error)})`);
       return false;
+    }
+    // A ci line answers one finish of the head's checks: a later ci wait on that head gets none until they run again.
+    const pull = info.pull;
+    if (wait.on === "ci" && pull !== undefined) {
+      const done = state.sent[checksDoneKey(pull.pr, pull.head)];
+      if (done !== undefined) state.sent[checksToldKey(name, pull.pr, pull.head)] = done;
     }
     report.actions.push(`tell ${name} to carry on (${wait.on})`);
     return true;
@@ -583,12 +589,16 @@ export class Clerk {
   }
 
   /** The line a stopped ci or review wait is due, from the ticket as last read; undefined while it is not due. */
-  private carryOnLine(state: ClerkState, wait: Wait, info: ClerkState["tickets"][string]): string | undefined {
+  private carryOnLine(state: ClerkState, name: string, wait: Wait, info: ClerkState["tickets"][string]): string | undefined {
     const pull = info.pull;
     if (pull === undefined) return undefined;
     const key = pull.pr.toLowerCase();
     if (wait.on === "ci") {
-      return wait.head === pull.head && state.sent[checksDoneKey(pull.pr, pull.head)] !== undefined ? checksDoneLine(pull.pr) : undefined;
+      if (wait.head !== pull.head || info.ciPending) return undefined;
+      const done = state.sent[checksDoneKey(pull.pr, pull.head)];
+      // Already told for this finish of the head's checks: a second ci wait on the same head is not woken again.
+      if (done === undefined || state.sent[checksToldKey(name, pull.pr, pull.head)] === done) return undefined;
+      return checksDoneLine(pull.pr);
     }
     if (!pull.changesRequested) return undefined;
     const seen = state.reviewSeen[key];
@@ -834,6 +844,8 @@ export class TrackRun {
     // A worker's ci wait on this head is due once its checks are done: passed, or, on a ready PR, failed with
     // ci-failed sent (assess), so a macOS loss the clerk holds and re-runs does not count as done.
     if (open.checks === "success" || (open.checks === "failure" && open.draft)) this.state.sent[checksDoneKey(formatChangeRef(open.ref), open.headSha)] ??= this.now;
+    // A job re-run on the same head makes its checks not done again, until the clerk sees them finish.
+    else if (open.checks === "pending") delete this.state.sent[checksDoneKey(formatChangeRef(open.ref), open.headSha)];
     if (open.draft) return;
 
     const pr = formatChangeRef(open.ref);
@@ -999,7 +1011,8 @@ export class TrackRun {
     const approved =
       pull.approvedAtHead && (pull.reviewDecision === "approved" || pull.reviewDecision === "none");
     const green = pull.checks === "success";
-    const mergeable = pull.mergeState === "clean" || pull.mergeState === "has_hooks";
+    // GitHub calls a head "unstable" while a check it counts failed. That is fine only when the one such check is a cancelled run another run took over.
+    const mergeable = pull.mergeState === "clean" || pull.mergeState === "has_hooks" || (pull.mergeState === "unstable" && green && pull.cancelledRunSetAside === true);
     const gateGaps = this.switches.qualityGate ? qualityGateGaps(pull, this.viewer, this.deps.checksApp ?? null) : [];
     // The brief is read only where the answer matters: the switch is on and the head is green.
     const scenario: ScenarioCheck = this.switches.scenarioBeforeMerge && green ? await this.scenario(ticket, pull, false) : { state: "not-needed" };
@@ -1945,6 +1958,11 @@ export function mergeQuestionId(pull: Pick<LinkedPull, "ref" | "headSha">): stri
 /** The `sent` key that marks a PR head's checks done, which a worker's ci wait on that head waits for. */
 export function checksDoneKey(pr: string, head: string): string {
   return `checks-done:${pr.toLowerCase()}:${head}`;
+}
+
+/** The `sent` key that holds which finish of a head's checks (its `checks-done` time) a session's ci line answered. */
+export function checksToldKey(session: string, pr: string, head: string): string {
+  return `checks-told:${session.toLowerCase()}:${pr.toLowerCase()}:${head}`;
 }
 
 /**
