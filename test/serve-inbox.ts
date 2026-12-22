@@ -1,0 +1,116 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach } from "vitest";
+import { Inbox } from "../src/decisions/inbox.js";
+import { PasskeyStore } from "../src/decisions/passkey.js";
+import { identityCodes, signInConfig } from "../src/context.js";
+import { DecisionStore } from "../src/decisions/store.js";
+import { EventBus } from "../src/events/bus.js";
+import { parseTicketRef } from "../src/refs.js";
+import { TrackRegistry } from "../src/tracks/registry.js";
+import { loadConfig } from "../src/config.js";
+import { SettingsService } from "../src/settings.js";
+import { pluginDir } from "../src/plugin/hooks.js";
+import { rolesView } from "../src/roles.js";
+import { WebViews } from "../src/web/views.js";
+import { LiveFeed } from "../src/web/feed.js";
+import { type RunningInboxServer, type SignInConfig, startInboxServer } from "../src/web/server.js";
+import { type AdminService, configFields } from "../src/web/admin.js";
+import { resolvePaths } from "../src/paths.js";
+import type { UpdatesService } from "../src/updates.js";
+import { IdentityStore } from "../src/identity/store.js";
+import { FakeClock, tempDir } from "./helpers.js";
+
+const servers: RunningInboxServer[] = [];
+afterEach(async () => {
+  for (const s of servers.splice(0)) await s.close();
+});
+
+/** The localhost page's server over a folder of its own, closed after the test. */
+export async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; admin?: boolean; switches?: Record<string, string>; config?: string | null; signInConfig?: SignInConfig } = {}) {
+  const dir = await tempDir();
+  const uiDir = join(dir, "ui");
+  if (options.ui !== false) {
+    await mkdir(join(uiDir, "assets"), { recursive: true });
+    await writeFile(join(uiDir, "index.html"), '<!doctype html><script type="module" src="/assets/app-1a2b.js"></script>');
+    await writeFile(join(uiDir, "assets", "app-1a2b.js"), "console.log(1)");
+    await writeFile(join(uiDir, "favicon.svg"), "<svg/>");
+    // Beside the app's folder: a request must never reach it.
+    await writeFile(join(dir, "secret.js"), "secret");
+  }
+  const clock = new FakeClock();
+  const registry = new TrackRegistry(join(dir, "tracks.json"));
+  await registry.add(parseTicketRef("o/r#1"), new Date(0));
+  for (const [name, value] of Object.entries(options.switches ?? {})) await registry.setSwitch(parseTicketRef("o/r#1"), name, value);
+  const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
+  const passkeys = new PasskeyStore(join(dir, "passkey.json"));
+  const inbox = new Inbox({
+    store: new DecisionStore({ dir: join(dir, "decisions"), clock }),
+    passkeys,
+    registry,
+    events,
+    blindPick: async () => ({ state: "failed", error: "off" }),
+    url: "http://localhost/inbox",
+    now: () => clock.now(),
+  });
+  const configFile = join(dir, "config.json");
+  if (options.config !== null) await writeFile(configFile, options.config ?? JSON.stringify({ timeZone: "UTC" }));
+  const configDir = join(dir, "config");
+  const settings = new SettingsService({ configFile, registry, logFile: join(dir, "settings.log"), clock, configDir, pluginDir: pluginDir() });
+  const roles = {
+    view: async () => rolesView({ pluginDir: pluginDir(), configDir, config: (await loadConfig(configFile)).config, passkey: (await passkeys.read()) !== undefined }),
+  };
+  const views = new WebViews({
+    registry,
+    tracks: async () => {
+      throw new Error("not signed in to GitHub");
+    },
+    sessions: async () => ({ list: async () => [] }),
+    store: inbox.store,
+    settled: async () => false,
+    events,
+    doctor: async () => [{ name: "config", status: "ok", detail: "valid" }],
+    config: async () => (await loadConfig(configFile)).config,
+    settings,
+    clock,
+  });
+  const feed = options.feed === true ? new LiveFeed({ store: inbox.store, registry, events, clock, every: () => () => {} }) : undefined;
+  const identity = new IdentityStore(dir, clock);
+  // Codes as `klyro identity code` makes them.
+  const codes = identityCodes({ paths: { ...resolvePaths({}, dir), stateDir: dir }, clock });
+  // The passkey replace route is an admin route that calls no admin service; the config routes call only this.
+  const admin = {
+    config: async (passkey: boolean) => {
+      const { config, raw } = await loadConfig(configFile);
+      return { configFile, stateDir: dir, fields: configFields(config, raw), passkey };
+    },
+  } as unknown as AdminService;
+  const server = await startInboxServer({
+    inbox,
+    passkeys,
+    clock,
+    port: 0,
+    views,
+    settings,
+    roles,
+    uiDir,
+    onAnswered: (d) => options.onAnswered?.(d.posted.id),
+    ...(options.updates !== undefined ? { updates: options.updates } : {}),
+    ...(feed !== undefined ? { feed } : {}),
+    identity,
+    identityCodes: codes,
+    signInConfig: options.signInConfig ?? signInConfig({ paths: { configFile }, clock }),
+    ...(options.admin === true ? { admin } : {}),
+  });
+  servers.push(server);
+  const origin = `http://localhost:${server.port}`;
+  const api = async (path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const response = await fetch(`${origin}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "X-Klyro": "1", Origin: origin, ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, body: (await response.json().catch(() => ({}))) as Record<string, unknown>, headers: response.headers };
+  };
+  return { server, origin, api, inbox, events, dir, configFile, configDir, passkeys, identity, clock, codes };
+}
