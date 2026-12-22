@@ -962,6 +962,43 @@ describe("the clerk and held findings", () => {
     expect(w.t.writes).toHaveLength(1);
   });
 
+  /** A thread settled at minute 9 or 11, with the state comment (10) that stores the finding upheld. */
+  const settledThread = (minute: number) => lateRead({}, [root(), contest(1), outcome("fixed", minute)]);
+
+  it("posts the accept when a newer state stores a fixed finding as upheld", async () => {
+    const w = await world();
+    const id = await w.answered("accept");
+    w.t.read = settledThread(9);
+    await w.run();
+    expect(w.t.comments).toEqual([ACCEPT_COMMAND(id)]);
+  });
+
+  it("posts no accept when the fixed outcome is newer than the state that stores it as upheld", async () => {
+    const w = await world();
+    const id = await w.answered("accept");
+    w.t.read = settledThread(11);
+    const report = await w.run();
+    expect(w.t.comments).toEqual([]);
+    expect(report.notes.join("\n")).toContain(`${id}: finding ${ID} is already fixed; nothing posted`);
+  });
+
+  it("sends the fix when a newer state stores a fixed finding as upheld", async () => {
+    const w = await world();
+    const id = await w.answered("fix");
+    w.t.read = settledThread(9);
+    await w.run();
+    expect(w.t.sent.map((s) => [s.name, s.text.includes(`decision ${id}`)])).toEqual([[WORKER, true]]);
+  });
+
+  it("sends no fix when the fixed outcome is newer than the state that stores it as upheld", async () => {
+    const w = await world();
+    const id = await w.answered("fix");
+    w.t.read = settledThread(11);
+    const report = await w.run();
+    expect(w.t.sent).toEqual([]);
+    expect(report.notes.join("\n")).toContain(`${id}: finding ${ID} is already fixed; no message sent`);
+  });
+
   it("posts nothing when the thread names another reviewer than the one the owner signed for", async () => {
     const w = await world();
     const id = await w.answered("accept");
@@ -1181,7 +1218,7 @@ describe("SPEC", () => {
   it("describes held review findings", async () => {
     const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
     const section = spec.split("### Held review findings")[1]?.split("\n### ")[0] ?? "";
-    for (const word of ["zuke-ai-outcome", "zuke-ai-state", "zuke-ai-review", "upheld", "finding-", "always passkey-signed", "JSON", "the date of its last commit", "there is a second way", "newer than the head commit"]) expect(section, word).toContain(word);
+    for (const word of ["zuke-ai-outcome", "zuke-ai-state", "zuke-ai-review", "upheld", "finding-", "always passkey-signed", "JSON", "the date of its last commit", "there is a second way", "does not count as settled", "newer than the head commit"]) expect(section, word).toContain(word);
   });
 });
 
