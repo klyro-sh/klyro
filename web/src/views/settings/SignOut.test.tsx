@@ -6,7 +6,7 @@ import type { IdentityView, RemoteView } from "../../../../src/web/shared-admin"
 import { App } from "../../App";
 import { askIdentity, storedToken, storeToken } from "../../session";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
-import { removePasskey, stubPasskey } from "../../test-passkey";
+import { flush, recordSignals, removePasskey, stubPasskey, stubStorage } from "../../test-passkey";
 import { SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -22,7 +22,6 @@ let signals: Map<string, AbortSignal>;
 
 beforeEach(() => {
   calls = [];
-  signals = new Map();
   routes = {
     "GET /api/identity": IN,
     "GET /api/settings": SETTINGS_VIEW,
@@ -30,17 +29,12 @@ beforeEach(() => {
     "GET /api/events": () => new Promise(() => {}),
     "POST /api/signout": { signedOut: true },
   };
-  const kept = new Map<string, string>();
-  vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) });
+  stubStorage();
   stubFetch(
     () => routes,
     () => calls,
   );
-  const answer = fetch;
-  vi.stubGlobal("fetch", (path: string, init: RequestInit = {}) => {
-    if (init.signal) signals.set(path, init.signal);
-    return answer(path, init);
-  });
+  signals = recordSignals();
   at("/settings?section=access");
   storeToken(TOKEN);
 });
@@ -51,9 +45,6 @@ afterEach(() => {
   removePasskey();
 });
 
-async function flush(): Promise<void> {
-  for (let i = 0; i < 10; i++) await act(async () => {});
-}
 const signOut = () => screen.findByRole("button", { name: "Sign out" });
 const noView = () => {
   expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull();

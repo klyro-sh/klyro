@@ -6,7 +6,7 @@ import type { IdentityView } from "../../../src/web/shared-admin";
 import { App } from "../App";
 import { storedToken } from "../session";
 import { at, type Call, fail, stubFetch } from "../test-fetch";
-import { dismissed, removePasskey, stubPasskey } from "../test-passkey";
+import { dismissed, flush, removePasskey, stubPasskey, stubStorage } from "../test-passkey";
 import { SETTINGS_VIEW } from "./settings/test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -21,11 +21,6 @@ let routes: Record<string, unknown> = {};
 let passkey: ReturnType<typeof stubPasskey>;
 /** What the server knows; `/api/identity` answers from it and the request's token, as the real one does. */
 let server: { signIn: boolean; passkey: boolean; recovery: string; warning?: string; live: boolean };
-
-const memory = () => {
-  const kept = new Map<string, string>();
-  return { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) };
-};
 
 beforeEach(() => {
   calls = [];
@@ -45,7 +40,7 @@ beforeEach(() => {
       return { registered: true, token: TOKEN, expiresAt: "2026-12-23T00:00:00Z" };
     },
   };
-  vi.stubGlobal("localStorage", memory());
+  stubStorage();
   stubFetch(
     () => routes,
     () => calls,
@@ -60,9 +55,6 @@ afterEach(() => {
   removePasskey();
 });
 
-async function flush(): Promise<void> {
-  for (let i = 0; i < 10; i++) await act(async () => {});
-}
 const sent = (path: string) => calls.filter((c) => c.path === path);
 /** What the page sent to sign in or register, in order. */
 const attempts = () => calls.filter((c) => c.path.startsWith("/api/signin") || c.path.startsWith("/api/passkey"));

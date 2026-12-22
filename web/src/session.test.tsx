@@ -5,6 +5,7 @@ import { ApiError, api } from "./api";
 import { onChange } from "./live";
 import { onAskIdentity, storageWorks, storedToken, storeToken } from "./session";
 import { type Call, fail, stubFetch } from "./test-fetch";
+import { stubStorage } from "./test-passkey";
 import { STORED_SESSION } from "./views/terminal/protocol";
 
 const TOKEN = "fake-test-token";
@@ -18,8 +19,7 @@ let kept: Map<string, string>;
 beforeEach(() => {
   calls = [];
   routes = {};
-  kept = new Map();
-  vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) });
+  kept = stubStorage();
   stubFetch(
     () => routes,
     () => calls,

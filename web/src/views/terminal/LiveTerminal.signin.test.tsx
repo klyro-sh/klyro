@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../App";
 import { onAskIdentity, storeToken } from "../../session";
 import { at, type Call, stubFetch } from "../../test-fetch";
+import { stubStorage } from "../../test-passkey";
 import { LiveTerminal } from "./LiveTerminal";
 import { made } from "./test-xterm";
 
@@ -64,8 +65,7 @@ beforeEach(() => {
   sockets = [];
   calls = [];
   routes = {};
-  const kept = new Map<string, string>();
-  vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) });
+  stubStorage();
   vi.stubGlobal("WebSocket", FakeSocket);
   stubFetch(
     () => routes,
@@ -78,6 +78,18 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+/** Opens the Sessions page with sign-in off and its terminal connected; the test then changes what `/api/identity` answers. */
+async function openSessions() {
+  const identity = { signIn: false, passkey: true, signedIn: false, recovery: "r" };
+  at("/sessions?session=klyro-worker-x");
+  routes["GET /api/identity"] = () => identity;
+  routes["GET /api/sessions"] = { sessions: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] };
+  render(<App />);
+  await vi.waitFor(() => expect(sockets).toHaveLength(1));
+  act(() => socket().opened());
+  return identity;
+}
 
 describe("the live terminal and sign-in", () => {
   it("sends the token in the first message only when one is stored, read as the socket opens", () => {
@@ -135,13 +147,7 @@ describe("the live terminal and sign-in", () => {
   });
 
   it("closes the socket when the sign-in screen replaces the Sessions page", async () => {
-    at("/sessions?session=klyro-worker-x");
-    const identity = { signIn: false, passkey: true, signedIn: false, recovery: "r" };
-    routes["GET /api/identity"] = () => identity;
-    routes["GET /api/sessions"] = { sessions: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] };
-    render(<App />);
-    await vi.waitFor(() => expect(sockets).toHaveLength(1));
-    act(() => socket().opened());
+    const identity = await openSessions();
     identity.signIn = true;
     act(() => socket().closed(1008));
     expect(await screen.findByRole("heading", { name: "Sign in to Klyro" })).toBeTruthy();
@@ -151,13 +157,7 @@ describe("the live terminal and sign-in", () => {
   });
 
   it("closes an open socket when another request's 401 brings the screen", async () => {
-    at("/sessions?session=klyro-worker-x");
-    const identity = { signIn: false, passkey: true, signedIn: false, recovery: "r" };
-    routes["GET /api/identity"] = () => identity;
-    routes["GET /api/sessions"] = { sessions: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] };
-    render(<App />);
-    await vi.waitFor(() => expect(sockets).toHaveLength(1));
-    act(() => socket().opened());
+    const identity = await openSessions();
     act(() => socket().screen());
     expect(socket().readyState).toBe(1);
     identity.signIn = true;

@@ -7,7 +7,7 @@ import { App } from "./App";
 import { api } from "./api";
 import { askIdentity, clearToken, storedToken, storeToken } from "./session";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
-import { removePasskey, stubPasskey } from "./test-passkey";
+import { flush, recordSignals, removePasskey, stubPasskey, stubStorage } from "./test-passkey";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -24,18 +24,12 @@ let signals: Map<string, AbortSignal>;
 beforeEach(() => {
   calls = [];
   routes = {};
-  signals = new Map();
-  const kept = new Map<string, string>();
-  vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) });
+  stubStorage();
   stubFetch(
     () => routes,
     () => calls,
   );
-  const answer = fetch;
-  vi.stubGlobal("fetch", (path: string, init: RequestInit = {}) => {
-    if (init.signal) signals.set(path, init.signal);
-    return answer(path, init);
-  });
+  signals = recordSignals();
   at("/now");
 });
 
@@ -47,10 +41,6 @@ afterEach(() => {
 });
 
 const reads = () => calls.filter((c) => c.path === "/api/identity");
-/** Lets answers and React updates settle. */
-async function flush(): Promise<void> {
-  for (let i = 0; i < 10; i++) await act(async () => {});
-}
 /** Holds each `/api/identity` back; the returned list answers them in order. */
 function held(): Array<(view: IdentityView) => void> {
   const answers: Array<(view: IdentityView) => void> = [];
