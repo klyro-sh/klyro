@@ -87,6 +87,15 @@ describe("reportMainFailure", () => {
     expect(gh.writes[0]?.slice(0, 3)).toEqual(["issue", "comment", "3"]);
   });
 
+  it.each([
+    ["Full check (macos-latest)", true],
+    ["web", false],
+  ])("says a macOS failure may come from an earlier merge, for that job only (%s)", async (name, noted) => {
+    gh.jobs = [job(name, "failure")];
+    await report();
+    expect((gh.writes[0] ?? []).join(" ").includes("may come from an earlier merge")).toBe(noted);
+  });
+
   it("refuses to run outside CI, before it calls gh", async () => {
     await expect(report({})).rejects.toThrow("GITHUB_REPOSITORY is not set");
     expect(gh.endpoints).toEqual([]);

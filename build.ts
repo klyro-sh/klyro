@@ -246,6 +246,9 @@ const ACTIONS_AUTHOR = "app/github-actions";
 /** The track a failed main's issue goes to, so its manager briefs it and a worker fixes it: klyro-sh/klyro#14. */
 const MAIN_FAILURE_TRACK = 14;
 
+/** The macOS job's name, a required check on main; src/pipeline/macos-rerun.ts matches the same name. */
+const MACOS_CHECK = "Full check (macos-latest)";
+
 /** The fields of GitHub's "list jobs for a workflow run attempt" the report reads. */
 const runJobsSchema = z.object({
   jobs: z.array(z.object({ name: z.string(), conclusion: z.string().nullable(), runner_name: z.string().nullable(), html_url: z.string() })),
@@ -294,7 +297,8 @@ export async function reportMainFailure(env: (name: string) => string | undefine
     await GhTasks.issueComment((s) => s.repo(repo).selector(number).body(facts));
     return;
   }
-  const body = `${facts}\n\nThe macOS check runs only on \`main\`, so a failure there may come from an earlier merge whose macOS job got no runner.`;
+  const macosNote = "\n\nThe macOS check runs only on `main`, so this failure may come from an earlier merge whose macOS job got no runner.";
+  const body = failed.some((job) => job.name === MACOS_CHECK) ? facts + macosNote : facts;
   await GhTasks.issueCreate((s) =>
     s
       .repo(repo)
@@ -352,7 +356,7 @@ class KlyroBuild extends Build {
           // PR it is skipped, which the ruleset counts as passed. Both names are
           // required checks on main; keep them exact.
           id: "checkMacos",
-          name: "Full check (macos-latest)",
+          name: MACOS_CHECK,
           runsOn: "macos-latest",
           needs: ["check"],
           if: "github.event_name == 'push' && github.ref == 'refs/heads/main'",
