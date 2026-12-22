@@ -120,6 +120,17 @@
     }
   },
   {
+    "method": "GET",
+    "path": "/repos/Zed/App",
+    "authorization": "token t"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/actions/workflows/ci.yml/runs",
+    "authorization": "token t",
+    "query": "?branch=main&event=push&per_page=5"
+  },
+  {
     "method": "POST",
     "path": "/graphql",
     "operation": "viewer",
@@ -410,6 +421,17 @@
     }
   },
   {
+    "method": "GET",
+    "path": "/repos/Zed/App",
+    "authorization": "token t"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/actions/workflows/ci.yml/runs",
+    "authorization": "token t",
+    "query": "?branch=main&event=push&per_page=5"
+  },
+  {
     "method": "POST",
     "path": "/graphql",
     "operation": "viewer",
@@ -478,5 +500,16 @@
       "repo": "App",
       "number": 13
     }
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App",
+    "authorization": "token t"
+  },
+  {
+    "method": "GET",
+    "path": "/repos/Zed/App/actions/workflows/ci.yml/runs",
+    "authorization": "token t",
+    "query": "?branch=main&event=push&per_page=5"
   }
 ]

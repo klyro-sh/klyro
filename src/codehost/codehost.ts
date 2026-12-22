@@ -249,6 +249,12 @@ export interface CiRun {
   readonly jobs: readonly CiJob[];
 }
 
+/** The newest CI run a push to the repo's default branch started. */
+export interface DefaultBranchCiRun extends CiRun {
+  readonly branch: string;
+  readonly headSha: string;
+}
+
 /** A change that closes a ticket as a list of them gives it: everything but its checks, reviews and threads. */
 export type ListedChange = Pick<LinkedPull, "ref" | "url" | "state" | "draft" | "headSha" | "headRef" | "mergedAt" | "author" | "baseRef" | "defaultBranch">;
 
@@ -288,6 +294,8 @@ export interface CodeHost {
   branchProtection(owner: string, repo: string): Promise<BranchProtection>;
   /** The newest run of the repo's CI workflow on headSha with its jobs; undefined when the repo has no such run. */
   ciJobs?(change: ChangeRef, headSha: string): Promise<CiRun | undefined>;
-  /** Re-runs the failed and cancelled jobs of a CI run. */
-  rerunFailedJobs?(change: ChangeRef, runId: number): Promise<void>;
+  /** The newest run of the CI workflow a push to the default branch of `at`'s repo started, with its jobs; undefined when there is none. */
+  defaultBranchCi?(at: TicketRef): Promise<DefaultBranchCiRun | undefined>;
+  /** Re-runs the failed and cancelled jobs of a CI run in `at`'s repo. */
+  rerunFailedJobs?(at: ChangeRef | TicketRef, runId: number): Promise<void>;
 }
