@@ -33,7 +33,6 @@ export interface TrackView {
   readonly fresh: boolean;
 }
 
-/** Tracks and tickets, read from GitHub and written back as labels. */
 /** A ticket's brief as `readBrief` gives it; `text` is absent when the ticket has none. */
 export interface BriefRead {
   readonly text?: string;
@@ -44,6 +43,7 @@ export interface BriefRead {
   readonly editedByOther?: true;
 }
 
+/** Tracks and tickets, read from GitHub and written back as labels. */
 export class TrackService {
   constructor(private readonly deps: TrackServiceDeps) {}
 
