@@ -12,6 +12,8 @@ export const AREAS = [
       "sessions.worker.small.model",
       "sessions.worker.small.effort",
       "sessions.agents",
+      ...(["manager", "worker", "triage"] as const).map((role) => `sessions.${role}.runtime`),
+      "inbox.blindPickRuntime",
     ],
   },
   { id: "tracks", label: "Tracks", keys: SWITCHES.map((name) => `track.${name}`) },
