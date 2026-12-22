@@ -156,12 +156,12 @@ interface TrackScan {
   next: number;
 }
 
-/** A ticket whose brief passed and that no ticket in flight holds. `accepted` is set when the overlap check ran for it. */
+/** A ticket whose brief passed and that no ticket in flight holds. `overlap` says whether the overlap check ran for it, and with which accepted pairs. */
 interface Examined {
   readonly ticket: Ticket;
   readonly files: readonly string[];
   readonly read: BriefRead;
-  readonly accepted: InFlight["accepted"] | undefined;
+  readonly overlap: { readonly checked: true; readonly accepted: InFlight["accepted"] } | { readonly checked: false };
 }
 
 /** The mark that ends a wait event: a new stall or new shared files make a new one. */
@@ -297,7 +297,7 @@ export class PipelineRunner {
             continue;
           }
         }
-        return { ticket: t, files, read: checked.read, accepted: inFlight?.accepted };
+        return { ticket: t, files, read: checked.read, overlap: inFlight === null ? { checked: false } : { checked: true, accepted: inFlight.accepted } };
       }
       return undefined;
     };
@@ -309,12 +309,13 @@ export class PipelineRunner {
       let size: Candidate["size"];
       for (let found = firsts[i]; found !== undefined; found = await step(scan)) {
         const t = found.ticket;
-        if (found.accepted !== undefined) {
+        if (found.overlap.checked) {
+          const { accepted } = found.overlap;
           // A held ticket goes first when it is earlier on this track, or has the lower number on another.
           const first = waiting.filter((w) => sameTicket(w.track, entry.ref) || compareTickets(w.ticket.ref, t.ref) < 0);
           const holds = [
-            ...heldBy(t.ref, found.files, { tickets: picked, accepted: found.accepted }).map((h) => asHeld(entry.ref, t.ref, h, "picked")),
-            ...heldBy(t.ref, found.files, { tickets: first, accepted: found.accepted }).map((h) => asHeld(entry.ref, t.ref, h, "waiting")),
+            ...heldBy(t.ref, found.files, { tickets: picked, accepted }).map((h) => asHeld(entry.ref, t.ref, h, "picked")),
+            ...heldBy(t.ref, found.files, { tickets: first, accepted }).map((h) => asHeld(entry.ref, t.ref, h, "waiting")),
           ];
           if (holds.length > 0) {
             for (const h of holds) notes.push(`${formatTicketRef(t.ref)}: not claimed: ${clause(h)}`);
