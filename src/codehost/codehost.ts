@@ -261,6 +261,36 @@ export type ListedChange = Pick<LinkedPull, "ref" | "url" | "state" | "draft" | 
 /** Which change closes a ticket, and whose it is: all that a check of many tickets needs. */
 export type LinkedChange = Pick<LinkedPull, "ref" | "state" | "draft" | "author">;
 
+/** An open change from one branch, and who opened it. */
+export interface OpenChange {
+  readonly ref: ChangeRef;
+  /** The author's login; "" when the host gives none. */
+  readonly author: string;
+}
+
+/** A draft change to open: from which branch, and its texts. */
+export interface DraftChange {
+  readonly branch: string;
+  readonly title: string;
+  readonly body: string;
+}
+
+/** The host has no such branch, so no change was opened from it. */
+export class BranchNotFoundError extends Error {
+  constructor(readonly branch: string) {
+    super(`the code host has no branch ${branch}`);
+    this.name = "BranchNotFoundError";
+  }
+}
+
+/** The host did not say how the request to open a change ended: the change may have been made. */
+export class ChangeMaybeMadeError extends Error {
+  constructor(detail: string, options?: ErrorOptions) {
+    super(`the code host did not confirm the change: ${detail}`, options);
+    this.name = "ChangeMaybeMadeError";
+  }
+}
+
 export interface CodeHost {
   readonly provider: ProviderId;
   /** The login Klyro writes with: the owner. Only changes it opened and statuses it set count. */
@@ -273,6 +303,15 @@ export interface CodeHost {
   changesClosing(ticket: TicketRef, options?: { checksApp?: number | null }): Promise<LinkedPull[]>;
   /** The changes `changesClosing` would list, for many tickets in few requests: one result per ticket, in order. Never rejects. */
   changesClosingEach(tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<ListedChange[]>>>;
+  /** The open changes from `branch` of `at`'s own repo, read fresh: never one from a fork's branch of the same name. */
+  openChangesFrom(at: TicketRef, branch: string): Promise<OpenChange[]>;
+  /**
+   * Opens a draft change from a branch of `at`'s repo into its default branch,
+   * with one request that is never repeated after a failure. Throws a
+   * BranchNotFoundError when the host has no such branch, and a
+   * ChangeMaybeMadeError when it does not say whether the change was made.
+   */
+  openDraftChange(at: TicketRef, draft: DraftChange): Promise<ChangeRef>;
   readChange(change: ChangeRef): Promise<ChangeRead>;
   changeFiles(change: ChangeRef): Promise<PullFile[]>;
   readReview(change: ChangeRef): Promise<ReviewSnapshot>;

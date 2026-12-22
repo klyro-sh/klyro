@@ -5,7 +5,8 @@ import type { GitHubClient } from "./client.js";
 import { type GqlRollup, ROLLUP_CONTEXTS_FIELDS, rollupChecks } from "./rollup.js";
 import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
-import type { ChangeCheck, ChangeChecks, ChangeRead, CheckRunSummary, CommitStatus, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import { BranchNotFoundError, ChangeMaybeMadeError } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeRead, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
 
@@ -334,6 +335,67 @@ export async function squashMerge(client: GitHubClient, pull: ChangeRef, headSha
   } catch (error) {
     const e = error as { status?: number; message?: string };
     throw new MergeError(pull, e.status, e.message ?? String(error));
+  }
+}
+
+/**
+ * The open pull requests from `branch` of `at`'s own repo. GitHub is asked for
+ * that branch, and its answer is still filtered: only a head with this branch
+ * name whose repo has the base repo's id counts, so a fork's branch of the
+ * same name, or a head whose repo is gone, never does.
+ */
+export async function listOpenPullsFrom(client: GitHubClient, at: TicketRef, branch: string): Promise<OpenChange[]> {
+  const { owner, repo } = githubParts(at);
+  const pulls = await client.paginate(client.rest.pulls.list, { owner, repo, state: "open", head: `${owner}:${branch}`, per_page: 100 });
+  return pulls
+    .filter((p) => {
+      // GitHub sends null for a deleted fork, whatever the client's types say.
+      const from = p.head.repo as { id: number } | null;
+      return p.state === "open" && p.head.ref === branch && from !== null && from.id === p.base.repo.id;
+    })
+    .map((p) => ({ ref: changeFromParts({ owner, repo, number: p.number }), author: p.user?.login ?? "" }));
+}
+
+/**
+ * Opens a draft pull request from a branch of `at`'s repo into the default
+ * branch GitHub names. The create call is sent without the client's retries: a
+ * second one after a lost answer could not tell whose pull request it found.
+ */
+export async function openDraftPull(client: GitHubClient, at: TicketRef, draft: DraftChange): Promise<ChangeRef> {
+  const { owner, repo } = githubParts(at);
+  const { data: info } = await client.rest.repos.get({ owner, repo });
+  if (!(await hasBranch(client, owner, repo, draft.branch))) throw new BranchNotFoundError(draft.branch);
+  let number: unknown;
+  try {
+    const { data } = await client.rest.pulls.create({
+      owner,
+      repo,
+      head: draft.branch,
+      base: info.default_branch,
+      title: draft.title,
+      body: draft.body,
+      draft: true,
+      request: { retries: 0 },
+    });
+    number = data.number;
+  } catch (error) {
+    const { status, message } = error as { status?: number; message?: string };
+    // Only a 4xx says GitHub refused the request; the client gives a lost connection the status 500.
+    if (status !== undefined && status >= 400 && status < 500) throw error;
+    throw new ChangeMaybeMadeError(message ?? "no answer", { cause: error });
+  }
+  if (!Number.isSafeInteger(number)) throw new ChangeMaybeMadeError("the answer was cut short");
+  return changeFromParts({ owner, repo, number: number as number });
+}
+
+/** Whether the repo has exactly this branch: GitHub answers a renamed branch's old name with the new one. */
+async function hasBranch(client: GitHubClient, owner: string, repo: string, branch: string): Promise<boolean> {
+  try {
+    const { data } = await client.rest.repos.getBranch({ owner, repo, branch });
+    return data.name === branch;
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return false;
+    throw error;
   }
 }
 
