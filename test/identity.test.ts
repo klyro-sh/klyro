@@ -353,6 +353,20 @@ describe("Signer sign-in", () => {
   });
 });
 
+describe("Signer.register, replacing a passkey", () => {
+  it("refuses a replacement once the passkey that signed for it was removed, or another was registered", async () => {
+    for (const another of [false, true]) {
+      const w = await world();
+      const response = new SoftAuthenticator(ORIGIN).register(await w.signer.replaceOptions()) as never;
+      await w.passkeys.remove();
+      const owner = new SoftAuthenticator(ORIGIN);
+      if (another) await w.signer.register(owner.register(await w.signer.registrationOptions({ codeTaken: true })) as never);
+      await expect(w.signer.register(response, { only: ["code", "replacement"] }), String(another)).rejects.toBeInstanceOf(SignatureError);
+      expect((await w.passkeys.read())?.id).toBe(another ? owner.id : undefined);
+    }
+  });
+});
+
 describe("Signer.register, restricted to kinds of challenge", () => {
   const kinds = ["plain", "code", "replacement"] as const;
 
