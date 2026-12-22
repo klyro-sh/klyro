@@ -61,6 +61,8 @@ describe("the files a brief names", () => {
   it("reads repo paths among the words of a span, such as a command's arguments", () => {
     expect(filesOf("G", { acceptance: "- `rg -n 'x|y' web/src/views/A.tsx \"src/b.ts\", src/c.ts;` prints nothing" })).toEqual(["web/src/views/A.tsx", "src/b.ts", "src/c.ts"]);
     expect(filesOf("G", { acceptance: "- `git diff --name-only origin/main...HEAD` lists only src/a.ts" })).toEqual([]);
+    expect(filesOf("G", { acceptance: "- `git diff --name-only origin/main..HEAD` lists only src/a.ts" })).toEqual([]);
+    expect(filesOf("Edit `app/[...slug]/page.tsx`.")).toEqual(["app/[...slug]/page.tsx"]);
   });
 
   it.each([

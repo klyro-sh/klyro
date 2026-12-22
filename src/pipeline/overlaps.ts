@@ -47,16 +47,17 @@ const PATH_CHARS = /^[A-Za-z0-9_.@+\-/[\]()]+$/;
  * The repo path a code span names, or undefined when it names none: a
  * leading `./` and a trailing line reference (`:12`, `:12-30`) are dropped,
  * and what is left needs only path characters, a `/`, no leading `/`, no
- * empty, `.` or `..` segment, no `...` (a git range), and a last segment
- * with an extension.
+ * empty or `.` segment, no `..` (a parent folder, or a git range such as
+ * `origin/main..HEAD`) except in a route folder's `[...name]`, and a last
+ * segment with an extension.
  */
 export function repoPath(span: string): string | undefined {
   let path = span.trim();
   if (path.startsWith("./")) path = path.slice(2);
   path = path.replace(/:\d+(?:-\d+)?$/, "");
-  if (!PATH_CHARS.test(path) || !path.includes("/") || path.startsWith("/") || path.includes("...")) return undefined;
+  if (!PATH_CHARS.test(path) || !path.includes("/") || path.startsWith("/") || /(?<![[.])\.\./.test(path)) return undefined;
   const segments = path.split("/");
-  if (segments.some((s) => s === "" || s === "." || s === "..")) return undefined;
+  if (segments.some((s) => s === "" || s === ".")) return undefined;
   if (!/^.+\.[A-Za-z0-9]/.test(segments.at(-1) ?? "")) return undefined;
   return path;
 }
