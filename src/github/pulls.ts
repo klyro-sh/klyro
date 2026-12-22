@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { type ChangeRef, formatChangeRef, type TicketRef } from "../refs.js";
+import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
 import { type GqlRollup, ROLLUP_CONTEXTS_FIELDS, rollupChecks } from "./rollup.js";
 import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
-import type { ChangeCheck, ChangeChecks, ChangeRead, CheckRunSummary, CommitStatus, FindingThread, FindingThreadsRead, LinkedPull, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeRead, CheckRunSummary, CommitStatus, FindingThread, FindingThreadsRead, LinkedChange, LinkedPull, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
 
@@ -112,11 +113,46 @@ export async function fetchLinkedPulls(
     checksApp,
   });
   const nodes = data.repository?.issue?.closedByPullRequestsReferences.nodes ?? [];
-  const order = { open: 0, merged: 1, closed: 2 } as const;
   return nodes
     .filter((n): n is GqlPull => n !== null)
     .map(toPull)
-    .sort((a, b) => order[a.state] - order[b.state] || githubParts(b.ref).number - githubParts(a.ref).number);
+    .sort(openFirst);
+}
+
+/** Open pull requests first, then merged, then closed; the newest first within each. */
+function openFirst(a: LinkedChange, b: LinkedChange): number {
+  const order = { open: 0, merged: 1, closed: 2 } as const;
+  return order[a.state] - order[b.state] || githubParts(b.ref).number - githubParts(a.ref).number;
+}
+
+function pullState(state: GqlPull["state"]): LinkedPull["state"] {
+  return state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : "open";
+}
+
+const LINKED_CHANGE_FIELDS = `closedByPullRequestsReferences(first: ${PULLS_PER_TICKET}, includeClosedPrs: true) {
+    nodes { number state isDraft author { login } repository { nameWithOwner } }
+  }`;
+
+/**
+ * The pull requests `fetchLinkedPulls` lists, in its order, for many tickets
+ * at once, with only who opened each and its state. That query's reviews,
+ * threads and checks cost 10 points a ticket; this one costs one a request.
+ */
+export async function fetchLinkedChanges(client: GitHubClient, tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<LinkedChange[]>>> {
+  type Node = Pick<GqlPull, "number" | "state" | "isDraft" | "author"> & { repository: { nameWithOwner: string } };
+  const read = await readIssues<{ closedByPullRequestsReferences: { nodes: Array<Node | null> | null } | null }>(client, "KlyroLinkedChanges", LINKED_CHANGE_FIELDS, tickets);
+  return read.map((r) => {
+    if (r.status === "rejected") return r;
+    const changes = (r.value.issue.closedByPullRequestsReferences?.nodes ?? [])
+      .filter((n): n is Node => n !== null)
+      .map((n) => ({
+        ref: changeFromParts(refFromNameWithOwner(n.repository.nameWithOwner, n.number)),
+        state: pullState(n.state),
+        draft: n.isDraft,
+        author: n.author?.login ?? "",
+      }));
+    return { status: "fulfilled", value: changes.sort(openFirst) };
+  });
 }
 
 function toPull(node: GqlPull): LinkedPull {
@@ -135,7 +171,7 @@ function toPull(node: GqlPull): LinkedPull {
   return {
     ref: changeFromParts(refFromNameWithOwner(node.repository.nameWithOwner, node.number)),
     url: node.url,
-    state: node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : "open",
+    state: pullState(node.state),
     draft: node.isDraft,
     headSha: node.headRefOid,
     headRef: node.headRefName,

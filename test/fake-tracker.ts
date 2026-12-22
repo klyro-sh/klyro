@@ -156,6 +156,10 @@ export class FakeTracker implements Tracker {
     };
   }
 
+  readBriefs(refs: readonly TicketRef[]): Promise<Array<PromiseSettledResult<TicketBrief>>> {
+    return Promise.allSettled(refs.map((ref) => this.readBrief(ref)));
+  }
+
   async writeBody(ref: TicketRef, body: string): Promise<void> {
     const ticket = this.get(ref);
     // The same body again is no edit, so its editor stays.

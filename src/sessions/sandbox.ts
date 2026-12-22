@@ -104,6 +104,8 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   "gh pr status *",
   "gh issue view *",
   "gh issue list *",
+  // The worker playbook defers a quality-gate finding to a follow-up issue; the guard checks its body file.
+  "gh issue create *",
   "gh run view *",
   "gh run list *",
   "gh run rerun *",
@@ -111,6 +113,9 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   "gh repo view *",
   "gh api graphql *",
   "gh api repos/*",
+  // The same calls with `--paginate` written first, as the playbook once did and models still do:
+  // `gh api repos/*` already takes every option after the path, so this reaches nothing new.
+  "gh api --paginate repos/*",
   "gh api /repos/*",
   "klyro worker *",
   "klyro brief show *",
@@ -124,15 +129,15 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   // The track's switches are in Klyro's config folder, which the sandbox closes.
   // No `*`: it needs no arguments, and `klyro track add|remove|set` stay denied.
   "klyro track list",
-  // The quality gate: the scanners read the worktree, and the reports set
-  // commit statuses with the owner's GitHub token from the Keychain.
-  "klyro check *",
   // Read a change, its head's checks and the changes that close a ticket with
   // the owner's token, which the sandbox hides. Each read by name, so a later
   // `klyro change` write stays sandboxed until it is listed.
   "klyro change view *",
   "klyro change checks *",
   "klyro change list *",
+  // The quality gate: the scanners read the worktree, and the reports set
+  // commit statuses with the owner's GitHub token from the Keychain.
+  "klyro check *",
 ];
 
 /**

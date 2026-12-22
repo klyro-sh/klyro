@@ -1,11 +1,12 @@
 import { chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import type { Runner, RunResult } from "./exec.js";
+import { SWAP_DIR } from "./reload.js";
 
 /** Where `klyro update` checks out and builds the new version, inside the clone so the swap is a rename. */
 export const STAGING_DIR = ".klyro-update";
 /** Where the version being replaced waits until the new one has started. */
-export const PREVIOUS_DIR = ".klyro-previous";
+export const PREVIOUS_DIR = SWAP_DIR;
 /**
  * What the build makes and the update swaps in: the jobs run dist/bin.js with
  * these modules. dist/ goes out first and comes in last, so a job never starts
@@ -98,8 +99,9 @@ export interface UpdateResult {
  * Brings the clone up to date with the branch it tracks. The new version is
  * checked out and built in a worktree first; only a build that passed is
  * swapped in, by renaming node_modules/ and dist/, so the old version keeps
- * working while the new one builds. A job that starts in the moment between
- * the two renames may fail once. A new version that does not start is swapped
+ * working while the new one builds. A command that was still loading its
+ * modules when they were renamed waits for the swap to end and runs again
+ * (src/reload.ts). A new version that does not start is swapped
  * back out. The jobs are then installed again, which
  * restarts the inbox and records the Node running this update. The swap and
  * the re-install wait until no runner or clerk run is in progress.
