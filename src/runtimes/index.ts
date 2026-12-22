@@ -103,6 +103,10 @@ export interface TranscriptSources {
   readonly noUsage: readonly string[];
   /** The roles bound to those runtimes. */
   readonly unknownRoles: readonly TranscriptRole[];
+  /** By a source's `location`: the ids, sorted, of the roles' runtimes that share it. */
+  readonly runtimeIds: Readonly<Record<string, readonly string[]>>;
+  /** Each role's runtime id. */
+  readonly roleIds: Readonly<Record<TranscriptRole, string>>;
 }
 
 /**
@@ -117,16 +121,21 @@ export function transcriptSources(
   home: string,
   resolve: (id: string) => AgentRuntime = (id) => resolveRuntime(config, id),
 ): TranscriptSources {
-  const byRole = TRANSCRIPT_ROLES.map((role) => ({ role, id: roleRuntime(config, role) }));
-  const ids = [...new Set(byRole.map((r) => r.id))].sort();
+  const roleIds = { manager: roleRuntime(config, "manager"), worker: roleRuntime(config, "worker"), triage: roleRuntime(config, "triage") };
+  const ids = [...new Set(Object.values(roleIds))].sort();
   const sources = new Map<string, TranscriptSource>();
+  const runtimeIds: Record<string, string[]> = {};
   const noUsage: string[] = [];
   for (const id of ids) {
     const source = resolve(id).transcripts?.(env, home);
-    if (source === undefined) noUsage.push(id);
-    else if (!sources.has(source.location)) sources.set(source.location, source);
+    if (source === undefined) {
+      noUsage.push(id);
+      continue;
+    }
+    if (!sources.has(source.location)) sources.set(source.location, source);
+    (runtimeIds[source.location] ??= []).push(id);
   }
-  return { sources: [...sources.values()], noUsage, unknownRoles: byRole.filter((r) => noUsage.includes(r.id)).map((r) => r.role) };
+  return { sources: [...sources.values()], noUsage, unknownRoles: TRANSCRIPT_ROLES.filter((role) => noUsage.includes(roleIds[role])), runtimeIds, roleIds };
 }
 
 export { DEFAULT_SCREEN_READER } from "./default-screen.js";

@@ -45,6 +45,9 @@ import type { Ticket, Track } from "../src/tickets/model.js";
 import { githubParts } from "../src/github/refs.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
+import { transcriptSources } from "../src/runtimes/index.js";
+import { sessionRuntimesFile } from "../src/session-runtimes.js";
+import { readTokenCost } from "../src/token-cost.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
 const noRun: Runner = () => Promise.reject(new Error("no program runs here"));
@@ -227,6 +230,24 @@ describe("restore: starts what a reboot ended", () => {
     expect(started?.command).toEqual(["/usr/bin/caffeinate", "-i", ...launch.argv, "--resume", id, "--", RESTORE_PROMPT.worker]);
     expect(started?.cwd).toBe(launch.cwd);
     expect(started?.env).toEqual(launch.env);
+  });
+
+  it("records no new runtime for a restored session, and its transcript keeps the original start's", async () => {
+    const config = { runtimes: { second: { kind: "claude-code" } }, sessions: { worker: { runtime: "second" } } };
+    const w = await world(config);
+    const startedAt = w.clock.now();
+    const { name, record } = await w.gone("worker");
+    const file = sessionRuntimesFile(w.stateDir);
+    const before = await readFile(file, "utf8");
+    expect(before).toBe(`${JSON.stringify({ at: startedAt, cwd: record.cwd, runtime: "second" })}\n`);
+    expect((await w.restore().run({ dryRun: false })).restored.map((r) => r.session)).toEqual([name]);
+    expect(await readFile(file, "utf8")).toBe(before);
+
+    const line = { type: "assistant", timestamp: iso(startedAt + 1), requestId: "r", cwd: record.cwd, message: { model: "m", usage: { output_tokens: 1 } } };
+    await writeFile(join(w.projects, projectFolderName(record.cwd), "own.jsonl"), JSON.stringify(line));
+    const transcripts = transcriptSources(parseConfig(config), { CLAUDE_CONFIG_DIR: dirname(w.projects) }, w.home);
+    const cost = await readTokenCost({ transcripts, stateDir: w.stateDir, events: [], now: w.clock.now() + 1, days: 7 });
+    expect(cost).toMatchObject({ byRuntime: [{ label: "Worker", runtime: "second", model: "m" }] });
   });
 
   it("starts a gone manager of a registered, open track with the manager prompt", async () => {

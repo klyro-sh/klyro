@@ -92,6 +92,8 @@ export interface UsageLine {
   readonly length: number;
   /** Only on a model reply with a usage record; each field a safe non-negative integer, else 0. */
   readonly usage?: { readonly input: number; readonly cacheCreation: number; readonly cacheRead: number; readonly output: number };
+  /** The model that wrote the reply, only with `usage`; at most 60 characters of `A-Z a-z 0-9 . _ : / @ - ?`, so a report prints it as is. */
+  readonly model?: string;
 }
 
 /** Where a runtime keeps its transcripts, and how Klyro reads them. */

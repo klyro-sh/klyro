@@ -1,9 +1,11 @@
 import { appendFile, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { RUNTIME_ID } from "./config.js";
 import { type FrictionEntry, OUTCOMES, type Outcome } from "./friction.js";
 import { ensurePrivateDir } from "./fsutil.js";
 import type { TranscriptSource } from "./runtimes/types.js";
 import { localDate } from "./snapshot.js";
+import { tableText } from "./text.js";
 
 /** The triage session's name, as tmux and `klyro friction handle` know it. */
 export const TRIAGE_SESSION = "klyro-triage";
@@ -38,12 +40,16 @@ export interface TriageRun {
   readonly usage?: TriageUsage;
   /** Set when the triage's runtime has no transcript source, so its spend cannot be known. */
   readonly noUsage?: true;
+  /** The runtime id it started on; missing on a line written before Klyro noted it. */
+  readonly runtime?: string;
+  /** The distinct models of its counted requests, sorted; missing when none names one. */
+  readonly models?: readonly string[];
 }
 
-/** `forced`: an owner-reported entry started it after the triage had already run that day. */
-export async function recordTriageStart(stateDir: string, at: number, pending: number, forced = false): Promise<void> {
+/** `forced`: an owner-reported entry started it after the triage had already run that day. `runtime`: the id it started on. */
+export async function recordTriageStart(stateDir: string, at: number, pending: number, forced = false, runtime?: string): Promise<void> {
   await ensurePrivateDir(stateDir);
-  await appendFile(triageRunsFile(stateDir), `${JSON.stringify({ at, pending, ...(forced ? { forced } : {}) })}\n`, { mode: 0o600 });
+  await appendFile(triageRunsFile(stateDir), `${JSON.stringify({ at, pending, ...(forced ? { forced } : {}), ...(runtime !== undefined ? { runtime } : {}) })}\n`, { mode: 0o600 });
 }
 
 /** When the newest recorded run started; -Infinity when none is recorded. */
@@ -87,11 +93,13 @@ export async function readTriageRuns(deps: {
     if (run !== undefined && (OUTCOMES as readonly string[]).includes(outcome)) run[outcome] += 1;
   }
   const usage = new Map<number, TriageUsage>();
+  const models = starts.map(() => new Set<string>());
   const source = deps.transcripts;
   const transcripts = deps.usage === false || source === undefined ? [] : await readTranscripts(source, join(deps.stateDir, "triage"), deps.usageSince ?? 0);
   for (const transcript of transcripts) {
     const index = owner(transcript.firstAt);
     if (index === -1) continue;
+    for (const model of transcript.models) models[index]?.add(model);
     const kept = usage.get(index);
     usage.set(index, {
       requests: (kept?.requests ?? 0) + transcript.requests,
@@ -102,6 +110,7 @@ export async function readTriageRuns(deps: {
   return starts.map((start, i) => {
     const counts = handled[i] ?? (Object.fromEntries(OUTCOMES.map((o) => [o, 0])) as Record<Outcome, number>);
     const spent = usage.get(i);
+    const used = [...(models[i] ?? [])].sort();
     return {
       startedAt: start.at,
       pending: start.pending,
@@ -109,6 +118,8 @@ export async function readTriageRuns(deps: {
       acted: OUTCOMES.filter((o) => ACTED.has(o)).reduce((sum, o) => sum + counts[o], 0),
       ...(spent !== undefined ? { usage: spent } : {}),
       ...(source === undefined && deps.usage !== false ? { noUsage: true as const } : {}),
+      ...(start.runtime !== undefined ? { runtime: start.runtime } : {}),
+      ...(used.length > 0 ? { models: used } : {}),
     };
   });
 }
@@ -146,7 +157,10 @@ export async function resumeTriage(stateDir: string, at: number): Promise<void> 
   await writeFile(triageResumedFile(stateDir), `${at}\n`, { mode: 0o600 });
 }
 
-/** One line per run, for the scorecard: what it handled against what it spent. */
+/** The most models a run's line names. */
+const SHOWN_MODELS = 5;
+
+/** One line per run, for the scorecard: what it handled against what it spent, and on which runtime and models. */
 export function describeRun(run: TriageRun, timeZoneDate: (ms: number) => string): string {
   const handled = OUTCOMES.filter((o) => run.handled[o] > 0).map((o) => `${run.handled[o]} ${o}`);
   const spent =
@@ -155,7 +169,10 @@ export function describeRun(run: TriageRun, timeZoneDate: (ms: number) => string
         ? "spend unknown (runtime reports no token usage)"
         : "spend unknown (no transcript found)"
       : `${run.usage.requests} model requests, ${thousands(run.usage.inputTokens)} input and ${thousands(run.usage.outputTokens)} output tokens`;
-  return `- ${timeZoneDate(run.startedAt)}: ${run.pending} waited; handled ${handled.length === 0 ? "none" : handled.join(", ")}; ${spent}.`;
+  const models = run.models ?? [];
+  const more = models.length > SHOWN_MODELS ? `, +${models.length - SHOWN_MODELS} more` : "";
+  const on = `${run.runtime !== undefined ? ` on ${tableText(run.runtime)}` : ""}${models.length > 0 ? ` (${models.slice(0, SHOWN_MODELS).join(", ")}${more})` : ""}`;
+  return `- ${timeZoneDate(run.startedAt)}: ${run.pending} waited; handled ${handled.length === 0 ? "none" : handled.join(", ")}; ${spent}${on}.`;
 }
 
 function thousands(n: number): string {
@@ -166,6 +183,7 @@ interface TriageStart {
   readonly at: number;
   readonly pending: number;
   readonly forced: boolean;
+  readonly runtime?: string;
 }
 
 async function readStarts(stateDir: string): Promise<TriageStart[]> {
@@ -174,8 +192,11 @@ async function readStarts(stateDir: string): Promise<TriageStart[]> {
   for (const line of text.split("\n")) {
     if (line.trim() === "") continue;
     try {
-      const value = JSON.parse(line) as { at?: unknown; pending?: unknown; forced?: unknown };
-      if (typeof value.at === "number" && typeof value.pending === "number") starts.push({ at: value.at, pending: value.pending, forced: value.forced === true });
+      const value = JSON.parse(line) as { at?: unknown; pending?: unknown; forced?: unknown; runtime?: unknown };
+      if (typeof value.at !== "number" || typeof value.pending !== "number") continue;
+      // A session can write to the file, so only a runtime id counts as one.
+      const runtime = typeof value.runtime === "string" && RUNTIME_ID.test(value.runtime) ? { runtime: value.runtime } : {};
+      starts.push({ at: value.at, pending: value.pending, forced: value.forced === true, ...runtime });
     } catch {
       // A torn last line from a crash: skip it.
     }
@@ -185,6 +206,8 @@ async function readStarts(stateDir: string): Promise<TriageStart[]> {
 
 interface TranscriptUsage extends TriageUsage {
   readonly firstAt: number;
+  /** The distinct models of its requests. */
+  readonly models: readonly string[];
 }
 
 /** What each transcript summed to, kept until the file changes: the Improve page asks on every load, and a transcript can be large. */
@@ -228,6 +251,7 @@ function summarise(source: TranscriptSource, text: string): TranscriptUsage | un
   let requests = 0;
   let inputTokens = 0;
   let outputTokens = 0;
+  const models = new Set<string>();
   for (const line of source.usageLines(text)) {
     if (line.at !== undefined) firstAt = Math.min(firstAt, line.at);
     const usage = line.usage;
@@ -238,6 +262,7 @@ function summarise(source: TranscriptSource, text: string): TranscriptUsage | un
     requests += 1;
     inputTokens += usage.input + usage.cacheCreation + usage.cacheRead;
     outputTokens += usage.output;
+    if (line.model !== undefined) models.add(line.model);
   }
-  return Number.isFinite(firstAt) ? { firstAt, requests, inputTokens, outputTokens } : undefined;
+  return Number.isFinite(firstAt) ? { firstAt, requests, inputTokens, outputTokens, models: [...models] } : undefined;
 }

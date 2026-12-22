@@ -73,6 +73,18 @@ describe("the Claude Code transcript source", () => {
     expect(await source.backgroundShells?.(dir, 0)).toBe(0);
   });
 
+  it("gives a reply's model only with its usage, cleaned and cut", () => {
+    const source = claudeTranscripts({}, "/h");
+    const model = (message: object, type = "assistant") => source.usageLines(JSON.stringify({ type, message }))[0]?.model;
+    expect(model({ model: "claude-opus-5-5", usage: {} })).toBe("claude-opus-5-5");
+    expect(model({ model: "us.anthropic/claude@1:0_x", usage: {} })).toBe("us.anthropic/claude@1:0_x");
+    expect(model({ model: "a|b\n\u001b", usage: {} })).toBe("a?b??");
+    expect(model({ model: "x".repeat(200), usage: {} })).toBe("x".repeat(60));
+    for (const other of ["", 7, null, {}]) expect(model({ model: other, usage: {} })).toBeUndefined();
+    expect(model({ model: "m" })).toBeUndefined();
+    expect(model({ model: "m", usage: {} }, "user")).toBeUndefined();
+  });
+
   it("counts a usage field that is not a safe non-negative integer as 0", () => {
     const source = claudeTranscripts({}, "/h");
     for (const input of [-5, 1.5, "7", null]) {
@@ -173,6 +185,7 @@ describe("the roles' transcript sources", () => {
     expect(found.sources.map((s) => s.location)).toEqual(["/c/projects"]);
     expect(found.noUsage).toEqual([]);
     expect(found.unknownRoles).toEqual([]);
+    expect(found.runtimeIds).toEqual({ "/c/projects": ["claude-code"] });
   });
 
   it("reads a folder two claude-code ids share once", () => {
@@ -180,6 +193,8 @@ describe("the roles' transcript sources", () => {
     const found = transcriptSources(config, {}, "/h");
     expect(found.sources.map((s) => s.location)).toEqual(["/h/.claude/projects"]);
     expect(found.noUsage).toEqual([]);
+    expect(found.runtimeIds).toEqual({ "/h/.claude/projects": ["claude-code", "second"] });
+    expect(found.roleIds).toEqual({ manager: "claude-code", worker: "second", triage: "claude-code" });
   });
 
   it("lists a runtime without transcripts as reporting no usage, with the roles bound to it", () => {
@@ -189,5 +204,7 @@ describe("the roles' transcript sources", () => {
     expect(found.sources).toHaveLength(1);
     expect(found.noUsage).toEqual(["fake"]);
     expect(found.unknownRoles).toEqual(["worker"]);
+    expect(found.runtimeIds).toEqual({ "/h/.claude/projects": ["claude-code"] });
+    expect(found.roleIds.worker).toBe("fake");
   });
 });

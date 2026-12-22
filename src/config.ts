@@ -62,7 +62,7 @@ const workerSettings = z
   .prefault({});
 
 /** A runtime id, as `runtimes` keys one. */
-const RUNTIME_ID = /^[a-z][a-z0-9-]{0,31}$/;
+export const RUNTIME_ID = /^[a-z][a-z0-9-]{0,31}$/;
 
 /**
  * A `runtimes.<id>` entry: a kind Klyro has and that kind's settings, each

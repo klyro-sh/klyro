@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -8,6 +8,7 @@ import { parseConfig } from "../src/config.js";
 import { type Runner, runProcess } from "../src/exec.js";
 import { Workspaces } from "../src/sessions/git.js";
 import { writeHandoff } from "../src/sessions/handoff.js";
+import { sessionRuntimesFile } from "../src/session-runtimes.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionService, type SessionServiceDeps, TRIAGE_SESSION, type TmuxHost, type WorkspaceHost } from "../src/sessions/service.js";
 import { workerFetch, workerPush } from "../src/commands/sessions.js";
@@ -165,7 +166,7 @@ class FakeWorkspaces implements WorkspaceHost {
   }
 }
 
-async function service(config: Record<string, unknown> = {}, extra: Pick<SessionServiceDeps, "keepAwake" | "sandbox" | "ended" | "screens"> = {}) {
+async function service(config: Record<string, unknown> = {}, extra: Pick<SessionServiceDeps, "keepAwake" | "sandbox" | "ended" | "screens" | "warn"> = {}) {
   const stateDir = await tempDir();
   const tmux = new FakeTmux();
   const workspaces = new FakeWorkspaces();
@@ -184,6 +185,41 @@ async function service(config: Record<string, unknown> = {}, extra: Pick<Session
 const ticket = parseTicketRef("Octo/App#12");
 const W = SessionService.nameFor("worker", ticket);
 const M1 = SessionService.nameFor("manager", parseTicketRef("o/r#1"));
+
+describe("the runtime of each session start", () => {
+  it("is one owner-only line per start of a worker, a manager and the triage", async () => {
+    const { svc, stateDir } = await service({ runtimes: { second: { kind: "claude-code" } }, sessions: { worker: { runtime: "second" } } });
+    const at = new FakeClock().now();
+    const views = [await svc.startWorker(ticket), await svc.startManager(parseTicketRef("o/r#1")), await svc.startTriage("go")];
+    const file = sessionRuntimesFile(stateDir);
+    const lines = (await readFile(file, "utf8")).trimEnd().split("\n");
+    expect(lines.map((l) => JSON.parse(l) as unknown)).toEqual(views.map((v, i) => ({ at, cwd: v.record.cwd, runtime: i === 0 ? "second" : "claude-code" })));
+    expect((await stat(file)).mode & 0o777).toBe(0o600);
+  });
+
+  const target = async () => {
+    const file = join(await tempDir(), "target");
+    await writeFile(file, "kept\n");
+    return file;
+  };
+  it.each<[string, (file: string, target: string) => Promise<unknown>]>([
+    ["a folder", (file) => mkdir(file)],
+    ["a link to another file", (file, to) => symlink(to, file)],
+    ["a FIFO nobody reads", (file) => runProcess("mkfifo", [file])],
+  ])("never stops a start: with %s in the file's place it warns once and writes nothing", async (_what, put) => {
+    const warned: string[] = [];
+    const { svc, tmux, stateDir } = await service({}, { warn: (message) => warned.push(message) });
+    const file = sessionRuntimesFile(stateDir);
+    const other = await target();
+    await put(file, other);
+    const { record } = await svc.startManager(parseTicketRef("o/r#1"));
+    expect(tmux.sessions.has(record.name)).toBe(true);
+    expect((await new SessionRegistry(join(stateDir, "sessions.json")).get(record.name))?.name).toBe(record.name);
+    expect(warned).toEqual([expect.stringContaining(file)]);
+    expect(await readFile(other, "utf8")).toBe("kept\n");
+    expect((await stat(file)).isFile()).toBe(_what.startsWith("a link"));
+  });
+});
 
 describe("SessionService", () => {
   it("reads a session's screen for the stall watchdog without listing sessions, and is undefined when tmux fails", async () => {

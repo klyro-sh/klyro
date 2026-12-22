@@ -1,12 +1,17 @@
-import { chmod, mkdir, readdir, realpath, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, realpath, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
+import { parseConfig } from "../src/config.js";
 import { trackRegistry } from "../src/context.js";
+import { runProcess } from "../src/exec.js";
 import { parseTicketRef } from "../src/refs.js";
 import { type KlyroEvent, trackKey } from "../src/events/bus.js";
 import { writeScorecard } from "../src/scorecard.js";
 import { claudeTranscripts } from "../src/runtimes/claude-code/transcripts.js";
+import { resolveRuntime, transcriptSources } from "../src/runtimes/index.js";
+import type { AgentRuntime } from "../src/runtimes/types.js";
+import { SESSION_RUNTIMES_READ_BYTES, sessionRuntimesFile } from "../src/session-runtimes.js";
 import { readTokenCost, type TokenCost, tokenCostLines } from "../src/token-cost.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -30,9 +35,12 @@ const BEFORE = FROM - 7 * DAY;
 
 type Line = Record<string, unknown> | string;
 
+const ROLE_IDS = { manager: "claude-code", worker: "claude-code", triage: "claude-code" };
+
 /** The Claude source over `projectsDir`, as `transcriptSources` gives it for the default config. */
 function claudeOnly(projectsDir: string) {
-  return { sources: [claudeTranscripts({ CLAUDE_CONFIG_DIR: dirname(projectsDir) }, "/home/owner")], noUsage: [], unknownRoles: [] };
+  const source = claudeTranscripts({ CLAUDE_CONFIG_DIR: dirname(projectsDir) }, "/home/owner");
+  return { sources: [source], noUsage: [], unknownRoles: [], runtimeIds: { [source.location]: ["claude-code"] }, roleIds: ROLE_IDS };
 }
 
 let nextId = 0;
@@ -471,6 +479,22 @@ describe("the report's places", () => {
     expect(await tree(s.paths.stateDir)).toEqual(before);
   });
 
+  it("shows the spend by runtime and model after the role table, in both places", async () => {
+    const s = await setup();
+    await s.transcript(s.worker, "w");
+    for (const args of [["scorecard"], ["stats", "--cost"]]) {
+      expect(await s.cli(...args)).toMatch(/\n\| All \|[\s\S]*\n\nBy runtime and model:\n\n\| Role \| Runtime \| Model \| Requests \| New input \| Cached input \| Output \| Total \| Total before \|\n/);
+    }
+  });
+
+  it("reads a FIFO in place of the recorded starts as absent, without waiting", async () => {
+    const s = await setup();
+    await s.transcript(s.worker, "w");
+    await mkdir(s.paths.stateDir, { recursive: true });
+    expect((await runProcess("mkfifo", [sessionRuntimesFile(s.paths.stateDir)])).code).toBe(0);
+    expect(await s.cli("stats", "--cost")).toContain("\n| Worker | claude-code | unknown | 1 | 1 | 2 | 3 | 6 | 0 |\n");
+  });
+
   it("refuses a report without --cost and a bad period", async () => {
     const s = await setup();
     await expect(s.cli("stats")).rejects.toThrow("--cost is the only report");
@@ -513,14 +537,15 @@ describe("a runtime that reports no token usage", () => {
     const at = FROM + DAY;
     await w.session(w.manager, "m", [request(at, [1, 2, 3])]);
     await w.session(w.worker("o/r/2"), "w", [request(at, [10, 20, 30])]);
-    const transcripts = { ...claudeOnly(w.projectsDir), noUsage: ["fake"], unknownRoles: ["worker" as const] };
+    const transcripts = { ...claudeOnly(w.projectsDir), noUsage: ["fake"], unknownRoles: ["worker" as const], roleIds: { ...ROLE_IDS, worker: "fake" } };
     const cost = (await readTokenCost({ transcripts, stateDir: w.stateDir, events: [], now: NOW, days: 7 })) as TokenCost;
     expect(cost.unknownRoles).toEqual(["Worker"]);
     const worker = printed(cost, "| Worker |");
     expect(worker).toBe("| Worker | unknown | unknown | unknown | unknown | unknown | unknown | unknown |");
     expect(worker).not.toContain("| 0 |");
     expect(printed(cost, "| All |")).toBe("| All | 1 | 1 | 2 | 3 | 6 | n/a | 0 |");
-    expect(tokenCostLines(cost).at(-1)).toBe("Spend unknown, runtime fake reports no token usage.");
+    const lines = tokenCostLines(cost);
+    expect(lines[lines.indexOf("By runtime and model:") - 2]).toBe("Spend unknown, runtime fake reports no token usage.");
   });
 
   it("leaves out the helpers an unknown role's sessions started", async () => {
@@ -529,7 +554,7 @@ describe("a runtime that reports no token usage", () => {
     await w.session(w.manager, "m", [request(at, [1, 2, 3])]);
     await w.session(w.worker("o/r/2"), "w", [request(at, [10, 20, 30])]);
     await w.helper(w.worker("o/r/2"), "w", "a", type("Explore"), [request(at, [100, 200, 300])]);
-    const transcripts = { ...claudeOnly(w.projectsDir), noUsage: ["fake"], unknownRoles: ["worker" as const] };
+    const transcripts = { ...claudeOnly(w.projectsDir), noUsage: ["fake"], unknownRoles: ["worker" as const], roleIds: { ...ROLE_IDS, worker: "fake" } };
     const cost = (await readTokenCost({ transcripts, stateDir: w.stateDir, events: [], now: NOW, days: 7 })) as TokenCost;
     expect(labels(cost)).toEqual(["Manager", "Worker", "Triage"]);
     expect(printed(cost, "| All |")).toBe("| All | 1 | 1 | 2 | 3 | 6 | n/a | 0 |");
@@ -539,7 +564,7 @@ describe("a runtime that reports no token usage", () => {
     const w = await world();
     await w.session(w.worker("o/r/2"), "w", [request(FROM + DAY)]);
     touched.length = 0;
-    const transcripts = { sources: [], noUsage: ["fake"], unknownRoles: ["manager" as const, "worker" as const, "triage" as const] };
+    const transcripts = { sources: [], noUsage: ["fake"], unknownRoles: ["manager" as const, "worker" as const, "triage" as const], runtimeIds: {}, roleIds: { manager: "fake", worker: "fake", triage: "fake" } };
     const cost = (await readTokenCost({ transcripts, stateDir: w.stateDir, events: [event("claimed", "o/r#2", NOW - DAY)], now: NOW, days: 7 })) as TokenCost;
     expect(touched.filter((p) => p.startsWith(w.projectsDir))).toEqual([]);
     expect(cost.unknownRoles).toEqual(["Manager", "Worker", "Triage"]);
@@ -551,7 +576,7 @@ describe("a runtime that reports no token usage", () => {
   it("gives the reason of the first source that cannot be listed", async () => {
     const w = await world();
     const missing = join(await tempDir(), "projects");
-    const transcripts = { sources: [...claudeOnly(w.projectsDir).sources, ...claudeOnly(missing).sources], noUsage: [], unknownRoles: [] };
+    const transcripts = { ...claudeOnly(w.projectsDir), sources: [...claudeOnly(w.projectsDir).sources, ...claudeOnly(missing).sources] };
     expect(await readTokenCost({ transcripts, stateDir: w.stateDir, events: [], now: NOW, days: 7 })).toEqual({
       unavailable: `there is no Claude Code transcripts folder at ${missing} (ENOENT); check CLAUDE_CONFIG_DIR if Claude Code keeps its files elsewhere`,
     });
@@ -563,5 +588,191 @@ describe("a runtime that reports no token usage", () => {
     const lines = tokenCostLines(cost);
     expect(lines.join("\n")).not.toContain("reports no token usage");
     expect(tokenCostLines({ ...cost, noUsage: ["fake"] })).toEqual([...lines, "", "Spend unknown, runtime fake reports no token usage."]);
+  });
+});
+
+describe("by runtime and model", () => {
+  const HEADER = "| Role | Runtime | Model | Requests | New input | Cached input | Output | Total | Total before |";
+  /** `claude-code` for the manager and triage, `second` for the worker, both on Claude Code's own folder. */
+  const TWO = { runtimes: { second: { kind: "claude-code", command: "claude-second" } }, sessions: { worker: { runtime: "second" } } };
+  const AT = FROM + DAY;
+
+  async function twoWorld(config: Record<string, unknown> = TWO, resolveStub?: (id: string, real: AgentRuntime) => AgentRuntime) {
+    const w = await world();
+    const parsed = parseConfig(config);
+    const transcripts = transcriptSources(parsed, { CLAUDE_CONFIG_DIR: dirname(w.projectsDir) }, "/home/owner", (id) => {
+      const real = resolveRuntime(parsed, id);
+      return resolveStub?.(id, real) ?? real;
+    });
+    return {
+      ...w,
+      /** Writes `session-runtimes.jsonl`; a string is written as is. */
+      starts: (...lines: Line[]) => writeFile(sessionRuntimesFile(w.stateDir), lines.map((l) => (typeof l === "string" ? l : `${JSON.stringify(l)}\n`)).join("")),
+      lines: async (stateDir = w.stateDir) => tokenCostLines((await readTokenCost({ transcripts, stateDir, events: [], now: NOW, days: 7 })) as TokenCost),
+    };
+  }
+
+  /** A request by `model`; its line has none when it is undefined. */
+  const by = (model: unknown, usage: [number, number, number], at = AT) => {
+    const line = request(at, usage);
+    return { ...line, message: { ...(line.message as object), ...(model !== undefined ? { model } : {}) } };
+  };
+  /** The second table's rows. */
+  const table = (lines: readonly string[]) => (lines.includes(HEADER) ? lines.slice(lines.indexOf(HEADER) + 2) : []);
+  /** Runtime and model of each row. */
+  const named = (lines: readonly string[]) => table(lines).map((l) => l.split(" | ").slice(1, 3).join(" "));
+
+  it("shows each role's and helper's runtime and models, and leaves the role table as it is", async () => {
+    const w = await twoWorld();
+    const cwd = w.worker("o/r/2");
+    await w.session(w.manager, "m", [by("claude-opus-5-5", [1, 10, 100]), by("claude-opus-5-5", [12, 50, 500])]);
+    await w.session(cwd, "w", [by("claude-haiku-5-5", [1, 2, 3]), by("claude-sonnet-5-5", [10, 20, 30]), by("claude-haiku-5-5", [0, 0, 7], BEFORE + DAY)]);
+    await w.helper(cwd, "w", "a", type("Explore"), [by("claude-haiku-5-5", [4, 5, 6])]);
+    await w.starts({ at: BEFORE, cwd: w.manager, runtime: "claude-code" }, { at: BEFORE, cwd, runtime: "second" });
+    const lines = await w.lines();
+    expect(lines.slice(0, lines.indexOf("By runtime and model:"))).toEqual([
+      "| Role | Requests | New input | Cached input | Output | Total | Per merged ticket | Total before |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- |",
+      "| Manager | 2 | 13 | 60 | 600 | 673 | n/a | 0 |",
+      "| Worker | 2 | 11 | 22 | 33 | 66 | n/a | 7 |",
+      "| Triage | 0 | 0 | 0 | 0 | 0 | n/a | 0 |",
+      "| helper: Explore | 1 | 4 | 5 | 6 | 15 | n/a | 0 |",
+      "| All | 5 | 28 | 87 | 639 | 754 | n/a | 7 |",
+      "",
+      "Spent by workers after their PR was ready and before it merged: 0 tokens on 0 merged tickets (before: 0 on 0).",
+      "",
+    ]);
+    expect(lines.slice(lines.indexOf("By runtime and model:"))).toEqual([
+      "By runtime and model:",
+      "",
+      HEADER,
+      "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+      "| Manager | claude-code | claude-opus-5-5 | 2 | 13 | 60 | 600 | 673 | 0 |",
+      "| Worker | second | claude-sonnet-5-5 | 1 | 10 | 20 | 30 | 60 | 0 |",
+      "| Worker | second | claude-haiku-5-5 | 1 | 1 | 2 | 3 | 6 | 7 |",
+      "| helper: Explore | second | claude-haiku-5-5 | 1 | 4 | 5 | 6 | 15 | 0 |",
+    ]);
+  });
+
+  it("orders equal totals by the earlier period, then by name", async () => {
+    const w = await twoWorld({});
+    await w.session(w.manager, "m", [by("b", [1, 1, 1]), by("a", [1, 1, 1]), by("c", [1, 1, 1]), by("c", [1, 1, 1], BEFORE + DAY)]);
+    expect(named(await w.lines())).toEqual(["claude-code c", "claude-code a", "claude-code b"]);
+  });
+
+  it("cleans and cuts the model, and counts a request without one as unknown", async () => {
+    const w = await twoWorld({});
+    const models = ["a|b", "[x](https://e.com)", "<synthetic>", "unknown", "x".repeat(200), "é😀", undefined, "", 7, null];
+    await w.session(w.manager, "m", models.map((m, i) => by(m, [0, 0, 100 - i])));
+    const lines = await w.lines();
+    // unknown, no model, an empty one, and two that are no text share a row.
+    expect(table(lines)[0]).toBe("| Manager | claude-code | unknown | 5 | 0 | 0 | 467 | 467 | 0 |");
+    expect(named(lines).slice(1)).toEqual(["a?b", "?x??https://e.com?", "?synthetic?", "x".repeat(60), "??"].map((m) => `claude-code ${m}`));
+  });
+
+  it("takes the latest start at or before the transcript's, and never falls back to an older one", async () => {
+    const w = await twoWorld();
+    const start = FROM + HOUR;
+    await w.session(w.manager, "m", [by("m", [1, 1, 1])], { startedAt: start });
+    const runtime = async () => named(await w.lines())[0];
+    // Two ids share the folder and nothing names the session's.
+    expect(await runtime()).toBe("unknown m");
+    await w.starts({ at: start + 1, cwd: w.manager, runtime: "second" });
+    expect(await runtime()).toBe("unknown m");
+    await w.starts({ at: start, cwd: w.manager, runtime: "second" }, { at: start - 5, cwd: w.manager, runtime: "claude-code" }, { at: start + 1, cwd: w.manager, runtime: "claude-code" });
+    expect(await runtime()).toBe("second m");
+    await w.starts({ at: start - 5, cwd: w.manager, runtime: "second" }, { at: start - 1, cwd: w.manager, runtime: "gone" });
+    expect(await runtime()).toBe("unknown m");
+  });
+
+  it("uses the only configured runtime when no start is recorded", async () => {
+    const w = await twoWorld({});
+    await w.session(w.manager, "m", [by("m", [1, 1, 1])]);
+    await w.session(w.worker("o/r/2"), "w", [by("m", [1, 1, 1])]);
+    await w.session(w.triage, "t", [by("m", [1, 1, 1])]);
+    expect(named(await w.lines())).toEqual(Array(3).fill("claude-code m"));
+  });
+
+  it("does not use a start whose runtime keeps its transcripts elsewhere", async () => {
+    const elsewhere = join(await tempDir(), "projects");
+    await mkdir(elsewhere);
+    const config = { runtimes: { ...TWO.runtimes, third: { kind: "claude-code" } }, sessions: { worker: { runtime: "second" }, triage: { runtime: "third" } } };
+    const w = await twoWorld(config, (id, real) => (id === "third" ? { ...real, transcripts: () => claudeTranscripts({ CLAUDE_CONFIG_DIR: dirname(elsewhere) }, "/h") } : real));
+    await w.session(w.manager, "m", [by("m", [1, 1, 1])]);
+    await w.starts({ at: FROM, cwd: w.manager, runtime: "third" });
+    expect(named(await w.lines())).toEqual(["unknown m"]);
+  });
+
+  it("does not use the start of a folder above the transcript's", async () => {
+    const w = await twoWorld();
+    const cwd = w.worker("o/r/2");
+    await w.session(join(cwd, "src"), "w", [by("m", [1, 1, 1])]);
+    await w.starts({ at: FROM, cwd, runtime: "second" });
+    expect(named(await w.lines())).toEqual(["unknown m"]);
+  });
+
+  it("matches a start written with the state folder's link to a transcript with its real path", async () => {
+    const w = await twoWorld();
+    const link = join(await realpath(await tempDir()), "link");
+    await symlink(w.stateDir, link);
+    await w.session(w.manager, "m", [by("m", [1, 1, 1])]);
+    await w.starts({ at: FROM, cwd: join(link, "managers", "o", "r", "1"), runtime: "second" });
+    expect(named(await w.lines(link))).toEqual(["second m"]);
+  });
+
+  it("reads a start at the end of a file larger than it reads", async () => {
+    const w = await twoWorld();
+    await w.session(w.manager, "m", [by("m", [1, 1, 1])]);
+    const filler = `${JSON.stringify({ at: FROM, cwd: "/elsewhere", runtime: "claude-code", pad: "x".repeat(1000) })}\n`;
+    await w.starts(filler.repeat(Math.ceil(SESSION_RUNTIMES_READ_BYTES / filler.length) + 10), { at: FROM, cwd: w.manager, runtime: "second" });
+    expect((await stat(sessionRuntimesFile(w.stateDir))).size).toBeGreaterThan(SESSION_RUNTIMES_READ_BYTES);
+    expect(named(await w.lines())).toEqual(["second m"]);
+  });
+
+  it("skips a line that is torn or holds anything but a start", async () => {
+    const w = await twoWorld();
+    await w.session(w.manager, "m", [by("m", [1, 1, 1])]);
+    const cwd = w.manager;
+    await w.starts(
+      { at: FROM, cwd, runtime: "second" },
+      { at: "x", cwd, runtime: "claude-code" },
+      { at: FROM, cwd: 7, runtime: "claude-code" },
+      { at: FROM, cwd, runtime: "a|b" },
+      { at: FROM, cwd, runtime: "<b>x</b>" },
+      "null\n[]\nnot json\n",
+      JSON.stringify({ at: FROM, cwd, runtime: "claude-code" }).slice(0, -3),
+    );
+    const lines = await w.lines();
+    expect(named(lines)).toEqual(["second m"]);
+    for (const text of ["a|b", "<b>"]) expect(lines.join("\n")).not.toContain(text);
+  });
+
+  it("reads a link in the file's place as absent", async () => {
+    const w = await twoWorld();
+    await w.session(w.manager, "m", [by("m", [1, 1, 1])]);
+    const target = join(await tempDir(), "target");
+    await writeFile(target, `${JSON.stringify({ at: FROM, cwd: w.manager, runtime: "second" })}\n`);
+    await symlink(target, sessionRuntimesFile(w.stateDir));
+    expect(named(await w.lines())).toEqual(["unknown m"]);
+  });
+
+  it("gives a role whose runtime reports no usage one unknown row with its runtime", async () => {
+    const without = (_id: string, { transcripts: _transcripts, ...rest }: AgentRuntime): AgentRuntime => rest;
+    const w = await twoWorld(TWO, (id, real) => (id === "second" ? without(id, real) : real));
+    await w.session(w.manager, "m", [by("m", [1, 1, 1])]);
+    await w.session(w.worker("o/r/2"), "w", [by("m", [1, 1, 1])]);
+    expect(table(await w.lines()).filter((l) => l.startsWith("| Worker |"))).toEqual(["| Worker | second | unknown | unknown | unknown | unknown | unknown | unknown | unknown |"]);
+    // Every role unknown: only the role table.
+    const none = await twoWorld(TWO, without);
+    await none.session(none.manager, "m", [by("m", [1, 1, 1])]);
+    expect((await none.lines()).join("\n")).not.toContain("By runtime and model:");
+  });
+
+  it("is left out when nothing was spent in either period", async () => {
+    const w = await twoWorld();
+    await w.session(w.manager, "m", [by("m", [1, 1, 1], BEFORE - 1)]);
+    const lines = await w.lines();
+    expect(lines).not.toContain("By runtime and model:");
+    expect(lines.at(-1)).toMatch(/^Spent by workers/);
   });
 });
