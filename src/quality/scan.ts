@@ -354,8 +354,7 @@ async function runTool(tool: ScannerName, ctx: ToolContext): Promise<ToolRun> {
       if (output.failed.length > 0) return { tool, status: "error", detail: semgrepFailure(output.failed), findings: [] };
       // A finding is dropped only when its file's changed lines are known and it is on none of them.
       const findings = output.findings.filter((f) => f.line === undefined || !known.has(f.file) || !lines.has(f.file) || touches(lines, f.file, f.line));
-      const partly = output.partial.length > 0 ? `; read only in part, past a syntax semgrep does not know: ${listed(output.partial)}` : "";
-      return { tool, status: "ran", detail: `${findings.length} finding${findings.length === 1 ? "" : "s"}${partly}`, findings };
+      return { tool, status: "ran", detail: `${findings.length} finding${findings.length === 1 ? "" : "s"}`, findings };
     }
   }
 }
@@ -485,7 +484,7 @@ const semgrepSchema = z.looseObject({
 
 /** A file or the run semgrep could not scan, and why. */
 export interface SemgrepFailure {
-  /** The file, or "its rules" for an error that stops the whole run. */
+  /** The file, "its rules" for an error that stops the whole run, or "a file it does not name". */
   target: string;
   /** semgrep's error type, such as Timeout, OutOfMemory or Syntax error. */
   kind: string;
@@ -499,47 +498,58 @@ export interface SemgrepOutput {
   findings: ScanFinding[];
   /** What semgrep could not scan: the gate fails on any of these. */
   failed: SemgrepFailure[];
-  /** Files semgrep scanned except for a part it could not parse, as `file:line`. */
-  partial: string[];
 }
 
 /**
  * semgrep's JSON; ERROR is high, WARNING medium, INFO low, and its newer
- * labels map as named. A PartialParsing warning means semgrep skipped a part
- * of the file it could not parse and ran its rules on the rest: the file is
- * listed in `partial`, and the scan still counts. Any other error that names
- * a file (a rule that ran out of time or memory, a file it could not parse at
- * all) goes in `failed`, as does an error that stops the whole run.
+ * labels map as named. A PartialParsing warning means semgrep could not parse
+ * a part of the file and ran its rules on the rest: the scan still counts, and
+ * the file gets one high `partial-parse` finding. That finding has no line, so
+ * the filter on changed lines keeps it: the places semgrep reports are not all
+ * it missed, and code on one line can put the error on another. Any other
+ * error that names a file (a rule that ran out of time or memory, a file it
+ * could not parse at all) goes in `failed`, as do a partial parse of a file it
+ * does not name and an error that stops the whole run.
  */
 export function parseSemgrep(stdout: string): SemgrepOutput {
   const data = semgrepSchema.parse(JSON.parse(stdout));
   const failed: SemgrepFailure[] = [];
-  const partial = new Set<string>();
+  const partial = new Map<string, number[]>();
   for (const e of data.errors) {
     const kind = (Array.isArray(e.type) ? e.type[0] : e.type) ?? "error";
-    if (e.path !== undefined && kind === "PartialParsing" && e.level?.toLowerCase() !== "error") {
-      const line = Array.isArray(e.type) ? partialLine(e.type[1]) : undefined;
-      partial.add(line === undefined ? e.path : `${e.path}:${line}`);
+    const atError = e.level?.toLowerCase() === "error";
+    if (e.path && kind === "PartialParsing" && !atError) {
+      partial.set(e.path, [...(partial.get(e.path) ?? []), ...(Array.isArray(e.type) ? partialLines(e.type[1]) : [])]);
       continue;
     }
-    if (e.path === undefined && e.level?.toLowerCase() !== "error") continue;
+    if (e.path === undefined && kind !== "PartialParsing" && !atError) continue;
     const message = e.message === undefined ? undefined : firstLine(e.message);
-    failed.push({ target: e.path ?? "its rules", kind, ...(e.rule_id !== undefined && { rule: e.rule_id }), ...(message !== undefined && message !== "" && { message }) });
+    failed.push({ target: e.path || (kind === "PartialParsing" ? NO_FILE : "its rules"), kind, ...(e.rule_id !== undefined && { rule: e.rule_id }), ...(message !== undefined && message !== "" && { message }) });
   }
-  const findings = data.results.map((r) => ({
+  const findings: ScanFinding[] = data.results.map((r) => ({
     tool: "semgrep",
     rule: r.check_id,
     severity: semgrepSeverity(r.extra.severity),
     file: r.path,
     line: r.start.line,
     message: firstLine(r.extra.message ?? r.check_id),
-  })) satisfies ScanFinding[];
-  return { findings, failed, partial: [...partial] };
+  }));
+  for (const [file, lines] of partial) findings.push({ tool: "semgrep", rule: "partial-parse", severity: "high", file, message: partialMessage(lines) });
+  return { findings, failed };
 }
 
-function partialLine(places: unknown): number | undefined {
+const NO_FILE = "a file it does not name";
+
+/** The lines a PartialParsing error names; none when its places do not read. */
+function partialLines(places: unknown): number[] {
   const parsed = z.array(z.looseObject({ start: z.looseObject({ line: z.number() }) })).safeParse(places);
-  return parsed.success ? parsed.data[0]?.start.line : undefined;
+  return parsed.success ? parsed.data.map((p) => p.start.line) : [];
+}
+
+function partialMessage(lines: readonly number[]): string {
+  const at = [...new Set(lines)].sort((a, b) => a - b).map(String);
+  const where = at.length === 0 ? "a part of this file" : `this file at line${at.length === 1 ? "" : "s"} ${listed(at)}`;
+  return `semgrep could not parse ${where}, and may have missed code anywhere in the file, not only there: read all the PR's changes to it for what the scan would have caught`;
 }
 
 /** The detail for a semgrep run that could not scan something: what, why, and what to do. */
@@ -550,7 +560,7 @@ function semgrepFailure(failed: readonly SemgrepFailure[]): string {
   const todo: string[] = [];
   if (failed.some((f) => OUT_OF_RESOURCES.has(f.kind))) todo.push(BUSY_MACHINE);
   const other = failed.find((f) => !OUT_OF_RESOURCES.has(f.kind));
-  if (other !== undefined) todo.push(`run semgrep by hand${other.target === "its rules" ? "" : ` on ${other.target}`}, with the config qualityGate.semgrepConfig names, to see the whole error`);
+  if (other !== undefined) todo.push(`run semgrep by hand${other.target === "its rules" || other.target === NO_FILE ? "" : ` on ${other.target}`}, with the config qualityGate.semgrepConfig names, to see the whole error`);
   return `it could not scan ${what}; ${todo.join("; ")}`;
 }
 

@@ -163,12 +163,34 @@ describe("scanner output", () => {
     expect(parseSemgrep(errors).failed.map((f) => f.target)).toEqual(["src/b.ts", "its rules"]);
   });
 
-  it("counts a file semgrep read only in part as scanned, and names the line it skipped", () => {
-    const out = parseSemgrep(JSON.stringify({ results: [], errors: [SEMGREP_PARTIAL] }));
-    expect(out.failed).toEqual([]);
-    expect(out.partial).toEqual(["test/playbooks.test.ts:580"]);
-    // The same error at level error is a file semgrep could not scan.
-    expect(parseSemgrep(JSON.stringify({ results: [], errors: [{ ...SEMGREP_PARTIAL, level: "error" }] })).failed.map((f) => f.target)).toEqual(["test/playbooks.test.ts"]);
+  it("makes a file semgrep read only in part one high finding, whatever number of places and errors it has", () => {
+    const place = (line: number) => ({ path: "test/playbooks.test.ts", start: { line, col: 1 }, end: { line, col: 2 } });
+    const partial = (...lines: number[]) => ({ ...SEMGREP_PARTIAL, type: ["PartialParsing", lines.map(place)] });
+    const parse = (...errors: unknown[]) => parseSemgrep(JSON.stringify({ results: [], errors }));
+    const finding = (at: string) => ({
+      tool: "semgrep",
+      rule: "partial-parse",
+      severity: "high",
+      file: "test/playbooks.test.ts",
+      message: `semgrep could not parse ${at}, and may have missed code anywhere in the file, not only there: read all the PR's changes to it for what the scan would have caught`,
+    });
+    expect(parse(SEMGREP_PARTIAL)).toEqual({ failed: [], findings: [finding("this file at line 580")] });
+    expect(parse(partial(9, 2), partial(9, 5))).toEqual({ failed: [], findings: [finding("this file at lines 2, 5, 9")] });
+    expect(parse(partial(1, 2, 3, 4, 5)).findings).toEqual([finding("this file at lines 1, 2, 3 and 2 more")]);
+    // Places it cannot read still leave the finding.
+    expect(parse({ ...SEMGREP_PARTIAL, type: ["PartialParsing", "?"] }).findings).toEqual([finding("a part of this file")]);
+    expect(parse(SEMGREP_PARTIAL, { ...SEMGREP_PARTIAL, path: "src/b.ts" }).findings.map((f) => f.file)).toEqual(["test/playbooks.test.ts", "src/b.ts"]);
+  });
+
+  it("fails on a partial parse at level error, or of a file semgrep does not name", () => {
+    const failedOn = (error: object) => {
+      const out = parseSemgrep(JSON.stringify({ results: [], errors: [error] }));
+      expect(out.findings).toEqual([]);
+      return out.failed.map((f) => f.target);
+    };
+    expect(failedOn({ ...SEMGREP_PARTIAL, level: "error" })).toEqual(["test/playbooks.test.ts"]);
+    expect(failedOn({ ...SEMGREP_PARTIAL, path: undefined })).toEqual(["a file it does not name"]);
+    expect(failedOn({ ...SEMGREP_PARTIAL, path: "" })).toEqual(["a file it does not name"]);
   });
 
   it("fails on a rule that ran out of time or memory, and says which rule", () => {
@@ -341,14 +363,28 @@ describe("klyro check scan", () => {
     });
   });
 
-  it("passes a scan semgrep read only in part and says so; fails one where a rule ran out of time, with what to do", async () => {
+  it("runs with a high finding on a file read only in part, and needs it settled; fails where a rule ran out of time, with what to do", async () => {
     const semgrepOn = async (stdout: string) => {
       const { run } = scanRunner(["test/playbooks.test.ts", "test/admin.test.ts"], { semgrep: (args) => (args[0] === "--version" ? {} : { stdout }) });
       return (await runScan({ run, worktree: fakeWorktree(run), checked: fakeChecked(run), semgrepConfig: "p/default", now: 0 })).tools.find((t) => t.tool === "semgrep");
     };
-    expect(await semgrepOn(JSON.stringify({ results: [], errors: [SEMGREP_PARTIAL] }))).toMatchObject({
-      status: "ran",
-      detail: "0 findings; read only in part, past a syntax semgrep does not know: test/playbooks.test.ts:580",
+    // The diff changes no line of the file the error names: the finding stays all the same.
+    const partial = await semgrepOn(JSON.stringify({ results: [], errors: [SEMGREP_PARTIAL] }));
+    expect(partial).toMatchObject({ status: "ran", detail: "1 finding", findings: [{ rule: "partial-parse", severity: "high", file: "test/playbooks.test.ts" }] });
+    if (partial === undefined) throw new Error("semgrep did not run");
+    const security = (...entries: unknown[]) => settle({ kind: "security", file: findings(entries), scan: scan([partial]), requiredScanners: ["semgrep"], history: [] });
+    expect(security()).toMatchObject({
+      state: "failure",
+      problems: ["high semgrep partial-parse at test/playbooks.test.ts is not settled; fix it and scan again, or record it with a disposition"],
+    });
+    const entry = { id: "S1", source: "scanner", tool: "semgrep", rule: "partial-parse", severity: "high", file: "test/playbooks.test.ts", title: "Read only in part" };
+    expect(security({ ...entry, disposition: { kind: "declined", reason: "Read every change to the file: only test assertions, nothing for the scan to catch." } }).state).toBe("success");
+    expect(security({ ...entry, file: "test/admin.test.ts", disposition: { kind: "declined", reason: "Read every change to the file: only test assertions." } }).state).toBe("failure");
+
+    expect(await semgrepOn(JSON.stringify({ results: [], errors: [{ ...SEMGREP_PARTIAL, path: undefined }] }))).toMatchObject({
+      status: "error",
+      detail: expect.stringContaining("it could not scan a file it does not name (Syntax error at line test/playbooks.test.ts:580)"),
+      findings: [],
     });
     expect(await semgrepOn(JSON.stringify({ results: [], errors: [SEMGREP_PARTIAL, SEMGREP_TIMEOUT] }))).toMatchObject({
       status: "error",
