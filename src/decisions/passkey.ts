@@ -355,7 +355,7 @@ type Issued =
   | { readonly kind: "ruling" | "ruling-retire"; readonly expires: number; readonly content: string; readonly nonce: string }
   | { readonly kind: "batch"; readonly expires: number; readonly list: readonly BatchEntry[]; readonly nonce: string };
 
-/** A registration challenge a caller can name: `code` was issued with `codeTaken`, `replacement` with `replace`. */
+/** A registration challenge a caller can name: `code` was issued with `codeTaken`, `replacement` with `replace`. A plain one, issued with neither, has no name, so a restricted registration never takes it. */
 export type RegistrationChallenge = "code" | "replacement";
 
 /** A public key that signs on one page. */
@@ -485,7 +485,9 @@ export class Signer {
    * Registers a passkey with options this signer issued. Returns its id,
    * whether its options were issued after an enrollment code was taken, and,
    * after a replacement, the id of the local passkey it replaced. With `only`,
-   * a challenge of any other kind is refused before anything is checked or saved.
+   * any challenge it does not name, a plain first registration's included, is
+   * refused before the response is verified or anything is saved. The challenge
+   * is used up either way.
    */
   async register(
     response: RegistrationResponseJSON,
