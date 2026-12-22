@@ -43,8 +43,9 @@ const FAILED_CONCLUSIONS = new Set(["ACTION_REQUIRED", "CANCELLED", "FAILURE", "
  * that a cancelled check run that another run took over does not fail the
  * head:
  *
- * - a newer check run of the same job on the head: the same name, App,
- *   workflow and event (a second `pull_request_target` run on one head cancels
+ * - a newer check run of the same job on the head that passed or still runs:
+ *   the same name, App, workflow and event, and not a skipped or neutral run,
+ *   which checked nothing (a second `pull_request_target` run on one head cancels
  *   the first, and the rollup lists both), or
  * - a `pull_request_target` run with a bot's review on the head submitted
  *   after it was cancelled: a review command cancels the review a push
@@ -93,11 +94,16 @@ export function rollupChecks(rollup: GqlRollup | null | undefined, botReviewsAtH
 function superseded(run: GqlRollupContext, nodes: readonly GqlRollupContext[], botReviewsAtHead: readonly string[]): boolean {
   const started = Date.parse(run.startedAt ?? "");
   const newerRun =
-    !Number.isNaN(started) && nodes.some((other) => other !== run && sameJob(other, run) && Date.parse(other.startedAt ?? "") > started);
+    !Number.isNaN(started) && nodes.some((other) => other !== run && sameJob(other, run) && checksHead(other) && Date.parse(other.startedAt ?? "") > started);
   if (newerRun) return true;
   if (run.checkSuite?.workflowRun?.event !== "pull_request_target") return false;
   const ended = Date.parse(run.completedAt ?? "");
   return !Number.isNaN(ended) && botReviewsAtHead.some((at) => Date.parse(at) > ended);
+}
+
+/** Whether a run stands in for a cancelled one: it passed, or it still runs (then the head reads as pending). */
+function checksHead(run: GqlRollupContext): boolean {
+  return run.status !== "COMPLETED" || run.conclusion === "SUCCESS";
 }
 
 /** Job names repeat across workflows and Apps, so the name alone does not tell; an App not known never matches. */

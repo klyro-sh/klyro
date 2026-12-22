@@ -127,6 +127,10 @@ function toPull(node: GqlPull): LinkedPull {
   );
   const lastChangesReview = newestChangesReview(reviews);
   const reviewThreads = threadsOf(node, new Set(reviews.map((r) => r?.author?.login.toLowerCase() ?? "")));
+  // Checks on another commit than the head say nothing about the head.
+  // A cancelled run another run took over does not fail the head (src/github/rollup.ts).
+  const rollup = head?.oid === node.headRefOid ? head.statusCheckRollup : undefined;
+  const checks = head?.oid === node.headRefOid ? rollupChecks(rollup, botReviewTimesAt(reviews, node.headRefOid)) : "pending";
   return {
     ref: changeFromParts(refFromNameWithOwner(node.repository.nameWithOwner, node.number)),
     url: node.url,
@@ -134,9 +138,8 @@ function toPull(node: GqlPull): LinkedPull {
     draft: node.isDraft,
     headSha: node.headRefOid,
     headRef: node.headRefName,
-    // Checks on another commit than the head say nothing about the head.
-    // A cancelled run another run took over does not fail the head (src/github/rollup.ts).
-    checks: head?.oid === node.headRefOid ? rollupChecks(head.statusCheckRollup, botReviewTimesAt(reviews, node.headRefOid)) : "pending",
+    checks,
+    ...(checks === "success" && rollup?.state === "FAILURE" ? { cancelledRunSetAside: true as const } : {}),
     mergeState: oneOf(MERGE_STATES, node.mergeStateStatus.toLowerCase(), "unknown"),
     reviewDecision: oneOf(REVIEW_DECISIONS, node.reviewDecision?.toLowerCase(), "none"),
     approvedAtHead:

@@ -1304,6 +1304,16 @@ describe("clerk", () => {
     }
   });
 
+  it("holds an unstable head whose checks GitHub itself calls green: no cancelled run explains it", async () => {
+    const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
+    w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "SUCCESS", mergeStateStatus: "UNSTABLE", reviews: [{ state: "APPROVED", oid: HEAD }] });
+    for (let i = 0; i < 2; i += 1) {
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+    }
+    expect(w.gh.merges).toEqual([]);
+  });
+
   describe("quality gate", () => {
     const pass = (sha: string, creator = "owner") =>
       ["klyro/security", "klyro/review", "klyro/proof"].map((context) => ({ repo: "o/r", sha, context, state: "success", creator }));

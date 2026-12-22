@@ -53,6 +53,15 @@ describe("rollupChecks", () => {
     expect(rollupChecks(rollup("FAILURE", [cancelled, run("build", "SUCCESS", at, "push")]), [])).toBe("failure");
   });
 
+  it("refuses: a newer run that was skipped or neutral did not take over", () => {
+    const cancelled = run("build", "CANCELLED", "2026-12-13T10:00:00Z");
+    for (const conclusion of ["SKIPPED", "NEUTRAL"]) {
+      expect(rollupChecks(rollup("FAILURE", [cancelled, run("build", conclusion, "2026-12-13T10:01:00Z")]), []), conclusion).toBe("failure");
+    }
+    // One that passed after both still did.
+    expect(rollupChecks(rollup("FAILURE", [cancelled, run("build", "SKIPPED", "2026-12-13T10:01:00Z"), run("build", "SUCCESS", "2026-12-13T10:02:00Z")]), [])).toBe("success");
+  });
+
   it("refuses: a failure the contexts read do not explain stays a failure", () => {
     const superseded = [run("AI review", "CANCELLED", "2026-12-13T10:00:00Z"), run("AI review", "SUCCESS", "2026-12-13T10:01:00Z")];
     expect(rollupChecks(rollup("FAILURE", []), [])).toBe("failure");
