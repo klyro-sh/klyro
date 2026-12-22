@@ -1,0 +1,201 @@
+import { realpath, stat } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { withoutFrontmatter } from "./agent-frontmatter.js";
+import type { KlyroConfig } from "./config.js";
+import type { Runner } from "./exec.js";
+import { type Env, resolvePaths } from "./paths.js";
+import { isInside } from "./plugin/helper-guard.js";
+import { Refusal } from "./refusal.js";
+import { additionsBlock, agentOverrides, type AgentFile, readAgents } from "./roles.js";
+import { buildHelperPlugin, HELPER_PLUGIN_PREFIX, rolePluginRoot } from "./runtimes/claude-code/plugin.js";
+import { type AskResult, INHERITED_ENV_PREFIXES, type KnownRuntime, resolveRuntime, type RuntimeCapability } from "./runtimes/index.js";
+import { SAFE_NAME } from "./sessions/activity.js";
+import type { SessionRecord } from "./sessions/registry.js";
+import { settingsFile } from "./sessions/sandbox.js";
+
+/**
+ * Running a helper agent as its own process (SPEC "Helper agents on another
+ * runtime"), behind `klyro helper`. The caller is a session, so nothing it
+ * sets is trusted: its role, folder and settings file come from Klyro's
+ * registry, and every check here runs before any process starts.
+ */
+
+/** The most bytes a helper's prompt may hold, in UTF-8. */
+export const MAX_HELPER_PROMPT_BYTES = 100_000;
+const HELPER_TIMEOUT_MS = 30 * 60_000;
+/** The tools of a read-only helper; one that names any other stays in its session. */
+const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(["Read", "Grep", "Glob"]);
+/** What a runtime needs to keep a helper to its tools and its folder. */
+const HELPER_CAPABILITIES: readonly RuntimeCapability[] = ["tool-limits", "file-deny-rules", "pre-tool-hook"];
+
+export interface HelperDeps {
+  readonly run: Runner;
+  readonly config: KlyroConfig;
+  /** The caller's environment. */
+  readonly env: Env;
+  /** The real home folder, never the caller's `HOME`. */
+  readonly home: string;
+  readonly stateDir: string;
+  readonly configDir: string;
+  /** The shipped plugin, for the helper's file. */
+  readonly pluginDir: string;
+  /** The CLI and the Node that the `guard-helper` hook runs. */
+  readonly bin: string;
+  readonly node: string;
+  /** The folder the caller is in. */
+  readonly cwd: () => string;
+  readonly sessions: { get(name: string): Promise<SessionRecord | undefined> };
+  readonly signal: AbortSignal;
+  /** Defaults to `resolveRuntime`. */
+  readonly resolve?: (config: KlyroConfig, id: string) => KnownRuntime;
+  /** Defaults to `buildHelperPlugin`. */
+  readonly buildPlugin?: () => Promise<string>;
+}
+
+export interface HelperRequest {
+  /** The helper agent's name, such as `klyro-brief-reviewer`. */
+  readonly name: string;
+  /** The runtime id it runs on. */
+  readonly runtime: string;
+  readonly prompt: string;
+}
+
+/** The calling session, as Klyro's registry knows it, with its settings file's real path. */
+export interface CallingSession {
+  readonly record: SessionRecord;
+  readonly settingsFile: string;
+}
+
+/**
+ * Klyro's state and config folders, when the caller's environment names the
+ * default ones under the real `home`; otherwise a refusal that names the
+ * variable. A caller could else point the command at a forged registry.
+ */
+export function helperPaths(env: Env, home: string): { readonly stateDir: string; readonly configDir: string } {
+  const refuse = (name: string, expected: string) => new Refusal(`${name} must be ${expected} for klyro helper, which trusts only Klyro's default folders`);
+  if (env.HOME === undefined || resolve(env.HOME) !== resolve(home)) throw refuse("HOME", resolve(home));
+  const stateDir = join(resolve(home), ".local", "state", "klyro");
+  const configDir = join(resolve(home), ".config", "klyro");
+  // resolvePaths ignores a relative or empty value, so the variable that decided is the first absolute one.
+  const paths = resolvePaths(env, home);
+  if (resolve(paths.stateDir) !== stateDir) throw env.KLYRO_STATE_DIR?.startsWith("/") ? refuse("KLYRO_STATE_DIR", stateDir) : refuse("XDG_STATE_HOME", dirname(stateDir));
+  if (resolve(paths.configDir) !== configDir) throw env.KLYRO_CONFIG_DIR?.startsWith("/") ? refuse("KLYRO_CONFIG_DIR", configDir) : refuse("XDG_CONFIG_HOME", dirname(configDir));
+  return { stateDir, configDir };
+}
+
+/** The session that calls, checked in Klyro's registry; `name` is the helper, for the refusals. */
+export async function callingSession(deps: Pick<HelperDeps, "env" | "sessions" | "stateDir" | "cwd">, name: string): Promise<CallingSession> {
+  const refuse = (reason: string) => new Refusal(`${name} did not run: ${reason}`);
+  const session = deps.env.KLYRO_SESSION;
+  if (session === undefined || session === "") throw refuse("KLYRO_SESSION is not set; only a Klyro session can run a helper");
+  if (!SAFE_NAME.test(session)) throw refuse(`KLYRO_SESSION is not a session name: ${session}`);
+  const record = await deps.sessions.get(session);
+  if (record === undefined) throw refuse(`KLYRO_SESSION names ${session}, which is not a session Klyro started`);
+  const settings = await realOrUndefined(settingsFile(deps.stateDir, record.name));
+  if (settings === undefined || !(await isFile(settings))) throw refuse(`the session ${session} has no settings file`);
+  const sessionsDir = await realOrUndefined(join(deps.stateDir, "sessions"));
+  if (sessionsDir === undefined || !isInside(sessionsDir, settings)) throw refuse(`the settings file of the session ${session} is outside Klyro's sessions folder`);
+  const folder = await realOrUndefined(record.cwd);
+  const here = await realOrUndefined(deps.cwd());
+  if (folder === undefined || here === undefined || !isInside(folder, here)) throw refuse(`this command does not run in the folder of the session ${session} (${record.cwd})`);
+  return { record, settingsFile: settings };
+}
+
+/**
+ * Runs one read-only helper to its reply, on the runtime asked for and on no
+ * other. Throws a refusal, with nothing started, when a check fails; a run
+ * that failed is the result's `error`.
+ */
+export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): Promise<AskResult> {
+  const { name, prompt } = request;
+  const refuse = (reason: string) => new Refusal(`${name} did not run: ${reason}`);
+  const agent = (await readAgents(deps.pluginDir)).find((a) => a.name === name);
+  if (agent === undefined) throw refuse("it is not a helper agent Klyro ships");
+  const tools = readOnlyTools(agent);
+  if (typeof tools === "string") throw refuse(tools);
+
+  const { record, settingsFile: settings } = await callingSession(deps, name);
+  let runtime: KnownRuntime;
+  try {
+    runtime = (deps.resolve ?? resolveRuntime)(deps.config, request.runtime);
+  } catch (error) {
+    throw refuse(`the runtime ${request.runtime} is not configured (${(error as Error).message})`);
+  }
+  // A worker's helper is held to the worker's level, whatever sessions.sandbox says.
+  const needs = [...HELPER_CAPABILITIES, ...(record.role === "worker" ? (["os-sandbox"] as const) : [])];
+  const missing = [...(runtime.runHelper === undefined ? ["runHelper"] : []), ...needs.filter((c) => !runtime.capabilities.has(c))];
+  if (runtime.runHelper === undefined || missing.length > 0) throw refuse(`the runtime ${request.runtime} lacks ${missing.join(", ")}`);
+  for (const [what, path] of [["Klyro's CLI", deps.bin], ["Node", deps.node]] as const) {
+    if (!(await isFile(path))) throw refuse(`${what} is not at ${path}, so its read guard could not start`);
+  }
+  if (prompt.trim() === "") throw refuse("the prompt is empty");
+  if (Buffer.byteLength(prompt, "utf8") > MAX_HELPER_PROMPT_BYTES) throw refuse(`the prompt is over ${MAX_HELPER_PROMPT_BYTES} bytes`);
+
+  const override = (await agentOverrides(deps.config, deps.configDir, [agent])).get(name);
+  const text = withoutFrontmatter(agent.text).trim();
+  return runtime.runHelper(deps.run, {
+    system: override?.additions !== undefined ? `${text}\n\n${additionsBlock(name, override.additions)}` : text,
+    prompt,
+    model: override?.model ?? agent.model ?? null,
+    tools,
+    settingsFile: settings,
+    pluginDir: await helperPlugin(deps, refuse),
+    cwd: record.cwd,
+    env: helperEnv(deps, record),
+    timeoutMs: HELPER_TIMEOUT_MS,
+    signal: deps.signal,
+  });
+}
+
+/** The helper's tools, or why it may not run as its own process. */
+function readOnlyTools(agent: AgentFile): readonly string[] | string {
+  if (agent.tools === undefined) return "its file names no tools";
+  const tools = agent.tools.split(",").map((t) => t.trim());
+  if (tools.includes("")) return `its tools line has an empty name: ${agent.tools}`;
+  const other = tools.filter((t) => !READ_ONLY_TOOLS.has(t));
+  return other.length > 0 ? `only a helper with Read, Grep and Glob runs as its own process, and it has ${other.join(", ")}` : tools;
+}
+
+/** The real path of the helper plugin, which must be one Klyro generated. */
+async function helperPlugin(deps: HelperDeps, refuse: (reason: string) => Refusal): Promise<string> {
+  const { stateDir, bin, node } = deps;
+  const built = await (deps.buildPlugin ?? (() => buildHelperPlugin({ stateDir, bin, node })))();
+  const dir = await realOrUndefined(built);
+  const root = await realOrUndefined(rolePluginRoot(stateDir));
+  if (dir === undefined || root === undefined || dirname(dir) !== root || !basename(dir).startsWith(HELPER_PLUGIN_PREFIX) || !(await stat(dir)).isDirectory()) {
+    throw refuse(`the helper plugin ${built} is not a generated folder in ${rolePluginRoot(stateDir)}`);
+  }
+  return dir;
+}
+
+/** Variables that would change the helper, its hook or where they read Klyro's state; each one Klyro needs is set again. */
+const DROPPED: ReadonlySet<string> = new Set(["COMPOSE_PROJECT_NAME", "TMPDIR", "NODE_OPTIONS", "XDG_STATE_HOME", "XDG_CONFIG_HOME"]);
+const DROPPED_PREFIXES: readonly string[] = [...INHERITED_ENV_PREFIXES, "KLYRO_", "LD_", "DYLD_"];
+
+/** The caller's environment without what could steer the helper, and the session's own variables from its record. */
+function helperEnv(deps: HelperDeps, record: SessionRecord): Record<string, string> {
+  const kept: Record<string, string> = {};
+  for (const [key, value] of Object.entries(deps.env)) {
+    if (value !== undefined && !DROPPED.has(key) && !DROPPED_PREFIXES.some((prefix) => key.startsWith(prefix))) kept[key] = value;
+  }
+  return {
+    ...kept,
+    HOME: deps.home,
+    KLYRO_SESSION: record.name,
+    KLYRO_ROLE: record.role,
+    KLYRO_REF: record.ref,
+    KLYRO_ROOT: record.cwd,
+    ...(record.track !== undefined ? { KLYRO_TRACK: record.track } : {}),
+    KLYRO_NODE: deps.node,
+    KLYRO_STATE_DIR: deps.stateDir,
+    KLYRO_CONFIG_DIR: deps.configDir,
+  };
+}
+
+async function realOrUndefined(path: string): Promise<string | undefined> {
+  return realpath(path).catch(() => undefined);
+}
+
+async function isFile(path: string): Promise<boolean> {
+  return stat(path).then((s) => s.isFile(), () => false);
+}
