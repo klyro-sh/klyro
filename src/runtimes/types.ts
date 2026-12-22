@@ -42,7 +42,7 @@ export interface RuntimeCatalog {
 }
 
 /** One configured runtime: a kind under an id, with its settings resolved. */
-export interface AgentRuntime extends RuntimeCommandLines {
+export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
   /** The id config names it by, such as `claude-code`. */
   readonly id: string;
   readonly kind: RuntimeKind;
@@ -315,4 +315,34 @@ export interface RuntimeDelivery {
     input: () => Promise<DeliveryInput>,
     options: { readonly inUse: readonly string[]; readonly now: number },
   ): Promise<{ pluginDir: string | null }>;
+}
+
+// Probe (klyro-sh/klyro#263): whether the CLI is installed, new enough and signed in, and the MCP client hookup.
+
+/** Runs a program with its output captured, without a shell; code 127 means it was not found. Doctor's `Runner` and the wizard's `run` both fit it. */
+export type ProbeRun = (program: string, args: readonly string[], options?: { readonly timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>;
+
+/** What a probe read from the runtime's CLI: only parsed values, never the CLI's own text. */
+export interface RuntimeProbe {
+  readonly installed: boolean;
+  /** The parsed `x.y.z`, such as `2.1.350`; null when it cannot be parsed. */
+  readonly version: string | null;
+  /** The version Klyro needs, such as `2.1.314 or newer`; null when it needs none. */
+  readonly requirement: string | null;
+  /** Null when the version cannot be read. */
+  readonly versionOk: boolean | null;
+  /** Null when the CLI cannot say. */
+  readonly signedIn: boolean | null;
+}
+
+/** The probe members every runtime has (klyro-sh/klyro#263). */
+export interface RuntimeReadiness {
+  /** Where to get it, for a runtime that is not installed. */
+  readonly installHint: string;
+  /** What follows `command` to sign in, run on the owner's terminal. */
+  readonly signInArgs: readonly string[];
+  /** Reads whether the CLI is installed, new enough and signed in. Never throws on what the CLI prints. */
+  probe(run: ProbeRun): Promise<RuntimeProbe>;
+  /** Only on a runtime that is an MCP client: the argv that connects it to the MCP server `server` starts. */
+  mcpAddArgv?(server: readonly string[]): readonly string[];
 }
