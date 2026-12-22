@@ -1169,17 +1169,7 @@ export class TrackRun {
 
     const dropSettle = (keepBlocked = false) => {
       if (this.state.readySince[key]?.head === pull.headSha) {
-        const reason = !approved
-          ? "not approved"
-          : !green
-            ? `checks ${pull.checks}`
-            : pull.conflicting || pull.mergeState === "dirty"
-              ? "conflicts"
-              : gateGaps.length > 0
-                ? "quality gate not passed"
-                : scenario.state === "missing"
-                  ? "scenario not passed"
-                  : `merge state ${pull.mergeState}`;
+        const reason = notReadyReason(pull, { approved, green, gateGaps, scenario });
         this.report.notes.push(`${pr}: no longer ready (${reason}); its settle time starts over`);
       }
       return this.notReady(key, keepBlocked);
@@ -1946,6 +1936,19 @@ type ScenarioCheck =
 
 function letsMerge(scenario: ScenarioCheck): boolean {
   return scenario.state === "passed" || scenario.state === "not-needed";
+}
+
+/** Why a PR is not ready to merge, for the clerk's log: the first of its merge conditions that does not hold. */
+function notReadyReason(
+  pull: Pick<LinkedPull, "checks" | "conflicting" | "mergeState">,
+  met: { readonly approved: boolean; readonly green: boolean; readonly gateGaps: readonly string[]; readonly scenario: ScenarioCheck },
+): string {
+  if (!met.approved) return "not approved";
+  if (!met.green) return `checks ${pull.checks}`;
+  if (pull.conflicting || pull.mergeState === "dirty") return "conflicts";
+  if (met.gateGaps.length > 0) return "quality gate not passed";
+  if (met.scenario.state === "missing") return "scenario not passed";
+  return `merge state ${pull.mergeState}`;
 }
 
 type WorkerCause = "worker-question" | "worker-waiting" | "worker-idle" | "worker-quiet" | "worker-stalled";
