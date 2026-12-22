@@ -6,7 +6,7 @@ import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, errorReason, failedQuestionPull, reviewStuckPull } from "../pipeline/clerk.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import type { EventBus } from "../events/bus.js";
-import type { Escalation, StallEntry } from "../pipeline/state.js";
+import type { Escalation, MergeHolds, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
 import { loginOf, severityOf, shown, type ReviewDetail } from "../github/review-panel.js";
@@ -868,9 +868,6 @@ function withRelated(board: TrackBoard, rows: readonly SessionRow[], pulls: Read
 
 /** The most of an owner's note a held reason shows. */
 const NOTE_MAX = 200;
-
-/** Each clerk hold by lowercased ticket ref: the PR and the merge question the clerk recorded for it. */
-type MergeHolds = ReadonlyMap<string, { readonly pr?: string; readonly question?: string }>;
 
 /** Where a held ticket's wait links, and the merge question that link opens, when it opens one. */
 interface MergeWait {

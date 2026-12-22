@@ -235,6 +235,19 @@ export type ReviewSeen = z.infer<typeof reviewSeenSchema>;
 
 export type ClerkState = z.infer<typeof stateSchema>;
 
+/** Each clerk hold by lowercased ticket ref: the open PR last read for the ticket and the merge question recorded on the hold. */
+export type MergeHolds = ReadonlyMap<string, { readonly pr?: string; readonly question?: string }>;
+
+/** What the Now page reads of the clerk's holds. */
+export function mergeHolds(state: Pick<ClerkState, "heldForMerge" | "tickets">): MergeHolds {
+  return new Map(
+    Object.entries(state.heldForMerge).map(([key, { question }]) => {
+      const pr = state.tickets[key]?.pull?.pr;
+      return [key.toLowerCase(), { ...(pr !== undefined ? { pr } : {}), ...(question !== undefined ? { question } : {}) }];
+    }),
+  );
+}
+
 /** Dedupe keys older than this are dropped, so the file stays small. */
 export const SENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 

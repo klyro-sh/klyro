@@ -34,7 +34,7 @@ import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
-import { type ClerkState, ClerkStateStore, emptyState, type StallEntry } from "../src/pipeline/state.js";
+import { type ClerkState, ClerkStateStore, emptyState, mergeHolds, type StallEntry } from "../src/pipeline/state.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
@@ -2820,6 +2820,22 @@ describe("clerk", () => {
         expect(await holdOf(w)).toEqual({ at: w.clock.now(), question: `${BASE}-2` });
       });
 
+      it("is recorded on a hold from an older clerk whose question the owner already answered Hold it", async () => {
+        const w = await heldWithQuestion();
+        await signedMerge(w, "hold");
+        await w.clerk().run();
+        const old = await w.state.read();
+        const at = old.heldForMerge[KEY]?.at ?? 0;
+        old.heldForMerge[KEY] = { at };
+        await w.state.write(old, w.clock.now());
+        await w.clerk(true).run();
+        expect(await holdOf(w)).toEqual({ at });
+        await w.clerk().run();
+        expect(await holdOf(w)).toEqual({ at, question: BASE });
+        // What the Now page reads of it.
+        expect(mergeHolds(await w.state.read())).toEqual(new Map([[KEY, { pr: "o/r#10", question: BASE }]]));
+      });
+
       it("is not written on a dry run", async () => {
         const w = await aboutToAsk();
         const before = (await w.state.read()).heldForMerge;
@@ -4234,6 +4250,13 @@ describe("ClerkStateStore", () => {
     await writeFile(join(dir, "clerk.json"), JSON.stringify({ version: 1, sent: { a: 1 }, approvals: { "o/r#9@h": 2 }, heldForMerge: { "o/r#4": 123 } }));
     const back = await new ClerkStateStore(join(dir, "clerk.json")).read();
     expect(back).toEqual({ ...emptyState(), sent: { a: 1 }, approvals: { "o/r#9@h": 2 }, heldForMerge: { "o/r#4": { at: 123 } } });
+  });
+
+  it("gives the Now page each hold's PR and question, and only what is recorded", () => {
+    const pull = { pr: "o/r#9", head: "h", approved: true, changesRequested: false };
+    const ticket = { track: "o/r#1", status: "held", closed: false, ciPending: false };
+    const state = { ...emptyState(), heldForMerge: { "O/r#4": { at: 1, question: "merge-4" }, "o/r#5": { at: 1 } }, tickets: { "O/r#4": { ...ticket, pull }, "o/r#5": ticket, "o/r#6": { ...ticket, pull } } };
+    expect(mergeHolds(state)).toEqual(new Map([["o/r#4", { pr: "o/r#9", question: "merge-4" }], ["o/r#5", {}]]));
   });
 
   it("round-trips a merge hold with its question, and starts over on a hold with an unknown key", async () => {

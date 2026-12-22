@@ -20,7 +20,7 @@ import { fetchReviewDetail } from "./github/review-panel.js";
 import { Clerk, type ClerkDeps } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
-import { ClerkStateStore, healthStalls } from "./pipeline/state.js";
+import { ClerkStateStore, healthStalls, mergeHolds } from "./pipeline/state.js";
 import { liveWaits, RunnerWaitsStore } from "./pipeline/waits.js";
 import { ciRunLinks } from "./pipeline/ci-runs.js";
 import { Workspaces } from "./sessions/git.js";
@@ -261,15 +261,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     escalations: async () => Object.values((await clerkStateStore(deps).read()).escalated),
     stalls: async () => healthStalls((await clerkStateStore(deps).read()).watchdog),
     waits: async () => liveWaits(await new RunnerWaitsStore({ stateDir: deps.paths.stateDir }).read(), Object.values((await clerkStateStore(deps).read()).watchdog)),
-    mergeHolds: async () => {
-      const state = await clerkStateStore(deps).read();
-      return new Map(
-        Object.entries(state.heldForMerge).map(([key, { question }]) => {
-          const pr = state.tickets[key]?.pull?.pr;
-          return [key.toLowerCase(), { ...(pr !== undefined ? { pr } : {}), ...(question !== undefined ? { question } : {}) }];
-        }),
-      );
-    },
+    mergeHolds: async () => mergeHolds(await clerkStateStore(deps).read()),
     openPulls: async () => {
       const state = await clerkStateStore(deps).read();
       const pulls = new Map<string, string>();

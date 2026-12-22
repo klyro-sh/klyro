@@ -1209,6 +1209,8 @@ export class TrackRun {
         this.act(`keep ${t} held: you answered ${decision.posted.id} with "${chosen}"`);
         if (!this.dry) await inbox.store.acted(decision.posted.id, chosen);
       } else if (ticket.status === "held") {
+        // A hold from before questions were recorded learns its own here, so the Now page knows the owner answered it.
+        if (decision.posted.id === base) await this.recordQuestion(t, base);
         return false;
       } else {
         // The owner set a held ticket back to review: ask again.
@@ -1567,6 +1569,15 @@ export class TrackRun {
     }
   }
 
+  /** Records a new merge question on a hold the clerk already has. */
+  private async recordQuestion(t: string, question: string): Promise<void> {
+    const hold = this.state.heldForMerge[t.toLowerCase()];
+    if (this.dry || hold === undefined || hold.question === question) return;
+    hold.question = question;
+    // Saved at once: a later run could not tell a suffixed id is the clerk's own.
+    await this.save();
+  }
+
   /** `question`: the merge question to record on the hold, only when the clerk can tell it is its own. */
   private async askOwner(ticket: Ticket, pull: LinkedPull, decisionId: string | undefined, files: FileChecks, question?: string): Promise<void> {
     const t = formatTicketRef(ticket.ref);
@@ -1582,13 +1593,8 @@ export class TrackRun {
         // ticket still in review clears the record on the next run.
         await this.deps.tracks.setStatus(ticket.ref, "held", { from: ["review"] });
       }
-    } else if (!this.dry && question !== undefined) {
-      const hold = this.state.heldForMerge[t.toLowerCase()];
-      if (hold !== undefined && hold.question !== question) {
-        hold.question = question;
-        // Saved at once: a later run could not tell a suffixed id is the clerk's own.
-        await this.save();
-      }
+    } else if (question !== undefined) {
+      await this.recordQuestion(t, question);
     }
     const why = this.holdReason(ticket, files);
     this.emit(mergeQuestionKey(pr, pull.headSha), {
