@@ -13,10 +13,11 @@ export type SkippedGate = (typeof SKIPPABLE_GATES)[number];
 /** What each record comment starts with; its event names the PR instead. */
 const PREFIX = "Klyro: ";
 
-/** What loosened the gate, the config's `gates` or the track's switch, and the value that skips it. A default skips nothing, so it never gets here. */
+/** What loosened the gate, the config's `gates` or the track's switch, and the value that skips it. A default skips nothing; should one get here, the text names neither. */
 function gateSource(gate: SkippedGate, source: GateSource): string {
   const value = gate === "autoMerge" ? "on" : "off";
-  return source === "gates" ? `\`gates.${gate}\` is ${value}.` : `the track's \`${gate}\` switch is ${value}.`;
+  if (source === "gates") return `\`gates.${gate}\` is ${value}.`;
+  return source === "track" ? `the track's \`${gate}\` switch is ${value}.` : `\`${gate}\` is ${value}.`;
 }
 
 /** The one line a merge that skipped `gate` leaves as a comment on its PR. */

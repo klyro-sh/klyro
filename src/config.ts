@@ -442,7 +442,7 @@ export async function loadConfig(file: string): Promise<LoadedConfig> {
   return { config: parseConfig(raw, file), raw, exists: true };
 }
 
-/** Reads `gates` afresh on each call. A config that cannot be read gives the defaults, so it never loosens a gate. */
+/** Reads `gates` afresh on each call. A config that cannot be read gives the defaults, so it never loosens a gate; `klyro doctor`'s config check fails with the reason. */
 export function gatesReader(file: string): () => Promise<KlyroConfig["gates"]> {
   return async () => {
     try {

@@ -44,6 +44,7 @@ import { SessionService, type SessionView } from "../src/sessions/service.js";
 import { briefHash, parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/brief.js";
 import { githubParts, parseGitHubRef } from "../src/github/refs.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef, ticketRepo } from "../src/refs.js";
+import { mergeRecordLine, unsignedAnswerDetail } from "../src/gates.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
 import { depLine, depLines, isDependencyFact, packageJsonPatch, shownDependencies } from "./dependency-fixtures.js";
@@ -74,6 +75,40 @@ const naming = (ref: string, ...files: string[]) => {
 };
 
 /** A track o/r#1 with tickets o/r#2..; the labels Klyro needs already exist. */
+/** The CLI over a fake GitHub that has Klyro's labels, and folders of its own. An error comes back as its message. */
+async function cliWorld(run: NonNullable<Parameters<typeof buildProgram>[0]>["run"]) {
+  const gh = new FakeGitHub();
+  gh.repoLabels.set("o/r", new Set(["new", "ready", "working", "review", "held", "done", "track"].map((name) => `klyro:${name}`)));
+  const paths = await tempPaths();
+  const clock = new FakeClock();
+  const klyro = async (...args: string[]) => {
+    let output = "";
+    let failed = 0;
+    const program = buildProgram({
+      env: { GITHUB_TOKEN: "t" },
+      paths,
+      clock,
+      run,
+      out: (t: string) => {
+        output += t;
+      },
+      fail: () => {
+        failed += 1;
+      },
+      interactive: async () => 0,
+      github: { fetch: gh.fetch, throttle: false },
+    });
+    program.exitOverride();
+    try {
+      await program.parseAsync(["node", "klyro", ...args]);
+    } catch (error) {
+      return { output, failed: failed + 1, error: (error as Error).message };
+    }
+    return { output, failed, error: undefined };
+  };
+  return { gh, paths, clock, klyro };
+}
+
 async function world(
   tickets: Record<string, string[]> = {},
   switches: Record<string, string> = {},
@@ -4626,6 +4661,11 @@ describe("clerk: the record of a merge that skipped a gate", () => {
       await expectRecorded(plain, AUTO_LINE);
     });
 
+    it("names neither the track nor gates for a source that is the default", () => {
+      expect(mergeRecordLine("autoMerge", "default")).toBe("Klyro: merged without owner approval: `autoMerge` is on.");
+      expect(unsignedAnswerDetail("d", "default")).toBe("d: answer accepted without a passkey signature: `requireSignature` is off.");
+    });
+
     it("names gates.requireSignature for a merge on an unsigned answer, which a track that requires signatures refuses", async () => {
       const w = await settled({}, {}, true, { requireSignature: false });
       await w.clerk().run();
@@ -4671,37 +4711,20 @@ describe("clerk: the record of a merge that skipped a gate", () => {
 
     it("merges on klyro ticket approve-merge with gates.requireSignature off, and refuses it on a track that requires signatures", async () => {
       for (const own of [false, true]) {
-        const gh = new FakeGitHub();
-        for (const name of ["new", "ready", "working", "review", "held", "done", "track"]) gh.repoLabels.set("o/r", (gh.repoLabels.get("o/r") ?? new Set()).add(`klyro:${name}`));
+        const { gh, paths, clock, klyro } = await cliWorld(fakeRunner((name) => (name === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run);
         gh.addIssue(TRACK, { labels: ["klyro:track"], subIssues: ["o/r#2"] });
         gh.addIssue("o/r#2", { labels: ["klyro:review"], body: briefed("o/r#2") });
         gh.addPull(PR, { closes: ["o/r#2"] });
-        const paths = await tempPaths();
-        const clock = new FakeClock();
         await mkdir(paths.configDir, { recursive: true });
         await writeFile(paths.configFile, JSON.stringify({ janitor: { enabled: false }, gates: { requireSignature: false } }));
-        const klyro = async (...argv: string[]) => {
-          const program = buildProgram({
-            env: { GITHUB_TOKEN: "t" },
-            paths,
-            run: fakeRunner((name) => (name === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run,
-            out: () => {},
-            fail: () => {},
-            interactive: async () => 0,
-            github: { fetch: gh.fetch, throttle: false },
-            clock,
-          });
-          program.exitOverride();
-          await program.parseAsync(["node", "klyro", ...argv]);
-        };
-        await klyro("track", "add", TRACK);
-        if (own) await klyro("track", "set", TRACK, "requireSignature", "true");
-        await klyro("clerk");
+        const ok = async (...argv: string[]) => expect(await klyro(...argv), argv.join(" ")).toMatchObject({ failed: 0, error: undefined });
+        await ok("track", "add", TRACK);
+        if (own) await ok("track", "set", TRACK, "requireSignature", "true");
+        await ok("clerk");
         clock.advance(SETTLE_MS);
-        const approve = klyro("ticket", "approve-merge", "o/r#2");
-        if (own) await expect(approve).rejects.toThrow(/requires signed merge approvals/);
-        else await approve;
-        await klyro("clerk");
+        if (own) expect((await klyro("ticket", "approve-merge", "o/r#2")).error).toMatch(/requires signed merge approvals/);
+        else await ok("ticket", "approve-merge", "o/r#2");
+        await ok("clerk");
         const posted = gh.requests.filter((r) => r.method === "POST" && r.path === "/repos/o/r/issues/10/comments");
         expect(gh.merges).toHaveLength(own ? 0 : 1);
         expect(posted.map((r) => r.body)).toEqual(own ? [] : [{ body: GATES_UNSIGNED }]);
@@ -5738,43 +5761,13 @@ describe("runner CLI", () => {
 describe("runner CLI overlap hold", () => {
   /** A working o/r#2 naming src/a.ts (and o/r#5 naming src/b.ts when `two`), ready o/r#3 naming both, on o/r#1. */
   async function setup(two = false) {
-    const gh = new FakeGitHub();
-    for (const name of ["new", "ready", "working", "review", "held", "done", "track"]) {
-      gh.repoLabels.set("o/r", (gh.repoLabels.get("o/r") ?? new Set()).add(`klyro:${name}`));
-    }
-    const paths = await tempPaths();
-    const clock = new FakeClock();
+    const { gh, paths, clock, klyro } = await cliWorld(async () => ({ code: 127, stdout: "", stderr: "" }));
     const tickets = two ? ["o/r#2", "o/r#3", "o/r#5"] : ["o/r#2", "o/r#3"];
     gh.addIssue(TRACK, { labels: ["klyro:track"], subIssues: tickets });
     gh.addIssue("o/r#2", { labels: ["klyro:working"], body: naming("o/r#2", "src/a.ts") });
     gh.addIssue("o/r#3", { labels: ["klyro:ready"], body: naming("o/r#3", "src/a.ts", "src/b.ts") });
     if (two) gh.addIssue("o/r#5", { labels: ["klyro:working"], body: naming("o/r#5", "src/b.ts") });
     await new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(TRACK), new Date(clock.now()));
-    const klyro = async (...args: string[]) => {
-      let output = "";
-      let failed = 0;
-      const program = buildProgram({
-        env: { GITHUB_TOKEN: "t" },
-        paths,
-        clock,
-        run: async () => ({ code: 127, stdout: "", stderr: "" }),
-        out: (t: string) => {
-          output += t;
-        },
-        fail: () => {
-          failed += 1;
-        },
-        interactive: async () => 0,
-        github: { fetch: gh.fetch, throttle: false },
-      });
-      program.exitOverride();
-      try {
-        await program.parseAsync(["node", "klyro", ...args]);
-      } catch (error) {
-        return { output, failed: failed + 1, error: (error as Error).message };
-      }
-      return { output, failed, error: undefined };
-    };
     const events = () => new EventBus({ dir: join(paths.stateDir, "events"), clock }).read(parseTicketRef(TRACK));
     const addTrack = async (track: string) => new TrackRegistry(join(paths.configDir, "tracks.json")).add(parseTicketRef(track), new Date(clock.now()));
     return { gh, klyro, events, addTrack };
