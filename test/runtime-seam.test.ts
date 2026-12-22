@@ -8,10 +8,6 @@ import { describe, expect, it } from "vitest";
  * behind the runtime deletes its line here.
  */
 const ALLOWED = new Set([
-  // klyro-sh/klyro#263 moves the probe, the setup wizard and `klyro mcp --install` behind the runtime and deletes these three lines.
-  "src/doctor.ts",
-  "src/setup/wizard.ts",
-  "src/commands/mcp.ts",
   // Permanent: "claude" is the autoCompactPercent value for Claude Code's own threshold, not a command.
   "src/settings.ts",
 ]);
@@ -177,7 +173,7 @@ describe("the claude command stays behind the runtime seam", () => {
   it("passes a comment line, the runtime's own folder, an allowlisted file and other words", () => {
     expect(seamHits("src/elsewhere.ts", "// run claude --settings here\n * \"claude\" is the CLI\n/* `claude -p` */")).toEqual([]);
     expect(seamHits("src/runtimes/claude-code/index.ts", 'command: "claude",')).toEqual([]);
-    expect(seamHits("src/doctor.ts", 'const cli = "claude";')).toEqual([]);
+    expect(seamHits("src/settings.ts", 'const cli = "claude";')).toEqual([]);
     expect(seamHits("src/elsewhere.ts", 'const id = "claude-code"; const s = "the claude app";')).toEqual([]);
   });
 });
@@ -280,5 +276,51 @@ describe("the shared rules", () => {
     const line = (name: string) => appendix.split("\n").find((l) => l.includes(name)) ?? "";
     expect(line("`klyro-lookup`")).toMatch(/`klyro-lookup` runs on Haiku/);
     expect(line("`klyro-gatherer`")).toMatch(/`klyro-gatherer` and `klyro-editor` on Sonnet/);
+  });
+});
+
+// Transcripts (klyro-sh/klyro#259): Claude Code's config folder, its `.claude` folder and its helpers' `subagents` folder stay in its transcript source.
+
+/** CLAUDE_CONFIG_DIR, a quoted `.claude`, or a quoted `subagents`. */
+const TRANSCRIPT_NAMES = /CLAUDE_CONFIG_DIR|(["'])\.claude\1|(["'])subagents\2/;
+
+/**
+ * The one exemption: src/platform/index.ts passes CLAUDE_CONFIG_DIR through
+ * to tmux, so a session finds its own config, and reads nothing from it.
+ */
+const TRANSCRIPT_EXEMPT = new Set(["src/platform/index.ts"]);
+
+/** The non-comment lines of `text` that name where Claude Code keeps its transcripts, as `<path>:<line>`, outside its own folder. */
+function transcriptHits(path: string, text: string): string[] {
+  if (path.startsWith(OWN_FOLDER) || TRANSCRIPT_EXEMPT.has(path)) return [];
+  return text.split("\n").flatMap((line, i) => (!isComment(line) && TRANSCRIPT_NAMES.test(line) ? [`${path}:${i + 1}`] : []));
+}
+
+describe("Claude Code's transcript folders stay behind the runtime seam", () => {
+  it("are named in src/ only under src/runtimes/claude-code/ and src/platform/index.ts", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) {
+      hits.push(...transcriptHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("fails on each name outside the runtime's folder", () => {
+    expect(transcriptHits("src/elsewhere.ts", 'const x = ".claude";')).toEqual(["src/elsewhere.ts:1"]);
+    expect(transcriptHits("src/elsewhere.ts", "const x = '.claude';")).toEqual(["src/elsewhere.ts:1"]);
+    expect(transcriptHits("src/elsewhere.ts", "const dir = env.CLAUDE_CONFIG_DIR;")).toEqual(["src/elsewhere.ts:1"]);
+    expect(transcriptHits("src/elsewhere.ts", 'a\nconst sub = join(dir, "subagents");')).toEqual(["src/elsewhere.ts:2"]);
+  });
+
+  it("passes a comment line and the runtime's own folder", () => {
+    expect(transcriptHits("src/elsewhere.ts", "// CLAUDE_CONFIG_DIR\n * \".claude\" and \"subagents\"")).toEqual([]);
+    for (const line of ['const x = ".claude";', "const dir = env.CLAUDE_CONFIG_DIR;", 'const sub = join(dir, "subagents");']) {
+      expect(transcriptHits("src/runtimes/claude-code/transcripts.ts", line)).toEqual([]);
+    }
+  });
+
+  it("exempts only a file that still exists", async () => {
+    const all = new Set((await sources(join(ROOT, "src"))).map((f) => relative(ROOT, f).split(sep).join("/")));
+    for (const path of TRANSCRIPT_EXEMPT) expect(all.has(path), path).toBe(true);
   });
 });

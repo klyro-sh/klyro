@@ -1,7 +1,9 @@
 import { type KlyroConfig, runtimeEntries } from "../config.js";
 import { CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeRuntime, type ClaudeCodeSettings, claudeCodeRuntime } from "./claude-code/index.js";
 import { inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
-import type { RuntimeKind, RuntimeScreen, ScreenReader } from "./types.js";
+import type { Env } from "../paths.js";
+import type { AgentRuntime, RuntimeKind, RuntimeScreen, ScreenReader, TranscriptSource } from "./types.js";
+export { requirementText, type RuntimeVerdict, runtimeVerdict, versionText } from "./verdict.js";
 
 export {
   DEFAULT_RUNTIME_ID,
@@ -13,6 +15,8 @@ export {
   type DeliveryInput,
   type LaunchInput,
   type ParsedLaunch,
+  type ProbeRun,
+  type RuntimeProbe,
   type RuntimeCapability,
   type RuntimeDelivery,
   type RuntimeKind,
@@ -20,7 +24,10 @@ export {
   type ScreenReader,
   type ScreenState,
   type TrustProblem,
+  type TranscriptFile,
+  type TranscriptSource,
   type TrustPromptReader,
+  type UsageLine,
 } from "./types.js";
 export type { HookAdapter, HookEvent, HookReply, NotificationNeed, ToolCall } from "./types.js";
 
@@ -82,4 +89,52 @@ export function runtimeScreenFor(config: KlyroConfig, role: "manager" | "worker"
   return { reader: runtime.screen, runtimeName: runtime.displayName };
 }
 
+/** The session roles whose transcripts the cost reports read. */
+export type TranscriptRole = "manager" | "worker" | "triage";
+const TRANSCRIPT_ROLES: readonly TranscriptRole[] = ["manager", "worker", "triage"];
+
+/** The transcript sources of the session roles' runtimes, and the runtimes and roles whose spend is unknown. */
+export interface TranscriptSources {
+  /** One per distinct `location`, by runtime id order. */
+  readonly sources: readonly TranscriptSource[];
+  /** The ids, sorted, of the roles' runtimes that have no transcript source. */
+  readonly noUsage: readonly string[];
+  /** The roles bound to those runtimes. */
+  readonly unknownRoles: readonly TranscriptRole[];
+}
+
+/**
+ * The transcript sources of the runtimes the manager, worker and triage
+ * roles use (`roleRuntime`). Two ids whose sources share a folder are read
+ * once. A runtime without `transcripts` reports no usage: its roles' spend is
+ * unknown, never zero.
+ */
+export function transcriptSources(
+  config: KlyroConfig,
+  env: Env,
+  home: string,
+  resolve: (id: string) => AgentRuntime = (id) => resolveRuntime(config, id),
+): TranscriptSources {
+  const byRole = TRANSCRIPT_ROLES.map((role) => ({ role, id: roleRuntime(config, role) }));
+  const ids = [...new Set(byRole.map((r) => r.id))].sort();
+  const sources = new Map<string, TranscriptSource>();
+  const noUsage: string[] = [];
+  for (const id of ids) {
+    const source = resolve(id).transcripts?.(env, home);
+    if (source === undefined) noUsage.push(id);
+    else if (!sources.has(source.location)) sources.set(source.location, source);
+  }
+  return { sources: [...sources.values()], noUsage, unknownRoles: byRole.filter((r) => noUsage.includes(r.id)).map((r) => r.role) };
+}
+
 export { DEFAULT_SCREEN_READER } from "./default-screen.js";
+
+/**
+ * The distinct runtime ids the session roles and the blind pick use, sorted,
+ * as `providersInUse` lists providers (src/config.ts): what doctor and the
+ * setup wizard probe (klyro-sh/klyro#263).
+ */
+export function runtimesInUse(config: KlyroConfig): string[] {
+  const roles = (["manager", "worker", "triage"] as const).map((role) => roleRuntime(config, role));
+  return [...new Set([...roles, blindPickRuntime(config)])].sort();
+}

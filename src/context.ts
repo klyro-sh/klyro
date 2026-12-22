@@ -46,7 +46,7 @@ import { WebViews } from "./web/views.js";
 import { SessionTerminals } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
-import { claudeProjectsDir, triageResumedFile, triageRunsFile } from "./triage-cost.js";
+import { triageResumedFile, triageRunsFile } from "./triage-cost.js";
 import { FindingStore, findingsFile } from "./findings.js";
 import { MemoryStore } from "./memory.js";
 import type { PromoteDeps } from "./findings-promote.js";
@@ -353,7 +353,7 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
     stateDir: deps.paths.stateDir,
     clock,
     home,
-    claudeProjectsDir: claudeProjectsDir(deps.env, home),
+    env: deps.env,
     pluginDir: deps.pluginDir ?? pluginDir(),
     node: process.execPath,
     roles: { configDir: deps.paths.configDir, bin: fileURLToPath(new URL("./bin.js", import.meta.url)) },

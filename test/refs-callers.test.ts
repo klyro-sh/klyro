@@ -28,7 +28,7 @@ import { SettingsService } from "../src/settings.js";
 import { parseBrief, withBrief } from "../src/tickets/brief.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
-import { projectFolderName } from "../src/transcripts.js";
+import { projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
 import { portalActions } from "../src/web/actions.js";
 import { WebViews } from "../src/web/views.js";
 import { FakeGitHub } from "./fake-github.js";
@@ -133,7 +133,8 @@ class FakeTmux implements TmuxHost {
 /** A session service over a FakeTmux, with worktree paths and branches from a real `Workspaces`. */
 async function sessionWorld(options: { makeFolders?: boolean } = {}) {
   const stateDir = await tempDir();
-  const projects = await tempDir();
+  const projects = join(await tempDir(), "projects");
+  await mkdir(projects);
   const clock = new FakeClock();
   const tmux = new FakeTmux();
   const ws = new Workspaces(noRun, stateDir);
@@ -152,7 +153,7 @@ async function sessionWorld(options: { makeFolders?: boolean } = {}) {
     config: parseConfig({}),
     stateDir,
     clock,
-    claudeProjectsDir: projects,
+    env: { CLAUDE_CONFIG_DIR: dirname(projects) },
     home: "/home/owner",
   });
   return { stateDir, projects, clock, tmux, registry, svc };

@@ -3,7 +3,7 @@ import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises
 import { join } from "node:path";
 import { ConfigError, type KlyroConfig, loadConfig, parseConfig, providersInUse } from "./config.js";
 import type { ProviderId } from "./refs.js";
-import { resolveRuntime, roleRuntime } from "./runtimes/index.js";
+import { type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { repoAccess } from "./codehost/access.js";
@@ -25,7 +25,7 @@ import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
-import { AUTO_SKIP_THRESHOLD } from "./web/shared.js";
+import { AUTO_SKIP_THRESHOLD, shellQuote } from "./web/shared.js";
 import { readAutoState, redactUrl } from "./autoupdate.js";
 import { FrictionLog } from "./friction.js";
 import { systemClock } from "./clock.js";
@@ -36,7 +36,7 @@ import { readRestoreFile } from "./sessions/restore.js";
 import { safeText } from "./text.js";
 import { ClerkStateStore, healthStalls } from "./pipeline/state.js";
 import { stallLine } from "./pipeline/watchdog.js";
-import { claudeProjectsDir, readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
+import { readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
 import { backendUrl, checkServe, type ServeRecord, ServeRecordStore } from "./remote/serve.js";
 import { Tailscale, type TailscaleSelf } from "./remote/tailscale.js";
 import { judgeKeyExchange, type KeyExchange, probeKeyExchange } from "./remote/key-exchange.js";
@@ -92,7 +92,6 @@ const TOOLS: ReadonlyArray<readonly [string, string, string]> = [
   ["git", "--version", "needed for worktrees"],
   [repoAccess.github.cli.program, repoAccess.github.cli.versionArg, "needed for GitHub sign-in"],
   ["tmux", "-V", "runs manager and worker sessions"],
-  ["claude", "--version", "the Claude Code CLI"],
 ];
 
 /** Runs every setup check. Never throws: a check that errors reports `fail`. */
@@ -104,6 +103,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     () => undefined,
   );
   const inUse = providersInUse(config ?? parseConfig({}));
+  const runtimeConfig = config ?? parseConfig({});
   const checks: Array<Promise<CheckResult>> = [
     guard("node", async () => checkNode(deps.nodeVersion)),
     guard("platform", async () => {
@@ -119,6 +119,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
         return { status: "ok", detail };
       }),
     ),
+    ...runtimeChecks(deps, runtimeConfig),
     guard("config", async () => {
       try {
         const loaded = await loadConfig(deps.paths.configFile);
@@ -415,7 +416,6 @@ async function checkTriage(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
   const runs = await readTriageRuns({
     stateDir: deps.paths.stateDir,
     friction: await new FrictionLog({ stateDir: deps.paths.stateDir, clock: systemClock }).read(),
-    projectsDir: claudeProjectsDir(deps.env, deps.home),
     usage: false,
   });
   const inFlight = (await deps.run("tmux", ["has-session", "-t", `=${TRIAGE_SESSION}`], { timeoutMs: 10_000 })).code === 0;
@@ -639,6 +639,127 @@ async function cachedReadiness(deps: DoctorDeps, claude: string): Promise<Sandbo
   await ensurePrivateDir(deps.paths.cacheDir);
   await writeFileAtomic(file, JSON.stringify({ at: now, platform: deps.platform, claude, support }));
   return support;
+}
+
+/** An `ok` runtime probe is kept this long, so doctor and the Health page do not run the CLI on every refresh. */
+export const RUNTIME_PROBE_CACHE_MS = 10 * 60_000;
+
+/** One kept probe: only `RuntimeProbe`'s fields, with when and for which command it ran. */
+const KeptProbe = z.object({
+  at: z.number(),
+  command: z.string(),
+  probe: z.object({
+    installed: z.boolean(),
+    version: z.string().nullable(),
+    requirement: z.string().nullable(),
+    versionOk: z.boolean().nullable(),
+    signedIn: z.boolean().nullable(),
+  }),
+});
+
+/**
+ * One `runtime <id>` check per runtime in use, in `runtimesInUse` order. The
+ * probes run at once and share one read and one write of the cache, so two
+ * runtimes never drop each other's entry.
+ */
+function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<CheckResult>> {
+  const ids = runtimesInUse(config);
+  const probes = probeRuntimes(deps, config, ids);
+  return ids.map((id) =>
+    guard(`runtime ${id}`, async () => {
+      const runtime = resolveRuntime(config, id);
+      const probe = (await probes).get(id);
+      if (probe === undefined) throw new Error("the probe did not run");
+      if (probe.status === "rejected") throw probe.reason;
+      return runtimeResult(runtime, probe.value);
+    }),
+  );
+}
+
+/**
+ * One runtime a role uses: installed, signed in and new enough (SPEC "AI
+ * runtime", Probe). The first matching row wins; signed out outranks too old.
+ */
+function runtimeResult(runtime: KnownRuntime, probe: RuntimeProbe): Omit<CheckResult, "name"> {
+  const command = safeText(runtime.command);
+  const name = runtime.displayName;
+  const version = versionText(probe);
+  const verdict = runtimeVerdict(runtime, probe);
+  switch (verdict.kind) {
+    case "missing":
+      return { status: "fail", detail: `${command} not found or not working (${name}); ${runtime.installHint}` };
+    case "signed-out":
+      return {
+        status: "fail",
+        detail: `${name} (${command}) ${version} is not signed in`,
+        fixes: [{ kind: "command", command: verdict.signIn.map(shellQuote).join(" "), why: `signs you in to ${name} in a browser; only you can do that` }],
+      };
+    case "too-old":
+      return { status: "warn", detail: `${name} ${version} is too old: Klyro needs ${requirementText(probe)}` };
+    case "version-unknown":
+      return {
+        status: "warn",
+        detail: `${name} ${version}; could not read its version, so could not tell whether it is ${requirementText(probe)}${verdict.signInUnknown ? "; could not tell whether it is signed in" : ""}`,
+      };
+    case "cannot-say":
+      return { status: "warn", detail: `${name} ${version}; could not tell whether it is signed in` };
+    case "ok":
+      return { status: "ok", detail: `${name} ${version}, signed in` };
+  }
+}
+
+/** True for a probe with no problem: only such a probe is kept, so a fix shows on the next run. */
+const probeOk = (p: RuntimeProbe) => p.installed && p.signedIn === true && p.versionOk === true;
+
+/**
+ * Each runtime's probe, from `runtime-probe.json` when an `ok` one for its id
+ * and command is under 10 minutes old. The file is read once and written once;
+ * a write that fails leaves the results as they are.
+ */
+async function probeRuntimes(deps: DoctorDeps, config: KlyroConfig, ids: readonly string[]): Promise<Map<string, PromiseSettledResult<RuntimeProbe>>> {
+  const file = join(deps.paths.cacheDir, "runtime-probe.json");
+  const now = deps.now ?? Date.now();
+  // A file that does not parse, or an entry of the wrong shape, counts as no entry; its text is never shown.
+  const kept: Record<string, unknown> = await readFile(file, "utf8")
+    .then((text) => {
+      const value: unknown = JSON.parse(text);
+      return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    })
+    .catch(() => ({}));
+  /** The kept entry for `id` when it is an `ok` probe of `command` under 10 minutes old. */
+  const freshEntry = (id: string, command: string): z.infer<typeof KeptProbe> | undefined => {
+    const entry = KeptProbe.safeParse(Object.hasOwn(kept, id) ? kept[id] : undefined);
+    return entry.success && entry.data.command === command && now - entry.data.at <= RUNTIME_PROBE_CACHE_MS && probeOk(entry.data.probe) ? entry.data : undefined;
+  };
+  const settled = await Promise.allSettled(
+    ids.map(async (id): Promise<RuntimeProbe> => {
+      const runtime = resolveRuntime(config, id);
+      const entry = freshEntry(id, runtime.command);
+      if (entry !== undefined) return entry.probe;
+      const { installed, version, requirement, versionOk, signedIn } = await runtime.probe(deps.run);
+      return { installed, version, requirement, versionOk, signedIn };
+    }),
+  );
+  const results = new Map(ids.map((id, i) => [id, settled[i] as PromiseSettledResult<RuntimeProbe>]));
+  // Entries of runtimes not probed this run stay until they expire, so a runtime no longer in use drops out; each probed one is kept only while it is ok.
+  const unexpired = (value: unknown): boolean => {
+    const entry = KeptProbe.safeParse(value);
+    return entry.success && now - entry.data.at <= RUNTIME_PROBE_CACHE_MS;
+  };
+  const next: Record<string, unknown> = Object.fromEntries(Object.entries(kept).filter(([id, value]) => !results.has(id) && unexpired(value)));
+  for (const [id, result] of results) {
+    if (result.status !== "fulfilled" || !probeOk(result.value)) continue;
+    const command = resolveRuntime(config, id).command;
+    // A probe served from the cache keeps its first time, so it still expires 10 minutes after it ran.
+    next[id] = freshEntry(id, command) ?? { at: now, command, probe: result.value };
+  }
+  try {
+    await ensurePrivateDir(deps.paths.cacheDir);
+    await writeFileAtomic(file, JSON.stringify(next));
+  } catch {
+    // The cache only saves a probe; a folder it cannot write never changes a check's result.
+  }
+  return results;
 }
 
 /** Branch protection results are read again after this long; rules change rarely and doctor runs often. */

@@ -8,6 +8,7 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
  */
 
 import type { Runner } from "../exec.js";
+import type { Env } from "../paths.js";
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
 export const RUNTIME_KINDS = ["claude-code"] as const;
@@ -41,7 +42,7 @@ export interface RuntimeCatalog {
 }
 
 /** One configured runtime: a kind under an id, with its settings resolved. */
-export interface AgentRuntime extends RuntimeCommandLines {
+export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
   /** The id config names it by, such as `claude-code`. */
   readonly id: string;
   readonly kind: RuntimeKind;
@@ -59,6 +60,55 @@ export interface AgentRuntime extends RuntimeCommandLines {
   readonly screen: ScreenReader;
   /** How a session gets the role's rules, skill, the owner's additions and the helper agents (klyro-sh/klyro#261). */
   readonly delivery: RuntimeDelivery;
+  // klyro-sh/klyro#259: where its transcripts are and what Klyro reads from them.
+  /** Its transcripts, read from `env` and `home`; a runtime without one reports its spend as unknown, never as zero. */
+  transcripts?(env: Env, home: string): TranscriptSource;
+}
+
+// Transcripts (klyro-sh/klyro#259): a runtime's own session records, as Klyro reads them.
+
+/** One transcript file in a project folder. */
+export interface TranscriptFile {
+  readonly file: string;
+  /** The id of the session that wrote it, or that started the helper that did. */
+  readonly session: string;
+  /** Written by a helper agent the session started. */
+  readonly helper: boolean;
+}
+
+/** What one parsed transcript line gives a consumer, and nothing more. */
+export interface UsageLine {
+  /** The line's timestamp, when it parses. */
+  readonly at?: number;
+  readonly cwd?: string;
+  readonly requestId?: string;
+  readonly messageId?: string;
+  /** The raw line's length. */
+  readonly length: number;
+  /** Only on a model reply with a usage record; each field a safe non-negative integer, else 0. */
+  readonly usage?: { readonly input: number; readonly cacheCreation: number; readonly cacheRead: number; readonly output: number };
+}
+
+/** Where a runtime keeps its transcripts, and how Klyro reads them. */
+export interface TranscriptSource {
+  /** The folder, for messages. */
+  readonly location: string;
+  /** The project folders, or why they cannot be listed. */
+  folders(): Promise<{ readonly names: readonly string[] } | { readonly unavailable: string }>;
+  /** The folder name a session working in `path` writes to. */
+  folderOf(path: string): string;
+  /** A folder's transcripts, the session's own and its helpers'. A folder that cannot be listed counts as empty; `onError` hears why. */
+  list(folder: string, onError?: (error: unknown) => void): Promise<TranscriptFile[]>;
+  /** Every line of a transcript's text that parses as a JSON object, in order. */
+  usageLines(text: string): UsageLine[];
+  /** A helper transcript's agent type, cut and escaped for a Markdown table. */
+  helperType(file: string): Promise<string | undefined>;
+  /** When the session last did work, in its own transcript or its helpers'. */
+  lastWorkAt(transcriptPath: string): Promise<number | undefined>;
+  /** Whether any transcript in the folders of `paths` changed after `since`. */
+  writtenAfter(paths: readonly string[], since: number): Promise<boolean>;
+  /** The id of the conversation in `path` that a session working in `cwd` may resume, or why not. */
+  conversation(path: string, cwd: string): Promise<{ readonly fail: string } | { readonly id: string }>;
 }
 
 // Hook events (klyro-sh/klyro#258): what a runtime's hooks tell Klyro, and what Klyro answers, in Klyro's own words.
@@ -265,4 +315,34 @@ export interface RuntimeDelivery {
     input: () => Promise<DeliveryInput>,
     options: { readonly inUse: readonly string[]; readonly now: number },
   ): Promise<{ pluginDir: string | null }>;
+}
+
+// Probe (klyro-sh/klyro#263): whether the CLI is installed, new enough and signed in, and the MCP client hookup.
+
+/** Runs a program with its output captured, without a shell; code 127 means it was not found. Doctor's `Runner` and the wizard's `run` both fit it. */
+export type ProbeRun = (program: string, args: readonly string[], options?: { readonly timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>;
+
+/** What a probe read from the runtime's CLI: only parsed values, never the CLI's own text. */
+export interface RuntimeProbe {
+  readonly installed: boolean;
+  /** The parsed `x.y.z`, such as `2.1.350`; null when it cannot be parsed. */
+  readonly version: string | null;
+  /** The version Klyro needs, such as `2.1.314 or newer`; null when it needs none. */
+  readonly requirement: string | null;
+  /** Null when the version cannot be read. */
+  readonly versionOk: boolean | null;
+  /** Null when the CLI cannot say. */
+  readonly signedIn: boolean | null;
+}
+
+/** The probe members every runtime has (klyro-sh/klyro#263). */
+export interface RuntimeReadiness {
+  /** Where to get it, for a runtime that is not installed. */
+  readonly installHint: string;
+  /** What follows `command` to sign in, run on the owner's terminal. */
+  readonly signInArgs: readonly string[];
+  /** Reads whether the CLI is installed, new enough and signed in. Never throws on what the CLI prints. */
+  probe(run: ProbeRun): Promise<RuntimeProbe>;
+  /** Only on a runtime that is an MCP client: the argv that connects it to the MCP server `server` starts. */
+  mcpAddArgv?(server: readonly string[]): readonly string[];
 }

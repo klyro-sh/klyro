@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { recordSent } from "../away.js";
-import { readFile, realpath, rm, stat } from "node:fs/promises";
+import { readFile, realpath, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -9,7 +9,6 @@ import type { KlyroConfig } from "../config.js";
 import { additionsBlock, agentOverrides, checkAdditions, readAdditions, readAgents, RoleError, sessionParams } from "../roles.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
-import { listTranscripts, projectFolderName } from "../transcripts.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketPathSegments } from "../refs.js";
 import {
   activityFile,
@@ -19,11 +18,11 @@ import {
   sessionDir,
   type SessionActivity,
   screenChangedAt,
-  transcriptWrittenAt,
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
-import { DEFAULT_RUNTIME_ID, type DeliveryInput, type KnownRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "../runtimes/index.js";
-import type { RuntimeScreen, ScreenReader, ScreenState, TrustProblem } from "../runtimes/types.js";
+import { DEFAULT_RUNTIME_ID, type DeliveryInput, type KnownRuntime, resolveRuntime, roleRuntime, runtimeScreenFor, type TranscriptRole } from "../runtimes/index.js";
+import type { RuntimeScreen, ScreenReader, ScreenState, TranscriptSource, TrustProblem } from "../runtimes/types.js";
+import type { Env } from "../paths.js";
 import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { buildBaseSettings, buildSessionSettings, type SandboxSupport, settingsFile } from "./sandbox.js";
@@ -31,7 +30,7 @@ import { plainScreen } from "./screen-redact.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
 
 /** The one triage session's tmux name. */
-import { claudeProjectsDir, TRIAGE_SESSION } from "../triage-cost.js";
+import { TRIAGE_SESSION } from "../triage-cost.js";
 export { TRIAGE_SESSION };
 
 export class SessionError extends Error {
@@ -107,8 +106,8 @@ export interface SessionServiceDeps {
    * owner's (src/roles.ts).
    */
   readonly roles?: RolesHost;
-  /** Claude Code's projects folder (`claudeProjectsDir`); read, never written, to see whether a session had a turn. */
-  readonly claudeProjectsDir?: string;
+  /** The owner's environment, from which a runtime finds its transcripts (read, never written); default none. */
+  readonly env?: Env;
   /** The owner's home folder, for a `~/` path on a session's screen. */
   readonly home?: string;
   /** A role's runtime's screen reader and display name, as one pair; unset, each role's runtime's own (`runtimeScreenFor`). Tests pass stubs. */
@@ -359,7 +358,8 @@ export class SessionService {
     // screen right after launch reads as running before the prompt is drawn, so the screen alone never counts.
     const seen = ((state === "running" && read) || state === "needs-attention" || state === "exited") && hadTurn(record, v.record.startedAt);
     const marked = seen && recordSeen ? await this.markLeftTrust(v.record) : v.record;
-    const transcriptAt = await transcriptWrittenAt(record?.transcriptPath);
+    const path = record?.transcriptPath;
+    const transcriptAt = path === undefined ? undefined : await this.transcriptsFor(v.record.role)?.lastWorkAt(path);
     const activity = deriveActivity({
       tmux: state,
       ...(record !== undefined ? { record } : {}),
@@ -590,15 +590,9 @@ export class SessionService {
     const found: string[] = [];
     if (record.leftTrustAt !== undefined) found.push(`Klyro saw ${record.name} past the trust prompt at ${record.leftTrustAt}`);
     const started = Date.parse(record.startedAt);
-    const projects = this.deps.claudeProjectsDir ?? claudeProjectsDir({}, this.deps.home ?? homedir());
-    const folders = new Set([record.cwd, ...(realCwd !== undefined ? [realCwd] : [])].map((p) => join(projects, projectFolderName(p))));
-    let written = false;
-    for (const dir of folders) {
-      for (const transcript of await listTranscripts(dir)) {
-        const mtime = await stat(transcript.file).then((s) => s.mtimeMs, () => undefined);
-        if (mtime !== undefined && mtime > started) written = true;
-      }
-    }
+    // Without a transcript source this sign is not found; the others still decide.
+    const source = this.transcriptsFor(record.role);
+    const written = source !== undefined && (await source.writtenAfter([record.cwd, ...(realCwd !== undefined ? [realCwd] : [])], started));
     if (written) found.push(`${record.name}'s folder has a transcript written after it started`);
     // An extra signal only: the session's hooks write it, and /clear or a resume sets it back to start.
     // A record an earlier run of the same name left (only stop removes it) is not this run's turn.
@@ -775,9 +769,9 @@ export class SessionService {
     return this.deps.sandbox?.support();
   }
 
-  /** Claude Code's projects folder, where each session's transcripts are. */
-  projectsDir(): string {
-    return this.deps.claudeProjectsDir ?? claudeProjectsDir({}, this.deps.home ?? homedir());
+  /** The transcripts of a role's runtime, or undefined when it has none. */
+  transcriptsFor(role: TranscriptRole): TranscriptSource | undefined {
+    return this.runtimeOf(roleRuntime(this.deps.config, role)).transcripts?.(this.deps.env ?? {}, this.deps.home ?? homedir());
   }
 
   get stateDir(): string {
