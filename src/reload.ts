@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, join } from "node:path";
@@ -58,6 +58,22 @@ export async function importOrRerun<T>(load: () => Promise<T>, deps: ReloadDeps)
   return { exitCode: await deps.rerun({ ...deps.env, [RELOADED_ENV]: "1" }) };
 }
 
+/**
+ * The rerun's exit code, once it ends. A scheduler may stop only this process,
+ * so SIGTERM and SIGHUP are passed on: the rerun never outlives the job. A
+ * terminal sends Ctrl-C to both, so SIGINT is only outlived here: passed on
+ * too, the rerun would get it twice and die in the middle of its own cleanup.
+ */
+export function exitOf(child: Pick<ChildProcess, "kill"> & Pick<NodeJS.EventEmitter, "on">, self: Pick<NodeJS.EventEmitter, "on" | "off"> = process): Promise<number> {
+  const forward = (signal: NodeJS.Signals) => void child.kill(signal);
+  const ignore = () => undefined;
+  self.on("SIGTERM", forward).on("SIGHUP", forward).on("SIGINT", ignore);
+  return new Promise<number>((resolve) => {
+    child.on("error", () => resolve(1));
+    child.on("exit", (code: number | null, signal: NodeJS.Signals | null) => resolve(code ?? 128 + (signal !== null ? (constants.signals[signal] ?? 0) : 0)));
+  }).finally(() => self.off("SIGTERM", forward).off("SIGHUP", forward).off("SIGINT", ignore));
+}
+
 /** The real dependencies: the clone is two folders up from dist/reload.js. */
 export function processReloadDeps(): ReloadDeps {
   const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -68,11 +84,6 @@ export function processReloadDeps(): ReloadDeps {
       () => false,
     ),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    rerun: (env) =>
-      new Promise((resolve) => {
-        const child = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit", env });
-        child.on("error", () => resolve(1));
-        child.on("exit", (code, signal) => resolve(code ?? 128 + (signal !== null ? (constants.signals[signal] ?? 0) : 0)));
-      }),
+    rerun: (env) => exitOf(spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit", env })),
   };
 }

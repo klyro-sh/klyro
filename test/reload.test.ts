@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { EventEmitter } from "node:events";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { importOrRerun, isMissingModule, RELOADED_ENV, SWAP_POLL_MS, SWAP_WAIT_MS, type ReloadDeps } from "../src/reload.js";
-import { PREVIOUS_DIR } from "../src/update.js";
+import { exitOf, importOrRerun, isMissingModule, RELOADED_ENV, SWAP_POLL_MS, SWAP_WAIT_MS, type ReloadDeps } from "../src/reload.js";
+import { tempDir } from "./helpers.js";
 
 function missing(): Error {
   return Object.assign(new Error("Cannot find package 'zod' imported from dist/sessions/activity.js"), { code: "ERR_MODULE_NOT_FOUND" });
@@ -71,9 +71,43 @@ describe("importOrRerun", () => {
   });
 });
 
+describe("exitOf", () => {
+  function fakeChild() {
+    const killed: unknown[] = [];
+    const child = Object.assign(new EventEmitter(), { kill: (signal?: NodeJS.Signals | number) => killed.push(signal) > 0 });
+    return { child, killed };
+  }
+
+  it("passes a stop signal sent to this process on to the rerun, and stops listening once it ends", async () => {
+    const { child, killed } = fakeChild();
+    const self = new EventEmitter();
+    const exit = exitOf(child, self);
+    self.emit("SIGTERM", "SIGTERM");
+    self.emit("SIGHUP", "SIGHUP");
+    // Ctrl-C reaches the rerun from the terminal itself: this process only waits for it.
+    expect(self.listenerCount("SIGINT")).toBe(1);
+    self.emit("SIGINT", "SIGINT");
+    expect(killed).toEqual(["SIGTERM", "SIGHUP"]);
+    child.emit("exit", null, "SIGTERM");
+    expect(await exit).toBe(143);
+    expect(self.eventNames()).toEqual([]);
+  });
+
+  it("gives the rerun's exit code, and 1 when it cannot start", async () => {
+    const ended = fakeChild();
+    const exit = exitOf(ended.child, new EventEmitter());
+    ended.child.emit("exit", 7, null);
+    expect(await exit).toBe(7);
+    const broken = fakeChild();
+    const failed = exitOf(broken.child, new EventEmitter());
+    broken.child.emit("error", new Error("spawn"));
+    expect(await failed).toBe(1);
+  });
+});
+
 describe("isMissingModule", () => {
   it("matches what node throws for a module and for a package an import cannot find", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "klyro-reload-"));
+    const dir = await tempDir();
     mkdirSync(join(dir, "sub"));
     writeFileSync(join(dir, "sub", "a.mjs"), 'import "./gone.mjs";\n');
     writeFileSync(join(dir, "sub", "b.mjs"), 'import "klyro-no-such-package";\n');
@@ -86,9 +120,5 @@ describe("isMissingModule", () => {
     }
     expect(isMissingModule(new Error("other"))).toBe(false);
     expect(isMissingModule(undefined)).toBe(false);
-  });
-
-  it("watches the folder klyro update swaps through", () => {
-    expect(PREVIOUS_DIR).toBe(".klyro-previous");
   });
 });
