@@ -440,6 +440,8 @@ describe("hasClosingLine", () => {
     ["in a comment that starts later in a line", "a <!-- b\nCloses o/r#2\n-->", false],
     ["in a comment that starts where another ends", "<!-- a\n--> <!-- b\nCloses o/r#2\n-->", false],
     ["in a fence that a later comment mark precedes", "a <!-- b\n```\n-->\nCloses o/r#2\n```", false],
+    ["after a paragraph that only names the comment mark", "Handle `<!--` in titles.\n\nCloses o/r#2", true],
+    ["after a blank line in a comment that starts where another ends", "<!-- a\n--> <!-- b\n\nCloses o/r#2\n-->", false],
     ["in a comment that never ends", "<!-- a\nCloses o/r#2", false],
     ["in a tilde fence", "~~~\n```\nCloses o/r#2\n~~~", false],
     ["after a tab", "\tCloses o/r#2", false],
