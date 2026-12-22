@@ -52,18 +52,19 @@ describe("reportMainFailure", () => {
   });
 
   it("files a new ticket on the track, naming the failed and timed-out jobs and leaving out the rest", async () => {
-    gh.jobs = [job("ubuntu", "success"), job("macos", "failure"), job("web", "cancelled"), job("lint", "cancelled", null), job("report", null)];
+    gh.jobs = [job("ubuntu", "success"), job("macos", "failure"), job("web", "cancelled"), job("scan", "timed_out"), job("lint", "cancelled", null), job("report", null)];
     await report();
     expect(gh.endpoints).toEqual(["repos/klyro-sh/klyro/actions/runs/7/attempts/2/jobs?per_page=100"]);
     expect(gh.writes).toHaveLength(1);
     const argv = gh.writes[0] ?? [];
     expect(argv.slice(0, 2)).toEqual(["issue", "create"]);
     const text = argv.join(" ");
-    expect(text).toContain("CI failed on main: macos, web");
+    expect(text).toContain("CI failed on main: macos, web, scan");
     expect(text).toContain("klyro:new");
     expect(argv[argv.indexOf("--parent") + 1]).toBe("14");
     expect(text).toContain("[macos](https://github.com/job/macos): failed");
-    expect(text).toContain("[web](https://github.com/job/web): timed out");
+    expect(text).toContain("[web](https://github.com/job/web): cancelled while it ran, most likely a timeout");
+    expect(text).toContain("[scan](https://github.com/job/scan): timed out");
     expect(text).not.toContain("job/lint");
     expect(text).toContain("https://github.com/klyro-sh/klyro/actions/runs/7/attempts/2");
   });
@@ -83,8 +84,7 @@ describe("reportMainFailure", () => {
     ];
     await report();
     expect(gh.writes).toHaveLength(1);
-    expect(gh.writes[0]?.slice(0, 2)).toEqual(["issue", "comment"]);
-    expect(gh.writes[0]).toContain("3");
+    expect(gh.writes[0]?.slice(0, 3)).toEqual(["issue", "comment", "3"]);
   });
 
   it("refuses to run outside CI, before it calls gh", async () => {

@@ -251,11 +251,14 @@ const runJobsSchema = z.object({
   jobs: z.array(z.object({ name: z.string(), conclusion: z.string().nullable(), runner_name: z.string().nullable(), html_url: z.string() })),
 });
 
+/** What the issue says about a job, by its conclusion. */
+const FAILURE_WORDS: Record<string, string> = { failure: "failed", timed_out: "timed out" };
+
 /**
  * The `reportMainFailure` target's body: reads the jobs of the CI run it is
  * part of and files one issue for those that failed, or comments on the one
- * still open. A job cancelled after it got a runner timed out, so it counts as
- * failed. One cancelled without a runner tested nothing and does not count:
+ * still open. A job cancelled after it got a runner most likely timed out, so it
+ * counts as failed. One cancelled without a runner tested nothing and does not count:
  * GitHub is short of macOS runners, and no change to Klyro fixes that.
  * Exported so test/main-failure.test.ts can run it.
  */
@@ -280,7 +283,7 @@ export async function reportMainFailure(env: (name: string) => string | undefine
   const facts = [
     `CI failed on \`main\` at ${sha}.`,
     "",
-    ...failed.map((job) => `- [${job.name}](${job.html_url}): ${job.conclusion === "failure" ? "failed" : "timed out"}`),
+    ...failed.map((job) => `- [${job.name}](${job.html_url}): ${FAILURE_WORDS[job.conclusion ?? ""] ?? "cancelled while it ran, most likely a timeout"}`),
     "",
     `Run: https://github.com/${repo}/actions/runs/${runId}/attempts/${attempt}`,
   ].join("\n");
@@ -390,12 +393,12 @@ class KlyroBuild extends Build {
           // Files an issue when a job of this run failed on main, or comments on
           // the open one. Not for a run someone cancelled. A cancelled job counts
           // here because a timeout reads as one; the target drops a job that
-          // never got a runner.
+          // never got a runner. Klyro's own repository only: a fork has no such track.
           id: "reportFailure",
           name: "Report a failed main",
           runsOn: "ubuntu-latest",
           needs: ["check", "checkMacos", "workflowLint", "web"],
-          if: "!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))",
+          if: "!cancelled() && github.repository == 'klyro-sh/klyro' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))",
           timeoutMinutes: 10,
           permissions: { actions: "read", contents: "read", issues: "write" },
           steps: [{ name: "File the issue", run: "./zuke reportMainFailure", env: { GH_TOKEN: "${{ github.token }}" } }],
