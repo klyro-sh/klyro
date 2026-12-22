@@ -248,7 +248,7 @@ export const shipped = {
 
 /** A `claude-code` role's choices, as the server sends them with the default config. */
 const choices = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
-const role = { model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off", choices } as const;
+const role = { runtime: null, model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off", choices } as const;
 const switches = {
   autoMerge: false,
   requireSignature: true,
@@ -268,6 +268,7 @@ export const settings = {
     manager: role,
     worker: { ...role, small: { model: "sonnet", effort: null } },
     triage: { ...role, model: null, effort: null },
+    runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [
     { ref: LONG_REF, switches },

@@ -1,111 +1,20 @@
 import { join } from "node:path";
 import { repoAccess } from "../codehost/access.js";
-import type { Runner } from "../exec.js";
+import type { DenyRule, SecurityPolicy } from "../runtimes/types.js";
 import type { RemoteControl } from "../web/shared.js";
 import { CREDENTIAL_PATHS, klyroSecretPaths } from "./protected-paths.js";
 import type { Role } from "./registry.js";
 
 /**
- * Per-session Claude Code settings: deny rules for credentials and Klyro's
- * own secrets, and for workers the Bash sandbox with a network allowlist.
- *
- * What these keys do was checked against Claude Code's documentation
- * (December 2026, Claude Code 2.1.336):
- *
- * - `claude --settings <file-or-json>` loads one extra settings source for one
- *   session, above user, project and local settings and below managed ones;
- *   list keys such as `permissions.deny` merge across sources.
- *   https://code.claude.com/docs/en/settings#change-a-setting-for-one-session
- * - `Read(path)` and `Edit(path)` rules use gitignore patterns: `//path` is
- *   absolute, `~/path` is under the home directory, and `/path` is relative
- *   to the folder of the `--settings` file, so this builder writes only `//`
- *   and `~/` forms. `Edit` rules cover Write and NotebookEdit; `Write(path)`
- *   rules are accepted but match nothing. A `Read` deny also blocks Edit and
- *   Write on that path. Subagents inherit the session's permission rules.
- *   https://code.claude.com/docs/en/permissions#read-and-edit
- *   https://code.claude.com/docs/en/sub-agents
- * - `Read` and `Edit` deny rules are added to the sandbox's `denyRead` and
- *   `denyWrite`, so they also bind every sandboxed command and its children.
- *   https://code.claude.com/docs/en/sandboxing#permission-rules
- * - `sandbox.enabled` sandboxes Bash (Seatbelt on macOS; bubblewrap and
- *   socat on Linux). Sandboxed commands write only to the working directory
- *   (plus a linked worktree's shared `.git`), the session temp directory and
- *   `filesystem.allowWrite`. `allowUnsandboxedCommands: false` ignores the
- *   `dangerouslyDisableSandbox` retry, and set through `--settings` it makes
- *   the sandbox admin-required, so a repository's settings cannot loosen it.
- *   `failIfUnavailable: true` makes Claude Code exit at startup when the
- *   sandbox cannot run. `network.allowedDomains` takes hosts and `*.` wildcards;
- *   `network.strictAllowlist: true` (honoured from `--settings`) refuses every
- *   other host instead of prompting, in every permission mode.
- *   `network.allowLocalBinding` stays unset: on macOS it lets a command listen
- *   on a local port, but also connect to every port on localhost, Klyro's own
- *   page among them.
- *   `excludedCommands` run outside the sandbox, only when every command of the
- *   call matches, and go through the normal permission flow. Subagents use
- *   the same sandbox. Hooks run outside it.
- *   https://code.claude.com/docs/en/sandboxing
- *   https://code.claude.com/docs/en/settings-reference#sandbox-settings
- * - `permissions.blockWritesOutsideWorkingDirectories` (v2.1.314+) makes
- *   Write, Edit and NotebookEdit refuse paths outside the working directory
- *   in every permission mode.
- *   https://code.claude.com/docs/en/permissions#block-file-tool-reads-and-writes-outside-the-working-directories
- *
- * - `excludedCommands` entries use `Bash(...)` rule syntax: everything
- *   before the first `*` is matched as written, a `*` matches any text
- *   (spaces included), and a trailing ` *` also matches the bare command, so
- *   `gh pr view *` takes `gh pr view 12 --json x` out of the sandbox but not
- *   `gh api …`. A redirect, `cd`, `$()`, subshell, `sudo`/`eval`/`xargs`
- *   start, or a command name from a variable keeps the call sandboxed.
- *   https://code.claude.com/docs/en/permissions#wildcard-patterns
- *   https://code.claude.com/docs/en/settings-reference#sandbox-excludedcommands
- *
- * - `env` sets environment variables for the session, over the same variable
- *   exported in the shell. `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` is the percentage
- *   (1-100) of the auto-compact window at which compaction triggers; on a
- *   native 1M model it makes the window 1M. It applies to subagents too.
- *   https://code.claude.com/docs/en/settings-reference#env
- *   https://code.claude.com/docs/en/env-vars
- *   https://code.claude.com/docs/en/model-config#default-auto-compact-thresholds
- * - `remoteControlAtStartup: false` makes Claude Code wait for
- *   `/remote-control` instead of connecting Remote Control at start, whatever
- *   the user settings say; the owner can still turn it on in one session.
- *   https://code.claude.com/docs/en/settings-reference#remotecontrolatstartup
- * - `disableAgentView: true` turns off `/background` and the `←` shortcut,
- *   which move a running session into Claude Code's own daemon and end the
- *   process in its terminal.
- *   https://code.claude.com/docs/en/agent-view
- * - `promptSuggestionEnabled: false` and the `env` variable
- *   `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false` turn off Claude Code's
- *   prompt suggestions: the guess at the next message drawn dim in the input
- *   box, which a reader of the screen can take for typed text. The variable
- *   (Claude Code v2.1.238 or later) overrides the setting, so both are set.
- *   https://code.claude.com/docs/en/settings-reference#promptsuggestionenabled
- *   https://code.claude.com/docs/en/env-vars
- *   https://code.claude.com/docs/en/interactive-mode.md#prompt-suggestions
- *
- * The sandbox leaves `gh`'s and git-over-HTTPS credentials readable by
- * default, and the macOS Keychain is not covered at all. Klyro denies
- * `~/.config/gh` to the model, so the few commands that need GitHub's
- * credentials run outside the sandbox as excluded commands, each named by
- * its subcommand: the `gh` reads and PR commands a worker uses, and the
- * `klyro` commands that write Klyro's state or push. A whole `gh *`,
- * `git push *` or `klyro *` is never excluded: `gh alias set --shell`,
- * `gh extension install`, a repo's pre-push hook or `--receive-pack=` would
- * then run code outside the sandbox. Git reaches GitHub only through
- * `klyro worker push` and `klyro worker fetch`, which pin the URL, the
- * protocol and the hooks. Worker deny rules (WORKER_DENY) and the plugin's
- * guard close the rest of those excluded commands' options. Worker `Edit`
- * denies on Klyro's clones (CLONE_PROTECTED) keep the shared `.git`'s
- * config, attributes and hooks out of a sandboxed command's reach, since
- * Klyro runs git on that clone outside the sandbox.
+ * Klyro's session security policy, in its own words: deny rules for
+ * credentials and Klyro's own secrets, and for workers an OS sandbox with a
+ * network allowlist. Each runtime renders it in its own settings
+ * (`AgentRuntime.security`; Claude Code's in src/runtimes/claude-code/settings.ts,
+ * with what each of its keys does).
  *
  * The guard hooks fail open: a hook that crashes or cannot start lets the
- * tool call run (Claude Code treats any exit other than 2 as a non-blocking
- * error). The sandbox and the deny rules here do not depend on them.
+ * tool call run. The sandbox and the deny rules here do not depend on them.
  */
-
-/** Claude Code version that has every key used here (blockWritesOutsideWorkingDirectories). */
-export const MIN_CLAUDE_VERSION: readonly [number, number, number] = [2, 1, 314];
 
 export { CREDENTIAL_PATHS };
 
@@ -226,91 +135,72 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
 ];
 
 /**
- * Bash commands a worker never runs, sandboxed or not: gh commands that run
+ * Command patterns a worker never runs, sandboxed or not: gh commands that run
  * code in the owner's shell, print or change gh's sign-in, upload files, or
  * reach another host; and Klyro commands that change switches, away mode,
  * remote access, the jobs or decisions. Deny rules match past leading
  * variable assignments and inside compound commands.
  */
 export const WORKER_DENY: readonly string[] = [
-  "Bash(gh alias *)",
-  "Bash(gh extension *)",
-  "Bash(gh ext *)",
-  "Bash(gh config *)",
-  "Bash(gh gist *)",
-  "Bash(gh auth *)",
-  "Bash(gh pr checkout *)",
-  "Bash(gh api *--hostname*)",
-  "Bash(gh * --hostname*)",
-  "Bash(klyro track add *)",
-  "Bash(klyro track remove *)",
-  "Bash(klyro track set *)",
-  "Bash(klyro config *)",
-  "Bash(klyro away *)",
-  "Bash(klyro remote *)",
-  "Bash(klyro install*)",
-  "Bash(klyro uninstall*)",
-  "Bash(klyro update*)",
-  "Bash(klyro decision *)",
-  "Bash(klyro finding dismiss*)",
-  "Bash(klyro finding promote*)",
-  "Bash(klyro passkey *)",
-  "Bash(klyro ticket *)",
-  "Bash(klyro session *)",
-  "Bash(klyro runner*)",
+  "gh alias *",
+  "gh extension *",
+  "gh ext *",
+  "gh config *",
+  "gh gist *",
+  "gh auth *",
+  "gh pr checkout *",
+  "gh api *--hostname*",
+  "gh * --hostname*",
+  "klyro track add *",
+  "klyro track remove *",
+  "klyro track set *",
+  "klyro config *",
+  "klyro away *",
+  "klyro remote *",
+  "klyro install*",
+  "klyro uninstall*",
+  "klyro update*",
+  "klyro decision *",
+  "klyro finding dismiss*",
+  "klyro finding promote*",
+  "klyro passkey *",
+  "klyro ticket *",
+  "klyro session *",
+  "klyro runner*",
   // The whole command: options before `accept` would slip past a narrower rule, and a worker needs neither.
-  "Bash(klyro overlaps*)",
-  "Bash(klyro clerk*)",
-  "Bash(klyro role *)",
-  "Bash(klyro janitor*)",
+  "klyro overlaps*",
+  "klyro clerk*",
+  "klyro role *",
+  "klyro janitor*",
   // Asking for or revoking a standing folder-trust approval is the owner's and the manager's.
-  "Bash(klyro repo-trust *)",
+  "klyro repo-trust *",
   // The MCP server is for the owner's own client; a session reads the same with the CLI.
-  "Bash(klyro mcp*)",
-  "Bash(*dist/bin.js mcp*)",
-  "Bash(env * klyro mcp*)",
+  "klyro mcp*",
+  "*dist/bin.js mcp*",
+  "env * klyro mcp*",
   // Sign-in codes and reset are the owner's, in their own terminal.
-  "Bash(klyro identity*)",
-  "Bash(*dist/bin.js identity*)",
-  "Bash(env * klyro identity*)",
+  "klyro identity*",
+  "*dist/bin.js identity*",
+  "env * klyro identity*",
   // Claude Code runs the plugin's hooks itself, not through Bash: only a worker writing another session's activity matches.
-  "Bash(klyro hook*)",
+  "klyro hook*",
 ];
 
 /** The settings a role has whether or not the sandbox and deny rules are on. */
 export interface BaseSettingsInput {
-  /** `sessions.<role>.autoCompactPercent`; null leaves Claude Code's own threshold. */
+  /** `sessions.<role>.autoCompactPercent`; null leaves the runtime's own threshold. */
   readonly autoCompactPercent: number | null;
-  /** `sessions.<role>.remoteControl`; "owner" leaves the owner's own Claude Code setting. */
+  /** `sessions.<role>.remoteControl`; "owner" leaves the owner's own setting. */
   readonly remoteControl: RemoteControl;
-}
-
-/**
- * The Claude Code settings every session gets, sandbox or not: what its role
- * sets, prompt suggestions off, and `disableAgentView`, which keeps it in its
- * tmux window. A session
- * moved to Claude Code's background daemon works on while Klyro sees it
- * exited, and a second one then starts for the same track or ticket.
- */
-export function buildBaseSettings({ autoCompactPercent, remoteControl }: BaseSettingsInput): Record<string, unknown> {
-  return {
-    disableAgentView: true,
-    promptSuggestionEnabled: false,
-    env: {
-      CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false",
-      ...(autoCompactPercent !== null ? { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(autoCompactPercent) } : {}),
-    },
-    ...(remoteControl === "off" ? { remoteControlAtStartup: false } : {}),
-  };
 }
 
 export interface SessionSettingsInput extends BaseSettingsInput {
   readonly role: Role;
   readonly stateDir: string;
   readonly configDir: string;
-  /** Turn the Bash sandbox on (workers). */
+  /** Turn the OS sandbox on (workers). */
   readonly sandbox: boolean;
-  /** With the sandbox on: Claude Code exits at startup when it cannot run it. */
+  /** With the sandbox on: the session refuses to start when it cannot run it. */
   readonly failIfUnavailable: boolean;
   /** Hosts the owner added (`sessions.network.allow`). */
   readonly allowDomains: readonly string[];
@@ -320,44 +210,47 @@ export interface SessionSettingsInput extends BaseSettingsInput {
   readonly realPaths?: Readonly<Record<string, string>>;
 }
 
-/** The settings JSON passed to `claude --settings` for one session. */
-export function buildSessionSettings(input: SessionSettingsInput): Record<string, unknown> {
+/** The security policy of one session with its deny rules on. The order of `rules` is the order of the rendered rules. */
+export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy {
   // Each Klyro path by the name it was given and, behind a symlink, by its real one: the sandbox matches real paths.
-  const both = (dir: string) => unique([dir, input.realPaths?.[dir] ?? dir]).map(trimSlash);
+  const both = (dir: string) => unique([dir, input.realPaths?.[dir] ?? dir]).map(absolute);
   const states = both(input.stateDir);
   // One list with `klyro check report`'s read refusal (protected-paths.ts), so the two cannot drift.
-  const klyroSecrets = klyroSecretPaths(input.stateDir, input.configDir, input.realPaths).map((s) => `//${trimSlash(s.path)}${s.folder ? "/**" : ""}`);
+  const klyroSecrets = klyroSecretPaths(input.stateDir, input.configDir, input.realPaths).map((s) => `${absolute(s.path)}${s.folder ? "/**" : ""}`);
   const credentials = CREDENTIAL_PATHS.flatMap((p) => [p, `${p}/**`]);
-  const deny = [
-    ...credentials.map((p) => `Read(${p})`),
-    ...credentials.map((p) => `Edit(${p})`),
-    ...klyroSecrets.map((p) => `Read(${p})`),
-    ...klyroSecrets.map((p) => `Edit(${p})`),
-    ...PROTECTED_WRITES.map((p) => `Edit(${p})`),
+  const read = (path: string): DenyRule => ({ kind: "read", path });
+  const edit = (path: string): DenyRule => ({ kind: "edit", path });
+  const command = (pattern: string): DenyRule => ({ kind: "command", pattern });
+  const rules: DenyRule[] = [
+    ...credentials.map(read),
+    ...credentials.map(edit),
+    ...klyroSecrets.map(read),
+    ...klyroSecrets.map(edit),
+    ...PROTECTED_WRITES.map(edit),
     // Accepted overlaps change only through `klyro overlaps accept`, which a worker may not run.
-    ...states.map((d) => `Edit(//${d}/overlaps.json)`),
+    ...states.map((d) => edit(`${d}/overlaps.json`)),
     // The runner's waits change only through a runner run.
-    ...states.map((d) => `Edit(//${d}/runner-waits.json)`),
+    ...states.map((d) => edit(`${d}/runner-waits.json`)),
     // Repo memory changes only through `klyro remember` and `klyro forget`, under their lock.
-    ...states.map((d) => `Edit(//${d}/memory/**)`),
+    ...states.map((d) => edit(`${d}/memory/**`)),
     // The generated plugin copies (src/roles.ts) hold the hooks every later session runs.
-    `Edit(//${trimSlash(input.stateDir)}/role-plugin/**)`,
-    ...(input.role === "worker" ? WORKER_DENY : []),
-    ...(input.role === "worker" ? states.flatMap((d) => CLONE_PROTECTED.map((p) => `Edit(//${d}/repos/*/*/.git/${p})`)) : []),
+    edit(`${absolute(input.stateDir)}/role-plugin/**`),
+    ...(input.role === "worker" ? WORKER_DENY.map(command) : []),
+    ...(input.role === "worker" ? states.flatMap((d) => CLONE_PROTECTED.map((p) => edit(`${d}/repos/*/*/.git/${p}`))) : []),
   ];
-  const baseSettings = buildBaseSettings(input);
-  if (!input.sandbox) return { permissions: { deny }, ...baseSettings };
   return {
-    ...baseSettings,
-    permissions: { deny, blockWritesOutsideWorkingDirectories: true },
-    sandbox: {
-      enabled: true,
-      failIfUnavailable: input.failIfUnavailable,
-      allowUnsandboxedCommands: false,
-      excludedCommands: [...EXCLUDED_COMMANDS],
-      filesystem: { allowWrite: unique([...DEFAULT_WRITABLE, ...input.writable]) },
-      network: { allowedDomains: unique([...DEFAULT_ALLOWED_DOMAINS, ...input.allowDomains]), strictAllowlist: true },
-    },
+    role: input.role,
+    autoCompactPercent: input.autoCompactPercent,
+    remoteControl: input.remoteControl,
+    rules,
+    sandbox: input.sandbox
+      ? {
+          writable: unique([...DEFAULT_WRITABLE, ...input.writable]),
+          allowedHosts: unique([...DEFAULT_ALLOWED_DOMAINS, ...input.allowDomains]),
+          outsideCommands: [...EXCLUDED_COMMANDS],
+          failIfUnavailable: input.failIfUnavailable,
+        }
+      : null,
   };
 }
 
@@ -366,65 +259,16 @@ export function settingsFile(stateDir: string, session: string): string {
   return join(stateDir, "sessions", session, "settings.json");
 }
 
-export interface SandboxSupport {
-  readonly ok: boolean;
-  readonly detail: string;
-}
-
-/** Whether Claude Code's Bash sandbox can run here: Seatbelt on macOS, bubblewrap and socat on Linux. */
-export async function sandboxSupport(platform: NodeJS.Platform, run: Runner): Promise<SandboxSupport> {
-  if (platform === "darwin") {
-    const probe = await run("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"], { timeoutMs: 10_000 });
-    return probe.code === 0
-      ? { ok: true, detail: "Seatbelt (sandbox-exec) works" }
-      : { ok: false, detail: "sandbox-exec does not run, so Claude Code cannot sandbox Bash" };
-  }
-  if (platform === "linux") {
-    const missing: string[] = [];
-    if ((await run("bwrap", ["--version"], { timeoutMs: 10_000 })).code !== 0) missing.push("bubblewrap");
-    if ((await run("socat", ["-V"], { timeoutMs: 10_000 })).code !== 0) missing.push("socat");
-    return missing.length === 0
-      ? { ok: true, detail: "bubblewrap and socat found" }
-      : { ok: false, detail: `${missing.join(" and ")} missing; install them (e.g. \`sudo apt-get install bubblewrap socat\`) so Claude Code can sandbox Bash` };
-  }
-  return { ok: false, detail: `Claude Code has no Bash sandbox on ${platform}` };
-}
-
-/**
- * Whether a worker can get the sandbox Klyro asks for: the OS sandbox runs,
- * and Claude Code is new enough to honour every key (an older one would
- * ignore `strictAllowlist` or `blockWritesOutsideWorkingDirectories`
- * without a word).
- */
-export async function sandboxReadiness(platform: NodeJS.Platform, run: Runner, claude: string): Promise<SandboxSupport> {
-  const support = await sandboxSupport(platform, run);
-  if (!support.ok) return support;
-  const result = await run(claude, ["--version"], { timeoutMs: 15_000 });
-  const version = parseClaudeVersion(result.stdout);
-  if (version === undefined) return { ok: false, detail: `could not read Claude Code's version from \`${claude} --version\`` };
-  if (!versionAtLeast(version, MIN_CLAUDE_VERSION)) {
-    return { ok: false, detail: `Claude Code ${version.join(".")} is older than ${MIN_CLAUDE_VERSION.join(".")}, which Klyro's sandbox settings need; update it` };
-  }
-  return { ok: true, detail: `${support.detail}; Claude Code ${version.join(".")}` };
-}
-
-/** Reads `claude --version` output ("2.1.336 (Claude Code)"); undefined when it cannot. */
-export function parseClaudeVersion(text: string): [number, number, number] | undefined {
-  const match = /(\d+)\.(\d+)\.(\d+)/.exec(text);
-  return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-export function versionAtLeast(version: readonly [number, number, number], min: readonly [number, number, number]): boolean {
-  for (let i = 0; i < 3; i += 1) {
-    const a = version[i] ?? 0;
-    const b = min[i] ?? 0;
-    if (a !== b) return a > b;
-  }
-  return true;
-}
+// The OS probe lives in a leaf module, so the runtime's readiness check imports it without a cycle back to here.
+export { type SandboxSupport, sandboxSupport } from "./os-sandbox.js";
 
 function trimSlash(path: string): string {
   return path.replace(/^\/+/, "").replace(/\/+$/, "");
+}
+
+/** An absolute path with exactly one leading `/` and no trailing one, as a DenyRule names it. */
+function absolute(path: string): string {
+  return `/${trimSlash(path)}`;
 }
 
 function unique(items: readonly string[]): string[] {

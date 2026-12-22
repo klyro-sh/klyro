@@ -31,6 +31,7 @@ import {
   baselineError,
   comparePng,
   expectedShots,
+  fullPageShot,
   OUT_DIR,
   outFiles,
   type Outcome,
@@ -39,13 +40,14 @@ import {
   SHOTS_DIR,
   type ShotResult,
   screenshotsCompared,
+  shotListProblems,
   shotName,
   stableShot,
   staleShots,
   summaryMarkdown,
   THEMES,
   type Theme,
-  unshotPaths,
+  VIEWPORT_HEIGHT,
   WIDTHS,
 } from "./screenshots.ts";
 
@@ -54,7 +56,7 @@ const UI_DIR = fileURLToPath(new URL("dist/ui/", ROOT));
 const E2E_DIR = fileURLToPath(new URL("./", import.meta.url));
 const ORIGIN = "http://localhost";
 
-const HEIGHT = 900;
+const HEIGHT = VIEWPORT_HEIGHT;
 
 const CHECKS = ["page-scroll", "escapes", "clipped", "overlap", "axe", "console"] as const;
 type CheckName = (typeof CHECKS)[number];
@@ -433,7 +435,7 @@ async function main(): Promise<number> {
     const nav = await views(browser);
     if (nav.length === 0) problems.push('webcheck: found no views under nav[aria-label="Views"]');
     const paths = checkedPaths(nav);
-    if (compared) problems.push(...unshotPaths(SHOT_PATHS, paths));
+    problems.push(...shotListProblems(compared, SHOT_PATHS, paths));
     for (const path of paths) {
       for (const theme of THEMES) {
         for (const width of WIDTHS) {
@@ -442,7 +444,7 @@ async function main(): Promise<number> {
             compared && shotPaths.includes(path)
               ? async (page: Page) => {
                   taken.value = await stableShot(() =>
-                    page.screenshot({ fullPage: true, animations: "disabled", caret: "hide", scale: "css", mask: SHOT_MASK.map((s) => page.locator(s)) }),
+                    page.screenshot({ fullPage: fullPageShot(path), animations: "disabled", caret: "hide", scale: "css", mask: SHOT_MASK.map((s) => page.locator(s)) }),
                   );
                 }
               : undefined;

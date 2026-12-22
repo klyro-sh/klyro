@@ -1,5 +1,7 @@
 import { repoAccess } from "../codehost/access.js";
 import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
+import { type KnownRuntime, requirementText, runtimeVerdict, versionText } from "../runtimes/index.js";
+import { shellQuote } from "../web/shared.js";
 
 /**
  * The setup wizard `./zuke setup` runs: it walks a new owner through
@@ -39,6 +41,8 @@ export interface WizardState {
   portFree(port: number): Promise<boolean>;
   /** The Tailscale CLI, on PATH or inside the Mac app; undefined when there is none. */
   tailscale(): Promise<string | undefined>;
+  /** The AI runtimes the roles use (`runtimesInUse`), from the config, or the defaults when there is none or it cannot be read. */
+  runtimes(): Promise<KnownRuntime[]>;
 }
 
 export interface WizardDeps {
@@ -51,7 +55,7 @@ export interface WizardDeps {
   /** The Node running the wizard, 26 or newer. */
   readonly node: string;
   /** Runs a program with its output captured. */
-  run(program: string, args: readonly string[], options?: { readonly cwd?: string }): Promise<Captured>;
+  run(program: string, args: readonly string[], options?: { readonly cwd?: string; readonly timeoutMs?: number }): Promise<Captured>;
   /** Runs a program on the owner's terminal and returns its exit code; 127 when it was not found. */
   interactive(program: string, args: readonly string[], options?: { readonly cwd?: string }): Promise<number>;
   /** Runs this clone's `klyro` with its output captured. */
@@ -83,13 +87,19 @@ interface Tool {
 
 const github = repoAccess.github;
 
-export const TOOLS: readonly Tool[] = [
+/** The tools reported before the AI runtimes, which are checked where the claude row was. */
+export const TOOLS_BEFORE_RUNTIMES: readonly Tool[] = [
   { name: "git", probe: ["--version"], brew: "git", hint: "install git with your package manager" },
   { name: github.cli.program, probe: [github.cli.versionArg], brew: github.cli.brew, hint: github.cli.installHint },
   { name: "tmux", probe: ["-V"], brew: "tmux", hint: "install tmux with your package manager" },
-  { name: "claude", probe: ["--version"], hint: "install Claude Code: https://docs.claude.com/en/docs/claude-code/setup" },
+];
+
+/** The tools reported after the AI runtimes. */
+export const TOOLS_AFTER_RUNTIMES: readonly Tool[] = [
   { name: "gitleaks", probe: ["version"], brew: "gitleaks", hint: "install gitleaks, which the quality gate runs: https://github.com/gitleaks/gitleaks" },
 ];
+
+export const TOOLS: readonly Tool[] = [...TOOLS_BEFORE_RUNTIMES, ...TOOLS_AFTER_RUNTIMES];
 
 /** What one step tells the steps after it. */
 interface Progress {
@@ -157,8 +167,22 @@ async function toolsStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
       missing = await missingTools(deps);
     }
   }
-  for (const tool of missing) io.say(`missing: ${tool.name} (${tool.hint})`);
-  const problems = missing.map((tool) => tool.name);
+  const problems: string[] = [];
+  for (const tool of missing.filter((t) => TOOLS_BEFORE_RUNTIMES.includes(t))) {
+    io.say(`missing: ${tool.name} (${tool.hint})`);
+    problems.push(tool.name);
+  }
+  // Two runtime ids can run one command: probe it, and offer its sign-in, once.
+  const commands = new Set<string>();
+  for (const runtime of await deps.state.runtimes()) {
+    if (commands.has(runtime.command)) continue;
+    commands.add(runtime.command);
+    problems.push(...(await runtimeProblems(deps, runtime)));
+  }
+  for (const tool of missing.filter((t) => TOOLS_AFTER_RUNTIMES.includes(t))) {
+    io.say(`missing: ${tool.name} (${tool.hint})`);
+    problems.push(tool.name);
+  }
 
   if (!missing.some((tool) => tool.name === github.cli.program) && !(await github.signedIn(deps.run))) {
     if (await io.confirm("The GitHub CLI is not signed in. Run `gh auth login` now?", true)) await github.signIn(deps.interactive);
@@ -178,6 +202,44 @@ async function toolsStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
   if (problems.length > 0) return { outcome: "attention", detail: problems.join("; ") };
   io.say("Every tool Klyro needs is here.");
   return { outcome: "done", detail: "all tools found" };
+}
+
+/** Probes one AI runtime and returns the step's problems with it; offers the sign-in when it is signed out. */
+async function runtimeProblems(deps: WizardDeps, runtime: KnownRuntime): Promise<string[]> {
+  const { io } = deps;
+  const { command, displayName } = runtime;
+  let probe = await runtime.probe(deps.run);
+  let verdict = runtimeVerdict(runtime, probe);
+  if (verdict.kind === "signed-out") {
+    const [program = command, ...args] = verdict.signIn;
+    if (!(await io.confirm(`${displayName} (${command}) is not signed in. Run \`${verdict.signIn.map(shellQuote).join(" ")}\` now?`, true))) return [`${command} is not signed in`];
+    await deps.interactive(program, args);
+    probe = await runtime.probe(deps.run);
+    verdict = runtimeVerdict(runtime, probe);
+  }
+  // After a sign-in too, every other verdict still applies.
+  const version = versionText(probe);
+  switch (verdict.kind) {
+    case "missing":
+      io.say(`missing: ${command} (${runtime.installHint})`);
+      return [command];
+    case "signed-out":
+      return [`${command} is not signed in`];
+    case "too-old": {
+      const problem = `${displayName} ${version} is too old: Klyro needs ${requirementText(probe)}`;
+      io.say(problem);
+      return [problem];
+    }
+    case "version-unknown":
+      io.say(`${displayName} ${version}: could not read its version, so could not tell whether it is ${requirementText(probe)}`);
+      if (verdict.signInUnknown) io.say(`${displayName} ${version}: could not tell whether it is signed in`);
+      return [];
+    case "cannot-say":
+      io.say(`${displayName} ${version}: could not tell whether it is signed in`);
+      return [];
+    case "ok":
+      return [];
+  }
 }
 
 async function cloneStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
