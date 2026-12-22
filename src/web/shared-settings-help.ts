@@ -89,14 +89,14 @@ const onOff = (on: string, off: string): readonly SettingOption[] => [
 /** The four keys each session role has; `who` names the role in the text. */
 function roleEntries(role: "manager" | "worker" | "triage", who: string, compactDefault: string, remoteDefault: string): Record<string, SettingHelp> {
   const key = `sessions.${role}`;
-  const fallback = role === "triage" ? "null: the manager's model is used, or Claude Code's default when that is unset too." : "null: Claude Code's own default model.";
-  const effortFallback = role === "triage" ? "null: the manager's effort is used, or Claude Code's default when that is unset too." : "null: Claude Code's own default effort.";
+  const fallback = role === "triage" ? "null: the manager's model is used, or the runtime's default when that is unset too." : "null: the runtime's own default model.";
+  const effortFallback = role === "triage" ? "null: the manager's effort is used, or the runtime's default when that is unset too." : "null: the runtime's own default effort.";
   const related = [`${key}.model`, `${key}.effort`, `${key}.autoCompactPercent`, `${key}.remoteControl`];
   const others = (self: string) => related.filter((k) => k !== self);
   return {
     [`${key}.model`]: {
       title: `${who} model`,
-      what: `The Claude model ${who.toLowerCase()} sessions run on, passed to Claude Code as --model.`,
+      what: `The model ${who.toLowerCase()} sessions run on, passed to their runtime.`,
       when: "Use a stronger model for harder work, or a smaller one to spend less of your usage limit.",
       default: fallback,
       risk: "low",
@@ -106,7 +106,7 @@ function roleEntries(role: "manager" | "worker" | "triage", who: string, compact
     },
     [`${key}.effort`]: {
       title: `${who} effort`,
-      what: `How much ${who.toLowerCase()} sessions think before acting, passed to Claude Code as its effort level.`,
+      what: `How much ${who.toLowerCase()} sessions think before acting, passed to their runtime as its effort level.`,
       when: "Raise it when sessions miss things; lower it to save tokens on routine work.",
       default: effortFallback,
       options: EFFORT_OPTIONS,
@@ -117,7 +117,7 @@ function roleEntries(role: "manager" | "worker" | "triage", who: string, compact
     },
     [`${key}.autoCompactPercent`]: {
       title: `${who} auto-compact point`,
-      what: `The share of the context window at which a ${who.toLowerCase()} session compacts its conversation. null leaves Claude Code's own threshold.`,
+      what: `The share of the context window at which a ${who.toLowerCase()} session compacts its conversation. null leaves the runtime's own threshold.`,
       when: "Lower it to keep long sessions lean and cheap; raise it to keep more detail before a compaction.",
       default: compactDefault,
       units: "percent",
@@ -290,7 +290,7 @@ const CONFIG_HELP: SettingsHelp = {
   ...legacyEntry("sessions.permissionMode", "Permission mode (old key)", "runtimes.claude-code.permissionMode"),
   ...legacyEntry("sessions.plugin", "Klyro plugin (old key)", "runtimes.claude-code.plugin"),
   ...roleEntries("manager", "Manager", "50 percent.", "owner: follows your own Claude Code setting."),
-  ...roleEntries("worker", "Worker", "null: Claude Code's own threshold.", "off: workers start without Remote Control."),
+  ...roleEntries("worker", "Worker", "null: the runtime's own threshold.", "off: workers start without Remote Control."),
   "sessions.worker.small.model": {
     title: "Small-ticket worker model",
     what: "The model of a worker the runner starts on a brief marked size: small.",
@@ -312,7 +312,7 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/sessions/service.ts",
     related: ["sessions.worker.small.model", "sessions.worker.effort"],
   },
-  ...roleEntries("triage", "Triage", "null: Claude Code's own threshold.", "off: the triage starts without Remote Control."),
+  ...roleEntries("triage", "Triage", "null: the runtime's own threshold.", "off: the triage starts without Remote Control."),
   "sessions.agents": {
     title: "Helper agent models",
     what: "A model per helper agent, such as klyro-lookup, replacing the one its file ships with. An agent left out keeps its shipped model. Set it in the Roles section.",
@@ -396,7 +396,7 @@ const CONFIG_HELP: SettingsHelp = {
     title: "Blind pick model",
     what: "The model of the second, blind pick on important decisions, made without seeing the session's recommendation.",
     when: "Set a model to have the blind pick run on a different model from the sessions.",
-    default: "null: Claude Code's default model.",
+    default: "null: the blind pick runtime's default model.",
     risk: "low",
     takesEffect: "now",
     source: "src/context.ts",

@@ -1,0 +1,8 @@
+{
+  "disableAgentView": true,
+  "promptSuggestionEnabled": false,
+  "env": {
+    "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"
+  },
+  "remoteControlAtStartup": false
+}

@@ -675,7 +675,7 @@ describe("the worker's sandbox", () => {
     expect(EXCLUDED_COMMANDS.some((p) => p === "klyro *" || p.startsWith("klyro prove"))).toBe(false);
     // `klyro check *` is excluded, which is why the command is not `klyro check prove`.
     expect(EXCLUDED_COMMANDS.filter((p) => matches(p) || "klyro check prove --base origin/main".startsWith(p.slice(0, -1)))).toEqual(["klyro check *"]);
-    const denied = WORKER_DENY.map((rule) => rule.slice("Bash(".length, -1)).filter((p) => (p.endsWith("*") ? call.startsWith(p.slice(0, -1)) : call === p));
+    const denied = WORKER_DENY.filter((p) => (p.endsWith("*") ? call.startsWith(p.slice(0, -1)) : call === p));
     expect(denied).toEqual([]);
   });
 });

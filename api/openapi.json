@@ -5262,6 +5262,12 @@
       "RoleValues": {
         "type": "object",
         "properties": {
+          "runtime": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "model": {
             "type": [
               "string",
@@ -5298,6 +5304,7 @@
           }
         },
         "required": [
+          "runtime",
           "model",
           "effort",
           "autoCompactPercent",
@@ -5409,6 +5416,33 @@
             "type": "boolean"
           }
         },
+        "additionalProperties": false
+      },
+      "RuntimeValues": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "readOnly": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "default": {
+            "type": "string"
+          },
+          "blindPick": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ids",
+          "default",
+          "blindPick"
+        ],
         "additionalProperties": false
       },
       "SessionChooseRequest": {
@@ -5949,6 +5983,9 @@
               },
               "triage": {
                 "$ref": "#/components/schemas/RoleValues"
+              },
+              "runtimes": {
+                "$ref": "#/components/schemas/RuntimeValues"
               }
             },
             "required": [
@@ -5957,7 +5994,8 @@
               "awayHours",
               "manager",
               "worker",
-              "triage"
+              "triage",
+              "runtimes"
             ],
             "additionalProperties": false
           },
@@ -6811,6 +6849,12 @@
       "WorkerValues": {
         "type": "object",
         "properties": {
+          "runtime": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "model": {
             "type": [
               "string",
@@ -6850,6 +6894,7 @@
           }
         },
         "required": [
+          "runtime",
           "model",
           "effort",
           "autoCompactPercent",

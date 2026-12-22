@@ -205,6 +205,13 @@ describe("settings help catalogue", () => {
     expect(badRangesAndDefaults(withEntry("track.readyFloor", { ...entry("track.readyFloor"), range: { min: 0, max: 20 } }))).toHaveLength(1);
   });
 
+  it("says the runtime's default, not Claude Code's, where a role's runtime decides it", () => {
+    expect(SETTINGS_HELP["sessions.worker.model"]?.default).toBe("null: the runtime's own default model.");
+    expect(SETTINGS_HELP["sessions.triage.effort"]?.default).toBe("null: the manager's effort is used, or the runtime's default when that is unset too.");
+    expect(SETTINGS_HELP["inbox.blindPickModel"]?.default).toBe("null: the blind pick runtime's default model.");
+    expect(SETTINGS_HELP["sessions.manager.remoteControl"]?.default).toContain("Claude Code");
+  });
+
   it("names only catalogue keys as related", () => {
     expect(badRelated(SETTINGS_HELP)).toEqual([]);
     expect(badRelated(withEntry("timeZone", { ...entry("timeZone"), related: ["awayHours", "track.nope"] }))).toEqual(["timeZone: related track.nope is not in the catalogue"]);

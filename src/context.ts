@@ -20,14 +20,14 @@ import { fetchReviewDetail } from "./github/review-panel.js";
 import { Clerk, type ClerkDeps } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
-import { ClerkStateStore, healthStalls } from "./pipeline/state.js";
+import { ClerkStateStore, healthStalls, mergeHolds } from "./pipeline/state.js";
 import { liveWaits, RunnerWaitsStore } from "./pipeline/waits.js";
 import { ciRunLinks } from "./pipeline/ci-runs.js";
 import { Workspaces } from "./sessions/git.js";
 import { SessionRegistry } from "./sessions/registry.js";
 import { SessionRestore } from "./sessions/restore.js";
 import { SessionService } from "./sessions/service.js";
-import { type SandboxSupport, sandboxReadiness } from "./sessions/sandbox.js";
+import type { SandboxSupport } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile } from "./paths.js";
 import { TrackRegistry } from "./tracks/registry.js";
@@ -261,10 +261,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     escalations: async () => Object.values((await clerkStateStore(deps).read()).escalated),
     stalls: async () => healthStalls((await clerkStateStore(deps).read()).watchdog),
     waits: async () => liveWaits(await new RunnerWaitsStore({ stateDir: deps.paths.stateDir }).read(), Object.values((await clerkStateStore(deps).read()).watchdog)),
-    mergeHolds: async () => {
-      const state = await clerkStateStore(deps).read();
-      return new Map(Object.keys(state.heldForMerge).map((key) => [key.toLowerCase(), state.tickets[key]?.pull?.pr]));
-    },
+    mergeHolds: async () => mergeHolds(await clerkStateStore(deps).read()),
     openPulls: async () => {
       const state = await clerkStateStore(deps).read();
       const pulls = new Map<string, string>();
@@ -362,7 +359,7 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
     sandbox: {
       configDir: deps.paths.configDir,
       // Probed once, when the first worker starts: the OS sandbox and Claude Code's version.
-      support: () => (support ??= sandboxReadiness(process.platform, deps.run, resolveRuntime(config, roleRuntime(config, "worker")).command)),
+      support: () => (support ??= resolveRuntime(config, roleRuntime(config, "worker")).security.sandboxReadiness(process.platform, deps.run)),
     },
   });
 }
