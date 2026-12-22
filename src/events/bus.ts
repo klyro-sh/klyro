@@ -49,7 +49,7 @@ export const EVENT_TYPES = [
   "worktree-kept",
   /** A `ships: none` ticket in review reported its result, and the clerk asked the owner to accept it in the inbox; once per question. */
   "result-needs-acceptance",
-  /** The owner accepted a `ships: none` ticket's result, and the clerk closed it and moved it to done. */
+  /** The owner, or the clerk under `gates.acceptResults`, accepted a `ships: none` ticket's result, and the clerk closed it and moved it to done. */
   "result-accepted",
   /** A `ships: none` ticket in review cannot be asked about: no result from the owner's login, a brief someone else edited, or a linked PR. */
   "result-blocked",

@@ -6729,12 +6729,16 @@ describe("gates.acceptResults", () => {
     write.mockRestore();
     expect(report.notes).toContain(`${T}: disk full`);
     w.open();
+    expect(w.ticketComments).toEqual([[T, w.line]]);
     const state = await w.saved();
     expect(state.outbox).toEqual([]);
     expect(state.sent).not.toHaveProperty([w.key]);
     await w.next();
     w.done();
+    // Posted again rather than risk an accept with no record (SPEC "Gates"); the event is still written once.
+    expect(w.ticketComments).toEqual([[T, w.line], [T, w.line]]);
     await w.next();
+    expect(w.ticketComments).toHaveLength(2);
     expect(await w.typed("gate-skipped")).toHaveLength(1);
   });
 
