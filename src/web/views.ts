@@ -529,6 +529,9 @@ export class WebViews {
 /** The most open findings an item names. */
 const FINDINGS_SHOWN = 5;
 
+/** Waiting tickets named on a stalled session's item at most; the rest are counted. */
+const WAITING_SHOWN = 5;
+
 /**
  * `; <n> ready tickets wait on it: <refs>` for the ready tickets the runner
  * holds behind `session`'s stall, or "" when none does. The waits are live
@@ -537,7 +540,8 @@ const FINDINGS_SHOWN = 5;
 function waitingOn(waits: readonly RunnerWait[], session: string): string {
   const held = waits.filter((w) => w.session.toLowerCase() === session.toLowerCase()).map((w) => w.ticket);
   if (held.length === 0) return "";
-  return `; ${held.length === 1 ? "1 ready ticket waits" : `${held.length} ready tickets wait`} on it: ${held.join(", ")}`;
+  const rest = held.length > WAITING_SHOWN ? `; and ${held.length - WAITING_SHOWN} more` : "";
+  return `; ${held.length === 1 ? "1 ready ticket waits" : `${held.length} ready tickets wait`} on it: ${held.slice(0, WAITING_SHOWN).join(", ")}${rest}`;
 }
 
 /** The ticket the clerk recorded on its escalation, or undefined when it recorded none or it does not parse. */

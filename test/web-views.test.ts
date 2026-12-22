@@ -245,6 +245,18 @@ describe("Now view", () => {
       expect(needsYou.filter((n) => n.text.includes(" waits on ") || n.text.includes(worker))).toEqual([]);
     });
 
+    it("names at most five waiting tickets and counts the rest", async () => {
+      const { w, entry } = await waiting();
+      const waits = (count: number): RunnerWait[] =>
+        Array.from({ length: count }, (_, i) => ({ track: "o/r#1", ticket: `o/r#${i + 11}`, other: "o/r#2", session: worker, cause: "unclassified", since: entry.since }));
+      const text = async () => (await w.views.now()).needsYou.find((n) => n.kind === "session" && n.text.startsWith(`${worker}:`))?.text;
+      const five = "o/r#11, o/r#12, o/r#13, o/r#14, o/r#15";
+      w.setWaits(() => waits(5));
+      expect(await text()).toMatch(new RegExp(`; 5 ready tickets wait on it: ${five}$`));
+      w.setWaits(() => waits(7));
+      expect(await text()).toMatch(new RegExp(`; 7 ready tickets wait on it: ${five}; and 2 more$`));
+    });
+
     it("names the waiting tickets on an escalated stall item too, as for a menu the owner must answer", async () => {
       const { w, entry } = await waiting({ stalls: false });
       w.setWatchdog([{ ...entry, cause: "menu", ownerOnly: true }]);
