@@ -1,5 +1,7 @@
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { formatTicketRef } from "../src/refs.js";
+import { formatTicketRef, parseTicketRef } from "../src/refs.js";
+import { EventBus } from "../src/events/bus.js";
+import { repoTrustDecisionId, repoTrustQuestion } from "../src/pipeline/repo-trust.js";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -404,6 +406,110 @@ describe("trust-folder decisions", () => {
     expect(onDisk.posted).toEqual(posted);
     expect(onDisk).not.toHaveProperty("rawPosted");
     expect(decisionSchema.safeParse(onDisk).success).toBe(true);
+  });
+});
+
+describe("an unsigned answer to an ask-first decision", () => {
+  const DETAIL = "deploy: answer accepted without a passkey signature: the track's `requireSignature` switch is off.";
+  const UNRECORDED = "The gate-skipped record of this unsigned answer was not written; the decision file still shows it unsigned.";
+
+  /** Track o/r#1 with its requireSignature switch, the files `klyro` reads, and one inbox over them. */
+  async function answerWorld(requireSignature: "true" | "false") {
+    const paths = await tempPaths();
+    const clock = new FakeClock();
+    const registry = new TrackRegistry(join(paths.configDir, "tracks.json"));
+    const track = parseTicketRef("o/r#1");
+    await registry.add(track, new Date(clock.now()));
+    await registry.setSwitch(track, "requireSignature", requireSignature);
+    const store = new DecisionStore({ dir: join(paths.stateDir, "decisions"), clock });
+    const events = new EventBus({ dir: join(paths.stateDir, "events"), clock });
+    const inbox = new Inbox({
+      store,
+      passkeys: new PasskeyStore(join(paths.stateDir, "passkey.json")),
+      registry,
+      events,
+      blindPick: async () => ({ state: "failed", error: "off" }),
+      url: "http://localhost/inbox",
+      now: () => clock.now(),
+    });
+    await store.post(sampleDecision({ id: "deploy", askFirst: "production", ticket: "o/r#2", pr: "o/r#10" }));
+    const klyro = async (...argv: string[]) => {
+      let output = "";
+      const program = buildProgram({
+        env: {},
+        paths,
+        run: async () => ({ code: 0, stdout: "", stderr: "" }),
+        out: (text) => {
+          output += text;
+        },
+        fail: () => {},
+        interactive: async () => 0,
+        clock,
+        stdin: async () => "",
+        untilStopped: async () => {},
+      });
+      program.exitOverride();
+      await program.parseAsync(["node", "klyro", ...argv]);
+      return output;
+    };
+    return { paths, store, inbox, klyro, log: () => events.read(track) };
+  }
+
+  it("is taken with requireSignature off, and leaves a gate-skipped event beside the answer's", async () => {
+    const w = await answerWorld("false");
+    expect(await w.inbox.answer("deploy", { chosen: "disk", by: "cli" })).toMatchObject({ told: true, gateSkipped: true, view: { settled: true, signature: { state: "unsigned" } } });
+    const log = await w.log();
+    expect(log.map((e) => e.type)).toEqual(["decision-answered", "gate-skipped"]);
+    expect(log[1]).toMatchObject({ ticket: "o/r#2", pr: "o/r#10", detail: DETAIL });
+  });
+
+  it("is refused with requireSignature on, with no event", async () => {
+    const w = await answerWorld("true");
+    await expect(w.klyro("decision", "answer", "deploy", "disk")).rejects.toThrow(/answer it on the inbox page/);
+    expect((await w.store.get("deploy")).status).toBe("open");
+    expect(await w.log()).toEqual([]);
+  });
+
+  it("records nothing for a decision that never needs a signature", async () => {
+    const w = await answerWorld("false");
+    await w.store.post(sampleDecision({ id: "cache" }));
+    expect((await w.inbox.answer("cache", { chosen: "disk", by: "cli" })).gateSkipped).toBe(false);
+    expect((await w.log()).map((e) => e.type)).toEqual(["decision-answered"]);
+  });
+
+  it("is still refused with requireSignature off for a trust decision, a standing repo trust and a held review finding", async () => {
+    const w = await answerWorld("false");
+    await w.store.post(sampleTrustDecision());
+    await w.store.post(repoTrustQuestion("o/r", "o/r#1", new FakeClock().now()));
+    await w.store.post(sampleDecision({ id: "finding-x-0123456789", session: "clerk", kind: "approval", askFirst: "loosen-access" }));
+    for (const id of ["trust-w-1", repoTrustDecisionId("o/r"), "finding-x-0123456789"]) {
+      const chosen = (await w.store.get(id)).posted.options[0]?.id ?? "";
+      await expect(w.inbox.answer(id, { chosen, by: "cli" })).rejects.toThrow(/asks before/);
+      expect((await w.store.get(id)).status).toBe("open");
+    }
+    expect(await w.log()).toEqual([]);
+  });
+
+  it("says on the terminal when its record could not be written, and nothing when it was", async () => {
+    const w = await answerWorld("false");
+    expect(await w.klyro("decision", "answer", "deploy", "disk")).toBe("Answered deploy: disk (Cache on disk).\n");
+    expect((await w.log()).map((e) => e.type)).toEqual(["decision-answered", "gate-skipped"]);
+
+    const broken = await answerWorld("false");
+    // A file where the events folder should be: every append throws.
+    await writeFile(join(broken.paths.stateDir, "events"), "not a folder");
+    expect(await broken.klyro("decision", "answer", "deploy", "disk")).toBe(`Answered deploy: disk (Cache on disk). The track's manager could not be told. ${UNRECORDED}\n`);
+    expect(await broken.store.get("deploy")).toMatchObject({ status: "answered", answer: { chosen: "disk" } });
+    // An answer that skipped no gate has no record to miss.
+    await broken.store.post(sampleDecision({ id: "cache" }));
+    expect(await broken.klyro("decision", "answer", "cache", "disk")).toBe("Answered cache: disk (Cache on disk). The track's manager could not be told.\n");
+  });
+
+  it("returns told: false and gateSkipped: true when the events cannot be written", async () => {
+    const w = await answerWorld("false");
+    await writeFile(join(w.paths.stateDir, "events"), "not a folder");
+    expect(await w.inbox.answer("deploy", { chosen: "disk", by: "cli" })).toMatchObject({ told: false, gateSkipped: true });
+    expect((await w.store.get("deploy")).status).toBe("answered");
   });
 });
 

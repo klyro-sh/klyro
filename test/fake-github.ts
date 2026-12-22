@@ -742,6 +742,9 @@ export class FakeGitHub {
     m = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/comments$/.exec(path);
     if (m && method === "POST") {
       const issue = this.issues.get(`${m[1]}/${m[2]}#${m[3]}`.toLowerCase());
+      // GitHub takes a PR's top-level comments on the same route; the fake keeps only the request.
+      const [owner, repo, number] = [m[1], m[2], Number(m[3])];
+      if (issue === undefined && this.pulls.some((p) => p.owner === owner && p.repo === repo && p.number === number)) return json(201, { id: this.nextCommentId++ });
       if (issue === undefined) return json(404, { message: "Not Found" });
       const comment = this.addComment(`${m[1]}/${m[2]}#${m[3]}`, String(body?.body), this.viewer);
       return json(201, { id: comment.id, html_url: comment.url });

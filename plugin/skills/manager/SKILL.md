@@ -57,6 +57,7 @@ Never poll GitHub by hand: no `gh pr checks --watch` (unless `--interval 60` or 
 | `result-accepted` | As `merged`: the owner accepted the result, and the clerk closed the ticket and moved it to done. |
 | `result-blocked` | A `ships: none` ticket in review cannot be asked about. Fix the cause the detail names: a missing result, a brief someone else last edited, or a linked PR. |
 | `repo-trust-used` | Nothing to do; the clerk trusted a worker folder under the owner's standing approval. |
+| `gate-skipped` | Nothing to do; a gate the owner loosened let Klyro go ahead without asking, and the PR or decision records it. |
 | `worktree-kept` | The janitor keeps a finished or idle ticket's worktree because it holds uncommitted or unpushed work, untouched for days. If a worker should push it, start one only if the owner asked; otherwise tell the owner once, with the path. |
 
 Each `worker-*` event comes once per cause. If the cause is still there 20 minutes later, or you are not listening, Klyro raises it to the owner on the Now page, so clear it promptly.
