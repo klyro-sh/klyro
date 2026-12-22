@@ -181,7 +181,10 @@
       "klyro remember *",
       "klyro forget *",
       "klyro track list",
-      "klyro check *"
+      "klyro check *",
+      "klyro change view *",
+      "klyro change checks *",
+      "klyro change list *"
     ],
     "filesystem": {
       "allowWrite": [

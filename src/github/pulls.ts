@@ -2,7 +2,7 @@ import { type ChangeRef, formatChangeRef, type TicketRef } from "../refs.js";
 import type { GitHubClient } from "./client.js";
 import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
-import type { ChangeRead, CheckRunSummary, ChecksState, CommitStatus, FindingThread, FindingThreadsRead, LinkedPull, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeRead, CheckRunSummary, ChecksState, CommitStatus, FindingThread, FindingThreadsRead, LinkedPull, MergeState, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
 
@@ -472,4 +472,78 @@ function headChecks(state: string | undefined): HeadChecks {
     default:
       return "none";
   }
+}
+
+/** How many checks one read takes; past it the answer says it is truncated. */
+const CHECKS_PER_HEAD = 100;
+
+const CHECKS_QUERY = `
+query KlyroChangeChecks($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      headRefOid
+      commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: ${CHECKS_PER_HEAD}) { totalCount nodes {
+        __typename
+        ... on CheckRun { name status conclusion detailsUrl }
+        ... on StatusContext { context state targetUrl }
+      } } } } } }
+    }
+  }
+}`;
+
+type GqlCheck =
+  | { __typename: "CheckRun"; name: string; status: string; conclusion: string | null; detailsUrl: string | null }
+  | { __typename: "StatusContext"; context: string; state: string; targetUrl: string | null };
+
+interface GqlChecks {
+  repository: {
+    pullRequest: {
+      headRefOid: string;
+      commits: {
+        nodes: Array<{ commit: { oid: string; statusCheckRollup: { contexts: { totalCount: number; nodes: Array<GqlCheck | null> | null } } | null } } | null> | null;
+      };
+    } | null;
+  } | null;
+}
+
+const CHECK_ORDER = { failure: 0, pending: 1, success: 2, skipped: 3 } as const;
+
+/** Every check run and commit status on the PR's head, failures first, in one GraphQL read. */
+export async function readChangeChecks(client: GitHubClient, pr: ChangeRef): Promise<ChangeChecks> {
+  const data = await client.graphql<GqlChecks>(CHECKS_QUERY, { ...githubParts(pr) });
+  const pull = data.repository?.pullRequest;
+  if (pull === null || pull === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pr)}`);
+  const headSha = pull.headRefOid;
+  const commit = pull.commits.nodes?.at(-1)?.commit;
+  // Checks on another commit than the head say nothing about the head.
+  if (commit?.oid !== headSha) return { headSha, stale: true, truncated: false, checks: [] };
+  const contexts = commit.statusCheckRollup?.contexts;
+  const nodes = contexts?.nodes ?? [];
+  const checks = nodes
+    .filter((n): n is GqlCheck => n !== null)
+    .map(toCheck)
+    .sort((a, b) => CHECK_ORDER[a.state] - CHECK_ORDER[b.state] || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return { headSha, stale: false, truncated: (contexts?.totalCount ?? 0) > nodes.length, checks };
+}
+
+function toCheck(node: GqlCheck): ChangeCheck {
+  return node.__typename === "CheckRun"
+    ? { name: node.name, state: runState(node.status, node.conclusion), url: httpsUrl(node.detailsUrl) }
+    : { name: node.context, state: statusState(node.state), url: httpsUrl(node.targetUrl) };
+}
+
+function runState(status: string, conclusion: string | null): ChangeCheck["state"] {
+  if (status !== "COMPLETED") return "pending";
+  if (conclusion === "SUCCESS" || conclusion === "NEUTRAL") return "success";
+  return conclusion === "SKIPPED" ? "skipped" : "failure";
+}
+
+function statusState(state: string): ChangeCheck["state"] {
+  if (state === "SUCCESS") return "success";
+  return state === "PENDING" || state === "EXPECTED" ? "pending" : "failure";
+}
+
+/** Whoever reports a check picks its link, so only an https one is kept. */
+function httpsUrl(url: string | null): string {
+  return url?.startsWith("https://") === true ? url : "";
 }

@@ -191,6 +191,7 @@ function checkReading(command: string, stripped: string, role: string | undefine
   // Free text in a call that runs outside the worker's sandbox: checked first,
   // so its reason is the one returned.
   if (role === "worker" && FREE_TEXT_CALL.test(stripped) && (SHELL_EXPANSION.test(command) || !onlyPlainText(command))) return FREE_TEXT_REASON;
+  if (role === "worker" && CHANGE_READ_CALL.test(stripped) && (SHELL_EXPANSION.test(command) || !onlyPlainText(command.replace(REF_HASH, "")))) return CHANGE_READ_REASON;
   // A download piped or substituted into a shell runs code nobody read. Checked
   // before the split, which would cut the pipe in two.
   if (DOWNLOAD_TO_SHELL.some((pattern) => pattern.test(stripped))) return DOWNLOAD_REASON;
@@ -392,6 +393,21 @@ const PLAIN_CHAR = /^[A-Za-z0-9 \t_.\/:,=@+%-]$/;
 const FREE_TEXT_NAMES = FREE_TEXT_COMMANDS.map((c) => `klyro ${c}`);
 const FREE_TEXT_REASON =
   `Put each text value of ${FREE_TEXT_NAMES.slice(0, -1).join(", ")} and ${FREE_TEXT_NAMES.at(-1) ?? ""} in single quotes, write a ' inside as '\\'', leave backticks, $(, \${, <(, >( and =( out even in quotes, and run the command on its own: it runs outside the sandbox, so the shell must find nothing to run.`;
+
+/**
+ * The klyro commands that read a change with the owner's token, outside a
+ * worker's sandbox. A new one is added here, and the guard checks it like the others.
+ */
+export const CHANGE_READ_COMMANDS: readonly string[] = ["change view", "change checks", "change list"];
+/** One of them anywhere in the call, found as FREE_TEXT_CALL finds its commands. */
+const CHANGE_READ_CALL = new RegExp(
+  String.raw`(?<![A-Za-z0-9_\-./\u00b7])klyro\s+(?:${CHANGE_READ_COMMANDS.map((c) => c.split(" ").join(String.raw`\s+`)).join("|")})(?![A-Za-z0-9_-])`,
+);
+/** The `#` of an unquoted `owner/repo#10`: inside a word, so the shell reads no comment there. */
+const REF_HASH = /(?<=[A-Za-z0-9_.-])#(?=[0-9])/g;
+const CHANGE_READ_NAMES = CHANGE_READ_COMMANDS.map((c) => `klyro ${c}`);
+const CHANGE_READ_REASON =
+  `Run ${CHANGE_READ_NAMES.slice(0, -1).join(", ")} or ${CHANGE_READ_NAMES.at(-1) ?? ""} on its own, with a plain owner/repo#n and --json: it runs outside the sandbox, so the shell must find nothing to run.`;
 
 /**
  * True when, read left to right, everything outside single quotes is a plain
@@ -636,7 +652,7 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${START}klyro\\s+session\\s+(?:choose|send)\\b`), "A worker never answers another session's prompts; its manager does."],
   [
     new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set)|finding\\s+(?:dismiss|promote)|overlaps|config|away|remote|install|uninstall|update|decision|passkey|identity|ticket|session|runner|clerk|role|janitor|hook|repo-trust)\\b`),
-    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro check` and `klyro track list`; switches, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
+    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list` and `klyro track list`; switches, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
   ],
 ];
 

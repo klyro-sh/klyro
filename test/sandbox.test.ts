@@ -261,6 +261,20 @@ describe("buildSessionSettings", () => {
     }
   });
 
+  it("runs only the three reads of klyro change outside the sandbox, each by name", () => {
+    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro change"))).toEqual(["klyro change view *", "klyro change checks *", "klyro change list *"]);
+    const outside = (command: string) => EXCLUDED_COMMANDS.some((pattern) => (pattern.endsWith(" *") ? `${command} `.startsWith(pattern.slice(0, -1)) : command === pattern));
+    const denied = (command: string) =>
+      WORKER_DENY.some((pattern) => new RegExp(`^${pattern.split("*").map((text) => text.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(command));
+    for (const read of ["klyro change view o/r#10", "klyro change checks o/r#10", "klyro change list o/r#2"]) {
+      expect(outside(read), read).toBe(true);
+      expect(denied(read), read).toBe(false);
+    }
+    for (const other of ["klyro change ready o/r#10", "klyro change edit o/r#10", "klyro change"]) expect(outside(other), other).toBe(false);
+    // The matcher does match what is denied.
+    expect(denied("klyro track set o/r#1 autoMerge true")).toBe(true);
+  });
+
   it("gives a manager or the triage the deny rules and their role settings, without a sandbox", () => {
     const manager = buildSessionSettings({ ...base, role: "manager", sandbox: false, failIfUnavailable: false, autoCompactPercent: 50, remoteControl: "owner" });
     expect(Object.keys(manager).sort()).toEqual(["disableAgentView", "env", "permissions", "promptSuggestionEnabled"]);

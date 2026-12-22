@@ -127,6 +127,12 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   // The quality gate: the scanners read the worktree, and the reports set
   // commit statuses with the owner's GitHub token from the Keychain.
   "klyro check *",
+  // Read a change, its head's checks and the changes that close a ticket with
+  // the owner's token, which the sandbox hides. Each read by name, so a later
+  // `klyro change` write stays sandboxed until it is listed.
+  "klyro change view *",
+  "klyro change checks *",
+  "klyro change list *",
 ];
 
 /**

@@ -192,6 +192,25 @@ export interface ReviewSnapshot {
   readonly reviews: readonly SeenReview[];
 }
 
+/** One check on a change's head: a check run or a commit status. url is an https link to its details, or empty. */
+export interface ChangeCheck {
+  readonly name: string;
+  readonly state: "success" | "failure" | "pending" | "skipped";
+  readonly url: string;
+}
+
+/**
+ * The checks on a change's head. stale: the last commit is not the head yet,
+ * so no check is listed. truncated: the host holds more checks than were read.
+ */
+export interface ChangeChecks {
+  readonly headSha: string;
+  readonly stale: boolean;
+  readonly truncated: boolean;
+  /** Failures first, then pending, success and skipped; by name within each. */
+  readonly checks: readonly ChangeCheck[];
+}
+
 /** A commit status to set on a change's head. Its context is Klyro's own name, such as `klyro/review`. */
 export interface StatusWrite {
   context: string;
@@ -234,6 +253,8 @@ export interface CodeHost {
   readChange(change: ChangeRef): Promise<ChangeRead>;
   changeFiles(change: ChangeRef): Promise<PullFile[]>;
   readReview(change: ChangeRef): Promise<ReviewSnapshot>;
+  /** Every check on the change's head, read fresh. */
+  changeChecks(change: ChangeRef): Promise<ChangeChecks>;
   writeChangeBody(change: ChangeRef, body: string): Promise<void>;
   /** The PR's review threads with their comments, its head and its changes-requested reviews, in one read. */
   findingThreads(change: ChangeRef): Promise<FindingThreadsRead>;

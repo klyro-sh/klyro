@@ -17,16 +17,18 @@ import { type SessionServiceDeps, sessionSettingsJson, settingsBytes } from "../
  * the builders at commit 2625d09 (`buildSessionSettings` and
  * `buildBaseSettings` in src/sessions/sandbox.ts, before klyro-sh/klyro#260
  * split them into a policy and a renderer), never by this code.
+ * klyro-sh/klyro#160 then added its three `klyro change` entries to
+ * `worker-sandbox`, `symlink` and `extras` by hand.
  */
 const BASE_COMMIT_SHA256: Readonly<Record<string, string>> = {
   manager: "18786237e15f2bb6ae34892dbf7d2e6a34cefb7ba68d0b5242b428f273e3be6d",
   triage: "d60832955e3fd50c30ccd3f153b0c27fb570748960468e7752b00473a6ff729b",
-  "worker-sandbox": "5d335560e85f53c03fe632c6574eb825faed312ec7878f5fee9423aac48a1d8f",
+  "worker-sandbox": "b780af79519776928ce2612476c2e4df0357618494c9d6400cacee4eb7d39605",
   "worker-guard-only": "03e9889f498deab75780a0f45f1557c8af45d4344f379b8cc8ed30b7217e7047",
   "sandbox-off": "2312bab4dd62e770195d26c9eed2d0a161f70b3de2af484cd4be585ef0dd63c8",
   "manager-remote-off": "8a225ce76e72fadf3240fbc2beb984ed109baeea31d3b395594263ce1c1cd303",
-  symlink: "feabb39b286bec1db5d30c9500837f7d833b0041d47201901c8bb0747f56e519",
-  extras: "335a494fd533de176c49e7c8a4be4dfd2a58c1380b5052419c641e5ff7c4d9ac",
+  symlink: "556ee194d0df72d5bb522c441f3448614a43b7c38f6aeb8a25349074197127ba",
+  extras: "6da0ef622f3a919ce601c18dea7d2afb48f192432b2f7d013bd9d7adbafa09e2",
 };
 
 const stateDir = "/klyro-test/state";
@@ -42,7 +44,7 @@ const expected = (name: string) => readFileSync(join(import.meta.dirname, "fixtu
 function matchesBaseCommit(name: string, settings: Record<string, unknown>): void {
   const bytes = settingsBytes(settings);
   const want = BASE_COMMIT_SHA256[name];
-  // The fixture is the base commit's own output: its hash is the literal.
+  // The fixture is the base commit's own output, plus klyro-sh/klyro#160's three entries by hand: its hash is the literal.
   expect(sha256(expected(name)), `${name} fixture`).toBe(want);
   expect(bytes, name).toBe(expected(name));
   expect(sha256(bytes), name).toBe(want);
