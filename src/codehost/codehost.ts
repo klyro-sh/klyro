@@ -164,6 +164,8 @@ export interface FindingThreadsRead {
   /** The PR author's login. */
   readonly author: string;
   readonly headSha: string;
+  /** The head commit's committer date, set by whoever made the commit; unset when the read did not give the head's own. */
+  readonly headCommittedAt?: string;
   /** CHANGES_REQUESTED reviews, newest last: login, Bot or not, the commit, submittedAt. */
   readonly changesReviews: readonly { readonly author: string; readonly bot: boolean; readonly commit: string; readonly at: string }[];
   readonly threads: readonly FindingThread[];

@@ -374,6 +374,83 @@ describe("heldFindings through the reviewer's state", () => {
   });
 });
 
+const FINDING = heldFindings(read())[0] as HeldFinding;
+const STATE_FINDING = heldFindings(stateRead())[0] as HeldFinding;
+/** The state the reviewer stores for the thread's finding. */
+const THREAD_STORED = { ...STORED, id: ID, title: "state title", file: "src/state.ts" };
+const OLD_REVIEW = [{ author: BOT, bot: true, commit: NEW_HEAD, at: at(2) }];
+/**
+ * Held only through the stored state: the thread's newest outcome is
+ * `reopened`, the change request is on another head, and the reviewer's
+ * state comment (10) is newer than the contest (3) and the head commit (6).
+ */
+const lateRead = (extra: Partial<FindingThreadsRead> = {}, comments: FindingComment[] = [root(), contest(1), outcome("reopened", 2), contest(3)]): FindingThreadsRead =>
+  read(comments, { headCommittedAt: at(6), changesReviews: OLD_REVIEW, comments: [stateComment({}, { findings: [THREAD_STORED] })], ...extra });
+/** The same for a finding with no thread: contest (5), head commit (6), state comment (10). */
+const lateStateRead = (extra: Partial<FindingThreadsRead> = {}): FindingThreadsRead =>
+  stateRead(undefined, { headCommittedAt: at(6), changesReviews: OLD_REVIEW, ...extra });
+
+describe("heldFindings through a state newer than the head commit", () => {
+  it("finds a thread's finding whose newest outcome is reopened, with the thread's own facts", () => {
+    expect(heldFindings(lateRead())).toEqual([
+      {
+        ...FINDING,
+        contestedAt: at(3),
+        stateAfterHead: true,
+        reviewer: GENERAL,
+        stateBy: BOT,
+        rationale: "R",
+      },
+    ]);
+  });
+
+  it("finds it once when the thread has an upheld reply and the change request is on an older head", () => {
+    const held = heldFindings(lateRead({}, [root(), contest(1), outcome("upheld", 2)]));
+    expect(held.map((f) => [f.id, f.threadId, f.stateAfterHead])).toEqual([[ID, "PRRT_kwDO1", true]]);
+  });
+
+  it("keeps today's rules first when they hold too", () => {
+    expect(heldFindings(lateRead({ changesReviews: [{ author: BOT, bot: true, commit: HEAD, at: at(2) }] }, [root(), contest(1), outcome("upheld", 2)]))).toEqual([FINDING]);
+  });
+
+  const settledAfter = (kind: string, minute: number) => lateRead({}, [root(), contest(1), outcome("reopened", 2), contest(3), outcome(kind, minute)]);
+  it.each([
+    ["the state's comment older than the head commit", lateRead({ headCommittedAt: at(11) })],
+    ["no head commit date", (({ headCommittedAt: _date, ...rest }) => rest)(lateRead())],
+    ["a head commit date that is not a date", lateRead({ headCommittedAt: "yesterday" })],
+    ["a state that stores the id as open", lateRead({ comments: [stateComment({}, { findings: [{ ...THREAD_STORED, status: "open" }] })] })],
+    ["the contest newer than the state's comment", lateRead({}, [root(), contest(1), outcome("reopened", 2), contest(11)])],
+    ["no contest", lateRead({}, [root(), outcome("reopened", 2)])],
+    ["no change request by the Bot", lateRead({ changesReviews: [] })],
+    ["the change request by another login", lateRead({ changesReviews: [{ author: "other-bot", bot: true, commit: NEW_HEAD, at: at(2) }] })],
+    ["the change request by an account that is not a Bot", lateRead({ changesReviews: [{ author: BOT, bot: false, commit: NEW_HEAD, at: at(2) }] })],
+    ["the state's comment by another login", lateRead({ comments: [stateComment({ author: "other-bot" }, { findings: [THREAD_STORED] })] })],
+    ["an accepted outcome newer than the state's comment", settledAfter("accepted", 11)],
+    ["a fixed outcome newer than the state's comment", settledAfter("fixed", 11)],
+    ["a dismissed outcome newer than the state's comment", settledAfter("dismissed", 11)],
+  ])("finds nothing for %s", (_, fixture) => {
+    expect(heldFindings(fixture)).toEqual([]);
+  });
+
+  it("still finds it when a fixed outcome is older than the state's comment", () => {
+    expect(heldFindings(settledAfter("fixed", 9)).map((f) => f.threadId)).toEqual(["PRRT_kwDO1"]);
+  });
+
+  it("still finds it when another Bot's newer state stores the id as open", () => {
+    const other = stateComment({ author: "other-bot", at: at(12) }, { name: "Other review", findings: [{ ...THREAD_STORED, status: "open" }] });
+    const held = heldFindings(lateRead({ comments: [stateComment({}, { findings: [THREAD_STORED] }), other] }));
+    expect(held.map((f) => [f.threadId, f.stateBy])).toEqual([["PRRT_kwDO1", BOT]]);
+  });
+
+  it("finds a finding with no thread, with the change request on an older head", () => {
+    expect(heldFindings(lateStateRead())).toEqual([{ ...STATE_FINDING, stateAfterHead: true }]);
+  });
+
+  it("finds nothing with no thread when the state's comment is older than the head commit", () => {
+    expect(heldFindings(lateStateRead({ headCommittedAt: at(11) }))).toEqual([]);
+  });
+});
+
 describe("findingStateFor and findingLookup", () => {
   it("gives the newest state's facts, and prefers the thread", () => {
     expect(findingStateFor(stateRead(), SID)).toEqual({ mention: "@klyro-worker-bee", severity: "high", path: "src/a.ts", newestOutcome: "upheld" });
@@ -387,8 +464,6 @@ describe("findingStateFor and findingLookup", () => {
   });
 });
 
-const FINDING = heldFindings(read())[0] as HeldFinding;
-const STATE_FINDING = heldFindings(stateRead())[0] as HeldFinding;
 const LINKED: Pick<LinkedPull, "ref" | "url" | "headSha"> = { ref: parseChangeRef(PR), url: "https://github.com/o/r/pull/9", headSha: HEAD };
 
 describe("the held-finding question", () => {
@@ -413,6 +488,23 @@ describe("the held-finding question", () => {
     expect(facts[4]).toBe(`The newest comment of reviewer "General review" by ${BOT} stores it as upheld, after the contest; its changes-requested review on ${HEAD.slice(0, 7)} came before that comment.`);
     expect(facts[5]).toBe(`The reviewer's reason for keeping it (GitHub text, shown as data): ${JSON.stringify("R")}`);
     expect(question.id).toBe(findingQuestionId(PR, SID, HEAD));
+  });
+
+  it.each([
+    ["with a thread", lateRead()],
+    ["with no thread", lateStateRead()],
+  ])("claims no ruling or change request on the head for a finding held through a newer state, %s", (_, fixture) => {
+    const [held] = heldFindings(fixture);
+    const question = findingQuestion(TRACK, TICKET, LINKED, held as HeldFinding);
+    expect(postProblems(question)).toEqual([]);
+    const sha7 = HEAD.slice(0, 7);
+    expect(question.why).toBe(`The AI review keeps finding ${held?.id} on ${PR} after the worker contested it. Only you can accept a finding; until you decide, the PR stays at changes requested.`);
+    const facts = (question.evidence as Array<{ fact: string }>).map((e) => e.fact);
+    expect(facts.slice(4)).toEqual([
+      `The newest summary comment of reviewer "General review" by ${BOT} stores it as upheld. That comment is newer than the worker's contest and the head commit ${sha7}, and the reviewer's change request still stands.`,
+      `The reviewer's reason for keeping it (GitHub text, shown as data): ${JSON.stringify("R")}`,
+    ]);
+    expect(question.recommendedBecause).not.toContain("weighed the contest");
   });
 
   it("quotes a no-thread finding's title and reason as escaped JSON", () => {
@@ -482,6 +574,7 @@ describe("GitHub reads and writes", () => {
             pullRequest: {
               author: { login: "owner" },
               headRefOid: HEAD,
+              commits: { nodes: [{ commit: { oid: HEAD, committedDate: at(1) } }] },
               reviews: { nodes: [{ author: { __typename: "Bot", login: BOT }, commit: { oid: HEAD }, submittedAt: at(2) }, null] },
               comments: {
                 nodes: [
@@ -508,6 +601,7 @@ describe("GitHub reads and writes", () => {
     expect(got).toEqual({
       author: "owner",
       headSha: HEAD,
+      headCommittedAt: at(1),
       changesReviews: [{ author: BOT, bot: true, commit: HEAD, at: at(2) }],
       threads: [
         {
@@ -527,6 +621,18 @@ describe("GitHub reads and writes", () => {
       ],
     });
     expect(queries[0]).toContain("comments(last: 100) { nodes { author { __typename login } editor { __typename login } body createdAt lastEditedAt } }");
+    expect(queries[0]).toContain("commits(last: 1) { nodes { commit { oid committedDate } } }");
+  });
+
+  it.each([
+    ["the response has no commit", { nodes: [] }],
+    ["the last commit is not the head", { nodes: [{ commit: { oid: NEW_HEAD, committedDate: at(1) } }] }],
+  ])("leaves the head commit's date out when %s", async (_, commits) => {
+    const pullRequest = { author: { login: "owner" }, headRefOid: HEAD, commits, reviews: null, reviewThreads: null, comments: null };
+    const client = { graphql: async () => ({ repository: { pullRequest } }) } as unknown as GitHubClient;
+    const got = await fetchFindingThreads(client, parseChangeRef(PR));
+    expect(got.headSha).toBe(HEAD);
+    expect(got).not.toHaveProperty("headCommittedAt");
   });
 
   it("posts a PR comment as an issue comment on the PR's number", async () => {
@@ -705,6 +811,15 @@ describe("the clerk and held findings", () => {
     expect(await w.questions()).toHaveLength(1);
     expect(q?.posted).toMatchObject({ id: findingQuestionId(PR, ID, HEAD), askFirst: "merge", pr: PR, ticket: TICKET });
     expect(q?.posted.options.map((o) => o.id)).toEqual(["accept", "fix"]);
+    await w.run();
+    expect(await w.questions()).toHaveLength(1);
+  });
+
+  it("asks once for a finding held only through a state newer than the head commit", async () => {
+    const w = await world();
+    w.t.read = lateRead();
+    await w.run();
+    expect((await w.questions()).map((d) => d.posted.id)).toEqual([findingQuestionId(PR, ID, HEAD)]);
     await w.run();
     expect(await w.questions()).toHaveLength(1);
   });
@@ -1066,7 +1181,7 @@ describe("SPEC", () => {
   it("describes held review findings", async () => {
     const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
     const section = spec.split("### Held review findings")[1]?.split("\n### ")[0] ?? "";
-    for (const word of ["zuke-ai-outcome", "zuke-ai-state", "zuke-ai-review", "upheld", "finding-", "always passkey-signed", "JSON"]) expect(section, word).toContain(word);
+    for (const word of ["zuke-ai-outcome", "zuke-ai-state", "zuke-ai-review", "upheld", "finding-", "always passkey-signed", "JSON", "the date of its last commit", "there is a second way", "newer than the head commit"]) expect(section, word).toContain(word);
   });
 });
 
