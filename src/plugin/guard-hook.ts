@@ -1,5 +1,7 @@
+import { resolve } from "node:path";
 import { appendBudget } from "../github/budget.js";
 import { configFileIn, type Env } from "../paths.js";
+import { insideRoot, proveInWorktree, type ProveInWorktree } from "../quality/journal.js";
 import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
 import { type GuardContext, ghCallCounts, ghReadCount, guardBash, guardFile } from "./hooks.js";
 
@@ -55,10 +57,15 @@ export async function runGuardHook(
       event.outsideSandbox
         ? "Klyro sessions never run a command outside the sandbox; run it inside, or ask your manager if it cannot work there."
         : guardBash(command, env.KLYRO_ROLE, context);
+    if (reason === undefined) reason = proveLockReason(env, context, () => WORKTREE_GIT.test(command));
     if (reason === undefined) reason = await budgetReason(command, env, stateDir, configDir, now, loadBudget);
     if (reason === undefined) recordGhCalls(command, env, stateDir, now);
   } else if (event.tool === "read" || event.tool === "write") {
     reason = event.path !== undefined ? guardFile(event.path, context) : undefined;
+    const path = event.path;
+    if (reason === undefined && event.tool === "write" && path !== undefined && path !== "") {
+      reason = proveLockReason(env, context, (root) => insideRoot(root, resolve(context.cwd ?? root, path)));
+    }
   }
   return CLAUDE_CODE_HOOKS.reply(hook, reason === undefined ? { kind: "none" } : { kind: "deny", reason });
 }
@@ -96,6 +103,42 @@ function recordGhCalls(command: string, env: Env, stateDir: string, now: () => n
     for (const [cmd, calls] of entries) appendBudget(stateDir, { src: "hook", cmd, calls, session: env.KLYRO_SESSION }, at);
   } catch {
     // A measure: it never changes the hook's answer.
+  }
+}
+
+/**
+ * A git command that changes the worktree, the index or HEAD: the first word
+ * after `git` and its global options (`-C dir`, `-c k=v`, `--flag`).
+ */
+export const WORKTREE_GIT =
+  /(?:^|[\s;&|(`])git(?:\s+-[Cc]\s+\S+|\s+--?[A-Za-z][\w-]*(?:=\S+)?)*\s+(?:add|am|apply|checkout|cherry-pick|clean|commit|merge|mv|pull|rebase|reset|restore|revert|rm|stash|switch)(?=[\s;&|)`]|$)/;
+
+/**
+ * Why a worker's edit or git command waits for `klyro prove`, or undefined.
+ * While prove runs, the worktree holds the merge base's non-test files and
+ * prove puts the head's back when it ends: an edit there is overwritten, and
+ * a commit records the reverted files. A journal left by a stopped run means
+ * the files are still reverted. `affects` is asked first, so most calls read
+ * nothing. A seatbelt like the rest of the guard: a shell redirect or `sed -i`
+ * is not caught. Never throws.
+ */
+export function proveLockReason(
+  env: Env,
+  context: GuardContext,
+  affects: (root: string) => boolean,
+  find: (root: string) => ProveInWorktree | undefined = proveInWorktree,
+): string | undefined {
+  const root = context.root;
+  if (env.KLYRO_ROLE !== "worker" || root === undefined) return undefined;
+  try {
+    if (!affects(root)) return undefined;
+    const journal = find(root);
+    if (journal === undefined) return undefined;
+    return journal.running
+      ? `klyro prove is running in this worktree (pid ${journal.pid}): it has put your non-test files back to the merge base and restores them when it ends. Wait for its completion notice before you edit, commit or check out anything.`
+      : "A stopped klyro prove left your non-test files reverted to the merge base. Run `klyro prove --restore` before you edit, commit or check out anything.";
+  } catch {
+    return undefined;
   }
 }
 
