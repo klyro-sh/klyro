@@ -5443,6 +5443,18 @@ describe("the clerk's PR reads", () => {
     expect(w.gh.issue("o/r#5").labels).toEqual(["klyro:done"]);
   });
 
+  it("fails the ticket when its PRs could not be listed, rather than reading it as having none", async () => {
+    const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:review"] }, { readyFloor: "0" });
+    w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "PENDING" });
+    w.gh.addPull("o/r#11", { closes: ["o/r#3"], checks: "PENDING" });
+    await w.clerk().run();
+    w.gh.failBatched.set("o/r#3", "Something went wrong");
+    const report = await w.clerk().run();
+    expect(report.notes).toContain("o/r#3: Something went wrong");
+    expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+    expect(w.gh.issue("o/r#3").labels).toEqual(["klyro:review"]);
+  });
+
   it("takes an open PR's state and head from its own read when they changed since the list", async () => {
     const gh = new FakeGitHub();
     gh.addIssue("o/r#2");
