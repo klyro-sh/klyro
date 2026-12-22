@@ -387,6 +387,11 @@ process.exit(r("src/a.txt") === "new" ? 0 : 1);
     await expect(prove({ dir: repo, base: "main", out: out() }, harness().deps)).rejects.toThrow("--base must be origin/<branch>");
     await expect(prove({ dir: repo, base: "origin/nope", out: out() }, harness().deps)).rejects.toThrow("origin/nope does not resolve");
     await expect(prove({ dir: repo, base, out: join(repo, "src", "r.json") }, harness().deps)).rejects.toThrow("inside the worktree");
+    // A shallow clone hides the merge base: the refusal says how to get the history back.
+    const shallow = join((await git(repo, "rev-parse", "--absolute-git-dir")).trim(), "shallow");
+    await writeFile(shallow, `${(await git(repo, "rev-parse", "HEAD")).trim()}\n`);
+    await expect(prove({ dir: repo, base, out: out() }, harness().deps)).rejects.toThrow(`${base} and HEAD have no merge base; the clone is shallow: run \`klyro worker fetch\``);
+    await unlink(shallow);
     expect(await status()).toBe("");
   });
 
