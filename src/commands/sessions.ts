@@ -436,13 +436,16 @@ export async function workerPush(deps: WorkerGitDeps, options: { forceWithLease?
  * `klyro worker fetch`: origin's branches into `origin/*` over HTTPS with
  * gh's credentials, which a sandboxed `git fetch` cannot read for a private
  * repo. No hooks, no submodules, no tags. Rebase afterwards as its own
- * sandboxed command.
+ * sandboxed command. A clone that a `git fetch --depth` in some worktree
+ * made shallow gets its full history back (`--unshallow`): without it
+ * `git merge-base` and `klyro prove` find no merge base.
  */
 export async function workerFetch(deps: WorkerGitDeps): Promise<string> {
   const { raw, url } = await workerGit(deps);
-  const result = await raw(["fetch", "--no-tags", "--no-recurse-submodules", "--prune", url, "+refs/heads/*:refs/remotes/origin/*"], 10 * 60_000);
+  const shallow = (await raw(["rev-parse", "--is-shallow-repository"])).stdout.trim() === "true";
+  const result = await raw(["fetch", "--no-tags", "--no-recurse-submodules", "--prune", ...(shallow ? ["--unshallow"] : []), url, "+refs/heads/*:refs/remotes/origin/*"], 10 * 60_000);
   if (result.code !== 0) throw new Error(`the fetch from ${url} failed: ${result.stderr.trim() || result.stdout.trim()}`);
-  return `Fetched ${url} into origin/*.`;
+  return shallow ? `Fetched ${url} into origin/*, with the full history: the clone was shallow.` : `Fetched ${url} into origin/*.`;
 }
 
 /**
