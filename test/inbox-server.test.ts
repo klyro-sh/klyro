@@ -1319,7 +1319,7 @@ describe("sign-in on the localhost page: reading identity.signIn", () => {
     held = new Promise((resolve) => (release = resolve));
     asked = 0;
     const together = Promise.all([s.now(), s.now(), s.now()]);
-    while (asked < 3) await new Promise((resolve) => setImmediate(resolve));
+    await vi.waitFor(() => expect(asked).toBe(3), { timeout: 10_000, interval: 5 });
     release();
     expect(await together).toEqual([401, 401, 401]);
     expect(reads).toBe(2);
