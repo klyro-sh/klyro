@@ -63,9 +63,10 @@ Change these by hand too:
 - `CREDENTIAL_SEGMENT` in `src/plugin/hooks.ts`: the guard's own credential pattern. Add the kind's credential files.
 - `PASSED_ENV` in `src/platform/index.ts`: only for a CLI whose config folder a variable names, as `CLAUDE_CONFIG_DIR` does for Claude Code.
 - The `runtimes` help in `src/web/shared-settings-help.ts`: it names the kinds and their settings.
-- `KLYRO_EXTRAS` in `src/pipeline/sensitive-paths.ts`: the kind's files that wire and render its security, probe its sandbox, list its credentials and read its hook calls. The clerk then asks the owner before a change to any of them merges. Go by those jobs and not by a copy of Claude Code's entries.
 
-No compile error catches a missing entry in `KLYRO_EXTRAS` or `CREDENTIAL_SEGMENT`. Check both yourself and name them in the PR.
+No compile error catches a missing entry in `CREDENTIAL_SEGMENT`. Check it yourself and name it in the PR.
+
+Every file under `src/runtimes/` is already on the `KLYRO_EXTRAS` list in `src/pipeline/sensitive-paths.ts`, so the clerk asks the owner before it merges a new runtime.
 
 The config entry and the `RUNTIMES` constructors take Claude Code's settings today, so the first other kind must also change those types.
 
