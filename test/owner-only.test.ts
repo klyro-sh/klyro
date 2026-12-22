@@ -188,6 +188,13 @@ describe("guard", () => {
     expect(guardBash(command, "manager")).toBeUndefined();
   });
 
+  it("refuses a message that names a call or an owner route, and allows it from a file", () => {
+    // Accepted: the rules also read quoted text, where a wrapper such as sh -c hides a call.
+    expect(guardBash("gh issue comment 5 --body 'run klyro track set o/r#1 paused true yourself'", "manager")).toBe(TRACK_SET_OWNER_ONLY);
+    expect(guardBash("gh pr comment 3 --body 'HTTP calls to /api/settings'", "manager")).toMatch(/^Only the owner answers decisions, changes settings/);
+    expect(guardBash("gh issue comment 5 --body-file message.md", "manager")).toBeUndefined();
+  });
+
   it.each<[string, string]>([
     ["separators after klyro", `klyro${" ".repeat(20_000)}`],
     ["quoted separators after klyro", `klyro '${" ".repeat(20_000)}'`],

@@ -245,9 +245,10 @@ const START_FETCH = String.raw`${START_PATH}(?:curl|wget)\b`;
  * the search starts again at that name and reads the same text after it, so
  * they match the same commands, and a run of names is not read once from each.
  * The path before the name holds no separator: a name past a pipe would hide
- * that pipe from the search.
+ * that pipe from the search. `after` is what the pattern needs right after the
+ * name.
  */
-const NO_FETCH = String.raw`(?!(?<=[\s;&(])(?:[^\s|;&(]*/)?(?:curl|wget)\b`;
+const noFetch = (after = ""): string => String.raw`(?!(?<=[\s;&(])(?:[^\s|;&(]*/)?(?:curl|wget)\b${after})`;
 const DOWNLOAD_TO_SHELL: readonly RegExp[] = [
   // curl … | sh, wget -O- … | python, curl … | tee f | sudo sh
   // The span may hold a redirect with `&` (`2>&1`, `<&0`, `&>f`), and the pipe
@@ -259,9 +260,9 @@ const DOWNLOAD_TO_SHELL: readonly RegExp[] = [
   // shell reads what it prints. Each character fits
   // one alternative only (`[<>]&` and `\\[;&]` written as lookbehinds), or a
   // run of `\&>` or `<&>` would backtrack exponentially and time the guard out.
-  new RegExp(String.raw`(?:^|[\s;&(])${START_FETCH}(?:${NO_FETCH})(?:[^;&\n]|(?<=\\);|&(?<=[\\<>]&)|&(?=>)(?<![\\<>]&)))*\|&?\s*${SHELLS}`),
+  new RegExp(String.raw`(?:^|[\s;&(])${START_FETCH}(?:${noFetch()}(?:[^;&\n]|(?<=\\);|&(?<=[\\<>]&)|&(?=>)(?<![\\<>]&)))*\|&?\s*${SHELLS}`),
   // curl -o f … && sh f, wget -O f … ; chmod +x f && ./f: run in the same command it was downloaded in
-  new RegExp(String.raw`(?:^|[\s;&(])${START_FETCH}\s(?:(?:${NO_FETCH}\s)[^;&|\n])*\s)?(?:-o|-O|--output|--output-document)(?:\s+|=)(\S+)[\s\S]*(?:&&|;|\|\||\n)\s*(?:(?:${SHELLS}|source|\.)\s+(?:-\S+\s+)*)?(?:\.\/)?\1(?=\s|$)`),
+  new RegExp(String.raw`(?:^|[\s;&(])${START_FETCH}\s(?:(?:${noFetch(String.raw`\s`)}[^;&|\n])*\s)?(?:-o|-O|--output|--output-document)(?:\s+|=)(\S+)[\s\S]*(?:&&|;|\|\||\n)\s*(?:(?:${SHELLS}|source|\.)\s+(?:-\S+\s+)*)?(?:\.\/)?\1(?=\s|$)`),
   // bash <(curl …), source <(curl …)
   new RegExp(String.raw`(?:^|[\s;&(])(?:${START_SHELLS}|source|\.)\s+(?:-\S+\s+)*<\(\s*${FETCH}`),
   // eval "$(curl …)", bash -c "$(wget …)"; quoted text is one word, so a message does not match
