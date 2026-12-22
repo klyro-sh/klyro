@@ -1478,7 +1478,7 @@ describe("a worker's commands that run outside its sandbox", () => {
   /** A call for each entry, with the arguments the other rules ask for. */
   const samples = EXCLUDED_COMMANDS.map((entry) => {
     if (entry === "gh run watch *") return "gh run watch 5 --interval 60";
-    return entry.endsWith("/*") ? entry.replace("*", "o/r") : entry.replace(/ \*$/, "");
+    return entry.endsWith("/*") ? `${entry.slice(0, -1)}o/r` : entry.replace(/ \*$/, "");
   });
   const freeText = (sample: string) => FREE_TEXT_COMMANDS.some((c) => sample.startsWith(`klyro ${c}`));
 
@@ -1583,6 +1583,14 @@ describe("a worker's commands that run outside its sandbox", () => {
     ]) {
       expect(guardBash(command, "worker"), command).toBeUndefined();
     }
+  });
+
+  it("checks a quoted substitution as its own call, and refuses an unquoted one in another call", () => {
+    for (const [quoted, unquoted] of [['echo "$(gh pr view 5)"', "x=$(gh pr view 5)"], ['echo "$(klyro track list)"', "echo $(klyro track list)"]] as const) {
+      expect(guardBash(quoted, "worker"), quoted).toBeUndefined();
+      expect(guardBash(unquoted, "worker"), unquoted).toBe(PLAIN_CALL_REASON);
+    }
+    expect(guardBash('echo "$(gh pr view 5 | cat)"', "worker")).toBe(PLAIN_CALL_REASON);
   });
 
   it.each([

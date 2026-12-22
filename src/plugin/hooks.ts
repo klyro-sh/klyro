@@ -470,6 +470,13 @@ function readsForCertain(command: string): boolean {
  * it cannot read the command for certain, the names are also looked for in
  * the command's own text without quotes and backslashes, once with continued
  * lines joined and once with their line breaks kept.
+ *
+ * `stripped` alone decides for the wider list: `legacy` keeps the body of a
+ * heredoc whose delimiter is not a plain word, where a mention must pass. The
+ * free-text commands are looked for in `legacy` too, as they always were.
+ * A quoted `"$(…)"` is one word of the outer call, so its text is checked
+ * only as its own call; an unquoted `$(…)` leaves the command in the outer
+ * call, which then does not start with it.
  */
 function plainCallReason(command: string, stripped: string, legacy: string): string | undefined {
   const own = readsForCertain(command) ? [] : [command.replaceAll("\\\n", ""), command].map((text) => text.replace(/['"\\]/g, ""));
