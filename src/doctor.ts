@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ConfigError, gatesReader, type KlyroConfig, loadConfig, parseConfig, providersInUse } from "./config.js";
+import { ConfigError, type KlyroConfig, loadConfig, parseConfig, providersInUse } from "./config.js";
 import type { ProviderId } from "./refs.js";
 import { type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import type { Runner } from "./exec.js";
@@ -13,7 +13,7 @@ import { createReadCache } from "./tracker/registry.js";
 import type { SandboxSupport } from "./sessions/sandbox.js";
 import type { TrackJson } from "./github/ref-json.js";
 import { githubParts } from "./github/refs.js";
-import { TrackRegistry } from "./tracks/registry.js";
+import { trackRegistry } from "./tracks/registry.js";
 import { trackKey } from "./tracks/service.js";
 import { z } from "zod";
 import { APP_KEY_FILE, appKeyProblem, type InstallationState, isAppCallError, readApp, readAppKey, readInstallation } from "./github/app.js";
@@ -1059,7 +1059,7 @@ async function acceptedBypass(deps: DoctorDeps): Promise<readonly string[]> {
 
 /** Every repo the registered tracks work in: each track's repo, and its tickets' repos from the last read kept. */
 async function trackRepos(deps: DoctorDeps): Promise<string[]> {
-  const entries = await new TrackRegistry(join(deps.paths.configDir, "tracks.json"), systemClock, gatesReader(deps.paths.configFile)).list();
+  const entries = await trackRegistry(deps.paths).list();
   const cache = createReadCache(deps.paths.cacheDir, systemClock);
   const repos = new Set<string>();
   const add = (owner: string, repo: string) => repos.add(`${owner}/${repo}`.toLowerCase());

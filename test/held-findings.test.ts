@@ -31,7 +31,7 @@ import { ClerkStateStore, SENT_RETENTION_MS } from "../src/pipeline/state.js";
 import { formatChangeRef, parseChangeRef, parseTicketRef } from "../src/refs.js";
 import type { SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";
-import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
+import { DEFAULT_GATE_SOURCES, DEFAULT_SWITCHES } from "../src/tracks/registry.js";
 import type { GitHubClient } from "../src/github/client.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
@@ -627,7 +627,7 @@ async function world() {
           throw new Error("not in tests");
         },
       },
-      registry: { list: async () => [{ ref: parseTicketRef(TRACK), addedAt: new Date(clock.now()).toISOString(), switches: { ...DEFAULT_SWITCHES }, gateSources: { autoMerge: "default", holdNewDependencies: "default", requireSignature: "default" } }] },
+      registry: { list: async () => [{ ref: parseTicketRef(TRACK), addedAt: new Date(clock.now()).toISOString(), switches: { ...DEFAULT_SWITCHES }, gateSources: DEFAULT_GATE_SOURCES }] },
       sessions: {
         list: async (): Promise<SessionView[]> =>
           t.worker ? [{ record: { name: WORKER, role: "worker", ref: TICKET, track: TRACK, cwd: "/w", startedAt: new Date(clock.now()).toISOString() }, state: "running" }] : [],

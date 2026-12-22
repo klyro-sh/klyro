@@ -23,7 +23,7 @@ import { SearchCache } from "../src/github/search-cache.js";
 import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
 import { KLYRO_LABELS } from "../src/github/labels.js";
-import { RegistryError, TrackRegistry } from "../src/tracks/registry.js";
+import { DEFAULT_GATE_SOURCES, RegistryError, TrackRegistry } from "../src/tracks/registry.js";
 import { klyroFiles, trackRegistry } from "../src/context.js";
 import { switchChangeSigned } from "../src/web/shared-admin.js";
 import { TrackService } from "../src/tracks/service.js";
@@ -326,6 +326,25 @@ describe("TrackService", () => {
     expect(gh.issue("octo/app#1").labels).toEqual([]);
   });
 
+  it("keeps a track whose own gate is set while its label is being removed, when asked to keep own gates", async () => {
+    const gh = new FakeGitHub();
+    sampleTrack(gh);
+    const ref = parseTicketRef("octo/app#1");
+    const registry = new TrackRegistry(join(await tempDir(), "tracks.json"));
+    const clock = new FakeClock();
+    const fetch: typeof gh.fetch = async (input, init) => {
+      if (init?.method === "DELETE") await registry.setSwitch(ref, "autoMerge", "false");
+      return gh.fetch(input, init);
+    };
+    const api = createGitHubClient({ token: "t", fetch, throttle: false, onWarn: () => {} });
+    const svc = new TrackService({ trackers: createTrackers(api), registry, cache: new SearchCache({ dir: await tempDir(), clock, spacingMs: 0 }), clock });
+    await svc.add(ref);
+    await expect(svc.remove(ref, { keepOwnGates: true })).rejects.toThrow("octo/app#1 has its own autoMerge setting, which removing the track would drop");
+    expect((await registry.get(ref))?.switches.autoMerge).toBe(false);
+    // The owner's terminal is not refused.
+    expect(await svc.remove(ref)).toBe(true);
+  });
+
   it("keeps the track registered when removing its label fails, so remove can be retried", async () => {
     const gh = new FakeGitHub();
     sampleTrack(gh);
@@ -415,7 +434,7 @@ describe("formatTrack", () => {
       ref: track.ref,
       addedAt: "2026-12-10T00:00:00.000Z",
       switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true },
-      gateSources: { autoMerge: "default" as const, holdNewDependencies: "default" as const, requireSignature: "default" as const },
+      gateSources: DEFAULT_GATE_SOURCES,
     };
     expect(formatTrack({ track, fresh: true, entry })).toContain("next: octo/lib#4\n");
     expect(formatTrack({ track, fresh: false, entry })).toContain("next: octo/lib#4 (from the cached copy; may be out of date)");

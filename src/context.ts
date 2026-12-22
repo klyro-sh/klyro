@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { type Clock, systemClock } from "./clock.js";
-import { configSchema, gatesReader, type KlyroConfig, loadConfig } from "./config.js";
+import { configSchema, type KlyroConfig, loadConfig } from "./config.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
 import { Inbox } from "./decisions/inbox.js";
@@ -31,7 +31,7 @@ import { SessionService } from "./sessions/service.js";
 import type { SandboxSupport } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile } from "./paths.js";
-import { TrackRegistry } from "./tracks/registry.js";
+import { trackRegistry, tracksFile } from "./tracks/registry.js";
 import { TrackService } from "./tracks/service.js";
 import { createReadCache, createTrackers, trackerFor } from "./tracker/registry.js";
 import { type CodeHosts, codeHostFor, createCodeHosts } from "./codehost/registry.js";
@@ -63,7 +63,7 @@ export const klyroFiles = {
   passkey: passkeyFile,
   remoteKeys: (stateDir: string) => join(stateDir, "remote-keys.json"),
   remoteServe: (stateDir: string) => join(stateDir, "remote-serve.json"),
-  tracks: (configDir: string) => join(configDir, "tracks.json"),
+  tracks: tracksFile,
 } as const;
 
 export interface ContextDeps {
@@ -106,9 +106,7 @@ export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTermina
   });
 }
 
-export function trackRegistry(paths: KlyroPaths): TrackRegistry {
-  return new TrackRegistry(klyroFiles.tracks(paths.configDir), systemClock, gatesReader(paths.configFile));
-}
+export { trackRegistry };
 
 /** The clerk's state file, clerk.json: one place builds its store for the clerk, the janitor, the inbox and the Health page. */
 export function clerkStateStore(deps: { readonly paths: Pick<ContextDeps["paths"], "stateDir"> }): ClerkStateStore {

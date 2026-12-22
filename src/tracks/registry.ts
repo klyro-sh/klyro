@@ -1,10 +1,12 @@
 import { readFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { type Clock, systemClock } from "../clock.js";
-import { GATE_NAMES, gateLooser, type GateName, type KlyroConfig } from "../config.js";
+import { GATE_NAMES, gateLooser, type GateName, gatesReader, type KlyroConfig } from "../config.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
+import type { KlyroPaths } from "../paths.js";
+import { Refusal } from "../refusal.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
 
 /**
@@ -68,6 +70,13 @@ type RegistryFile = z.infer<typeof fileSchema>;
 export type GateSource = "track" | "gates" | "default";
 export type GateSources = Readonly<Record<GateName, GateSource>>;
 
+export const DEFAULT_GATE_SOURCES = Object.fromEntries(GATE_NAMES.map((name) => [name, "default"])) as Record<GateName, GateSource>;
+
+export interface RemoveOptions {
+  /** Refuse a track with a gate of its own that is not looser than its default: removing and adding the track again would drop it. */
+  readonly keepOwnGates?: boolean;
+}
+
 export interface TrackEntry {
   readonly ref: TicketRef;
   readonly addedAt: string;
@@ -118,13 +127,19 @@ export class TrackRegistry {
     return true;
   }
 
-  /** Removes a track; returns false when it was not there. */
-  remove(ref: TicketRef): Promise<boolean> {
-    return this.locked(() => this.removeLocked(ref));
+  /** Throws a Refusal when `keepOwnGates` would refuse to remove the track now. */
+  async checkOwnGates(ref: TicketRef): Promise<void> {
+    refuseOwnGates(await this.read(), ref);
   }
 
-  private async removeLocked(ref: TicketRef): Promise<boolean> {
+  /** Removes a track; returns false when it was not there. */
+  remove(ref: TicketRef, options: RemoveOptions = {}): Promise<boolean> {
+    return this.locked(() => this.removeLocked(ref, options));
+  }
+
+  private async removeLocked(ref: TicketRef, options: RemoveOptions): Promise<boolean> {
     const data = await this.read();
+    if (options.keepOwnGates === true) refuseOwnGates(data, ref);
     const kept = data.tracks.filter((entry) => !sameTicket(parseTicketRef(entry.ref), ref));
     if (kept.length === data.tracks.length) return false;
     await this.write({ ...data, tracks: kept });
@@ -181,6 +196,24 @@ export class TrackRegistry {
     await ensurePrivateDir(dirname(this.file));
     await writeFileAtomic(this.file, `${JSON.stringify(data, null, 2)}\n`);
   }
+}
+
+/** The track list's file in the config folder. */
+export function tracksFile(configDir: string): string {
+  return join(configDir, "tracks.json");
+}
+
+/** This machine's tracks, with the gates of its config. */
+export function trackRegistry(paths: Pick<KlyroPaths, "configDir" | "configFile">): TrackRegistry {
+  return new TrackRegistry(tracksFile(paths.configDir), systemClock, gatesReader(paths.configFile));
+}
+
+function refuseOwnGates(data: RegistryFile, ref: TicketRef): void {
+  const stored = data.tracks.find((entry) => sameTicket(parseTicketRef(entry.ref), ref))?.switches;
+  const own = GATE_NAMES.find((name) => stored?.[name] !== undefined && !gateLooser(name, stored[name]));
+  if (own === undefined) return;
+  const track = formatTicketRef(ref);
+  throw new Refusal(`${track} has its own ${own} setting, which removing the track would drop; remove it in a terminal with klyro track remove ${track}`);
 }
 
 function parseSwitch(value: string): unknown {
