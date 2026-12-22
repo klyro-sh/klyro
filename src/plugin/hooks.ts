@@ -479,9 +479,12 @@ function readsForCertain(command: string): boolean {
  * call, which then does not start with it.
  */
 function plainCallReason(command: string, stripped: string, legacy: string): string | undefined {
-  const own = readsForCertain(command) ? [] : [command.replaceAll("\\\n", ""), command].map((text) => text.replace(/['"\\]/g, ""));
-  const freeText = [stripped, legacy, ...own].some((text) => FREE_TEXT_CALL.test(text));
-  if (!freeText && ![stripped, ...own].some((text) => OUTSIDE_CALL.test(text))) return undefined;
+  const own = [command.replaceAll("\\\n", ""), command].map((text) => text.replace(/['"\\]/g, ""));
+  // Most calls name no such command in any reading: they skip the second read of the command below.
+  if (![stripped, legacy, ...own].some((text) => OUTSIDE_CALL.test(text))) return undefined;
+  const texts = readsForCertain(command) ? [] : own;
+  const freeText = [stripped, legacy, ...texts].some((text) => FREE_TEXT_CALL.test(text));
+  if (!freeText && ![stripped, ...texts].some((text) => OUTSIDE_CALL.test(text))) return undefined;
   const rest = freeText ? command : command.replace(JOINED_OUTPUT, "").replace(REF_HASH, "");
   const plain = OUTSIDE_CALL_FIRST.test(command.trim()) && !SHELL_EXPANSION.test(command) && onlyPlainText(rest);
   return plain ? undefined : PLAIN_CALL_REASON;
