@@ -334,7 +334,7 @@ describe("the repository's workflows", () => {
     const needs = report?.entries.get("needs");
     const needed = needs?.kind === "seq" ? needs.items.map(scalarValue) : [];
     expect(needed).toEqual([...(jobs?.entries.keys() ?? [])].filter((id) => id !== "reportFailure"));
-    expect(scalarValue(report?.entries.get("if"))).toContain("always() && github.repository == 'klyro-sh/klyro' && github.event_name == 'push' && github.ref == 'refs/heads/main' &&");
+    expect(scalarValue(report?.entries.get("if"))).toContain("!cancelled() && github.repository == 'klyro-sh/klyro' && github.event_name == 'push' && github.ref == 'refs/heads/main' &&");
     expect([...(asMap(report?.entries.get("permissions"))?.entries ?? [])]).toEqual([
       ["actions", scalar("read")],
       ["contents", scalar("read")],
