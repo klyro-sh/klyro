@@ -269,6 +269,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     settings: settingsService(deps),
     clock: deps.clock ?? systemClock,
     escalations: async () => escalationsOf(await clerkStateStore(deps).read()),
+    tickets: async () => (await clerkStateStore(deps).read()).tickets,
     stalls: async () => healthStalls((await clerkStateStore(deps).read()).watchdog),
     waits: async () => liveWaits(await new RunnerWaitsStore({ stateDir: deps.paths.stateDir }).read(), Object.values((await clerkStateStore(deps).read()).watchdog)),
     mergeHolds: async () => mergeHolds(await clerkStateStore(deps).read()),

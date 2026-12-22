@@ -8,7 +8,7 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { failedQuestionText } from "../src/pipeline/clerk.js";
 import { findingStuckText } from "../src/pipeline/held-findings.js";
-import type { MergeHolds, StallEntry } from "../src/pipeline/state.js";
+import type { ClerkState, MergeHolds, StallEntry } from "../src/pipeline/state.js";
 import { liveWaits, type RunnerWait } from "../src/pipeline/waits.js";
 import type { SessionView } from "../src/sessions/service.js";
 import { SettingsService } from "../src/settings.js";
@@ -77,6 +77,7 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
   let doctorRuns = 0;
   let escalated: RaisedItem[] = [];
   let stalled: () => readonly StallEntry[] = () => [];
+  let tickets: ClerkState["tickets"] = {};
   let stallCheck = false;
   /** runner-waits.json and clerk.json's watchdog entries, joined as context.ts joins them. */
   let waits: () => readonly RunnerWait[] = () => [];
@@ -121,6 +122,7 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
     settings,
     clock,
     escalations: async () => escalated,
+    tickets: async () => tickets,
     stalls: async () => stalled(),
     waits: async () => liveWaits(waits(), watchdog),
     mergeHolds: async () => holds(),
@@ -131,6 +133,7 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
   return {
     setSettled: (value: boolean) => (settled = value),
     setEscalations: (e: RaisedItem[]) => (escalated = e),
+    setTickets: (t: ClerkState["tickets"]) => (tickets = t),
     setStalls: (fn: () => readonly StallEntry[]) => (stalled = fn),
     setStallCheck: (on: boolean) => (stallCheck = on),
     setWaits: (fn: () => readonly RunnerWait[]) => (waits = fn),
@@ -545,6 +548,24 @@ describe("Now view", () => {
     expect(about[0]?.related?.map((r) => r.label)).toEqual(["klyro-manager-o-r-1"]);
     // The page's JSON keeps to the API's activity fields.
     expect(now.sessions[0]?.activity).toEqual({ state: "stalled", since: new Date(activity.since).toISOString(), detail: "a login problem" });
+  });
+
+  it("counts on the login item only sessions the clerk will tell to carry on", async () => {
+    const w = await world();
+    const since = w.clock.now() - 60_000;
+    const activity = { state: "stalled" as const, since, detail: "a login problem", failure: { retries: 0, runAt: since, ownerOnly: true, error: "authentication_failed" as const } };
+    const ticketState = (closed: boolean) => ({ track: "o/r#1", status: "working", closed, ciPending: false });
+    w.setTickets({ "o/r#2": ticketState(false), "o/r#3": ticketState(true) });
+    w.setSessions([
+      { ...session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), activity },
+      { ...session("klyro-worker-o-r-2", "worker", "o/r#2", "running"), activity },
+      { ...session("klyro-worker-o-r-3", "worker", "o/r#3", "running"), activity },
+    ]);
+    const login = async () => (await w.views.now()).needsYou.map((n) => n.text).filter((t) => /login|stalled/.test(t));
+    expect(await login()).toEqual([expect.stringMatching(/^2 sessions stopped on a login problem\./)]);
+    // Nothing on a paused track is told to carry on, so nothing asks for a sign-in either.
+    await w.registry.setSwitch(parseTicketRef("o/r#1"), "paused", "true");
+    expect(await login()).toEqual([]);
   });
 
   it("shows a stalled manager and triage session of another error one by one", async () => {

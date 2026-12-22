@@ -1,4 +1,6 @@
+import { workGoesOn } from "../pipeline/login-resume.js";
 import { isLoginError, LOGIN_PROBLEM } from "../sessions/api-errors.js";
+import type { SessionRecord } from "../sessions/registry.js";
 import type { Clock } from "../clock.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
@@ -7,7 +9,7 @@ import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, errorReason, failedQuestionPull, reviewStuckPull } from "../pipeline/clerk.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import type { EventBus } from "../events/bus.js";
-import type { Escalation, MergeHolds, StallEntry } from "../pipeline/state.js";
+import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
 import { loginOf, severityOf, shown, type ReviewDetail } from "../github/review-panel.js";
@@ -67,6 +69,8 @@ export interface WebViewDeps {
   readonly clock: Clock;
   /** What the clerk raised (clerk.json); a stuck worker only its manager can help is `forManager`. */
   readonly escalations?: () => Promise<readonly RaisedItem[]>;
+  /** Each ticket as the clerk last read it (clerk.json), by lowercase ref. */
+  readonly tickets?: () => Promise<ClerkState["tickets"]>;
   /** Sessions the stall watchdog marked as a health issue (clerk.json watchdog entries with `health`). */
   readonly stalls?: () => Promise<readonly StallEntry[]>;
   /** Ready tickets the runner holds behind a stalled worker's ticket (runner-waits.json), only those whose stall still stands in clerk.json. */
@@ -150,7 +154,11 @@ export class WebViews {
     // The stalled session's own item names them. None when the waits cannot be read.
     const runnerWaits = await (this.deps.waits?.() ?? Promise.resolve([])).catch((): readonly RunnerWait[] => []);
     // One sign-in clears every session that stopped on a login problem, so they share one item.
-    const stoppedOnLogin = (row: SessionRow): boolean => sessions.signedOut.has(row.name);
+    // Only those the clerk will tell to carry on: a paused track's or a closed ticket's session is told nothing.
+    const tickets = await (this.deps.tickets?.() ?? Promise.resolve({})).catch(() => ({}));
+    const activeTracks = new Set(entries.filter((e) => !e.switches.paused).map((e) => formatTicketRef(e.ref).toLowerCase()));
+    const resumable = new Set(sessions.signedOut.filter((record) => workGoesOn(record, tickets, activeTracks)).map((record) => record.name));
+    const stoppedOnLogin = (row: SessionRow): boolean => resumable.has(row.name);
     const signedOut = sessions.rows.filter(stoppedOnLogin);
     if (signedOut.length > 0) needsYou.push(loginItem(signedOut));
     // Only a manager can help most stuck workers: they are no item here. A stuck manager's own item counts them.
@@ -340,12 +348,12 @@ export class WebViews {
     return { rows: withSessionRelated(listed.rows, pulls), ...(listed.error !== undefined ? { error: listed.error } : {}) };
   }
 
-  /** The sessions, and the names of the live ones whose turn ended on a login problem and that nothing resumed yet. */
-  private async listSessions(): Promise<{ rows: SessionRow[]; signedOut: ReadonlySet<string>; error?: string }> {
+  /** The sessions, and the records of the live ones whose turn ended on a login problem and that nothing resumed yet. */
+  private async listSessions(): Promise<{ rows: SessionRow[]; signedOut: readonly SessionRecord[]; error?: string }> {
     try {
       const views = await (await this.deps.sessions()).list();
       return {
-        signedOut: new Set(views.filter((v) => isLive(v) && v.activity?.state === "stalled" && isLoginError(v.activity.failure?.error)).map((v) => v.record.name)),
+        signedOut: views.filter((v) => isLive(v) && v.activity?.state === "stalled" && isLoginError(v.activity.failure?.error)).map((v) => v.record),
         rows: views.map((v) => ({
           name: v.record.name,
           role: v.record.role,
@@ -358,7 +366,7 @@ export class WebViews {
         })),
       };
     } catch (error) {
-      return { rows: [], signedOut: new Set(), error: (error as Error).message };
+      return { rows: [], signedOut: [], error: (error as Error).message };
     }
   }
 
