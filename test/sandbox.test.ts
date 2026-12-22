@@ -6,14 +6,12 @@ import {
   buildSecurityPolicy,
   DEFAULT_ALLOWED_DOMAINS,
   EXCLUDED_COMMANDS,
-  parseClaudeVersion,
   type SessionSettingsInput,
   type BaseSettingsInput,
   sandboxSupport,
-  versionAtLeast,
   WORKER_DENY,
 } from "../src/sessions/sandbox.js";
-import { claudeSandboxReadiness } from "../src/runtimes/claude-code/sandbox.js";
+import { claudeSandboxReadiness, parseClaudeVersion, versionAtLeast } from "../src/runtimes/claude-code/sandbox.js";
 import { renderClaudeSettings } from "../src/runtimes/claude-code/settings.js";
 import { type CheckFileHandle, type CheckFileSystem, isProtectedPath, protectedReadPaths, readCheckFile } from "../src/sessions/protected-paths.js";
 import { runProcess } from "../src/exec.js";
