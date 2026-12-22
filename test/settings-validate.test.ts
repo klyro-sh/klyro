@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { setConfigValue } from "../src/config.js";
+import { getConfigValue, parseConfig, setConfigValue } from "../src/config.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { settingsChange } from "../src/web/schemas.js";
 import { WEB_CONFIG_KEYS } from "../src/web/shared.js";
-import { invalid } from "../web/src/views/settings/validate.js";
+import { invalid, invalidItem, invalidList } from "../web/src/views/settings/validate.js";
 
 /** Whether the server stores the value: POST /api/settings checks the request, then the settings service runs setConfigValue. */
 function serverAccepts(key: string, value: string): boolean {
@@ -46,5 +48,73 @@ describe("the Settings page's checks", () => {
   it.each(checked)("refuse exactly what the server refuses for %s", (key) => {
     const disagree = samples(key).filter((value) => (invalid(key, value) === undefined) !== serverAccepts(key, value));
     expect(disagree).toEqual([]);
+  });
+});
+
+/** Whether the server's own check stores the value; the admin routes limit it only to 4000 characters. */
+function stores(key: string, value: string): boolean {
+  try {
+    setConfigValue({}, key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe("the Safety section's checks", () => {
+  const items: Record<string, { good: string[]; bad: string[] }> = {
+    "sessions.network.allow": { good: ["example.com", "*.example.com", "a.b:8080", "localhost"], bad: ["", "https://example.com", "a b", "*.*.com", "a.com/x", "a.com:", "*"] },
+    "github.acceptedBypass": { good: ["o/r", "my-org/my.repo_1"], bad: ["", "o", "o/r/s", "o_x/r", "o/r#1", "/r", "o/"] },
+    sensitivePaths: { good: ["deploy/**", "**/*.pem", ".github/x", "..x/y", "x".repeat(200)], bad: ["", "/etc", "./a", "../a", "x".repeat(201)] },
+  };
+
+  it.each(Object.entries(items))("refuse exactly the items the server refuses for %s", (key, { good, bad }) => {
+    for (const item of [...good, ...bad]) {
+      expect(invalidItem(key, item) === undefined, item).toBe(good.includes(item));
+      expect(stores(key, JSON.stringify([item])), item).toBe(good.includes(item));
+    }
+  });
+
+  it("refuses a folder that is not absolute or goes up, and has no length limit", () => {
+    const refused = "Must be an absolute folder path such as /Users/me/.cache/tool, with no .. in it.";
+    for (const item of ["", "cache", "~/cache", "/a/../b", "/a/..", "/.."]) expect(invalidItem("sessions.sandbox.writable", item), item).toBe(refused);
+    for (const item of ["/a/..b", "/a b", `/${"x".repeat(300)}`]) {
+      expect(invalidItem("sessions.sandbox.writable", item), item).toBeUndefined();
+      expect(stores("sessions.sandbox.writable", JSON.stringify([item])), item).toBe(true);
+    }
+  });
+
+  it("refuses exactly the App ids the server refuses", () => {
+    const samples = ["0", "-1", "1.5", "15368", "abc", "null", "123456", "1", "", "true", '"5"', "1e3", "9007199254740991", "9007199254740992"];
+    expect(samples.filter((id) => (invalid("github.checksApp.id", id) === undefined) !== stores("github.checksApp.id", id))).toEqual([]);
+    expect(invalid("github.checksApp.id", "null")).toBeUndefined();
+    expect(invalid("github.checksApp.id", "123456")).toBeUndefined();
+    expect(() => setConfigValue({}, "github.checksApp.id", "15368")).toThrow(invalid("github.checksApp.id", "15368"));
+  });
+
+  it("accepts only a ruleset the server stores as that same text", () => {
+    const key = "qualityGate.semgrepConfig";
+    const samples = ["p/default", "p/a b", "auto", "/rules/my.yml", "r/x,y", "", "123", "true", "null", '"x"', "[1]", "{}", "x".repeat(200), "x".repeat(201)];
+    const accepted = samples.filter((value) => invalid(key, value) === undefined);
+    expect(accepted).toEqual(["p/default", "p/a b", "auto", "/rules/my.yml", "r/x,y", "x".repeat(200)]);
+    for (const value of accepted) expect(getConfigValue(parseConfig(setConfigValue({}, key, value)), key)).toBe(value);
+  });
+
+  it("limits a whole list as the server does", () => {
+    const json = (length: number) => JSON.stringify(["x".repeat(length - 4)]);
+    expect(invalidList("sessions.network.allow", json(4000))).toBeUndefined();
+    expect(invalidList("sessions.network.allow", json(4001))).toBe("At most 4000 characters in all.");
+    const entries = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => `d${i}`));
+    for (const n of [200, 201]) expect(invalidList("sensitivePaths", entries(n)) === undefined, String(n)).toBe(stores("sensitivePaths", entries(n)));
+    expect(invalidList("sensitivePaths", entries(201))).toBe("At most 200 entries.");
+  });
+});
+
+describe("a settings row's styles", () => {
+  const css = readFileSync(join(import.meta.dirname, "../web/src/views/settings/settings.css"), "utf8");
+  const rules = new Map([...css.matchAll(/^([^{}/]+?) \{([^}]*)\}/gm)].map(([, selector = "", body = ""]) => [selector, body]));
+
+  it.each([".setting-row .pending code", ".setting-row .status"])("breaks long words in %s", (selector) => {
+    expect(rules.get(selector)).toContain("overflow-wrap: anywhere;");
   });
 });

@@ -1,9 +1,14 @@
-import { type ContextDeps, createClerk, createJanitor, createRestore, createRunner, createTrackService } from "../context.js";
+import { type ContextDeps, createClerk, createJanitor, createRestore, createRunner, createSessionService, createTrackService, eventBus, trackRegistry } from "../context.js";
+import { GitError } from "../sessions/git.js";
+import { SessionError, type SessionView } from "../sessions/service.js";
+import { TmuxError } from "../sessions/tmux.js";
 import { formatJanitorReport, type JanitorReport } from "../janitor/janitor.js";
 import type { ClerkReport } from "./clerk.js";
 import type { RunnerOutcome } from "./runner.js";
 import { resetTime } from "../github/budget-guard.js";
 import { Refusal } from "../refusal.js";
+import { ConfigError } from "../config.js";
+import { RoleError } from "../role-error.js";
 import { safeText } from "../text.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { formatChangeRef, formatTicketRef, sameTicket, type TicketRef } from "../refs.js";
@@ -84,6 +89,107 @@ export async function claimTicket(deps: ContextDeps, ref: TicketRef): Promise<{ 
     session: claimed.session,
     notes: claimed.notes,
   };
+}
+
+/**
+ * The registered track whose issue is the ticket's parent on GitHub, when it
+ * has one. A track named as it was before a repo moved does not match.
+ */
+export async function parentTrack(deps: ContextDeps, ref: TicketRef): Promise<TicketRef | undefined> {
+  const { parent } = await (await createTrackService(deps)).readTicket(ref);
+  if (parent === undefined) return undefined;
+  return registeredTrack(deps, parent);
+}
+
+/** The registered track that is this issue, if one is. */
+async function registeredTrack(deps: ContextDeps, issue: TicketRef): Promise<TicketRef | undefined> {
+  return (await trackRegistry(deps.paths).list()).find((entry) => sameTicket(entry.ref, issue))?.ref;
+}
+
+/**
+ * Starts a worker by hand (`klyro session start worker`, the page's Start
+ * session and Restart worker), outside the runner's checks. Without a named
+ * track it takes the registered track that is the ticket's parent, so
+ * `klyro worker ask` reaches that track's manager. A ticket still `ready`
+ * moves to `working` first, as the runner's claim does, so the clerk follows
+ * its PR, and the track hears `claimed`; a worker that does not start gives
+ * it back. When its parent is no track here, or not the track named, nothing
+ * would follow the PR on that track, so the ticket keeps its status, with a note. A ticket that cannot be read is started as it is, with a note. A
+ * ready ticket that cannot be moved starts no worker: the runner may have
+ * claimed it just then, and the clerk follows no PR of a ticket left `ready`.
+ */
+export async function startWorkerByHand(
+  deps: ContextDeps,
+  ref: TicketRef,
+  options: { prompt?: string; track?: TicketRef } = {},
+): Promise<{ view: SessionView; track?: TicketRef; claimed: boolean; notes: string[] }> {
+  const name = formatTicketRef(ref);
+  const tracks = await createTrackService(deps);
+  const notes: string[] = [];
+  let track = options.track;
+  let ready = false;
+  /** The registered track that is the ticket's parent: the only one whose clerk reads follow its PR. */
+  let own: TicketRef | undefined;
+  try {
+    const { ticket, parent } = await tracks.readTicket(ref);
+    ready = !ticket.closed && ticket.status === "ready" && ticket.statusProblem === undefined;
+    if (parent !== undefined) {
+      own = await registeredTrack(deps, parent);
+      if (own === undefined) notes.push(`its parent ${formatTicketRef(parent)} is not a track here`);
+    }
+    track ??= own;
+  } catch (error) {
+    notes.push(`${name} could not be read (${(error as Error).message}); its status is left as it is`);
+  }
+  if (track === undefined) notes.push(`no track: \`klyro worker ask\` in this worker reaches no manager; name one with --track <track>`);
+  if (ready && (own === undefined || track === undefined || !sameTicket(own, track))) {
+    ready = false;
+    notes.push(
+      own === undefined
+        ? `${name} stays ready: the clerk follows only the PRs of tracks registered here`
+        : `${name} stays ready: its track is ${formatTicketRef(own)}, not the one named; stop this worker and start it again without --track`,
+    );
+  }
+  if (ready) {
+    await tracks.setStatus(ref, "working", { from: ["ready"] }).catch((e: unknown) => {
+      throw new Refusal(`${name} could not be moved from ready to working (${(e as Error).message}); no worker was started, so try again`);
+    });
+  }
+  let view: SessionView;
+  try {
+    view = await (await createSessionService(deps)).startWorker(ref, {
+      ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
+      ...(track !== undefined ? { track } : {}),
+    });
+  } catch (error) {
+    if (ready) {
+      const left = await tracks.setStatus(ref, "ready", { from: ["working"] }).then(
+        () => `; ${name} is ready again`,
+        (e: unknown) => `; ${name} could not be set back to ready (${(e as Error).message}); fix its label`,
+      );
+      // A new error says where the ticket is left: a Refusal, whose text the page shows, for the kinds of error a start gives a reason with.
+      if (error instanceof Error) {
+        const refused = [SessionError, TmuxError, GitError, ConfigError, RoleError, Refusal].some((kind) => error instanceof kind);
+        throw new (refused ? Refusal : Error)(`${error.message}${left}`, { cause: error });
+      }
+    }
+    throw error;
+  }
+  if (ready && track !== undefined) {
+    await eventBus(deps)
+      .append(track, [{ type: "claimed", ticket: name, detail: `worker ${view.record.name} started by hand on ${name}` }])
+      .catch((e: unknown) => notes.push(`the claimed event could not be written (${(e as Error).message})`));
+  }
+  return { view, ...(track !== undefined ? { track } : {}), claimed: ready, notes };
+}
+
+/** What `startWorkerByHand` did besides the start, as the lines `klyro session start worker` prints and the page shows. */
+export function handStartLines(ref: TicketRef, hand: { readonly track?: TicketRef; readonly claimed: boolean; readonly notes: readonly string[] }): string[] {
+  return [
+    ...(hand.claimed ? [`Moved ${formatTicketRef(ref)} from ready to working, so the clerk follows its PR.`] : []),
+    ...(hand.track !== undefined ? [`Its track is ${formatTicketRef(hand.track)}.`] : []),
+    ...hand.notes.map((note) => `  ${safeText(note)}`),
+  ];
 }
 
 /** One clerk run, then the janitor's sweep when it is due, as `klyro clerk` does. */

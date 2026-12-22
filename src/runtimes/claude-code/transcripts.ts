@@ -27,6 +27,10 @@ export interface TranscriptLine {
   readonly isMeta?: boolean;
   /** The summary a compaction writes as a user line. */
   readonly isCompactSummary?: boolean;
+  /** A tool result's extra fields; only a background shell's id is read: one it started, or one TaskStop stopped (`task_id`). */
+  readonly toolUseResult?: { readonly backgroundTaskId?: unknown; readonly task_id?: unknown };
+  /** An `attachment` line's fields; only a `queued_command` that carries a background shell's end notice is read. */
+  readonly attachment?: { readonly type?: unknown; readonly commandMode?: unknown; readonly prompt?: unknown };
   /** A `progress` line's kind (`bash_progress`, `hook_progress`, …) and, for a hook, its event. */
   readonly data?: { readonly type?: unknown; readonly hookEvent?: unknown };
   readonly message?: {
@@ -214,6 +218,82 @@ async function scanBack(handle: TranscriptFileHandle, size: number): Promise<num
   return undefined;
 }
 
+/** The id inside the notice Claude Code writes when a background shell ends: `<task-notification>…<task-id>ID</task-id>`. */
+const TASK_ENDED = /^\s*<task-notification>[\s\S]*?<task-id>([A-Za-z0-9_-]{1,100})<\/task-id>/;
+
+/**
+ * The id of the background shell a line says has ended. Claude Code writes the
+ * notice as a user line when it wakes an idle session, and as a queued
+ * `task-notification` attachment when the turn still runs; a shell the model
+ * stopped with TaskStop gets no notice, only that tool's result.
+ */
+function endedShell(line: TranscriptLine): string | undefined {
+  const stopped = line.toolUseResult?.task_id;
+  if (typeof stopped === "string") return stopped;
+  const queued = line.type === "attachment" && line.attachment?.type === "queued_command" && line.attachment.commandMode === "task-notification";
+  const notice: unknown = queued ? line.attachment?.prompt : line.type === "user" ? line.message?.content : undefined;
+  return typeof notice === "string" ? TASK_ENDED.exec(notice)?.[1] : undefined;
+}
+
+/** Each file's last read: when each shell that has not ended started, kept while its inode and size stay the same. */
+const shellReads = new Map<string, { readonly ino: number; readonly size: number; readonly startedAt: readonly number[] }>();
+
+/**
+ * How many background shells a transcript shows started at or after `since`
+ * and not ended: a tool result with a `backgroundTaskId`, and no later line
+ * that says that id ended (`endedShell`). Reads at most
+ * TRANSCRIPT_SCAN_BYTES from the file's end; a shell started before that
+ * counts as ended. The file is read again only once it changed. Only a count
+ * leaves it. 0 when the file cannot be read or is not a regular file.
+ */
+export async function runningBackgroundShells(file: string, since: number, fs: TranscriptFileSystem = nodeTranscriptFileSystem): Promise<number> {
+  let handle: TranscriptFileHandle;
+  try {
+    handle = await fs.open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  } catch {
+    return 0;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) return 0;
+    const count = (startedAt: readonly number[]) => startedAt.filter((at) => at >= since).length;
+    const kept = shellReads.get(file);
+    if (kept !== undefined && kept.ino === info.ino && kept.size === info.size) return count(kept.startedAt);
+    const length = Math.min(info.size, TRANSCRIPT_SCAN_BYTES);
+    const start = info.size - length;
+    const buffer = Buffer.alloc(length);
+    let got = 0;
+    while (got < length) {
+      const { bytesRead } = await handle.read(buffer, got, length - got, start + got);
+      if (bytesRead === 0) break;
+      got += bytesRead;
+    }
+    const lines = buffer.subarray(0, got).toString("utf8").split("\n");
+    // Unless the file's start was read, the first line may be cut.
+    if (start > 0) lines.shift();
+    const running = new Map<string, number>();
+    for (const text of lines) {
+      if (text.trim() === "") continue;
+      const line = parseTranscriptLine(text);
+      if (line === undefined) continue;
+      const id = line.toolUseResult?.backgroundTaskId;
+      const at = typeof line.timestamp === "string" ? Date.parse(line.timestamp) : Number.NaN;
+      if (typeof id === "string" && Number.isFinite(at)) running.set(id, at);
+      const ended = endedShell(line);
+      if (ended !== undefined) running.delete(ended);
+    }
+    const startedAt = [...running.values()];
+    shellReads.delete(file);
+    if (shellReads.size >= SCAN_CACHE_LIMIT) shellReads.delete(shellReads.keys().next().value as string);
+    shellReads.set(file, { ino: info.ino, size: info.size, startedAt });
+    return count(startedAt);
+  } catch {
+    return 0;
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
 /** Where Claude Code keeps its transcripts: `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`. */
 export function claudeProjectsDir(env: Env, home: string = homedir()): string {
   return join(env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"), "projects");
@@ -363,6 +443,7 @@ export function claudeTranscripts(env: Env, home: string): TranscriptSource {
     usageLines,
     helperType,
     lastWorkAt: (path) => transcriptWrittenAt(path),
+    backgroundShells: (path, since) => runningBackgroundShells(path, since),
     async writtenAfter(paths, since) {
       for (const folder of new Set(paths.map(projectFolderName))) {
         for (const transcript of await listTranscripts(join(location, folder))) {

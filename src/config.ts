@@ -8,6 +8,7 @@ import { catalogProblem, configRuntimeOf, ROLE_CAPABILITY_DEFAULTS } from "./run
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
 import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeKind } from "./runtimes/types.js";
 import { REMOTE_CONTROL, type RemoteControl } from "./web/shared.js";
+import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED } from "./web/shared-settings-help.js";
 
 const clockTime = z
   .string()
@@ -59,9 +60,6 @@ const workerSettings = z
     small: z.strictObject({ model: modelSetting(), effort: effortSetting() }).prefault({}),
   })
   .prefault({});
-
-/** The numeric id of the GitHub Actions App, whose check runs any workflow in a PR can create. */
-export const GITHUB_ACTIONS_APP_ID = 15368;
 
 /** A runtime id, as `runtimes` keys one. */
 const RUNTIME_ID = /^[a-z][a-z0-9-]{0,31}$/;
@@ -278,7 +276,7 @@ export const configSchema = z.strictObject({
             .int()
             .positive()
             // GitHub Actions' own App: a PR's workflow could post its runs, so it can never be the trusted App.
-            .refine((id) => id !== GITHUB_ACTIONS_APP_ID, "must be your own Klyro GitHub App's id, not GitHub Actions' (15368)")
+            .refine((id) => id !== GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED)
             .nullable()
             .default(null),
         })

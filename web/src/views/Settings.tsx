@@ -8,11 +8,12 @@ import { ago, api } from "../api";
 import { signWithPasskey } from "../passkey";
 import { signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
-import { AdminSections, useRemote } from "./Admin";
+import { AdminSections, useConfig, useRemote } from "./Admin";
 import { Appearance } from "./Appearance";
 import { Roles } from "./Roles";
 import { AREAS, areaOf, searchSettings, settingHref } from "./settings/areas";
-import { confirmed, DraftRow, helpOf, invalid, optionText, SettingLinks, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
+import { Safety } from "./settings/Safety";
+import { confirmed, DraftRow, firstControl, helpOf, invalid, optionText, SettingLinks, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
 import { invalidTime } from "./settings/validate";
 import "./settings/settings.css";
 
@@ -81,7 +82,7 @@ function showRow(page: HTMLElement, { setting, scope }: Place): boolean {
   const card = row.closest("details");
   if (card !== null) card.open = true;
   row.scrollIntoView({ block: "center" });
-  row.querySelector<HTMLElement>("input, select, textarea")?.focus({ preventScroll: true });
+  firstControl(row)?.focus({ preventScroll: true });
   return true;
 }
 
@@ -118,6 +119,7 @@ export function Settings() {
   const [view, setView] = useState<SettingsView>();
   useEffect(() => setView(polled.data), [polled.data]);
   const [remote, setRemote, reloadRemote] = useRemote();
+  const config = useConfig();
   // This page is the Tailscale origin, where every settings change needs a remote passkey's signature.
   const onTailscale = useActions().remote;
 
@@ -177,7 +179,10 @@ export function Settings() {
                 <div hidden={section !== "tracks"}>
                   <Tracks tracks={view.tracks} defaults={view.defaults} apply={apply} />
                 </div>
-                <AdminSections section={section} remote={remote} setRemote={setRemote} reload={reloadRemote} />
+                <div hidden={section !== "safety"}>
+                  <Safety config={config} />
+                </div>
+                <AdminSections section={section} config={config} remote={remote} setRemote={setRemote} reload={reloadRemote} />
                 <div hidden={section !== "history"}>
                   <History log={view.log} />
                 </div>

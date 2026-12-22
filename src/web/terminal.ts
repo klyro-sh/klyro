@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
+import type { z } from "zod";
 import { type After, type Clock, realAfter } from "../clock.js";
 import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
@@ -20,7 +21,10 @@ export const HELLO_TIMEOUT_MS = 10_000;
 export const MAX_TERMINALS = 16;
 /** Output waiting for a browser that does not read it; past this the socket is closed. */
 export const MAX_BUFFERED = 16 * 1024 * 1024;
+/** A gated terminal's one refusal: the same for a bad token and an unknown session, so it does not say which sessions exist. */
+const NOT_SIGNED_IN = "not signed in, or no such session";
 
+type TerminalSize = z.infer<typeof terminalSizeMessage>;
 
 
 export interface SessionTerminalsDeps {
@@ -29,6 +33,10 @@ export interface SessionTerminalsDeps {
   readonly run: Runner;
   readonly env: Env;
   readonly clock: Clock;
+  /** Whether the localhost page needs sign-in. Read on every upgrade; a failure counts as true. */
+  readonly signInOn: () => Promise<boolean>;
+  /** Whether `token` is a live sign-in session of the page at `host` (the request's Host, port included). Never log the token. */
+  readonly authorize: (token: string, host: string) => Promise<boolean>;
   /** Starts the tmux control client; tests pass a fake. */
   readonly spawn?: ControlSpawn;
   /** Runs `fn` after `ms` and returns a cancel; tests pass their own timers. */
@@ -70,7 +78,8 @@ export class SessionTerminals {
    * An HTTP upgrade on the localhost listener. Only a WebSocket to
    * /api[/v1]/sessions/<name>/terminal is taken, from the loopback, with the
    * Host localhost or 127.0.0.1 on Klyro's port and the Origin of that same
-   * page; anything else is refused before the upgrade.
+   * page; anything else is refused before the upgrade. While sign-in is on,
+   * the terminal is gated.
    */
   async upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, port: number): Promise<void> {
     const remote = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
@@ -78,7 +87,18 @@ export class SessionTerminals {
     const host = (req.headers.host ?? "").toLowerCase();
     if (host !== `localhost:${port}` && host !== `127.0.0.1:${port}`) return refuseUpgrade(socket, 421, "this server answers only as localhost");
     if (req.headers.origin !== `http://${host}`) return refuseUpgrade(socket, 403, "a terminal opens only from Klyro's own page");
-    return this.attach(req, socket, head, `http://${host}`);
+    surviveReset(socket);
+    return this.attach(req, socket, head, `http://${host}`, { gated: await this.signInNeeded() });
+  }
+
+  /** Fails closed: when nobody can say whether sign-in is on, the terminal needs it. */
+  private async signInNeeded(): Promise<boolean> {
+    try {
+      return await this.deps.signInOn();
+    } catch (error) {
+      this.deps.log?.(`could not read whether sign-in is on, so a terminal needs it: ${(error as Error).message}`);
+      return true;
+    }
   }
 
   /**
@@ -86,8 +106,12 @@ export class SessionTerminals {
    * localhost listener above, or the Tailscale listener with `remote.full`
    * on): only a WebSocket to /api[/v1]/sessions/<name>/terminal, within
    * MAX_TERMINALS. `base` is the page's origin, to read the request's path.
+   * With `gated`, its first message must hold a token `authorize` accepts.
    */
-  async attach(req: IncomingMessage, socket: Duplex, head: Buffer, base: string): Promise<void> {
+  async attach(req: IncomingMessage, socket: Duplex, head: Buffer, base: string, { gated }: { readonly gated: boolean }): Promise<void> {
+    surviveReset(socket);
+    // Gone while its listener checked it: its "close" has passed, so a slot taken now would never be freed.
+    if (socket.destroyed) return;
     const url = new URL(req.url ?? "/", base);
     const path = apiPath(url.pathname);
     const match = path === undefined ? undefined : matchRoute("GET", path);
@@ -108,6 +132,8 @@ export class SessionTerminals {
     if (socket.destroyed) return;
     try {
       this.sockets.handleUpgrade(req, socket, head, (ws) => {
+        ws.on("error", () => {});
+        if (gated) return this.gate(ws, record, (req.headers.host ?? "").toLowerCase());
         if (record === undefined) return refuse(ws, `no Klyro session named ${name}`, TERMINAL_CLOSE.gone);
         this.serve(ws, record);
       });
@@ -124,28 +150,60 @@ export class SessionTerminals {
     this.sockets.close();
   }
 
-  private serve(ws: WebSocket, record: SessionRecord): void {
+  /**
+   * A gated terminal: the first message must be a size with a token that
+   * `authorize` accepts, all within HELLO_TIMEOUT_MS, and nothing may follow it
+   * until then. Every refusal reads the same, whether the session is known or not.
+   */
+  private gate(ws: WebSocket, record: SessionRecord | undefined, host: string): void {
+    let state: "waiting" | "checking" | "settled" = "waiting";
+    const settle = () => {
+      state = "settled";
+      cancelHello();
+    };
+    const refuseSignIn = () => {
+      if (state === "settled") return;
+      settle();
+      refuse(ws, NOT_SIGNED_IN);
+    };
+    const cancelHello = (this.deps.after ?? realAfter)(HELLO_TIMEOUT_MS, refuseSignIn);
+    const onMessage = (data: RawData, isBinary: boolean) => {
+      // A refused socket may still deliver what the page sent before it heard.
+      if (state === "settled") return;
+      const size = state === "waiting" && !isBinary ? parseSize(toBuffer(data).toString("utf8")) : undefined;
+      const token = size?.token;
+      if (size === undefined || token === undefined) return refuseSignIn();
+      state = "checking";
+      const check = async () => this.deps.authorize(token, host);
+      check().then((signedIn) => {
+        // Refused, closed or closing meanwhile: a late yes starts nothing.
+        if (ws.readyState !== ws.OPEN) return;
+        if (!signedIn || record === undefined) return refuseSignIn();
+        settle();
+        ws.off("message", onMessage);
+        this.serve(ws, record, size);
+      }, refuseSignIn);
+    };
+    ws.on("close", settle);
+    ws.on("message", onMessage);
+  }
+
+  /** Streams the session once its size is known: `first`, or the first message. */
+  private serve(ws: WebSocket, record: SessionRecord, first?: TerminalSize): void {
     let attachment: ControlAttachment | undefined;
     let closed = false;
-    const cancelHello = (this.deps.after ?? realAfter)(HELLO_TIMEOUT_MS, () => {
-      if (attachment === undefined) refuse(ws, "the terminal's size did not come within 10 seconds", TERMINAL_CLOSE.failed);
-    });
+    const cancelHello =
+      first !== undefined
+        ? () => {}
+        : (this.deps.after ?? realAfter)(HELLO_TIMEOUT_MS, () => {
+            if (attachment === undefined) refuse(ws, "the terminal's size did not come within 10 seconds", TERMINAL_CLOSE.failed);
+          });
     ws.on("close", () => {
       closed = true;
       cancelHello();
       attachment?.close();
     });
-    ws.on("error", () => {});
-    ws.on("message", (data: RawData, isBinary: boolean) => {
-      const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
-      if (isBinary) {
-        attachment?.input(bytes);
-        return;
-      }
-      const size = parseSize(bytes.toString("utf8"));
-      if (size === undefined) return refuse(ws, "a text message must be the terminal's size: {cols, rows}, each 1 to 1000");
-      if (attachment !== undefined) return attachment.resize(size.cols, size.rows);
-      cancelHello();
+    const start = (size: TerminalSize): void => {
       let opened: ControlAttachment;
       try {
         opened = new ControlAttachment({
@@ -178,11 +236,35 @@ export class SessionTerminals {
           refuse(ws, `could not attach to ${record.name}: ${(error as Error).message}`, TERMINAL_CLOSE.failed);
         },
       );
+    };
+    ws.on("message", (data: RawData, isBinary: boolean) => {
+      const bytes = toBuffer(data);
+      if (isBinary) {
+        attachment?.input(bytes);
+        return;
+      }
+      const size = parseSize(bytes.toString("utf8"));
+      if (size === undefined) return refuse(ws, "a text message must be the terminal's size: {cols, rows}, each 1 to 1000");
+      if (attachment !== undefined) return attachment.resize(size.cols, size.rows);
+      cancelHello();
+      start(size);
     });
+    if (first !== undefined) start(first);
   }
 }
 
-function parseSize(text: string): { cols: number; rows: number } | undefined {
+function ignoreError(): void {}
+
+/** Keeps a connection reset from ending the process while an upgrade waits, until the WebSocket takes the socket over. Called again, it still leaves one listener. */
+function surviveReset(socket: Duplex): void {
+  socket.off("error", ignoreError).on("error", ignoreError);
+}
+
+function toBuffer(data: RawData): Buffer {
+  return Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
+}
+
+function parseSize(text: string): TerminalSize | undefined {
   try {
     const parsed = terminalSizeMessage.safeParse(JSON.parse(text));
     return parsed.success ? parsed.data : undefined;

@@ -8,6 +8,14 @@ import type { CiJob } from "../codehost/codehost.js";
 export const MACOS_JOB = "Full check (macos-latest)";
 
 /**
+ * How many times the clerk re-runs a macOS job that got no runner, per head.
+ * Klyro's rules allow re-running a CI failure unrelated to the change up to
+ * three times; after the third re-run also loses its runner, the clerk stops
+ * and tells the manager.
+ */
+export const MACOS_RERUNS = 3;
+
+/**
  * True when a run lost its macOS job for want of a runner: that job was
  * cancelled without a runner and before any step, and every other job
  * succeeded or was skipped. A macOS job cancelled after it ran steps (a newer

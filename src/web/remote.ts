@@ -152,7 +152,8 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
     if (refused !== undefined) return refuseUpgrade(socket, refused.status, refused.error);
     if (req.headers.origin !== origin) return refuseUpgrade(socket, 403, "a terminal opens only from Klyro's own page");
     if (deps.terminal === undefined) return refuseUpgrade(socket, 404, "not found");
-    await deps.terminal.attach(req, socket, head, origin);
+    // Never gated by the localhost page's sign-in: this listener let the device in already.
+    await deps.terminal.attach(req, socket, head, origin, { gated: false });
   };
   if (full) {
     // The same checks as every request, then the ts.net page's own Origin (a browser cannot send X-Klyro on a WebSocket).
@@ -355,7 +356,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer): Handlers {
     },
     postPasskeyRegister: async ({ body }) => {
       const input = body as z.infer<typeof registerBody>;
-      await signer.register(input.response as never, input.label ?? "remote passkey");
+      await signer.register(input.response as never, input.label !== undefined ? { label: input.label } : {});
       return { registered: true };
     },
   };

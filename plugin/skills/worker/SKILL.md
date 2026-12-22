@@ -110,7 +110,7 @@ If the brief has a `## Scenario` and the track's `scenarioBeforeMerge` switch is
 
 1. Commit and push, and note the head (`git rev-parse HEAD`).
 2. Start a fresh helper agent that has not seen your work. Give it only the scenario and the branch, and have it run every step in your worktree without changing the code, and report what it saw for each.
-3. Write its results to a file outside the worktree, as it reported them, one entry per step of the scenario:
+3. Write its results to a file in your session's folder (section 6), as it reported them, one entry per step of the scenario:
 
    ```json
    {"version": 1, "head": "<full sha it ran on>", "steps": [
@@ -127,8 +127,10 @@ Fix what fails, push, and run it again with a new helper. If a step cannot be ru
 
 Skip this section when the track's `qualityGate` switch is off (`klyro track list`). Otherwise the clerk merges only once the `klyro/security`, `klyro/review` and `klyro/proof` statuses or check runs pass on the PR's head, and only `klyro check report` sets them. Code runs first; each model helper gets only the diff and the brief.
 
+Every file this section and section 5 write outside the worktree goes in a folder of your session's own: `$TMPDIR` is shared with the other workers, so a file there can be overwritten or removed by another session. Make it once with `mkdir -p "$TMPDIR/$KLYRO_SESSION" && echo "$TMPDIR/$KLYRO_SESSION"`, and write the absolute path it prints in every later command: a command that runs outside the sandbox sees another `$TMPDIR`.
+
 1. **Scan.** Push, then run `klyro check scan` in your worktree. It runs gitleaks, osv-scanner and semgrep on what your branch changes; no model runs. Fix each real finding, push, and scan again. A false positive is declined in step 5. If a required scanner is missing, tell the manager with `klyro worker ask`.
-2. **Review.** Note the head (`git rev-parse HEAD`) and the merge-base with the default branch, and write the diff to a file outside the worktree: `git diff --no-ext-diff <merge-base>..<head> > <file>`. The helpers have no shell. Start two fresh helpers at once, `klyro:klyro-security-reviewer` and `klyro:klyro-code-reviewer`, in `REVIEW` mode. Give each only that file's path and the brief (`klyro brief show <ticket>`), never your notes or reasoning.
+2. **Review.** Note the head (`git rev-parse HEAD`) and the merge-base with the default branch, and write the diff to your session's folder: `git diff --no-ext-diff <merge-base>..<head> > <folder>/diff.patch`. Write the brief to a file with `klyro brief show <ticket> --save`, as its own command; it prints the file's path. Not with a redirect: that keeps it in the sandbox, where it cannot read Klyro's config. The helpers have no shell. Start two fresh helpers at once, `klyro:klyro-security-reviewer` and `klyro:klyro-code-reviewer`, in `REVIEW` mode. Give each only those two paths, never your notes or reasoning.
 3. **Verify.** For each helper that reported findings, start a new helper of the same type in `VERIFY` mode with the same diff, the brief and those findings. Drop what it refutes; keep CONFIRMED and PLAUSIBLE. The code reviewer may also list problems the diff did not cause under `outside`: they are not findings of the review and need no verify pass. Sort each by the rule in section 2: low or less is recorded with `klyro finding add` (`unrated` when unsure), the rest is a `FOLLOW-UP:` line. Leave `outside` out of the file you give `klyro check report`, which refuses it.
 4. **Settle.** Fix a kept finding where this diff would break, lose data or let something through. Otherwise decline it with its reason and evidence (`## Out of scope`, `## Accepted edge cases`, a `file:line`), or defer it to a follow-up issue you open with `gh issue create` and also name in a `FOLLOW-UP:` line. Push the fixes and scan again.
 5. **Report.** Write one findings file per kind outside the worktree, so it is never committed:

@@ -3,7 +3,8 @@
  * merges, statuses and issues they leave, as main does before the code host
  * interface (klyro-sh/klyro#159). A change behind the interface that alters
  * an output, a request, a merge or a ticket's state fails here. The golden
- * files under test/fixtures/state-159/golden/ were captured on main.
+ * files under test/fixtures/state-159/golden/ were captured on main;
+ * requests.json was captured again when the PR read was split in two.
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";

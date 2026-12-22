@@ -4,7 +4,7 @@ import type { Clock } from "../clock.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import type { CheckRunSummary, CiRun, FindingThreadsRead, LinkedPull, ReviewDecision } from "../codehost/codehost.js";
 import { LockTimeoutError, withLock } from "../lock.js";
-import { activityJson, type SessionActivity } from "../sessions/activity.js";
+import { activityJson, type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
 import { checksDoneLine, nudgeLine, readWait, reviewLine, sendOnce, type Wait, waitLock } from "../sessions/wait.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
@@ -29,7 +29,7 @@ import { type TrackFacts, type WatchdogDeps, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
 import { HeldFindings } from "./held-findings.js";
-import { MACOS_JOB, runnerLess } from "./macos-rerun.js";
+import { MACOS_JOB, MACOS_RERUNS, runnerLess } from "./macos-rerun.js";
 import { ciRunHref, type CiRunFound, CiRunStore } from "./ci-runs.js";
 import { marksFor } from "../tracker/marks.js";
 import { readBudget } from "../github/budget.js";
@@ -124,7 +124,7 @@ export { errorReason } from "./errors.js";
  */
 const MANAGER_LISTENING: ReadonlySet<string> = new Set(["working", "idle", "quiet", "retrying"]);
 
-/** What the macOS re-run says about `ci-failed`: hold it this run, or send it, with the second-loss detail when there is one and the run it read on this call when it read one. */
+/** What the macOS re-run says about `ci-failed`: hold it this run, or send it, with the last loss's detail when there is one and the run it read on this call when it read one. */
 type MacosOutcome = { readonly kind: "wait" } | { readonly kind: "send"; readonly detail?: string; readonly run?: CiRun };
 const WAIT: MacosOutcome = { kind: "wait" };
 const SEND: MacosOutcome = { kind: "send" };
@@ -149,7 +149,7 @@ export interface PullHost {
   body(pull: ChangeRef): Promise<string>;
   /** The newest `ci.yml` run on headSha with its jobs, read only for a PR whose checks failed; undefined when there is none. */
   ciJobs?(pull: ChangeRef, headSha: string): Promise<CiRun | undefined>;
-  /** Re-runs a CI run's failed jobs: the clerk does it once per head, for a macOS job that got no runner. */
+  /** Re-runs a CI run's failed jobs: the clerk does it up to MACOS_RERUNS times per head, for a macOS job that got no runner. */
   rerunFailedJobs?(pull: ChangeRef, runId: number): Promise<void>;
   /** The PR's review threads with their text, for held findings (src/pipeline/held-findings.ts). Without it and the two below, that flow is off. */
   findingThreads?(pull: ChangeRef): Promise<FindingThreadsRead>;
@@ -478,7 +478,8 @@ export class Clerk {
         lined.add(worker.record.name);
         continue;
       }
-      const building = info !== undefined && isBuilding(info);
+      // A worker whose turn ended while its background shells run is resumed by its runtime when they end: not idle.
+      const building = info !== undefined && isBuilding(info) && !waitsOnBackgroundShells(activity);
       const cause = causeOf(activity.state, building);
       if (cause === undefined || now - activity.since < REPORT_AFTER_MS) continue;
       const name = worker.record.name;
@@ -577,12 +578,13 @@ export class Clerk {
   /**
    * A worker idle REPORT_AFTER_MS with no wait, while its ticket is being
    * built or has changes requested, gets one nudge per idle spell, unless the
-   * watchdog already messaged it in this spell or its screen shows a typed line.
+   * watchdog already messaged it in this spell, its screen shows a typed line,
+   * or its background shells still run.
    */
   private async nudgeIdle(state: ClerkState, report: ClerkReport, worker: SessionView, activity: SessionActivity, info: ClerkState["tickets"][string]): Promise<boolean> {
     const name = worker.record.name;
     const now = this.deps.clock.now();
-    if (now - activity.since < REPORT_AFTER_MS) return false;
+    if (now - activity.since < REPORT_AFTER_MS || waitsOnBackgroundShells(activity)) return false;
     const building = isBuilding(info);
     const fixing = info.status === "review" && info.pull?.changesRequested === true;
     if (!building && !fixing) return false;
@@ -951,16 +953,21 @@ export class TrackRun {
   /**
    * The macOS re-run (SPEC.md "Pipeline", Merge): on a failing head, reads the
    * newest `ci.yml` run, and when its `Full check (macos-latest)` job got no
-   * runner, re-runs it once per head. `wait` holds the `ci-failed` event this
-   * run: the re-run is the fix, or the run is not completed yet. `send` lets
-   * `ci-failed` go out, with the second loss's detail when there is one. Each attempt is read at most once, once its run completed.
+   * runner, re-runs it, up to MACOS_RERUNS times per head. `wait` holds the
+   * `ci-failed` event this run: the re-run is the fix, or the run is not
+   * completed yet. `send` lets `ci-failed` go out, with the detail of the loss
+   * after the last re-run when there is one. Each attempt is read at most once, once its run completed.
    */
   private async macosRerun(pr: string, atHead: string, pull: LinkedPull): Promise<MacosOutcome> {
     const read = this.deps.pulls.ciJobs?.bind(this.deps.pulls);
     const rerun = this.deps.pulls.rerunFailedJobs?.bind(this.deps.pulls);
     if (read === undefined || rerun === undefined) return SEND;
-    const rerunKey = `macos-rerun:${atHead}`;
-    const attempt = this.state.sent[rerunKey] === undefined ? 1 : 2;
+    // The first re-run keeps the key it had when there was only one, so a head re-run before an update counts it.
+    const rerunKey = (n: number) => (n === 1 ? `macos-rerun:${atHead}` : `macos-rerun:${atHead}:${n}`);
+    // The highest re-run keyed counts, so one key aged out of `sent` before the others does not undo the count.
+    let reruns = 0;
+    for (let n = 1; n <= MACOS_RERUNS; n += 1) if (this.state.sent[rerunKey(n)] !== undefined) reruns = n;
+    const attempt = reruns + 1;
     const readKey = `macos-read:${atHead}:${attempt}`;
     if (this.state.sent[readKey] !== undefined) return SEND;
     let run: CiRun | undefined;
@@ -989,11 +996,15 @@ export class TrackRun {
     if (run === undefined) return SEND;
     if (!runnerLess(run.jobs)) return { kind: "send", run };
     const sha = pull.headSha.slice(0, 7);
-    if (attempt === 2) {
+    if (reruns >= MACOS_RERUNS) {
       const job = run.jobs.find((j) => j.name === MACOS_JOB);
-      return { kind: "send", detail: `${pr}: ${MACOS_JOB} got no runner twice on ${sha}; the clerk re-ran it once. Run: ${run.url}; job: ${job?.url ?? ""}`, run };
+      return {
+        kind: "send",
+        detail: `${pr}: GitHub had no runner for ${MACOS_JOB} on ${sha}, ${attempt} times; the clerk re-ran it ${MACOS_RERUNS} times and stops. Run: ${run.url}; job: ${job?.url ?? ""}`,
+        run,
+      };
     }
-    this.act(`re-run ${MACOS_JOB} on ${pr} at ${sha} (no runner)`);
+    this.act(`re-run ${MACOS_JOB} on ${pr} at ${sha} (no runner, re-run ${attempt} of ${MACOS_RERUNS})`);
     if (this.dry) return WAIT;
     try {
       await rerun(pull.ref, run.id);
@@ -1001,7 +1012,7 @@ export class TrackRun {
       this.report.notes.push(`${pr}: the macOS re-run failed (${errorReason(error)})`);
       return { kind: "send", run };
     }
-    this.state.sent[rerunKey] = this.now;
+    this.state.sent[rerunKey(attempt)] = this.now;
     await this.save();
     return WAIT;
   }
@@ -1018,12 +1029,12 @@ export class TrackRun {
       if (pull.checks === "failure") this.state.sent[checksDoneKey(pr, pull.headSha)] ??= this.now;
       return this.notReady(key);
     };
-    if (pull.closesCount > 1) {
+    if (pull.closesCount === undefined || pull.closesCount > 1) {
       this.emit(`merge-blocked:several:${key}`, {
         type: "merge-blocked",
         ticket: t,
         pr,
-        detail: `${pr} closes ${pull.closesCount} issues; Klyro merges only a PR that closes one ticket, so each ticket's merge rules apply`,
+        detail: `${pr} closes ${pull.closesCount ?? "an unknown number of"} issues; Klyro merges only a PR that closes one ticket, so each ticket's merge rules apply`,
       });
       return blocked();
     }
