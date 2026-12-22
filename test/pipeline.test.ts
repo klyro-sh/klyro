@@ -1293,7 +1293,7 @@ describe("clerk", () => {
     w.clock.advance(SETTLE_MS);
     await w.clerk().run();
     expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
-    expect((await w.log()).map((e) => e.type)).toEqual(["merged"]);
+    expect((await w.log()).map((e) => e.type)).toEqual(["merged", "gate-skipped"]);
 
     // Nothing took over: the bot's review came before the cancel, or the later one is a person's, or by a bot without write access.
     const early = { state: "APPROVED", oid: HEAD, type: "Bot" as const, at: "2026-12-13T10:00:30Z" };
