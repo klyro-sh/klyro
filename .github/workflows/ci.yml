@@ -34,6 +34,7 @@ jobs:
       contents: read
     needs:
       - check
+    if: "github.event_name == 'push' && github.ref == 'refs/heads/main'"
     timeout-minutes: 20
     steps:
       - name: Harden and check out with Zuke
@@ -83,3 +84,28 @@ jobs:
           if-no-files-found: ignore
           retention-days: "7"
           overwrite: "true"
+  reportFailure:
+    name: Report a failed main
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    needs:
+      - check
+      - checkMacos
+      - workflowLint
+      - web
+    if: "!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))"
+    timeout-minutes: 10
+    steps:
+      - name: Harden and check out with Zuke
+        uses: zuke-build/zuke@7a62523bb4569e4d90e972dee74bf9cf09cd436f # v1.0.1
+        with:
+          egress-policy: audit
+          persist-credentials: "false"
+          fetch-depth: "2"
+      - name: File the issue
+        run: ./zuke reportMainFailure
+        env:
+          GH_TOKEN: "${{ github.token }}"

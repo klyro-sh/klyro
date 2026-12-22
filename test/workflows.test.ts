@@ -30,6 +30,8 @@ const WRITE_ALLOWLIST: Record<string, Record<string, readonly string[]>> = {
     commandReview: ["pull-requests"],
   },
   "scorecard.yml": { analysis: ["id-token"] },
+  // Files the issue for a failed main; it runs on a push to main only.
+  "ci.yml": { reportFailure: ["issues"] },
 };
 
 /** The action rule (f) applies to. */
@@ -316,12 +318,28 @@ describe("the repository's workflows", () => {
     const needed =
       needs?.kind === "seq" ? needs.items.map(scalarValue) : needs === undefined ? [] : [scalarValue(needs)];
     expect(needed).toEqual(["check"]);
-    // An `if` could skip the macOS check, which the ruleset counts as passed.
-    expect(macos?.entries.has("if")).toBe(false);
+    // Skipped on a pull request, which the ruleset counts as passed; Ubuntu's check has no `if`, so it always gates.
+    expect(scalarValue(macos?.entries.get("if"))).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
+    expect(check?.entries.has("if")).toBe(false);
     for (const job of [check, macos]) {
       const permissions = asMap(job?.entries.get("permissions"));
       expect([...(permissions?.entries ?? [])]).toEqual([["contents", scalar("read")]]);
     }
+  });
+
+  it("reports a failed main from a job that needs every other job, and never runs on a pull request", () => {
+    const root = readYamlSubset(readFileSync(new URL("ci.yml", WORKFLOWS), "utf8"));
+    const jobs = asMap(root.entries.get("jobs"));
+    const report = asMap(jobs?.entries.get("reportFailure"));
+    const needs = report?.entries.get("needs");
+    const needed = needs?.kind === "seq" ? needs.items.map(scalarValue) : [];
+    expect(needed).toEqual([...(jobs?.entries.keys() ?? [])].filter((id) => id !== "reportFailure"));
+    expect(scalarValue(report?.entries.get("if"))).toContain("github.event_name == 'push' && github.ref == 'refs/heads/main' &&");
+    expect([...(asMap(report?.entries.get("permissions"))?.entries ?? [])]).toEqual([
+      ["actions", scalar("read")],
+      ["contents", scalar("read")],
+      ["issues", scalar("write")],
+    ]);
   });
 
   it("gives each main commit its own ci.yml concurrency group, so merges never cancel each other", () => {
