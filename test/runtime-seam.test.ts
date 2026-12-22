@@ -8,10 +8,6 @@ import { describe, expect, it } from "vitest";
  * behind the runtime deletes its line here.
  */
 const ALLOWED = new Set([
-  // klyro-sh/klyro#263 moves the probe, the setup wizard and `klyro mcp --install` behind the runtime and deletes these three lines.
-  "src/doctor.ts",
-  "src/setup/wizard.ts",
-  "src/commands/mcp.ts",
   // Permanent: "claude" is the autoCompactPercent value for Claude Code's own threshold, not a command.
   "src/settings.ts",
 ]);
@@ -177,7 +173,7 @@ describe("the claude command stays behind the runtime seam", () => {
   it("passes a comment line, the runtime's own folder, an allowlisted file and other words", () => {
     expect(seamHits("src/elsewhere.ts", "// run claude --settings here\n * \"claude\" is the CLI\n/* `claude -p` */")).toEqual([]);
     expect(seamHits("src/runtimes/claude-code/index.ts", 'command: "claude",')).toEqual([]);
-    expect(seamHits("src/doctor.ts", 'const cli = "claude";')).toEqual([]);
+    expect(seamHits("src/settings.ts", 'const cli = "claude";')).toEqual([]);
     expect(seamHits("src/elsewhere.ts", 'const id = "claude-code"; const s = "the claude app";')).toEqual([]);
   });
 });
