@@ -148,6 +148,17 @@ export function contrast(a: string, b: string): number {
 export function remoteUrls(css: string): string[] {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, " ");
   const targets = [...text.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')/gi)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? "").trim());
-  // A backslash may escape a character of the scheme or stand for a slash, so none is let through.
-  return targets.filter((t) => /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(t) || t.includes("\\"));
+  return targets.filter(namesOrigin);
+}
+
+/** Each `href` or `src` in an HTML page that names another origin, besides what its styles do. */
+export function remoteHtmlUrls(html: string): string[] {
+  const text = html.replace(/<!--[\s\S]*?-->/g, " ");
+  const targets = [...text.matchAll(/\s(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)].map((m) => (m[1] ?? m[2] ?? m[3] ?? "").trim());
+  return [...targets.filter(namesOrigin), ...remoteUrls(text)];
+}
+
+/** A scheme or `//host`. A backslash may escape a character of the scheme or stand for a slash, so none is let through. */
+function namesOrigin(target: string): boolean {
+  return /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(target) || target.includes("\\");
 }

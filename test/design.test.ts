@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { themeScriptOrderProblem } from "../web/theme-order.js";
-import { contrast, CSS_NAMED_COLOURS, cssViolations, remoteUrls, tsxStyleViolations } from "./design-rules.js";
+import { contrast, CSS_NAMED_COLOURS, cssViolations, remoteHtmlUrls, remoteUrls, tsxStyleViolations } from "./design-rules.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const WEB_SRC = join(ROOT, "web", "src");
@@ -303,7 +303,7 @@ describe("the font", () => {
   });
 
   it("comes from Klyro itself: no stylesheet names another origin", async () => {
-    const files = [...(await filesUnder(join(ROOT, "web"), ".css")), join(ROOT, "web", "index.html")];
+    const files = await filesUnder(join(ROOT, "web"), ".css");
     expect(files.length).toBeGreaterThan(5);
     const found: string[] = [];
     for (const f of files) for (const url of remoteUrls(await readFile(f, "utf8"))) found.push(`${relative(ROOT, f)}: ${url}`);
@@ -320,6 +320,18 @@ describe("the font", () => {
       "/* url(https://ok.example) */ @import './ok.css';",
     ].join("\n");
     expect(remoteUrls(sample)).toHaveLength(7);
+  });
+
+  it("comes from Klyro itself: the page links nothing from another origin", async () => {
+    expect(remoteHtmlUrls(await readFile(join(ROOT, "web", "index.html"), "utf8"))).toEqual([]);
+    const sample = [
+      '<link rel="stylesheet" href="https://fonts.example/a.css">',
+      "<link rel=preload as=font href=//fonts.example/b.woff2>",
+      "<script src='http://fonts.example/c.js'></script>",
+      "<style>a { src: url(//fonts.example/d.woff2); }</style>",
+      '<!-- <link href="https://ok.example"> --><link rel="icon" href="/icon.png"><script type="module" src="/src/main.tsx"></script>',
+    ].join("\n");
+    expect(remoteHtmlUrls(sample)).toHaveLength(4);
   });
 });
 

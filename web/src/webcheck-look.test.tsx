@@ -3,8 +3,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { controlHeights, flagGaps, fontMissing, healthLinkUnderline } from "../e2e/page-checks";
 
+const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
+
 afterEach(() => {
   vi.restoreAllMocks();
+  // withFaces puts its own document.fonts in place.
+  if (ownFonts) Object.defineProperty(document, "fonts", ownFonts);
+  else Reflect.deleteProperty(document, "fonts");
   document.body.innerHTML = "";
   document.body.removeAttribute("style");
 });
