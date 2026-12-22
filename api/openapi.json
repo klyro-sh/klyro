@@ -3389,6 +3389,10 @@
           "signed": {
             "type": "boolean"
           },
+          "looser": {
+            "type": "boolean",
+            "const": true
+          },
           "readOnly": {
             "type": "string"
           }
@@ -6200,11 +6204,35 @@
                 },
                 "switches": {
                   "$ref": "#/components/schemas/SwitchValues"
+                },
+                "looser": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string",
+                        "enum": [
+                          "track",
+                          "gates"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "from"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
                 "ref",
-                "switches"
+                "switches",
+                "looser"
               ],
               "additionalProperties": false
             }

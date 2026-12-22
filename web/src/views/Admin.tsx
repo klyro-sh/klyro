@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AdminAction, ConfigField, ConfigView, RemoteView } from "../../../src/web/shared-admin";
 import { adminCommand, configCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
+import { Badge } from "../components";
 import { ago, api } from "../api";
 import { createPasskey } from "../passkey";
 import { saveConfig, signChange } from "../signed-config";
@@ -186,6 +187,7 @@ function Field({ field, save }: { field: ConfigField; save: (field: ConfigField,
     <>
       {field.key}
       {field.signed && <span className="badge ask">passkey</span>}
+      {field.looser === true && <> <Badge tone="warn">looser than default</Badge></>}
       {!field.set && <span className="muted small"> default</span>}
     </>
   );

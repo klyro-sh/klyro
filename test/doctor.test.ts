@@ -15,6 +15,7 @@ import { createGitHubClient, fetchViewer } from "../src/github/client.js";
 import { NoTokenError, resolveToken } from "../src/github/token.js";
 import type { KeyExchange } from "../src/remote/key-exchange.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempPaths } from "./helpers.js";
+import { type ClerkState, ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import { appendBudget } from "../src/github/budget.js";
 
 const viewerBody = {
@@ -47,12 +48,55 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
     expect(results.find((r) => r.name === "tmux")?.detail).toBe("tmux 3.5a");
     expect(results.find((r) => r.name === "providers")).toMatchObject({ status: "ok", detail: "tracker github, code host github; in use: github" });
+  });
+
+  describe("the gates check", () => {
+    const LOOSE = '{"gates":{"autoMerge":true}}';
+    const PENDING = "o/r#5: gate record comment not posted yet";
+    const record = (fields: Record<string, unknown> = {}) => ({ at: 0, track: "o/r#1", ticket: "o/r#2", pr: "o/r#5", head: "abc", gate: "autoMerge", line: "merged", confirmed: true, ...fields });
+
+    /** The check with these files; `config` and `tracks` are the files' text, `own` what track o/r#1 stores. */
+    async function gates(files: { config?: string; own?: Record<string, boolean>; tracks?: string; records?: Record<string, unknown> }) {
+      const d = await deps();
+      await mkdir(d.paths.configDir, { recursive: true });
+      await mkdir(d.paths.stateDir, { recursive: true });
+      if (files.config !== undefined) await writeFile(d.paths.configFile, files.config);
+      const tracks = files.tracks ?? (files.own && JSON.stringify({ version: 1, tracks: [{ ref: "o/r#1", addedAt: "2026-12-01T00:00:00.000Z", switches: files.own }] }));
+      if (tracks !== undefined) await writeFile(join(d.paths.configDir, "tracks.json"), tracks);
+      if (files.records !== undefined) await new ClerkStateStore(join(d.paths.stateDir, "clerk.json")).write({ ...emptyState(), gateRecords: files.records as NonNullable<ClerkState["gateRecords"]> }, 0);
+      return (await runDoctor(d)).find((r) => r.name === "gates");
+    }
+    const ok = (detail: string) => ({ name: "gates", status: "ok", detail });
+
+    it("names each looser gate where it is set, and each record that waits", async () => {
+      const own = { holdNewDependencies: false };
+      const listed = "looser than the default: gates.autoMerge is on; o/r#1: holdNewDependencies is off";
+      expect(await gates({})).toEqual(ok("every gate at its default"));
+      expect(await gates({ config: LOOSE, own })).toEqual(ok(listed));
+      expect(await gates({ config: LOOSE, own, records: { "o/r#5": record() } })).toEqual(ok(`${listed}; ${PENDING}`));
+      expect(await gates({ records: { "o/r#5": record() } })).toEqual(ok(`every gate at its default; ${PENDING}`));
+      expect(await gates({ records: { "o/r#5": record({ confirmed: false }) } })).toEqual(ok("every gate at its default"));
+      expect(await gates({ config: '{"gates":{"autoMerge":true,"requireSignature":false}}' })).toEqual(ok("looser than the default: gates.autoMerge is on; gates.requireSignature is off"));
+    });
+
+    it("still names a track's own gate when the config cannot be read", async () => {
+      expect(await gates({ config: "not json", own: { autoMerge: true } })).toEqual(ok("global gates not checked: the config cannot be read; o/r#1: autoMerge is on"));
+    });
+
+    it("fails when the tracks cannot be read", async () => {
+      expect(await gates({ tracks: "not json" })).toMatchObject({ status: "fail", detail: expect.stringContaining("tracks.json: not valid JSON") });
+    });
+
+    it("lets no control character through", async () => {
+      const check = await gates({ records: { "o/r#5": record({ pr: "o/r#5\u001b[31m" }) } });
+      expect(check).toEqual(ok("every gate at its default; o/r#5\\u001b[31m: gate record comment not posted yet"));
+    });
   });
 
   it("warns on a tmux older than 3.2, which the web terminal needs", async () => {

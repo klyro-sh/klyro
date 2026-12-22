@@ -1,9 +1,9 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { GITHUB_BUDGET_CHECK } from "../src/github/budget.js";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { parseConfig } from "../src/config.js";
+import { gatesReader, parseConfig } from "../src/config.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { failedQuestionText } from "../src/pipeline/clerk.js";
@@ -68,7 +68,8 @@ function session(name: string, role: "manager" | "worker" | "triage", ref: strin
 async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail>; config?: Record<string, unknown> } = {}) {
   const dir = await tempDir();
   const clock = new FakeClock(Date.parse("2026-12-10T12:00:00Z"));
-  const registry = new TrackRegistry(join(dir, "tracks.json"));
+  const registry = new TrackRegistry(join(dir, "tracks.json"), clock, gatesReader(join(dir, "config.json")));
+  if (options.config !== undefined) await writeFile(join(dir, "config.json"), JSON.stringify(options.config));
   await registry.add(parseTicketRef("o/r#1"), new Date(0));
   const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
   const store = new DecisionStore({ dir: join(dir, "decisions"), clock });
@@ -717,6 +718,17 @@ describe("settings", () => {
       ["cli", "klyro config set maxWorkingSessions 4"],
       ["cli", "klyro track set o/r#1 autoMerge true"],
     ]);
+  });
+});
+
+describe("Settings view: looser gates", () => {
+  it("names each track's gate that is looser than its default, and what loosens it", async () => {
+    const looser = async (w: Awaited<ReturnType<typeof world>>) => (await w.views.settings()).tracks.map((t) => t.looser);
+    const w = await world();
+    expect(await looser(w)).toEqual([[]]);
+    await w.registry.setSwitch(parseTicketRef("o/r#1"), "requireSignature", "false");
+    expect(await looser(w)).toEqual([[{ name: "requireSignature", from: "track" }]]);
+    expect(await looser(await world({ config: { gates: { autoMerge: true } } }))).toEqual([[{ name: "autoMerge", from: "gates" }]]);
   });
 });
 

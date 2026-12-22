@@ -474,6 +474,13 @@ describe("All settings", () => {
     expect(defaults.get("providers.repoCodeHosts")).toMatchObject({ type: "object", default: "{}", signed: true });
   });
 
+  it("marks a gate looser than its default, and no other field", () => {
+    const looser = (raw: RawConfig) => configFields(parseConfig(raw), raw).filter((f) => "looser" in f).map((f) => [f.key, f.looser]);
+    expect(looser({ gates: { autoMerge: true, requireSignature: false } }).sort()).toEqual([["gates.autoMerge", true], ["gates.requireSignature", true]]);
+    expect(looser({})).toEqual([]);
+    expect(looser({ gates: { autoMerge: false, requireSignature: true } })).toEqual([]);
+  });
+
   describe("the claude-code runtime's settings", () => {
     const COMMAND = "runtimes.claude-code.command";
     const MODE = "runtimes.claude-code.permissionMode";

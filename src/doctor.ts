@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ConfigError, type KlyroConfig, loadConfig, parseConfig, providersInUse } from "./config.js";
-import type { ProviderId } from "./refs.js";
+import { ConfigError, GATE_NAMES, gateLooser, type GateName, type KlyroConfig, loadConfig, parseConfig, providersInUse } from "./config.js";
+import { formatTicketRef, type ProviderId } from "./refs.js";
 import { type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
@@ -13,7 +13,7 @@ import { createReadCache } from "./tracker/registry.js";
 import type { SandboxSupport } from "./sessions/sandbox.js";
 import type { TrackJson } from "./github/ref-json.js";
 import { githubParts } from "./github/refs.js";
-import { trackRegistry } from "./tracks/registry.js";
+import { looserGates, trackRegistry } from "./tracks/registry.js";
 import { trackKey } from "./tracks/service.js";
 import { z } from "zod";
 import { APP_KEY_FILE, appKeyProblem, type InstallationState, isAppCallError, readApp, readAppKey, readInstallation } from "./github/app.js";
@@ -97,7 +97,7 @@ const TOOLS: ReadonlyArray<readonly [string, string, string]> = [
 /** Runs every setup check. Never throws: a check that errors reports `fail`. */
 export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
   const remote = remoteReads(deps);
-  // Read once for the providers checks; the config and sandbox checks keep their own reads.
+  // Read once for the gates and providers checks; the config and sandbox checks keep their own reads.
   const config = await loadConfig(deps.paths.configFile).then(
     (loaded) => loaded.config,
     () => undefined,
@@ -131,6 +131,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
         throw error;
       }
     }),
+    guard("gates", () => checkGates(deps, config)),
     guard("state dir", async () => {
       await ensurePrivateDir(deps.paths.stateDir);
       const probe = join(deps.paths.stateDir, `.doctor-${randomBytes(4).toString("hex")}`);
@@ -617,6 +618,30 @@ async function checkRestore(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
   const n = file.failed.length;
   const more = n > RESTORE_ITEMS ? `; and ${n - RESTORE_ITEMS} more (klyro session restore --dry-run lists them)` : "";
   return { status: "warn", detail: `the last restore (${at}) left ${n} failure${n === 1 ? "" : "s"}: ${items.join("; ")}${more}` };
+}
+
+/**
+ * Every gate looser than its default, and each skipped-gate record whose
+ * comment still waits (SPEC "Gates"). Always ok: the owner chose it, so it is
+ * named without a warning. `config` is undefined when it cannot be read.
+ */
+async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Promise<Omit<CheckResult, "name">> {
+  const onOff = (name: GateName, value: boolean) => `${name} is ${value ? "on" : "off"}`;
+  const gates = config?.gates;
+  const looser = gates === undefined ? [] : GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${onOff(name, gates[name])}`);
+  for (const entry of await trackRegistry(deps.paths).list()) {
+    // A gate the track only inherits is already named as gates.<name>.
+    const own = looserGates(entry).filter((gate) => gate.from === "track");
+    looser.push(...own.map(({ name }) => `${formatTicketRef(entry.ref)}: ${onOff(name, entry.switches[name])}`));
+  }
+  const state = await new ClerkStateStore(join(deps.paths.stateDir, "clerk.json")).read();
+  const records = Object.entries(state.gateRecords ?? {})
+    .filter(([, record]) => record.confirmed)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([, record]) => `${safeText(record.pr)}: gate record comment not posted yet`);
+  if (gates === undefined) return { status: "ok", detail: ["global gates not checked: the config cannot be read", ...looser, ...records].join("; ") };
+  if (looser.length === 0) return { status: "ok", detail: ["every gate at its default", ...records].join("; ") };
+  return { status: "ok", detail: `looser than the default: ${[...looser, ...records].join("; ")}` };
 }
 
 /** The most stalled sessions the `stalls` check names. */

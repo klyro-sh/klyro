@@ -23,7 +23,7 @@ import { SearchCache } from "../src/github/search-cache.js";
 import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
 import { KLYRO_LABELS } from "../src/github/labels.js";
-import { DEFAULT_GATE_SOURCES, RegistryError, TrackRegistry } from "../src/tracks/registry.js";
+import { DEFAULT_GATE_SOURCES, looserGates, RegistryError, TrackRegistry } from "../src/tracks/registry.js";
 import { klyroFiles, trackRegistry } from "../src/context.js";
 import { switchChangeSigned } from "../src/web/shared-admin.js";
 import { TrackService } from "../src/tracks/service.js";
@@ -272,6 +272,22 @@ describe("TrackRegistry", () => {
         switches: { autoMerge: false, requireSignature: false },
         gateSources: { autoMerge: "track", holdNewDependencies: "default", requireSignature: "track" },
       });
+    });
+
+    it("are listed as looser with their source, and not when a track tightens one", async () => {
+      const looser = async (config: string | undefined, stored: Record<string, string> = {}) => {
+        const w = await gated(config);
+        for (const [name, value] of Object.entries(stored)) await w.registry.setSwitch(ref, name, value);
+        return looserGates((await w.entry())!);
+      };
+      const on = '{"gates":{"autoMerge":true}}';
+      expect(await looser(undefined)).toEqual([]);
+      expect(await looser(on)).toEqual([{ name: "autoMerge", from: "gates" }]);
+      expect(await looser(on, { autoMerge: "false" })).toEqual([]);
+      expect(await looser(undefined, { requireSignature: "false", autoMerge: "true" })).toEqual([
+        { name: "autoMerge", from: "track" },
+        { name: "requireSignature", from: "track" },
+      ]);
     });
 
     it("are from the default when the config spells the default out", async () => {

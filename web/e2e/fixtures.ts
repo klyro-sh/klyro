@@ -271,8 +271,8 @@ export const settings = {
     runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [
-    { ref: LONG_REF, switches },
-    { ref: TRACK, switches: { ...switches, autoMerge: true, paused: true } },
+    { ref: LONG_REF, switches, looser: [] },
+    { ref: TRACK, switches: { ...switches, autoMerge: true, paused: true }, looser: [{ name: "autoMerge", from: "track" }] },
   ],
   log: [
     { at: AT, by: "page", command: `klyro track set ${LONG_REF} qualityGate true`, note: LONG_TITLE },

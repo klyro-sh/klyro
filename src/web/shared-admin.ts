@@ -303,6 +303,8 @@ export interface ConfigField {
   readonly set: boolean;
   /** A change weakens a safety check, so it needs the passkey once one is registered. */
   readonly signed: boolean;
+  /** A `gates.<name>` key whose value in use is looser than its default. */
+  readonly looser?: true;
   /** Edited elsewhere (such as the Roles section), shown read-only here. */
   readonly readOnly?: string;
 }

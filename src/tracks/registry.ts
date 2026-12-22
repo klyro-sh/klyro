@@ -208,6 +208,15 @@ export function trackRegistry(paths: Pick<KlyroPaths, "configDir" | "configFile"
   return new TrackRegistry(tracksFile(paths.configDir), systemClock, gatesReader(paths.configFile));
 }
 
+/** The track's gates that are looser than their defaults, and what loosens each: the doctor and the Settings page name them. */
+export function looserGates(entry: Pick<TrackEntry, "switches" | "gateSources">): Array<{ name: GateName; from: "track" | "gates" }> {
+  return GATE_NAMES.flatMap((name) => {
+    const from = entry.gateSources[name];
+    // A looser value never comes from the default; the check only narrows the type.
+    return from !== "default" && gateLooser(name, entry.switches[name]) ? [{ name, from }] : [];
+  });
+}
+
 function refuseOwnGates(data: RegistryFile, ref: TicketRef): void {
   const stored = data.tracks.find((entry) => sameTicket(parseTicketRef(entry.ref), ref))?.switches;
   const own = GATE_NAMES.find((name) => stored?.[name] !== undefined && !gateLooser(name, stored[name]));
