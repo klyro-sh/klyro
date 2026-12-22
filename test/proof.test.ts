@@ -390,8 +390,11 @@ process.exit(r("src/a.txt") === "new" ? 0 : 1);
     // A shallow clone hides the merge base: the refusal says how to get the history back.
     const shallow = join((await git(repo, "rev-parse", "--absolute-git-dir")).trim(), "shallow");
     await writeFile(shallow, `${(await git(repo, "rev-parse", "HEAD")).trim()}\n`);
-    await expect(prove({ dir: repo, base, out: out() }, harness().deps)).rejects.toThrow(`${base} and HEAD have no merge base; the clone is shallow: run \`klyro worker fetch\``);
-    await unlink(shallow);
+    try {
+      await expect(prove({ dir: repo, base, out: out() }, harness().deps)).rejects.toThrow(`${base} and HEAD have no merge base; the clone is shallow: run \`klyro worker fetch\``);
+    } finally {
+      await unlink(shallow);
+    }
     expect(await status()).toBe("");
   });
 
