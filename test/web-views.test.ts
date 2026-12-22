@@ -65,7 +65,7 @@ function session(name: string, role: "manager" | "worker" | "triage", ref: strin
   };
 }
 
-async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail> } = {}) {
+async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail>; config?: Record<string, unknown> } = {}) {
   const dir = await tempDir();
   const clock = new FakeClock(Date.parse("2026-12-10T12:00:00Z"));
   const registry = new TrackRegistry(join(dir, "tracks.json"));
@@ -117,7 +117,7 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
         ...extraChecks,
       ];
     },
-    config: async () => parseConfig({ timeZone: "Europe/Sofia" }),
+    config: async () => parseConfig({ timeZone: "Europe/Sofia", ...options.config }),
     settings,
     clock,
     escalations: async () => escalated,
@@ -647,6 +647,24 @@ describe("settings", () => {
       ["cli", "klyro config set maxWorkingSessions 4"],
       ["cli", "klyro track set o/r#1 autoMerge true"],
     ]);
+  });
+});
+
+describe("Settings view: runtimes", () => {
+  it("gives each role its configured runtime, null by default, and the configured ids", async () => {
+    const view = (await (await world()).views.settings()).settings;
+    expect([view.manager.runtime, view.worker.runtime, view.triage.runtime]).toEqual([null, null, null]);
+    expect(view.runtimes).toEqual({ ids: ["claude-code"], default: "claude-code", blindPick: null });
+  });
+
+  it("keeps a role's own runtime apart from the effective one in its choices", async () => {
+    const w = await world({ config: { runtimes: { second: { kind: "claude-code" } }, sessions: { worker: { runtime: "second" } } } });
+    const view = (await w.views.settings()).settings;
+    expect(view.worker.runtime).toBe("second");
+    expect(view.worker.choices.runtime).toBe("second");
+    expect(view.runtimes.ids).toEqual(["claude-code", "second"]);
+    expect(view.manager.runtime).toBeNull();
+    expect(view.manager.choices.runtime).toBe("claude-code");
   });
 });
 

@@ -30,6 +30,7 @@ export {
   type UsageLine,
 } from "./types.js";
 export type { HookAdapter, HookEvent, HookReply, NotificationNeed, ToolCall } from "./types.js";
+export type { DenyRule, RuntimeSecurity, SandboxPolicy, SecurityPolicy } from "./types.js";
 
 /** A runtime of any kind Klyro has. Each kind's own fields stay on its type. */
 export type KnownRuntime = ClaudeCodeRuntime;
