@@ -494,8 +494,12 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   ],
 ];
 
-/** Where a gh option reads a local file: a PR or issue body, an API body, or an `@file` field. */
-const GH_FILE_OPTION = /^(?:--body-file|--input|--recover|-F|--field)$/;
+/**
+ * Where a gh option reads a local file (a PR or issue body, an API body, or an
+ * `@file` field), with its value when it is in the same word. `-F` also counts
+ * after gh's short options that take no value (`-dF f`).
+ */
+const GH_FILE_OPTION = /^(--(?:body-file|input|recover|field)(?==|$)|-[defiw]*F)(.+)?$/;
 
 /**
  * A worker's gh call runs outside the sandbox, so a file it uploads must be
@@ -520,22 +524,22 @@ function ghFileReason(part: string, context: GuardContext): string | undefined {
 /**
  * The local files one gh part sends: `--body-file f`, `--input f`, `--recover f`
  * (gh pr|issue create reads its title and body back from it), `-F f` on
- * `gh pr|issue comment`, and `-F`/`--field name=@f`. `-` is stdin.
+ * every command but `gh api`, and `gh api`'s `-F`/`--field name=@f`. `-` is stdin.
  */
 function ghSentFiles(part: string): string[] {
   const words = part.split(/\s+/);
+  const api = /^gh\s+api\b/.test(part.replace(new RegExp(`^(?:\\S+=\\S*\\s+)*`), ""));
   const files: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
-    const word = words[i] ?? "";
-    const inline = /^(?:--body-file|--input|--recover|--field|-F)=?(.+)$/.exec(word);
-    const value = GH_FILE_OPTION.test(word) ? words[i + 1] : word.startsWith("-F") || word.startsWith("--") ? inline?.[1] : undefined;
-    if (value === undefined) continue;
-    // `-F key=@file` and `--field key=@file` read the file; `--body-file f`, `--input f` and `--recover f` read it whole.
-    const at = /^[^=]*=@(.*)$/.exec(value);
-    if (at !== null) files.push(at[1] ?? "");
-    else if (/^(?:--body-file|--input|--recover)/.test(word) || (/^-F/.test(word) && !/^gh\s+api\b/.test(part.replace(new RegExp(`^(?:\\S+=\\S*\\s+)*`), "")))) {
-      if (!value.includes("=")) files.push(value);
-    }
+    const option = GH_FILE_OPTION.exec(words[i] ?? "");
+    if (option === null) continue;
+    const value = option[2] === undefined ? words[i + 1] : option[2].replace(/^=/, "");
+    if (value === undefined || value === "") continue;
+    // `gh api -F key=@file` and `--field key=@file` read the file after `=@`; every other option names the file itself, `=` and all.
+    if (option[1] === "--field" || (api && !option[1]?.startsWith("--"))) {
+      const at = /^[^=]*=@(.*)$/.exec(value);
+      if (at !== null) files.push(at[1] ?? "");
+    } else files.push(value);
   }
   return files;
 }

