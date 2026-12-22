@@ -16,6 +16,7 @@ import { createTrackers } from "../src/tracker/registry.js";
 import { TicketNotFoundError } from "../src/tracker/tracker.js";
 import { briefHash, parseBrief, withBrief } from "../src/tickets/brief.js";
 import { nextStartable } from "../src/tickets/model.js";
+import { isUrgent } from "../src/tracker/marks.js";
 import { safeText } from "../src/text.js";
 import { formatTrack } from "../src/tracks/format.js";
 import { SearchCache } from "../src/github/search-cache.js";
@@ -79,7 +80,7 @@ describe("fetchTrack", () => {
     gh.addIssue("octo/app#1", { subIssues: ["octo/app#2", "octo/app#3"] });
     const track = await fetchTrack(client(gh), parseTicketRef("octo/app#1"), () => 0);
     expect(track.tickets.map((t) => t.blockersUnread)).toEqual([5, 1]);
-    expect(nextStartable(track)).toBeUndefined();
+    expect(nextStartable(track, isUrgent)).toBeUndefined();
   });
 
   it("flags a ticket whose status label may be past the labels it read", async () => {

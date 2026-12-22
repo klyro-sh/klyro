@@ -249,6 +249,8 @@ const MAIN_FAILURE_TRACK = 14;
 /** The macOS job's name, a required check on main; src/pipeline/macos-rerun.ts matches the same name. */
 const MACOS_CHECK = "Full check (macos-latest)";
 
+const labelsSchema = z.array(z.object({ name: z.string() }));
+
 /** The fields of GitHub's "list jobs for a workflow run attempt" the report reads. */
 const runJobsSchema = z.object({
   jobs: z.array(z.object({ name: z.string(), conclusion: z.string().nullable(), runner_name: z.string().nullable(), html_url: z.string() })),
@@ -299,11 +301,14 @@ export async function reportMainFailure(env: (name: string) => string | undefine
   }
   const macosNote = "\n\nThe macOS check runs only on `main`, so this failure may come from an earlier merge whose macOS job got no runner.";
   const body = failed.some((job) => job.name === MACOS_CHECK) ? facts + macosNote : facts;
+  // gh refuses the whole issue for a label the repo does not have, and Klyro creates klyro:urgent only when it next changes a ticket.
+  const labels = labelsSchema.parse(JSON.parse((await GhTasks.api(`repos/${repo}/labels?per_page=100`)).stdout)).map((label) => label.name);
+  const urgent = labels.includes("klyro:urgent") ? ["klyro:urgent"] : [];
   await GhTasks.issueCreate((s) =>
     s
       .repo(repo)
       .title(`${MAIN_FAILURE_TITLE}: ${failed.map((job) => job.name).join(", ")}`)
-      .label("klyro:new", "klyro:urgent")
+      .label("klyro:new", ...urgent)
       .parent(MAIN_FAILURE_TRACK)
       .body(body),
   );

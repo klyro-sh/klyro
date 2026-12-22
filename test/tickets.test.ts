@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isStartable, nextStartable, type Ticket, type Track, whyNotStartable } from "../src/tickets/model.js";
 import { formatTicketRef, parseTicketRef, sameTicket } from "../src/refs.js";
 import { KLYRO_LABELS, readStatus } from "../src/github/labels.js";
+import { isUrgent } from "../src/tracker/marks.js";
 
 describe("parseTicketRef", () => {
   it("reads the short form and a github.com link", () => {
@@ -81,10 +82,10 @@ describe("startable tickets", () => {
       ticketsTruncated: false,
       fetchedAt: "",
     };
-    expect(nextStartable(track)?.ref).toEqual(parseTicketRef("o/r#3"));
-    expect(nextStartable({ ...track, closed: true })).toBeUndefined();
+    expect(nextStartable(track, isUrgent)?.ref).toEqual(parseTicketRef("o/r#3"));
+    expect(nextStartable({ ...track, closed: true }, isUrgent)).toBeUndefined();
     // An urgent ticket comes first, but only when it can start.
     const urgent = { ...track, tickets: [...track.tickets, ticket(5, { labels: ["klyro:urgent"], status: "new" }), ticket(6, { labels: ["Klyro:Urgent"] })] };
-    expect(nextStartable(urgent)?.ref).toEqual(parseTicketRef("o/r#6"));
+    expect(nextStartable(urgent, isUrgent)?.ref).toEqual(parseTicketRef("o/r#6"));
   });
 });

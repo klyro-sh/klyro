@@ -3967,6 +3967,12 @@ describe("clerk", () => {
     w.gh.issue("o/r#2").labels = ["klyro:new", "klyro:urgent"];
     await w.clerk().run();
     expect(await w.log()).toMatchObject([told, told]);
+    // Briefed, then set back to new: it needs a brief again.
+    w.gh.issue("o/r#2").labels = ["klyro:ready", "klyro:urgent"];
+    await w.clerk().run();
+    w.gh.issue("o/r#2").labels = ["klyro:new", "klyro:urgent"];
+    await w.clerk().run();
+    expect(await w.log()).toMatchObject([told, told, told]);
   });
 
   it("tells no urgent ticket while the track is paused", async () => {

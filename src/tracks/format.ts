@@ -33,7 +33,7 @@ export function formatTrack(view: TrackView): string {
 
 /** What the runner would claim next, and why nothing when it would claim nothing. */
 function nextLine(view: TrackView): string {
-  const next = nextStartable(view.track);
+  const next = nextStartable(view.track, isUrgent);
   if (view.track.closed) return "nothing, the track is closed";
   if (view.entry === undefined) return "nothing, not a track on this machine";
   if (view.entry.switches.paused) return "nothing, the track is paused";

@@ -1847,15 +1847,14 @@ export class TrackRun {
     });
   }
 
-  /** Wakes the manager once for each urgent ticket that still needs a brief. Taking the mark off and putting it back tells it again. */
+  /** Wakes the manager once for each urgent ticket that still needs a brief. One marked again, or set back to new, is told again. */
   urgentTickets(tickets: readonly Ticket[]): void {
     for (const ticket of tickets) {
       const key = `urgent-ticket:${ticketIdentity(ticket.ref)}`;
-      if (!isUrgent(ticket)) {
+      if (!isUrgent(ticket) || ticket.closed || ticket.status !== "new") {
         delete this.state.sent[key];
         continue;
       }
-      if (ticket.closed || ticket.status !== "new") continue;
       const t = formatTicketRef(ticket.ref);
       this.emit(key, { type: "urgent-ticket", ticket: t, detail: `${t} is urgent and has no brief yet; brief it before any other ticket` });
     }
