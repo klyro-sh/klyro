@@ -29,6 +29,7 @@ import type { Env } from "../paths.js";
 import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { handoffDir } from "./handoff.js";
+import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
 import { buildSecurityPolicy, type SandboxSupport, settingsFile } from "./sandbox.js";
 import { plainScreen } from "./screen-redact.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
@@ -118,6 +119,8 @@ export interface SessionServiceDeps {
   readonly screens?: (role: Role) => RuntimeScreen;
   /** The runtime configured under an id, for everything but screens; default `resolveRuntime`. Tests pass stubs. */
   readonly resolveRuntime?: (config: KlyroConfig, id: string) => KnownRuntime;
+  /** Hears of a problem that stops nothing, such as a start the cost reports will not know; default standard error. */
+  readonly warn?: (message: string) => void;
 }
 
 /** What a trust answer was given for: one session instance and its folder. */
@@ -913,6 +916,7 @@ export class SessionService {
     // The runtime id only off the default, so a default setup's record stays readable by an older Klyro.
     const launchRecord: LaunchRecord = { version: 1, ...(runtime.id !== DEFAULT_RUNTIME_ID ? { runtime: runtime.id } : {}), argv: launchArgv, env, cwd: input.cwd, sandbox: settings.sandbox, settingsSha256: settings.sha256 };
     await writeFileAtomic(launchRecordFile(this.deps.stateDir, input.name), `${JSON.stringify(launchRecord, null, 2)}\n`);
+    await this.noteRuntime(input.cwd, runtime.id);
     // Recorded first: a session that starts is never left untracked.
     await this.deps.registry.put(record);
     // The first prompt is Klyro's, not the owner's: it must not end away mode.
@@ -933,6 +937,16 @@ export class SessionService {
       throw error;
     }
     return { record, state: "running" };
+  }
+
+  /** Notes the start's runtime for the cost reports; a failure only leaves that session's runtime unknown there. */
+  private async noteRuntime(cwd: string, runtime: string): Promise<void> {
+    try {
+      await recordSessionRuntime(this.deps.stateDir, { at: this.deps.clock.now(), cwd, runtime });
+    } catch (error) {
+      const warn = this.deps.warn ?? ((message: string) => void process.stderr.write(`${message}\n`));
+      warn(`could not note the session's runtime in ${sessionRuntimesFile(this.deps.stateDir)}, so the cost report may not know it: ${(error as Error).message}`);
+    }
   }
 }
 

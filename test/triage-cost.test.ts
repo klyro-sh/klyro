@@ -1,4 +1,4 @@
-import { mkdir, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -163,6 +163,52 @@ describe("triage runs", () => {
     );
     const runs = await readTriageRuns({ stateDir, friction: [], transcripts: claude(projectsDir) });
     expect(runs[0]?.usage).toEqual({ requests: 4, inputTokens: 4, outputTokens: 4 });
+  });
+
+  it("names the runtime a run started on and the models it used", async () => {
+    const stateDir = await tempDir();
+    const projectsDir = join(await tempDir(), "projects");
+    const at = Date.parse("2026-12-17T12:00:00Z");
+    const project = join(projectsDir, join(stateDir, "triage").replace(/[^A-Za-z0-9]/g, "-"));
+    await mkdir(project, { recursive: true });
+    const reply = (id: string, model?: string) =>
+      JSON.stringify({ type: "assistant", timestamp: new Date(at + 1000).toISOString(), requestId: id, message: { ...(model !== undefined ? { model } : {}), usage: { input_tokens: 1, output_tokens: 2 } } });
+    const write = (...lines: string[]) => writeFile(join(project, `${lines.length}.jsonl`), lines.join("\n"));
+    const read = async (transcripts = claude(projectsDir)) => (await readTriageRuns({ stateDir, friction: [], transcripts }))[0] as TriageRun;
+
+    await recordTriageStart(stateDir, at, 3, false, "second");
+    expect(JSON.parse(await readFile(join(stateDir, "triage-runs.jsonl"), "utf8"))).toEqual({ at, pending: 3, runtime: "second" });
+    const none = claude(join(await tempDir(), "projects"));
+    expect(describeRun(await read(none), () => "17 Dec")).toBe("- 17 Dec: 3 waited; handled none; spend unknown (no transcript found) on second.");
+    expect(describeRun((await readTriageRuns({ stateDir, friction: [] }))[0] as TriageRun, () => "17 Dec")).toBe(
+      "- 17 Dec: 3 waited; handled none; spend unknown (runtime reports no token usage) on second.",
+    );
+
+    // A request without a model adds none.
+    await write(reply("r1", "claude-sonnet-5-5"), reply("r2"));
+    expect((await read()).models).toEqual(["claude-sonnet-5-5"]);
+    await write(reply("r3", "claude-sonnet-5-5"), reply("r4", "claude-haiku-5-5"), reply("r5", "claude-haiku-5-5"));
+    const run = await read();
+    expect(run).toMatchObject({ runtime: "second", models: ["claude-haiku-5-5", "claude-sonnet-5-5"] });
+    expect(describeRun(run, () => "17 Dec")).toBe("- 17 Dec: 3 waited; handled none; 5 model requests, 5 input and 10 output tokens on second (claude-haiku-5-5, claude-sonnet-5-5).");
+    expect(describeRun({ ...run, models: ["a", "b", "c", "d", "e"] }, () => "17 Dec")).toMatch(/ on second \(a, b, c, d, e\)\.$/);
+    expect(describeRun({ ...run, models: ["a", "b", "c", "d", "e", "f", "g"] }, () => "17 Dec")).toMatch(/ on second \(a, b, c, d, e, \+2 more\)\.$/);
+  });
+
+  it("prints a run line without a runtime, or with one that is no runtime id, as before", async () => {
+    const at = Date.parse("2026-12-17T12:00:00Z");
+    for (const extra of [{}, { runtime: "a|b" }, { runtime: 7 }]) {
+      const stateDir = await tempDir();
+      const projectsDir = join(await tempDir(), "projects");
+      await writeFile(join(stateDir, "triage-runs.jsonl"), `${JSON.stringify({ at, pending: 1, ...extra })}\n`);
+      const project = join(projectsDir, join(stateDir, "triage").replace(/[^A-Za-z0-9]/g, "-"));
+      await mkdir(project, { recursive: true });
+      await writeFile(join(project, "one.jsonl"), assistant(at + 1000, "r1", { input_tokens: 1, output_tokens: 2 }));
+      const [run] = await readTriageRuns({ stateDir, friction: [], transcripts: claude(projectsDir) });
+      expect(run).not.toHaveProperty("runtime");
+      expect(run).not.toHaveProperty("models");
+      expect(describeRun(run as TriageRun, () => "17 Dec")).toBe("- 17 Dec: 1 waited; handled none; 1 model requests, 1 input and 2 output tokens.");
+    }
   });
 
   it("pauses after the set number of idle runs in a row, never with 0, and counts from the last resume", () => {

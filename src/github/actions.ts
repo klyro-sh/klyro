@@ -1,5 +1,5 @@
 import type { CiJob } from "../codehost/codehost.js";
-import type { ChangeRef } from "../refs.js";
+import type { ChangeRef, TicketRef } from "../refs.js";
 import type { GitHubClient } from "./client.js";
 import { githubParts } from "./refs.js";
 
@@ -16,8 +16,8 @@ export interface CiRunSummary {
   readonly url: string;
 }
 
-function repoParams(change: ChangeRef): { owner: string; repo: string } {
-  const { owner, repo } = githubParts(change);
+function repoParams(at: ChangeRef | TicketRef): { owner: string; repo: string } {
+  const { owner, repo } = githubParts(at);
   return { owner, repo };
 }
 
@@ -55,8 +55,29 @@ export async function latestCiRun(client: GitHubClient, change: ChangeRef, headS
   return newest;
 }
 
+/**
+ * The newest `ci.yml` run a push to the repo's default branch started: the one
+ * with the highest run number among the five GitHub lists first. A pull
+ * request's run never counts, whatever its branch is called. Undefined when
+ * there is none, or when the repo has no `ci.yml` workflow (404).
+ */
+export async function latestDefaultBranchRun(client: GitHubClient, at: TicketRef): Promise<(CiRunSummary & { readonly branch: string; readonly headSha: string }) | undefined> {
+  const params = repoParams(at);
+  const { data: info } = await client.rest.repos.get(params);
+  const branch = info.default_branch;
+  try {
+    const { data } = await client.rest.actions.listWorkflowRuns({ ...params, workflow_id: CI_WORKFLOW, branch, event: "push", per_page: 5 });
+    const run = [...data.workflow_runs].sort((a, b) => b.run_number - a.run_number)[0];
+    if (run === undefined) return undefined;
+    return { id: run.id, runNumber: run.run_number, status: run.status ?? "", attempt: run.run_attempt ?? 1, url: run.html_url, branch, headSha: run.head_sha };
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return undefined;
+    throw error;
+  }
+}
+
 /** The latest attempt of each job of a run. */
-export async function runJobs(client: GitHubClient, change: ChangeRef, runId: number): Promise<CiJob[]> {
+export async function runJobs(client: GitHubClient, change: ChangeRef | TicketRef, runId: number): Promise<CiJob[]> {
   const { data } = await client.rest.actions.listJobsForWorkflowRun({ ...repoParams(change), run_id: runId, filter: "latest", per_page: 50 });
   return data.jobs.map((job) => ({
     name: job.name,
@@ -69,6 +90,6 @@ export async function runJobs(client: GitHubClient, change: ChangeRef, runId: nu
 }
 
 /** Re-runs the failed and cancelled jobs of a run. */
-export async function rerunFailedJobs(client: GitHubClient, change: ChangeRef, runId: number): Promise<void> {
+export async function rerunFailedJobs(client: GitHubClient, change: ChangeRef | TicketRef, runId: number): Promise<void> {
   await client.rest.actions.reRunWorkflowFailedJobs({ ...repoParams(change), run_id: runId });
 }

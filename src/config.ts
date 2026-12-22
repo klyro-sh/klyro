@@ -7,7 +7,7 @@ import { PROVIDER_IDS, type ProviderId } from "./refs.js";
 import { catalogProblem, configRuntimeOf, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
 import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeKind } from "./runtimes/types.js";
-import { REMOTE_CONTROL, type RemoteControl } from "./web/shared.js";
+import { REMOTE_CONTROL, type RemoteControl, RUNNER_TICK_MINUTES } from "./web/shared.js";
 import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED } from "./web/shared-settings-help.js";
 
 const clockTime = z
@@ -62,7 +62,7 @@ const workerSettings = z
   .prefault({});
 
 /** A runtime id, as `runtimes` keys one. */
-const RUNTIME_ID = /^[a-z][a-z0-9-]{0,31}$/;
+export const RUNTIME_ID = /^[a-z][a-z0-9-]{0,31}$/;
 
 /**
  * A `runtimes.<id>` entry: a kind Klyro has and that kind's settings, each
@@ -338,6 +338,12 @@ export const configSchema = z.strictObject({
           ".turbo", ".cache", ".parcel-cache", ".pytest_cache", ".mypy_cache", ".gradle", ".DS_Store", ".eslintcache",
           ".zuke", "*.log", "*.tsbuildinfo", "*.pyc",
         ]),
+    })
+    .prefault({}),
+  runner: z
+    .strictObject({
+      /** How often the scheduled runner looks for tickets to start. The job ticks every `RUNNER_TICK_MINUTES` (src/web/shared.ts), so a run starts at the first tick after this. */
+      intervalMinutes: z.number().int().min(RUNNER_TICK_MINUTES).max(60).default(15),
     })
     .prefault({}),
   updates: z

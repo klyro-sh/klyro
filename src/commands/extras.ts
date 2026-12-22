@@ -11,7 +11,7 @@ import { memoryDigest } from "../memory-digest.js";
 import { writeScorecard } from "../scorecard.js";
 import { TRIAGE_SESSION } from "../sessions/service.js";
 import { readTokenCost, tokenCostLines } from "../token-cost.js";
-import { transcriptSources } from "../runtimes/index.js";
+import { roleRuntime, transcriptSources } from "../runtimes/index.js";
 import { forcedStartsToday, newestTriageStart, readResumedAt, readTriageRuns, recordTriageStart, resumeTriage, triagePause } from "../triage-cost.js";
 import { InvalidRequest } from "../refusal.js";
 import { localDate, takeSnapshot } from "../snapshot.js";
@@ -100,7 +100,7 @@ export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<st
     `You are the Klyro triage session. Load the klyro:triage skill and follow it. ${pending.length} friction entr${pending.length === 1 ? "y waits" : "ies wait"}. ${where}`,
   );
   await writeFile(stamp, `${today}\n`, { mode: 0o600 });
-  await recordTriageStart(deps.paths.stateDir, clock.now(), pending.length, forced);
+  await recordTriageStart(deps.paths.stateDir, clock.now(), pending.length, forced, roleRuntime(config, "triage"));
   return `triage: started ${started.record.name} for ${pending.length} entr${pending.length === 1 ? "y" : "ies"}${forced ? ", owner-reported" : ""}${note}`;
 }
 

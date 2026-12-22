@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { CiJob } from "../src/codehost/codehost.js";
+import type { CiJob, DefaultBranchCiRun } from "../src/codehost/codehost.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
-import { MACOS_JOB, runnerLess } from "../src/pipeline/macos-rerun.js";
-import { parseChangeRef } from "../src/refs.js";
+import { DEFAULT_BRANCH_ATTEMPTS, MACOS_JOB, rerunDefaultBranch, runnerLess } from "../src/pipeline/macos-rerun.js";
+import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { FakeGitHub } from "./fake-github.js";
 
 const job = (name: string, fields: Partial<CiJob> = {}): CiJob => ({
@@ -104,10 +104,76 @@ describe("GitHubCodeHost CI jobs", () => {
     expect(gh.requests.map((r) => r.path)).toEqual(["/repos/o/r/actions/workflows/ci.yml/runs"]);
   });
 
+  it("reads the newest run a push to the default branch started, never a pull request's", async () => {
+    const gh = new FakeGitHub();
+    const jobs = [{ name: MACOS_JOB, status: "completed", conclusion: "cancelled", runner_name: "", steps: 0 }];
+    gh.ciRuns.push(
+      { repo: "o/r", id: 7, runNumber: 40, headSha: SHA, status: "completed", attempt: 1, pushedTo: "main", jobs: [] },
+      { repo: "o/r", id: 9, runNumber: 41, headSha: "b".repeat(40), status: "completed", attempt: 2, pushedTo: "main", jobs },
+      { repo: "o/r", id: 11, runNumber: 42, headSha: "c".repeat(40), status: "completed", attempt: 1, jobs },
+      { repo: "o/r", id: 12, runNumber: 43, headSha: "d".repeat(40), status: "completed", attempt: 1, pushedTo: "next", jobs },
+    );
+    expect(await host(gh).defaultBranchCi(parseTicketRef("o/r#1"))).toMatchObject({
+      id: 9,
+      attempt: 2,
+      branch: "main",
+      headSha: "b".repeat(40),
+      jobs: [{ name: MACOS_JOB, conclusion: "cancelled" }],
+    });
+    gh.ciRuns.length = 0;
+    expect(await host(gh).defaultBranchCi(parseTicketRef("o/r#1"))).toBeUndefined();
+  });
+
   it("re-runs a run's failed jobs with one POST", async () => {
     const gh = new FakeGitHub();
     await host(gh).rerunFailedJobs(pull, 9);
     expect(gh.reruns).toEqual([9]);
     expect(gh.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /repos/o/r/actions/runs/9/rerun-failed-jobs"]);
+  });
+});
+
+describe("rerunDefaultBranch", () => {
+  const at = parseTicketRef("o/r#1");
+  const LOST: DefaultBranchCiRun = { id: 7, status: "completed", attempt: 1, url: "https://github.com/o/r/actions/runs/7", branch: "main", headSha: "a".repeat(40), jobs: [job(UBUNTU), lost()] };
+  /** One pass over `answer`, with the run ids it re-ran. */
+  async function pass(answer: DefaultBranchCiRun | Error | undefined, options: { dryRun?: boolean; refuse?: Error } = {}) {
+    const reruns: number[] = [];
+    const said = await rerunDefaultBranch(at, {
+      read: async () => {
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+      rerun: async (_at, runId) => {
+        if (options.refuse !== undefined) throw options.refuse;
+        reruns.push(runId);
+      },
+      dryRun: options.dryRun === true,
+    });
+    return { ...said, reruns };
+  }
+
+  it("re-runs a run that lost only its macOS job, on any attempt below the last", async () => {
+    expect(await pass(LOST)).toEqual({ action: `re-run ${MACOS_JOB} on o/r main at aaaaaaa (no runner, attempt 2 of 40)`, reruns: [7] });
+    expect((await pass({ ...LOST, attempt: DEFAULT_BRANCH_ATTEMPTS - 1 })).reruns).toEqual([7]);
+  });
+
+  it("leaves alone a run still going, a passed one, a real failure and a repo with no run", async () => {
+    const failed = [job(UBUNTU), job(MACOS_JOB, { conclusion: "failure" })];
+    const both = [job(UBUNTU), job("web", { conclusion: "failure" }), lost()];
+    for (const answer of [undefined, { ...LOST, status: "queued" }, { ...LOST, jobs: [job(UBUNTU), job(MACOS_JOB)] }, { ...LOST, jobs: failed }, { ...LOST, jobs: both }]) {
+      expect(await pass(answer)).toEqual({ reruns: [] });
+    }
+  });
+
+  it("stops after the last attempt with a note", async () => {
+    const { note, reruns } = await pass({ ...LOST, attempt: DEFAULT_BRANCH_ATTEMPTS });
+    expect(reruns).toEqual([]);
+    expect(note).toContain("no runner for Full check (macos-latest) in 40 attempts; not re-run again");
+  });
+
+  it("notes a read or a re-run that fails, and only says what a dry run would do", async () => {
+    expect(await pass(new Error("boom"))).toEqual({ note: "o/r: could not read its default branch's CI run (boom); read again next run", reruns: [] });
+    expect(await pass(LOST, { refuse: new Error("HTTP 403") })).toEqual({ note: "o/r main at aaaaaaa: the macOS re-run failed (HTTP 403); tried again each run", once: "main-rerun-note:o/r:7:1", reruns: [] });
+    expect(await pass(LOST, { dryRun: true })).toEqual({ action: `would re-run ${MACOS_JOB} on o/r main at aaaaaaa (no runner, attempt 2 of 40)`, reruns: [] });
   });
 });
