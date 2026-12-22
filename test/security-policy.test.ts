@@ -48,9 +48,15 @@ const deps = (raw: unknown, sandbox: ReturnType<typeof host> | undefined) =>
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const expected = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", "claude-settings", `${name}.json`), "utf8");
 
-/** The fixture with ADDED_EXCLUDED put in; settings with no sandbox block hold none of them. */
+/** The fixture with ADDED_EXCLUDED put in, each after an entry the fixture must hold once; settings with no sandbox block hold none of them. */
 function withAdded(fixture: string): string {
-  return ADDED_EXCLUDED.reduce((text, [after, added]) => text.replace(`      "${after}",\n`, (line) => `${line}      "${added}",\n`), fixture);
+  if (!fixture.includes('"excludedCommands"')) return fixture;
+  return ADDED_EXCLUDED.reduce((text, [after, added]) => {
+    const line = `      "${after}",\n`;
+    const parts = text.split(line);
+    expect(parts, `"${after}" in excludedCommands`).toHaveLength(2);
+    return parts.join(`${line}      "${added}",\n`);
+  }, fixture);
 }
 
 /** Fails when the fixture is not the base commit's own, then with the JSON diff when the bytes differ from it plus ADDED_EXCLUDED. */
