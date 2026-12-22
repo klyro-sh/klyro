@@ -646,6 +646,21 @@ describe("session service", () => {
     expect((await svc.list())[0]?.activity).toEqual({ state: "idle", since: T0 - 25 * MIN });
   });
 
+  it("counts an idle session's background shells started in this run that have not ended", async () => {
+    const { svc, stateDir } = await setup();
+    const transcript = join(stateDir, "t.jsonl");
+    const launch = (id: string, at: number) => entry("user", at, { message: { content: [{ type: "tool_result" }] }, toolUseResult: { backgroundTaskId: id } });
+    const ended = (id: string, at: number) => entry("user", at, { message: { content: `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>` } });
+    // b0 began before this run of the session started, so it died with the earlier run.
+    await writeFile(transcript, launch("b0", T0 - 70 * MIN) + launch("b1", T0 - 20 * MIN) + launch("b2", T0 - 19 * MIN) + ended("b1", T0 - 18 * MIN) + entry("assistant", T0 - 17 * MIN));
+    await recordActivity(stateDir, "w", { event: "start", transcriptPath: transcript }, T0 - 30 * MIN);
+    await recordActivity(stateDir, "w", { event: "stop" }, T0 - 17 * MIN);
+    expect((await svc.list())[0]?.activity).toEqual({ state: "idle", since: T0 - 17 * MIN, background: 1 });
+    await appendFile(transcript, ended("b2", T0 - 5 * MIN));
+    await recordActivity(stateDir, "w", { event: "stop" }, T0 - 5 * MIN);
+    expect((await svc.list())[0]?.activity).toEqual({ state: "idle", since: T0 - 5 * MIN });
+  });
+
   it("picks a menu option only while the screen shows a menu that lists it", async () => {
     const menu = "Bash command\n  rm -rf build\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No, and tell Claude what to do differently\n";
     const { svc, keys } = await setup(menu);

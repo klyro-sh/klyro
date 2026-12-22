@@ -49,6 +49,22 @@ describe("the Claude Code transcript source", () => {
     ]);
   });
 
+  it("counts the background shells started since a time that have no end notice, reading only ids", async () => {
+    const dir = await tempDir();
+    const file = join(dir, "t.jsonl");
+    const at = (m: number) => new Date(Date.parse("2026-12-10T12:00:00Z") + m * 60_000).toISOString();
+    const launch = (id: unknown, m: number) => JSON.stringify({ type: "user", timestamp: at(m), toolUseResult: { backgroundTaskId: id } });
+    const ended = (id: string, m: number) => JSON.stringify({ type: "user", timestamp: at(m), message: { content: `<task-notification>\n<task-id>${id}</task-id>\n</task-notification>` } });
+    const quoted = JSON.stringify({ type: "assistant", timestamp: at(9), message: { content: "<task-notification><task-id>b3</task-id>" } });
+    await writeFile(file, [launch("b1", 0), launch("b2", 1), launch(7, 1), ended("b1", 2), launch("b3", 3), quoted, "not json", ""].join("\n"));
+    const source = claudeTranscripts({}, "/h");
+    // b2 and b3 still run; an assistant's text naming an id ends nothing, and a non-string id is no shell.
+    expect(await source.backgroundShells?.(file, Date.parse(at(0)))).toBe(2);
+    expect(await source.backgroundShells?.(file, Date.parse(at(2)))).toBe(1);
+    expect(await source.backgroundShells?.(join(dir, "missing.jsonl"), 0)).toBe(0);
+    expect(await source.backgroundShells?.(dir, 0)).toBe(0);
+  });
+
   it("counts a usage field that is not a safe non-negative integer as 0", () => {
     const source = claudeTranscripts({}, "/h");
     for (const input of [-5, 1.5, "7", null]) {

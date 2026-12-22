@@ -458,7 +458,8 @@ export class Clerk {
         lined.add(worker.record.name);
         continue;
       }
-      const building = info !== undefined && isBuilding(info);
+      // A worker whose turn ended while its background shells run is woken by Claude Code when they end: not idle.
+      const building = info !== undefined && isBuilding(info) && !waitsOnShells(activity);
       const cause = causeOf(activity.state, building);
       if (cause === undefined || now - activity.since < REPORT_AFTER_MS) continue;
       const name = worker.record.name;
@@ -551,12 +552,13 @@ export class Clerk {
   /**
    * A worker idle REPORT_AFTER_MS with no wait, while its ticket is being
    * built or has changes requested, gets one nudge per idle spell, unless the
-   * watchdog already messaged it in this spell or its screen shows a typed line.
+   * watchdog already messaged it in this spell, its screen shows a typed line,
+   * or its background shells still run.
    */
   private async nudgeIdle(state: ClerkState, report: ClerkReport, worker: SessionView, activity: SessionActivity, info: ClerkState["tickets"][string]): Promise<boolean> {
     const name = worker.record.name;
     const now = this.deps.clock.now();
-    if (now - activity.since < REPORT_AFTER_MS) return false;
+    if (now - activity.since < REPORT_AFTER_MS || waitsOnShells(activity)) return false;
     const building = isBuilding(info);
     const fixing = info.status === "review" && info.pull?.changesRequested === true;
     if (!building && !fixing) return false;
@@ -1925,6 +1927,11 @@ export function checksDoneKey(pr: string, head: string): string {
  */
 function isBuilding(info: ClerkState["tickets"][string]): boolean {
   return info.status === "working" && !info.ciPending;
+}
+
+/** An idle session with background shells still running: Claude Code resumes its turn when they end. */
+function waitsOnShells(activity: SessionActivity): boolean {
+  return activity.state === "idle" && (activity.background ?? 0) > 0;
 }
 
 /** `a` is a later ISO time than `b`; any valid time beats "". */

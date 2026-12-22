@@ -4945,6 +4945,22 @@ describe("clerk: carry-on lines and the nudge", () => {
     expect(await idleEvents(w)).toHaveLength(1);
   });
 
+  it("neither nudges nor reports a worker idle while its background shells run, and does once they ended", async () => {
+    const w = await idleWorld();
+    const idle = w.sessions[1];
+    if (idle?.activity === undefined) throw new Error("no worker");
+    w.sessions[1] = { ...idle, activity: { ...idle.activity, background: 1 } };
+    await w.clerk().run();
+    w.clock.advance(10 * 60_000);
+    await w.clerk().run();
+    expect(w.typing.sent).toEqual([]);
+    expect(await idleEvents(w)).toEqual([]);
+    // The shell ended and the session is still idle: the nudge goes out as before.
+    w.sessions[1] = idle;
+    await w.clerk().run();
+    expect(w.typing.sent).toHaveLength(1);
+  });
+
   it("raises nothing on the nudge run, even with no manager listening", async () => {
     const w = await idleWorld();
     w.sessions.splice(0, 1);

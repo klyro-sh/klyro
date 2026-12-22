@@ -12,6 +12,7 @@ import { LockTimeoutError, withLock } from "../lock.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketPathSegments } from "../refs.js";
 import {
   activityFile,
+  BACKGROUND_SHELL_MAX_MS,
   deriveActivity,
   readActivity,
   SAFE_NAME,
@@ -368,7 +369,13 @@ export class SessionService {
       startedAt: Date.parse(v.record.startedAt),
       now,
     });
-    return { ...v, record: marked, state, activity };
+    // A shell started before this run of the session died with the earlier run, so only this run's count.
+    const since = Math.max(Date.parse(v.record.startedAt), now - BACKGROUND_SHELL_MAX_MS);
+    const background =
+      activity.state === "idle" && path !== undefined && Number.isFinite(since)
+        ? await this.transcriptsFor(v.record.role)?.backgroundShells?.(path, since).catch(() => 0)
+        : undefined;
+    return { ...v, record: marked, state, activity: background !== undefined && background > 0 ? { ...activity, background } : activity };
   }
 
   /**

@@ -27,6 +27,8 @@ export interface TranscriptLine {
   readonly isMeta?: boolean;
   /** The summary a compaction writes as a user line. */
   readonly isCompactSummary?: boolean;
+  /** A tool result's extra fields; only a background shell's id is read. */
+  readonly toolUseResult?: { readonly backgroundTaskId?: unknown };
   /** A `progress` line's kind (`bash_progress`, `hook_progress`, …) and, for a hook, its event. */
   readonly data?: { readonly type?: unknown; readonly hookEvent?: unknown };
   readonly message?: {
@@ -214,6 +216,59 @@ async function scanBack(handle: TranscriptFileHandle, size: number): Promise<num
   return undefined;
 }
 
+/** The id inside the notice Claude Code writes as a user line when a background shell ends: `<task-notification>…<task-id>ID</task-id>`. */
+const TASK_ENDED = /^\s*<task-notification>[\s\S]*?<task-id>([A-Za-z0-9_-]{1,100})<\/task-id>/;
+
+/**
+ * How many background shells a transcript shows started at or after `since`
+ * and not ended: a tool result with a `backgroundTaskId`, and no later
+ * `<task-notification>` user line naming that id. Reads at most
+ * TRANSCRIPT_SCAN_BYTES from the file's end; a shell started before that
+ * counts as ended. Only ids leave it. 0 when the file cannot be read or is not
+ * a regular file.
+ */
+export async function runningBackgroundShells(file: string, since: number, fs: TranscriptFileSystem = nodeTranscriptFileSystem): Promise<number> {
+  let handle: TranscriptFileHandle;
+  try {
+    handle = await fs.open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  } catch {
+    return 0;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) return 0;
+    const length = Math.min(info.size, TRANSCRIPT_SCAN_BYTES);
+    const start = info.size - length;
+    const buffer = Buffer.alloc(length);
+    let got = 0;
+    while (got < length) {
+      const { bytesRead } = await handle.read(buffer, got, length - got, start + got);
+      if (bytesRead === 0) break;
+      got += bytesRead;
+    }
+    const lines = buffer.subarray(0, got).toString("utf8").split("\n");
+    // Unless the file's start was read, the first line may be cut.
+    if (start > 0) lines.shift();
+    const running = new Set<string>();
+    for (const text of lines) {
+      if (text.trim() === "") continue;
+      const line = parseTranscriptLine(text);
+      if (line === undefined) continue;
+      const id = line.toolUseResult?.backgroundTaskId;
+      const at = typeof line.timestamp === "string" ? Date.parse(line.timestamp) : Number.NaN;
+      if (typeof id === "string" && Number.isFinite(at) && at >= since) running.add(id);
+      const content: unknown = line.type === "user" ? line.message?.content : undefined;
+      const ended = typeof content === "string" ? TASK_ENDED.exec(content)?.[1] : undefined;
+      if (ended !== undefined) running.delete(ended);
+    }
+    return running.size;
+  } catch {
+    return 0;
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
 /** Where Claude Code keeps its transcripts: `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`. */
 export function claudeProjectsDir(env: Env, home: string = homedir()): string {
   return join(env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"), "projects");
@@ -363,6 +418,7 @@ export function claudeTranscripts(env: Env, home: string): TranscriptSource {
     usageLines,
     helperType,
     lastWorkAt: (path) => transcriptWrittenAt(path),
+    backgroundShells: (path, since) => runningBackgroundShells(path, since),
     async writtenAfter(paths, since) {
       for (const folder of new Set(paths.map(projectFolderName))) {
         for (const transcript of await listTranscripts(join(location, folder))) {

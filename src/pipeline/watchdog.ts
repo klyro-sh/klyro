@@ -100,6 +100,8 @@ function lastNonBlank(screen: string | undefined, n: number): string {
 function shouldWork(input: Omit<StallInput, "screen">): boolean {
   const { role, activity, ticket } = input;
   if (activity.state === "working" || activity.state === "retrying" || activity.state === "exited" || activity.state === "gone") return false;
+  // Claude Code resumes a turn that ended while background shells run once they end.
+  if (activity.state === "idle" && (activity.background ?? 0) > 0) return false;
   if (role === "manager") return input.waiting > 0;
   // A worker waiting on its manager: the manager is the one that should act.
   if (activity.state === "waiting-manager") return false;
