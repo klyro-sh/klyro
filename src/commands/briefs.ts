@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import type { Command } from "commander";
 import { AWAY_ASK_REASON, wasSentByKlyro } from "../away.js";
 import { systemClock } from "../clock.js";
@@ -8,14 +7,14 @@ import { carryOnLauncher, resumeWaitLauncher, runStopFailureHook } from "../plug
 import { compactWaitPending, deleteWait, isCompactPrompt, updateWait, waitLock } from "../sessions/wait.js";
 import { type ActivityEvent, recordActivity } from "../sessions/activity.js";
 import { clearFailures } from "../sessions/failures.js";
-import { awayMode, type ContextDeps, createTrackService } from "../context.js";
+import { awayMode, type ContextDeps, createTrackService, sessionRegistry } from "../context.js";
 import { sessionStartContext } from "../plugin/hooks.js";
 import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
 import type { HookEvent } from "../runtimes/types.js";
 import { GUARD_HOOKS, runGuardHook } from "../plugin/guard-hook.js";
 import { formatTicketRef, parseTicketRef, ticketPathSegments } from "../refs.js";
 import { SESSION_NAME, writeHandoff } from "../sessions/handoff.js";
-import { type SessionRecord, SessionRegistry } from "../sessions/registry.js";
+import type { SessionRecord } from "../sessions/registry.js";
 import { BriefError, briefHash, parseBrief, renderBrief, SECURITY_TEMPLATE } from "../tickets/brief.js";
 import type { BriefReview } from "../tracks/service.js";
 import { parseReviewRecord } from "../tickets/review.js";
@@ -61,7 +60,7 @@ None.
 async function savingSession(deps: ContextDeps): Promise<SessionRecord | undefined> {
   const { KLYRO_SESSION: name, KLYRO_REF: ref } = deps.env;
   if (name === undefined || !SESSION_NAME.test(name)) return undefined;
-  const record = await new SessionRegistry(join(deps.paths.stateDir, "sessions.json")).get(name);
+  const record = await sessionRegistry(deps.paths).get(name);
   return record !== undefined && record.ref === ref ? record : undefined;
 }
 
