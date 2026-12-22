@@ -341,6 +341,7 @@ describe("TrackService", () => {
     await svc.add(ref);
     await expect(svc.remove(ref, { keepOwnGates: true })).rejects.toThrow("octo/app#1 has its own autoMerge setting, which removing the track would drop");
     expect((await registry.get(ref))?.switches.autoMerge).toBe(false);
+    expect(gh.issue("octo/app#1").labels).toContain("klyro:track");
     // The owner's terminal is not refused.
     expect(await svc.remove(ref)).toBe(true);
   });

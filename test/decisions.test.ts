@@ -319,6 +319,26 @@ describe("trust-folder decisions", () => {
     expect(decision.posted.trust?.folder).toBe("/work/o/r/2");
   });
 
+  it("reads the tracks once for the views of several decisions, and not at all for none", async () => {
+    const w = await world();
+    let reads = 0;
+    const inbox = new Inbox({
+      store: w.store,
+      passkeys: w.passkeys,
+      registry: { list: async () => { reads += 1; return []; } },
+      events: { append: async () => [] as never },
+      blindPick: async () => ({ state: "failed", error: "off" }),
+      url: "http://localhost/inbox",
+      now: () => w.clock.now(),
+    });
+    const decisions = [];
+    for (const id of ["a", "b", "c"]) decisions.push((await w.store.post(sampleDecision({ id, askFirst: "production" }))).decision);
+    expect((await inbox.viewsOf(decisions)).map((v) => v.needsSignature)).toEqual([true, true, true]);
+    expect(reads).toBe(1);
+    expect(await inbox.viewsOf([])).toEqual([]);
+    expect(reads).toBe(1);
+  });
+
   it("posts a decision whose id starts with accept- only with the clerk's option, in any case", async () => {
     const w = await world();
     const inbox = new Inbox({

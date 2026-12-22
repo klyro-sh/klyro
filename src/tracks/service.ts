@@ -89,12 +89,19 @@ export class TrackService {
    * Stops running a track here and removes its track label. Tickets
    * are left as they are. The label goes first: if that fails, the track stays
    * registered, so running remove again retries it. `keepOwnGates` is checked
-   * before GitHub is asked, and again under the registry's lock.
+   * before GitHub is asked, and again under the registry's lock; a refusal
+   * there puts the label back.
    */
   async remove(ref: TicketRef, options: RemoveOptions = {}): Promise<boolean> {
     if (options.keepOwnGates === true) await this.deps.registry.checkOwnGates(ref);
     await this.tracker(ref).unmarkTrack(ref);
-    return this.deps.registry.remove(ref, options);
+    try {
+      return await this.deps.registry.remove(ref, options);
+    } catch (error) {
+      // Best effort: the owner needs the refusal, and `klyro track add` puts the label back too.
+      if (error instanceof Refusal) await this.tracker(ref).markTrack(ref).catch(() => {});
+      throw error;
+    }
   }
 
   /**

@@ -70,7 +70,7 @@ type RegistryFile = z.infer<typeof fileSchema>;
 export type GateSource = "track" | "gates" | "default";
 export type GateSources = Readonly<Record<GateName, GateSource>>;
 
-export const DEFAULT_GATE_SOURCES = Object.fromEntries(GATE_NAMES.map((name) => [name, "default"])) as Record<GateName, GateSource>;
+export const DEFAULT_GATE_SOURCES: GateSources = Object.freeze(Object.fromEntries(GATE_NAMES.map((name) => [name, "default"])) as Record<GateName, GateSource>);
 
 export interface RemoveOptions {
   /** Refuse a track with a gate of its own that is not looser than its default: removing and adding the track again would drop it. */
