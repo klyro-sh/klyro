@@ -425,9 +425,10 @@ describe("heldFindings through a state newer than the head commit", () => {
     ["the change request by another login", lateRead({ changesReviews: [{ author: "other-bot", bot: true, commit: NEW_HEAD, at: at(2) }] })],
     ["the change request by an account that is not a Bot", lateRead({ changesReviews: [{ author: BOT, bot: false, commit: NEW_HEAD, at: at(2) }] })],
     ["the state's comment by another login", lateRead({ comments: [stateComment({ author: "other-bot" }, { findings: [THREAD_STORED] })] })],
-    ["an accepted outcome newer than the state's comment", settledAfter("accepted", 11)],
     ["a fixed outcome newer than the state's comment", settledAfter("fixed", 11)],
-    ["a dismissed outcome newer than the state's comment", settledAfter("dismissed", 11)],
+    ["a fixed outcome at the time of the state's comment", settledAfter("fixed", 10)],
+    ["an accepted outcome older than the state's comment", settledAfter("accepted", 9)],
+    ["a dismissed outcome older than the state's comment", settledAfter("dismissed", 9)],
   ])("finds nothing for %s", (_, fixture) => {
     expect(heldFindings(fixture)).toEqual([]);
   });
@@ -962,41 +963,44 @@ describe("the clerk and held findings", () => {
     expect(w.t.writes).toHaveLength(1);
   });
 
-  /** A thread settled at minute 9 or 11, with the state comment (10) that stores the finding upheld. */
-  const settledThread = (minute: number) => lateRead({}, [root(), contest(1), outcome("fixed", minute)]);
+  /** A thread whose newest outcome settled it, beside the state comment (10) that stores the finding upheld. */
+  const settledThread = (kind: string, minute: number) => lateRead({}, [root(), contest(1), outcome(kind, minute)]);
+  const STILL_SETTLED: ReadonlyArray<[string, number]> = [["fixed", 11], ["fixed", 10], ["accepted", 9], ["accepted", 11], ["dismissed", 9], ["dismissed", 11]];
 
   it("posts the accept when a newer state stores a fixed finding as upheld", async () => {
     const w = await world();
     const id = await w.answered("accept");
-    w.t.read = settledThread(9);
+    w.t.read = settledThread("fixed", 9);
+    await w.run();
     await w.run();
     expect(w.t.comments).toEqual([ACCEPT_COMMAND(id)]);
   });
 
-  it("posts no accept when the fixed outcome is newer than the state that stores it as upheld", async () => {
+  it.each(STILL_SETTLED)("posts no accept for a %s outcome at minute %i beside a state that stores it as upheld", async (kind, minute) => {
     const w = await world();
     const id = await w.answered("accept");
-    w.t.read = settledThread(11);
+    w.t.read = settledThread(kind, minute);
     const report = await w.run();
     expect(w.t.comments).toEqual([]);
-    expect(report.notes.join("\n")).toContain(`${id}: finding ${ID} is already fixed; nothing posted`);
+    expect(report.notes.join("\n")).toContain(`${id}: finding ${ID} is already ${kind}; nothing posted`);
   });
 
   it("sends the fix when a newer state stores a fixed finding as upheld", async () => {
     const w = await world();
     const id = await w.answered("fix");
-    w.t.read = settledThread(9);
+    w.t.read = settledThread("fixed", 9);
+    await w.run();
     await w.run();
     expect(w.t.sent.map((s) => [s.name, s.text.includes(`decision ${id}`)])).toEqual([[WORKER, true]]);
   });
 
-  it("sends no fix when the fixed outcome is newer than the state that stores it as upheld", async () => {
+  it.each(STILL_SETTLED)("sends no fix for a %s outcome at minute %i beside a state that stores it as upheld", async (kind, minute) => {
     const w = await world();
     const id = await w.answered("fix");
-    w.t.read = settledThread(11);
+    w.t.read = settledThread(kind, minute);
     const report = await w.run();
     expect(w.t.sent).toEqual([]);
-    expect(report.notes.join("\n")).toContain(`${id}: finding ${ID} is already fixed; no message sent`);
+    expect(report.notes.join("\n")).toContain(`${id}: finding ${ID} is already ${kind}; no message sent`);
   });
 
   it("posts nothing when the thread names another reviewer than the one the owner signed for", async () => {
@@ -1108,6 +1112,14 @@ describe("the clerk and held findings", () => {
       w.t.body = `x \`${id}\``;
       await w.run();
       expect(await stuck(w, id)).toBeDefined();
+    });
+
+    it("raises the accept when a newer state stores a fixed finding as upheld", async () => {
+      const { w, id } = await old("accept");
+      w.t.body = `x \`${id}\``;
+      w.t.read = lateRead({}, [root(), contest(1), outcome("fixed", 9)]);
+      await w.run();
+      expect((await stuck(w, id))?.state).toBe("finding-action-failed");
     });
 
     it("raises nothing, with a note, when the threads cannot be read", async () => {

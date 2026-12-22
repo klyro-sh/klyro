@@ -175,24 +175,34 @@ function rootUpheldState(states: readonly ReviewerState[], root: Root): { state:
 }
 
 /**
+ * Whether a thread's newest outcome still settles the finding although `state`
+ * stores it upheld. The reviewer keeps an accept or a dismissal in its state,
+ * so an `upheld` stored after one is a stale copy; a fixed finding can come
+ * back, so a `fixed` counts only when the state's comment is not newer.
+ */
+function settledDespite(outcome: { readonly kind: FindingOutcome; readonly at: string } | undefined, state: ReviewerState): boolean {
+  if (outcome === undefined || !SETTLED_OUTCOMES.has(outcome.kind)) return false;
+  return outcome.kind !== "fixed" || !(time(state.at) > time(outcome.at));
+}
+
+/**
  * The reviewer's stored state that holds a finding with a thread when rules 3
  * to 5 do not: the newest state by the root's login stores it upheld, in a
  * comment newer than the contest and the head commit, the root's Bot requested
- * changes on some head, and no settling outcome came after that comment.
+ * changes on some head, and the thread's newest outcome does not settle it.
  */
 function heldByState(
   read: FindingThreadsRead,
   states: readonly ReviewerState[],
   root: Root,
   contest: FindingComment,
-  outcomes: ReadonlyArray<{ kind: FindingOutcome; at: string }>,
+  outcome: { readonly kind: FindingOutcome; readonly at: string } | undefined,
 ): { state: ReviewerState; stored: StateFinding } | undefined {
   const picked = rootUpheldState(states, root);
   if (picked === undefined) return undefined;
   const { state } = picked;
   if (!(time(contest.at) < time(state.at)) || !afterHead(read, state) || !requestedChanges(read, root.author)) return undefined;
-  if (outcomes.some((o) => SETTLED_OUTCOMES.has(o.kind) && time(o.at) > time(state.at))) return undefined;
-  return picked;
+  return settledDespite(outcome, state) ? undefined : picked;
 }
 
 /**
@@ -211,7 +221,6 @@ export function heldFindings(read: FindingThreadsRead): HeldFinding[] {
   for (const thread of read.threads) {
     const root = rootOf(thread.comments[0]);
     if (root === undefined) continue;
-    const outcomes = outcomesOf(root, thread.comments);
     const contests = thread.comments.slice(1).filter((c) => {
       if (c.bot || !sameLogin(c.author, read.author)) return false;
       const body = c.body.trim();
@@ -220,13 +229,13 @@ export function heldFindings(read: FindingThreadsRead): HeldFinding[] {
     const contest = newest(contests);
     if (contest === undefined) continue;
     // Rules 3 to 5: the newest outcome is upheld, after the contest, with the root's change request on the head.
-    const outcome = newest(outcomes);
+    const outcome = newest(outcomesOf(root, thread.comments));
     const upheldOnHead =
       outcome?.kind === "upheld" &&
       time(contest.at) < time(outcome.at) &&
       read.changesReviews.some((r) => r.bot && sameLogin(r.author, root.author) && r.commit === read.headSha);
     // Or else the reviewer's stored state.
-    const byState = upheldOnHead ? undefined : heldByState(read, states, root, contest, outcomes);
+    const byState = upheldOnHead ? undefined : heldByState(read, states, root, contest, outcome);
     if (!upheldOnHead && byState === undefined) continue;
     const reason = contest.body.trim();
     const cites = citesOf(reason);
@@ -329,23 +338,23 @@ export function findingLookup(read: FindingThreadsRead, findingId: string): Find
 
 /**
  * The thread of one finding, by rules 1 and 2 only: the accept step reads it
- * when the finding may no longer be held. An `accepted`, `fixed` or
- * `dismissed` outcome no longer counts once the reviewer's newest state, in a
- * newer comment by the root's login, stores the finding upheld: the newest
- * outcome is then `upheld`. Pure; undefined when no thread has it.
+ * when the finding may no longer be held. A `fixed` outcome no longer counts
+ * once the newest state by the root's login, in a newer comment, stores the
+ * finding upheld: the newest outcome is then `upheld`. Pure; undefined when no
+ * thread has it.
  */
 export function findingThreadFor(read: FindingThreadsRead, findingId: string): FindingThreadFacts | undefined {
   for (const thread of read.threads) {
     const root = rootOf(thread.comments[0]);
     if (root === undefined || root.id !== findingId) continue;
     const outcome = newest(outcomesOf(root, thread.comments));
-    const upheld = outcome !== undefined && SETTLED_OUTCOMES.has(outcome.kind) ? rootUpheldState(reviewerStates(read), root) : undefined;
-    const reopened = outcome !== undefined && upheld !== undefined && time(upheld.state.at) > time(outcome.at);
+    const upheld = outcome?.kind === "fixed" ? rootUpheldState(reviewerStates(read), root) : undefined;
+    const cameBack = upheld !== undefined && !settledDespite(outcome, upheld.state);
     return {
       mention: root.mention,
       severity: root.severity,
       ...placeOf(thread),
-      ...(outcome !== undefined ? { newestOutcome: reopened ? "upheld" : outcome.kind } : {}),
+      ...(outcome !== undefined ? { newestOutcome: cameBack ? "upheld" : outcome.kind } : {}),
     };
   }
   return undefined;
