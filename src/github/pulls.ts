@@ -459,6 +459,7 @@ query KlyroFindingThreads($owner: String!, $repo: String!, $number: Int!) {
     pullRequest(number: $number) {
       author { login }
       headRefOid
+      commits(last: 1) { nodes { commit { oid committedDate } } }
       reviews(last: 50, states: [CHANGES_REQUESTED]) { nodes { author { __typename login } commit { oid } submittedAt } }
       reviewThreads(first: ${FINDING_THREADS}) { nodes { id path line comments(first: ${FINDING_COMMENTS}) { totalCount nodes { author { __typename login } body createdAt } } } }
       comments(last: ${FINDING_PR_COMMENTS}) { nodes { author { __typename login } editor { __typename login } body createdAt lastEditedAt } }
@@ -473,6 +474,7 @@ interface GqlFindingThreads {
     pullRequest: {
       author: { login: string } | null;
       headRefOid: string;
+      commits: { nodes: Array<{ commit: { oid: string; committedDate: string | null } | null } | null> | null } | null;
       reviews: { nodes: Array<{ author: GqlAuthor; commit: { oid: string } | null; submittedAt: string | null } | null> | null } | null;
       reviewThreads: {
         nodes: Array<{
@@ -490,7 +492,8 @@ interface GqlFindingThreads {
 }
 
 /**
- * A PR's review threads with their comments, its head, its
+ * A PR's review threads with their comments, its head and that commit's
+ * date (only when the last commit read is the head), its
  * CHANGES_REQUESTED reviews and its newest conversation comments (with
  * their editor, so a Bot comment a person edited can be told apart), in one
  * GraphQL read. The comment text is data
@@ -515,9 +518,11 @@ export async function fetchFindingThreads(client: GitHubClient, pr: ChangeRef): 
       comments: (comments.nodes ?? []).filter((c) => c !== null).map((c) => ({ ...who(c.author), body: c.body ?? "", at: c.createdAt })),
     });
   }
+  const last = pull.commits?.nodes?.at(-1)?.commit;
   return {
     author: pull.author?.login ?? "",
     headSha: pull.headRefOid,
+    ...(last?.oid === pull.headRefOid && typeof last.committedDate === "string" ? { headCommittedAt: last.committedDate } : {}),
     changesReviews: (pull.reviews?.nodes ?? [])
       .filter((r) => r !== null)
       .map((r) => ({ ...who(r.author), commit: r.commit?.oid ?? "", at: r.submittedAt ?? "" })),

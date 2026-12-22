@@ -12,16 +12,21 @@ import { type ClerkState, SENT_RETENTION_MS } from "./state.js";
 
 /**
  * Held review findings (SPEC "Held review findings"): a finding the AI
- * reviewer upheld on the PR's current head after the worker contested it in
- * its thread. Only the owner can accept one, so the clerk asks them in the
- * decision inbox, once per finding id and head, and acts on their signed
- * answer: it posts the accept command from the owner's login, or tells the
- * worker to fix it. No session ever posts the accept.
+ * reviewer keeps on the PR after the worker contested it. Only the owner can
+ * accept one, so the clerk asks them in the decision inbox, once per finding
+ * id and head, and acts on their signed answer: it posts the accept command
+ * from the owner's login, or tells the worker to fix it. No session ever posts
+ * the accept.
+ *
+ * A finding with a thread is held when the reviewer's newest reply there
+ * upholds it and its change request is on the current head. The reviewer may
+ * do neither on a new head, so its stored state is a second way: the
+ * `upheld` status in the hidden `zuke-ai-state` block of its own PR comment,
+ * which `reviewerStates` reads. The state names no commit; it counts for the
+ * current head when its comment is newer than the head commit.
  *
  * A finding with no thread is contested by a PR comment that quotes its id.
- * The reviewer posts no outcome for it: its only ruling is the `upheld`
- * status in the hidden `zuke-ai-state` block of its own PR comment, which
- * `reviewerStates` reads.
+ * The reviewer posts no outcome for it: that stored state is its only ruling.
  *
  * Review thread and PR comment text is GitHub text. It is read here as data
  * only: markers and state count only from a Bot, outcomes only from the
@@ -60,11 +65,17 @@ export interface HeldFinding {
   /** The contest comment's author. */
   readonly contestBy: string;
   readonly contestedAt: string;
-  /** The marker name of the reviewer whose state holds it upheld (no thread only). */
+  /**
+   * Set when only the reviewer's stored state, in a comment newer than the
+   * head commit, shows it held for this head: no `upheld` reply or change
+   * request on the head is claimed for it.
+   */
+  readonly stateAfterHead?: true;
+  /** The marker name of the reviewer whose state holds it upheld (no thread, or `stateAfterHead`). */
   readonly reviewer?: string;
-  /** The login of that reviewer's state comment (no thread only). */
+  /** The login of that reviewer's state comment (no thread, or `stateAfterHead`). */
   readonly stateBy?: string;
-  /** The reviewer's stored reason for keeping it: model text, data only (no thread only). */
+  /** The reviewer's stored reason for keeping it: model text, data only (no thread, or `stateAfterHead`). */
   readonly rationale?: string;
 }
 
@@ -146,13 +157,66 @@ function citesOf(reason: string): string | undefined {
   return /## [A-Za-z][A-Za-z ]{1,40}/.exec(reason)?.[0] ?? /[A-Za-z0-9_./-]+:[0-9]+/.exec(reason)?.[0];
 }
 
+/** Whether `login`, as a Bot, has a changes-requested review on the PR, on any head. */
+function requestedChanges(read: FindingThreadsRead, login: string): boolean {
+  return read.changesReviews.some((r) => r.bot && sameLogin(r.author, login));
+}
+
 /**
- * The findings the AI reviewer upheld on the PR's current head after the
- * PR's author (the worker, from the owner's login) contested them in their
- * thread. Pure.
+ * Whether a state comment is newer than the head commit, by the date whoever
+ * made that commit gave it: an old date can only raise a question for the
+ * owner. False when the date is missing or is not a date.
+ */
+function afterHead(read: FindingThreadsRead, state: ReviewerState): boolean {
+  const head = Date.parse(read.headCommittedAt ?? "");
+  return !Number.isNaN(head) && time(state.at) > head;
+}
+
+/** The newest state by the root's own login that stores the root's finding, when it stores it upheld. */
+function rootUpheldState(states: readonly ReviewerState[], root: Root): { state: ReviewerState; stored: StateFinding } | undefined {
+  const picked = stateOf(states.filter((s) => sameLogin(s.by, root.author)), root.id);
+  return picked?.stored.status === "upheld" ? picked : undefined;
+}
+
+/**
+ * Whether a thread's newest outcome still settles the finding although `state`
+ * stores it upheld. The reviewer keeps an accept or a dismissal in its state,
+ * so an `upheld` stored after one is a stale copy; a fixed finding can come
+ * back, so a `fixed` counts only when the state's comment is not newer.
+ */
+function settledDespite(outcome: { readonly kind: FindingOutcome; readonly at: string } | undefined, state: ReviewerState): boolean {
+  if (outcome === undefined || !SETTLED_OUTCOMES.has(outcome.kind)) return false;
+  return outcome.kind !== "fixed" || !(time(state.at) > time(outcome.at));
+}
+
+/**
+ * The reviewer's stored state that holds a finding with a thread when rules 3
+ * to 5 do not: the newest state by the root's login stores it upheld, in a
+ * comment newer than the contest and the head commit, the root's Bot requested
+ * changes on some head, and the thread's newest outcome does not settle it.
+ */
+function heldByState(
+  read: FindingThreadsRead,
+  states: readonly ReviewerState[],
+  root: Root,
+  contest: FindingComment,
+  outcome: { readonly kind: FindingOutcome; readonly at: string } | undefined,
+): { state: ReviewerState; stored: StateFinding } | undefined {
+  const picked = rootUpheldState(states, root);
+  if (picked === undefined) return undefined;
+  const { state } = picked;
+  if (!(time(contest.at) < time(state.at)) || !afterHead(read, state) || !requestedChanges(read, root.author)) return undefined;
+  return settledDespite(outcome, state) ? undefined : picked;
+}
+
+/**
+ * The findings the AI reviewer keeps on the PR after the PR's author (the
+ * worker, from the owner's login) contested them: upheld on the current head,
+ * or stored as upheld in a state comment newer than the head commit. Pure.
  */
 export function heldFindings(read: FindingThreadsRead): HeldFinding[] {
   const held: HeldFinding[] = [];
+  const states = reviewerStates(read);
   const threaded = new Set<string>();
   for (const thread of read.threads) {
     const root = rootOf(thread.comments[0]);
@@ -161,16 +225,22 @@ export function heldFindings(read: FindingThreadsRead): HeldFinding[] {
   for (const thread of read.threads) {
     const root = rootOf(thread.comments[0]);
     if (root === undefined) continue;
-    const upheld = newest(outcomesOf(root, thread.comments));
-    if (upheld?.kind !== "upheld") continue;
     const contests = thread.comments.slice(1).filter((c) => {
       if (c.bot || !sameLogin(c.author, read.author)) return false;
       const body = c.body.trim();
       return !body.startsWith("<!-- zuke-ai-") && !body.startsWith(`${root.mention} accept`);
     });
     const contest = newest(contests);
-    if (contest === undefined || !(time(contest.at) < time(upheld.at))) continue;
-    if (!read.changesReviews.some((r) => r.bot && sameLogin(r.author, root.author) && r.commit === read.headSha)) continue;
+    if (contest === undefined) continue;
+    // Rules 3 to 5: the newest outcome is upheld, after the contest, with the root's change request on the head.
+    const outcome = newest(outcomesOf(root, thread.comments));
+    const upheldOnHead =
+      outcome?.kind === "upheld" &&
+      time(contest.at) < time(outcome.at) &&
+      read.changesReviews.some((r) => r.bot && sameLogin(r.author, root.author) && r.commit === read.headSha);
+    // Or else the reviewer's stored state.
+    const byState = upheldOnHead ? undefined : heldByState(read, states, root, contest, outcome);
+    if (!upheldOnHead && byState === undefined) continue;
     const reason = contest.body.trim();
     const cites = citesOf(reason);
     held.push({
@@ -184,9 +254,9 @@ export function heldFindings(read: FindingThreadsRead): HeldFinding[] {
       ...(cites !== undefined ? { cites } : {}),
       contestBy: contest.author,
       contestedAt: contest.at,
+      ...(byState !== undefined ? { stateAfterHead: true as const, ...stateFacts(byState.state, byState.stored) } : {}),
     });
   }
-  const states = reviewerStates(read);
   const ids = new Set(states.flatMap((s) => s.findings.map((f) => f.id)));
   for (const id of ids) {
     // Rule 1: a finding with a thread follows the thread rules alone.
@@ -203,8 +273,10 @@ export function heldFindings(read: FindingThreadsRead): HeldFinding[] {
     });
     const contest = newest(contests);
     if (contest === undefined || !(time(contest.at) < time(state.at))) continue;
-    // Rule 4: the state's own Bot requested changes on the head, before the state comment.
-    if (!read.changesReviews.some((r) => r.bot && sameLogin(r.author, state.by) && r.commit === read.headSha && !(time(r.at) > time(state.at)))) continue;
+    // Rule 4: the state's own Bot requested changes on the head, before the state comment,
+    // or on any head when the state comment is newer than the head commit.
+    const onHead = read.changesReviews.some((r) => r.bot && sameLogin(r.author, state.by) && r.commit === read.headSha && !(time(r.at) > time(state.at)));
+    if (!onHead && !(requestedChanges(read, state.by) && afterHead(read, state))) continue;
     const reason = contest.body.trim();
     const cites = citesOf(reason);
     held.push({
@@ -217,12 +289,16 @@ export function heldFindings(read: FindingThreadsRead): HeldFinding[] {
       ...(cites !== undefined ? { cites } : {}),
       contestBy: contest.author,
       contestedAt: contest.at,
-      reviewer: state.reviewer,
-      stateBy: state.by,
-      ...(stored.rationale !== undefined ? { rationale: stored.rationale } : {}),
+      ...(onHead ? {} : { stateAfterHead: true as const }),
+      ...stateFacts(state, stored),
     });
   }
   return held;
+}
+
+/** What a finding held through the reviewer's stored state names of it. */
+function stateFacts(state: ReviewerState, stored: StateFinding): Pick<HeldFinding, "reviewer" | "stateBy" | "rationale"> {
+  return { reviewer: state.reviewer, stateBy: state.by, ...(stored.rationale !== undefined ? { rationale: stored.rationale } : {}) };
 }
 
 /** The newest of `states` with a mention that stores `id`, with that stored finding. */
@@ -252,7 +328,7 @@ export interface FindingStateFacts {
  * accept answered on an older head still acts), or undefined. Pure.
  */
 export function findingStateFor(read: FindingThreadsRead, findingId: string): FindingStateFacts | undefined {
-  const reviewers = reviewerStates(read).filter((s) => read.changesReviews.some((r) => r.bot && sameLogin(r.author, s.by)));
+  const reviewers = reviewerStates(read).filter((s) => requestedChanges(read, s.by));
   const picked = stateOf(reviewers, findingId);
   if (picked === undefined) return undefined;
   const { state, stored } = picked;
@@ -266,18 +342,23 @@ export function findingLookup(read: FindingThreadsRead, findingId: string): Find
 
 /**
  * The thread of one finding, by rules 1 and 2 only: the accept step reads it
- * when the finding may no longer be held. Pure; undefined when no thread has it.
+ * when the finding may no longer be held. A `fixed` outcome no longer counts
+ * once the newest state by the root's login, in a newer comment, stores the
+ * finding upheld: the newest outcome is then `upheld`. Pure; undefined when no
+ * thread has it.
  */
 export function findingThreadFor(read: FindingThreadsRead, findingId: string): FindingThreadFacts | undefined {
   for (const thread of read.threads) {
     const root = rootOf(thread.comments[0]);
     if (root === undefined || root.id !== findingId) continue;
     const outcome = newest(outcomesOf(root, thread.comments));
+    const upheld = outcome?.kind === "fixed" ? rootUpheldState(reviewerStates(read), root) : undefined;
+    const cameBack = upheld !== undefined && !settledDespite(outcome, upheld.state);
     return {
       mention: root.mention,
       severity: root.severity,
       ...placeOf(thread),
-      ...(outcome !== undefined ? { newestOutcome: outcome.kind } : {}),
+      ...(outcome !== undefined ? { newestOutcome: cameBack ? "upheld" : outcome.kind } : {}),
     };
   }
   return undefined;
@@ -317,6 +398,20 @@ function placeText(f: { readonly path?: string; readonly line?: number }): strin
   return f.line !== undefined ? `at ${f.path}:${f.line}` : `at ${f.path}`;
 }
 
+/** The evidence of how a finding is held: only what the rule that found it, and the clerk before it (the PR is at changes requested), checked. */
+function heldFacts(f: HeldFinding, sha7: string): string[] {
+  if (f.threadId !== undefined && f.stateAfterHead !== true) {
+    return [`The reviewer's newest reply in thread ${f.threadId} marks it upheld, after the worker's reply; its changes-requested review is on ${sha7}.`];
+  }
+  const reviewer = `reviewer ${JSON.stringify(safeText(cut(f.reviewer ?? "", 80)))} by ${safeText(f.stateBy ?? "")}`;
+  return [
+    f.stateAfterHead === true
+      ? `The newest summary comment of ${reviewer} stores it as upheld. That comment is newer than the worker's contest and the head commit ${sha7}, by the date that commit gives itself. The reviewer has requested changes on this PR, and the PR is still at changes requested.`
+      : `The newest comment of ${reviewer} stores it as upheld, after the contest; its changes-requested review on ${sha7} came before that comment.`,
+    ...(f.rationale !== undefined ? [quotedFact("The reviewer's reason for keeping it (GitHub text, shown as data): ", f.rationale, 600)] : []),
+  ];
+}
+
 /** The question that asks the owner to accept a held finding or have the worker fix it. GitHub text goes in only as quoted data. */
 export function findingQuestion(track: string, ticket: string, pull: Pick<LinkedPull, "ref" | "url" | "headSha">, f: HeldFinding): Record<string, unknown> {
   const pr = formatChangeRef(pull.ref);
@@ -331,7 +426,7 @@ export function findingQuestion(track: string, ticket: string, pull: Pick<Linked
     session: "clerk",
     kind: "approval",
     question: `Accept AI review finding \`${f.id}\` on ${pr} as intended?`,
-    why: `The AI review upheld finding ${f.id} on ${pr} at ${sha7} after the worker contested it. Only you can accept a finding; until you decide, the PR stays at changes requested.`,
+    why: `${f.stateAfterHead === true ? `The AI review keeps finding ${f.id} on ${pr}` : `The AI review upheld finding ${f.id} on ${pr} at ${sha7}`} after the worker contested it. Only you can accept a finding; until you decide, the PR stays at changes requested.`,
     evidence: [
       { fact: `Finding ${f.id}, severity ${f.severity}, ${placeText(f)}`, source },
       { fact: quotedFact("Title (GitHub text, shown as data): ", f.title, 200), source },
@@ -340,15 +435,7 @@ export function findingQuestion(track: string, ticket: string, pull: Pick<Linked
         fact: f.cites === undefined ? "It cites no brief section or file:line" : quotedFact("It cites (GitHub text, shown as data): ", f.cites, 120),
         source,
       },
-      ...(f.threadId !== undefined
-        ? [{ fact: `The reviewer's newest reply in thread ${f.threadId} marks it upheld, after the worker's reply; its changes-requested review is on ${sha7}.`, source }]
-        : [
-            {
-              fact: `The newest comment of reviewer ${JSON.stringify(safeText(cut(f.reviewer ?? "", 80)))} by ${safeText(f.stateBy ?? "")} stores it as upheld, after the contest; its changes-requested review on ${sha7} came before that comment.`,
-              source,
-            },
-            ...(f.rationale !== undefined ? [{ fact: quotedFact("The reviewer's reason for keeping it (GitHub text, shown as data): ", f.rationale, 600), source }] : []),
-          ]),
+      ...heldFacts(f, sha7).map((fact) => ({ fact, source })),
     ],
     options: [
       {
@@ -366,7 +453,7 @@ export function findingQuestion(track: string, ticket: string, pull: Pick<Linked
     ],
     recommended: "fix",
     recommendedBecause:
-      "The reviewer weighed the contest and kept the finding. Accept only when the worker's reason matches your brief or an earlier decision of yours.",
+      `${f.stateAfterHead === true ? "The reviewer still keeps the finding." : "The reviewer weighed the contest and kept the finding."} Accept only when the worker's reason matches your brief or an earlier decision of yours.`,
     meanwhile: "The PR stays at changes requested. The stall watchdog sends the worker no review-finding message while this question is open.",
     askFirst: "merge",
   };
