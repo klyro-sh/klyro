@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SWITCHES, WEB_CONFIG_KEYS } from "../../../../src/web/shared";
-import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
+import { type SettingHelp, SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { AREAS, areaOf, searchSettings, settingHref } from "./areas";
 
 describe("settings areas", () => {
@@ -33,25 +33,37 @@ describe("settingHref", () => {
 });
 
 describe("searchSettings", () => {
+  const entry = (title: string, what: string, when: string): SettingHelp => ({ title, what, when, default: "Off.", risk: "low", takesEffect: "now", source: "src/x.ts", related: [] });
+  // Not in alphabetical order, so a sorted answer would show.
+  const help = {
+    "kitchen.oven": entry("Oven heat", "How hot the bread bakes.", "Raise it for a darker crust."),
+    "garden.hose": entry("Hose", "Waters the plants.", "Turn it off in the rain."),
+    "attic.fan": entry("Fan", "Cools the bread store.", "Raise it in summer."),
+  };
+
   it("matches every word in any case, spacing and order", () => {
-    expect(searchSettings("merge asking")).toContain("track.autoMerge");
-    expect(searchSettings("  ASKING Merge ")).toContain("track.autoMerge");
+    for (const query of ["oven heat", "heat oven", "  HEAT\t Oven "]) expect(searchSettings(query, help), query).toEqual(["kitchen.oven"]);
   });
 
-  it("lets each word match in another field, and needs all of them", () => {
-    const { title, what, when } = SETTINGS_HELP["track.autoMerge"]!;
-    expect([title, what, when].map((text) => ["auto", "clerk", "trust"].filter((word) => text.toLowerCase().includes(word)))).toEqual([["auto"], ["clerk"], ["trust"]]);
-    expect(searchSettings("auto clerk trust")).toContain("track.autoMerge");
-    expect(searchSettings("auto clerk zzzz")).toEqual([]);
+  it("looks in the key, the title, what and when, each word in any of them", () => {
+    for (const query of ["kitchen", "heat", "bakes", "crust", "kitchen heat bakes crust"]) expect(searchSettings(query, help), query).toEqual(["kitchen.oven"]);
   });
 
-  it("finds nothing for no words or an unknown one", () => {
-    for (const query of ["", "   ", "zzzz"]) expect(searchSettings(query), JSON.stringify(query)).toEqual([]);
+  it("needs every word in the same entry", () => {
+    expect(searchSettings("oven zzzz", help)).toEqual([]);
+    expect(searchSettings("oven hose", help)).toEqual([]);
+  });
+
+  it("finds nothing for no words", () => {
+    for (const query of ["", "   "]) expect(searchSettings(query, help), JSON.stringify(query)).toEqual([]);
   });
 
   it("answers in the catalogue's order", () => {
-    const hits = searchSettings("merge");
-    expect(hits.length).toBeGreaterThan(1);
-    expect(hits).toEqual(Object.keys(SETTINGS_HELP).filter((key) => hits.includes(key)));
+    expect(searchSettings("bread", help)).toEqual(["kitchen.oven", "attic.fan"]);
+  });
+
+  it("searches the settings catalogue when given none", () => {
+    const [word = ""] = SETTINGS_HELP["track.autoMerge"]!.title.split(" ");
+    expect(searchSettings(word)).toContain("track.autoMerge");
   });
 });
