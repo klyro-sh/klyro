@@ -2,33 +2,18 @@
 // @vitest-environment-options {"url": "http://localhost:6767/settings?section=access"}
 import { act, cleanup, configure, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SettingsView } from "../../../../src/web/shared";
 import type { IdentityView, RemoteView } from "../../../../src/web/shared-admin";
 import { App } from "../../App";
 import { askIdentity, storedToken, storeToken } from "../../session";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { removePasskey, stubPasskey } from "../../test-passkey";
-import { CHOICES, SETTINGS_DEFAULTS } from "./test-defaults";
+import { SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
 
 const TOKEN = "fake-test-token";
 const OUT: IdentityView = { signIn: true, passkey: true, signedIn: false, recovery: "How to get back in." };
 const IN: IdentityView = { ...OUT, signedIn: true };
-const SETTINGS: SettingsView = {
-  settings: {
-    maxWorkingSessions: 3,
-    timeZone: "UTC",
-    awayHours: null,
-    manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
-    worker: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
-    triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
-    runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null },
-  },
-  tracks: [],
-  log: [],
-  defaults: SETTINGS_DEFAULTS,
-};
 const REMOTE: RemoteView = { enabled: false, login: "owner@example.com", localUrl: "http://localhost:6767/now", httpsPort: 8443, keys: [], passkey: { registered: true }, full: false };
 
 let calls: Call[] = [];
@@ -40,7 +25,7 @@ beforeEach(() => {
   signals = new Map();
   routes = {
     "GET /api/identity": IN,
-    "GET /api/settings": SETTINGS,
+    "GET /api/settings": SETTINGS_VIEW,
     "GET /api/admin/remote": REMOTE,
     "GET /api/events": () => new Promise(() => {}),
     "POST /api/signout": { signedOut: true },

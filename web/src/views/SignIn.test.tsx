@@ -2,13 +2,12 @@
 // @vitest-environment-options {"url": "http://localhost:6767/now"}
 import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SettingsView } from "../../../src/web/shared";
 import type { IdentityView } from "../../../src/web/shared-admin";
 import { App } from "../App";
 import { storedToken } from "../session";
 import { at, type Call, fail, stubFetch } from "../test-fetch";
 import { dismissed, removePasskey, stubPasskey } from "../test-passkey";
-import { CHOICES, SETTINGS_DEFAULTS } from "./settings/test-defaults";
+import { SETTINGS_VIEW } from "./settings/test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -16,20 +15,6 @@ const TOKEN = "fake-test-token";
 const CODE = "ABCDE-FGHJK";
 const HEADING = { name: "Sign in to Klyro" };
 const NEEDS_CODE = "run `klyro identity code` in a terminal and enter the code";
-const SETTINGS: SettingsView = {
-  settings: {
-    maxWorkingSessions: 3,
-    timeZone: "UTC",
-    awayHours: null,
-    manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
-    worker: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
-    triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
-    runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null },
-  },
-  tracks: [],
-  log: [],
-  defaults: SETTINGS_DEFAULTS,
-};
 
 let calls: Call[] = [];
 let routes: Record<string, unknown> = {};
@@ -51,7 +36,7 @@ beforeEach(() => {
   };
   routes = {
     "GET /api/identity": identity,
-    "GET /api/settings": SETTINGS,
+    "GET /api/settings": SETTINGS_VIEW,
     "POST /api/signin/options": { challenge: "sign-in" },
     "POST /api/signin": { token: TOKEN, expiresAt: "2026-12-23T00:00:00Z" },
     "POST /api/passkey/options": { challenge: "register" },
