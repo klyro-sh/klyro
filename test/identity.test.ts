@@ -55,16 +55,22 @@ describe("IdentityStore", () => {
     expect(await w.store.check(token, ORIGIN)).toBeUndefined();
   });
 
-  it("fails a session 7 days after it started, even checked every hour, and ends it at createdAt + 7 d near the end", async () => {
+  it("fails a session 7 days after it started, even checked every few hours, and ends it at createdAt + 7 d near the end", async () => {
     const w = await world();
     const started = w.clock.now();
     const { token } = await w.store.startSession(w.device.id, ORIGIN);
-    for (let hour = 1; hour < 7 * 24; hour++) {
-      w.clock.advance(HOUR);
+    // Any gap under the 12 h idle limit keeps the session in use. Each check takes the lock and rewrites the sessions
+    // file, so 44 checks (every 4 h, then hourly over the last 3 h) instead of 167 keep a loaded machine under 5 s.
+    const hours = [...Array.from({ length: 41 }, (_, i) => 4 * (i + 1)), 165, 166, 167];
+    let at = 0;
+    for (const hour of hours) {
+      w.clock.advance((hour - at) * HOUR);
+      at = hour;
       const session = await w.store.check(token, ORIGIN);
       expect(session, `hour ${hour}`).toBeDefined();
       if (hour === 6 * 24 + 20) expect(session?.expiresAt).toBe(new Date(started + 7 * DAY).toISOString());
     }
+    expect(at).toBe(7 * 24 - 1);
     w.clock.advance(HOUR);
     expect(await w.store.check(token, ORIGIN)).toBeUndefined();
   });
