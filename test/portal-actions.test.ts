@@ -499,10 +499,31 @@ describe("a worker started by hand, on a fake GitHub", () => {
       stays,
     ]);
     // A named track that is not registered here does not follow it either.
-    expect((await actions.startSession("worker", "o/r#9", "o/r#8")).lines).toEqual(["Its track is o/r#8.", stays]);
+    expect((await actions.startSession("worker", "o/r#9", "o/r#8")).lines).toEqual(["Its track is o/r#8.", "  its parent o/r#8 is not a track here", stays]);
     expect(start).toHaveBeenCalledTimes(2);
     expect(gh.issue("o/r#9").labels).toEqual(["klyro:ready"]);
     expect(await events()).toEqual([]);
+  });
+
+  it("leaves a ready ticket ready, and tells no track, when the named track is not its parent", async () => {
+    const { gh, actions, events, deps } = await hand("ready");
+    gh.addIssue("o/r#8", { title: "Another track", subIssues: [] });
+    await actions.addTrack("o/r#8");
+    expect((await actions.startSession("worker", "o/r#2", "o/r#8")).lines).toEqual([
+      "Its track is o/r#8.",
+      "  o/r#2 stays ready: its track is o/r#1, not the one named; stop this worker and start it again without --track",
+    ]);
+    expect(gh.issue("o/r#2").labels).toEqual(["klyro:ready"]);
+    expect(await events()).toEqual([]);
+    expect(await new EventBus({ dir: join(deps.paths.stateDir, "events"), clock: deps.clock }).read(parseTicketRef("o/r#8"))).toEqual([]);
+  });
+
+  it("says where the ticket is left when the start's error cannot be changed", async () => {
+    const { gh, actions } = await hand("ready", Object.freeze(new SessionError("no slot")));
+    const refused = actions.startSession("worker", "o/r#2");
+    await expect(refused).rejects.toThrow("no slot; o/r#2 is ready again");
+    await expect(refused).rejects.toBeInstanceOf(Refusal);
+    expect(gh.issue("o/r#2").labels).toEqual(["klyro:ready"]);
   });
 
   it("lets `klyro worker ask` in a worker started without a track find it from the ticket's parent", async () => {

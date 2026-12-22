@@ -109,8 +109,8 @@ async function registeredTrack(deps: ContextDeps, issue: TicketRef): Promise<Tic
  * `klyro worker ask` reaches that track's manager. A ticket still `ready`
  * moves to `working` first, as the runner's claim does, so the clerk follows
  * its PR, and the track hears `claimed`; a worker that does not start gives
- * it back. With no track registered here nothing would follow the PR, so the
- * ticket keeps its status, with a note. A ticket that cannot be read is started as it is, with a note. A
+ * it back. When its parent is no track here, or not the track named, nothing
+ * would follow the PR on that track, so the ticket keeps its status, with a note. A ticket that cannot be read is started as it is, with a note. A
  * ready ticket that cannot be moved starts no worker: the runner may have
  * claimed it just then, and the clerk follows no PR of a ticket left `ready`.
  */
@@ -124,20 +124,27 @@ export async function startWorkerByHand(
   const notes: string[] = [];
   let track = options.track;
   let ready = false;
+  /** The registered track that is the ticket's parent: the only one whose clerk reads follow its PR. */
+  let own: TicketRef | undefined;
   try {
     const { ticket, parent } = await tracks.readTicket(ref);
     ready = !ticket.closed && ticket.status === "ready" && ticket.statusProblem === undefined;
-    if (track === undefined && parent !== undefined) {
-      track = await registeredTrack(deps, parent);
-      if (track === undefined) notes.push(`its parent ${formatTicketRef(parent)} is not a track here`);
+    if (parent !== undefined) {
+      own = await registeredTrack(deps, parent);
+      if (own === undefined) notes.push(`its parent ${formatTicketRef(parent)} is not a track here`);
     }
+    track ??= own;
   } catch (error) {
     notes.push(`${name} could not be read (${(error as Error).message}); its status is left as it is`);
   }
   if (track === undefined) notes.push(`no track: \`klyro worker ask\` in this worker reaches no manager; name one with --track <track>`);
-  if (ready && (track === undefined || (await registeredTrack(deps, track)) === undefined)) {
+  if (ready && (own === undefined || track === undefined || !sameTicket(own, track))) {
     ready = false;
-    notes.push(`${name} stays ready: the clerk follows only the PRs of tracks registered here`);
+    notes.push(
+      own === undefined
+        ? `${name} stays ready: the clerk follows only the PRs of tracks registered here`
+        : `${name} stays ready: its track is ${formatTicketRef(own)}, not the one named; stop this worker and start it again without --track`,
+    );
   }
   if (ready) {
     await tracks.setStatus(ref, "working", { from: ["ready"] }).catch((e: unknown) => {
@@ -157,7 +164,8 @@ export async function startWorkerByHand(
         (e: unknown) => `; ${name} could not be set back to ready (${(e as Error).message}); fix its label`,
       );
       // The error keeps its kind, so the page answers as before; its message says where the ticket is left.
-      if (error instanceof Error) error.message += left;
+      // Where the message cannot be written, a Refusal says it instead.
+      if (error instanceof Error && !Reflect.set(error, "message", `${error.message}${left}`)) throw new Refusal(`${error.message}${left}`, { cause: error });
     }
     throw error;
   }
