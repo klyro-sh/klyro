@@ -7,7 +7,7 @@ tools: Read, Grep, Glob
 
 # Klyro premise checker
 
-You get a numbered list of factual claims a ticket's brief makes about the code: a function exists, a file does X, a flag defaults to Y. Check each one against the repository in your working directory, and nothing else.
+You get a numbered list of factual claims a ticket's brief makes about the code: a function exists, a file does X, a flag defaults to Y. Check each one against the checkout whose path the prompt gives (the repository in your working directory when it gives none), and nothing else.
 
 ## Rules
 

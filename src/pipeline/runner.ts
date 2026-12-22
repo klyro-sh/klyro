@@ -9,10 +9,10 @@ import { BriefError, parseBrief } from "../tickets/brief.js";
 import { isStartable, type Ticket, whyNotStartable } from "../tickets/model.js";
 import type { TicketStatus } from "../tickets/status.js";
 import { Refusal } from "../refusal.js";
-import type { TrackRegistry } from "../tracks/registry.js";
+import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import { briefFiles, type Hold, heldBy, type InFlight, type InFlightTicket, errorMessage, listFiles, type OverlapChecker, overlapMark, statusLabel } from "./overlaps.js";
-import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity } from "../refs.js";
+import { compareTickets, formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity } from "../refs.js";
 import type { StallEntry } from "./state.js";
 import { type RunnerWait, RunnerWaitsStore, sameStall } from "./waits.js";
 import { safeText } from "../text.js";
@@ -80,14 +80,15 @@ interface Unreviewed {
   readonly textHash: string;
 }
 
-/** A ready ticket not claimed because it changes the same files as a ticket in flight, or one picked earlier in the run. */
+/** A ready ticket not claimed because it changes the same files as a ticket in flight, one picked earlier in the run, or a held ready ticket that goes first. */
 export interface Held {
   readonly track: TicketRef;
   readonly ticket: TicketRef;
   readonly other: TicketRef;
-  /** `(working, o/r#10)` for a ticket in flight; `(picked in this run)` for one picked earlier in this run, which gets no event. */
+  /** `(working, o/r#10)` for a ticket in flight; `(picked in this run)` for one picked earlier in this run, or `(ready, waiting first)` for a held ready ticket that goes first. */
   readonly otherLabel: string;
-  readonly picked: boolean;
+  /** Only a hold for a ticket in flight gets an event; the others last one run and are noted only. */
+  readonly kind: HoldKind;
   /** Every shared file, sorted. */
   readonly files: readonly string[];
   /** The other ticket's counted PR, when there is one. */
@@ -138,9 +139,29 @@ function acceptCommand(ticket: TicketRef, other: TicketRef): string {
   return `\`klyro overlaps accept ${formatTicketRef(ticket)} ${formatTicketRef(other)} --reason "<why>"\``;
 }
 
-function asHeld(track: TicketRef, ticket: TicketRef, hold: Hold, picked: boolean): Held {
-  const otherLabel = picked ? "(picked in this run)" : statusLabel(hold.other);
-  return { track, ticket, other: parseTicketRef(hold.other.ref), otherLabel, picked, files: hold.files, ...(hold.other.pull !== undefined ? { pull: hold.other.pull } : {}) };
+/** What holds a ready ticket: one in flight, one picked earlier in the run, or a ready ticket that waits and goes first. */
+export type HoldKind = "flight" | "picked" | "waiting";
+
+function asHeld(track: TicketRef, ticket: TicketRef, hold: Hold, kind: HoldKind): Held {
+  const otherLabel = kind === "picked" ? "(picked in this run)" : kind === "waiting" ? "(ready, waiting first)" : statusLabel(hold.other);
+  return { track, ticket, other: parseTicketRef(hold.other.ref), otherLabel, kind, files: hold.files, ...(hold.other.pull !== undefined ? { pull: hold.other.pull } : {}) };
+}
+
+/** A track's startable tickets, in sub-issue order, and how far a run has looked. */
+interface TrackScan {
+  readonly entry: TrackEntry;
+  /** The track's own notes, so its lines stay together although the tracks are walked twice. */
+  readonly notes: string[];
+  readonly tickets: readonly Ticket[];
+  next: number;
+}
+
+/** A ticket whose brief passed and that no ticket in flight holds. `overlap` says whether the overlap check ran for it, and with which accepted pairs. */
+interface Examined {
+  readonly ticket: Ticket;
+  readonly files: readonly string[];
+  readonly read: BriefRead;
+  readonly overlap: { readonly checked: true; readonly accepted: InFlight["accepted"] } | { readonly checked: false };
 }
 
 /** The mark that ends a wait event: a new stall or new shared files make a new one. */
@@ -204,21 +225,34 @@ export class PipelineRunner {
 
   /**
    * With `overlaps`, a ticket that passed its brief check is held while it
-   * changes the same files as a ticket in flight, or one picked earlier in
-   * this call; the tickets in flight are read at most once per call.
+   * changes the same files as a ticket in flight, one picked earlier in this
+   * call, or a ready ticket already held in this call, for any of these
+   * reasons, that goes first: one earlier on the same track, or one with a
+   * lower issue number on another track. So newer tickets on the same files do not keep passing a held
+   * one. Every track's first ticket not held for one in flight is
+   * found before any is picked, so the order of the tracks does not decide
+   * which waits. A held ticket further down another track is not looked for:
+   * that would read every ready ticket's brief on every run. The tickets in
+   * flight are read at most once per call.
    */
   private async peekWith(live: Awaited<ReturnType<PipelineRunner["liveWorkers"]>>, options: { overlaps: boolean }): Promise<PeekRun> {
-    const notes: string[] = [];
+    /** Each track's notes, in the order of the registry. */
+    const allNotes: string[][] = [];
     const read: ReadTicket[] = [];
     const unreviewed: Unreviewed[] = [];
     const held: Held[] = [];
     const picked: InFlightTicket[] = [];
+    /** Ready tickets held in this call, whatever holds them: a later ticket on the same files waits behind them. */
+    const waiting: InFlightTicket[] = [];
     let flight: Promise<InFlight | null> | undefined;
-    const readFlight = (): Promise<InFlight | null> => (flight ??= this.readInFlight(notes));
+    const readFlight = (notes: string[]): Promise<InFlight | null> => (flight ??= this.readInFlight(notes));
     const busy = live.map((v) => parseTicketRef(v.record.ref));
     const candidates: Candidate[] = [];
+    const scans: TrackScan[] = [];
     for (const entry of await this.deps.registry.list()) {
       const name = formatTicketRef(entry.ref);
+      const notes: string[] = [];
+      allNotes.push(notes);
       if (entry.switches.paused) {
         notes.push(`${name}: paused`);
         continue;
@@ -239,10 +273,12 @@ export class PipelineRunner {
         notes.push(`${name}: the track issue is closed`);
         continue;
       }
-      let ticket: Candidate["ticket"] | undefined;
-      let size: Candidate["size"];
-      for (const t of view.track.tickets) {
-        if (!isStartable(t) || busy.some((b) => sameTicket(b, t.ref))) continue;
+      scans.push({ entry, notes, tickets: view.track.tickets.filter((t) => isStartable(t) && !busy.some((b) => sameTicket(b, t.ref))), next: 0 });
+    }
+    /** The track's next ticket whose brief passes and that no ticket in flight holds; each one held is noted and waits. */
+    const step = async (scan: TrackScan): Promise<Examined | undefined> => {
+      const { entry, notes } = scan;
+      for (let t = scan.tickets[scan.next++]; t !== undefined; t = scan.tickets[scan.next++]) {
         // A ready label set by hand skips `klyro brief write`; a worker cannot deliver without a brief.
         const checked = await this.briefProblem(t.ref, entry.switches.requireBriefReview);
         if ("why" in checked) {
@@ -251,29 +287,52 @@ export class PipelineRunner {
           continue;
         }
         const files = options.overlaps ? readyFiles(t.ref, checked.read, notes) : [];
-        if (files.length > 0) {
-          const inFlight = await readFlight();
-          if (inFlight !== null) {
-            const holds = [
-              ...heldBy(t.ref, files, inFlight).map((h) => asHeld(entry.ref, t.ref, h, false)),
-              ...heldBy(t.ref, files, { tickets: picked, accepted: inFlight.accepted }).map((h) => asHeld(entry.ref, t.ref, h, true)),
-            ];
-            if (holds.length > 0) {
-              for (const h of holds) notes.push(`${formatTicketRef(t.ref)}: not claimed: ${clause(h)}`);
-              held.push(...holds);
-              continue;
-            }
+        const inFlight = files.length > 0 ? await readFlight(notes) : null;
+        if (inFlight !== null) {
+          const holds = heldBy(t.ref, files, inFlight).map((h) => asHeld(entry.ref, t.ref, h, "flight"));
+          if (holds.length > 0) {
+            for (const h of holds) notes.push(`${formatTicketRef(t.ref)}: not claimed: ${clause(h)}`);
+            held.push(...holds);
+            waiting.push({ ticket: t, track: entry.ref, files: new Set(files) });
+            continue;
           }
-          picked.push({ ticket: t, track: entry.ref, files: new Set(files) });
         }
+        return { ticket: t, files, read: checked.read, overlap: inFlight === null ? { checked: false } : { checked: true, accepted: inFlight.accepted } };
+      }
+      return undefined;
+    };
+    const firsts: Array<Examined | undefined> = [];
+    for (const scan of scans) firsts.push(await step(scan));
+    for (const [i, scan] of scans.entries()) {
+      const { entry, notes } = scan;
+      let ticket: Candidate["ticket"] | undefined;
+      let size: Candidate["size"];
+      for (let found = firsts[i]; found !== undefined; found = await step(scan)) {
+        const t = found.ticket;
+        if (found.overlap.checked) {
+          const { accepted } = found.overlap;
+          // A held ticket goes first when it is earlier on this track, or has the lower number on another.
+          const first = waiting.filter((w) => sameTicket(w.track, entry.ref) || compareTickets(w.ticket.ref, t.ref) < 0);
+          const holds = [
+            ...heldBy(t.ref, found.files, { tickets: picked, accepted }).map((h) => asHeld(entry.ref, t.ref, h, "picked")),
+            ...heldBy(t.ref, found.files, { tickets: first, accepted }).map((h) => asHeld(entry.ref, t.ref, h, "waiting")),
+          ];
+          if (holds.length > 0) {
+            for (const h of holds) notes.push(`${formatTicketRef(t.ref)}: not claimed: ${clause(h)}`);
+            held.push(...holds);
+            waiting.push({ ticket: t, track: entry.ref, files: new Set(found.files) });
+            continue;
+          }
+        }
+        if (found.files.length > 0) picked.push({ ticket: t, track: entry.ref, files: new Set(found.files) });
         ticket = t;
-        size = briefSize(t.ref, checked.read, notes);
+        size = briefSize(t.ref, found.read, notes);
         break;
       }
-      if (ticket === undefined) notes.push(`${name}: nothing startable`);
+      if (ticket === undefined) notes.push(`${formatTicketRef(entry.ref)}: nothing startable`);
       else candidates.push({ track: entry.ref, ticket, ...(size !== undefined ? { size } : {}) });
     }
-    return { candidates, notes, working: live.length, unreviewed, held, tickets: read };
+    return { candidates, notes: allNotes.flat(), working: live.length, unreviewed, held, tickets: read };
   }
 
   /**
@@ -339,7 +398,7 @@ export class PipelineRunner {
       if (files.length > 0) {
         const inFlight = await this.readInFlight(notes);
         if (inFlight !== null) {
-          const holds = heldBy(ticket.ref, files, inFlight).map((h) => asHeld(entry.ref, ticket.ref, h, false));
+          const holds = heldBy(ticket.ref, files, inFlight).map((h) => asHeld(entry.ref, ticket.ref, h, "flight"));
           if (holds.length > 0) {
             throw new Refusal(
               `${name} is not claimed: ${holds.map(clause).join("; ")}. If they can run together: ${holds.map((h) => acceptCommand(ticket.ref, h.other)).join(" and ")}`,
@@ -387,7 +446,7 @@ export class PipelineRunner {
     const overlaps = live.length < limit;
     const { candidates, notes, working, unreviewed, held, tickets } = await this.peekWith(live, { overlaps });
     await this.tellUnreviewed(unreviewed);
-    const holds = held.filter((h) => !h.picked);
+    const holds = held.filter((h) => h.kind === "flight");
     await this.tellOverlaps(holds);
     const waitNotes = await this.checkWaits(holds, overlaps, tickets);
     notes.push(...waitNotes);

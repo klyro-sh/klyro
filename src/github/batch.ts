@@ -1,3 +1,4 @@
+import type { Settled } from "../batch.js";
 import type { TicketRef } from "../refs.js";
 import { TicketNotFoundError } from "../tracker/tracker.js";
 import type { GitHubClient } from "./client.js";
@@ -15,6 +16,9 @@ export interface BatchedIssue<T> {
   readonly issue: T;
   readonly viewer: string;
 }
+
+/** One result per ref asked for, in order. */
+export type BatchedIssues<T> = Settled<BatchedIssue<T>>;
 
 interface GqlError {
   type?: string;
@@ -42,15 +46,15 @@ export async function readIssues<T>(
   operation: string,
   fields: string,
   refs: readonly TicketRef[],
-): Promise<Array<PromiseSettledResult<BatchedIssue<T>>>> {
-  const results: Array<PromiseSettledResult<BatchedIssue<T>>> = [];
+): Promise<BatchedIssues<T>> {
+  const results: BatchedIssues<T> = [];
   for (let start = 0; start < refs.length; start += ISSUES_PER_REQUEST) {
     results.push(...(await readChunk<T>(client, operation, fields, refs.slice(start, start + ISSUES_PER_REQUEST))));
   }
   return results;
 }
 
-async function readChunk<T>(client: GitHubClient, operation: string, fields: string, refs: readonly TicketRef[]): Promise<Array<PromiseSettledResult<BatchedIssue<T>>>> {
+async function readChunk<T>(client: GitHubClient, operation: string, fields: string, refs: readonly TicketRef[]): Promise<BatchedIssues<T>> {
   const variables: Record<string, string | number> = {};
   const declared: string[] = [];
   const selected: string[] = [];

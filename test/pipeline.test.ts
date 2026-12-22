@@ -808,7 +808,7 @@ describe("runner overlap hold", () => {
     w.gh.issue(B).body = naming(B, "src/a.ts");
     await secondTrack(w, T2, [["o/r#52", "ready", ["src/a.ts"]]]);
     const peek = await w.runner().peek({ overlaps: true });
-    expect(peek.held.map((h) => [formatTicketRef(h.ticket), formatTicketRef(h.other), h.picked])).toEqual([["o/r#52", B, true]]);
+    expect(peek.held.map((h) => [formatTicketRef(h.ticket), formatTicketRef(h.other), h.kind])).toEqual([["o/r#52", B, "picked"]]);
     const outcome = await w.runner().run();
     expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
     expect(notesOf(outcome)).toContain(`o/r#52: not claimed: it changes the same files as ${B} (picked in this run): src/a.ts`);
@@ -820,6 +820,87 @@ describe("runner overlap hold", () => {
     await secondTrack(accepted, T2, [["o/r#52", "ready", ["src/a.ts"]]]);
     await new OverlapStore({ stateDir: accepted.dir, clock: accepted.clock }).accept(parseTicketRef("o/r#52"), parseTicketRef(B), "separate functions");
     expect(await accepted.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B), parseTicketRef("o/r#52")] });
+  });
+
+  it("holds a later ticket on the same files behind a held one on the same track, so the held one goes first", async () => {
+    // A working on src/a.ts holds B (src/a.ts, src/b.ts); D, later on the track, shares only src/b.ts, with B.
+    const D = "o/r#5";
+    const w = await world({ [A]: ["klyro:working"], [B]: ["klyro:ready"], [D]: ["klyro:ready"], [C]: ["klyro:ready"] });
+    w.gh.issue(A).body = naming(A, "src/a.ts");
+    w.gh.issue(B).body = naming(B, "src/a.ts", "src/b.ts");
+    w.gh.issue(D).body = naming(D, "src/b.ts", "src/d.ts");
+    w.gh.issue(C).body = naming(C, "src/c.ts");
+    const outcome = await w.runner().run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef(C)] });
+    expect(notesOf(outcome)).toContain(`${D}: not claimed: it changes the same files as ${B} (ready, waiting first): src/b.ts`);
+    expect(w.labels(D)).toEqual(["klyro:ready"]);
+    // Only the hold for the ticket in flight is told.
+    expect((await overlapEvents(w)).map((e) => e.ticket)).toEqual([B]);
+
+    // A merges: B goes first, and D now waits for B in flight.
+    w.gh.issue(A).state = "CLOSED";
+    w.gh.issue(A).labels = ["klyro:done"];
+    const next = await w.runner().run();
+    expect(next).toMatchObject({ kind: "ran", claimed: [parseTicketRef(B)] });
+    expect(w.labels(D)).toEqual(["klyro:ready"]);
+  });
+
+  /** `first` ready on o/r#1 with `files`, against T2: o/r#51 working on src/a.ts holds the ready o/r#52 (src/a.ts, src/b.ts). */
+  async function acrossTracks(first: string, files: string[], above: Array<[string, string, string[]]> = []) {
+    const w = await world({ [first]: ["klyro:ready"] });
+    w.gh.issue(first).body = naming(first, ...files);
+    await secondTrack(w, T2, [["o/r#51", "working", ["src/a.ts"]], ...above, ["o/r#52", "ready", ["src/a.ts", "src/b.ts"]]]);
+    return w;
+  }
+
+  it("claims neither of two ready tickets on two tracks that wait for the same ticket in flight, and keeps each track's notes together", async () => {
+    const w = await acrossTracks("o/r#70", ["src/a.ts"]);
+    const outcome = await w.runner().run();
+    expect(outcome).toMatchObject({ kind: "nothing" });
+    expect(notesOf(outcome)).toEqual([
+      "o/r#70: not claimed: it changes the same files as o/r#51 (working): src/a.ts",
+      "o/r#1: nothing startable",
+      "o/r#52: not claimed: it changes the same files as o/r#51 (working): src/a.ts",
+      `${T2}: nothing startable`,
+    ]);
+  });
+
+  it("holds a newer ticket of an earlier track behind an older held one of a later track", async () => {
+    const w = await acrossTracks("o/r#71", ["src/b.ts"]);
+    const outcome = await w.runner().run();
+    expect(outcome).toMatchObject({ kind: "nothing" });
+    expect(notesOf(outcome)).toContain("o/r#71: not claimed: it changes the same files as o/r#52 (ready, waiting first): src/b.ts");
+    expect(w.labels("o/r#71")).toEqual(["klyro:ready"]);
+  });
+
+  it("holds a later ticket behind one held only for a ticket picked in this run", async () => {
+    // Nothing is in flight: o/r#40 is picked and holds o/r#52, and o/r#53 shares files only with o/r#52.
+    const w = await world({ "o/r#40": ["klyro:ready"] });
+    w.gh.issue("o/r#40").body = naming("o/r#40", "src/a.ts");
+    await secondTrack(w, T2, [["o/r#52", "ready", ["src/a.ts", "src/b.ts"]], ["o/r#53", "ready", ["src/b.ts", "src/c.ts"]], ["o/r#54", "ready", ["src/c.ts"]]]);
+    const outcome = await w.runner().run();
+    expect(outcome).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#40")] });
+    expect(notesOf(outcome)).toContain("o/r#53: not claimed: it changes the same files as o/r#52 (ready, waiting first): src/b.ts");
+    // One held for a waiting ticket holds the next one too.
+    expect(notesOf(outcome)).toContain("o/r#54: not claimed: it changes the same files as o/r#53 (ready, waiting first): src/c.ts");
+  });
+
+  it("does not hold an older ticket behind a newer held one of another track", async () => {
+    const w = await acrossTracks("o/r#40", ["src/b.ts"]);
+    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#40")] });
+  });
+
+  it("does not hold a ticket behind a held one it is accepted to run with", async () => {
+    const w = await acrossTracks("o/r#71", ["src/b.ts"]);
+    await new OverlapStore({ stateDir: w.dir, clock: w.clock }).accept(parseTicketRef("o/r#71"), parseTicketRef("o/r#52"), "separate functions");
+    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#71")] });
+  });
+
+  it("does not look for a held ticket below another track's first free one", async () => {
+    // o/r#53 is T2's first free ticket, so o/r#52 below it is not read this run and o/r#71 passes it.
+    const w = await acrossTracks("o/r#71", ["src/b.ts"], [["o/r#53", "ready", ["src/c.ts"]]]);
+    expect(await w.runner().run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#71"), parseTicketRef("o/r#53")] });
+    expect(w.labels("o/r#52")).toEqual(["klyro:ready"]);
   });
 
   /** A (o/r#51) working on T2 with the owner's PR o/r#60 on src/a.ts; B (src/a.ts) and C (src/c.ts) ready on o/r#1. */
