@@ -2696,6 +2696,22 @@ describe("guardBash's GitHub budget count", () => {
     expect(await hookLines(stateDir)).toEqual([]);
   });
 
+  it("counts every gh call of one long allowed command through the hook", async () => {
+    const command = Array.from({ length: 400 }, (_, i) => `gh pr view ${i}`).join("; ");
+    const stateDir = await tempDir();
+    expect(await runGuardHook("guard-bash", {}, bash(command), stateDir, join(stateDir, "c"), () => NOW)).toBe("");
+    expect(await hookLines(stateDir)).toEqual([{ v: 1, at: NOW, src: "hook", cmd: "gh pr", calls: 400 }]);
+  });
+
+  it("appends nothing for a command refused for its length, and no hook input lifts the limits", async () => {
+    const command = `gh pr view 1 ${"a".repeat(8_000)}`;
+    const limits = { reading: 1_000_000, command: 1_000_000 };
+    const stateDir = await tempDir();
+    const output = await runGuardHook("guard-bash", {}, JSON.stringify({ limits, tool_input: { command, limits } }), stateDir, join(stateDir, "c"), () => NOW);
+    expect(JSON.parse(output).hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining(LENGTH_REASON) });
+    expect(await hookLines(stateDir)).toEqual([]);
+  });
+
   it("counts 1500 parts and writes the count as 1000", async () => {
     const command = Array.from({ length: 1500 }, (_, i) => `gh pr view ${i}`).join("; ");
     expect(ghCallCounts(command)).toEqual({ "gh pr": 1500 });
