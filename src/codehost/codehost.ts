@@ -81,6 +81,11 @@ export interface LinkedPull {
   readonly headSha: string;
   readonly headRef: string;
   readonly checks: ChecksState;
+  /**
+   * True only when `checks` reads success because a cancelled run another run
+   * took over was set aside, while the host itself counts it as a failure.
+   */
+  readonly cancelledRunSetAside?: true;
   readonly mergeState: MergeState;
   readonly reviewDecision: ReviewDecision;
   /**

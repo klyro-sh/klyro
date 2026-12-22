@@ -1,6 +1,6 @@
 import { type AgentRuntime, RUNTIME_CAPABILITIES, type RuntimeCatalog } from "../types.js";
 import { CLAUDE_INSTALL_HINT, CLAUDE_SIGN_IN_ARGS, claudeProbe } from "./probe.js";
-import { claudeAsk, claudeLaunchArgs, claudeParseLaunchArgs, claudePromptArgs, claudeResumeArgs } from "./argv.js";
+import { claudeAsk, claudeLaunchArgs, claudeParseLaunchArgs, claudePromptArgs, claudeResumeArgs, claudeRunHelper } from "./argv.js";
 import { CLAUDE_CODE_CREDENTIAL_PATHS } from "./credentials.js";
 import { CLAUDE_CODE_HOOKS } from "./hooks.js";
 import { CLAUDE_CODE_SCREEN } from "./screen.js";
@@ -65,6 +65,7 @@ export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): Cla
     parseLaunchArgs: claudeParseLaunchArgs,
     resumeArgs: claudeResumeArgs,
     ask: (run, input) => claudeAsk(command, run, input),
+    runHelper: (run, input) => claudeRunHelper(command, run, input),
     launchOptions: () => ({ permissionMode }),
     // Hook events (klyro-sh/klyro#258), in src/runtimes/claude-code/hooks.ts.
     hooks: CLAUDE_CODE_HOOKS,

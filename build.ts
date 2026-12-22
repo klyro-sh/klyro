@@ -162,6 +162,12 @@ async function curlBytes(url: string): Promise<Uint8Array> {
   return out.stdout;
 }
 
+/** Whether this checkout's clone is shallow; false when git cannot say. */
+async function isShallowClone(): Promise<boolean> {
+  const out = await ProcessTasks.run("git", (s) => s.args("rev-parse", "--is-shallow-repository").stdout("piped"));
+  return out.code === 0 && new TextDecoder().decode(out.stdout).trim() === "true";
+}
+
 async function exists(path: string): Promise<boolean> {
   try {
     await access(path);
@@ -597,11 +603,16 @@ class KlyroBuild extends Build {
     .description("Fetch the base branch the AI review diffs against")
     .executes(async () => {
       const branch = reviewBaseBranch();
+      // Only a clone that is already shallow (CI's checkout) fetches one commit deep. In a
+      // full clone, such as Klyro's shared clone under a worker's worktree, `--depth 1`
+      // would make it shallow and cut the history `git merge-base` and `klyro prove` need.
+      const shallow = await isShallowClone();
       // Forced (`+`): a shallow fetch is not a fast-forward of the checkout's own copy.
       // A failed fetch does not fail the review: it diffs against whatever base is already present.
-      const { code } = await GitTasks.fetch((s) =>
-        s.remote("origin").refspec(`+${branch}:refs/remotes/origin/${branch}`).noTags().depth(1).noThrow().quiet(),
-      );
+      const { code } = await GitTasks.fetch((s) => {
+        const fetch = s.remote("origin").refspec(`+${branch}:refs/remotes/origin/${branch}`).noTags().noThrow().quiet();
+        return shallow ? fetch.depth(1) : fetch;
+      });
       console.log(
         code === 0
           ? `Fetched origin/${branch} for the review diff.`

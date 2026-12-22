@@ -32,8 +32,14 @@ import { proofExcludeArgs, readLocalPortSuites } from "./local-port-suites.js";
 
 const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 
+/**
+ * Each `git commit` starts `git maintenance run --auto --detach`, which can outlive the commit: it takes
+ * .git/objects/maintenance.lock and may pack refs in the background. Left on, it can write in .git/objects while
+ * afterAll removes the repo, and rm fails with ENOTEMPTY though every test passed. The suite needs no maintenance.
+ */
 async function git(dir: string, ...args: string[]): Promise<string> {
-  const result = await runProcess("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { env: gitEnv });
+  const config = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false"];
+  const result = await runProcess("git", ["-C", dir, ...config, ...args], { env: gitEnv });
   expect(result.code, result.stderr).toBe(0);
   return result.stdout;
 }
@@ -387,6 +393,14 @@ process.exit(r("src/a.txt") === "new" ? 0 : 1);
     await expect(prove({ dir: repo, base: "main", out: out() }, harness().deps)).rejects.toThrow("--base must be origin/<branch>");
     await expect(prove({ dir: repo, base: "origin/nope", out: out() }, harness().deps)).rejects.toThrow("origin/nope does not resolve");
     await expect(prove({ dir: repo, base, out: join(repo, "src", "r.json") }, harness().deps)).rejects.toThrow("inside the worktree");
+    // A shallow clone hides the merge base: the refusal says how to get the history back.
+    const shallow = join((await git(repo, "rev-parse", "--absolute-git-dir")).trim(), "shallow");
+    await writeFile(shallow, `${(await git(repo, "rev-parse", "HEAD")).trim()}\n`);
+    try {
+      await expect(prove({ dir: repo, base, out: out() }, harness().deps)).rejects.toThrow(`${base} and HEAD have no merge base; the clone is shallow: run \`klyro worker fetch\``);
+    } finally {
+      await unlink(shallow);
+    }
     expect(await status()).toBe("");
   });
 

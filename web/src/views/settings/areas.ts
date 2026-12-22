@@ -1,4 +1,5 @@
 import { SWITCHES } from "../../../../src/web/shared";
+import { SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help";
 
 /** The settings areas this page shows row by row, each with the catalogue keys (src/web/shared-settings-help.ts) it holds. */
 export const AREAS = [
@@ -11,6 +12,8 @@ export const AREAS = [
       "sessions.worker.small.model",
       "sessions.worker.small.effort",
       "sessions.agents",
+      ...(["manager", "worker", "triage"] as const).map((role) => `sessions.${role}.runtime`),
+      "inbox.blindPickRuntime",
     ],
   },
   { id: "tracks", label: "Tracks", keys: SWITCHES.map((name) => `track.${name}`) },
@@ -21,4 +24,22 @@ export type AreaId = (typeof AREAS)[number]["id"];
 /** The area a catalogue key belongs to, or undefined when no area on this page shows it. */
 export function areaOf(key: string): AreaId | undefined {
   return AREAS.find((area) => (area.keys as readonly string[]).includes(key))?.id;
+}
+
+/** A setting's own address, or All settings for a key with no row on this page. `scope` is the row's track ref or helper agent name. */
+export function settingHref(key: string, scope?: string): string {
+  if (areaOf(key) === undefined) return "/settings?section=advanced";
+  return `/settings?setting=${encodeURIComponent(key)}${scope === undefined ? "" : `&in=${encodeURIComponent(scope)}`}`;
+}
+
+/** The catalogue keys, in its order, whose key, title or help holds every word of the query. */
+export function searchSettings(query: string, help: SettingsHelp = SETTINGS_HELP): string[] {
+  const words = query.toLowerCase().split(/\s+/).filter((word) => word !== "");
+  if (words.length === 0) return [];
+  return Object.entries(help)
+    .filter(([key, { title, what, when }]) => {
+      const text = [key, title, what, when].join("\n").toLowerCase();
+      return words.every((word) => text.includes(word));
+    })
+    .map(([key]) => key);
 }
