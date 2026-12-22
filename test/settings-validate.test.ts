@@ -5,7 +5,7 @@ import { getConfigValue, parseConfig, setConfigValue } from "../src/config.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { settingsChange } from "../src/web/schemas.js";
 import { WEB_CONFIG_KEYS } from "../src/web/shared.js";
-import { invalid, invalidItem } from "../web/src/views/settings/validate.js";
+import { invalid, invalidItem, invalidList } from "../web/src/views/settings/validate.js";
 
 /** Whether the server stores the value: POST /api/settings checks the request, then the settings service runs setConfigValue. */
 function serverAccepts(key: string, value: string): boolean {
@@ -102,11 +102,11 @@ describe("the Safety section's checks", () => {
 
   it("limits a whole list as the server does", () => {
     const json = (length: number) => JSON.stringify(["x".repeat(length - 4)]);
-    expect(invalid("sessions.network.allow", json(4000))).toBeUndefined();
-    expect(invalid("sessions.network.allow", json(4001))).toBe("At most 4000 characters in all.");
+    expect(invalidList("sessions.network.allow", json(4000))).toBeUndefined();
+    expect(invalidList("sessions.network.allow", json(4001))).toBe("At most 4000 characters in all.");
     const entries = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => `d${i}`));
-    for (const n of [200, 201]) expect(invalid("sensitivePaths", entries(n)) === undefined, String(n)).toBe(stores("sensitivePaths", entries(n)));
-    expect(invalid("sensitivePaths", entries(201))).toBe("At most 200 entries.");
+    for (const n of [200, 201]) expect(invalidList("sensitivePaths", entries(n)) === undefined, String(n)).toBe(stores("sensitivePaths", entries(n)));
+    expect(invalidList("sensitivePaths", entries(201))).toBe("At most 200 entries.");
   });
 });
 

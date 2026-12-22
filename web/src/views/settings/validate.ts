@@ -1,16 +1,12 @@
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help.js";
 
-/** The settings edited as a list, whose value is the whole list as JSON. */
-const LISTS: ReadonlySet<string> = new Set(["sessions.sandbox.writable", "sessions.network.allow", "qualityGate.requiredScanners", "sensitivePaths", "github.acceptedBypass"]);
-
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /**
- * The message for a value the server would refuse, checked as src/config.ts checks it; undefined when it is fine.
+ * The message for a single value the server would refuse (a list's is invalidList's), checked as src/config.ts checks it; undefined when it is fine.
  * No JSX and no browser API, so test/settings-validate.test.ts checks it against the server's own setConfigValue.
  */
 export function invalid(setting: string, value: string): string | undefined {
-  if (LISTS.has(setting)) return invalidList(setting, value);
   // The server reads the value as JSON first, so 123 or true would not be stored as text.
   if (setting === "qualityGate.semgrepConfig" && (value === "" || jsonValue(value) !== undefined)) return "Must be one ruleset, such as p/default.";
   if (setting === "github.checksApp.id") return invalidAppId(value);
@@ -45,8 +41,8 @@ export function invalid(setting: string, value: string): string | undefined {
   return undefined;
 }
 
-/** The message for a whole list, as JSON; its items are checked as they are added (invalidItem). */
-function invalidList(setting: string, value: string): string | undefined {
+/** The message for a list setting's whole value, as JSON; its items are checked as they are added (invalidItem). */
+export function invalidList(setting: string, value: string): string | undefined {
   // POST /api/admin/sign and POST /api/admin/config take a value of at most 4000 characters (src/web/schemas-admin.ts).
   if (value.length > 4000) return "At most 4000 characters in all.";
   if (setting === "sensitivePaths" && (JSON.parse(value) as unknown[]).length > 200) return "At most 200 entries.";

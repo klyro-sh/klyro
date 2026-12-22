@@ -3,13 +3,9 @@ import { type ConfigField, configCommand } from "../../../../src/web/shared-admi
 import { useActions } from "../../action-dialog";
 import { ErrorState, ListField, LoadingState, Toggle } from "../../components";
 import type { ConfigSource } from "../Admin";
-import { confirmed, DraftRow, helpOf, invalid, optionText, type SettingResult, SettingRow, settingLabel, useDraft } from "./SettingRow";
-import { invalidItem } from "./validate";
-
-const GROUPS = [
-  { title: "Sandbox", keys: ["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow"] },
-  { title: "Before a merge", keys: ["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "github.acceptedBypass"] },
-] as const;
+import { SAFETY_GROUPS } from "./areas";
+import { confirmed, DraftRow, helpOf, optionText, type SettingResult, SettingRow, settingLabel, useDraft } from "./SettingRow";
+import { invalidItem, invalidList } from "./validate";
 
 /**
  * The settings that hold the sandbox and the merge checks. Each change asks the
@@ -34,7 +30,7 @@ export function Safety({ config }: { config: ConfigSource }) {
       {error !== undefined && <ErrorState title="Could not load the settings" message={error} />}
       {view === undefined && error === undefined && <LoadingState />}
       {view !== undefined &&
-        GROUPS.map(({ title, keys }) => (
+        SAFETY_GROUPS.map(({ title, keys }) => (
           <div key={title} className="setting-list">
             <h3>{title}</h3>
             {keys.map((key) => {
@@ -121,7 +117,7 @@ function ListRow({ field: { key, choices }, saved, fallback, result, save }: Row
   // ListField places the focus when the array changes, so it changes only with the draft.
   const items = useMemo(() => JSON.parse(draft) as string[], [draft]);
   const [saving, setSaving] = useState(false);
-  const error = invalid(key, draft);
+  const error = invalidList(key, draft);
   const onSave = async () => {
     if (!confirmed(key, draft)) return;
     setSaving(true);

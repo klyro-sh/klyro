@@ -1,6 +1,12 @@
 import { SWITCHES } from "../../../../src/web/shared";
 import { SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help";
 
+/** The Safety section's keys, in the groups it shows them in. */
+export const SAFETY_GROUPS = [
+  { title: "Sandbox", keys: ["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow"] },
+  { title: "Before a merge", keys: ["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "github.acceptedBypass"] },
+] as const;
+
 /** The settings areas this page shows row by row, each with the catalogue keys (src/web/shared-settings-help.ts) it holds. */
 export const AREAS = [
   { id: "general", label: "General", keys: ["maxWorkingSessions", "timeZone", "awayHours"] },
@@ -17,21 +23,7 @@ export const AREAS = [
     ],
   },
   { id: "tracks", label: "Tracks", keys: SWITCHES.map((name) => `track.${name}`) },
-  {
-    id: "safety",
-    label: "Safety",
-    keys: [
-      "sessions.sandbox.enabled",
-      "sessions.sandbox.whenUnavailable",
-      "sessions.sandbox.writable",
-      "sessions.network.allow",
-      "qualityGate.requiredScanners",
-      "qualityGate.semgrepConfig",
-      "github.checksApp.id",
-      "sensitivePaths",
-      "github.acceptedBypass",
-    ],
-  },
+  { id: "safety", label: "Safety", keys: SAFETY_GROUPS.flatMap((group): readonly string[] => group.keys) },
 ] as const satisfies ReadonlyArray<{ id: string; label: string; keys: readonly string[] }>;
 
 export type AreaId = (typeof AREAS)[number]["id"];
