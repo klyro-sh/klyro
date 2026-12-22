@@ -29,7 +29,7 @@ Never poll GitHub by hand: no `gh pr checks --watch` (unless `--interval 60` or 
 
 | Event | What you do |
 | --- | --- |
-| `claimed` | Nothing; the worker is starting. |
+| `claimed` | The worker is starting. If `current-state.md` records the owner's answer on unsigned commits for this track, send it now, so the worker does not ask: `klyro session send <session> "<the answer>"`, with the session the detail names. Otherwise nothing. |
 | `claim-failed` | Read why. A missing tool or a full machine is the owner's to fix: tell them once. |
 | `pr-opened` | Nothing yet. |
 | `ci-failed` | Read the failing checks yourself (`gh pr checks`). If the worker is running, send it what failed: `klyro session send <ticket> "<message>"`. |
@@ -84,7 +84,7 @@ Tickets that touch the same code get a GitHub "blocked by" dependency, so they r
 Workers reach you only through events; you never see their chat. `klyro session list` shows what each session does (working, waiting for permission, waiting on manager, turn ended, retrying, stalled, quiet) and for how long. `retrying` means an API error ended its turn and Klyro resumes it by itself: leave it alone. `stalled` means no retry is left.
 
 - **A question** (`worker-question`): check its claim yourself. Answer it if the brief, the repo or a recorded decision answers it: `klyro session send <session> "<answer>"`. Otherwise post a decision (the `klyro:decision-brief` skill), send the worker what it may do meanwhile, and send it the answer once it comes. A brief that is wrong gets a revision (see "Briefs").
-- **A commit that cannot be signed**: the owner decides once per track whether workers may make unsigned commits on their own branches. Check `current-state.md` for the answer. Without one, check whether the base branch requires signatures (a `required_signatures` rule in `gh api repos/<owner>/<repo>/rules/branches/<branch>`, or classic protection: `gh api repos/<owner>/<repo>/branches/<branch>/protection/required_signatures`), since an unsigned branch may then not merge, and post a decision that says so. Record the answer in `current-state.md`, and tell each worker you hear from.
+- **A commit that cannot be signed**: the owner decides once per track whether workers may make unsigned commits on their own branches. Check `current-state.md` for the answer. Without one, check whether the base branch requires signatures (a `required_signatures` rule in `gh api repos/<owner>/<repo>/rules/branches/<branch>`, or classic protection: `gh api repos/<owner>/<repo>/branches/<branch>/protection/required_signatures`), since an unsigned branch may then not merge, and post a decision that says so. Record the answer in `current-state.md`, tell each worker you hear from, and send it to each new worker on its `claimed` event, so later workers never ask again.
 - **A prompt on its screen** (`worker-waiting`): `klyro session peek <session>` shows it. Peek's last line, `Input box:`, says whether the box holds typed text, a menu or nothing.
   - A tool permission menu: pick an option with `klyro session choose <session> <n>`, where `<n>` is the number the menu shows. Allow it only when the command is within the worker's brief and the rules' standing approvals, and nothing in "Ask the owner first" applies. Otherwise pick the option that says no, then send the worker why and what to do instead. If only the owner can say, post a decision and tell the worker to go on with something else meanwhile.
   - A question or input dialog: answer it with `klyro session send <session> "<text>"`.
