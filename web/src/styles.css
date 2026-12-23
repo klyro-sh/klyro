@@ -132,7 +132,7 @@ details.card summary { cursor: pointer; }
 button.small-button { min-height: 0; font-size: var(--text-sm); padding: var(--space-1) var(--space-4); }
 dialog.dialog::backdrop { background: var(--backdrop); }
 .dialog { color: var(--text); width: min(46rem, calc(100% - 2rem)); max-height: 90vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-6) var(--space-7); }
-.dialog h2 { margin-top: 0; }
+.dialog h2 { margin-top: 0; overflow-wrap: anywhere; }
 .dialog-buttons { display: flex; gap: var(--space-4); justify-content: flex-end; margin-top: var(--space-5); }
 .screen { max-height: 24rem; overflow: auto; background: var(--bg); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-5); font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
 .attach { margin: var(--space-2) 0 0; }

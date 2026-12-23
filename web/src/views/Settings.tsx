@@ -6,6 +6,7 @@ import { useActions } from "../action-dialog";
 import { Badge, Card, EmptyState, ErrorState, LoadingState, type SelectOption, TextField, Toggle } from "../components";
 import { ago, api } from "../api";
 import { signChange } from "../signed-config";
+import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
 import { AdminSections, useConfig, useRemote } from "./Admin";
 import { Appearance } from "./Appearance";
@@ -462,12 +463,14 @@ function SwitchRow({ track, name, on, fallback, looser, apply }: { track: string
 
 function TrackCard({ track, switches, looser, defaults, open, apply }: { track: string; switches: SwitchValues; looser: readonly LooserGate[]; defaults: SwitchValues; open: boolean; apply: Apply }) {
   const floor = (value: string): SettingsChange => ({ kind: "switch", track, name: "readyFloor", value });
+  const name = useTrackNames().nameOf(track);
   return (
     <section aria-label={`Track ${track}`}>
       <Card className="setting-track">
         <details open={open}>
           <summary>
-            <strong>{track}</strong>
+            <strong title={track}>{name}</strong>
+            {name !== track && <span className="muted">{track}</span>}
             {switches.paused && <Badge tone="warn">paused</Badge>}
           </summary>
           {TOGGLES.map((group) => (

@@ -2,12 +2,14 @@ import type { ShippedView } from "../../../src/web/shared";
 import { api } from "../api";
 import { EmptyState, ErrorState, LoadingState } from "../components";
 import { RelatedBar } from "../related";
+import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
 import "./shipped.css";
 
 export function Shipped() {
   const polled = usePoll(() => api<ShippedView>("/api/shipped"), 60_000, { on: ["merged", "ticket-closed"] });
   const data = polled.data;
+  const { nameOf } = useTrackNames();
   return (
     <section className="view">
       <div className="view-head">
@@ -34,7 +36,9 @@ export function Shipped() {
                   {item.closed === true && item.title !== undefined && <span className="muted"> · {item.detail}</span>}
                   {item.pr !== undefined && <span className="muted"> · PR {item.pr}</span>}
                 </span>
-                <span className="shipped-track">{item.track}</span>
+                <span className="shipped-track" title={item.track}>
+                  {nameOf(item.track)}
+                </span>
                 <RelatedBar links={item.related} label={`Related to ${item.ticket ?? item.track}`} className="shipped-related" />
               </li>
             ))}

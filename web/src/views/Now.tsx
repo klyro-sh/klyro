@@ -6,6 +6,7 @@ import { ago, api } from "../api";
 import { Badge, type BadgeTone, EmptyState, ErrorState, LoadingState } from "../components";
 import { tabTitle } from "../places";
 import { RelatedBar } from "../related";
+import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
 import { AddTrack } from "./now/AddTrack";
 import { Jobs } from "./now/Jobs";
@@ -212,11 +213,12 @@ function Health({ item }: { item: HealthItem }) {
 }
 
 function Board({ board, sessions, now }: { board: TrackBoard; sessions: readonly SessionRow[]; now: number }) {
+  const { nameOf } = useTrackNames();
   return (
     <article className="now-board" aria-label={`Track ${board.ref}`}>
       <header className="now-board-head">
-        <a href={board.url} target="_blank" rel="noreferrer">
-          <strong>{board.ref}</strong> {board.title}
+        <a href={board.url} title={`${board.ref} ${board.title}`} target="_blank" rel="noreferrer">
+          <strong>{nameOf(board.ref)}</strong>
         </a>
         {board.paused && <Badge>paused</Badge>}
         {!board.fresh && board.error === undefined && <Badge tone="bad">rate limited; last good copy</Badge>}

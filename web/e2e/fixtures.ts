@@ -18,6 +18,7 @@ import type {
   SettingsView,
   ShippedView,
   TicketCard,
+  TrackNamesView,
   UpdatesView,
 } from "../../src/web/shared.ts";
 import type { ConfigView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
@@ -571,11 +572,20 @@ const configOnTailscale = {
   ],
 } satisfies ConfigView;
 
+/** The longest name allowed, 40 characters with no space to wrap at, and one derived from a long title. */
+const trackNames = {
+  names: [
+    { ref: TRACK, name: "PortalRedesignWithOneLongUnbrokenNameXYZ", set: true },
+    { ref: LONG_REF, name: "Make the settings page explain every sw…", set: false },
+  ],
+} satisfies TrackNamesView;
+
 /** Every GET a view makes on load, by pathname. */
 export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": identity,
   "/api/away": away,
   "/api/now": now,
+  "/api/tracks/names": trackNames,
   "/api/decisions": decisions,
   "/api/shipped": shipped,
   "/api/settings": settings,
