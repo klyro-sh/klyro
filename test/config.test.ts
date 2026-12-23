@@ -456,6 +456,9 @@ describe("config against the runtime catalog", () => {
     for (const name of READ_ONLY_HELPERS) {
       expect(() => setConfigValue(raw, `sessions.agentRuntimes.${name}`, "cc9")).toThrow(`sessions.agentRuntimes.${name}: unknown runtime "cc9"; configured runtimes: claude-code, cc2`);
     }
+    // A runtime that answers one-shot prompts only cannot hold a helper to its tools.
+    const pi = { runtimes: { pi: { kind: "local-pi", local: { server: "rec", model: "flint" } } } };
+    expect(() => setConfigValue(pi, key, "pi")).toThrow(`${key}: runtime pi cannot run a helper agent: it lacks tool-limits, file-deny-rules, pre-tool-hook`);
     expect(() => setConfigValue(raw, "sessions.agentRuntimes.klyro-editor", "cc2")).toThrow('"sessions.agentRuntimes.klyro-editor" is not a setting');
     expect(() => parseConfig({ ...raw, sessions: { agentRuntimes: { "klyro-editor": "cc2" } } })).toThrow("klyro-editor");
   });
