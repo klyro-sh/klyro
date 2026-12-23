@@ -135,10 +135,11 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   // No `*`: it needs no arguments, and `klyro track add|remove|set|name` stay denied.
   "klyro track list",
   // Read a change, its head's checks and the changes that close a ticket with
-  // the owner's token, which the sandbox hides, and open, edit and mark ready
-  // the worker's own change: `open`, `edit` and `ready` take the ticket and
-  // branch from the session's record and check the title, the body file and
-  // whose change it is themselves (src/sessions/own-change.ts).
+  // the owner's token, which the sandbox hides, and open, edit, mark ready,
+  // re-run the failed CI of and comment on the worker's own change: `open`,
+  // `edit`, `ready`, `rerun` and `comment` take the ticket and branch from the
+  // session's record and check the title, the body or comment file, the CI runs
+  // and whose change it is themselves (src/sessions/own-change.ts).
   // Each by name, so a later `klyro change` write stays sandboxed until it is listed.
   "klyro change view *",
   "klyro change checks *",
@@ -148,6 +149,10 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   // It takes no arguments, and a trailing ` *` matches the bare command too (src/runtimes/claude-code/settings.ts).
   // With the `*`, a call with an extra argument also reaches the command, which refuses it and says why.
   "klyro change ready *",
+  // It takes no arguments either, so the same holds.
+  "klyro change rerun *",
+  // It takes only `--body-file <file>`, which the ` *` lets through; the command checks the file itself.
+  "klyro change comment *",
   // The quality gate: the scanners read the worktree, and the reports set
   // commit statuses with the owner's GitHub token from the Keychain.
   "klyro check *",
