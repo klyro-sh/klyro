@@ -56,6 +56,7 @@ Defence: Klyro builds one runtime-neutral security policy per session ([`src/ses
 
 - **Accepted:** a `.env` file outside the worktree: "a `.env` file outside the worktree is refused by the guard (Bash and file tools) but not by the OS sandbox, so a script the worker writes could still read one" ([SPEC.md "Session sandbox"](../../SPEC.md#session-sandbox), "Not covered").
 - **Accepted:** the guard hooks fail open: "one that crashes or cannot start lets the tool call run, so the sandbox and deny rules are the boundary and the guard is a seatbelt" ([SPEC.md "Session sandbox"](../../SPEC.md#session-sandbox), "Not covered").
+- **Accepted:** the check before a helper runs on Codex tries reads and writes, and not the network: "The check does not try the network" ([SPEC.md "AI runtime"](../../SPEC.md#ai-runtime), "The check before each helper run"). The limit rests on Codex keeping to `network={enabled=false}`; the system paths a helper reads hold no network tool on every platform.
 - **Accepted:** the proxy checks host names only: "The proxy checks host names, not TLS content" ([SPEC.md "Session sandbox"](../../SPEC.md#session-sandbox), "Not covered").
 - **Accepted:** a diff that talks the AI review into a clean result: "A diff can still try to talk the reviewer into a clean result; the owner accepts the AI review as the repository's required approval" ([SPEC.md "Threat model"](../../SPEC.md#threat-model), "Klyro's own repository").
 

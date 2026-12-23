@@ -52,7 +52,9 @@ Klyro drops a pick when Codex reports that it used any tool.
 
 ## Let it run a helper
 
-`klyro config set sessions.agentRuntimes.klyro-code-reviewer cx` binds the code reviewer to the runtime `cx`, and the value `null` puts it back in its session. The other three are `klyro-brief-reviewer`, `klyro-premise-checker` and `klyro-security-reviewer`. Sessions started after the change run the helper with `klyro helper`. A helper that is not bound to `cx` never runs there. `sessions.agents.<name>` sets its model, any id your account can use; without it Codex uses its default.
+`klyro config set sessions.agentRuntimes.klyro-code-reviewer cx` binds the code reviewer to the runtime `cx`, and the value `null` puts it back in its session. The other three are `klyro-brief-reviewer`, `klyro-premise-checker` and `klyro-security-reviewer`. Sessions started after the change run the helper with `klyro helper`. A helper that is not bound to `cx` never runs there. Codex uses its own default model.
+
+To pick another one, add its id to `~/.config/klyro/config.json` as `sessions.agents.klyro-code-reviewer`; any id your account can use works. `klyro role set` and the Roles page do not take a Codex model yet (klyro-sh/klyro#542). Clear it with `klyro role set klyro-code-reviewer model default` before you unbind the helper: Claude Code does not know the model, so the change is refused while it is set.
 
 **What it reads goes to your Codex provider:** the prompt, and every file in the session's folder it opens, a `.env` file there included. Bind a helper only for code you can share with that provider.
 
@@ -77,13 +79,13 @@ Good to know:
 - **Not installed or signed out:** check `command` and the sign-in under the account that runs Klyro.
 - **Too old:** update Codex CLI. Version `0.147.0` is the oldest whose source has every option Klyro passes. An older one cannot turn off `view_image`, a tool that can send any picture on your disk to the provider.
 - **Doctor does not know the folder `CODEX_HOME` names, or refuses its value:** set it to a plain absolute path or unset it, then run `klyro install` in that shell.
-- **Isolation failed:** update Codex CLI. Until the check passes, go back to the earlier runtime for the blind pick, and set the `sessions.agentRuntimes` key of a bound helper to `null`.
+- **Isolation failed:** update Codex CLI. Until the check passes, go back to the earlier runtime for the blind pick, and unbind each helper as "Go back" says.
 - **Doctor warns about `CODEX_HOME`:** helpers use `~/.codex`. Run `codex login` without `CODEX_HOME` if there is no sign-in there.
 - **No pick on a decision:** Klyro drops an unfinished answer, one that used a tool, and one that names no offered option. Check that your account can use the model.
 
 ## Go back
 
-Restore the two `inbox` values you noted, or remove the keys if they were not there. Set each `sessions.agentRuntimes` key that names `cx` to `null`. Then remove the `cx` entry and run `klyro doctor`.
+Restore the two `inbox` values you noted, or remove the keys if they were not there. For each helper bound to `cx`, run `klyro role set <name> model default` if you gave it a Codex model, then `klyro config set sessions.agentRuntimes.<name> null`. Then remove the `cx` entry and run `klyro doctor`.
 
 ## How it is built
 

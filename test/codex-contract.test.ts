@@ -33,7 +33,7 @@ function world(): RuntimeWorld {
   });
   return {
     // The helper check's own temp folder is the one the case watches: a worker's sandbox refuses /tmp.
-    runtime: codexRuntime("cx", { command: "codex" }, tmpdir()),
+    runtime: codexRuntime("cx", { command: "codex" }, { tempRoot: tmpdir() }),
     id: "cx",
     promptOf: () => undefined,
     hooks: { samples: [], guardHooks: [], denied: () => undefined },

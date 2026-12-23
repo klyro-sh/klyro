@@ -1,6 +1,6 @@
 import { type KlyroConfig, type RuntimeEntry, runtimeEntries } from "../config.js";
 import { CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeRuntime, claudeCodeRuntime } from "./claude-code/index.js";
-import { CODEX_INHERITED_ENV_PREFIXES, type CodexRuntime, codexRuntime } from "./codex/index.js";
+import { CODEX_INHERITED_ENV_PREFIXES, type CodexDeps, type CodexRuntime, codexRuntime } from "./codex/index.js";
 import { boundHelperRuntimes, inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
 import { type LocalPiDeps, type LocalPiRuntime, localPiRuntime } from "./local-pi/index.js";
 import type { Env } from "../paths.js";
@@ -39,14 +39,14 @@ export type { DenyRule, RuntimeSecurity, SandboxPolicy, SecurityPolicy } from ".
 export type KnownRuntime = ClaudeCodeRuntime | CodexRuntime | LocalPiRuntime;
 
 /** What a caller may pass every constructor; a kind takes what it needs. */
-export type RuntimeDeps = LocalPiDeps;
+export type RuntimeDeps = LocalPiDeps & CodexDeps;
 
 /** Each runtime kind's constructor, keyed by kind, as `CODECS` keys ref codecs by provider (src/refs.ts). */
 export const RUNTIMES: {
   readonly [K in RuntimeKind]: (id: string, settings: Omit<Extract<RuntimeEntry, { kind: K }>, "kind">, deps?: RuntimeDeps) => Extract<KnownRuntime, { kind: K }>;
 } = {
   "claude-code": claudeCodeRuntime,
-  codex: (id, settings) => codexRuntime(id, settings),
+  codex: codexRuntime,
   "local-pi": localPiRuntime,
 };
 

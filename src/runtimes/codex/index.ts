@@ -36,12 +36,17 @@ function unsupported(): never {
   throw new Error(NO_SESSIONS);
 }
 
+/** What `codexRuntime` takes beside its settings. */
+export interface CodexDeps {
+  /** The temp folder the helper check tries, `HELPER_TEMP_ROOT` when unset. */
+  readonly tempRoot?: string | undefined;
+}
+
 /**
  * The `codex` runtime under `id`: a one-shot ask, a read-only helper run and
- * the probe. Every session member refuses. Only tests set `tempRoot`, the temp
- * folder of the helper check.
+ * the probe. Every session member refuses.
  */
-export function codexRuntime(id: string, { command }: CodexSettings, tempRoot?: string): CodexRuntime {
+export function codexRuntime(id: string, { command }: CodexSettings, { tempRoot }: CodexDeps = {}): CodexRuntime {
   return {
     id,
     kind: "codex",
@@ -83,7 +88,7 @@ async function codexIsolation(command: string, run: Runner, env: Env, paths: Kly
   return { status: "warn", detail: `${detail}, but Klyro does not know the folder CODEX_HOME names yet. Run \`klyro install\` in this shell, so its jobs get the variable and its sessions are denied the Codex sign-in file there` };
 }
 
-const HELPER_CHECK_FAILED = "Codex's permission profile for helpers did not pass Klyro's isolation check. Update Codex CLI, or unbind the helper: set its sessions.agentRuntimes key to null";
+const HELPER_CHECK_FAILED = "Codex's permission profile for helpers did not pass Klyro's isolation check. Update Codex CLI, or unbind the helper: clear its Codex model if it has one (klyro role set <name> model default), then set its sessions.agentRuntimes key to null";
 
 /** The check every helper run makes first, for doctor. */
 async function codexHelperIsolation(command: string, run: Runner, env: Env, paths: KlyroPaths, tempRoot?: string): Promise<AskIsolation> {
@@ -264,6 +269,8 @@ const helperEvent = z.object({
   }).optional(),
 });
 type HelperEvent = z.infer<typeof helperEvent>;
+/** An item with the event that reported it. */
+type HelperItem = NonNullable<HelperEvent["item"]> & { readonly event: string };
 
 const HELPER_ITEMS: ReadonlySet<string> = new Set(["agent_message", "reasoning", "error", "command_execution", "todo_list", "tool_call"]);
 /** The names a command runs under: current models call `exec`, which wraps the others. */
@@ -277,40 +284,57 @@ function forbiddenItem(item: NonNullable<HelperEvent["item"]>): string | undefin
   return `tool_call ${item.tool ?? "without a name"}`;
 }
 
+/** The items of one completed turn, in order and without warnings, or why there is none. */
+function turnItems(events: readonly HelperEvent[]): { readonly items: readonly HelperItem[] } | { readonly problem: string } {
+  const [thread, turn, ...rest] = events.filter((event) => event.type !== "error" && event.item?.type !== "error");
+  const end = rest.pop();
+  if (thread?.type !== "thread.started" || turn?.type !== "turn.started" || end?.type !== "turn.completed") return { problem: "the turn did not complete" };
+  const items: HelperItem[] = [];
+  for (const { type, item } of rest) {
+    if (item === undefined || !ITEM_EVENTS.has(type)) return { problem: `unexpected event ${type}` };
+    items.push({ ...item, event: type });
+  }
+  return { items };
+}
+
+/** Where the answer is: the one message marked `final_answer`, or where none is, the last one without a phase. */
+function answerIndex(items: readonly HelperItem[]): number | { readonly problem: string } {
+  const isMessage = (item: HelperItem) => item.event === "item.completed" && item.type === "agent_message";
+  const marked = items.filter((item) => isMessage(item) && item.phase === "final_answer");
+  if (marked.length > 1) return { problem: "it marked more than one message as final" };
+  const at = items.findLastIndex((item) => isMessage(item) && (marked.length === 1 ? item === marked[0] : !item.phase));
+  return at === -1 ? { problem: "it holds no final message" } : at;
+}
+
 /**
- * A helper's answer, from one completed turn that used nothing but commands.
- * It is the one message marked `final_answer`; where none is, the last one
- * without a phase, since a helper may say what it does between its commands.
+ * Whether a command or tool call starts after the answer. Codex reports some
+ * only once they end, so one first seen after the answer counts as started there.
  */
+function worksAfter(items: readonly HelperItem[], answer: number): boolean {
+  const seen = new Set(items.slice(0, answer).map((item) => item.id));
+  return items.slice(answer + 1).some((item) =>
+    (item.type === "command_execution" || item.type === "tool_call") && (item.event === "item.started" || item.id === undefined || !seen.has(item.id)));
+}
+
+/** A helper's answer, from one completed turn that used nothing but commands. It may say what it does between them. */
 function helperReply(stdout: string): AskResult {
   const failed = (reason: string): AskResult => ({ ok: false, error: `Codex gave no reply Klyro can use: ${reason}`.slice(0, 500) });
-  let all: HelperEvent[];
+  let events: HelperEvent[];
   try {
-    all = stdout.trim().split("\n").map((line) => helperEvent.parse(JSON.parse(line)));
+    events = stdout.trim().split("\n").map((line) => helperEvent.parse(JSON.parse(line)));
   } catch {
     return failed("its output could not be read");
   }
-  for (const { item } of all) {
+  // First, so a forbidden tool is named also when the turn then failed.
+  for (const { item } of events) {
     const forbidden = item === undefined ? undefined : forbiddenItem(item);
     if (forbidden !== undefined) return failed(`it used ${forbidden}, which a helper may not`);
   }
-  const events = all.filter((event) => event.type !== "error" && event.item?.type !== "error");
-  const items = events.slice(2, -1);
-  if (events[0]?.type !== "thread.started" || events[1]?.type !== "turn.started" || events.at(-1)?.type !== "turn.completed") return failed("the turn did not complete");
-  const other = items.find((event) => event.item === undefined || !ITEM_EVENTS.has(event.type));
-  if (other !== undefined) return failed(`unexpected event ${other.type}`);
-
-  const messages = items.filter((event) => event.type === "item.completed" && event.item?.type === "agent_message");
-  const marked = messages.filter((event) => event.item?.phase === "final_answer");
-  if (marked.length > 1) return failed("it marked more than one message as final");
-  const answer = marked[0] ?? messages.findLast((event) => !event.item?.phase);
-  if (answer === undefined) return failed("it holds no final message");
-  const at = items.indexOf(answer);
-  const seen = new Set(items.slice(0, at).map((event) => event.item?.id));
-  // Codex reports some tool calls only once they end, so one first seen after the answer counts as started there.
-  const later = items.slice(at + 1).find(({ type, item }) =>
-    (item?.type === "command_execution" || item?.type === "tool_call") && (type === "item.started" || item.id === undefined || !seen.has(item.id)));
-  if (later !== undefined) return failed("it went on working after its final message");
-  const text = answer.item?.text;
+  const turn = turnItems(events);
+  if ("problem" in turn) return failed(turn.problem);
+  const answer = answerIndex(turn.items);
+  if (typeof answer !== "number") return failed(answer.problem);
+  if (worksAfter(turn.items, answer)) return failed("it went on working after its final message");
+  const text = turn.items[answer]?.text;
   return text?.trim() ? { ok: true, reply: text } : failed("its final message is empty");
 }

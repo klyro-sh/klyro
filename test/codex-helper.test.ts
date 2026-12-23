@@ -14,7 +14,7 @@ import { fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 // A worker's sandbox refuses /tmp, so doctor's runtimes check another temp folder here; the default is pinned below.
 vi.mock("../src/runtimes/codex/index.js", async (original) => {
   const real = await original<typeof import("../src/runtimes/codex/index.js")>();
-  return { ...real, codexRuntime: (id: string, settings: { command: string }) => real.codexRuntime(id, settings, tmpdir()) };
+  return { ...real, codexRuntime: (id: string, settings: { command: string }) => real.codexRuntime(id, settings, { tempRoot: tmpdir() }) };
 });
 
 describe("the isolation check", () => {
