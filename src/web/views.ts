@@ -1,5 +1,3 @@
-import type { TrackJson } from "../github/ref-json.js";
-import { ticketFromParts } from "../github/refs.js";
 import { InvalidRequest } from "../refusal.js";
 import { stoppedOnLogin, workGoesOn } from "../pipeline/login-resume.js";
 import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
@@ -28,8 +26,8 @@ import { isUrgent } from "../tracker/marks.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
 import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameChange, sameTicket, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
 import { DEFAULT_SWITCHES, looserGates, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
-import { namedTracks } from "../tracks/names.js";
-import { type TrackService, type TrackView, trackKey as trackCacheKey } from "../tracks/service.js";
+import { keptTicketTitles, namedTracks } from "../tracks/names.js";
+import type { TrackService, TrackView } from "../tracks/service.js";
 import {
   activityText,
   duration,
@@ -466,12 +464,13 @@ export class WebViews {
     const cached = new Map<string, Promise<ReadonlyMap<string, string>>>();
     return Promise.all(
       rows.map(async (row) => {
-        const track = row.role === "worker" && row.track !== undefined ? trackKey(row.track) : undefined;
+        if (row.role !== "worker" || row.track === undefined) return row;
+        const track = trackKey(row.track);
         const ticket = trackKey(row.ref);
         if (track === undefined || ticket === undefined) return row;
         let title = this.boardTitle(track, ticket);
-        if (title === undefined) {
-          const titles = cached.get(track) ?? this.cachedTitles(track);
+        if (title === undefined && this.deps.cache !== undefined) {
+          const titles = cached.get(track) ?? keptTicketTitles(this.deps.cache, parseTicketRef(row.track));
           cached.set(track, titles);
           title = (await titles).get(ticket);
         }
@@ -488,21 +487,6 @@ export class WebViews {
       if (card !== undefined) return titleText(card.title);
     }
     return undefined;
-  }
-
-  /** A track's ticket titles in the read cache, by lowercase ref. A cache file is read with only a cast, so nothing in it is sure. */
-  private async cachedTitles(track: string): Promise<ReadonlyMap<string, string>> {
-    const titles = new Map<string, string>();
-    try {
-      const kept = await this.deps.cache?.peek<TrackJson>(trackCacheKey(parseTicketRef(track)));
-      for (const ticket of kept?.tickets ?? []) {
-        const title = titleText(ticket.title);
-        if (title !== undefined) titles.set(formatTicketRef(ticketFromParts(ticket.ref)).toLowerCase(), title);
-      }
-    } catch {
-      // A cache that cannot be read costs a title, never the answer.
-    }
-    return titles;
   }
 
   /** The sessions, and the records of the running ones whose turn ended on a login problem and that nothing resumed yet. */

@@ -1976,6 +1976,19 @@ describe("the Sessions page's titles and worker count", () => {
     expect(w.reads()).toBe(0);
   });
 
+  it("still answers for a worker on a Linear track, whose tickets the GitHub cache does not hold", async () => {
+    const w = await world({ cache: cacheOf(kept(ticket(5, "working"))).cache });
+    w.setSessions([session("w12", "worker", "linear:acme:o/r:APP-12", "running", "linear:acme:o/r:APP-1"), five("o/r#1")]);
+    expect(titles((await w.views.sessionRows()).rows)).toEqual({ w12: undefined, w5: "Ticket 5" });
+  });
+
+  it("loses only the title of a kept ticket that does not parse", async () => {
+    const good = kept(ticket(5, "working"));
+    const w = await world({ cache: cacheOf({ ...good, tickets: [null, { ref: { owner: "o" }, title: "No ref" }, { ref: 5, title: "x" }, ...good.tickets] }).cache });
+    w.setSessions([five("o/r#1")]);
+    expect(titles((await w.views.sessionRows()).rows)).toEqual({ w5: "Ticket 5" });
+  });
+
   it("gives no title to a worker with no track, a manager or the triage, and none on Now", async () => {
     const { cache } = cacheOf(kept(ticket(1, "working"), ticket(5, "working")));
     const w = await world({ cache });
