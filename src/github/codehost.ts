@@ -1,4 +1,4 @@
-import type { BranchProtection, ChangeChecks, ChangeEdit, ChangeRead, CiArtifact, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeChecks, ChangeEdit, ChangeRead, ChangeThreadsRead, CiArtifact, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import { readByProvider } from "../batch.js";
 import type { Runner } from "../exec.js";
 import { retryingOnce } from "../once.js";
@@ -24,6 +24,9 @@ import {
   readChangeChecks,
   readPull,
   readReviewSnapshot,
+  readReviewThreads,
+  replyToThreadOnce,
+  resolveThreadOnce,
   setCommitStatus,
   setPullBody,
   squashMerge,
@@ -136,6 +139,18 @@ export class GitHubCodeHost implements CodeHost {
 
   findingThreads(change: ChangeRef): Promise<FindingThreadsRead> {
     return fetchFindingThreads(this.client, change);
+  }
+
+  reviewThreads(change: ChangeRef): Promise<ChangeThreadsRead> {
+    return readReviewThreads(this.client, change);
+  }
+
+  replyToThreadOnce(change: ChangeRef, commentId: string, body: string): Promise<string | undefined> {
+    return replyToThreadOnce(this.client, change, commentId, body);
+  }
+
+  resolveThreadOnce(change: ChangeRef, threadId: string): Promise<void> {
+    return resolveThreadOnce(this.client, change, threadId);
   }
 
   commentOnChange(change: ChangeRef, body: string): Promise<void> {

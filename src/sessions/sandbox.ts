@@ -134,12 +134,14 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   // The track's switches are in Klyro's config folder, which the sandbox closes.
   // No `*`: it needs no arguments, and `klyro track add|remove|set|name` stay denied.
   "klyro track list",
-  // Read a change, its head's checks and the changes that close a ticket with
-  // the owner's token, which the sandbox hides, and open, edit, mark ready,
-  // re-run the failed CI of and comment on the worker's own change: `open`,
-  // `edit`, `ready`, `rerun` and `comment` take the ticket and branch from the
-  // session's record and check the title, the body or comment file, the CI runs
-  // and whose change it is themselves (src/sessions/own-change.ts).
+  // Read a change, its head's checks, the changes that close a ticket and a
+  // change's review threads with the owner's token, which the sandbox hides, and
+  // open, edit, mark ready, re-run the failed CI of, comment on, and reply in and
+  // resolve the review threads of the worker's own change: `open`, `edit`,
+  // `ready`, `rerun`, `comment`, `reply` and `resolve` take the ticket and branch
+  // from the session's record and check the title, the body or comment file, the
+  // CI runs, the thread and whose change it is themselves
+  // (src/sessions/own-change.ts).
   // Each by name, so a later `klyro change` write stays sandboxed until it is listed.
   "klyro change view *",
   "klyro change checks *",
@@ -153,6 +155,11 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   "klyro change rerun *",
   // It takes only `--body-file <file>`, which the ` *` lets through; the command checks the file itself.
   "klyro change comment *",
+  // Takes a ref, as the other reads do; it changes nothing, and marks and escapes the text it prints.
+  "klyro change threads *",
+  // Both take a thread's id, which must be one of the threads of the worker's own open change; `reply` checks its file as `comment` does.
+  "klyro change reply *",
+  "klyro change resolve *",
   // The quality gate: the scanners read the worktree, and the reports set
   // commit statuses with the owner's GitHub token from the Keychain.
   "klyro check *",
