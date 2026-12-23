@@ -59,6 +59,7 @@ describe("the versioned API", () => {
     // A body field with a default is optional for the client.
     expect((doc.components.schemas.AnswerRequest as { required: string[] }).required).not.toContain("note");
     expect(doc.paths["/events"]?.get.responses["200"].content["text/event-stream"]).toBeDefined();
+    expect(doc.paths["/shipped/details"]?.get).toMatchObject({ operationId: "getShippedDetails", "x-klyro-remote": "read" });
     expect(doc.paths["/settings/help"]?.get).toMatchObject({ operationId: "getSettingsHelp", "x-klyro-remote": "read" });
   });
 

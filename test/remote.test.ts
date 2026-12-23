@@ -68,6 +68,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
     views: {
       now: async () => ({ at: "2026-12-10T12:00:00.000Z", needsYou: [], tracks: [], sessions: [], health: [] }),
       shipped: async () => ({ days: [], timeZone: "UTC", total: 0 }),
+      shippedDetails: async (pr) => ({ pr: pr ?? "", track: "o/r#1", mergedAt: "2026-12-10T11:00:00.000Z" }),
       settings: settingsView,
       sessionRows: async () => ({ rows: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] }),
     },
@@ -197,6 +198,7 @@ describe("remote server: what each route does", () => {
     for (const path of ["now", "shipped", "settings", "updates", "decisions", "sessions", "openapi.json"]) {
       expect((await r.call(`/api/v1/${path}`)).status, path).toBe(200);
     }
+    expect((await r.call("/api/v1/shipped/details?pr=o/r%2310")).json()).toMatchObject({ pr: "o/r#10", track: "o/r#1" });
     expect((await r.call("/api/decisions")).json()).toMatchObject({ remote: true, passkey: false, decisions: [{ decision: { posted: { id: "cache" } } }] });
     expect((await r.call("/api/v1/sessions")).json().sessions[0].name).toBe("klyro-worker-x");
     expect((await r.call("/api/v1/updates/check", { body: {} })).status).toBe(403);

@@ -349,6 +349,15 @@ describe("remote.full on", () => {
     }
   });
 
+  it("answers a shipped item's details as it does with remote.full off", async () => {
+    for (const full of [false, true]) {
+      const r = await serve({ full });
+      // No merge is in the event log, so it is the views' own 404 and not the listener's 403.
+      const answer = await r.call("/api/v1/shipped/details?pr=o/r%2310");
+      expect([answer.status, answer.json().error]).toEqual([404, "no registered track merged this pull request"]);
+    }
+  });
+
   it("hands over exactly the 33 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }));

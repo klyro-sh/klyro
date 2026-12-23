@@ -403,6 +403,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
   const handlers: Handlers = {
     getNow: async ({ query }) => deps.views.now({ refresh: query.get("refresh") === "1" }),
     getShipped: async () => deps.views.shipped(),
+    getShippedDetails: async ({ query }) => deps.views.shippedDetails(query.get("pr")),
     getSettings: async () => deps.views.settings(),
     getSettingsHelp: async () => SETTINGS_HELP,
     getUpdates: updates !== undefined ? async () => updates.view() : none,

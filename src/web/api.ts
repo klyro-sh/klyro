@@ -28,6 +28,7 @@ import {
   settingsResult,
   settingsHelpSchema,
   settingsSchema,
+  shippedDetailsSchema,
   shippedSchema,
   signChallengeBody,
   signedInSchema,
@@ -131,6 +132,7 @@ const PHONE_SIGNED = "Refused over Tailscale unless `remote.full` is on. Then, o
 export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getNow", method: "GET", path: "/now", summary: "What needs the owner, the tracks' boards, sessions and health checks", query: { refresh: "1 reads GitHub and the setup checks again now" }, response: nowSchema, remote: "read" },
   { id: "getShipped", method: "GET", path: "/shipped", summary: "Tickets merged in the last 7 days, by day", response: shippedSchema, remote: "read" },
+  { id: "getShippedDetails", method: "GET", path: "/shipped/details", summary: "One merge in a registered track: what changed, its review, checks and size, and what it unblocked", query: { pr: "The merged PR as owner/repo#number; required" }, response: shippedDetailsSchema, remote: "read" },
   { id: "getSettings", method: "GET", path: "/settings", summary: "Settings, track switches and the recent changes", response: settingsSchema, remote: "read" },
   { id: "getSettingsHelp", method: "GET", path: "/settings/help", summary: "Help for every setting and track switch: what it does, its default, range, risk and when it takes effect", response: settingsHelpSchema, remote: "read" },
   { id: "getUpdates", method: "GET", path: "/updates", summary: "What an update would bring, and the last update's status", response: updatesSchema, remote: "read" },
