@@ -77,7 +77,11 @@ export function repoTrustQuestion(repo: string, track: string, now: number) {
   };
 }
 
-/** The reason the clerk withdraws an approval with once it is past its `expiresAt`. */
+/**
+ * The reason the clerk withdraws an approval with once it is past its
+ * `expiresAt`. It is stored in the decision and `onlyRanOut` compares it, so
+ * with another wording an approval withdrawn before counts as revoked.
+ */
 export function expiryReason(expiresAt: string): string {
   return `expired at ${expiresAt}`;
 }

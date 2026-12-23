@@ -478,8 +478,8 @@ class TrustWatch {
   private async underGate(use: StandingUse, track: string, real: string): Promise<boolean> {
     const { record, key, entry } = use;
     const ticket = formatTicketRef(use.ticket);
-    const event: NewEvent = { type: "gate-skipped", ticket, session: record.name, detail: folderTrustDetail({ session: record.name, folder: use.folder, ticket, repo: use.repo }) };
-    const item = { track, event: { ...event } };
+    const detail = folderTrustDetail({ session: record.name, folder: use.folder, ticket, repo: use.repo });
+    const item = { track, event: { type: "gate-skipped", ticket, session: record.name, detail } satisfies NewEvent };
     this.state.trust[key] = { at: this.now, session: record.name, startedAt: record.startedAt, sent: this.now, standing: FOLDER_TRUST_GATE };
     this.state.outbox.push(item);
     try {
