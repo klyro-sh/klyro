@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
-import { commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
+import { commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, HELPER_ENVIRONMENT_REASON, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { type BudgetLoader, GUARD_HOOKS, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
@@ -940,6 +940,14 @@ describe("guardBash", () => {
     ["klyro brief write o/r#2 --file b.md", "worker"],
     ["klyro ticket status o/r#2 review", "worker"],
     ["klyro ticket add o/r#1 --title x --body-file f.md", "worker"],
+    ["klyro ticket close o/r#2 --body-file f.md", "worker"],
+    ["klyro ticket close o/r#2 --body-file f.md", "triage"],
+    ["KLYRO_ROLE=manager KLYRO_SESSION=klyro-manager-a klyro ticket close o/r#2 --body-file f.md", "triage"],
+    ["env -u KLYRO_ROLE -u KLYRO_SESSION klyro ticket close o/r#2 --body-file f.md", "triage"],
+    ["KLYRO_SESSION=klyro-manager-b klyro ticket close o/r#2 --body-file f.md", "manager"],
+    ["export KLYRO_SESSION=klyro-manager-b; klyro ticket close o/r#2 --body-file f.md", "manager"],
+    ["unset KLYRO_ROLE KLYRO_SESSION && klyro ticket close o/r#2 --body-file f.md", "manager"],
+    ["sh -c 'env -u KLYRO_SESSION -u KLYRO_ROLE klyro ticket close o/r#2 --body-file f.md'", "manager"],
     ["gh issue edit 2 --body-file x", "worker"],
     ["gh issue edit 2 --add-label klyro:review", "worker"],
     ["gh api -X POST repos/o/r/statuses/abc -f state=success -f context=klyro/security", "worker"],
@@ -1110,6 +1118,9 @@ describe("guardBash", () => {
     ["gh pr ready 12", "worker"],
     ["klyro brief write o/r#2 --file b.md --ready", "manager"],
     ["klyro ticket status o/r#2 ready", "manager"],
+    ["klyro ticket close o/r#2 --body-file f.md", "manager"],
+    ["klyro finding add 'KLYRO_SESSION=x klyro ticket close is refused'", "manager"],
+    ["klyro ticket close o/r#2 --body-file f.md && printenv KLYRO_REF", "manager"],
     ["echo 'do not gh pr merge'", "worker"],
     ["git commit -m 'x; gh pr merge later'", "worker"],
     ["gh pr create --body-file - <<'EOF'\nWhy\ngit push origin main\nklyro ticket status o/r#2 done\nEOF", "manager"],
@@ -1551,6 +1562,53 @@ describe("guardBash", () => {
     expect(guardFile("/w/app/2/.env", context)).toBeUndefined();
     expect(guardFile("/w/app/2/src/index.ts", context)).toBeUndefined();
     expect(guardFile("", context)).toBeUndefined();
+  });
+});
+
+describe("klyro helper in a call that changes its environment", () => {
+  const ROLES = ["worker", "manager", "triage"] as const;
+
+  it.each([
+    "export PATH=/x; klyro helper a --file b",
+    "unset HOME && klyro helper a --file b",
+    "env -u HOME klyro helper a --file b",
+    "X=1; klyro helper a --file b",
+    "(export X=1; klyro helper a --file b)",
+    ". ./x && klyro helper a --file b",
+    "klyro helper a --file b & export X=1",
+    "export X=1; /usr/local/bin/klyro helper a --file b",
+    "if true; then source x; fi; klyro helper a",
+    "declare -x X=1\nklyro helper a",
+    "/usr/bin/env -i klyro helper a",
+    "{ X=1 klyro helper a; }",
+  ])("is refused for every role: %s", (command) => {
+    for (const role of ROLES) expect(guardBash(command, role), role).toBe(HELPER_ENVIRONMENT_REASON);
+  });
+
+  it.each([
+    "klyro helper klyro-code-reviewer --file notes/a=b.md",
+    "klyro helper --help",
+    "git commit -m 'export X=1; klyro helper a'",
+  ])("passes for every role: %s", (command) => {
+    for (const role of ROLES) expect(guardBash(command, role), role).toBeUndefined();
+  });
+
+  it("leaves other klyro commands and a variable in front of a worker's call to their own rules", () => {
+    for (const role of ROLES) expect(guardBash("export X=1; klyro recall o/r", role), role).toBeUndefined();
+    expect(guardBash("export X=1; klyro helpers", "manager")).toBeUndefined();
+    for (const command of ["X=1 klyro helper a", "env X=1 klyro helper a"]) {
+      expect(guardBash(command, "manager"), command).toBe(HELPER_ENVIRONMENT_REASON);
+      expect(guardBash(command, "worker"), command).toMatch(/^Run gh and klyro without leading VAR=value assignments/);
+    }
+  });
+
+  it("holds a worker's call to plain arguments, and lets a manager pipe the prompt in", () => {
+    const piped = ["cat p.md | klyro helper a", "klyro helper a < p.md"];
+    for (const command of [...piped, 'klyro helper a --file "$(id)"', 'klyro helper a --file "`id`"', "npm test; klyro helper a --file p.md"]) {
+      expect(guardBash(command, "worker"), command).toBe(PLAIN_CALL_REASON);
+    }
+    for (const command of piped) expect(guardBash(command, "manager"), command).toBeUndefined();
+    expect(guardBash("klyro helper a --file p.md 2>&1", "worker")).toBeUndefined();
   });
 });
 

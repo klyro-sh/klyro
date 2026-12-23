@@ -43,7 +43,7 @@ function raw(port: number, path: string, headers: Record<string, string>): Promi
 describe("inbox server", () => {
   it("serves the web app as localhost only, with a strict CSP", async () => {
     const { server, origin } = await serve();
-    for (const path of ["/now", "/decisions", "/shipped", "/settings", "/updates", "/inbox", "/memory", "/design"]) {
+    for (const path of ["/inbox", "/board", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design"]) {
       const page = await fetch(`${origin}${path}`);
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("/assets/app-1a2b.js");
@@ -54,7 +54,7 @@ describe("inbox server", () => {
     expect(script.headers.get("content-type")).toContain("text/javascript");
     expect(script.headers.get("cache-control")).toContain("immutable");
     expect((await fetch(`${origin}/favicon.svg`)).headers.get("content-type")).toBe("image/svg+xml");
-    expect((await raw(server.port, "/", { Host: `localhost:${server.port}` })).location).toBe("/now");
+    expect((await raw(server.port, "/", { Host: `localhost:${server.port}` })).location).toBe("/inbox");
     // Nothing outside the app's folder, and only the file types it builds.
     for (const path of ["/../secret.js", "/assets/..%2f..%2fsecret.js", "/assets/%2e%2e/%2e%2e/secret.js", "/..%2fsecret.js", "/assets/../../config.json", "/assets/%2e%2e/config.json", "/config.json", "/index.html.bak", "/elsewhere"]) {
       expect((await raw(server.port, path, { Host: `localhost:${server.port}` })).status).toBe(404);
@@ -65,6 +65,51 @@ describe("inbox server", () => {
     });
     // DNS rebinding: another name pointed at this machine.
     expect((await raw(server.port, "/inbox", { Host: `evil.example:${server.port}` })).status).toBe(421);
+  });
+
+  it("sends each old address to its new one, with its query", async () => {
+    const { server } = await serve();
+    expect(server.url).toBe(`http://localhost:${server.port}/inbox`);
+    const get = (path: string, host = "localhost") => raw(server.port, path, { Host: `${host}:${server.port}` });
+    for (const [from, to] of [
+      ["/", "/inbox"],
+      ["/decisions?id=a%26b", "/inbox?id=a%26b"],
+      ["/now", "/board"],
+      ["/improve?finding=N-1&tab=x", "/system?tab=improve&finding=N-1"],
+      ["/health", "/system?tab=health"],
+      ["/updates", "/system?tab=updates"],
+    ] as const) {
+      expect(await get(from), from).toEqual({ status: 302, location: to });
+    }
+    // From an address, straight to the new page on the name passkeys are bound to.
+    const local = `http://localhost:${server.port}`;
+    for (const host of ["127.0.0.1", "[::1]"]) {
+      expect(await get("/decisions?id=x", host)).toEqual({ status: 302, location: `${local}/inbox?id=x` });
+      expect(await get("/system?tab=updates", host)).toEqual({ status: 302, location: `${local}/system?tab=updates` });
+      expect(await get("/", host)).toEqual({ status: 302, location: `${local}/inbox` });
+    }
+    expect(await get("/decisions/")).toEqual({ status: 404 });
+    // The Host check comes before every redirect.
+    expect(await get("/decisions", "evil.example")).toEqual({ status: 421 });
+  });
+
+  it("never lets a query choose where a redirect goes", async () => {
+    const { server } = await serve();
+    for (const host of ["localhost", "127.0.0.1"]) {
+      const get = (path: string) => raw(server.port, path, { Host: `${host}:${server.port}` });
+      const base = host === "localhost" ? "" : `http://localhost:${server.port}`;
+      for (const [from, start] of [
+        ["/decisions?//evil.example", "/inbox?"],
+        ["/decisions?%0d%0aX:%20y", "/inbox?"],
+        ["/health?tab=//evil.example", "/system?tab=health"],
+      ] as const) {
+        const { status, location } = await get(from);
+        expect(status, from).toBe(302);
+        expect(location?.startsWith(base + start), `${from} to ${location}`).toBe(true);
+        expect(location).not.toMatch(/[\r\n]/);
+      }
+      expect((await get("//evil.example/decisions")).location ?? "").not.toContain("evil.example");
+    }
   });
 
   it("refuses API calls without its header, from other pages, without an origin, or not in JSON", async () => {
@@ -255,7 +300,7 @@ describe("held-finding questions on the page", () => {
 describe("web app API", () => {
   it("says how to build the app when it is missing", async () => {
     const { origin } = await serve({ ui: false });
-    const page = await fetch(`${origin}/now`);
+    const page = await fetch(`${origin}/board`);
     expect(page.status).toBe(503);
     expect(await page.text()).toContain("./zuke");
   });
@@ -263,11 +308,18 @@ describe("web app API", () => {
   it("shows now, shipped and settings, keeping a GitHub failure on the page", async () => {
     const { api, events } = await serve();
     await events.append(parseTicketRef("o/r#1"), [{ type: "merged", ticket: "o/r#2", pr: "o/r#9", detail: "o/r#9 merged; o/r#2 is done" }]);
+    await events.append(parseTicketRef("o/r#1"), [{ type: "ticket-closed", ticket: "o/r#3", session: "m1", detail: "closed as already fixed by m1: see src/a.ts" }]);
     const now = await api("/api/now");
     expect(now.status).toBe(200);
     expect(now.body).toMatchObject({ tracks: [{ ref: "o/r#1", error: "not signed in to GitHub" }], sessions: [] });
     expect(JSON.stringify(now.body.needsYou)).toContain("could not be read: not signed in to GitHub");
-    expect((await api("/api/shipped")).body).toMatchObject({ total: 1, timeZone: "UTC", days: [{ items: [{ ticket: "o/r#2", pr: "o/r#9" }] }] });
+    // A ticket closed as already fixed is listed with its reason, and is no merge.
+    const shipped = shippedSchema.parse((await api("/api/shipped")).body);
+    expect(shipped).toMatchObject({ total: 1, timeZone: "UTC" });
+    const items = shipped.days.flatMap((d) => d.items);
+    expect(items.find((i) => i.ticket === "o/r#2")).toMatchObject({ pr: "o/r#9" });
+    expect(items.find((i) => i.ticket === "o/r#2")).not.toHaveProperty("closed");
+    expect(items.find((i) => i.ticket === "o/r#3")).toMatchObject({ closed: true, detail: "closed as already fixed by m1: see src/a.ts" });
     const settings = await api("/api/settings");
     const { defaults } = settingsSchema.parse(settings.body);
     expect(settings.body).toMatchObject({ settings: { timeZone: "UTC", awayHours: null }, tracks: [{ ref: "o/r#1" }], log: [] });
@@ -550,6 +602,18 @@ describe("trust-folder decisions from the terminal", () => {
     await expect(klyro("decision", "acted", "finding-x-0123456789", "accept")).rejects.toThrow("only Klyro's clerk acts on it");
     await expect(klyro("decision", "withdraw", "finding-x-0123456789", "--reason", "x")).rejects.toThrow("only the owner on the Decisions page, or Klyro's clerk, withdraws it");
     const after = await store.get("finding-x-0123456789");
+    expect(after.acted).toBeUndefined();
+    expect(after.status).toBe("answered");
+  });
+
+  it("refuses to mark the question to close a finished track acted on or withdraw it", async () => {
+    const { klyro, store } = await cli();
+    await store.post(sampleDecision({ id: "close-track-1-x", session: "clerk", kind: "approval" }));
+    const chosen = (await store.get("close-track-1-x")).posted.options[0]?.id ?? "";
+    await store.answer("close-track-1-x", { chosen, by: "page" });
+    await expect(klyro("decision", "acted", "close-track-1-x", chosen)).rejects.toThrow("only Klyro's clerk acts on it");
+    await expect(klyro("decision", "withdraw", "close-track-1-x", "--reason", "x")).rejects.toThrow("only the owner on the Decisions page, or Klyro's clerk, withdraws it");
+    const after = await store.get("close-track-1-x");
     expect(after.acted).toBeUndefined();
     expect(after.status).toBe("answered");
   });

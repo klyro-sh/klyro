@@ -20,7 +20,7 @@ let nextId = 1;
 const CHOICES = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
 const ROLE = { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES } as const;
 const settingsView: SettingsView = {
-  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE, runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null } },
+  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE, runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null } },
   tracks: [],
   log: [],
   defaults: SETTINGS_DEFAULTS,
@@ -85,16 +85,17 @@ const changed = (what: string) => ({ type: "changed", what });
 
 describe("every view is live without a click", () => {
   const cases: ReadonlyArray<{ view: string; path: string; event: Record<string, unknown>; other: Record<string, unknown> }> = [
-    { view: "/decisions", path: "/api/decisions", event: { type: "decision" }, other: { type: "merged" } },
+    { view: "/inbox", path: "/api/decisions", event: { type: "decision" }, other: { type: "merged" } },
     { view: "/shipped", path: "/api/shipped", event: { type: "merged" }, other: { type: "decision" } },
+    { view: "/shipped", path: "/api/shipped", event: { type: "ticket-closed" }, other: { type: "decision" } },
     { view: "/settings", path: "/api/settings", event: changed("config"), other: { type: "merged" } },
     { view: "/settings", path: "/api/settings", event: changed("switches"), other: changed("tracks") },
     { view: "/settings", path: "/api/roles", event: changed("config"), other: changed("tracks") },
     { view: "/settings", path: "/api/admin/config", event: changed("config"), other: { type: "session" } },
     { view: "/settings", path: "/api/admin/remote", event: changed("config"), other: { type: "session" } },
-    { view: "/updates", path: "/api/updates", event: changed("updates"), other: { type: "decision" } },
-    { view: "/improve", path: "/api/improve", event: changed("improve"), other: changed("sessions") },
-    { view: "/now", path: "/api/away", event: changed("away"), other: { type: "merged" } },
+    { view: "/system?tab=updates", path: "/api/updates", event: changed("updates"), other: { type: "decision" } },
+    { view: "/system?tab=improve", path: "/api/improve", event: changed("improve"), other: changed("sessions") },
+    { view: "/board", path: "/api/away", event: changed("away"), other: { type: "merged" } },
   ];
 
   for (const c of cases) {
@@ -110,7 +111,7 @@ describe("every view is live without a click", () => {
   }
 
   it("Now reloads on any event", async () => {
-    await show("/now");
+    await show("/board");
     for (const event of [{ type: "decision" }, { type: "session" }, { type: "merged" }, changed("tracks"), changed("sessions")]) {
       const before = loads("/api/now");
       await send(event);
@@ -129,10 +130,10 @@ describe("every view is live without a click", () => {
   });
 
   const polled: ReadonlyArray<{ view: string; path: string; every: number; remote?: boolean }> = [
-    { view: "/now", path: "/api/now", every: 30_000 },
-    { view: "/health", path: "/api/health", every: 60_000 },
+    { view: "/board", path: "/api/now", every: 30_000 },
+    { view: "/system?tab=health", path: "/api/health", every: 60_000 },
     { view: "/sessions", path: "/api/sessions", every: 15_000, remote: true },
-    { view: "/decisions", path: "/api/away", every: 60_000 },
+    { view: "/inbox", path: "/api/away", every: 60_000 },
   ];
   for (const p of polled) {
     it(`${p.view} reads ${p.path} every ${p.every / 1000} s while the stream is open, pauses while the tab is hidden, and catches up as it shows`, async () => {
@@ -150,7 +151,7 @@ describe("every view is live without a click", () => {
   }
 
   it("does not poll a view the stream keeps current while the stream is open", async () => {
-    await show("/improve");
+    await show("/system?tab=improve");
     await tick(600_000);
     expect(loads("/api/improve")).toBe(1);
     // Nothing was missed, so showing the tab again reads nothing.
@@ -160,7 +161,7 @@ describe("every view is live without a click", () => {
   });
 
   it("puts off an event's reload while the tab is hidden, and runs it as the tab shows", async () => {
-    await show("/decisions");
+    await show("/inbox");
     hidden = true;
     await send({ type: "decision" });
     expect(loads("/api/decisions")).toBe(1);
@@ -194,7 +195,7 @@ describe("what the owner is doing is never clobbered", () => {
   });
 
   it("waits while a dialog is open, and reloads once it closes", async () => {
-    await show("/decisions");
+    await show("/inbox");
     const dialog = document.createElement("dialog");
     dialog.setAttribute("open", "");
     document.body.append(dialog);
@@ -207,7 +208,7 @@ describe("what the owner is doing is never clobbered", () => {
   });
 
   it("reloads once any dialog closes, not only the action dialog", async () => {
-    await show("/decisions");
+    await show("/inbox");
     const dialog = document.createElement("dialog");
     dialog.setAttribute("open", "");
     document.body.append(dialog);
@@ -225,7 +226,7 @@ describe("what the owner is doing is never clobbered", () => {
 
 describe("the live indicator", () => {
   it("says Live while the stream is open, with no Refresh button anywhere", async () => {
-    await show("/now");
+    await show("/board");
     expect(screen.getByText("Live")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
   });

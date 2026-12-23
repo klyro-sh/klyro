@@ -14,7 +14,7 @@ configure({ asyncUtilTimeout: 3_000 });
 const CODE = "ABCDE-FGHJK";
 const SIGNED_IN: IdentityView = { signIn: true, passkey: false, signedIn: true, recovery: "How to get back in." };
 const SIGN_IN_OFF: IdentityView = { ...SIGNED_IN, signIn: false, signedIn: false };
-const REMOTE: RemoteView = { enabled: false, login: "owner@example.com", localUrl: "http://localhost:6767/now", httpsPort: 8443, keys: [], passkey: { registered: false }, full: false };
+const REMOTE: RemoteView = { enabled: false, login: "owner@example.com", localUrl: "http://localhost:6767/inbox", httpsPort: 8443, keys: [], passkey: { registered: false }, full: false };
 const NOTICE = /you register one on the sign-in screen, with a code from klyro identity code\. Sign out.* leads there\./;
 
 let calls: Call[] = [];
@@ -58,7 +58,7 @@ const open = async (path: string, remote = false) => {
 
 const PAGES = [
   ["Settings, Access", "/settings?section=access"],
-  ["Decisions", "/decisions"],
+  ["Decisions", "/inbox"],
 ] as const;
 
 describe("with sign-in on and no passkey", () => {
@@ -71,7 +71,7 @@ describe("with sign-in on and no passkey", () => {
   });
 
   it("links from Decisions to Settings, Access, where Sign out is", async () => {
-    await open("/decisions");
+    await open("/inbox");
     expect(notices()[0]?.querySelector("a")?.getAttribute("href")).toBe("/settings?section=access");
     cleanup();
     await open("/settings?section=access");
@@ -100,7 +100,7 @@ describe("with sign-in off and no passkey", () => {
 describe("over Tailscale", () => {
   it("Decisions sends the typed enrollment code, and shows no notice", async () => {
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true };
-    await open("/decisions", true);
+    await open("/inbox", true);
     expect(notices()).toEqual([]);
     fireEvent.change(screen.getByRole("textbox", { name: "Enrollment code" }), { target: { value: CODE } });
     const button = registerButton();

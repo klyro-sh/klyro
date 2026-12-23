@@ -4,11 +4,12 @@ import { withoutFrontmatter } from "./agent-frontmatter.js";
 import type { KlyroConfig } from "./config.js";
 import type { Runner } from "./exec.js";
 import { type Env, resolvePaths } from "./paths.js";
-import { isInside } from "./plugin/helper-guard.js";
+import { isInside, isReallyInside } from "./paths-inside.js";
 import { Refusal } from "./refusal.js";
 import { additionsBlock, agentOverrides, type AgentFile, readAgents } from "./roles.js";
+import { DEFAULT_TEMP_ROOTS, safeCommand, safePath, sessionWritableRoots } from "./runtime-command.js";
 import { buildHelperPlugin, HELPER_PLUGIN_PREFIX, rolePluginRoot } from "./runtimes/claude-code/plugin.js";
-import { type AskResult, INHERITED_ENV_PREFIXES, type KnownRuntime, resolveRuntime, type RuntimeCapability } from "./runtimes/index.js";
+import { type AskResult, INHERITED_ENV_PREFIXES, type KnownRuntime, resolveRuntime, roleRuntime, type RuntimeCapability } from "./runtimes/index.js";
 import { SAFE_NAME } from "./sessions/activity.js";
 import type { SessionRecord } from "./sessions/registry.js";
 import { settingsFile } from "./sessions/sandbox.js";
@@ -46,6 +47,8 @@ export interface HelperDeps {
   readonly cwd: () => string;
   readonly sessions: { get(name: string): Promise<SessionRecord | undefined> };
   readonly signal: AbortSignal;
+  /** The temp folders a session can write; only tests set it. Defaults to `DEFAULT_TEMP_ROOTS`. */
+  readonly tempRoots?: readonly string[];
   /** Defaults to `resolveRuntime`. */
   readonly resolve?: (config: KlyroConfig, id: string) => KnownRuntime;
   /** Defaults to `buildHelperPlugin`. */
@@ -103,9 +106,7 @@ export async function callingSession(deps: Pick<HelperDeps, "env" | "sessions" |
   if (settings === undefined || !(await isFile(settings))) throw refuse(`the session ${session} has no settings file`);
   const sessionsDir = await realOrUndefined(join(deps.stateDir, "sessions"));
   if (sessionsDir === undefined || !isInside(sessionsDir, settings)) throw refuse(`the settings file of the session ${session} is outside Klyro's sessions folder`);
-  const folder = await realOrUndefined(record.cwd);
-  const here = await realOrUndefined(deps.cwd());
-  if (folder === undefined || here === undefined || !isInside(folder, here)) throw refuse(`this command does not run in the folder of the session ${session} (${record.cwd})`);
+  if (!(await isReallyInside(record.cwd, deps.cwd()))) throw refuse(`this command does not run in the folder of the session ${session} (${record.cwd})`);
   return { record, settingsFile: settings };
 }
 
@@ -128,6 +129,9 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
   const { prompt, helper: { agent, tools }, session: { record, settingsFile: settings } } = request;
   const name = agent.name;
   const refuse = (reason: string) => new Refusal(`${name} did not run: ${reason}`);
+  // Until klyro-sh/klyro#408 binds helpers to runtimes: a worker cannot send its folder's text to a provider the owner did not choose for it.
+  const own = roleRuntime(deps.config, record.role);
+  if (record.role === "worker" && request.runtime !== own) throw refuse(`a worker's helper runs only on its role's runtime, ${own}`);
   let runtime: KnownRuntime;
   try {
     runtime = (deps.resolve ?? resolveRuntime)(deps.config, request.runtime);
@@ -146,10 +150,12 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
 
   const override = (await agentOverrides(deps.config, deps.configDir, [agent])).get(name);
   const text = withoutFrontmatter(agent.text).trim();
+  const start = await commandToStart(deps, record, runtime, refuse);
   const helperPluginDir = await helperPlugin(deps, refuse);
   // The last await before the start: a signal that came during the checks starts nothing.
   deps.signal.throwIfAborted();
   return runtime.runHelper(deps.run, {
+    command: start.file,
     system: override?.additions !== undefined ? `${text}\n\n${additionsBlock(name, override.additions)}` : text,
     prompt,
     model: override?.model ?? agent.model ?? null,
@@ -157,10 +163,29 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
     settingsFile: settings,
     pluginDir: helperPluginDir,
     cwd: record.cwd,
-    env: helperEnv(deps, record),
+    env: helperEnv(deps, record, start.path),
     timeoutMs: HELPER_TIMEOUT_MS,
     signal: deps.signal,
   });
+}
+
+/** The runtime's program and the `PATH` it gets, neither of them in a folder a session can write. */
+async function commandToStart(deps: HelperDeps, record: SessionRecord, runtime: KnownRuntime, refuse: (reason: string) => Refusal): Promise<{ readonly file: string; readonly path: string }> {
+  const roots = await sessionWritableRoots({
+    cwd: record.cwd,
+    stateDir: deps.stateDir,
+    home: deps.home,
+    tempRoots: deps.tempRoots ?? DEFAULT_TEMP_ROOTS,
+    writable: deps.config.sessions.sandbox.writable,
+  });
+  const path = await safePath(deps.env.PATH, roots);
+  // An empty PATH means the current folder to some programs, and that is the session's own. Named with the
+  // command's own problem, so the owner fixes both at once.
+  const noPath = path === "" ? ["PATH names no folder outside the ones a session can write; add one"] : [];
+  const found = await safeCommand(runtime.command, path, roots, runtime.id);
+  if ("reason" in found) throw refuse([found.reason, ...noPath].join(". Also, "));
+  if (noPath[0] !== undefined) throw refuse(noPath[0]);
+  return { file: found.file, path };
 }
 
 /** The helper's tools, or why it may not run as its own process. */
@@ -188,22 +213,27 @@ async function helperPlugin(deps: HelperDeps, refuse: (reason: string) => Refusa
  * Variables that would change the helper, its hook or where they read Klyro's
  * state; each one Klyro needs is set again. The hook starts through a shell,
  * so the ones that make a shell run a file or a function first, or read a
- * command another way, go too.
+ * command another way, go too. So do the ones that load code into Node or Bun,
+ * git's own, which can name a program or a repository, and ripgrep's config
+ * file, which can name a program that Grep would run on each file.
  */
 const DROPPED: ReadonlySet<string> = new Set([
-  "COMPOSE_PROJECT_NAME", "TMPDIR", "NODE_OPTIONS", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
-  "BASH_ENV", "ENV", "ZDOTDIR", "SHELLOPTS", "BASHOPTS", "CDPATH", "IFS",
+  "COMPOSE_PROJECT_NAME", "TMPDIR", "NODE_OPTIONS", "NODE_PATH", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
+  "BASH_ENV", "ENV", "ZDOTDIR", "SHELLOPTS", "BASHOPTS", "CDPATH", "IFS", "RIPGREP_CONFIG_PATH",
 ]);
-const DROPPED_PREFIXES: readonly string[] = [...INHERITED_ENV_PREFIXES, "KLYRO_", "LD_", "DYLD_", "BASH_FUNC_"];
+const DROPPED_PREFIXES: readonly string[] = [...INHERITED_ENV_PREFIXES, "KLYRO_", "LD_", "DYLD_", "BASH_FUNC_", "GIT_", "BUN_"];
 
-/** The caller's environment without what could steer the helper, and the session's own variables from its record. */
-function helperEnv(deps: HelperDeps, record: SessionRecord): Record<string, string> {
+/** The caller's environment without what could steer the helper, the filtered `path`, and the session's own variables from its record. */
+function helperEnv(deps: HelperDeps, record: SessionRecord, path: string): Record<string, string> {
   const kept: Record<string, string> = {};
   for (const [key, value] of Object.entries(deps.env)) {
     if (value !== undefined && !DROPPED.has(key) && !DROPPED_PREFIXES.some((prefix) => key.startsWith(prefix))) kept[key] = value;
   }
   return {
     ...kept,
+    PATH: path,
+    // As noRepoEnv does: git finds no repository, so it never reads the worktree's config, which can name a program.
+    GIT_DIR: "/dev/null",
     HOME: deps.home,
     KLYRO_SESSION: record.name,
     KLYRO_ROLE: record.role,

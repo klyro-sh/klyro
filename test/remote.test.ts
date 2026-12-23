@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import { checkSignedAnswer, PasskeyStore, Signer } from "../src/decisions/passke
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
+import { IdentityStore } from "../src/identity/store.js";
 import { RemoteAccess, type RemoteSettings } from "../src/remote/access.js";
 import type { ServeRecord } from "../src/remote/serve.js";
 import { isTailnetAddress, type Peer, Tailscale } from "../src/remote/tailscale.js";
@@ -55,7 +56,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
   const settings = new SettingsService({ configFile, registry, logFile: join(dir, "settings.log"), clock });
   const CHOICES = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
   const ROLE = { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES } as const;
-  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE, runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null } },
+  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE, runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null } },
     tracks: [],
     log: await settings.recent(),
     defaults: { config: Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, "null"])) as Record<(typeof WEB_CONFIG_KEYS)[number], string>, switches: DEFAULT_SWITCHES },
@@ -129,36 +130,36 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
 describe("remote server: who gets in", () => {
   it("lets in only the owner's login, from a tailnet address, through tailscale serve", async () => {
     const r = await remote();
-    expect((await r.call("/decisions")).body).toBe("<!doctype html>app");
-    expect((await r.call("/decisions", { headers: { "X-Forwarded-For": undefined } })).status).toBe(403);
-    expect((await r.call("/decisions", { headers: { "X-Forwarded-For": "192.168.1.4" } })).status).toBe(403);
-    expect((await r.call("/decisions", { headers: { "Tailscale-User-Login": undefined } })).status).toBe(403);
-    expect((await r.call("/decisions", { headers: { "Tailscale-User-Login": "someone@else.com" } })).status).toBe(403);
+    expect((await r.call("/inbox")).body).toBe("<!doctype html>app");
+    expect((await r.call("/inbox", { headers: { "X-Forwarded-For": undefined } })).status).toBe(403);
+    expect((await r.call("/inbox", { headers: { "X-Forwarded-For": "192.168.1.4" } })).status).toBe(403);
+    expect((await r.call("/inbox", { headers: { "Tailscale-User-Login": undefined } })).status).toBe(403);
+    expect((await r.call("/inbox", { headers: { "Tailscale-User-Login": "someone@else.com" } })).status).toBe(403);
     // tailscale serve sets the last address; anything a device sent in front of it is not believed.
-    expect((await r.call("/decisions", { headers: { "X-Forwarded-For": `${DEVICE}, 192.168.1.4` } })).status).toBe(403);
-    expect((await r.call("/decisions", { headers: { "X-Forwarded-For": `192.168.1.4, ${DEVICE}` } })).status).toBe(200);
+    expect((await r.call("/inbox", { headers: { "X-Forwarded-For": `${DEVICE}, 192.168.1.4` } })).status).toBe(403);
+    expect((await r.call("/inbox", { headers: { "X-Forwarded-For": `192.168.1.4, ${DEVICE}` } })).status).toBe(200);
     // One whois per address while the answer is fresh.
     expect(r.whois).toEqual([DEVICE]);
   });
 
   it("refuses another login or a tagged node by whois, and never caches a refusal", async () => {
-    const other = await (await remote({ login: "someone@else.com", tagged: false })).call("/decisions");
-    const tagged = await (await remote({ login: "owner@example.com", tagged: true })).call("/decisions");
+    const other = await (await remote({ login: "someone@else.com", tagged: false })).call("/inbox");
+    const tagged = await (await remote({ login: "owner@example.com", tagged: true })).call("/inbox");
     expect([other.status, tagged.status]).toEqual([403, 403]);
     // One answer for every refusal: whois tells an outsider nothing.
     expect(tagged.body).toBe(other.body);
     const failing = await remote(async () => {
       throw new Error("timeout");
     });
-    expect((await failing.call("/decisions")).status).toBe(403);
-    await failing.call("/decisions");
+    expect((await failing.call("/inbox")).status).toBe(403);
+    await failing.call("/inbox");
     expect(failing.whois.length).toBe(2);
   });
 
   it("answers only as this machine's ts.net name, to its own https page, with the X-Klyro header", async () => {
     const r = await remote();
-    expect((await r.call("/decisions", { headers: { Host: `evil.example:8443` } })).status).toBe(421);
-    expect((await r.call("/decisions", { headers: { Host: `127.0.0.1:${r.server.port}`, "X-Forwarded-Host": `${HOST}:8443` } })).status).toBe(200);
+    expect((await r.call("/inbox", { headers: { Host: `evil.example:8443` } })).status).toBe(421);
+    expect((await r.call("/inbox", { headers: { Host: `127.0.0.1:${r.server.port}`, "X-Forwarded-Host": `${HOST}:8443` } })).status).toBe(200);
     // A page that rebinds its own name to 127.0.0.1 can set every other header, but not Host.
     expect((await r.call("/api/v1/decisions", { headers: { Host: `evil.example:${r.server.port}`, "X-Forwarded-Host": `${HOST}:8443` } })).status).toBe(421);
     expect((await r.call("/api/v1/decisions", { headers: { Host: `localhost:${r.server.port}`, "X-Forwarded-Host": `${HOST}:8443` } })).status).toBe(421);
@@ -166,7 +167,7 @@ describe("remote server: who gets in", () => {
     expect((await r.call("/api/v1/decisions", { headers: { Origin: `http://${HOST}:8443` } })).status).toBe(403);
     expect((await r.call("/api/v1/decisions", { headers: { "X-Klyro": undefined } })).status).toBe(403);
     expect((await r.call("/api/v1/settings", { body: { kind: "config", key: "timeZone", value: "UTC" }, headers: { Origin: undefined } })).status).toBe(403);
-    expect(r.server.url).toBe(`${ORIGIN}/decisions`);
+    expect(r.server.url).toBe(`${ORIGIN}/inbox`);
   });
 
   it("shares one whois between requests that arrive together, and never sends error details off Klyro's machine", async () => {
@@ -176,7 +177,7 @@ describe("remote server: who gets in", () => {
       await gate;
       return { login: "owner@example.com", tagged: false };
     });
-    const burst = Promise.all(["/decisions", "/api/sessions", "/api/decisions", "/sessions"].map((p) => r.call(p)));
+    const burst = Promise.all(["/inbox", "/api/sessions", "/api/decisions", "/sessions"].map((p) => r.call(p)));
     await new Promise((resolve) => setImmediate(resolve));
     release?.();
     expect((await burst).map((x) => x.status)).toEqual([200, 200, 200, 200]);
@@ -488,7 +489,7 @@ describe("RemoteAccess", () => {
       start: async (r, login) => {
         const id = `${login}:${r.port}:${r.backend}`;
         started.push(id);
-        return { port: 6780, address: "127.0.0.1", url: `https://${r.host}:${r.port}/decisions`, close: async () => void closed.push(id) };
+        return { port: 6780, address: "127.0.0.1", url: `https://${r.host}:${r.port}/inbox`, close: async () => void closed.push(id) };
       },
       log: (l) => log.push(l),
     });
@@ -520,7 +521,7 @@ describe("RemoteAccess", () => {
       record: async () => rec(8443),
       start: async (r, _login, full) => {
         started.push(full);
-        return { port: 6780, address: "127.0.0.1", url: `https://${r.host}:${r.port}/decisions`, close: async () => void closed++ };
+        return { port: 6780, address: "127.0.0.1", url: `https://${r.host}:${r.port}/inbox`, close: async () => void closed++ };
       },
       log: () => {},
     });
@@ -555,8 +556,10 @@ describe("klyro remote", () => {
       return undefined;
     });
     let out = "";
+    let failed = false;
     const run = async (...args: string[]) => {
       out = "";
+      failed = false;
       await buildProgram({
         env: options.env ?? {},
         isTerminal: () => options.terminal ?? true,
@@ -566,14 +569,16 @@ describe("klyro remote", () => {
         out: (t) => {
           out += t;
         },
-        fail: () => {},
+        fail: () => {
+          failed = true;
+        },
         interactive: async () => 0,
         stdin: async () => "",
       }).parseAsync(["node", "klyro", ...args]);
       return out;
     };
     const changes = () => runner.calls.filter((c) => c.args[0] === "serve" && c.args[1] !== "status").map((c) => c.args.join(" "));
-    return { run, paths, changes };
+    return { run, paths, changes, failed: () => failed };
   }
 
   const owners = { TCP: { "443": { HTTPS: true } }, Web: { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } };
@@ -588,6 +593,8 @@ describe("klyro remote", () => {
     const kk = await cli(() => (reads++ === 0 ? owners : withKlyro(owners as never)));
     const out = await kk.run("remote", "setup");
     expect(out).toContain(`https://${HOST}:8443 → http://127.0.0.1:6780`);
+    expect(out).toContain(`open https://${HOST}:8443/inbox on a device signed in to Tailscale`);
+    expect(await kk.run("remote", "enroll")).toContain(`Open https://${HOST}:8443/inbox on your device within 10 minutes`);
     expect(kk.changes()).toEqual(["serve --bg --https=8443 http://127.0.0.1:6780"]);
     expect(JSON.parse(await readFile(join(kk.paths.stateDir, "remote-serve.json"), "utf8"))).toMatchObject({ host: HOST, port: 8443, adopted: false });
     expect(JSON.parse(await readFile(kk.paths.configFile, "utf8")).remote).toMatchObject({ enabled: true, login: "owner@example.com" });
@@ -637,6 +644,80 @@ describe("klyro remote", () => {
     await mkdir(owner.paths.stateDir, { recursive: true });
     await writeFile(join(owner.paths.stateDir, "remote-serve.json"), await readFile(join(setup.paths.stateDir, "remote-serve.json"), "utf8"));
     expect(await owner.run("remote", "enroll")).toMatch(/Code: [A-Z2-9]{5}-[A-Z2-9]{5}/);
+  });
+
+  it.each([{ KLYRO_ROLE: "" }, { KLYRO_SESSION: "" }, { KLYRO_ROLE: "manager" }])("makes no enrollment code with %o set, though remote access is on", async (env: Record<string, string>) => {
+    const k = await cli(() => withKlyro({ TCP: {}, Web: {} }), { env });
+    await k.run("remote", "setup", "--https-port", "8443");
+    await expect(k.run("remote", "enroll")).rejects.toThrow("run `klyro remote enroll` yourself, in a terminal");
+    await expect(stat(join(k.paths.stateDir, "remote-enroll.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  /** Two remote keys; with `identity`, each has a sign-in device and its session, as has the localhost page. */
+  async function keysWorld(options: { identity?: boolean } = {}) {
+    const k = await cli(() => ({}));
+    const clock = new FakeClock();
+    const origin = `https://${HOST}:8443`;
+    const passkeys = new PasskeyStore(join(k.paths.stateDir, "passkey.json"));
+    const signer = new Signer({ passkeys, clock, origin: "http://localhost:6767" });
+    await signer.register(new SoftAuthenticator("http://localhost:6767").register(await signer.registrationOptions()) as never);
+    const local = await passkeys.read();
+    if (local === undefined) throw new Error("no passkey");
+    const keys = new RemoteKeyStore(join(k.paths.stateDir, "remote-keys.json"), clock);
+    for (const label of ["phone", "tablet"]) {
+      await keys.add({ kind: "webauthn", id: `${label}-key-123456`, publicKey: local.publicKey, counter: 0, rpId: HOST, origin, label, registeredAt: new Date(0).toISOString() });
+    }
+    const identity = new IdentityStore(k.paths.stateDir, clock);
+    const signIn = async (kind: "local-browser" | "remote-browser", credentialId: string) =>
+      (await identity.startSession((await identity.addDevice({ kind, label: credentialId, credentialId, publicKey: local.publicKey })).id, origin)).token;
+    const tokens =
+      options.identity === false
+        ? undefined
+        : { phone: await signIn("remote-browser", "phone-key-123456"), tablet: await signIn("remote-browser", "tablet-key-123456"), page: await signIn("local-browser", local.id) };
+    return { ...k, keys, identity, origin, tokens, localId: local.id, devicesFile: join(k.paths.stateDir, "identity", "devices.json") };
+  }
+
+  it("removes a key's sign-in device and session with it, and leaves every other device's", async () => {
+    const w = await keysWorld();
+    expect(await w.run("remote", "keys", "remove", "phone-")).toBe("Removed phone (phone-key-12).\n");
+    expect(w.failed()).toBe(false);
+    expect((await w.keys.list()).map((k) => k.label)).toEqual(["tablet"]);
+    expect((await w.identity.devices()).map((d) => d.credentialId)).toEqual(["tablet-key-123456", w.localId]);
+    expect(await w.identity.check(w.tokens?.phone ?? "", w.origin)).toBeUndefined();
+    expect(await w.identity.check(w.tokens?.tablet ?? "", w.origin)).toBeDefined();
+    expect(await w.identity.check(w.tokens?.page ?? "", w.origin)).toBeDefined();
+    expect(JSON.parse(await readFile(join(w.paths.stateDir, "identity", "sessions.json"), "utf8")).sessions).toHaveLength(2);
+  });
+
+  it("removes the key, fails and names the way out when its device cannot be removed", async () => {
+    const w = await keysWorld();
+    await writeFile(w.devicesFile, "{");
+    const out = await w.run("remote", "keys", "remove", "phone-key-123456");
+    expect(out).toMatch(/^Removed phone \(phone-key-12\)\.\n.*a sign-in file does not parse.*sign-in may remain.*`klyro identity reset`/);
+    expect(out).not.toContain(w.paths.stateDir);
+    expect(w.failed()).toBe(true);
+    expect((await w.keys.list()).map((k) => k.label)).toEqual(["tablet"]);
+    expect(await readFile(w.devicesFile, "utf8")).toBe("{");
+  });
+
+  it("names the cause, without a path, when a sign-in file cannot be read at all", async () => {
+    const w = await keysWorld();
+    // A folder where the sessions file should be: reading it fails with EISDIR.
+    const sessions = join(w.paths.stateDir, "identity", "sessions.json");
+    await rm(sessions);
+    await mkdir(sessions);
+    const out = await w.run("remote", "keys", "remove", "phone-key-123456");
+    expect(out).toMatch(/\(EISDIR\).*sign-in may remain.*`klyro identity reset`/);
+    expect(out).not.toContain(w.paths.stateDir);
+    expect(w.failed()).toBe(true);
+    expect((await w.keys.list()).map((k) => k.label)).toEqual(["tablet"]);
+  });
+
+  it("makes no identity folder where none was", async () => {
+    const w = await keysWorld({ identity: false });
+    expect(await w.run("remote", "keys", "remove", "phone-key-123456")).toBe("Removed phone (phone-key-12).\n");
+    expect(w.failed()).toBe(false);
+    await expect(stat(join(w.paths.stateDir, "identity"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 

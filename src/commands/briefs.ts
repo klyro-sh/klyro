@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { Command } from "commander";
 import { AWAY_ASK_REASON, wasSentByKlyro } from "../away.js";
 import { systemClock } from "../clock.js";
+import { INBOX_ASK_REASON } from "../plugin/chat-question.js";
 import { runActivityHook } from "../plugin/activity-hook.js";
 import { carryOnLauncher, resumeWaitLauncher, runStopFailureHook } from "../plugin/stop-failure-hook.js";
 import { compactWaitPending, deleteWait, isCompactPrompt, updateWait, waitLock } from "../sessions/wait.js";
@@ -10,6 +11,7 @@ import { clearFailures } from "../sessions/failures.js";
 import { awayMode, type ContextDeps, createTrackService, sessionRegistry } from "../context.js";
 import { sessionStartContext } from "../plugin/hooks.js";
 import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
+import { prepareShell } from "../runtimes/claude-code/shell.js";
 import type { HookEvent } from "../runtimes/types.js";
 import { GUARD_HOOKS, runGuardHook } from "../plugin/guard-hook.js";
 import { formatTicketRef, parseTicketRef, ticketPathSegments } from "../refs.js";
@@ -241,6 +243,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .action(async () => {
       const input = hookEvent("session-start", "start", await io.stdin());
       if (input === undefined) return;
+      if (deps.env.KLYRO_SESSION) await prepareShell(deps.env);
       await note(input, "start", input.source !== undefined ? { source: input.source } : {});
       // Started or cleared, the session no longer has the work its run of API errors was about.
       if ((input.source === "startup" || input.source === "clear") && deps.env.KLYRO_SESSION) {
@@ -279,17 +282,17 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
 
   hook
     .command("ask")
-    .description("PreToolUse for AskUserQuestion: a worker asks its manager instead; others are refused while the owner is away")
+    .description("PreToolUse for AskUserQuestion: refused: a worker asks its manager, any other session the decision inbox")
     .action(async () => {
       const input = hookEvent("ask", "tool-call", await io.stdin());
       if (input === undefined) return;
       const deny = (reason: string) => print(CLAUDE_CODE_HOOKS.reply("ask", { kind: "deny", reason }));
       // The owner never answers a worker in its own chat: the manager does.
       if (deps.env.KLYRO_ROLE === "worker") return deny(WORKER_ASK_REASON);
-      const state = await awayMode(deps).state();
-      if (state.away) return deny(AWAY_ASK_REASON);
-      // The question now waits on screen; the portal shows it until the transcript moves on.
-      await note(input, "ask", { message: input.tool === "ask-user" ? input.question : "" });
+      const state = await awayMode(deps)
+        .state()
+        .catch(() => ({ away: false }));
+      return deny(state.away ? AWAY_ASK_REASON : INBOX_ASK_REASON);
     });
 
   // bin.ts runs these four without loading the CLI; registered here too so `klyro hook --help` lists them.
@@ -304,7 +307,8 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       .description(description)
       .action(async () => {
         const clock = deps.clock ?? systemClock;
-        await runActivityHook(name, deps.env, await io.stdin(), deps.paths.stateDir, clock);
+        const output = await runActivityHook(name, deps.env, await io.stdin(), deps.paths.stateDir, clock);
+        if (output !== "") print(output);
       });
   }
 

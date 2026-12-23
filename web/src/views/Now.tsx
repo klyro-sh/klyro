@@ -108,7 +108,7 @@ function HealthSummary({ items }: { items: readonly HealthItem[] }) {
         </ul>
       )}
       <p className="muted small">
-        <a href="/health">Every check, and the buttons that fix them, on the Health page</a>
+        <a href="/system?tab=health">Every check, and the buttons that fix them, on the Health page</a>
       </p>
     </>
   );

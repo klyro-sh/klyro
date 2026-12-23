@@ -53,6 +53,8 @@ export const EVENT_TYPES = [
   "result-accepted",
   /** A `ships: none` ticket in review cannot be asked about: no result from the owner's login, a brief someone else edited, or a linked PR. */
   "result-blocked",
+  /** `klyro ticket close` closed a ticket whose problem was already gone; the Shipped view shows it to the owner. */
+  "ticket-closed",
   /** The clerk trusted a worker folder under the owner's standing approval for its repository; nothing to do. */
   "repo-trust-used",
   /** A gate the owner loosened (`autoMerge` on, `requireSignature` off, `gates.acceptResults` at `auto`, `gates.messagePeople` or `gates.breakingChanges` at `decide`, a repository in `gates.folderTrust`) let a merge, an answer, a `ships: none` result, a manager's own decision or a worker's folder-trust prompt go ahead without asking; nothing to do. */

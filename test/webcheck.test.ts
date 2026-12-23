@@ -21,6 +21,16 @@ interface KnownIssue {
   selector: string;
   reason: string;
 }
+interface ListDetailState {
+  readonly listShown: boolean;
+  readonly listWidth: number;
+  readonly open: boolean;
+  readonly beside: boolean;
+  readonly backShown: boolean;
+  readonly closeShown: boolean;
+  readonly focus: string;
+  readonly chosen: string | null;
+}
 interface CheckModule {
   matchKnownIssues(failures: readonly Failure[], known: readonly KnownIssue[]): { fresh: Failure[]; allowed: number; matched: Set<KnownIssue> };
   staleKnownIssues(known: readonly KnownIssue[], matched: ReadonlySet<KnownIssue>): string[];
@@ -28,6 +38,7 @@ interface CheckModule {
   readonly UNLISTED_VIEWS: readonly string[];
   viewAddress(view: string): string;
   apiAnswer(view: string, method: string, path: string): { status: number; body?: unknown; error?: string };
+  listDetailMismatch(state: ListDetailState, wanted: Partial<ListDetailState>): string[];
   sizeProblems(controls: ReadonlyArray<{ kind: string; selector: string; height: number }>, token: string): Array<{ selector: string; detail: string }>;
 }
 
@@ -37,7 +48,7 @@ const check = (await import("../web/e2e/check" + ".ts")) as CheckModule;
 const { FIXTURES } = (await import("../web/e2e/fixtures" + ".ts")) as { FIXTURES: Readonly<Record<string, unknown>> };
 
 const failure = (over: Partial<Failure> = {}): Failure => ({
-  path: "/now",
+  path: "/board",
   theme: "light",
   width: 360,
   check: "page-scroll",
@@ -46,7 +57,7 @@ const failure = (over: Partial<Failure> = {}): Failure => ({
   ...over,
 });
 const entry = (over: Partial<KnownIssue> = {}): KnownIssue => ({
-  path: "/now",
+  path: "/board",
   check: "page-scroll",
   selector: 'table.table "Sessions"',
   reason: "the table has no scrolling wrapper",
@@ -78,9 +89,9 @@ describe("webcheck's known issues", () => {
 
   it("reports an entry that matched nothing as stale, and no entry that matched", () => {
     const used = entry();
-    const unused = entry({ path: "/improve", check: "escapes", selector: 'table.table "Findings"' });
+    const unused = entry({ path: "/system?tab=improve", check: "escapes", selector: 'table.table "Findings"' });
     const { matched } = check.matchKnownIssues([failure()], [used, unused]);
-    expect(check.staleKnownIssues([used, unused], matched)).toEqual(['stale known issue: /improve escapes table.table "Findings"']);
+    expect(check.staleKnownIssues([used, unused], matched)).toEqual(['stale known issue: /system?tab=improve escapes table.table "Findings"']);
   });
 });
 
@@ -90,19 +101,19 @@ describe("webcheck's paths", () => {
   });
 
   it("adds each unlisted view after the header's views, once", () => {
-    expect(check.checkedPaths(["/now", "/decisions"])).toEqual(["/now", "/decisions", "/design", "/signin"]);
-    expect(check.checkedPaths(["/now", "/design"])).toEqual(["/now", "/design", "/signin"]);
+    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/design", "/signin"]);
+    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/signin"]);
   });
 
-  it("opens /now for /signin, and every other view at its own name", () => {
-    expect(check.viewAddress("/signin")).toBe("/now");
-    for (const view of ["/now", "/decisions", "/sessions", "/settings", "/design", "/__webcheck/broken", "/constructor"]) expect(check.viewAddress(view)).toBe(view);
+  it("opens /board for /signin, and every other view at its own name", () => {
+    expect(check.viewAddress("/signin")).toBe("/board");
+    for (const view of ["/board", "/inbox", "/sessions", "/settings", "/design", "/__webcheck/broken", "/constructor"]) expect(check.viewAddress(view)).toBe(view);
   });
 });
 
 describe("webcheck's API answers", () => {
   it("answers every shared fixture on a view with no fixtures of its own", () => {
-    for (const view of ["/now", "/design"]) {
+    for (const view of ["/board", "/design"]) {
       for (const [path, body] of Object.entries(FIXTURES)) expect(check.apiAnswer(view, "GET", path), path).toEqual({ status: 200, body });
     }
     expect(FIXTURES["/api/identity"]).toMatchObject({ signIn: false });
@@ -121,13 +132,13 @@ describe("webcheck's API answers", () => {
   });
 
   it("answers the event stream with 204, but fails the run for it on /signin", () => {
-    expect(check.apiAnswer("/now", "GET", "/api/events")).toEqual({ status: 204 });
+    expect(check.apiAnswer("/board", "GET", "/api/events")).toEqual({ status: 204 });
     expect(check.apiAnswer("/design", "GET", "/api/events")).toEqual({ status: 204 });
     expect(check.apiAnswer("/signin", "GET", "/api/events")).toMatchObject({ status: 404, error: expect.stringContaining("no fixture for GET /api/events") });
   });
 
   it("fails the run for a path no table has, and for any request that is not a GET", () => {
-    for (const view of ["/now", "/signin"]) {
+    for (const view of ["/board", "/signin"]) {
       expect(check.apiAnswer(view, "GET", "/api/nope")).toMatchObject({ status: 404, error: expect.stringContaining("no fixture for GET /api/nope") });
       expect(check.apiAnswer(view, "POST", "/api/identity")).toMatchObject({ status: 405, error: "unexpected POST /api/identity" });
     }
@@ -143,6 +154,11 @@ describe("webcheck's control heights", () => {
     expect(check.sizeProblems(controls, "46px").map((p) => p.detail)).toEqual(["button is 40px high, under 46px", "field is 39.9px high, under 46px"]);
   });
 
+  it("holds a link row to --control-height, as a button is", () => {
+    expect(check.sizeProblems([control("link-row", 40)], "40px")).toEqual([]);
+    expect(check.sizeProblems([control("link-row", 40)], "46px")).toEqual([{ selector: ".link-row", detail: "link-row is 40px high, under 46px" }]);
+  });
+
   it("fails a page whose --control-height is missing or no height in px", () => {
     for (const token of ["", "0px", "2.5rem", "40"]) {
       expect(check.sizeProblems([control("button", 40)], token)).toEqual([{ selector: ":root", detail: `--control-height is "${token}", not a height in px` }]);
@@ -154,5 +170,35 @@ describe("webcheck's control heights", () => {
     expect(check.sizeProblems(kept, "46px")).toEqual([]);
     const grown = kept.map((c) => ({ ...c, height: 46 }));
     expect(check.sizeProblems(grown, "46px")).toHaveLength(kept.length);
+  });
+});
+
+describe("webcheck's list-detail", () => {
+  const state: ListDetailState = { listShown: true, listWidth: 300, open: true, beside: true, backShown: false, closeShown: true, focus: "row 2", chosen: "a" };
+
+  it("says nothing about a demo that is as wanted, or about what a step leaves open", () => {
+    expect(check.listDetailMismatch(state, state)).toEqual([]);
+    expect(check.listDetailMismatch(state, {})).toEqual([]);
+  });
+
+  it("names each difference, either way", () => {
+    expect(check.listDetailMismatch(state, { open: false, listShown: false, beside: false, backShown: true, closeShown: false, focus: "Back", chosen: null })).toEqual([
+      "the item is still open",
+      "the list still shows",
+      "the item is beside the list",
+      "Back does not show",
+      "Close shows",
+      "the focus is not on Back but on row 2",
+      "design-item in the address is a, not missing",
+    ]);
+    const other: ListDetailState = { ...state, open: false, listShown: false, beside: false, backShown: true, closeShown: false, chosen: null };
+    expect(check.listDetailMismatch(other, { open: true, listShown: true, beside: true, backShown: false, closeShown: true, chosen: "a" })).toEqual([
+      "no item is open",
+      "the list is hidden",
+      "the item is not beside the list",
+      "Back shows",
+      "Close does not show",
+      "design-item in the address is missing, not a",
+    ]);
   });
 });

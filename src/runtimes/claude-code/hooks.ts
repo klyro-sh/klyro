@@ -104,8 +104,10 @@ function event(hook: string, stdin: string): HookEvent | undefined {
       const message = text(input.message);
       return { kind: "notification", need, ...(message !== undefined ? { message } : {}), ...path };
     }
-    case "stop":
-      return { kind: "stop", ...path };
+    case "stop": {
+      const lastMessage = text(input.last_assistant_message);
+      return { kind: "stop", ...(lastMessage !== undefined ? { lastMessage } : {}), ...(input.stop_hook_active === true ? { continued: true } : {}), ...path };
+    }
     case "stop-failure":
       return { kind: "stop-failure", error: claudeApiError(input.error), fromHelper: input.agent_id !== undefined, ...path };
     case "session-end": {
@@ -145,6 +147,8 @@ function reply(hook: string, answer: HookReply): string {
       return JSON.stringify({
         hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `Klyro: ${answer.reason}` },
       });
+    case "go-on":
+      return hook === "stop" ? JSON.stringify({ decision: "block", reason: answer.reason }) : "";
     case "context": {
       const hookEventName = Object.hasOwn(CONTEXT_EVENTS, hook) ? CONTEXT_EVENTS[hook] : undefined;
       return hookEventName === undefined ? "" : JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: answer.text } });

@@ -10,7 +10,7 @@
 .k-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Sizes count padding and border, as styles.css sets for the page, so a 100% field fits its container. */
-.k-button, .k-icon-button, .k-field, .k-input, .k-checkbox, .k-toggle, .k-toggle::after, .k-badge, .k-card, .k-table-wrap, .k-table, .k-table th, .k-table td, .k-empty, .k-loading, .k-error-state, .k-dialog, .k-menu, .k-menu-item, .k-tab, .k-tabpanel, .k-toast-region, .k-toast { box-sizing: border-box; }
+.k-button, .k-icon-button, .k-field, .k-input, .k-checkbox, .k-toggle, .k-toggle::after, .k-badge, .k-card, .k-table-wrap, .k-table, .k-table th, .k-table td, .k-empty, .k-loading, .k-error-state, .k-dialog, .k-menu, .k-menu-item, .k-tab, .k-tabpanel, .k-toast-region, .k-toast, .k-fact, .k-link-row, .k-link-unsafe, .k-banner, .k-save-bar, .k-row, .k-side-panel, .k-list-detail-list, .k-list-detail-item { box-sizing: border-box; }
 
 /* Button. */
 .k-button { font: inherit; font-size: var(--text-md); line-height: var(--leading-body); min-height: var(--control-height); border: 1px solid transparent; border-radius: var(--radius-sm); padding: var(--space-3) var(--space-6); margin: 0; cursor: pointer; }
@@ -19,6 +19,10 @@
 .k-button-secondary:hover:enabled, .k-demo-hover .k-button-secondary:enabled { background: var(--accent-soft); }
 .k-button-danger { border-color: var(--bad); background: transparent; color: var(--bad); }
 .k-button-sm { min-height: 0; font-size: var(--text-sm); padding: var(--space-1) var(--space-4); }
+/* Text buttons come after k-button-sm, so a small one changes only its text size. */
+.k-button-text, .k-button-text-danger { min-height: var(--control-height); min-width: 44px; padding: var(--space-3) 0; background: transparent; text-align: left; text-decoration: underline; overflow-wrap: anywhere; }
+.k-button-text { color: var(--text); }
+.k-button-text-danger { color: var(--bad); }
 .k-button:disabled, .k-button[aria-busy="true"] { opacity: 0.5; cursor: default; }
 .k-button:focus-visible, .k-demo-focus .k-button { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -123,3 +127,74 @@ textarea.k-input { margin: 0; min-height: 4rem; resize: vertical; }
 .k-list-text { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-sm); }
 .k-list-empty { margin: 0; color: var(--muted); font-size: var(--text-sm); }
 .k-list-add { display: grid; gap: var(--space-4); justify-items: start; }
+
+/* FactList: labels in a narrow column beside their values, on a phone too. */
+.k-facts { margin: 0; }
+.k-fact { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--space-5); border-top: 1px solid var(--line); padding: var(--space-4) 0; }
+.k-fact > dt { color: var(--muted); overflow-wrap: anywhere; }
+.k-fact > dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+
+/* LinkRow. Positioned, so its visually hidden text stays inside the row. */
+.k-link-row, .k-link-unsafe { position: relative; display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); min-height: var(--control-height); padding: var(--space-3) 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.k-link-row { color: var(--text); text-decoration: none; }
+.k-link-row-label { font-weight: var(--weight-strong); }
+.k-link-row:hover .k-link-row-label, .k-demo-hover .k-link-row .k-link-row-label { text-decoration: underline; }
+.k-link-row-value { color: var(--muted); text-align: right; }
+.k-link-row:focus-visible, .k-demo-focus .k-link-row { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-link-unsafe { color: var(--muted); }
+
+/* Banner. */
+.k-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-5); background: var(--bad-soft); color: var(--text); border-radius: var(--radius); padding: var(--space-6) var(--space-7); }
+.k-banner-text { min-width: 0; overflow-wrap: anywhere; }
+.k-banner-text > h2, .k-banner-text > h3 { font-size: var(--text-lg); font-weight: var(--weight-section); color: var(--bad); margin: 0 0 var(--space-2); }
+.k-banner-text > p { margin: 0; }
+
+/* SaveBar: the page places it. */
+.k-save-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-5); background: var(--accent-soft); color: var(--text); border-radius: var(--radius); padding: var(--space-5) var(--space-6); }
+.k-save-text { min-width: 0; overflow-wrap: anywhere; }
+.k-save-text > p { margin: 0; }
+.k-save-text code { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--muted); }
+.k-save-actions { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+
+/* ListRow: the chosen row keeps its colour under the pointer. */
+.k-row { display: flex; align-items: center; gap: var(--space-5); width: 100%; min-height: var(--control-height); font: inherit; font-size: var(--text-md); line-height: var(--leading-body); text-align: left; overflow-wrap: anywhere; color: var(--text); background: transparent; border: 0; border-radius: var(--radius-row); padding: var(--space-4) var(--space-5); margin: 0; cursor: pointer; }
+.k-row[aria-pressed="false"]:hover:enabled, .k-demo-hover .k-row[aria-pressed="false"]:enabled { background: var(--hover); }
+.k-row[aria-pressed="true"] { background: var(--accent-soft); }
+.k-row:disabled { opacity: 0.5; cursor: default; }
+.k-row:focus-visible, .k-demo-focus .k-row { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-row-lead { flex: 0 1 auto; max-width: 40%; font-variant-numeric: tabular-nums; }
+.k-row-dot { flex: none; width: 8px; height: 8px; border-radius: var(--radius-full); }
+.k-row-dot-good { background: var(--good); }
+.k-row-dot-warn { background: var(--warn); }
+.k-row-dot-bad { background: var(--bad); }
+.k-row-dot-idle { background: var(--control-edge); }
+.k-row-text { flex: 1 1 0; min-width: 0; }
+.k-row-title { display: block; font-weight: var(--weight-strong); }
+.k-row-meta { display: block; color: var(--muted); font-size: var(--text-sm); }
+.k-row-status { flex: 0 1 auto; max-width: 40%; color: var(--muted); font-size: var(--text-sm); text-align: right; }
+
+/* SidePanel. */
+.k-side-panel { background: var(--panel); color: var(--text); border-left: 1px solid var(--line); padding: var(--space-6) var(--space-7); overflow-wrap: anywhere; }
+.k-side-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-5); margin: 0 0 var(--space-5); }
+.k-side-panel-head > h2, .k-side-panel-head > h3 { flex: 1 1 0; min-width: 0; font-size: var(--text-panel); font-weight: var(--weight-heading); font-stretch: var(--width-decision); color: var(--text); margin: 0; }
+
+/* ListDetail: the item's column stays in view and scrolls inside itself, so its padding leaves room for a focus outline. */
+.k-list-detail { display: grid; grid-template-columns: minmax(0, 1fr); }
+.k-list-detail-detail { grid-template-columns: minmax(0, min(350px, 40%)) minmax(0, 1fr); }
+.k-list-detail-panel.k-list-detail-open { grid-template-columns: minmax(0, 1fr) minmax(0, min(390px, 45%)); gap: var(--space-6); }
+.k-list-detail-detail > .k-list-detail-list { border-right: 1px solid var(--line); padding: 0 var(--space-5) 0 0; }
+.k-list-detail-item { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; overflow-wrap: anywhere; }
+.k-list-detail-detail > .k-list-detail-item { padding: var(--space-3) var(--space-7); }
+.k-list-detail-back { display: none; }
+
+/* On a phone: one column, and an open item in place of the list. */
+@media (max-width: 720px) {
+  .k-list-detail-detail, .k-list-detail-panel.k-list-detail-open { grid-template-columns: minmax(0, 1fr); }
+  .k-list-detail-detail > .k-list-detail-list { border-right: none; padding: 0; }
+  .k-list-detail-item { position: static; max-height: none; overflow-y: visible; }
+  .k-list-detail-detail > .k-list-detail-item { padding: 0; }
+  .k-list-detail-open > .k-list-detail-list { display: none; }
+  .k-list-detail:not(.k-list-detail-open) > .k-list-detail-item { display: none; }
+  .k-list-detail-back { display: inline-block; }
+  .k-list-detail .k-side-panel-close { display: none; }
+}

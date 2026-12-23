@@ -252,7 +252,7 @@ async function tokenCostReport(deps: ContextDeps, days: number): Promise<string[
 export function registerExtraCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
 
-  const away = program.command("away").description("Away mode: sessions never ask in chat, and post to the decision inbox instead");
+  const away = program.command("away").description("Away mode: sessions are told you are away, decide what they can and leave the rest in the decision inbox");
   away
     .command("on")
     .description("Turn away mode on until you type in a session or run `klyro away off`")

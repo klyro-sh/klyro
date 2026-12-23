@@ -140,6 +140,8 @@ describe("design tokens", async () => {
     ["--text", "--warn-soft"],
     ["--muted", "--warn-soft"],
     ["--text", "--bad-soft"],
+    // A secondary button in a banner.
+    ["--accent", "--bad-soft"],
     ["--side-text", "--side"],
     ["--side-text", "--side-hover"],
     ["--side-current-text", "--side-current"],
@@ -147,6 +149,10 @@ describe("design tokens", async () => {
     ["--good", "--good-soft"],
     ["--warn", "--warn-soft"],
     ["--bad", "--bad-soft"],
+    // A badge in a chosen row.
+    ["--good", "--accent-soft"],
+    ["--warn", "--accent-soft"],
+    ["--bad", "--accent-soft"],
     ["--term-fg", "--term-bg"],
     ["--accent-text", "--accent"],
   ];
@@ -425,6 +431,25 @@ function widthViolations(css: string): string[] {
   return found;
 }
 
+/**
+ * What the other rules here cannot read: a hover, focus or width set inside an @media block, whose
+ * first rule `rules` takes for the block's own declarations. As "@media <query>: <what>".
+ */
+function mediaViolations(css: string): string[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const found: string[] = [];
+  for (let at = text.search(/@media\b/i); at >= 0; ) {
+    const open = text.indexOf("{", at);
+    let end = open + 1;
+    for (let depth = 1; depth > 0 && end < text.length; end++) depth += text[end] === "{" ? 1 : text[end] === "}" ? -1 : 0;
+    const query = text.slice(at, open).trim();
+    for (const m of text.slice(open + 1, end).matchAll(/:(?:hover|focus-visible|focus)(?![\w-])|(?<![\w(-])(?:min-width|width|flex-basis)(?=\s*:)/gi)) found.push(`${query}: ${m[0]}`);
+    const next = text.slice(end).search(/@media\b/i);
+    at = next < 0 ? -1 : end + next;
+  }
+  return found;
+}
+
 /** The opening tag that starts at `start`, up to the `>` outside any `{...}`, so an arrow's `=>` inside a prop does not end it. */
 function openingTag(source: string, start: number): string {
   let depth = 0;
@@ -452,7 +477,11 @@ function componentSafetyViolations(source: string, file: string): string[] {
     [/\b(href|src)=/g, "an href or src attribute"],
   ];
   for (const [pattern, why] of checks) {
-    for (const m of source.matchAll(pattern)) found.push(`${file}:${line(m.index)} ${why}`);
+    for (const m of source.matchAll(pattern)) {
+      // LinkRow's one link, whose address linkTarget checked.
+      if (file === "link-row.tsx" && source.startsWith("href={target.href}", m.index)) continue;
+      found.push(`${file}:${line(m.index)} ${why}`);
+    }
   }
   // Tabs' roving tabindex computes -1; only tabs.tsx may, and never as a literal.
   if (file !== "tabs.tsx") {
@@ -493,7 +522,7 @@ describe("the components", async () => {
   const css = await readFile(join(COMPONENTS, "components.css"), "utf8");
 
   it("give every focusable class its own focus outline", () => {
-    for (const cls of ["k-button", "k-icon-button", "k-input", "k-checkbox", "k-toggle", "k-table-wrap", "k-tab", "k-tabpanel", "k-menu-item"]) {
+    for (const cls of ["k-button", "k-icon-button", "k-input", "k-checkbox", "k-toggle", "k-table-wrap", "k-tab", "k-tabpanel", "k-menu-item", "k-link-row", "k-row"]) {
       const decls = declsFor(css, `.${cls}:focus-visible`);
       expect(decls.outline, cls).toBe("2px solid var(--accent)");
       expect(decls["outline-offset"], cls).toBe("2px");
@@ -564,6 +593,42 @@ describe("the components", async () => {
     expect(widthViolations(sample)).toEqual([".b width: 21rem", ".c min-width: 301px", ".d flex-basis: 30em", ".e width: 50vw", ".f width: calc(1rem + 400px)"]);
   });
 
+  it("set no hover, focus or width inside an @media block, where the rules above do not read it", () => {
+    expect(mediaViolations(css)).toEqual([]);
+    const sample = [
+      ".ok:hover, .k-demo-hover .ok { width: 1px; }",
+      "@media (min-width: 40rem) { .a:hover { color: var(--text); } .b { max-width: 1px; } }",
+      "@media print { .c { color: var(--text); } .d { min-width: 400px; } .e:focus-visible { color: var(--text); } }",
+      ".ok { width: 1px; }",
+      "@media (max-width: 720px) { @media print { .f:focus { flex-basis : 1px; width: 2px } } .g:focus-within { color: var(--text); } }",
+      ".ok { width: 1px; }",
+    ].join("\n");
+    expect(mediaViolations(sample)).toEqual([
+      "@media (min-width: 40rem): :hover",
+      "@media print: min-width",
+      "@media print: :focus-visible",
+      "@media (max-width: 720px): :focus",
+      "@media (max-width: 720px): flex-basis",
+      "@media (max-width: 720px): width",
+    ]);
+  });
+
+  it("keep a text button 44px wide and --control-height high, small or not, with no change under the pointer", () => {
+    // Each selector is one class, so the later rule wins.
+    const look = (...names: string[]) => Object.assign({}, ...rules(css).filter((r) => r.selectors.some((s) => names.includes(s))).map((r) => r.decls)) as Record<string, string>;
+    for (const [variant, colour] of [
+      [".k-button-text", "var(--text)"],
+      [".k-button-text-danger", "var(--bad)"],
+    ] as const) {
+      const normal = look(".k-button", variant);
+      expect(normal, variant).toMatchObject({ "min-width": "44px", "min-height": "var(--control-height)", padding: "var(--space-3) 0", color: colour, background: "transparent", "text-align": "left", "text-decoration": "underline" });
+      expect(normal.border, variant).toBe("1px solid transparent");
+      expect(look(".k-button", variant, ".k-button-sm"), variant).toEqual({ ...normal, "font-size": "var(--text-sm)" });
+      expect(rules(css).flatMap((r) => r.selectors).filter((s) => s.includes(variant) && s.includes(":hover"))).toEqual([]);
+    }
+    expect(declsFor(css, ".k-link-row")["min-height"]).toBe("var(--control-height)");
+  });
+
   it("render only native controls and text, never markup or links from props", async () => {
     const files = (await readdir(COMPONENTS)).filter((f) => f.endsWith(".tsx"));
     expect(files.length).toBeGreaterThan(4);
@@ -589,6 +654,7 @@ describe("the components", async () => {
       'el.setAttribute("style", s);',
       "<button tabIndex={a ? 0 : -1} />",
       'el.style.setProperty("top", t);',
+      "<a href={target.href} />",
     ].join("\n");
     expect(componentSafetyViolations(sample, "x.tsx").sort()).toEqual(
       [
@@ -606,6 +672,7 @@ describe("the components", async () => {
         "x.tsx:14 a style attribute",
         "x.tsx:15 a negative tabIndex",
         "x.tsx:16 a style write other than top or left",
+        "x.tsx:17 an href or src attribute",
       ].sort(),
     );
     // menu.tsx may set top and left, and tabs.tsx may compute a -1 tabIndex; nothing else changes for them.
@@ -617,6 +684,12 @@ describe("the components", async () => {
     expect(tabs).toContain("tabs.tsx:3 a negative tabIndex");
     expect(tabs).toContain("tabs.tsx:16 a style write other than top or left");
     expect(tabs).not.toContain("tabs.tsx:15 a negative tabIndex");
+    // link-row.tsx may link to the address linkTarget checked, in that one form; its test may not.
+    const linkRow = componentSafetyViolations(sample, "link-row.tsx");
+    expect(linkRow).not.toContain("link-row.tsx:17 an href or src attribute");
+    expect(linkRow).toContain("link-row.tsx:7 an href or src attribute");
+    expect(linkRow).toContain("link-row.tsx:8 an href or src attribute");
+    expect(componentSafetyViolations(sample, "link-row.test.tsx")).toContain("link-row.test.tsx:17 an href or src attribute");
     // A test may read an inline style; every other rule still holds for it.
     const test = componentSafetyViolations(sample, "x.test.tsx");
     expect(test.filter((f) => f.includes("style write"))).toEqual([]);

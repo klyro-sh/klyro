@@ -39,7 +39,7 @@ function digest(repos: readonly MemoryDigestRepo[]): MemoryDigestView["digest"] 
 
 /** Opens the Improve page with `answer` for the digest route; returns the Memory digest section once it has left Loading. */
 async function show(answer: Answer, view = improve) {
-  history.replaceState(null, "", "/improve");
+  history.replaceState(null, "", "/system?tab=improve");
   routes["GET /api/improve"] = ok(view);
   routes["GET /api/improve/memory-digest"] = answer;
   render(<App />);

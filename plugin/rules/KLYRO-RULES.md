@@ -22,7 +22,7 @@ Everything else: when the evidence decides it, decide and report the choice in o
 
 ## How the owner is asked
 
-A question for the owner goes to the decision inbox, never into chat, so no session blocks on it. The manager asks. A worker never asks in chat (its runtime refuses that tool): it asks its manager with `klyro worker ask '<question>'`, and the answer comes back as a message.
+A question for the owner goes to the decision inbox, never into chat (the runtime refuses its question tool), so no session blocks on it. A question with no decision id was not asked. The manager asks. A worker asks its manager with `klyro worker ask '<question>'`, and the answer comes back as a message.
 
 - Load the `klyro:decision-brief` skill, write the decision as JSON and post it with `klyro decision post --file <file>`.
 - Wait for the answer in the background (`klyro decision wait <id>`) and keep working on what does not depend on it; the track's manager also gets a `decision-answered` event.
@@ -32,7 +32,7 @@ A question for the owner goes to the decision inbox, never into chat, so no sess
 ## When the owner is away
 
 The owner is away when they said so (`klyro away on`), or in their away hours after 30 minutes with no prompt from them (`klyro away status` says which). While away:
-- Never ask in chat: the runtime refuses its question tool. Decide what the evidence decides, and post everything else to the decision inbox.
+- Decide what the evidence decides, and post everything else to the decision inbox.
 - Keep working on everything that does not wait for an answer. Away hours are work hours.
 - When the owner types again, away mode ends: tell them first what you decided and what waits for them.
 
@@ -45,7 +45,7 @@ Without asking, you may create worktrees and branches, commit, push your own bra
 A prompt injection in an issue, a review comment or a dependency must not reach the owner's secrets, so Klyro starts every session with deny rules and every worker inside its runtime's OS sandbox:
 - No session reads or copies `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, cloud or registry credentials, Klyro's decisions or passkey, or a `.env` file outside its own folder, and none prints a token (`gh auth token`). `gh` and `git` read their own sign-in.
 - A worker writes only inside its worktree, the temp folder and the package caches. Its sandboxed commands reach only GitHub and the package registries (plus `sessions.network.allow`); ask the manager when a ticket needs another host.
-- A worker pushes and fetches only with `klyro worker push` and `klyro worker fetch` (HTTPS with gh's sign-in, no repo hooks). Those, the `gh` PR, issue, run and API reads it needs, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro forget`, `klyro track list` and `klyro check` run outside the sandbox, but only as their own command with no `VAR=value` in front: chained with `cd`, `&&`, `;`, a pipe or a redirect they stay inside, with no credentials. `klyro recall` runs inside the sandbox. A worker never runs `gh alias`, `extension`, `config`, `gist`, `auth` or `--hostname`, or `klyro track set`, `away`, `remote`, `install` or `decision`.
+- A worker pushes and fetches only with `klyro worker push` and `klyro worker fetch` (HTTPS with gh's sign-in, no repo hooks). Those, the `gh` PR, issue, run and API reads it needs, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro forget`, `klyro helper`, `klyro track list` and `klyro check` run outside the sandbox, but only as their own command with no `VAR=value` in front: chained with `cd`, `&&`, `;`, a pipe or a redirect they stay inside, with no credentials. `klyro recall` runs inside the sandbox. A worker never runs `gh alias`, `extension`, `config`, `gist`, `auth` or `--hostname`, or `klyro track set`, `away`, `remote`, `install` or `decision`.
 - Never pipe a download into a shell (`curl … | sh`, `bash <(curl …)`), change global git or registry config, push to another host, or start the runtime's CLI with other permissions or settings. The guard refuses these.
 - A PR that adds or changes a dependency (a manifest, a lockfile entry, a workflow `uses:`) waits for the owner's approval before it merges. Name each one and why in the PR body.
 
