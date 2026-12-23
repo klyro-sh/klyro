@@ -1,5 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,7 +43,6 @@ async function git(dir: string, ...args: string[]): Promise<string> {
 const CHECK = `import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 const a = readFileSync("src/a.txt", "utf8").trim();
 appendFileSync(process.env.LOG, JSON.stringify({ a, turn: process.env.KLYRO_PROVE_TURN, lock: existsSync(process.env.LOCK), at: Date.now() }) + "\\n");
-while (process.env.GO && !existsSync(process.env.GO)) await new Promise((r) => setTimeout(r, 20));
 if (process.env.DO === "delete-queue" && a === "old") rmSync(process.env.QUEUE, { recursive: true });
 if (process.env.DO === "head-fails") process.exit(1);
 if (process.env.DO === "always-passes") process.exit(0);
@@ -200,27 +198,58 @@ describe("the turn", () => {
 import { prove } from ${JSON.stringify(join(SRC, "quality/proof.ts"))};
 import { realProveQueue } from ${JSON.stringify(join(SRC, "quality/prove-queue.ts"))};
 const [dir = "", folder = ""] = process.argv.slice(2);
-const queue = { ...realProveQueue(), folder, load: () => 0 };
-const end = await prove({ dir, base: "origin/main", out: dir + ".json" }, { run: runProcess, env: process.env, queue, out: (line) => console.log(line) });
+// The test sends "go" once the other proof waits, and "free" once it ended: no process polls or sleeps.
+const waits: Record<string, PromiseWithResolvers<void>> = { go: Promise.withResolvers(), free: Promise.withResolvers() };
+process.on("message", (name) => waits[String(name)]?.resolve());
+const real = realProveQueue();
+let holding = false;
+let sleeps = 0;
+const queue = {
+  ...real,
+  folder,
+  load: () => 0,
+  every: (ms: number, fn: () => void) => {
+    holding = true;
+    return real.every(ms, fn);
+  },
+  clock: {
+    now: () => Date.now(),
+    sleep: async () => {
+      if (++sleeps > 1) throw new Error("the turn was not free when the other proof ended");
+      await waits.free?.promise;
+    },
+  },
+};
+const run: typeof runProcess = async (...args) => {
+  if (holding) await waits.go?.promise;
+  return runProcess(...args);
+};
+const end = await prove({ dir, base: "origin/main", out: dir + ".json" }, { run, env: process.env, queue, out: (line) => console.log(line) });
 process.exitCode = end.code;
+process.disconnect();
 `,
     );
     const entry = await bundle("prove-child", script);
-    // The first proof's test command stays until the other proof said that it waits, so the two always overlap.
-    const go = join(root, "go");
+    // The proof that holds the turn goes on only once the other said that it waits, so the two always overlap.
+    const children: ChildProcess[] = [];
+    const tell = (name: string) => children.filter((c) => c.connected).forEach((c) => c.send(name));
     const start = async (name: string) => {
       const dir = join(root, name);
       await makeRepo(dir);
       return () =>
         new Promise<{ code: number | null; output: string; log: string; result: string }>((resolve) => {
           const log = join(root, `${name}.log`);
-          const child = spawn(process.execPath, [entry, dir, folder], { env: { ...env, LOG: log, LOCK: join(folder, TURN_FILE), GO: go }, stdio: ["ignore", "pipe", "inherit"] });
+          const child = spawn(process.execPath, [entry, dir, folder], { env: { ...env, LOG: log, LOCK: join(folder, TURN_FILE) }, stdio: ["ignore", "pipe", "inherit", "ipc"] });
+          children.push(child);
           let output = "";
-          child.stdout.on("data", (d: Buffer) => {
+          child.stdout?.on("data", (d: Buffer) => {
             output += d.toString();
-            if (output.includes(WAITING)) writeFileSync(go, "");
+            if (output.includes(WAITING)) tell("go");
           });
-          child.on("close", (code) => resolve({ code, output, log, result: `${dir}.json` }));
+          child.on("close", (code) => {
+            tell("free");
+            resolve({ code, output, log, result: `${dir}.json` });
+          });
         });
     };
     const [one, two] = [await start("one"), await start("two")];
