@@ -134,7 +134,7 @@ async function world(tracks: Record<string, FakeTrack>) {
   return { dir, clock, events, state, gone, host, reads, run, log, told, keys, ticket, track };
 }
 
-const fresh = (by: Fake["by"] = [], fields: Partial<Fake> = {}): Fake => ({ status: "new", by, ...fields });
+const newTicket = (by: Fake["by"] = [], fields: Partial<Fake> = {}): Fake => ({ status: "new", by, ...fields });
 const held = (by: Fake["by"], fields: Partial<Fake> = {}): Fake => ({ status: "held", by, ...fields });
 
 const unbriefed = (ref: string, blocks: string, track: string, waiting = "1 open ticket waits on it") =>
@@ -144,7 +144,7 @@ const unblocked = (ref: string, blockers: string) =>
 
 describe("blocker-unbriefed", () => {
   /** o/r#7 on track B waits on the new ticket o/r#2 on track A. */
-  const waiting = () => world({ [A]: { tickets: { "o/r#2": fresh() } }, [B]: { tickets: { "o/r#7": fresh(["o/r#2"]) } } });
+  const waiting = () => world({ [A]: { tickets: { "o/r#2": newTicket() } }, [B]: { tickets: { "o/r#7": newTicket(["o/r#2"]) } } });
 
   it("tells the blocker's own manager once, across tracks", async () => {
     const w = await waiting();
@@ -155,19 +155,19 @@ describe("blocker-unbriefed", () => {
   });
 
   it("counts a chain, and names the ticket that waits directly", async () => {
-    const w = await world({ [A]: { tickets: { "o/r#4": fresh(["o/r#3"]), "o/r#3": fresh(["o/r#2"]), "o/r#2": fresh() } } });
+    const w = await world({ [A]: { tickets: { "o/r#4": newTicket(["o/r#3"]), "o/r#3": newTicket(["o/r#2"]), "o/r#2": newTicket() } } });
     await w.run();
     expect(await w.log(A)).toEqual([unbriefed("o/r#3", "o/r#4", A), unbriefed("o/r#2", "o/r#3", A, "2 open tickets wait on it")]);
   });
 
   it("names and counts no ticket on a paused track", async () => {
-    const w = await world({ "o/p#1": { tickets: { "o/r#6": fresh(["o/r#2"]) }, paused: true }, [A]: { tickets: { "o/r#2": fresh() } }, [B]: { tickets: { "o/r#7": fresh(["o/r#2"]) } } });
+    const w = await world({ "o/p#1": { tickets: { "o/r#6": newTicket(["o/r#2"]) }, paused: true }, [A]: { tickets: { "o/r#2": newTicket() } }, [B]: { tickets: { "o/r#7": newTicket(["o/r#2"]) } } });
     await w.run();
     expect(await w.log(A)).toEqual([unbriefed("o/r#2", "o/r#7", B)]);
   });
 
   it("does not name the blocker itself when it also waits on itself", async () => {
-    const w = await world({ [A]: { tickets: { "o/r#2": fresh(["o/r#2"]), "o/r#3": fresh(["o/r#2"], { status: "ready" }) } } });
+    const w = await world({ [A]: { tickets: { "o/r#2": newTicket(["o/r#2"]), "o/r#3": newTicket(["o/r#2"], { status: "ready" }) } } });
     await w.run();
     expect(await w.log(A)).toEqual([unbriefed("o/r#2", "o/r#3", A)]);
   });
@@ -205,7 +205,7 @@ describe("blocker-unbriefed", () => {
   it("is not sent again when a second ticket starts to wait, or the named one closes while another waits", async () => {
     const w = await waiting();
     await w.run();
-    w.track(B).tickets["o/r#8"] = fresh(["o/r#2"]);
+    w.track(B).tickets["o/r#8"] = newTicket(["o/r#2"]);
     await w.run();
     Object.assign(w.ticket("o/r#7"), { closed: true, status: "done" });
     await w.run();
@@ -295,7 +295,7 @@ describe("blocker-unbriefed", () => {
   });
 
   it("ends at a dependency cycle, with one event per ticket", async () => {
-    const w = await world({ [A]: { tickets: { "o/r#2": fresh(["o/r#4"]), "o/r#3": fresh(["o/r#2"]), "o/r#4": fresh(["o/r#3"]) } } });
+    const w = await world({ [A]: { tickets: { "o/r#2": newTicket(["o/r#4"]), "o/r#3": newTicket(["o/r#2"]), "o/r#4": newTicket(["o/r#3"]) } } });
     await w.run();
     await w.run();
     expect(await w.told(A)).toEqual(["o/r#2", "o/r#3", "o/r#4"]);
@@ -538,7 +538,7 @@ describe("held-unblocked", () => {
 describe("both events", () => {
   /** One of each: o/r#2 blocks o/r#7, and o/r#5 is held behind o/r#9. */
   const both = () =>
-    world({ [A]: { tickets: { "o/r#2": fresh(), "o/r#5": held(["o/r#9"]) } }, [B]: { tickets: { "o/r#7": fresh(["o/r#2"]) } } });
+    world({ [A]: { tickets: { "o/r#2": newTicket(), "o/r#5": held(["o/r#9"]) } }, [B]: { tickets: { "o/r#7": newTicket(["o/r#2"]) } } });
 
   it("change no key in a run in which GitHub cannot be reached", async () => {
     const w = await both();
@@ -600,7 +600,7 @@ describe("both events", () => {
   it("escape a control character in a blocker's ref", async () => {
     const odd = ticketFromParts({ owner: "o", repo: "r\u001b[2J", number: 9 });
     // A whole run, with the odd blocker of a held ticket.
-    const w = await world({ [A]: { tickets: { "o/r#5": held([odd]) } }, [B]: { tickets: { "o/r#2": fresh(), "o/r#7": fresh(["o/r#2"]) } } });
+    const w = await world({ [A]: { tickets: { "o/r#5": held([odd]) } }, [B]: { tickets: { "o/r#2": newTicket(), "o/r#7": newTicket(["o/r#2"]) } } });
     await w.run();
     w.gone.add(formatTicketRef(odd));
     await w.run();
