@@ -207,14 +207,14 @@ export function headerWraps(): Problem[] {
 
 /** A visible control `controlHeights` measured: which kind of control it is, the element, and its height in px. */
 export interface ControlHeight {
-  readonly kind: "button" | "field" | "small-button" | "icon-button" | "icon-button-sm" | "toggle" | "checkbox" | "radio";
+  readonly kind: "button" | "field" | "small-button" | "icon-button" | "icon-button-sm" | "toggle" | "checkbox" | "radio" | "link-row";
   readonly selector: string;
   readonly height: number;
 }
 
 /**
- * `control-size`: every visible button, one-line field, small button, icon button, toggle, checkbox
- * and radio, with its height. Tabs, menu items and textareas are left out: no height is set for them.
+ * `control-size`: every visible button, one-line field, small button, icon button, toggle, checkbox,
+ * radio and link row, with its height. Tabs, menu items and textareas are left out: no height is set for them.
  */
 export function controlHeights(): ControlHeight[] {
   const name = (el: Element): string => {
@@ -225,11 +225,14 @@ export function controlHeights(): ControlHeight[] {
   };
   const kindOf = (el: Element): ControlHeight["kind"] | undefined => {
     if (el.matches(".k-tab, .k-menu-item")) return undefined;
+    if (el.matches(".k-link-row")) return "link-row";
     if (el.matches(".k-toggle")) return "toggle";
     if (el.matches('input[type="checkbox"]')) return "checkbox";
     if (el.matches('input[type="radio"]')) return "radio";
     if (el.matches(".k-icon-button-sm")) return "icon-button-sm";
     if (el.matches(".k-icon-button")) return "icon-button";
+    // A text button keeps the full height when small.
+    if (el.matches(".k-button-text, .k-button-text-danger")) return "button";
     if (el.matches(".k-button-sm, .small-button")) return "small-button";
     if (el.matches("button")) return "button";
     if (el.matches("select")) return "field";
@@ -237,7 +240,7 @@ export function controlHeights(): ControlHeight[] {
     return el instanceof HTMLInputElement && ["text", "search", "email", "password", "tel", "url", "number", "date", "time"].includes(el.type) ? "field" : undefined;
   };
   const out: ControlHeight[] = [];
-  for (const el of document.querySelectorAll("button, input, select")) {
+  for (const el of document.querySelectorAll("button, input, select, .k-link-row")) {
     const kind = kindOf(el);
     const r = el.getBoundingClientRect();
     if (kind === undefined || r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === "hidden") continue;

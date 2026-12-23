@@ -20,6 +20,8 @@ const HOSTILE = [
   "https://github.com/o/r\n",
   "",
   "/api/now",
+  "https:/api/x",
+  "https:api/x",
 ];
 
 // Not in the brief's list: the API under any spelling a browser would still send there.
