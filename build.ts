@@ -785,8 +785,8 @@ class KlyroBuild extends Build {
 
   /**
    * A runaway guard shared by both reviewers. Reviews of a diff near 60,000
-   * tokens have spent up to 537,000, so it leaves room for one at the
-   * `maxDiffTokens` below. Most reviews spend far less.
+   * tokens have spent up to 537,000; most spend far less. The costliest review
+   * of a diff at the `maxDiffTokens` below may still reach it.
    */
   aiBudget = budget((b) => b.maxTokens(800_000));
 
