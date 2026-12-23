@@ -4,7 +4,7 @@
  * has at least two items, one title per list runs past 120 characters, and
  * refs and branch names include an unbroken 60-character token. A view that
  * starts a new GET on load needs a fixture here, or the run fails and names
- * its path; a view may have a table of its own instead (SIGN_IN_FIXTURES).
+ * its path; a view may have a table of its own instead (SIGN_IN_FIXTURES, TAILSCALE_SIGN_IN_FIXTURES).
  * Each uses `satisfies` with the type the server sends, so a rename
  * in src/web/shared*.ts fails `./zuke typecheck`.
  */
@@ -16,13 +16,14 @@ import type {
   RolesView,
   SessionsResponse,
   SettingsView,
+  ShippedDetails,
   ShippedView,
   TicketCard,
   TrackNamesView,
   UpdatesView,
 } from "../../src/web/shared.ts";
 import type { ConfigView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
-import { SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING } from "../../src/web/shared-admin.ts";
+import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
@@ -48,6 +49,7 @@ function card(ref: string, title: string, url: string): TicketCard {
     url,
     askBeforeMerge: false,
     blocked: false,
+    urgent: false,
     activity: { state: "working", since: EARLIER },
     related: [
       { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" },
@@ -62,6 +64,9 @@ const column = (n: number): readonly TicketCard[] => [
   card(LONG_REF, LONG_TITLE, LONG_URL),
   card(`klyro-sh/klyro#${n}`, "Add a short ticket", `https://github.com/klyro-sh/klyro/issues/${n}`),
 ];
+
+/** The one card the owner put ahead of the others. */
+const prioritized: TicketCard = { ...card("klyro-sh/klyro#208", "Start this one first", "https://github.com/klyro-sh/klyro/issues/208"), urgent: true };
 
 /** A card with two flags side by side (blocked, asks before merge), for webcheck's flag-gap. */
 const flagged: TicketCard = {
@@ -155,7 +160,7 @@ export const now = {
       requireSignature: true,
       fresh: true,
       fetchedAt: AT,
-      columns: { new: [...column(201), flagged], ready: column(202), working: column(203), review: column(204), held: column(205), done: column(206) },
+      columns: { new: [...column(201), flagged], ready: [...column(202), prioritized], working: column(203), review: column(204), held: column(205), done: column(206) },
     },
     {
       ref: LONG_REF,
@@ -222,6 +227,11 @@ export const decisions = {
   passkey: true,
 } satisfies DecisionsResponse;
 
+const shippedTrack = { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" } as const;
+const shippedTicket = { kind: "ticket", label: REF, href: "https://github.com/klyro-sh/klyro/issues/167" } as const;
+/** The day before CLOCK in the list's time zone, so that its group is "Yesterday". */
+const DAY_BEFORE = "2026-12-13T09:00:00.000Z";
+
 export const shipped = {
   days: [
     {
@@ -231,23 +241,50 @@ export const shipped = {
           track: TRACK,
           ticket: LONG_REF,
           title: LONG_TITLE,
-          pr: `https://github.com/${LONG_REPO}/pull/4243`,
+          pr: `${LONG_REPO}#4243`,
           at: AT,
           detail: "merged",
-          related: [
-            { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" },
-            { kind: "ticket", label: LONG_REF, href: LONG_URL },
-            { kind: "change", label: `${LONG_REPO}#4243`, href: `https://github.com/${LONG_REPO}/pull/4243` },
-          ],
+          related: [shippedTrack, { kind: "ticket", label: LONG_REF, href: LONG_URL }, { kind: "change", label: `${LONG_REPO}#4243`, href: `https://github.com/${LONG_REPO}/pull/4243` }],
         },
-        { track: TRACK, ticket: REF, title: "Short title", pr: "https://github.com/klyro-sh/klyro/pull/210", at: EARLIER, detail: "merged" },
+        {
+          track: TRACK,
+          ticket: REF,
+          title: "Short title",
+          pr: "klyro-sh/klyro#210",
+          at: EARLIER,
+          detail: "merged",
+          related: [shippedTrack, shippedTicket, { kind: "change", label: "klyro-sh/klyro#210", href: "https://github.com/klyro-sh/klyro/pull/210" }],
+        },
       ],
     },
     {
       date: "2026-12-13",
       items: [
-        { track: LONG_REF, title: LONG_TITLE, at: EARLIER, detail: "accepted" },
-        { track: TRACK, ticket: REF, at: EARLIER, detail: "merged" },
+        {
+          track: LONG_REF,
+          title: LONG_TITLE,
+          at: AT.replace("12-14", "12-13"),
+          detail: "accepted",
+          related: [
+            { kind: "track", label: LONG_REF, href: LONG_URL },
+            { kind: "ticket", label: "Ticket", missing: "no ticket recorded" },
+            { kind: "change", label: "PR", missing: "no PR recorded" },
+          ],
+        },
+        { track: TRACK, ticket: REF, at: DAY_BEFORE, detail: "merged", related: [shippedTrack, shippedTicket, { kind: "change", label: "PR", missing: "no PR recorded" }] },
+        {
+          track: TRACK,
+          ticket: "klyro-sh/klyro#168",
+          title: "A ticket that was already fixed",
+          closed: true,
+          at: EARLIER.replace("12-14", "12-13"),
+          detail: `closed as already fixed by klyro-manager-klyro-sh-klyro-147: ${LONG_TITLE}`,
+          related: [
+            shippedTrack,
+            { kind: "ticket", label: "klyro-sh/klyro#168", href: "https://github.com/klyro-sh/klyro/issues/168" },
+            { kind: "change", label: "PR", missing: "closed without a PR" },
+          ],
+        },
       ],
     },
   ],
@@ -255,6 +292,23 @@ export const shipped = {
   total: 4,
   unread: [LONG_REF, TRACK],
 } satisfies ShippedView;
+
+/** The one answer for whichever item is open, with every field. */
+const shippedDetails = {
+  pr: `${LONG_REPO}#4243`,
+  track: TRACK,
+  mergedAt: AT,
+  ticket: LONG_REF,
+  change: { type: "feature", text: `${LONG_TITLE}. See ${LONG_BRANCH}.` },
+  builtMs: 11_400_000,
+  review: { verdict: "approved", rounds: 2 },
+  checks: "success",
+  size: { files: 14, added: 420, removed: 12 },
+  owner: { approvedAt: "2026-12-13T20:40:00.000Z" },
+  next: { items: [{ ref: LONG_REF, title: LONG_TITLE }, { ref: "klyro-sh/klyro#266", title: "Runtime per role in setup" }], more: 3 },
+  related: [shippedTrack, { kind: "ticket", label: LONG_REF, href: LONG_URL }],
+  limited: true,
+} satisfies ShippedDetails;
 
 /** A `claude-code` role's choices, as the server sends them with the default config. */
 const choices = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
@@ -599,6 +653,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/tracks/names": trackNames,
   "/api/decisions": decisions,
   "/api/shipped": shipped,
+  "/api/shipped/details": shippedDetails,
   "/api/settings": settings,
   "/api/roles": roles,
   "/api/sessions": sessionsList,
@@ -612,12 +667,17 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/remote": remote,
 };
 
-/** Sign-in on, signed out and no passkey yet, with remote access on: the page shows the sign-in screen. */
-const signedOut = { signIn: true, passkey: false, signedIn: false, recovery: SIGN_IN_RECOVERY, warning: SIGN_IN_REMOTE_WARNING } satisfies IdentityView;
+/** Sign-in on, signed out and no passkey yet: the page shows the sign-in screen. */
+const signedOut = { signIn: true, passkey: false, signedIn: false, recovery: SIGN_IN_RECOVERY } satisfies IdentityView;
 
 /** All the sign-in screen (`/signin` in check.ts) may ask for while signed out. */
 export const SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": signedOut,
+};
+
+/** The same for the Tailscale page's screen (`/signin-tailscale`), where some device of the owner has a passkey. */
+export const TAILSCALE_SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
+  "/api/identity": { signIn: true, passkey: true, signedIn: false, recovery: REMOTE_SIGN_IN_RECOVERY } satisfies IdentityView,
 };
 
 /** The same answers as FIXTURES to the page over Tailscale with `remote.full` on, which check.ts opens from an origin that is not loopback. */

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
-import type { AgentRuntime, DenyRule, ProbeRun } from "../src/runtimes/types.js";
+import type { AgentRuntime, DenyRule, McpAddress, ProbeRun } from "../src/runtimes/types.js";
 import { DIM_SCREEN, EMPTY_SCREEN, MENU_SCREEN, SUGGESTION, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { isolate, isolateEach, RUNTIME_CASES, runtimeContract, type RuntimeWorld, type SandboxReadBack } from "./runtime-contract.js";
 
@@ -80,6 +80,18 @@ function claudeSandbox(settings: Record<string, unknown>): SandboxReadBack | nul
   return { hosts, writable, outside, failIfUnavailable };
 }
 
+/** The addresses in Claude Code's `deniedMcpServers`; an entry in any other form is left out. */
+function claudeMcpAddresses(settings: Record<string, unknown>): McpAddress[] {
+  const { deniedMcpServers: denied } = record(settings);
+  return (Array.isArray(denied) ? denied : []).flatMap((entry): McpAddress[] => {
+    const url = String(record(entry).serverUrl);
+    const port = /^\*:\/\/localhost:(\d+)\/\*$/.exec(url)?.[1];
+    if (port !== undefined) return [{ kind: "localhost", port: Number(port) }];
+    const [, domain, path] = /^\*:\/\/\*\.([^/:*]+)(\/[^*]+)$/.exec(url) ?? [];
+    return domain !== undefined && path !== undefined ? [{ kind: "domain", domain, path }] : [];
+  });
+}
+
 const claudeCli =
   (loggedIn: boolean): ProbeRun =>
   async (_program, args) => ({ code: 0, stdout: args[0] === "--version" ? "99.0.0 (Claude Code)\n" : `${JSON.stringify({ loggedIn })}\n`, stderr: "" });
@@ -137,7 +149,7 @@ function claudeWorld(runtime: AgentRuntime, id: string = runtime.id): RuntimeWor
       signedOut: claudeCli(false),
       garbage: { run: async () => ({ code: 0, stdout: `${MARKER} out`, stderr: `${MARKER} err` }), marker: MARKER },
     },
-    security: { denies: claudeDenies, sandbox: claudeSandbox },
+    security: { denies: claudeDenies, sandbox: claudeSandbox, ownMcpAddresses: claudeMcpAddresses },
     transcripts: {
       async write(homeDir, cwd, { input, output }) {
         const id = randomUUID();
@@ -301,6 +313,22 @@ const BROKEN: readonly Broken[] = [
     broken: "render ignores a sandbox without rules",
     make: (r) => ({ ...r, security: { ...r.security, render: (policy) => r.security.render(policy.rules === null ? { ...policy, sandbox: null } : policy) } }),
   },
+  ...[0, 1].map((left): Broken => ({
+    fails: "security policy",
+    broken: `render leaves out Klyro's own MCP address ${left + 1}`,
+    make: (r) => ({
+      ...r,
+      security: { ...r.security, render: (policy) => r.security.render({ ...policy, ownMcpAddresses: policy.ownMcpAddresses.toSpliced(left, 1) }) },
+    }),
+  })),
+  {
+    fails: "security policy",
+    broken: "render leaves out Klyro's own MCP addresses without rules",
+    make: (r) => ({
+      ...r,
+      security: { ...r.security, render: (policy) => r.security.render(policy.rules === null ? { ...policy, ownMcpAddresses: [] } : policy) },
+    }),
+  },
   {
     fails: "credential files",
     broken: "a credential file no deny rule covers",
@@ -352,6 +380,11 @@ const BROKEN: readonly Broken[] = [
     }),
   },
   {
+    fails: "confined helper",
+    broken: "helper-confinement is declared without its isolation check",
+    make: (r) => ({ ...r, capabilities: new Set([...r.capabilities, "helper-confinement"]) }),
+  },
+  {
     fails: "transcripts",
     broken: "usageLines finds no line",
     make: (r) => ({
@@ -375,6 +408,13 @@ describe("a broken runtime fails its case", () => {
       await expect(c.run(claudeWorld(claudeCode()))).resolves.toBeUndefined();
     });
   }
+
+  it("a world without a reader for the MCP addresses: \"security policy\" fails", async () => {
+    const world = claudeWorld(claudeCode());
+    const { ownMcpAddresses: _reader, ...security } = world.security;
+    const c = RUNTIME_CASES.find((x) => x.name === "security policy");
+    await expect(c?.run({ ...world, security })).rejects.toThrow("no reader for the MCP addresses");
+  });
 
   it("covers every case, each with its own name", () => {
     const names = RUNTIME_CASES.map((c) => c.name);

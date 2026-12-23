@@ -7,7 +7,8 @@ import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, t
 import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
-import type { ChangeCheck, ChangeChecks, ChangeEdit, ChangeRead, ChangeThread, ChangeThreadsRead, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeEdit, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewerVerdict, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
 
@@ -185,9 +186,7 @@ function toPull(node: GqlPull): LinkedPull {
   const head = node.commits?.nodes?.at(-1)?.commit;
   const author = node.author?.login ?? "";
   // Only reviewers with write access count (writersOnly), and never the author.
-  const reviews = (node.latestOpinionatedReviews?.nodes ?? []).filter(
-    (r) => r !== null && r.author !== null && r.author.login.toLowerCase() !== author.toLowerCase(),
-  );
+  const reviews = countedVerdicts(node.latestOpinionatedReviews?.nodes ?? [], author);
   const lastChangesReview = newestChangesReview(reviews);
   const reviewThreads = threadsOf(node, new Set(reviews.map((r) => r?.author?.login.toLowerCase() ?? "")));
   // Checks on another commit than the head say nothing about the head.
@@ -200,10 +199,8 @@ function toPull(node: GqlPull): LinkedPull {
     checks,
     ...(checks === "success" && rollup?.state === "FAILURE" ? { cancelledRunSetAside: true as const } : {}),
     mergeState: oneOf(MERGE_STATES, node.mergeStateStatus.toLowerCase(), "unknown"),
-    reviewDecision: oneOf(REVIEW_DECISIONS, node.reviewDecision?.toLowerCase(), "none"),
-    approvedAtHead:
-      reviews.some((r) => r?.state === "APPROVED" && r.commit?.oid === node.headRefOid) &&
-      !reviews.some((r) => r?.state === "CHANGES_REQUESTED"),
+    reviewDecision: readDecision(node.reviewDecision),
+    approvedAtHead: approvesHead(reviews, node.headRefOid),
     closesCount: node.closingIssuesReferences?.totalCount ?? 0,
     conflicting: node.mergeable === "CONFLICTING",
     // Statuses on another commit than the head say nothing about the head.
@@ -308,7 +305,6 @@ function threadsOf(node: GqlPull, writers: ReadonlySet<string>): ReviewThread[] 
 const STATUS_STATES: ReadonlyArray<CommitStatus["state"]> = ["success", "pending", "failure", "error"];
 
 const MERGE_STATES: readonly MergeState[] = ["behind", "blocked", "clean", "dirty", "draft", "has_hooks", "unknown", "unstable"];
-const REVIEW_DECISIONS: readonly ReviewDecision[] = ["approved", "changes_requested", "review_required", "none"];
 
 /** A value GitHub may extend later reads as `fallback` until Klyro knows it. */
 function oneOf<T extends string>(known: readonly T[], value: string | undefined, fallback: T): T {
@@ -865,6 +861,91 @@ export async function readReviewSnapshot(client: GitHubClient, pr: ChangeRef): P
         return { id: r.id, state: r.state, author: r.author?.login ?? "", commit: r.commit?.oid ?? "", ...(submittedAt !== undefined ? { submittedAt } : {}) };
       }),
     ...(authorCommentedAt !== undefined ? { authorCommentedAt } : {}),
+  };
+}
+
+const VERDICTS_FIELDS = "{ pageInfo { hasNextPage } nodes { id state author { __typename login } commit { oid } } }";
+
+const VERDICTS_QUERY = `
+query KlyroChangeVerdicts($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      state headRefOid reviewDecision
+      author { login }
+      writers: latestOpinionatedReviews(first: ${REVIEWS_PAGE}, writersOnly: true) ${VERDICTS_FIELDS}
+      everybody: latestOpinionatedReviews(first: ${REVIEWS_PAGE}) ${VERDICTS_FIELDS}
+    }
+  }
+}`;
+
+const verdictsPageSchema = z.object({
+  pageInfo: z.object({ hasNextPage: z.boolean() }),
+  nodes: z.array(
+    z.object({
+      id: z.string().min(1),
+      state: z.string(),
+      author: z.object({ __typename: z.string(), login: z.string() }).nullable(),
+      commit: z.object({ oid: z.string() }).nullable(),
+    }),
+  ),
+});
+
+const verdictsSchema = z.object({
+  repository: z
+    .object({
+      pullRequest: z
+        .object({
+          state: z.enum(["OPEN", "CLOSED", "MERGED"]),
+          headRefOid: z.string().min(1),
+          reviewDecision: z.string().nullable(),
+          author: z.object({ login: z.string() }).nullable(),
+          writers: verdictsPageSchema,
+          everybody: verdictsPageSchema,
+        })
+        .nullable(),
+    })
+    .nullable(),
+});
+
+/**
+ * Each reviewer's newest verdict on a pull request, and whether they approve
+ * its head as the clerk judges it, in one read. An answer that lacks a part
+ * fails the read: a part must not look like the whole.
+ */
+export async function readChangeVerdicts(client: GitHubClient, pr: ChangeRef): Promise<ChangeVerdicts> {
+  const data = await client.graphql<unknown>(VERDICTS_QUERY, { ...githubParts(pr) }).catch((error: unknown) => {
+    if (pullIsMissing(error)) return { repository: { pullRequest: null } };
+    throw error;
+  });
+  const parsed = verdictsSchema.safeParse(data);
+  if (!parsed.success) throw new Error(`GitHub answered the reviews read of ${formatChangeRef(pr)} in an unexpected shape; run the same command again`);
+  const pull = parsed.data.repository?.pullRequest;
+  if (pull === null || pull === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pr)}`);
+  const { writers, everybody, headRefOid: headSha } = pull;
+  const author = pull.author?.login ?? "";
+  const decision = readDecision(pull.reviewDecision);
+  const writersCut = writers.pageInfo.hasNextPage;
+  const writerIds = new Set(writers.nodes.map((r) => r.id));
+  const all = [...new Map([...writers.nodes, ...everybody.nodes].map((r) => [r.id, r])).values()];
+  const standing = (r: (typeof all)[number]): ReviewerVerdict["standing"] => {
+    const never = neverCounts(r, author);
+    if (never !== undefined) return never;
+    if (writerIds.has(r.id)) return "counts";
+    return writersCut ? "access-not-known" : "no-write-access";
+  };
+  return {
+    state: PULL_STATE[pull.state],
+    headSha,
+    decision,
+    ...(writersCut ? {} : { approved: reviewsAllowMerge(approvesHead(countedVerdicts(writers.nodes, author), headSha), decision) }),
+    truncated: writersCut || everybody.pageInfo.hasNextPage,
+    reviews: all.map((r) => ({
+      author: r.author?.login ?? "",
+      bot: r.author?.__typename === "Bot",
+      verdict: r.state.toLowerCase(),
+      commit: r.commit?.oid ?? "",
+      standing: standing(r),
+    })),
   };
 }
 

@@ -12,6 +12,7 @@ import { parseRepo } from "../github/refs.js";
 import type { TicketStatus } from "../tickets/status.js";
 import type { RemoveOptions, TrackEntry, TrackRegistry } from "./registry.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
+import { isUrgent } from "../tracker/marks.js";
 import { traitsFor } from "../tracker/traits.js";
 import { trackerFor, type Trackers } from "../tracker/registry.js";
 import type { SetStatusOptions, TicketBrief, TicketWithParent, Tracker } from "../tracker/tracker.js";
@@ -42,6 +43,18 @@ export interface BriefRead {
   readonly review?: BriefReview;
   readonly status: TicketStatus;
   readonly editedByOther?: true;
+}
+
+/** What `setPriority` found and did. */
+export interface PriorityChange {
+  /** False when the ticket already was as asked, and nothing was written. */
+  readonly changed: boolean;
+  /** The registered track the ticket is on. */
+  readonly track: TicketRef;
+  /** The ticket's open blockers. */
+  readonly openBlockers: readonly TicketRef[];
+  /** Blockers the tracker counts but Klyro cannot read. */
+  readonly blockersUnread: number;
 }
 
 /** Tracks and tickets, read from GitHub and written back as labels. */
@@ -127,6 +140,22 @@ export class TrackService {
 
   setStatus(ref: TicketRef, status: TicketStatus, options: SetStatusOptions = {}): Promise<void> {
     return this.tracker(ref).setStatus(ref, status, options);
+  }
+
+  /**
+   * Puts a ticket ahead of the others, or takes that back, as the owner does
+   * (`klyro ticket priority` and the web page). Every check is made on one
+   * read of the ticket, before anything is written.
+   */
+  async setPriority(ref: TicketRef, on: boolean): Promise<PriorityChange> {
+    const name = formatTicketRef(ref);
+    const { ticket, parent } = await this.readTicket(ref);
+    if (ticket.closed) throw new Refusal(`${name} is closed; only an open ticket is prioritized`);
+    if (parent === undefined) throw new Refusal(`${name} is on no track: it is not a sub-issue of a track registered here`);
+    if ((await this.deps.registry.get(parent)) === undefined) throw new Refusal(`${name} is on ${formatTicketRef(parent)}, which is not a track here`);
+    const changed = isUrgent(ticket) !== on;
+    if (changed) await this.tracker(ref).setUrgent(ticket, on);
+    return { changed, track: parent, openBlockers: ticket.blockedBy.filter((b) => !b.closed).map((b) => b.ref), blockersUnread: ticket.blockersUnread };
   }
 
   /**

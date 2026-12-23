@@ -30,9 +30,10 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { TailscaleError } from "../remote/tailscale.js";
 import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.js";
 import { ServeConfigError } from "../remote/serve.js";
-import type { AwayControl, PortalActions } from "./actions.js";
+import type { AwayControl, PortalActions, TicketPriority } from "./actions.js";
 import type {
   awayBody,
+  ticketPriorityBody,
   clerkBody,
   findingDismissBody,
   findingPromoteBody,
@@ -61,9 +62,9 @@ import type {
   memoryRulingChallengeBody,
   signedBody,
 } from "./schemas-admin.js";
-import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, type ImproveView, SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING, switchChangeSigned } from "./shared-admin.js";
+import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, type ImproveView, NEEDS_CODE, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
-import { addBrowser, NEEDS_CODE, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
+import { addBrowser, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 
 export { HttpError, SECURITY_HEADERS, type SignInConfig };
 
@@ -104,6 +105,8 @@ export interface InboxServerDeps {
   readonly actions?: PortalActions;
   /** Away mode; absent, its routes answer 404. */
   readonly away?: AwayControl;
+  /** Sets a ticket's priority; absent, its route answers 404. */
+  readonly priority?: TicketPriority;
   /** Health, Improve and the admin sections of Settings; absent, their routes answer 404. */
   readonly admin?: AdminService;
   /** Sign-in devices and sessions. */
@@ -235,7 +238,7 @@ interface LocalHandling extends Handling {
 }
 
 /** Sign-in on the localhost page: its passkey is the local one, and its sessions are bound to no address. */
-function localPage(deps: Pick<Handling, "port" | "passkeys" | "signInConfig">): SignInPage {
+function localPage(deps: Pick<Handling, "port" | "passkeys">): SignInPage {
   const host = `localhost:${deps.port}`;
   return {
     origin: `http://${host}`,
@@ -248,7 +251,6 @@ function localPage(deps: Pick<Handling, "port" | "passkeys" | "signInConfig">): 
       return record?.id === credentialId ? { publicKey: record.publicKey, label: "localhost browser" } : undefined;
     },
     recovery: SIGN_IN_RECOVERY,
-    warning: async () => ((await deps.signInConfig.remoteOn().catch(() => false)) ? SIGN_IN_REMOTE_WARNING : undefined),
   };
 }
 
@@ -586,6 +588,11 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       if (deps.away === undefined) throw new HttpError(404, "not found");
       const { on } = body as z.infer<typeof awayBody>;
       return { command: actionCommand({ kind: "away", on }), away: await deps.away.set(on) };
+    },
+    postTicketPriority: async ({ body }) => {
+      if (deps.priority === undefined) throw new HttpError(404, "not found");
+      const { issue, on } = body as z.infer<typeof ticketPriorityBody>;
+      return deps.priority(parseTicketRef(issue), on);
     },
     ...signInHandlers(deps, page),
     postPasskeyOptions: async ({ req, body }) => {

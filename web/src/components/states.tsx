@@ -34,7 +34,7 @@ export function LoadingState({ label = "Loading…" }: LoadingStateProps) {
 
 export interface ErrorStateProps {
   title?: string | undefined;
-  message: string;
+  message: ReactNode;
   onRetry?: (() => void) | undefined;
 }
 
@@ -47,7 +47,7 @@ export function ErrorState({ title = "Something went wrong", message, onRetry }:
       </p>
       <p>{message}</p>
       {onRetry !== undefined && (
-        <Button variant="secondary" size="sm" onClick={() => onRetry()}>
+        <Button variant="secondary" onClick={() => onRetry()}>
           Try again
         </Button>
       )}

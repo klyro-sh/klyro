@@ -44,7 +44,7 @@ function at(path: string) {
 }
 
 const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
-const card = (n: number) => ({ ref: `o/r#${n}`, title: `T${n}`, url: `https://github.com/o/r/issues/${n}`, askBeforeMerge: false, blocked: false });
+const card = (n: number) => ({ ref: `o/r#${n}`, title: `T${n}`, url: `https://github.com/o/r/issues/${n}`, askBeforeMerge: false, blocked: false, urgent: false });
 const worker: SessionRow = { name: "klyro-worker-o-r-3", role: "worker", ref: "o/r#3", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" };
 
 function nowView(extra: Partial<NowView> = {}): NowView {
@@ -290,6 +290,119 @@ describe("owner actions on the Now page", () => {
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Run runner now" })));
     expect(await within(dialog).findByText("claimed o/r#2")).toBeTruthy();
     expect(calls.filter((c) => c.path === "/api/jobs/runner").map((c) => c.body)).toEqual([{ peek: true }, { peek: false }]);
+  });
+});
+
+describe("a ticket's priority on the Now page", () => {
+  type Card = NowView["tracks"][number]["columns"]["new"][number];
+  const board = (columns: Partial<NowView["tracks"][number]["columns"]>) =>
+    nowView({ tracks: [{ ref: "o/r#1", title: "Cache work", url: "https://github.com/o/r/issues/1", paused: false, requireSignature: false, fresh: true, columns: { ...empty, ...columns } }] });
+  const cardOf = async (n: number) => (await screen.findByText(`#${n}`)).closest(".now-ticket") as HTMLElement;
+  const openMenu = async (n: number) => {
+    fireEvent.click(within(await cardOf(n)).getByRole("button", { name: `Actions for o/r#${n}` }));
+  };
+  const item = (name: string) => screen.queryByRole("menuitem", { name });
+
+  it("flags a prioritized card, offers each card its own action, and shows the new state after it", async () => {
+    at("/board");
+    let urgent = false;
+    routes["GET /api/now"] = () => board({ new: [{ ...card(2), urgent }], ready: [{ ...card(3), urgent: true }] });
+    routes["POST /api/tickets/priority"] = (body: { on: boolean }) => {
+      urgent = body.on;
+      return { command: `klyro ticket priority o/r#2 ${body.on ? "on" : "off"}`, text: "Done." };
+    };
+    render(<App />);
+    expect(within(await cardOf(3)).getByText("Prioritized")).toBeTruthy();
+    expect(within(await cardOf(2)).queryByText("Prioritized")).toBeNull();
+    await openMenu(2);
+    expect(item("Remove priority")).toBeNull();
+    fireEvent.click(item("Prioritize") as HTMLElement);
+    let dialog = screen.getByRole("dialog", { name: "Prioritize o/r#2?" });
+    expect(within(dialog).getByText("klyro ticket priority o/r#2 on")).toBeTruthy();
+    expect(dialog.textContent).not.toContain("cannot");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Prioritize" }));
+    expect(await within(dialog).findByText("Done.")).toBeTruthy();
+    expect(posted("/api/tickets/priority")).toEqual({ issue: "o/r#2", on: true });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await vi.waitFor(async () => expect(within(await cardOf(2)).getByText("Prioritized")).toBeTruthy());
+
+    calls = [];
+    await openMenu(2);
+    expect(item("Prioritize")).toBeNull();
+    fireEvent.click(item("Remove priority") as HTMLElement);
+    dialog = screen.getByRole("dialog", { name: "Remove the priority of o/r#2?" });
+    expect(within(dialog).getByText("klyro ticket priority o/r#2 off")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove priority" }));
+    expect(await within(dialog).findByText("Done.")).toBeTruthy();
+    expect(posted("/api/tickets/priority")).toEqual({ issue: "o/r#2", on: false });
+  });
+
+  it("works on a board headed by the track's short name, after a rename", async () => {
+    at("/board");
+    let name = "Portal";
+    routes["GET /api/now"] = board({ new: [card(2)] });
+    routes["GET /api/tracks/names"] = () => ({ names: [{ ref: "o/r#1", name, set: true }] });
+    routes["POST /api/tracks/name"] = (body: { name: string }) => {
+      name = body.name;
+      return { command: "klyro track name o/r#1 Web", text: "Renamed." };
+    };
+    routes["POST /api/tickets/priority"] = { command: "klyro ticket priority o/r#2 on", text: "Done." };
+    render(<App />);
+    const lane = await screen.findByRole("article", { name: "Track o/r#1" });
+    expect(await within(lane).findByRole("link", { name: "Portal" })).toBeTruthy();
+    fireEvent.click(within(lane).getByRole("button", { name: "Rename" }));
+    let dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Short name"), { target: { value: "Web" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+    expect(await within(dialog).findByText("Renamed.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(await within(lane).findByRole("link", { name: "Web" })).toBeTruthy();
+    await openMenu(2);
+    fireEvent.click(item("Prioritize") as HTMLElement);
+    dialog = screen.getByRole("dialog", { name: "Prioritize o/r#2?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Prioritize" }));
+    expect(await within(dialog).findByText("Done.")).toBeTruthy();
+    expect(posted("/api/tickets/priority")).toEqual({ issue: "o/r#2", on: true });
+  });
+
+  it("names the open blockers of a card in any column, and says nothing of blockers for a label problem", async () => {
+    at("/board");
+    const blocked: Card = { ...card(2), blockers: { open: ["o/r#8"], unread: 1 } };
+    routes["GET /api/now"] = board({ new: [blocked], ready: [{ ...card(3), blocked: true, problem: "two status labels" }] });
+    render(<App />);
+    await openMenu(2);
+    fireEvent.click(item("Prioritize") as HTMLElement);
+    let dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("It cannot start before o/r#8 close. It also has 1 blocker Klyro cannot read.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await openMenu(3);
+    fireEvent.click(item("Prioritize") as HTMLElement);
+    dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).not.toMatch(/cannot start|blocker/);
+  });
+
+  it("offers a closed card nothing, and an open one marked done its action", async () => {
+    at("/board");
+    routes["GET /api/now"] = board({ done: [{ ...card(5), closed: true }, card(6)] });
+    render(<App />);
+    expect(within(await cardOf(5)).queryByText("Prioritized")).toBeNull();
+    await openMenu(5);
+    expect(item("Open issue")).toBeTruthy();
+    expect(item("Prioritize")).toBeNull();
+    expect(item("Remove priority")).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await openMenu(6);
+    expect(item("Prioritize")).toBeTruthy();
+  });
+
+  it("shows a prioritized sixth card of a column that shows five, before the others", async () => {
+    at("/board");
+    const working: Card[] = [10, 11, 12, 13, 14].map((n) => ({ ...card(n), problem: "two status labels" }));
+    routes["GET /api/now"] = board({ working: [...working, { ...card(15), urgent: true }], done: [{ ...card(20), urgent: true }, ...[21, 22, 23, 24, 25].map(card)] });
+    render(<App />);
+    const shown = async (name: string) => [...(await screen.findByRole("region", { name })).querySelectorAll(".now-ticket-ref")].map((e) => e.textContent);
+    expect(await shown("working, 6")).toEqual(["#15", "#10", "#11", "#12", "#13"]);
+    expect(await shown("done, 6")).toEqual(["#20", "#25", "#24", "#23", "#22"]);
   });
 });
 

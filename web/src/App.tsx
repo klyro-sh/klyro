@@ -4,11 +4,11 @@ import logo from "../../docs/assets/logo.png";
 import { movedPage } from "../../src/web/pages";
 import type { DecisionsResponse } from "../../src/web/shared";
 import { ActionHost } from "./action-dialog";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 import { AwayProvider } from "./away";
 import { ErrorState, LoadingState } from "./components";
 import { CountsProvider, useCounts } from "./counts";
-import { IdentityProvider, needsSignIn, useIdentity } from "./identity";
+import { type Identity, IdentityProvider, isSignedIn, needsSignIn, useIdentity } from "./identity";
 import { Navigation } from "./Navigation";
 import { PLACES, type PlacePath, REMOTE_PLACES, tabTitle, TITLES, type ViewPath } from "./places";
 import { appliedTheme, onThemeChange } from "./theme";
@@ -20,7 +20,7 @@ import { More } from "./views/More";
 import { Now } from "./views/Now";
 import { Settings } from "./views/Settings";
 import { Shipped } from "./views/Shipped";
-import { SignIn } from "./views/SignIn";
+import { NO_ANSWER, SignIn } from "./views/SignIn";
 import { System, type SystemTab } from "./views/System";
 import { SessionsWorkspace } from "./views/terminal/SessionsWorkspace";
 
@@ -28,6 +28,9 @@ import { SessionsWorkspace } from "./views/terminal/SessionsWorkspace";
 const HOME = "/inbox";
 
 const isView = (path: string): path is ViewPath => Object.hasOwn(TITLES, path);
+
+/** A 401 for the page's first read, while `/api/identity` asks for no sign-in or cannot be read. */
+const REFUSED = "Klyro refused the request, and it is not clear that a sign-in is needed. Check this device's connection, and that klyro inbox serve runs on Klyro's machine, then try again.";
 
 /** The page is remote when it is not reached as this machine's loopback. */
 export function isRemote(hostname: string): boolean {
@@ -94,25 +97,101 @@ function fullAddress(): string {
 
 export function App({ remote = isRemote(location.hostname) }: { remote?: boolean }) {
   return (
-    <IdentityProvider remote={remote}>
+    <IdentityProvider>
       <Page remote={remote} />
     </IdentityProvider>
   );
 }
 
-function Page({ remote }: { remote: boolean }) {
-  const { settled, view: identity, leaving, ask } = useIdentity();
-  const signIn = needsSignIn(identity);
-  const shows = settled && !signIn && leaving === undefined;
-  // The sign-in screen takes the focus only when it replaces a view, not on a page load.
-  const shown = useRef(false);
+/** What the page knows of `remote.full`. "refused" is a 401 that `/api/identity` does not explain; "asking", one after which `/api/identity` is read. */
+type Full = "reading" | "on" | "off" | "asking" | "refused" | { readonly error: string };
+
+/** What the page shows. Only "views" mounts anything of the owner's; without `known`, just the frame and its navigation. */
+export type Screen =
+  | { readonly kind: "logo" | "signin" | "leaving" | "loading" }
+  | { readonly kind: "left" | "error"; readonly message: string }
+  | { readonly kind: "views"; readonly known: boolean; readonly full: boolean };
+
+/** The one place that decides what shows, from what `/api/identity` answered and what is known of `remote.full`. */
+export function screenOf(remote: boolean, { settled, view, leaving }: Pick<Identity, "settled" | "view" | "leaving">, full: Full): Screen {
+  if (leaving !== undefined) return leaving.error === undefined ? { kind: "leaving" } : { kind: "left", message: leaving.error };
+  if (!settled) return { kind: "logo" };
+  if (needsSignIn(view)) return { kind: "signin" };
+  // The localhost page has every view and never asks.
+  if (!remote) return { kind: "views", known: true, full: false };
+  if (full === "on" || full === "off") return { kind: "views", known: true, full: full === "on" };
+  if (full === "refused") return { kind: "error", message: REFUSED };
+  if (full === "asking") return { kind: "loading" };
+  // While signed in, no view shows before the answer or after a read that failed.
+  if (isSignedIn(view)) return full === "reading" ? { kind: "loading" } : { kind: "error", message: full.error };
+  // With sign-in off, or while nothing says that it is on, the frame shows at once and a failed read counts as off.
+  return { kind: "views", known: full !== "reading", full: false };
+}
+
+/** Reads whether the Tailscale page has every view, each time the views come to show, a sign-in included. */
+function useFull(remote: boolean, { settled, view, leaving, reread }: Identity): { full: Full; retry: () => void } {
+  const wanted = remote && settled && !needsSignIn(view) && leaving === undefined;
+  const [full, setFull] = useState<Full>("reading");
+  const [was, setWas] = useState(wanted);
+  if (was !== wanted) {
+    // During the render, so that no view mounts on the answer of an earlier session.
+    setWas(wanted);
+    setFull("reading");
+  }
+
+  const mounted = useRef(false);
   useEffect(() => {
-    if (shows) shown.current = true;
-  }, [shows]);
-  // Over Tailscale, whether `remote.full` is on comes from the server, read once; the localhost page never asks.
-  const [full, setFull] = useState(false);
-  const [known, setKnown] = useState(!remote);
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
+  const askIdentityFirst = (then: Full) => {
+    setFull("asking");
+    // Unless the sign-in screen came meanwhile.
+    void reread().then(() => mounted.current && setFull((now) => (now === "asking" ? then : now)));
+  };
+  useEffect(() => {
+    if (!wanted || full !== "reading") return;
+    let live = true;
+    api<Partial<DecisionsResponse> | null>("/api/decisions")
+      .then((data) => {
+        if (!Array.isArray(data?.decisions)) throw new Error("The answer was not Klyro's.");
+        return data.full === true;
+      })
+      .then(
+        (on) => {
+          if (live) setFull(on ? "on" : "off");
+        },
+        (e: unknown) => {
+          if (!live) return;
+          if (e instanceof ApiError && e.status === 401) askIdentityFirst("refused");
+          else setFull({ error: e instanceof ApiError && e.fromKlyro ? e.message : NO_ANSWER });
+        },
+      );
+    return () => {
+      live = false;
+    };
+  }, [wanted, full]);
+
+  const retry = () => {
+    if (full !== "refused") return setFull("reading");
+    askIdentityFirst("reading");
+  };
+  return { full, retry };
+}
+
+function Page({ remote }: { remote: boolean }) {
+  const session = useIdentity();
+  const { full: answer, retry } = useFull(remote, session);
+  const screen = screenOf(remote, session, answer);
+  const known = screen.kind === "views" && screen.known;
+  const full = screen.kind === "views" && screen.full;
   const all = !remote || full;
+  // The sign-in screen takes the focus only when it replaces a view or an error, not on a page load.
+  const shown = useRef(false);
+  const replaces = known || screen.kind === "error";
+  useEffect(() => {
+    if (replaces) shown.current = true;
+  }, [replaces]);
   // The address is state and the view is derived from it on each render, so a back or forward press that lands
   // before React re-subscribes after `full` changes still opens the right view (a listener never holds a stale `full`).
   const [address, setAddress] = useState(here);
@@ -120,31 +199,17 @@ function Page({ remote }: { remote: boolean }) {
   const tab = systemTab(path);
 
   useEffect(() => {
-    if (!remote) return;
-    let live = true;
-    api<DecisionsResponse>("/api/decisions")
-      .then((data) => data.full === true, () => false)
-      .then((on) => {
-        if (!live) return;
-        setFull(on);
-        setAddress(here());
-        setKnown(true);
-      });
-    return () => {
-      live = false;
-    };
-  }, [remote]);
-
-  useEffect(() => {
     const onPop = () => setAddress(here());
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
   }, []);
 
-  // Once a view shows, ViewTitle writes the title.
+  // Once the views' frame shows, ViewTitle writes the title.
   useEffect(() => {
-    if (!shows) document.title = settled ? "Sign in · Klyro" : tabTitle(path);
-  }, [path, settled, shows]);
+    if (screen.kind === "views") return;
+    const signedOut = screen.kind === "signin" || screen.kind === "leaving" || screen.kind === "left";
+    document.title = signedOut ? "Sign in · Klyro" : tabTitle(path);
+  }, [path, screen.kind]);
 
   const openPlace = (to: ViewPath) => {
     history.pushState(null, "", to);
@@ -170,20 +235,16 @@ function Page({ remote }: { remote: boolean }) {
     </a>
   );
   // Nothing of the owner's is mounted here: no view, navigation, away mode, count, dialog, event stream or terminal.
-  if (!shows) {
+  if (screen.kind !== "views") {
     return (
       <div className="shell">
         <header className="top">{brand}</header>
         <main>
-          {leaving !== undefined ? (
-            leaving.error === undefined ? (
-              <LoadingState label="Signing out…" />
-            ) : (
-              <ErrorState title="Signed out, but the page could not be loaded" message={leaving.error} onRetry={ask} />
-            )
-          ) : (
-            signIn && <SignIn takeFocus={shown.current} />
-          )}
+          {screen.kind === "leaving" && <LoadingState label="Signing out…" />}
+          {screen.kind === "left" && <ErrorState title="Signed out, but the page could not be loaded" message={screen.message} onRetry={session.ask} />}
+          {screen.kind === "signin" && <SignIn remote={remote} takeFocus={shown.current} />}
+          {screen.kind === "error" && <ErrorState title="The page could not be loaded" message={screen.message} onRetry={retry} />}
+          {screen.kind === "loading" && <LoadingState />}
         </main>
       </div>
     );

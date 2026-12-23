@@ -1215,6 +1215,7 @@ describe("the wider challenge", () => {
   const TODAY = [
     { kind: "update" },
     { kind: "away", on: true },
+    { kind: "ticket-priority", issue: "o/r#2", on: true },
     { kind: "settings", change: { kind: "config", key: "timeZone", value: "Europe/Sofia" } },
     { kind: "settings", change: { kind: "switch", track: "o/r#1", name: "autoMerge", value: "true" } },
   ];
@@ -1412,7 +1413,7 @@ describe("sign-in over Tailscale: the gate", () => {
       expect(await r.now()).toBe(401);
     }
     const no = async () => Promise.reject(new Error("no"));
-    expect(await (await signInRig({ signInConfig: { signInOn: no, remoteOn: no } })).now()).toBe(401);
+    expect(await (await signInRig({ signInConfig: { signInOn: no } })).now()).toBe(401);
   });
 });
 

@@ -1,13 +1,13 @@
 # The Codex CLI runtime (preview)
 
-Codex CLI can give the second opinion on an important inbox decision, the blind pick. It does nothing else: Klyro refuses to start a manager, a worker, the triage or a helper on it, and refuses a setting that binds a helper to it (`sessions.agentRuntimes.<name>`). Claude Code stays the default for everything.
+Codex CLI can give the second opinion on an important inbox decision, the blind pick. It can also run a read-only helper agent, such as the code reviewer, so a second vendor reviews what Claude Code wrote. It does nothing else: Klyro refuses to start a manager, a worker or the triage on it. Claude Code stays the default for everything.
 
 ## What it needs
 
 - Codex CLI `0.147.0` or newer, on the `PATH` of the account that runs Klyro: [install Codex CLI](https://developers.openai.com/codex/cli/).
 - A sign-in: run `codex login`, then `codex login status`, which must say `Logged in`.
 
-## What Codex receives
+## What the blind pick receives
 
 Codex receives the question, why it matters, the evidence and the options. Klyro withholds the asker's recommendation and its reasons. Use it only for material you can share with your Codex provider.
 
@@ -50,18 +50,43 @@ Klyro drops a pick when Codex reports that it used any tool.
 
 `CODEX_HOME` must be an absolute path without `*`, `?`, `[`, `]` or a backslash. With any other value no deny rule can name the file, so `klyro doctor` fails the check and Klyro does not ask Codex.
 
+## Let it run a helper
+
+`klyro config set sessions.agentRuntimes.klyro-code-reviewer cx` binds the code reviewer to the runtime `cx`, and the value `null` puts it back in its session. The other three are `klyro-brief-reviewer`, `klyro-premise-checker` and `klyro-security-reviewer`. Sessions started after the change run the helper with `klyro helper`. A helper that is not bound to `cx` never runs there. Codex uses its own default model.
+
+To pick another one, add its id to `~/.config/klyro/config.json` as `sessions.agents.klyro-code-reviewer`; any id your account can use works. `klyro role set` and the Roles page do not take a Codex model yet (klyro-sh/klyro#542). Clear it with `klyro role set klyro-code-reviewer model default` before you unbind the helper: Claude Code does not know the model, so the change is refused while it is set.
+
+**What it reads goes to your Codex provider:** the prompt, and every file in the session's folder it opens, a `.env` file there included. Bind a helper only for code you can share with that provider.
+
+Codex has no Read, Grep or Glob tool, so the helper reads with shell commands. Codex's own sandbox holds them, with a permission profile Klyro writes for each run:
+
+- They read the session's folder and the system's own files, such as `/usr/bin`, `/etc` and, on macOS, `/Applications`. Your credential files, Klyro's state and the shared temp folders are denied. A program elsewhere, such as Homebrew's `rg`, does not start; the system's `grep` and `find` do.
+- They write nothing and have no network.
+- They get only basic environment variables, so no API key from your shell.
+
+Before each run Klyro tries that profile on disposable files, and starts no helper when a read or write that must fail succeeds. The check does not try the network or Codex's `apply_patch` tool, which has no setting that removes it: those limits rest on Codex keeping to its profile. A run that reports a file change fails.
+
+Good to know:
+
+- Helpers use only the sign-in in `~/.codex`. Klyro drops `CODEX_HOME`, `CODEX_API_KEY` and `OPENAI_API_KEY`, since a session could point them elsewhere. Proxy and certificate variables stay.
+- Your own `AGENTS.override.md` or `AGENTS.md` in `~/.codex` is added to the helper's prompt too. The repository's `AGENTS.md`, `.codex/` folder, rules and skills are not loaded.
+- A run fails when Codex uses any tool but commands and its to-do list, also a harmless one. The error names the tool.
+- Text the model types into a running command is not reported on its own. The command stays in the same sandbox.
+- On Linux, older versions keep a writable copy of the root folder in memory, which the check refuses. Version `0.176.0` and newer do not.
+
 ## When it does not work
 
 - **Not installed or signed out:** check `command` and the sign-in under the account that runs Klyro.
 - **Too old:** update Codex CLI. Version `0.147.0` is the oldest whose source has every option Klyro passes. An older one cannot turn off `view_image`, a tool that can send any picture on your disk to the provider.
 - **Doctor does not know the folder `CODEX_HOME` names, or refuses its value:** set it to a plain absolute path or unset it, then run `klyro install` in that shell.
-- **Isolation failed:** go back to the earlier runtime until the check passes.
+- **Isolation failed:** update Codex CLI. Until the check passes, go back to the earlier runtime for the blind pick, and unbind each helper as "Go back" says.
+- **Doctor warns about `CODEX_HOME`:** helpers use `~/.codex`. Run `codex login` without `CODEX_HOME` if there is no sign-in there.
 - **No pick on a decision:** Klyro drops an unfinished answer, one that used a tool, and one that names no offered option. Check that your account can use the model.
 
 ## Go back
 
-Restore the two `inbox` values you noted, or remove the keys if they were not there. Then remove the `cx` entry and run `klyro doctor`.
+Restore the two `inbox` values you noted, or remove the keys if they were not there. For each helper bound to `cx`, run `klyro role set <name> model default` if you gave it a Codex model, then `klyro config set sessions.agentRuntimes.<name> null`. Then remove the `cx` entry and run `klyro doctor`.
 
 ## How it is built
 
-The implementation is in `src/runtimes/codex/`: the one-shot ask, the probe and the isolation check. The members only a session needs refuse with `Codex answers one-shot prompts only`. [SPEC.md "AI runtime"](../../SPEC.md#ai-runtime) says what must come first, and [Adding an AI runtime](../runtimes.md) how the interface works.
+The implementation is in `src/runtimes/codex/`: the one-shot ask, the helper run, the probe and the isolation checks. The members only a session needs refuse with `Codex runs no sessions, only one-shot prompts and read-only helpers`. [SPEC.md "AI runtime"](../../SPEC.md#ai-runtime) says what must come first, and [Adding an AI runtime](../runtimes.md) how the interface works.

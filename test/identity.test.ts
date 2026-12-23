@@ -10,7 +10,6 @@ import { EnrollmentError, EnrollmentStore } from "../src/decisions/remote-keys.j
 import { IdentityStore, IdentityStoreError } from "../src/identity/store.js";
 import { guardBash, guardFile } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
-import { SIGN_IN_REMOTE_WARNING } from "../src/web/shared-admin.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -389,22 +388,21 @@ describe("klyro identity", () => {
     expect(await k.run("config", "set", "identity.signIn", "false")).toBe("identity.signIn = false\nTakes effect within 5 seconds.\n");
   });
 
-  it("says that the Tailscale page stays locked when sign-in is turned on while remote access is on", async () => {
+  it("prints the same lines for identity.signIn with remote access on and off", async () => {
     const k = await cli();
     const without = await k.run("config", "set", "identity.signIn", "true");
-    expect(without).not.toContain("Tailscale");
     await writeFile(k.paths.configFile, JSON.stringify({ timeZone: "UTC", remote: { enabled: true } }));
-    expect(await k.run("config", "set", "identity.signIn", "true")).toBe(`${without}${SIGN_IN_REMOTE_WARNING}\n`);
-    expect(await k.run("config", "set", "identity.signIn", "false")).toBe("identity.signIn = false\nTakes effect within 5 seconds.\n");
-    expect(SIGN_IN_REMOTE_WARNING).toContain("klyro config set identity.signIn false");
-    expect(await k.run("config", "explain", "identity.signIn")).toContain("Tailscale page");
+    expect(await k.run("config", "set", "identity.signIn", "true")).toBe(without);
+    expect(await k.run("config", "explain", "identity.signIn")).toMatch(/Tailscale page a device needs a code for its first sign-in/);
   });
 
-  it("decides on the Tailscale warning from the config it saved, not from a second read", async () => {
-    // The first line is printed once the setting is saved; the file is torn from then on.
-    const k = await cli({ onOut: (configFile) => writeFileSync(configFile, "{") });
+  it.each(["code", "reset"])("%s names the Tailscale page and the enrollment command only while remote access is on", async (command) => {
+    const k = await cli();
+    expect(await k.run("identity", command)).not.toMatch(/Tailscale|remote enroll/);
     await writeFile(k.paths.configFile, JSON.stringify({ timeZone: "UTC", remote: { enabled: true } }));
-    expect(await k.run("config", "set", "identity.signIn", "true")).toContain(SIGN_IN_REMOTE_WARNING);
+    const out = await k.run("identity", command);
+    expect(out).toContain("On the Tailscale page it signs in a passkey that has no device record yet.");
+    expect(out).toContain("klyro remote enroll");
   });
 
   it("prints a code and the local page, and says when it works", async () => {

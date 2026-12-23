@@ -9,15 +9,17 @@ import { parseRepo } from "../github/refs.js";
 import { systemClock } from "../clock.js";
 import { createReadCache } from "../tracker/registry.js";
 import { STATUSES } from "../tickets/status.js";
-import { marksFor } from "../tracker/marks.js";
+import { isUrgent, marksFor } from "../tracker/marks.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
 import { safeText } from "../text.js";
+import { setTicketStatus } from "../pipeline/actions.js";
 import { closeFixed } from "../tracks/close-fixed.js";
 import { waitingCounts } from "../tracks/claim-order.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 import { namedTracks } from "../tracks/names.js";
-import { refuseInSession, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { priorityText } from "../tickets/priority-text.js";
+import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 
 export interface CommandIo {
   readonly out: (text: string) => void;
@@ -138,6 +140,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       print(`${formatTicketRef(t.ref)}  ${safeText(t.title)}`);
       print(`  ${safeText(t.url)}`);
       print(`  status: ${t.status}${t.statusProblem ? ` (! ${safeText(t.statusProblem)})` : ""}`);
+      if (!t.closed && isUrgent(t)) print("  priority: on");
       print(`  track: ${result.parent ? formatTicketRef(result.parent) : "none (not a sub-issue)"}`);
       if (t.blockedBy.length > 0) {
         print(`  blocked by: ${t.blockedBy.map((b) => `${formatTicketRef(b.ref)}${b.closed ? " (closed)" : ""}`).join(", ")}`);
@@ -182,11 +185,22 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     });
 
   ticket
+    .command("priority <issue> <on|off>")
+    .description("Put a ticket ahead of the others: the runner claims it first, and its manager briefs it first; off takes that back")
+    .action(async (issue: string, value: string) => {
+      refuseInSession(deps.env, PRIORITY_OWNER_ONLY);
+      const ref = parseTicketRef(issue);
+      if (value !== "on" && value !== "off") throw new InvalidRequest(`"${value}" is not a priority; use on or off`);
+      const result = await (await service()).setPriority(ref, value === "on");
+      print(priorityText(ref, value === "on", result));
+    });
+
+  ticket
     .command("status <issue> <status>")
     .description(`Set a ticket's status label: ${STATUSES.join(", ")}`)
     .action(async (issue: string, status: string) => {
       const ref = parseTicketRef(issue);
-      await (await service()).setStatusChecked(ref, status);
+      await setTicketStatus(deps, ref, status);
       print(`${formatTicketRef(ref)} is now ${status}.`);
     });
 }

@@ -2,6 +2,7 @@ import type { TicketCard, TicketStatusName, TrackBoard } from "../../../../src/w
 import { useActions } from "../../action-dialog";
 import { specs } from "../../action-specs";
 import { Menu, type MenuItem } from "../../components";
+import { priorityItems } from "./priority";
 
 /** A ticket's PR, from the server's related links; none gives "", which the menu shows disabled. */
 function pullsLink(card: TicketCard): string {
@@ -29,7 +30,7 @@ function opener(label: string, url: string): MenuItem {
   };
 }
 
-/** The small menu on each card: status, start a worker, approve the merge, open the issue or its PR. */
+/** The small menu on each card: status, priority, start a worker, approve the merge, open the issue or its PR. */
 export function TicketMenu({ card, status, board }: { card: TicketCard; status: TicketStatusName; board: TrackBoard }) {
   const { ask, canAct } = useActions();
   // A ready ticket is claimed through the runner's checks; a working one whose worker is gone gets a new worker on the same track.
@@ -37,6 +38,7 @@ export function TicketMenu({ card, status, board }: { card: TicketCard; status: 
   const merging = status === "review" || status === "held";
   const items: MenuItem[] = [];
   if (canAct) items.push({ label: "Set status", onSelect: () => ask(specs.setStatus(card.ref, status)) });
+  if (canAct) items.push(...priorityItems(card, ask));
   if (canAct && status === "ready") items.push({ label: "Start worker", onSelect: () => ask(specs.claim(card.ref)) });
   if (canAct && restart) items.push({ label: "Restart worker", onSelect: () => ask(specs.start("worker", card.ref, board.ref)) });
   if (canAct && merging && !board.requireSignature) items.push({ label: "Approve merge", onSelect: () => ask(specs.approveMerge(card.ref)) });

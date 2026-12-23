@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import type { ChangeCheck, ChangeThread } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeThread, ReviewerVerdict } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
 import { type ContextDeps, signInCodeHosts } from "../context.js";
 import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../refs.js";
@@ -30,9 +30,30 @@ function threadLines(ref: ChangeRef, thread: ChangeThread): string[] {
   ];
 }
 
+/** Whether a verdict counts, as the plain listing says it. */
+const STANDING: Readonly<Record<ReviewerVerdict["standing"], string>> = {
+  counts: "counts",
+  "no-write-access": "does not count (no write access)",
+  "change-author": "does not count (the PR's author)",
+  "deleted-account": "does not count (a deleted account)",
+  "access-not-known": "write access not known",
+};
+
+/** `counts` in JSON: null when it is not known. */
+function countsOf({ standing }: ReviewerVerdict): boolean | null {
+  return standing === "access-not-known" ? null : standing === "counts";
+}
+
+/** One reviewer of the plain listing. The login ends the line, so that it cannot pose as what Klyro says. */
+function verdictLine(review: ReviewerVerdict, headSha: string): string {
+  const commit = review.commit === "" ? "no commit" : `${review.commit} (${review.commit === headSha ? "the head" : "not the head"})`;
+  const who = review.standing === "deleted-account" ? "an unknown account" : `${review.bot ? "a bot" : "a person"}: ${review.author}`;
+  return `  ${STANDING[review.standing]}  ${review.verdict}  ${commit}  by ${who}`;
+}
+
 /**
  * `klyro change …`: reads of a change through its code host (`view`,
- * `checks`, `list`, `threads`), and `open`, `edit`, `ready`, `rerun`,
+ * `checks`, `list`, `threads`, `reviews`), and `open`, `edit`, `ready`, `rerun`,
  * `comment`, `reply` and `resolve`, which open a worker's own draft change,
  * edit it, mark it ready, re-run its failed CI, comment on it, and answer and
  * resolve its review threads. They run outside a worker's sandbox with the
@@ -53,7 +74,7 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
     host: async (ticket: TicketRef) => codeHostFor(await signInCodeHosts(deps), ticket),
   };
 
-  const change = program.command("change").description("Read changes (pull requests) and their review threads, and open, edit, mark ready, re-run the failed CI of, comment on, and reply in and resolve the review threads of a worker's own, through the code host with the owner's sign-in");
+  const change = program.command("change").description("Read changes (pull requests), their review threads and their reviewers' verdicts, and open, edit, mark ready, re-run the failed CI of, comment on, and reply in and resolve the review threads of a worker's own, through the code host with the owner's sign-in");
 
   change
     .command("view <change>")
@@ -159,6 +180,37 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
       print(`  ${OTHERS_NOTE}`);
       // One by one: safeText over the joined list would escape the line breaks between its entries too.
       for (const thread of shown) for (const line of threadLines(ref, thread)) print(line);
+    });
+
+  change
+    .command("reviews <change>")
+    .description("Print each reviewer's newest verdict on a change, whether it counts, and whether the head is approved by the rule the clerk merges by")
+    .option("--json", "print them as JSON")
+    .allowExcessArguments(false)
+    .action(async (text: string, options: JsonOption) => {
+      const ref = parseChangeRef(text);
+      const { state, headSha, decision, approved, truncated, reviews } = await codeHostFor(await signInCodeHosts(deps), ref).changeVerdicts(ref);
+      const url = changeUrl(ref);
+      if (options.json === true) {
+        return printJson({
+          ref: formatChangeRef(ref),
+          url,
+          state,
+          headSha,
+          decision,
+          approved: approved ?? null,
+          truncated,
+          reviews: reviews.map((r) => ({ author: r.author, bot: r.bot, verdict: r.verdict, commit: r.commit, onHead: r.commit === headSha, counts: countsOf(r) })),
+        });
+      }
+      print(`${formatChangeRef(ref)}  ${state}`);
+      print(`  ${url}`);
+      print(`  head: ${headSha}`);
+      print(`  decision: ${decision}`);
+      print(`  head approved: ${approved === undefined ? "not known, as not every reviewer with write access was read" : approved ? "yes" : "no"}`);
+      if (reviews.length === 0 && !truncated) print("  no reviewer has given a verdict");
+      for (const review of reviews) print(verdictLine(review, headSha));
+      if (truncated) print("  there are more reviewers than one read takes, so some may be missing here");
     });
 
   change

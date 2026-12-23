@@ -346,6 +346,45 @@ describe("Now view", () => {
     expect(now.health.at(-1)).toEqual({ name: "manager o/r#1", status: "ok", detail: "listening; no events waiting" });
   });
 
+  it("reads a dropped board again at once, and keeps its last good copy when that read fails", async () => {
+    const w = await world();
+    await w.views.now();
+    w.views.dropBoard(parseTicketRef("O/R#1"));
+    w.setNext(() => {
+      throw new Error("bad gateway");
+    });
+    const [board] = (await w.views.now()).tracks;
+    expect(board).toMatchObject({ fresh: false, error: "bad gateway" });
+    expect(board?.columns.ready.map((t) => t.ref)).toEqual(["o/r#2"]);
+  });
+
+  it("marks a prioritized open ticket, and names the open blockers of an open ticket of any status", async () => {
+    const w = await world();
+    const urgent = ["klyro:new", "Klyro:Urgent"];
+    const blockedBy = [
+      { ref: parseTicketRef("o/r#8"), closed: false },
+      { ref: parseTicketRef("o/r#9"), closed: true },
+    ];
+    w.setNext(() =>
+      trackView([
+        ticket(2, "new", { labels: urgent, blockedBy }),
+        ticket(3, "working", { blockersUnread: 2 }),
+        ticket(4, "ready", { statusProblem: "two status labels" }),
+        ticket(5, "done", { labels: urgent, blockedBy }),
+        ticket(6, "done", { labels: ["klyro:done", "klyro:urgent"], closed: false }),
+      ]),
+    );
+    const view = nowSchema.parse(await w.views.now({ refresh: true }));
+    const cards = Object.values(view.tracks[0]?.columns ?? {}).flat();
+    expect(cards.map(({ ref, urgent, closed, blocked, blockers }) => ({ ref, urgent, closed, blocked, blockers }))).toEqual([
+      { ref: "o/r#2", urgent: true, closed: undefined, blocked: false, blockers: { open: ["o/r#8"], unread: 0 } },
+      { ref: "o/r#4", urgent: false, closed: undefined, blocked: true, blockers: undefined },
+      { ref: "o/r#3", urgent: false, closed: undefined, blocked: false, blockers: { open: [], unread: 2 } },
+      { ref: "o/r#5", urgent: false, closed: true, blocked: false, blockers: undefined },
+      { ref: "o/r#6", urgent: true, closed: undefined, blocked: false, blockers: undefined },
+    ]);
+  });
+
   it("lists a failed setup check in Needs you, and leaves a warning to the Health page", async () => {
     const w = await world();
     w.setExtraChecks([
@@ -756,6 +795,11 @@ describe("Settings view: runtimes", () => {
     expect(runtimes).toMatchObject({ ids: ["claude-code", "desk"], sessionIds: ["claude-code"] });
   });
 
+  it("offers a codex runtime to no session role, also while a helper is bound to it", async () => {
+    const w = await world({ config: { runtimes: { cx: { kind: "codex" } }, sessions: { agentRuntimes: { "klyro-code-reviewer": "cx" } } } });
+    expect((await w.views.settings()).settings.runtimes).toMatchObject({ ids: ["claude-code", "cx"], sessionIds: ["claude-code"] });
+  });
+
   it("keeps a role's own runtime apart from the effective one in its choices", async () => {
     const w = await world({ config: { runtimes: { second: { kind: "claude-code" } }, sessions: { worker: { runtime: "second" } } } });
     const view = (await w.views.settings()).settings;
@@ -863,14 +907,25 @@ describe("Now view: held tickets", () => {
     expect(card?.heldReason).toBe("held after your answer to merge-4: Hold it");
   });
 
-  it("links to the PR when the only merge question was withdrawn", async () => {
+  it("drops a ticket whose recorded merge question was withdrawn", async () => {
     const w = await world();
     w.setMergeHolds([["o/r#4", { pr: "o/r#9", question: "merge-3" }]]);
     await w.store.post(mergeQuestion("merge-3"));
     await w.store.withdraw("merge-3", "a new push");
     const { items, card } = await heldItems(w);
-    expect(items.map((i) => i.link)).toEqual(["https://github.com/o/r/pull/9"]);
-    expect(items[0]?.related).toEqual(card?.related);
+    expect(items).toEqual([]);
+    expect(card?.heldReason).toBeUndefined();
+  });
+
+  it("drops the item once the PR's current head has the unsigned go-ahead, only on a track without signatures", async () => {
+    const w = await world();
+    w.setMergeHolds([["o/r#4", { pr: "o/r#9", question: "merge-4", approved: true }]]);
+    await w.store.post(mergeQuestion("merge-4"));
+    expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["/inbox?id=merge-4"]);
+    await w.registry.setSwitch(parseTicketRef("o/r#1"), "requireSignature", "false");
+    const { items, card } = await heldItems(w);
+    expect(items).toEqual([]);
+    expect(card?.heldReason).toBeUndefined();
   });
 
   it("links to the recorded merge question, not a newer one", async () => {
@@ -922,7 +977,7 @@ describe("Now view: held tickets", () => {
     expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["https://github.com/o/r/issues/4"]);
   });
 
-  it("links to the PR when the recorded question is not in the store, or was acted on as merge", async () => {
+  it("links to the PR when the recorded question is not in the store, and drops the ticket once it was acted on as merge", async () => {
     const w = await world();
     await w.store.post(mergeQuestion("merge-4"));
     w.setMergeHolds([["o/r#4", { pr: "o/r#9", question: "merge-gone" }]]);
@@ -930,7 +985,9 @@ describe("Now view: held tickets", () => {
     w.setMergeHolds([["o/r#4", { pr: "o/r#9", question: "merge-4" }]]);
     await w.store.answer("merge-4", { chosen: "merge", by: "page" });
     await w.store.acted("merge-4", "merge");
-    expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["https://github.com/o/r/pull/9"]);
+    const { items, card } = await heldItems(w);
+    expect(items).toEqual([]);
+    expect(card?.heldReason).toBe("held after your answer to merge-4: Merge it");
   });
 
   it("never links to a newer look-alike merge question about another PR", async () => {

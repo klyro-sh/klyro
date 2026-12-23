@@ -31,6 +31,7 @@ import {
   type DenyRule,
   type HookEvent,
   type LaunchInput,
+  type McpAddress,
   NAMED_KEYS,
   type ProbeRun,
   RUNTIME_CAPABILITIES,
@@ -40,7 +41,7 @@ import {
   type SecurityPolicy,
 } from "../src/runtimes/types.js";
 import { CREDENTIAL_PATHS } from "../src/sessions/protected-paths.js";
-import { buildSecurityPolicy } from "../src/sessions/sandbox.js";
+import { buildSecurityPolicy, ownMcpAddresses } from "../src/sessions/sandbox.js";
 
 /** What a program run gives back. */
 export interface CliOutput {
@@ -59,8 +60,8 @@ export interface SandboxReadBack {
 
 /**
  * A runtime and what only its own test file knows: its formats. `promptOf`,
- * `hooks.denied`, `security.denies` and `security.sandbox` never throw,
- * whatever a broken runtime hands them, so it fails with an AssertionError.
+ * `hooks.denied` and the readers in `security` never throw, whatever a broken
+ * runtime hands them, so it fails with an AssertionError.
  */
 export interface RuntimeWorld {
   readonly runtime: AgentRuntime;
@@ -92,6 +93,8 @@ export interface RuntimeWorld {
   };
   /** What the CLI returns for a one-shot ask with this reply. */
   answer(reply: string): CliOutput;
+  /** What the CLI returns for each call of a helper run with this reply, its isolation check included; only for a runtime with `helper-confinement`. */
+  helperAnswer?(args: readonly string[], reply: string): CliOutput;
   readonly probe: {
     /** Installed, new enough and signed in. */
     readonly ready: ProbeRun;
@@ -104,6 +107,12 @@ export interface RuntimeWorld {
     denies(settings: Record<string, unknown>, rule: DenyRule): boolean;
     /** Null when the settings hold no sandbox, or one that a command may leave or that allows other hosts. */
     sandbox(settings: Record<string, unknown>): SandboxReadBack | null;
+    /**
+     * The addresses whose MCP servers the settings keep a session from
+     * loading; empty when they name none. A runtime that renders session
+     * settings needs it: "security policy" fails without it.
+     */
+    ownMcpAddresses?(settings: Record<string, unknown>): readonly McpAddress[];
   };
   readonly transcripts?: {
     /** Writes one session transcript with one model reply under `home`. The case makes and removes `home`. */
@@ -203,6 +212,7 @@ function policyFor(role: SecurityPolicy["role"], sandbox: boolean, failIfUnavail
     writable: ["/klyro-contract/writable"],
     autoCompactPercent: null,
     remoteControl: "owner",
+    ownMcpAddresses: ownMcpAddresses(7171),
   });
 }
 
@@ -227,6 +237,9 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
     name: "capabilities match members",
     async run({ runtime, hooks, transcripts }) {
       expect(typeof runtime.resumeArgs, "resumeArgs").toBe(has(runtime, "resume") ? "function" : "undefined");
+      if (has(runtime, "helper-confinement")) {
+        for (const member of ["runHelper", "helperIsolation"] as const) expect(typeof runtime[member], member).toBe("function");
+      }
       if (has(runtime, "transcripts-with-usage")) {
         expect(typeof runtime.transcripts, "transcripts").toBe("function");
         expect(transcripts, "the world's transcripts").toBeDefined();
@@ -383,11 +396,15 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
     async run({ runtime, security }) {
       const guardOnly = policyFor("worker", false, false);
       const sandboxed = policyFor("worker", true, true);
+      const mcpAddresses = security.ownMcpAddresses ?? expect.fail("the world has no reader for the MCP addresses a session does not load");
       const policies = [policyFor("manager", false, false), policyFor("triage", false, false), guardOnly, sandboxed, policyFor("worker", true, false)];
       for (const policy of policies) {
         const label = `${policy.role}, sandbox ${JSON.stringify(policy.sandbox?.failIfUnavailable ?? null)}`;
         const settings = runtime.security.render(policy);
         expect(JSON.stringify(runtime.security.render(policy)), label).toBe(JSON.stringify(settings));
+        expect(mcpAddresses(settings), `${label}: Klyro's own MCP addresses`).toEqual(policy.ownMcpAddresses);
+        const withoutRules = runtime.security.render({ ...policy, rules: null, sandbox: null });
+        expect(mcpAddresses(withoutRules), `${label}, no rules: Klyro's own MCP addresses`).toEqual(policy.ownMcpAddresses);
         if (has(runtime, "file-deny-rules")) {
           const missing = (policy.rules ?? []).filter((rule) => !security.denies(settings, rule));
           expect(missing, `${label}: rules the settings do not deny`).toEqual([]);
@@ -454,6 +471,50 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
         expect(isolation.status).toBe("fail");
         expect(isolation.detail.trim()).not.toBe("");
       }
+    },
+  },
+  {
+    name: "confined helper",
+    async run({ runtime, helperAnswer }) {
+      if (!has(runtime, "helper-confinement")) return;
+      const { runHelper, helperIsolation } = runtime;
+      if (runHelper === undefined || helperIsolation === undefined) return expect.fail("helper-confinement is declared and runHelper or helperIsolation is missing");
+      const answerOf = helperAnswer ?? expect.fail("helper-confinement is declared and the world has no helperAnswer");
+      const failing: Runner = async () => ({ code: 1, stdout: "", stderr: "klyro contract: it broke\n" });
+      const throwing: Runner = async () => {
+        throw new Error("the CLI did not start");
+      };
+      // The state folder is outside the home `isolate` watches, and must be as it was afterwards.
+      await inTempDir(async (stateDir) => {
+        const secret = "klyro-env-value-one";
+        const env = { HOME: homedir(), KLYRO_STATE_DIR: stateDir, KLYRO_CONTRACT_A: secret };
+        const { signal } = new AbortController();
+        const input = { command: "/klyro-contract/cli", system: "klyro contract system", prompt: "klyro contract prompt", model: null, tools: ["Read"], settingsFile: "/s.json", pluginDir: "/p", cwd: "/klyro-contract/session", env, timeoutMs: 12_345, signal };
+        const calls: Parameters<Runner>[] = [];
+        const run: Runner = async (...call) => {
+          calls.push(call);
+          return answerOf(call[1], "klyro contract reply");
+        };
+        expect(await resolved("runHelper", () => runHelper(run, input))).toEqual({ ok: true, reply: "klyro contract reply" });
+        for (const [program, args, options] of calls) {
+          expect(program).toBe(input.command);
+          expect(args.join("\n")).not.toContain(input.prompt);
+          expect(options?.signal).toBe(signal);
+        }
+        expect(calls.at(-1)?.[2]).toMatchObject({ cwd: input.cwd, timeoutMs: input.timeoutMs, input: input.prompt });
+        const paths = resolvePaths(env, homedir());
+        expect((await resolved("helperIsolation", () => helperIsolation(run, env, paths))).status).toBe("ok");
+        const failed = await resolved("runHelper", () => runHelper(failing, input));
+        if (failed.ok) return expect.fail("runHelper took a failing CLI for a reply");
+        expect(failed.error).toContain(input.command);
+        expect(failed.error).not.toContain(secret);
+        for (const broken of [failing, throwing]) {
+          const isolation = await resolved("helperIsolation", () => helperIsolation(broken, env, paths));
+          expect(isolation.status).toBe("fail");
+          expect(isolation.detail.trim()).not.toBe("");
+        }
+        expect(await readdir(stateDir), "the state folder afterwards").toEqual([]);
+      });
     },
   },
   {
@@ -572,9 +633,9 @@ export function isolateEach(): void {
 }
 
 /** The cases a runtime that answers one-shot asks only still owes; the others need a session member it refuses. */
-export const ONE_SHOT_CASES: readonly RuntimeCase[] = RUNTIME_CASES.filter((c) => ["identity", "capabilities match members", "credential files", "probe", "ask isolation"].includes(c.name));
+export const ONE_SHOT_CASES: readonly RuntimeCase[] = RUNTIME_CASES.filter((c) => ["identity", "capabilities match members", "credential files", "probe", "ask isolation", "confined helper"].includes(c.name));
 // A renamed case must not leave the list unseen.
-if (ONE_SHOT_CASES.length !== 5) throw new Error(`ONE_SHOT_CASES names 5 cases, but only ${ONE_SHOT_CASES.length} exist`);
+if (ONE_SHOT_CASES.length !== 6) throw new Error(`ONE_SHOT_CASES names 6 cases, but only ${ONE_SHOT_CASES.length} exist`);
 
 /** One describe per runtime, one test per case, each on a fresh world and isolated. */
 export function runtimeContract(label: string, make: () => RuntimeWorld | Promise<RuntimeWorld>, cases: readonly RuntimeCase[] = RUNTIME_CASES): void {

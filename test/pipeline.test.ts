@@ -13,6 +13,9 @@ import { fetchLinkedChanges, fetchLinkedPulls, fetchPullFiles, readPull, squashM
 import { getLinked } from "../src/github/linked-cache.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { createTrackers } from "../src/tracker/registry.js";
+import { StatusConflictError } from "../src/tracker/tracker.js";
+import { classifyStall } from "../src/pipeline/watchdog.js";
+import { portalActions } from "../src/web/actions.js";
 import { installJobs, jobSpecs } from "../src/install.js";
 import { credentialFiles } from "../src/sessions/credential-files.js";
 import { Inbox } from "../src/decisions/inbox.js";
@@ -38,7 +41,7 @@ import { MACOS_JOB } from "../src/pipeline/macos-rerun.js";
 import type { CiJob, CiRun } from "../src/codehost/codehost.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
-import { type ClerkState, ClerkStateStore, escalationsOf, emptyState, mergeHolds, type StallEntry } from "../src/pipeline/state.js";
+import { approvalKey, type ClerkState, ClerkStateStore, escalationsOf, emptyState, mergeHolds, type StallEntry } from "../src/pipeline/state.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
@@ -84,14 +87,12 @@ async function cliWorld(run: NonNullable<Parameters<typeof buildProgram>[0]>["ru
   gh.repoLabels.set("o/r", new Set(["new", "ready", "working", "review", "held", "done", "track"].map((name) => `klyro:${name}`)));
   const paths = await tempPaths();
   const clock = new FakeClock();
+  const deps = { env: { GITHUB_TOKEN: "t" }, paths, clock, run, github: { fetch: gh.fetch, throttle: false } };
   const klyro = async (...args: string[]) => {
     let output = "";
     let failed = 0;
     const program = buildProgram({
-      env: { GITHUB_TOKEN: "t" },
-      paths,
-      clock,
-      run,
+      ...deps,
       out: (t: string) => {
         output += t;
       },
@@ -99,7 +100,6 @@ async function cliWorld(run: NonNullable<Parameters<typeof buildProgram>[0]>["ru
         failed += 1;
       },
       interactive: async () => 0,
-      github: { fetch: gh.fetch, throttle: false },
     });
     program.exitOverride();
     try {
@@ -109,7 +109,7 @@ async function cliWorld(run: NonNullable<Parameters<typeof buildProgram>[0]>["ru
     }
     return { output, failed, error: undefined };
   };
-  return { gh, paths, clock, klyro };
+  return { gh, paths, clock, klyro, deps };
 }
 
 /** A track o/r#1 with tickets o/r#2..; the labels Klyro needs already exist. */
@@ -415,6 +415,7 @@ async function world(
       startError = e;
     },
     labels: (ref: string) => gh.issue(ref).labels.filter((l) => l !== "klyro:track"),
+    setPriority: (ref: string, on: boolean) => tracks.setPriority(parseTicketRef(ref), on),
     tracksReadBrief: (ref: string) => tracks.readBrief(parseTicketRef(ref)),
     claimHooks,
     clerkTracks,
@@ -985,6 +986,18 @@ describe("runner overlap hold", () => {
     await secondTrack(w, T2, [["o/r#52", "ready", ["src/b.ts"]], ["o/r#53", "ready", ["src/c.ts"]]]);
     w.gh.issue("o/r#53").labels = ["klyro:ready", "klyro:urgent"];
     expect(await w.runner(1).run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#53")] });
+  });
+
+  it("offers a ticket the owner prioritized before a lower-numbered one on another track", async () => {
+    const w = await world({ "o/r#40": ["klyro:ready"] });
+    w.gh.issue("o/r#40").body = naming("o/r#40", "src/x.ts");
+    await secondTrack(w, T2, [["o/r#53", "ready", ["src/c.ts"]]]);
+    const offered = async () => (await w.runner().peek({ overlaps: true })).candidates.map((c) => c.ticket.ref.key);
+    expect(await offered()).toEqual(["o/r#40", "o/r#53"]);
+    await w.setPriority("o/r#53", true);
+    expect(await offered()).toEqual(["o/r#53", "o/r#40"]);
+    await w.setPriority("o/r#53", false);
+    expect(await offered()).toEqual(["o/r#40", "o/r#53"]);
   });
 
   it("lets an urgent ticket pass an older held one on the same files, and holds others behind an urgent held one", async () => {
@@ -3948,6 +3961,449 @@ describe("clerk", () => {
       });
     });
 
+    describe("a hold whose PR goes stale", () => {
+      const T = "o/r#2";
+      const idAt = (sha: string) => mergeQuestionId({ ref: parseChangeRef("o/r#10"), headSha: sha });
+      const FIRST = idAt(HEAD);
+      const SECOND = idAt(NEW_HEAD);
+      type Held = Awaited<ReturnType<typeof stale>>;
+
+      /** A ticket the clerk just held for its question about HEAD, with a passkey that signs answers. */
+      async function stale(switches: Record<string, string> = {}, before?: (pull: FakePull) => void) {
+        const w = await world({ [T]: ["klyro:review"] }, { readyFloor: "0", ...switches }, { inbox: true });
+        const pull = w.gh.addPull("o/r#10", { closes: [T] });
+        before?.(pull);
+        await w.clerk().run();
+        w.clock.advance(SETTLE_MS);
+        await w.clerk().run();
+        expect(w.labels(T)).toEqual(["klyro:held"]);
+        w.clock.advance(60_000);
+        const signer = new Signer({ passkeys: w.passkeys, clock: w.clock, origin: "http://localhost:6767" });
+        const key = new SoftAuthenticator();
+        await signer.register(key.register(await signer.registrationOptions()) as never);
+        const answer = async (id: string, chosen: "merge" | "hold") => {
+          const decision = await w.inbox.store.get(id);
+          const options = await signer.answerOptions(decision, chosen, "");
+          await w.inbox.answer(id, { chosen, by: "page", digest: decision.digest, assertion: key.sign(options) as never }, signer);
+        };
+        const run = async () => {
+          const report = await w.clerk().run();
+          w.clock.advance(SETTLE_MS);
+          return report;
+        };
+        const hold = async () => (await w.state.read()).heldForMerge[T];
+        const question = async (id: string) => w.inbox.store.get(id);
+        const ids = async () => (await w.inbox.store.list()).map((d) => d.posted.id).sort();
+        return { ...w, pull, answer, run, hold, question, ids };
+      }
+
+      const conflict = (w: Held) => void Object.assign(w.pull, { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" });
+      const clean = (w: Held) => void Object.assign(w.pull, { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" });
+      const push = (w: Held, sha = NEW_HEAD) => void Object.assign(w.pull, { headRefOid: sha, reviews: [{ state: "APPROVED", oid: sha }], reviewDecision: "APPROVED" });
+      const askChanges = (w: Held) => void Object.assign(w.pull, { reviewDecision: "CHANGES_REQUESTED", reviews: [{ state: "CHANGES_REQUESTED", oid: w.pull.headRefOid }] });
+
+      const expectEnded = async (w: Held) => {
+        expect(w.labels(T)).toEqual(["klyro:review"]);
+        expect(await w.hold()).toBeUndefined();
+      };
+      const expectHeld = async (w: Held) => {
+        expect(w.labels(T)).toEqual(["klyro:held"]);
+        expect(await w.hold()).toBeDefined();
+      };
+
+      it("goes back to review through a conflict, a push and requested changes, and merges only on an answer about the new head", async () => {
+        const w = await stale();
+        await w.answer(FIRST, "merge");
+        conflict(w);
+        await w.run();
+        await expectEnded(w);
+
+        clean(w);
+        push(w);
+        w.pull.checks = "PENDING";
+        await w.run();
+        await expectEnded(w);
+
+        w.pull.checks = "SUCCESS";
+        askChanges(w);
+        await w.run();
+        await expectEnded(w);
+
+        push(w);
+        await w.run();
+        await w.run();
+        expect(w.gh.merges).toEqual([]);
+        await expectHeld(w);
+        expect((await w.question(SECOND)).status).toBe("open");
+        await w.run();
+        expect(w.gh.merges).toEqual([]);
+
+        await w.answer(SECOND, "merge");
+        await w.run();
+        expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: NEW_HEAD }]);
+        expect(w.labels(T)).toEqual(["klyro:done"]);
+      });
+
+      it("ends on each cause alone, and names it", async () => {
+        const cases: Array<[(w: Held) => void, string]> = [
+          [conflict, "has conflicts"],
+          [(w) => void Object.assign(w.pull, { mergeable: "CONFLICTING", mergeStateStatus: "UNKNOWN" }), "has conflicts"],
+          [(w) => push(w), "has a new head, bbbbbbb"],
+          [(w) => (push(w), void (w.pull.isDraft = true)), "has a new head, bbbbbbb"],
+          [askChanges, "has changes requested"],
+        ];
+        for (const [change, cause] of cases) {
+          const w = await stale();
+          change(w);
+          const report = await w.run();
+          await expectEnded(w);
+          expect(report.actions).toContain("move o/r#2 back to review (o/r#10 " + cause + ")");
+          const { status, withdrawn } = await w.question(FIRST);
+          expect([status, withdrawn?.reason]).toEqual(["withdrawn", "o/r#10 " + cause]);
+        }
+      });
+
+      it("ends on a force push back to a head asked about before the one it is held for", async () => {
+        const w = await stale();
+        push(w);
+        await w.run();
+        await w.run();
+        expect((await w.hold())?.question).toBe(SECOND);
+        push(w, HEAD);
+        const report = await w.run();
+        await expectEnded(w);
+        expect(report.actions).toContain("move o/r#2 back to review (o/r#10 has a new head, aaaaaaa)");
+      });
+
+      it("stays while the head and the answer stay valid, and withdraws and posts nothing", async () => {
+        const failed = { repo: "o/r", context: "klyro/review", state: "failure", creator: "owner", sha: HEAD };
+        const cases: Record<string, (w: Held) => void> = {
+          "a failed klyro/review": (w) => void ((w.pull.gate = "none"), w.gh.statuses.push(failed)),
+          "a new review thread": (w) => void (w.pull.threads = [{ id: "T1", resolved: false, by: "reviewer" }]),
+          "failing checks": (w) => void (w.pull.checks = "FAILURE"),
+          "pending checks": (w) => void (w.pull.checks = "PENDING"),
+          "a missing gate status": (w) => void (w.pull.gate = "none"),
+          "conflicting with a clean merge state": (w) => void (w.pull.mergeable = "CONFLICTING"),
+        };
+        for (const [name, change] of Object.entries(cases)) {
+          const w = await stale();
+          const hold = await w.hold();
+          change(w);
+          await w.run();
+          await w.run();
+          expect(w.labels(T), name).toEqual(["klyro:held"]);
+          expect(await w.hold(), name).toEqual(hold);
+          expect(await w.ids(), name).toEqual([FIRST]);
+          expect((await w.question(FIRST)).status, name).toBe("open");
+        }
+      });
+
+      it("asks again about the same head once a conflict is gone", async () => {
+        const w = await stale();
+        conflict(w);
+        await w.run();
+        expect((await w.question(FIRST)).withdrawn).toMatchObject({ reason: "o/r#10 has conflicts", by: "clerk" });
+        clean(w);
+        await w.run();
+        await w.run();
+        expect((await w.question(FIRST + "-2")).status).toBe("open");
+        expect((await w.hold())?.question).toBe(FIRST + "-2");
+        // The suffixed question is about the head too, so the new hold stays.
+        await w.run();
+        await expectHeld(w);
+      });
+
+      it("keeps a signed merge answer for the same head, and merges on it once ready again", async () => {
+        const w = await stale();
+        await w.answer(FIRST, "merge");
+        conflict(w);
+        await w.run();
+        await expectEnded(w);
+        expect((await w.question(FIRST)).status).toBe("answered");
+        clean(w);
+        await w.run();
+        await w.run();
+        expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
+        expect(await w.ids()).toEqual([FIRST]);
+      });
+
+      describe("holds again on an answer changed to Hold it after a conflict, though autoMerge was turned on since", () => {
+        /** Back in review with an unacted "Hold it" about HEAD, which no gate asks about any more. */
+        async function lateHold() {
+          const w = await stale();
+          await w.answer(FIRST, "merge");
+          conflict(w);
+          await w.run();
+          await expectEnded(w);
+          await w.answer(FIRST, "hold");
+          await w.registry.setSwitch(parseTicketRef(TRACK), "autoMerge", "true");
+          clean(w);
+          return w;
+        }
+        const expectKept = async (w: Held) => {
+          for (let i = 0; i < 3; i++) await w.run();
+          expect(w.gh.merges).toEqual([]);
+          await expectHeld(w);
+        };
+
+        it("on the next run the head is ready", async () => {
+          const w = await lateHold();
+          await expectKept(w);
+          expect((await w.question(FIRST)).acted).toMatchObject({ chosen: "hold" });
+        });
+
+        it("also when moving the ticket to held fails once", async () => {
+          const w = await lateHold();
+          w.clerkFail.held = new Error("GitHub is down");
+          await w.run();
+          await w.run();
+          expect(w.labels(T)).toEqual(["klyro:review"]);
+          expect((await w.question(FIRST)).acted).toBeUndefined();
+          w.clerkFail.held = undefined;
+          await expectKept(w);
+        });
+
+        it.each<[string, (w: Held) => unknown]>([
+          ["the look-alike stays open", () => {}],
+          ["the look-alike is withdrawn", (w) => w.inbox.store.withdraw(FIRST + "-2", "gone")],
+          ["the PR conflicts", conflict],
+          ["a new head is pushed", push],
+          ["changes are requested", askChanges],
+        ])("also when another session posted a look-alike under the next id, and then %s", async (_name, then) => {
+          const w = await lateHold();
+          const { posted, answer } = await w.question(FIRST);
+          await w.inbox.store.post(posted, { fresh: true });
+          expect(await w.ids()).toEqual([FIRST, FIRST + "-2"]);
+          await w.run();
+          await w.run(); // the PR settles again after the conflict
+          await expectHeld(w);
+          expect(await w.hold()).toEqual({ at: Date.parse(answer?.at ?? ""), question: FIRST });
+          expect((await w.question(FIRST)).acted).toMatchObject({ chosen: "hold" });
+          await then(w);
+          await expectKept(w);
+        });
+      });
+
+      it("stays for the run in which the owner answers between the read and the withdrawal", async () => {
+        const w = await stale();
+        conflict(w);
+        const withdraw = w.inbox.store.withdraw.bind(w.inbox.store);
+        w.inbox.store.withdraw = async (...args) => {
+          w.inbox.store.withdraw = withdraw;
+          await w.answer(FIRST, "merge");
+          return withdraw(...args);
+        };
+        const report = await w.run();
+        await expectHeld(w);
+        expect((await w.question(FIRST)).status).toBe("answered");
+        expect(report.actions.filter((a) => a.startsWith("withdraw") || a.startsWith("move"))).toEqual([]);
+        expect(report.notes.join("\n")).toContain("stays held this run, though o/r#10 has conflicts");
+        await w.run();
+        await expectEnded(w);
+        expect((await w.question(FIRST)).status).toBe("answered");
+      });
+
+      describe("stays through a conflict, a new head and requested changes", () => {
+        const survives = async (w: Held, record: "with" | "without" = "with") => {
+          const steps = [() => conflict(w), () => (clean(w), push(w)), () => askChanges(w)];
+          for (const step of steps) {
+            step();
+            await w.run();
+            expect(w.labels(T)).toEqual(["klyro:held"]);
+            expect((await w.hold()) !== undefined).toBe(record === "with");
+          }
+          expect(w.gh.merges).toEqual([]);
+        };
+
+        it("with no record", async () => {
+          const w = await stale();
+          const state = await w.state.read();
+          delete state.heldForMerge[T];
+          await w.state.write(state, w.clock.now());
+          await survives(w, "without");
+        });
+
+        it("on Hold it, acted on or not yet", async () => {
+          for (const acted of [true, false]) {
+            const w = await stale();
+            await w.answer(FIRST, "hold");
+            if (acted) await w.run();
+            await survives(w);
+          }
+        });
+
+        it("on Hold it given in review, which the clerk then holds the ticket for", async () => {
+          for (const suffixed of [false, true]) {
+            const w = await stale();
+            let id = FIRST;
+            if (suffixed) {
+              // A question the hold does not record: only the answer's time ties it to the hold.
+              const { posted } = await w.inbox.store.get(FIRST);
+              await w.inbox.store.withdraw(FIRST, "gone");
+              await w.inbox.post(posted);
+              id = FIRST + "-2";
+            }
+            w.gh.issue(T).labels = ["klyro:review"];
+            await w.answer(id, "hold");
+            const answeredAt = w.clock.now();
+            w.clock.advance(60_000);
+            await w.run();
+            await expectHeld(w);
+            expect(await w.hold()).toEqual({ at: answeredAt, ...(suffixed ? {} : { question: FIRST }) });
+            await survives(w);
+          }
+        });
+
+        it("on Hold it on an earlier head, with an open question about the next one", async () => {
+          const w = await stale();
+          await w.answer(FIRST, "hold");
+          await w.run();
+          push(w);
+          await w.run();
+          await w.run();
+          expect((await w.hold())?.question).toBe(SECOND);
+          expect((await w.question(SECOND)).status).toBe("open");
+          conflict(w);
+          await w.run();
+          await expectHeld(w);
+          expect((await w.question(SECOND)).status).toBe("open");
+          clean(w);
+          askChanges(w);
+          await w.run();
+          await expectHeld(w);
+          push(w, "c".repeat(40));
+          await w.run();
+          await expectHeld(w);
+        });
+      });
+
+      it("ends a new hold after the owner set a Hold it ticket back to review", async () => {
+        const w = await stale();
+        await w.answer(FIRST, "hold");
+        await w.run();
+        w.gh.issue(T).labels = ["klyro:review"];
+        await w.run();
+        await w.run();
+        expect((await w.hold())?.question).toBe(FIRST + "-2");
+        conflict(w);
+        await w.run();
+        await expectEnded(w);
+      });
+
+      it("asks about a new head after Hold it, though autoMerge is on and nothing in it is sensitive", async () => {
+        const w = await stale({ autoMerge: "true" }, (pull) => void (pull.files = [{ filename: ".github/workflows/ci.yml", status: "modified" }]));
+        await w.answer(FIRST, "hold");
+        await w.run();
+        push(w);
+        w.pull.files = [{ filename: "src/a.ts", status: "modified" }];
+        await w.run();
+        await w.run();
+        await w.run();
+        expect(w.gh.merges).toEqual([]);
+        await expectHeld(w);
+        const asked = await w.question(SECOND);
+        expect(asked.status).toBe("open");
+        expect(asked.posted.why).toBe("Klyro already asked you about this PR, so Klyro merges only with your go-ahead.");
+        await w.answer(SECOND, "merge");
+        await w.run();
+        expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: NEW_HEAD }]);
+      });
+
+      it("merges a new head without a question when autoMerge is on and only the first head was sensitive", async () => {
+        const w = await stale({ autoMerge: "true" }, (pull) => void (pull.files = [{ filename: ".github/workflows/ci.yml", status: "modified" }]));
+        push(w);
+        w.pull.files = [{ filename: "src/a.ts", status: "modified" }];
+        await w.run();
+        await expectEnded(w);
+        await w.run();
+        expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: NEW_HEAD }]);
+        expect(await w.ids()).toEqual([FIRST]);
+        expect((await w.log()).filter((e) => e.type === "gate-skipped")).toHaveLength(1);
+      });
+
+      it("keeps its record when the move fails, and ends on the next run", async () => {
+        const w = await stale();
+        conflict(w);
+        const setStatus = w.clerkTracks.setStatus;
+        w.clerkTracks.setStatus = async (...args) => {
+          if (args[1] === "review") throw new StatusConflictError("o/r#2 is new, not held");
+          return setStatus(...args);
+        };
+        const report = await w.run();
+        await expectHeld(w);
+        expect(report.notes.join("\n")).toContain("it could not be moved back to review (o/r#2 is new, not held)");
+        // The rest of the ticket's pass went on.
+        expect((await w.log()).map((e) => e.type)).toContain("conflicts");
+        w.clerkTracks.setStatus = setStatus;
+        await w.run();
+        await expectEnded(w);
+      });
+
+      it("stays when its question's file cannot be read, and the run goes on", async () => {
+        const w = await stale();
+        await writeFile(join(w.dir, "decisions", FIRST + ".json"), "{");
+        conflict(w);
+        const report = await w.run();
+        await expectHeld(w);
+        expect(report.notes.join("\n")).toContain("its merge question could not be read");
+        expect((await w.log()).map((e) => e.type)).toContain("conflicts");
+      });
+
+      it("changes nothing on a dry run, and prints what it would do", async () => {
+        const w = await stale();
+        const hold = await w.hold();
+        conflict(w);
+        const report = await w.clerk(true).run();
+        expect(report.actions).toEqual(expect.arrayContaining(["would withdraw " + FIRST + ": o/r#10 has conflicts", "would move o/r#2 back to review (o/r#10 has conflicts)"]));
+        expect(w.labels(T)).toEqual(["klyro:held"]);
+        expect(await w.hold()).toEqual(hold);
+        expect((await w.question(FIRST)).status).toBe("open");
+      });
+
+      it("nudges the idle worker in the same run, and the watchdog sees a review finding", async () => {
+        const w = await stale();
+        w.typing.screen = EMPTY_SCREEN;
+        const activity = { state: "idle" as const, since: w.clock.now() - REPORT_AFTER_MS };
+        const record = { name: "w-2", role: "worker" as const, ref: T, cwd: "/w", startedAt: new Date(0).toISOString(), track: TRACK };
+        w.sessions.push({ record, state: "running", activity });
+        askChanges(w);
+        const report = await w.run();
+        expect(report.actions).toContain("nudge w-2");
+        expect(w.typing.sent).toHaveLength(1);
+        const ticket = (await w.state.read()).tickets[T];
+        expect(ticket?.status).toBe("review");
+        expect(classifyStall({ role: "worker", activity, screen: EMPTY_SCREEN, ticket, waiting: 0 })).toEqual({ cause: "review-finding", ownerOnly: false });
+      });
+
+      it("becomes the caller's own hold by klyro ticket status and the page's status route", async () => {
+        for (const by of ["cli", "page"] as const) {
+          const { gh, paths, clock, klyro, deps } = await cliWorld(fakeRunner((name) => (name === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run);
+          gh.addIssue(TRACK, { labels: ["klyro:track"], subIssues: [T] });
+          gh.addIssue(T, { labels: ["klyro:review"], body: briefed(T) });
+          const pull = gh.addPull("o/r#10", { closes: [T] });
+          await mkdir(paths.configDir, { recursive: true });
+          await writeFile(paths.configFile, JSON.stringify({ janitor: { enabled: false } }));
+          const ok = async (...argv: string[]) => expect(await klyro(...argv), argv.join(" ")).toMatchObject({ failed: 0, error: undefined });
+          const holds = async () => (await new ClerkStateStore(join(paths.stateDir, "clerk.json")).read()).heldForMerge;
+          await ok("track", "add", TRACK);
+          await ok("clerk");
+          clock.advance(SETTLE_MS);
+          await ok("clerk");
+          expect(Object.keys(await holds())).toEqual([T]);
+
+          if (by === "cli") await ok("ticket", "status", T, "held");
+          else expect((await portalActions(deps).setTicketStatus(T, "held")).text).toBe("o/r#2 is now held.");
+          expect(await holds()).toEqual({});
+          for (const change of [{ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" }, { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefOid: NEW_HEAD }, { reviewDecision: "CHANGES_REQUESTED" }] as const) {
+            Object.assign(pull, change);
+            clock.advance(SETTLE_MS);
+            await ok("clerk");
+            expect(gh.issue(T).labels).toEqual(["klyro:held"]);
+          }
+        }
+      });
+    });
+
     it("keeps merge question ids short for any repo name", () => {
       const id = mergeQuestionId({ ref: parseChangeRef(`${"o".repeat(39)}/${"r".repeat(100)}#123456`), headSha: HEAD });
       expect(id).toMatch(/^merge-123456-[0-9a-f]{10}-a{12}$/);
@@ -4952,6 +5408,15 @@ describe("clerk", () => {
     w.gh.issue("o/r#2").labels = ["klyro:new", "klyro:urgent"];
     await w.clerk().run();
     expect(await w.log()).toMatchObject([told, told, told]);
+  });
+
+  it("wakes the manager for a new ticket the owner prioritized", async () => {
+    const w = await world({ "o/r#2": ["klyro:new"] }, { readyFloor: "0" });
+    await w.clerk().run();
+    expect(await w.log()).toEqual([]);
+    await w.setPriority("o/r#2", true);
+    await w.clerk().run();
+    expect(await w.log()).toMatchObject([{ type: "urgent-ticket", ticket: "o/r#2" }]);
   });
 
   it("tells no urgent ticket while the track is paused", async () => {
@@ -5994,6 +6459,10 @@ describe("ClerkStateStore", () => {
     const ticket = { track: "o/r#1", status: "held", closed: false, ciPending: false };
     const state = { ...emptyState(), heldForMerge: { "O/r#4": { at: 1, question: "merge-4" }, "o/r#5": { at: 1 } }, tickets: { "O/r#4": { ...ticket, pull }, "o/r#5": ticket, "o/r#6": { ...ticket, pull } } };
     expect(mergeHolds(state)).toEqual(new Map([["o/r#4", { pr: "o/r#9", question: "merge-4" }], ["o/r#5", {}]]));
+    // An unsigned go-ahead counts only on the PR's current head.
+    const approvedAt = (head: string) => mergeHolds({ ...state, approvals: { [approvalKey("O/r#9", head)]: 1 } }).get("o/r#4");
+    expect(approvedAt(pull.head)).toEqual({ pr: "o/r#9", question: "merge-4", approved: true });
+    expect(approvedAt("older")).toEqual({ pr: "o/r#9", question: "merge-4" });
   });
 
   it("round-trips a merge hold with its question, and starts over on a hold with an unknown key", async () => {

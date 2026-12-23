@@ -54,6 +54,13 @@ export const awayBody = z
   .strictObject({ on: z.boolean(), assertion: z.record(z.string(), z.unknown()).describe("A WebAuthn assertion, as JSON").optional() })
   .meta({ id: "AwayRequest" });
 
+/** What a remote device signs to put a ticket ahead of the others or take that back. */
+export const ticketPriorityAction = z.strictObject({ kind: z.literal("ticket-priority"), issue, on: z.boolean() });
+/** Over Tailscale it carries an assertion signing `{ "kind": "ticket-priority", "issue": …, "on": … }`, the issue as `owner/repo#n`. */
+export const ticketPriorityBody = z
+  .strictObject({ issue, on: z.boolean(), assertion: z.record(z.string(), z.unknown()).describe("A WebAuthn assertion, as JSON").optional() })
+  .meta({ id: "TicketPriorityRequest" });
+
 export const awaySchema = z
   .strictObject({
     away: z.boolean(),

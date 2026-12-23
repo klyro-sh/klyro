@@ -27,6 +27,12 @@ export async function runAction(request: ActionRequest, remote = false): Promise
       return api("/api/tickets/status", { issue: request.issue, status: request.status });
     case "approve-merge":
       return api("/api/tickets/approve-merge", { issue: request.issue });
+    case "ticket-priority": {
+      // Over Tailscale, as away mode: signed by a remote passkey over exactly this ticket and value.
+      const change = { issue: request.issue, on: request.on };
+      const assertion = remote ? await signWithPasskey(await api("/api/sign/challenge", { action: { kind: "ticket-priority", ...change } })) : undefined;
+      return api("/api/tickets/priority", { ...change, ...(assertion !== undefined ? { assertion } : {}) });
+    }
     case "decision-withdraw":
       return api(`/api/decisions/${encodeURIComponent(request.id)}/withdraw`, { reason: request.reason });
     case "runner":

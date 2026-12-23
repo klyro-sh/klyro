@@ -21,6 +21,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import type { ReadCache } from "../tracker/tracker.js";
+import { isUrgent } from "../tracker/marks.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
 import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameChange, sameTicket, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
 import { DEFAULT_SWITCHES, looserGates, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
@@ -162,7 +163,7 @@ export class WebViews {
         // The owner answered; the clerk has yet to act on it.
         const question = holds.get(t.ref.toLowerCase())?.question;
         if (question !== undefined && answered.has(question)) continue;
-        const wait = mergeWait(t, holds, decisions);
+        const wait = mergeWait(t, holds, decisions, board.requireSignature);
         if (wait !== undefined) waits.set(t.ref.toLowerCase(), wait);
       }
     }
@@ -423,6 +424,16 @@ export class WebViews {
     }
     this.boards.set(key, { at: now, value: board });
     return board;
+  }
+
+  /**
+   * Expires a track's kept board, so the next view reads it again: a write just
+   * changed one of its tickets. The copy stays, for when that read fails.
+   */
+  dropBoard(track: TicketRef): void {
+    const key = formatTicketRef(track).toLowerCase();
+    const kept = this.boards.get(key);
+    if (kept !== undefined) this.boards.set(key, { ...kept, at: Number.NEGATIVE_INFINITY });
   }
 
   async sessionRows(): Promise<{ rows: SessionRow[]; error?: string }> {
@@ -1078,19 +1089,22 @@ interface MergeWait {
  * Where a held ticket waits for the owner's merge approval, or undefined when
  * it does not. Only the clerk's own record (clerk.json heldForMerge) makes a
  * ticket wait and says which decision is its merge question: any session can
- * post one that looks like it, so no other decision is searched. The link
- * opens that question while it is open or its answer is not acted on yet, and
- * `decision` then names it; an answer other than "merge", acted on, ends the
- * wait. Otherwise the link is the recorded PR, or the ticket.
+ * post one that looks like it, so no other decision is searched. While that
+ * question is in the store, the ticket waits only until it is withdrawn or its
+ * answer acted on, whatever the answer; the link opens it and `decision` names
+ * it. With no question recorded, or one not in the store, the owner's approval
+ * may still be missing: the link is then the recorded PR, or the ticket. Where
+ * the track takes unsigned approvals, one of the PR's current head ends the
+ * wait too.
  */
-function mergeWait(t: TicketCard, holds: MergeHolds, decisions: readonly Decision[]): MergeWait | undefined {
+function mergeWait(t: TicketCard, holds: MergeHolds, decisions: readonly Decision[], requireSignature: boolean): MergeWait | undefined {
   const hold = holds.get(t.ref.toLowerCase());
-  if (hold === undefined) return undefined;
+  if (hold === undefined || (hold.approved === true && !requireSignature)) return undefined;
   const { pr, question } = hold;
   const asked = question !== undefined ? decisions.find((d) => d.posted.id === question) : undefined;
   if (asked !== undefined) {
-    if (asked.status === "open" || (asked.status === "answered" && asked.acted === undefined)) return { link: decisionHref(asked.posted.id), decision: asked.posted.id };
-    if (asked.status === "answered" && asked.acted?.chosen !== "merge") return undefined;
+    const waits = asked.status === "open" || (asked.status === "answered" && asked.acted === undefined);
+    return waits ? { link: decisionHref(asked.posted.id), decision: asked.posted.id } : undefined;
   }
   if (pr === undefined) return { link: t.url };
   try {
@@ -1143,12 +1157,16 @@ function toBoard(entry: TrackEntry, view: TrackView): TrackBoard {
 
 function toCard(ticket: Ticket): TicketCard {
   const why = ticket.status === "ready" ? whyNotStartable(ticket) : undefined;
+  const open = ticket.blockedBy.filter((b) => !b.closed).map((b) => formatTicketRef(b.ref));
   return {
     ref: formatTicketRef(ticket.ref),
     title: ticket.title,
     url: ticket.url,
     askBeforeMerge: ticket.askBeforeMerge,
     blocked: why !== undefined,
+    urgent: !ticket.closed && isUrgent(ticket),
+    ...(ticket.closed ? { closed: true as const } : {}),
+    ...(!ticket.closed && (open.length > 0 || ticket.blockersUnread > 0) ? { blockers: { open, unread: ticket.blockersUnread } } : {}),
     ...(ticket.statusProblem !== undefined ? { problem: ticket.statusProblem } : {}),
   };
 }

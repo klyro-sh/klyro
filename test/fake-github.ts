@@ -63,8 +63,8 @@ export interface FakePull {
   headChecks?: Array<Record<string, unknown>>;
   /** GitHub's count of them; the fixtures' length when missing. */
   headChecksTotal?: number;
-  /** Each reviewer's newest verdict, with the commit it was given on. */
-  reviews: Array<{ state: string; oid: string; by?: string; type?: "User" | "Bot"; writer?: boolean; id?: string; at?: string }>;
+  /** Each reviewer's newest verdict, with the commit it was given on; a null `by` is a deleted account. */
+  reviews: Array<{ state: string; oid: string; by?: string | null; type?: "User" | "Bot"; writer?: boolean; id?: string; at?: string }>;
   /** Review threads, by id: who started each, and whether it is resolved. Resolving one and replying in it change it here. */
   threads?: FakeThread[];
   closes: string[];
@@ -92,6 +92,8 @@ export interface FakePull {
   timeline?: Array<{ type: string; at: string | null }>;
   /** Whether GitHub has more reviews than it returned. */
   moreReviews?: boolean;
+  /** Whether it has more only among the reviewers of any access, for the verdicts read (`KlyroChangeVerdicts`). */
+  moreReviewers?: boolean;
   /** The oid of the PR's last commit; the head (`headRefOid`) when missing. */
   lastCommitOid?: string;
 }
@@ -490,6 +492,16 @@ export class FakeGitHub {
       const commit = { oid: pull.lastCommitOid ?? pull.headRefOid, statusCheckRollup: { contexts } };
       return json(200, { data: { repository: { pullRequest: { headRefOid: pull.headRefOid, commits: { nodes: [{ commit }] } } } } });
     }
+    if (operation === "KlyroChangeVerdicts") {
+      const unknown = graphqlNames(body.query).filter((name) => !CHANGE_VERDICTS_NAMES.has(name));
+      if (unknown.length > 0) return json(200, { errors: unknown.map((name) => ({ message: `Field '${name}' doesn't exist on type 'PullRequest'` })) });
+      const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${v.owner}/${v.repo}#${v.number}`.toLowerCase());
+      if (pull === undefined) return json(200, {
+        data: { repository: { pullRequest: null } },
+        errors: [{ type: "NOT_FOUND", path: ["repository", "pullRequest"], message: `Could not resolve to a PullRequest with the number of ${v.number}.` }],
+      });
+      return json(200, { data: { repository: { pullRequest: this.verdictFields(pull) } } });
+    }
     if (operation === "KlyroReviewThreads") {
       const unknown = graphqlNames(body.query).filter((name) => !REVIEW_THREADS_NAMES.has(name));
       if (unknown.length > 0) return json(200, { errors: unknown.map((name) => ({ message: `Field '${name}' doesn't exist on type 'PullRequest'` })) });
@@ -519,6 +531,20 @@ export class FakeGitHub {
       return json(200, { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } });
     }
     return json(200, { errors: [{ message: `fake: unknown operation ${operation}` }] });
+  }
+
+  /** The answer to the verdicts read: the writers' reviews and everybody's, a review in both under one id. */
+  private verdictFields(p: FakePull): Record<string, unknown> {
+    const all = p.reviews.map((r, i) => ({ writer: r.writer !== false, node: { id: r.id ?? `PRR_${i}`, state: r.state, author: reviewAuthor(r), commit: { oid: r.oid } } }));
+    const list = (reviews: typeof all, hasNextPage: boolean) => ({ pageInfo: { hasNextPage }, nodes: reviews.map((r) => r.node) });
+    return {
+      state: p.state,
+      headRefOid: p.headRefOid,
+      reviewDecision: p.reviewDecision,
+      author: { login: p.author },
+      writers: list(all.filter((r) => r.writer), p.moreReviews === true),
+      everybody: list(all, p.moreReviews === true || p.moreReviewers === true),
+    };
   }
 
   /** One page of 100 threads after a cursor, each with its first 100 comments. */
@@ -643,7 +669,7 @@ export class FakeGitHub {
             id: r.id ?? null,
             submittedAt: r.at ?? null,
             state: r.state,
-            author: { __typename: r.type ?? "User", login: r.by ?? "reviewer" },
+            author: reviewAuthor(r),
             commit: { oid: r.oid },
           })),
       },
@@ -721,7 +747,14 @@ export class FakeGitHub {
   }
 
   private rest(method: string, path: string, body: Record<string, unknown> | undefined, search = ""): Response {
-    let m = /^\/repos\/([^/]+)\/([^/]+)\/labels$/.exec(path);
+    let m = /^\/repos\/([^/]+)\/([^/]+)\/labels\/(.+)$/.exec(path);
+    if (m && method === "GET") {
+      // As GitHub does, one label is looked up ignoring case and answered as it is written.
+      const wanted = decodeURIComponent(m[3] ?? "").toLowerCase();
+      const name = [...this.labelsOf(`${m[1]}/${m[2]}`)].find((label) => label.toLowerCase() === wanted);
+      return name === undefined ? json(404, { message: "Not Found" }) : json(200, { name });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/labels$/.exec(path);
     if (m) {
       const labels = this.labelsOf(`${m[1]}/${m[2]}`);
       if (method === "GET") return json(200, [...labels].map((name) => ({ name })));
@@ -1171,6 +1204,18 @@ const RESULT_COMMENT_NAMES = new Set([
   "viewer", "login", "repository", "issue", "comments", "last", "nodes", "databaseId", "url", "body", "author",
   "lastEditedAt", "editor", "userContentEdits", "first",
 ]);
+
+/** The names a KlyroChangeVerdicts query may use, as GitHub's PullRequest and PullRequestReview types have them, and its two aliases. */
+const CHANGE_VERDICTS_NAMES = new Set([
+  "query", "KlyroChangeVerdicts", "owner", "repo", "number", "String", "Int", "name",
+  "repository", "pullRequest", "state", "headRefOid", "reviewDecision", "author", "__typename", "login",
+  "writers", "everybody", "latestOpinionatedReviews", "first", "writersOnly", "true", "pageInfo", "hasNextPage", "nodes", "id", "commit", "oid",
+]);
+
+/** A review's author as GraphQL gives it; null for a deleted account. */
+function reviewAuthor(review: FakePull["reviews"][number]): { __typename: string; login: string } | null {
+  return review.by === null ? null : { __typename: review.type ?? "User", login: review.by ?? "reviewer" };
+}
 
 /** Every name in a GraphQL document, minus `$`-variables and literal values. */
 function graphqlNames(query: string): string[] {
