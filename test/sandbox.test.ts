@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { open, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ownerKeyFile, remoteOwnerKeysFile } from "../src/paths.js";
 import {
   buildSecurityPolicy,
   DEFAULT_ALLOWED_DOMAINS,
@@ -90,6 +91,9 @@ describe("buildSessionSettings", () => {
     for (const role of ["manager", "worker", "triage"] as const) {
       const deny = (buildSessionSettings({ ...base, role, sandbox: role === "worker", failIfUnavailable: role === "worker" }).permissions as { deny: string[] }).deny;
       expect(deny).toContain(`Edit(//${state}/memory/**)`);
+      // The public copies owner rulings are checked against sit in that folder; the key files stay unreadable.
+      for (const copy of [ownerKeyFile(base.stateDir), remoteOwnerKeysFile(base.stateDir)]) expect(copy.startsWith(`/${state}/memory/`), copy).toBe(true);
+      for (const file of ["passkey.json", "remote-keys.json"]) expect(deny).toContain(`Read(//${state}/${file})`);
       expect(deny.some((rule) => rule.startsWith("Read(") && rule.includes("/memory"))).toBe(false);
       const linked = (
         buildSessionSettings({ ...base, role, sandbox: false, failIfUnavailable: false, realPaths: { [base.stateDir]: "/private/state" } }).permissions as { deny: string[] }
@@ -320,16 +324,16 @@ describe("buildSessionSettings", () => {
     expect(outside("klyro brief show o/r#2 --save")).toBe(true);
   });
 
-  it("runs only the three reads of klyro change and its open outside the sandbox, each by name", () => {
-    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro change"))).toEqual(["klyro change view *", "klyro change checks *", "klyro change list *", "klyro change open *"]);
+  it("runs only the three reads and three writes of klyro change outside the sandbox, each by name", () => {
+    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro change"))).toEqual(["klyro change view *", "klyro change checks *", "klyro change list *", "klyro change open *", "klyro change edit *", "klyro change ready *"]);
     const outside = (command: string) => EXCLUDED_COMMANDS.some((pattern) => (pattern.endsWith(" *") ? `${command} `.startsWith(pattern.slice(0, -1)) : command === pattern));
     const denied = (command: string) =>
       WORKER_DENY.some((pattern) => new RegExp(`^${pattern.split("*").map((text) => text.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(command));
-    for (const listed of ["klyro change view o/r#10", "klyro change checks o/r#10", "klyro change list o/r#2", "klyro change open --title x --body-file b.md"]) {
+    for (const listed of ["klyro change view o/r#10", "klyro change checks o/r#10", "klyro change list o/r#2", "klyro change open --title x --body-file b.md", "klyro change edit", "klyro change edit --title x --body-file b.md", "klyro change ready", "klyro change ready o/r#10"]) {
       expect(outside(listed), listed).toBe(true);
       expect(denied(listed), listed).toBe(false);
     }
-    for (const other of ["klyro change edit", "klyro change ready", "klyro change rerun", "klyro change comment"].flatMap((c) => [c, `${c} o/r#10`]).concat("klyro change")) expect(outside(other), other).toBe(false);
+    for (const other of ["klyro change rerun", "klyro change comment"].flatMap((c) => [c, `${c} o/r#10`]).concat("klyro change")) expect(outside(other), other).toBe(false);
     // The matcher does match what is denied.
     expect(denied("klyro track set o/r#1 autoMerge true")).toBe(true);
     expect(denied("klyro track name o/r#1 x")).toBe(true);

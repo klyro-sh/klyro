@@ -22,7 +22,7 @@ const fails = (raw: Record<string, unknown>) => {
 
 describe("runtime registry", () => {
   it("has the claude-code kind, which declares every capability", () => {
-    expect(Object.keys(RUNTIMES).sort()).toEqual(["claude-code", "local-pi"]);
+    expect(Object.keys(RUNTIMES).sort()).toEqual(["claude-code", "codex", "local-pi"]);
     expect(RUNTIME_CAPABILITIES).toHaveLength(9);
     const runtime = resolveRuntime(load({}), "claude-code");
     expect(runtime).toMatchObject({ id: "claude-code", kind: "claude-code", command: "claude", permissionMode: null, plugin: true });
@@ -45,6 +45,14 @@ describe("runtime registry", () => {
 });
 
 describe("runtime config", () => {
+  it("gives a codex runtime its command only, and names the key it refuses", () => {
+    expect(runtimeEntries(load({ runtimes: { cx: { kind: "codex" } } })).cx).toEqual({ kind: "codex", command: "codex" });
+    expect(runtimeEntries(load({ runtimes: { cx: { kind: "codex", command: "/opt/codex" } } })).cx).toEqual({ kind: "codex", command: "/opt/codex" });
+    expect(() => load({ runtimes: { cx: { kind: "codex", plugin: true } } })).toThrow(/a codex runtime has no plugin setting; remove it\n.*at runtimes\.cx\.plugin/);
+    expect(() => load({ runtimes: { cx: { kind: "codex", permissionMode: null } } })).toThrow(/a codex runtime has no permissionMode setting; remove it\n.*at runtimes\.cx\.permissionMode/);
+    expect(() => load({ runtimes: { "claude-code": { kind: "codex" } } })).toThrow(/the id claude-code is Claude Code's; give a codex runtime another id/);
+  });
+
   it("takes the new key, else the old key, else the built-in default, per setting", () => {
     const only = resolveRuntime(load({ runtimes: { "claude-code": { kind: "claude-code", command: "/opt/claude" } } }), "claude-code");
     expect(only).toMatchObject({ command: "/opt/claude", permissionMode: null, plugin: true });

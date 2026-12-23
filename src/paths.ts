@@ -59,7 +59,36 @@ export function ownerKeyFile(stateDir: string): string {
   return join(stateDir, "memory", "owner-key.json");
 }
 
+/** The two files below as the owner is told of them, from Klyro's state folder: no text sent to a phone holds a full path. */
+export const REMOTE_KEYS_NAME = "remote-keys.json";
+export const REMOTE_OWNER_KEYS_NAME = "memory/remote-owner-keys.json";
+
+/** The passkeys of the owner's other devices, `<state>/remote-keys.json`. */
+export function remoteKeysFile(stateDir: string): string {
+  return join(stateDir, REMOTE_KEYS_NAME);
+}
+
+/**
+ * The public copy of those passkeys that repo memory checks owner rulings
+ * against, `<state>/memory/remote-owner-keys.json`.
+ */
+export function remoteOwnerKeysFile(stateDir: string): string {
+  return join(stateDir, REMOTE_OWNER_KEYS_NAME);
+}
+
 /** The config file in a config folder; the guard hook, which gets only the folder, finds it the same way. */
 export function configFileIn(configDir: string): string {
   return join(configDir, "config.json");
+}
+
+/**
+ * The runtimes' credential files whose folder a variable names, such as
+ * `$CODEX_HOME/auth.json`. Sessions do not get these variables, and a command
+ * a session runs could set them, so every check reads the paths from a file in
+ * `<state>/sessions/`, which each session's deny rules cover. `klyro install`
+ * and each session start add to it what their own environment names, and
+ * nothing is taken off: an old folder may still hold a sign-in.
+ */
+export function credentialFilesFile(stateDir: string): string {
+  return join(stateDir, "sessions", "credential-files.json");
 }

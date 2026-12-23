@@ -103,6 +103,8 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
     .name("klyro")
     .description("An AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers. It takes tickets from a brief to a merged change.")
     .version(packageVersion())
+    // --version counts only before the command: a passkey id after it may start with -V.
+    .enablePositionalOptions()
     // The GitHub budget record names the command that spent each call (src/github/budget.ts).
     .hook("preAction", (_program, action) => setBudgetCommand(commandPath(action)));
 

@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { REMOTE_KEYS_NAME } from "../paths.js";
 import type { Clock } from "../clock.js";
 import { configSchema, GATE_NAMES, gateLooser, getConfigValue, GLOBAL_GATE_NAMES, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, parseConfig, type RawConfig, runtimeEntries } from "../config.js";
 import { configRuntimeOf, inboxBlindPickRuntime, type RuntimeOf, sessionRoleRuntime } from "../runtimes/catalog.js";
@@ -19,7 +20,7 @@ import { type RemoteAdminDeps, removeRemotePasskey, remoteOff, remoteSetup, remo
 import type { ChangeSource } from "../settings.js";
 import { latestDigest, parseDigest } from "../memory-digest.js";
 import { cleanFact, cleanShort, type Fact, lastSeen, liveRepeat, type MemoryStore, memoryRepos, newFactId, pickFacts, type RulingChecks, rulingChecks, rulingStanding, rulingsFirst, searchTerms } from "../memory.js";
-import { RULING_LOCAL_ONLY, type Signer } from "../decisions/passkey.js";
+import type { KeyFile, Signer } from "../decisions/passkey.js";
 import { parseRepoName } from "../github/refs.js";
 import { type ActionResult as OwnerActionResult, actionCommand } from "./shared-actions.js";
 import { reportsDir } from "../scorecard.js";
@@ -92,17 +93,26 @@ export interface AdminDeps {
   readonly memory: Pick<MemoryStore, "facts" | "retire" | "rule">;
 }
 
-/** The signer's owner-ruling methods, on the localhost page; absent over Tailscale, where no ruling is signed. */
-export type RulingSigner = Pick<Signer, "rulingOptions" | "verifyRuling" | "rulingRetireOptions" | "verifyRulingRetire">;
+/** The owner-ruling methods of the signer of the page asking; over Tailscale, `rulingReady` also needs a passkey on the Mac. */
+export type RulingSigner = Pick<Signer, "rulingReady" | "rulingOptions" | "verifyRuling" | "rulingRetireOptions" | "verifyRulingRetire">;
 
 /**
- * Why the page cannot retire a fact with a ruling while the owner's key cannot
- * be read. Registering again would read the same file and fail, so it names
- * `klyro passkey remove`, which removes an unreadable file; with no passkey
- * the fact is an ordinary one and retires without a signature.
+ * Why the page cannot retire a fact with a ruling while a key file cannot be
+ * read, for the files at fault. Registering again would read the same file and
+ * fail, so it names what removes an unreadable one: `klyro passkey remove` for
+ * the Mac's passkey, deleting `remote-keys.json` (without its path) for the
+ * devices'. With no such file the fact is an ordinary one and retires without
+ * a signature.
  */
-export const rulingKeyUnreadableOnPage = (id: string): string =>
-  `${id} has an owner ruling and Klyro cannot read your passkey to check it; remove the passkey in a terminal with klyro passkey remove, then retire it, and register a new passkey under Passkey in Settings`;
+export function rulingKeyUnreadableOnPage(id: string, files: readonly KeyFile[]): string {
+  const devices =
+    `delete ${REMOTE_KEYS_NAME} from Klyro's state folder in a terminal on Klyro's machine, then retire it, and enroll the devices again; rulings and answers they signed then stop counting`;
+  if (!files.includes("remote-keys")) {
+    return `${id} has an owner ruling and Klyro cannot read your passkey to check it; remove the passkey in a terminal with klyro passkey remove, then retire it, and register a new passkey under Passkey in Settings`;
+  }
+  if (!files.includes("passkey")) return `${id} has an owner ruling and Klyro cannot read your devices' passkeys to check it; ${devices}`;
+  return `${id} has an owner ruling and Klyro can read neither your passkey nor your devices' passkeys to check it; remove the passkey in a terminal with klyro passkey remove, and register a new passkey under Passkey in Settings; also ${devices}`;
+}
 
 /** What the Memory page asks for: a repo, words to match and whether retired facts show. */
 export interface MemoryQuery {
@@ -336,15 +346,15 @@ export class AdminService {
   /**
    * Retires one fact for the owner, as `klyro forget` does. A live fact whose
    * owner ruling verifies needs `signed`: the time its retire challenge named
-   * and the passkey's assertion over it, checked by `signer` on the localhost
-   * page. Every error is a refusal: a 409 with its own text, made safe.
+   * and the passkey's assertion over it, checked by `signer`, the asking page's
+   * own. Every error is a refusal: a 409 with its own text, made safe.
    */
   async forgetFact(
     repoText: string,
     id: string,
     reason: string,
-    signed: { readonly at?: string | undefined; readonly assertion?: unknown } = {},
-    signer?: RulingSigner,
+    signed: { readonly at?: string | undefined; readonly assertion?: unknown },
+    signer: RulingSigner,
   ): Promise<OwnerActionResult> {
     try {
       const repo = parseRepoName(repoText);
@@ -353,10 +363,11 @@ export class AdminService {
       let signature;
       // The same rule `MemoryStore.retire` decides by, here to ask for the passkey or say what to do
       // in the page's words. The store decides again under the lock, and only its answer counts.
-      const standing = fact === undefined ? "ordinary" : await rulingStanding(this.deps.stateDir, repo, fact);
-      if (standing === "unreadable") throw new Error(rulingKeyUnreadableOnPage(id));
-      if (standing === "verified") {
-        if (signer === undefined) throw new Error("retiring an owner ruling needs your passkey, which signs only on the localhost page");
+      const standing = fact === undefined ? undefined : await rulingStanding(this.deps.stateDir, repo, fact);
+      if (standing?.state === "unreadable") throw new Error(rulingKeyUnreadableOnPage(id, standing.files));
+      if (standing?.state === "verified") {
+        // Before the missing assertion: with no key to sign with, the owner needs to hear how to get one.
+        await signer.rulingReady();
         if (signed.at === undefined || signed.assertion === undefined) throw new Error("retiring an owner ruling needs your passkey");
         signature = await signer.verifyRulingRetire({ repo, id, reason: cleanShort(reason, "the reason"), at: signed.at }, signed.assertion as never);
       }
@@ -373,14 +384,16 @@ export class AdminService {
    * The passkey options and exact content for retiring one owner ruling, only
    * for a live fact whose ruling verifies.
    */
-  async forgetChallenge(repoText: string, id: string, reason: string, signer?: RulingSigner): Promise<MemoryRetireChallenge> {
+  async forgetChallenge(repoText: string, id: string, reason: string, signer: RulingSigner): Promise<MemoryRetireChallenge> {
     try {
-      if (signer === undefined) throw new Error(RULING_LOCAL_ONLY);
+      await signer.rulingReady();
       const repo = parseRepoName(repoText);
       const clean = cleanShort(reason, "the reason");
       const facts = await this.deps.memory.facts(repo);
       const fact = facts.find((f) => f.id === id);
-      if (fact === undefined || fact.retired !== undefined || !(await rulingChecks(this.deps.stateDir, repo, [fact])).verified.has(id)) {
+      const standing = fact === undefined ? undefined : await rulingStanding(this.deps.stateDir, repo, fact);
+      if (standing?.state === "unreadable") throw new Error(rulingKeyUnreadableOnPage(id, standing.files));
+      if (standing?.state !== "verified") {
         throw new Error(`${id} is not an owner ruling; retire it without a passkey`);
       }
       const retire = { repo, id, reason: clean, at: new Date(this.deps.clock.now()).toISOString() };
@@ -394,7 +407,7 @@ export class AdminService {
    * The passkey options and exact content for one owner ruling: the live fact
    * the text repeats, with its own id and stored text, or a new fact id.
    */
-  async rulingChallenge(repoText: string, text: string, signer?: RulingSigner): Promise<MemoryRulingChallenge> {
+  async rulingChallenge(repoText: string, text: string, signer: RulingSigner): Promise<MemoryRulingChallenge> {
     let repo: string;
     let clean: string;
     try {
@@ -404,7 +417,7 @@ export class AdminService {
       throw new InvalidRequest(safeText(errorMessage(error)));
     }
     try {
-      if (signer === undefined) throw new Error(RULING_LOCAL_ONLY);
+      await signer.rulingReady();
       const facts = await this.deps.memory.facts(repo);
       const known = liveRepeat(facts, clean);
       const ruling = { repo, id: known?.id ?? newFactId(facts), text: known?.text ?? clean, at: new Date(this.deps.clock.now()).toISOString() };
@@ -415,9 +428,9 @@ export class AdminService {
   }
 
   /** Checks the owner's signature over exactly `content` and stores the ruling. */
-  async rule(content: MemoryRulingContent, assertion: unknown, signer?: RulingSigner): Promise<MemoryRulingResult> {
+  async rule(content: MemoryRulingContent, assertion: unknown, signer: RulingSigner): Promise<MemoryRulingResult> {
     try {
-      if (signer === undefined) throw new Error(RULING_LOCAL_ONLY);
+      await signer.rulingReady();
       const { repo, id, text, at } = content;
       const signature = await signer.verifyRuling({ repo, id, text, at }, assertion as never);
       const fact = await this.deps.memory.rule({ repo, id, text, at }, signature);

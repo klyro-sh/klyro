@@ -9,7 +9,7 @@ export interface RemoteSettings {
   readonly login: string | null;
   readonly port: number;
   readonly httpsPort: number;
-  /** `remote.full`: serve the whole portal, not only Decisions and Sessions. */
+  /** `remote.full`: serve the whole portal, not only Decisions, Sessions and More. */
   readonly full: boolean;
 }
 

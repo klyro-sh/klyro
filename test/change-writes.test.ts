@@ -4,14 +4,21 @@
  * prove what it refuses as much as what it sends: another session, ticket,
  * repo or file, a second PR, and a title or body that closes another issue or
  * holds what it must not, before any token read or request.
+ *
+ * `klyro change edit` and `klyro change ready` (klyro-sh/klyro#518) change
+ * that PR once it is open: the tests below hold them to the owner's one open
+ * PR from the worker's branch, to the quality section the PR already has, and
+ * to one write per run.
  */
 import { link, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { closingReferences, hasClosingLine } from "../src/github/closing.js";
-import { CHECK_KINDS, QUALITY_END, QUALITY_START } from "../src/quality/report.js";
-import { formatTicketRef, parseTicketRef } from "../src/refs.js";
+import { CHECK_KINDS, QUALITY_END, QUALITY_START, upsertQualitySection } from "../src/quality/report.js";
+import { createGitHubClient } from "../src/github/client.js";
+import { GitHubCodeHost } from "../src/github/codehost.js";
+import { formatTicketRef, parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { openOwnChange, type OwnChangeHost } from "../src/sessions/own-change.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { FakeGitHub, type FakePull } from "./fake-github.js";
@@ -25,21 +32,38 @@ const TICKET = parseTicketRef("o/r#2");
 /** Everything any run printed or threw, and every URL it asked for, checked after each test. */
 const texts: string[] = [];
 const urls: string[] = [];
+/** The GraphQL operations of the runs that never look at which PRs close the ticket: all but `open` and `list`. */
+const operations: (string | undefined)[] = [];
 
 afterEach(() => {
   for (const text of texts.splice(0)) expect(text).not.toContain(TOKEN);
   for (const url of urls.splice(0)) expect(url.startsWith("https://api.github.com/"), url).toBe(true);
+  expect(operations.splice(0)).not.toContain("KlyroLinkedChanges");
 });
 
 interface Options {
   readonly env?: Record<string, string | undefined>;
   readonly record?: Partial<SessionRecord> | null;
+  /** The branch on the session's record; `klyro/2` when unset. */
+  readonly branch?: string;
   readonly cwd?: (worktree: string) => Promise<string>;
   /** Branches on the host; `klyro/2` when unset. */
   readonly branches?: readonly string[];
   /** Answers the create call in place of the fake; `make` lets the fake make the PR. */
   readonly onCreate?: (make: () => Promise<Response>) => Promise<Response>;
+  /** Answers a request in place of the fake when it returns something; `pass` lets the fake answer it. */
+  readonly onRequest?: Answer;
 }
+
+/** A request as the client sent it; `operation` names a GraphQL one. */
+interface Sent {
+  readonly method: string;
+  readonly path: string;
+  readonly operation?: string;
+  readonly body?: Record<string, unknown>;
+}
+
+type Answer = (sent: Sent, pass: () => Promise<Response>) => Promise<Response> | undefined;
 
 async function world(options: Options = {}) {
   const gh = new FakeGitHub();
@@ -53,7 +77,7 @@ async function world(options: Options = {}) {
       role: "worker",
       ref: "o/r#2",
       cwd: worktree,
-      worktree: { repoDir: join(paths.stateDir, "repos", "o", "r"), path: worktree, branch: "klyro/2" },
+      worktree: { repoDir: join(paths.stateDir, "repos", "o", "r"), path: worktree, branch: options.branch ?? "klyro/2" },
       startedAt: "2026-12-10T12:00:00.000Z",
       ...options.record,
     } as SessionRecord);
@@ -65,6 +89,8 @@ async function world(options: Options = {}) {
   let onCreate = options.onCreate;
   let requests = 0;
   let creates = 0;
+  let onRequest = options.onRequest;
+  const sent: Sent[] = [];
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     urls.push(url);
@@ -73,7 +99,11 @@ async function world(options: Options = {}) {
       creates += 1;
       if (onCreate !== undefined) return onCreate(() => gh.fetch(input, init));
     }
-    return gh.fetch(input, init);
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+    const operation = /(?:query|mutation) (\w+)/.exec(String(body?.query ?? ""))?.[1];
+    const request: Sent = { method: init?.method ?? "GET", path: new URL(url).pathname, ...(operation !== undefined ? { operation } : {}), ...(body !== undefined ? { body } : {}) };
+    sent.push(request);
+    return onRequest?.(request, () => gh.fetch(input, init)) ?? gh.fetch(input, init);
   }) as typeof globalThis.fetch;
   const klyro = async (...args: string[]): Promise<string> => {
     let out = "";
@@ -82,6 +112,7 @@ async function world(options: Options = {}) {
     };
     const program = buildProgram({ env, paths, cwd, run, out: print, fail: () => {}, interactive: async () => 0, github: { fetch, throttle: false }, clock: new FakeClock() });
     for (const command of [program, ...program.commands.flatMap((c) => [c, ...c.commands])]) command.exitOverride().configureOutput({ writeErr: print });
+    const before = sent.length;
     try {
       await program.parseAsync(["node", "klyro", "change", ...args]);
     } catch (error) {
@@ -89,6 +120,7 @@ async function world(options: Options = {}) {
       throw error;
     } finally {
       texts.push(out);
+      if (args[0] !== "open" && args[0] !== "list") operations.push(...sent.slice(before).map((r) => r.operation));
     }
     return out;
   };
@@ -108,6 +140,12 @@ async function world(options: Options = {}) {
     open: (title = TITLE, file = "b.md") => klyro("open", "--title", title, "--body-file", file),
     requests: () => requests,
     creates: () => creates,
+    sent,
+    patches: () => sent.filter((r) => r.method === "PATCH"),
+    mutations: () => sent.filter((r) => r.operation === "KlyroMarkReady"),
+    answer: (answer: Answer | undefined) => {
+      onRequest = answer;
+    },
     answerCreates: (answer: Options["onCreate"]) => {
       onCreate = answer;
     },
@@ -194,12 +232,12 @@ describe("a PR that already exists", () => {
     return w;
   };
 
-  it("names the owner's open PR from the branch, and says to go on with it", async () => {
+  it("names the owner's open PR from the branch, and says to go on with it and how to change it", async () => {
     const w = await existing("o/r#7", { headRefName: "klyro/2", author: "Owner" });
     const message = await failure(w.open());
     expect(message).toContain("o/r#7");
     expect(message).toContain("go on with that PR");
-    expect(message).not.toContain("klyro change edit");
+    expect(message).toContain("klyro change edit");
     expect(message).not.toContain("gh ");
     expect(w.creates()).toBe(0);
   });
@@ -447,6 +485,405 @@ describe("what klyro change open refuses before any sign-in or request", () => {
     ["and Fixes with #9 on the next line", `${BODY}\nFixes\n#9\n`, "o/r#9"],
   ])("a body with a closing line %s", async (_, body, other) => {
     await refusedEarly({}, withBody(body), `also closes ${other}`);
+  });
+});
+
+/** The owner's open PR from the worker's branch, which closes nothing yet. */
+const OWN: Partial<FakePull> = { headRefName: "klyro/2", author: "Owner", body: "Old text." };
+const own = async (fields: Partial<FakePull> = {}, options: Options = {}) => {
+  const w = await world(options);
+  return { ...w, pull: w.gh.addPull("o/r#7", { ...OWN, ...fields }) };
+};
+const reply = (status: number, body: unknown) => async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const AGAIN = "Run the quality reports again";
+const MAYBE = "may have worked: run the same command again";
+const SECTION = `${QUALITY_START}\n## Security and review\n\n<!-- klyro:security -->\n### Security: passed\n<!-- /klyro:security -->\n${QUALITY_END}`;
+const COPY = `${QUALITY_START}\nan older report\n${QUALITY_END}`;
+const PULL_PATH = "/repos/o/r/pulls/7";
+const isPullRead = (r: Sent) => r.method === "GET" && r.path === PULL_PATH;
+
+/** A run that is refused or fails with nothing written. */
+async function unwritten(w: World, args: readonly string[]): Promise<string> {
+  const message = await failure(w.klyro(...args));
+  expect(w.patches()).toEqual([]);
+  expect(w.mutations()).toEqual([]);
+  return message;
+}
+
+const EDIT = ["edit", "--title", TITLE, "--body-file", "b.md"];
+const WRITES: ReadonlyArray<[string, readonly string[]]> = [
+  ["edit", EDIT],
+  ["ready", ["ready"]],
+];
+
+describe("klyro change edit", () => {
+  it.each([true, false])("sends only what it was given, on a PR whose draft state is %s", async (isDraft) => {
+    for (const [args, body] of [
+      [["--title", `  ${TITLE} `], { title: TITLE }],
+      [["--body-file", "b.md"], { body: BODY.trimEnd() }],
+      [["--title", TITLE, "--body-file", "b.md"], { title: TITLE, body: BODY.trimEnd() }],
+    ] as const) {
+      const w = await own({ isDraft });
+      const out = await w.klyro("edit", ...args);
+      expect(out).toContain("o/r#7");
+      expect(out).toContain("https://github.com/o/r/pull/7");
+      expect(out).not.toContain(AGAIN);
+      expect(w.patches().map(({ path, body: patch }) => ({ path, body: patch }))).toEqual([{ path: PULL_PATH, body }]);
+      expect(w.sent.filter(isPullRead)).toHaveLength("body" in body ? 1 : 0);
+      expect(w.pull).toMatchObject({ isDraft, baseRefName: "main", ...body });
+      expect(w.mutations()).toEqual([]);
+    }
+  });
+
+  it("keeps the PR's valid quality section byte for byte, once, one blank line after the file's text", async () => {
+    const w = await own({ body: `Before.\n\n${SECTION}\n\nAfter.\n` });
+    expect(await w.klyro("edit", "--body-file", await w.write(`${BODY}\n \n`))).not.toContain(AGAIN);
+    expect(w.pull.body).toBe(`${BODY.trimEnd()}\n\n${SECTION}`);
+    const next = upsertQualitySection(w.pull.body, "review", "fine");
+    expect(next).toContain("### Security: passed");
+    expect(next.split(QUALITY_START)).toHaveLength(2);
+  });
+
+  it.each([
+    ["a duplicated", `${SECTION}\n${SECTION}`],
+    ["an unpaired", `Text.\n${QUALITY_START}`],
+    ["an unpaired inner", `${QUALITY_START}\n<!-- klyro:review -->\n${QUALITY_END}`],
+    ["an out-of-order", `${QUALITY_END}\n${QUALITY_START}`],
+  ])("sends only the file's text over a body with %s marker, and says to run the reports again", async (_, body) => {
+    const w = await own({ body });
+    expect(await w.klyro("edit", "--body-file", "b.md")).toContain(AGAIN);
+    expect(w.pull.body).toBe(BODY.trimEnd());
+  });
+
+  it("drops each copy of the section in the file, and keeps the text around them and the PR's own section", async () => {
+    const file = `Adds y.  \n\n${COPY}\n\n    code\n${COPY} \nCloses o/r#2\n`;
+    const text = "Adds y.\n\n    code\n\nCloses o/r#2";
+    const kept = await own({ body: SECTION });
+    const out = await kept.klyro("edit", "--body-file", await kept.write(file));
+    expect(out).toContain("b.md held a copy of the quality section, which was left out");
+    expect(out).not.toContain(AGAIN);
+    expect(kept.pull.body).toBe(`${text}\n\n${SECTION}`);
+
+    const bare = await own();
+    const again = await bare.klyro("edit", "--body-file", await bare.write(file));
+    expect(again).toContain("which was left out");
+    expect(again).toContain(AGAIN);
+    expect(bare.pull.body).toBe(text);
+  });
+
+  it.each([
+    ["at the start of the file", `${COPY}\n${BODY}`],
+    ["at the end of the file", `${BODY}${COPY}`],
+  ])("drops a copy %s and leaves no blank lines there", async (_, file) => {
+    const w = await own();
+    await w.klyro("edit", "--body-file", await w.write(file));
+    expect(w.pull.body).toBe(BODY.trimEnd());
+  });
+
+  it.each([
+    ["a closing line only inside a copy", `Adds y.\n${QUALITY_START}\nCloses o/r#2\n${QUALITY_END}\n`, "no line that holds only"],
+    ["a half copy", `${BODY}${QUALITY_START}\nx\n`, QUALITY_START],
+    ["the other half of a copy", `${BODY}${COPY}\n${QUALITY_END}\n`, QUALITY_END],
+    ["a copy with an unpaired kind marker inside", `${BODY}${QUALITY_START}\n<!-- klyro:review -->\n${QUALITY_END}\n`, QUALITY_START],
+    ["a kind marker outside a copy", `${BODY}${COPY}\n<!-- klyro:review -->\n`, "<!-- klyro:review -->"],
+    ["a copy between a closing word and another issue", `${BODY}Fixes\n${COPY}\n#9\n`, "also closes o/r#9"],
+  ])("refuses a file with %s before any request", async (_, file, message) => {
+    await refusedEarly({}, async (w) => w.klyro("edit", "--body-file", await w.write(file)), message);
+  });
+
+  it("goes by the body read right before the write", async () => {
+    const w = await own({ body: "No section yet." });
+    w.answer((r, pass) => {
+      if (isPullRead(r)) w.pull.body = SECTION;
+      return pass();
+    });
+    await w.klyro(...EDIT);
+    expect(w.pull.body).toBe(`${BODY.trimEnd()}\n\n${SECTION}`);
+    const at = w.sent.findIndex(isPullRead);
+    expect(w.sent.slice(at).map((r) => r.method)).toEqual(["GET", "PATCH"]);
+  });
+
+  it.each<[string, () => Promise<Response>]>([
+    ["GitHub answers 502", reply(502, { message: "Bad gateway" })],
+    ["the connection breaks", () => Promise.reject(new TypeError("fetch failed"))],
+  ])("sends the write once and says it may have worked when %s", async (_, answer) => {
+    const w = await own();
+    w.answer((r) => (r.method === "PATCH" ? answer() : undefined));
+    expect(await failure(w.klyro(...EDIT))).toContain(MAYBE);
+    expect(w.patches()).toHaveLength(1);
+  });
+
+  it("still says to run the reports again when the answer to the write is lost", async () => {
+    const w = await own({ body: QUALITY_START });
+    w.answer((r) => (r.method === "PATCH" ? reply(502, { message: "Bad gateway" })() : undefined));
+    const message = await failure(w.klyro(...EDIT));
+    expect(message).toContain(MAYBE);
+    expect(message).toContain(AGAIN);
+  });
+
+  it("gives GitHub's reason when it refuses the write", async () => {
+    const w = await own();
+    w.answer((r) => (r.method === "PATCH" ? reply(422, { message: "zz-too-long" })() : undefined));
+    const message = await failure(w.klyro(...EDIT));
+    expect(message).toContain("zz-too-long");
+    expect(message).not.toContain("may have worked");
+    expect(w.patches()).toHaveLength(1);
+  });
+});
+
+describe.each(WRITES)("the PR klyro change %s acts on", (_, args) => {
+  const DRAFT: Partial<FakePull> = { ...OWN, isDraft: true, body: BODY };
+
+  it.each<[string, Partial<FakePull> | undefined]>([
+    ["no PR", undefined],
+    ["a closed PR", { state: "CLOSED" }],
+    ["a PR from a fork's branch of the same name", { headRepo: "owner/r" }],
+    ["the owner's PR from another branch", { headRefName: "other" }],
+  ])("is not found with %s", async (_name, fields) => {
+    const w = await world();
+    if (fields !== undefined) w.gh.addPull("o/r#7", { ...DRAFT, ...fields });
+    const message = await unwritten(w, args);
+    expect(message).toContain("no open PR from klyro/2");
+    expect(message).toContain("a PR from another branch is not found");
+    expect(message).toContain("klyro change open");
+  });
+
+  it("is never another account's", async () => {
+    const w = await world();
+    w.gh.addPull("o/r#7", { ...DRAFT, author: "mallory" });
+    const message = await unwritten(w, args);
+    expect(message).toContain("o/r#7 by mallory");
+    expect(message).toContain("klyro worker ask");
+  });
+
+  it("is not picked from two of the owner's", async () => {
+    const w = await world();
+    w.gh.addPull("o/r#7", DRAFT);
+    w.gh.addPull("o/r#8", { ...DRAFT, author: "owner", baseRefName: "dev" });
+    const message = await unwritten(w, args);
+    expect(message).toContain("o/r#7, o/r#8");
+    expect(message).toContain("klyro worker ask");
+  });
+
+  it("is the owner's when another account has one open from the branch too", async () => {
+    const w = await world();
+    const other = w.gh.addPull("o/r#6", { ...DRAFT, author: "mallory", title: "Other", body: "Other text." });
+    w.gh.addPull("o/r#7", DRAFT);
+    expect(await w.klyro(...args)).toContain("o/r#7");
+    expect(w.patches().length + w.mutations().length).toBe(1);
+    expect(other).toMatchObject({ isDraft: true, title: "Other", body: "Other text." });
+  });
+
+  it.each<[string, FakePull["state"], string]>([
+    ["closed", "CLOSED", "o/r#7 is closed now"],
+    ["merged", "MERGED", "o/r#7 is merged now"],
+  ])("is refused when it was %s after it was found", async (_name, state, text) => {
+    const w = await own(DRAFT);
+    w.answer((r, pass) => {
+      if (isPullRead(r)) w.pull.state = state;
+      return pass();
+    });
+    expect(await unwritten(w, args)).toContain(text);
+  });
+
+  it.each<[string, (r: Sent) => boolean]>([
+    ["the list of PRs", (r) => r.path === "/repos/o/r/pulls"],
+    ["the PR's body", isPullRead],
+  ])("is left alone when GitHub refuses the read of %s", async (_name, matches) => {
+    const w = await own(DRAFT);
+    w.answer((r) => (matches(r) ? reply(403, { message: "zz-forbidden" })() : undefined));
+    expect(await unwritten(w, args)).toContain("zz-forbidden");
+  });
+});
+
+describe("klyro change ready", () => {
+  const draft = (fields: Partial<FakePull> = {}) => own({ isDraft: true, body: BODY, ...fields });
+
+  it("marks a draft into the default branch ready with one mutation that names its node id", async () => {
+    const w = await draft();
+    const out = await w.klyro("ready");
+    expect(out).toContain("Marked o/r#7 ready for review: https://github.com/o/r/pull/7");
+    expect(w.mutations().map((r) => r.body?.variables)).toEqual([{ id: FakeGitHub.nodeIdOf(w.pull) }]);
+    expect(w.pull.isDraft).toBe(false);
+    expect(w.patches()).toEqual([]);
+  });
+
+  it.each<[string, Partial<FakePull>]>([
+    ["", {}],
+    [", also with another base and no closing line", { baseRefName: "dev", body: "Old text." }],
+  ])("succeeds with nothing sent for a PR that is ready already%s", async (_, fields) => {
+    const w = await draft({ isDraft: false, ...fields });
+    expect(await w.klyro("ready")).toContain("o/r#7 is ready for review already");
+    expect(w.mutations()).toEqual([]);
+    expect(w.sent.filter(isPullRead)).toEqual([]);
+  });
+
+  it.each<[string, Partial<FakePull>, readonly string[]]>([
+    ["another base branch", { baseRefName: "dev" }, ["dev", "main", "klyro worker ask"]],
+    ["a host that names no default branch", { defaultBranch: null }, ["main", "names no default branch", "klyro worker ask"]],
+    ["no closing line", { body: "Adds y." }, ["no line that holds only", "klyro change edit --body-file"]],
+    ["a closing line only inside the quality section", { body: `Adds y.\n${QUALITY_START}\nCloses o/r#2\n${QUALITY_END}` }, ["no line that holds only", "klyro change edit --body-file"]],
+    ["a closing line the quality section cuts in two", { body: `Closes ${SECTION}o/r#2` }, ["no line that holds only", "klyro change edit --body-file"]],
+    ["another issue closed too", { body: `${BODY}Fixes #9` }, ["also closes o/r#9", "klyro change edit --body-file"]],
+  ])("refuses a draft with %s", async (_, fields, expected) => {
+    const w = await draft(fields);
+    const message = await unwritten(w, ["ready"]);
+    for (const text of expected) expect(message).toContain(text);
+    expect(w.pull.isDraft).toBe(true);
+  });
+
+  it.each([
+    ["another issue closed only inside the quality section", `${BODY}\n${QUALITY_START}\nFixes #9\n${QUALITY_END}`],
+    ["a duplicated marker after the quality section", `${BODY}\n${SECTION}\n${QUALITY_END}`],
+  ])("is not stopped by %s", async (_, body) => {
+    const w = await draft({ body });
+    await w.klyro("ready");
+    expect(w.pull.isDraft).toBe(false);
+  });
+
+  const result = (isDraft?: boolean) => ({ markPullRequestReadyForReview: { pullRequest: isDraft === undefined ? {} : { isDraft } } });
+  const UNFINISHED = { message: "Something went wrong while executing your query. This may be the result of a timeout." };
+
+  it("finds the PR ready on a second run after a 502 that followed the change", async () => {
+    const w = await draft();
+    w.answer((r, pass) => (r.operation === "KlyroMarkReady" ? pass().then(reply(502, { message: "Bad gateway" })) : undefined));
+    expect(await failure(w.klyro("ready"))).toContain(MAYBE);
+    expect(w.mutations()).toHaveLength(1);
+    w.answer(undefined);
+    expect(await w.klyro("ready")).toContain("ready for review already");
+    expect(w.mutations()).toHaveLength(1);
+  });
+
+  it.each<[string, () => Promise<Response>]>([
+    ["the connection breaks", () => Promise.reject(new TypeError("fetch failed"))],
+    ["the answer is cut short", reply(200, '{"data":{"markPull')],
+    ["the answer is empty JSON", reply(200, "null")],
+    ["the PR is still a draft", reply(200, { data: result(true) })],
+    ["the draft state is missing", reply(200, { data: result() })],
+    ["the draft state is missing beside an error", reply(200, { data: result(), errors: [{ message: "zz-other" }] })],
+    ["GitHub did not finish the query", reply(200, { data: null, errors: [UNFINISHED] })],
+    ["GitHub did not finish the query, and says the PR is no draft", reply(200, { data: result(false), errors: [UNFINISHED] })],
+    ["that error is not the first one", reply(200, { data: result(false), errors: [{ message: "zz-other" }, UNFINISHED] })],
+  ])("sends the mutation once and says it may have worked when %s", async (_, answer) => {
+    const w = await draft();
+    w.answer((r) => (r.operation === "KlyroMarkReady" ? answer() : undefined));
+    expect(await failure(w.klyro("ready"))).toContain(MAYBE);
+    expect(w.mutations()).toHaveLength(1);
+  });
+
+  it("is done when the answer says the PR is no draft, beside another error", async () => {
+    const w = await draft();
+    w.answer((r) => (r.operation === "KlyroMarkReady" ? reply(200, { data: result(false), errors: [{ message: "zz-other" }] })() : undefined));
+    expect(await w.klyro("ready")).toContain("Marked o/r#7 ready");
+    expect(w.mutations()).toHaveLength(1);
+  });
+
+  it.each<[string, () => Promise<Response>]>([
+    ["an error and no result", reply(200, { data: { markPullRequestReadyForReview: null }, errors: [{ type: "FORBIDDEN", message: "zz-forbidden" }] })],
+    ["an error and no data", reply(200, { errors: [{ message: "zz-forbidden" }] })],
+    ["a 403", reply(403, { message: "zz-forbidden" })],
+  ])("gives GitHub's reason when the mutation is answered with %s", async (_, answer) => {
+    const w = await draft();
+    w.answer((r) => (r.operation === "KlyroMarkReady" ? answer() : undefined));
+    const message = await failure(w.klyro("ready"));
+    expect(message).toContain("zz-forbidden");
+    expect(message).not.toContain("may have worked");
+    expect(w.mutations()).toHaveLength(1);
+  });
+
+  // Throttling is on for this one call, as Klyro runs the client: its plugin wraps a rate limit in an error of its own.
+  it("gives GitHub's reason for a rate limit through the client as Klyro runs it", async () => {
+    let mutations = 0;
+    const headers = { "content-type": "application/json", "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 3_600) };
+    const fetch = (async (input: string | URL | Request) => {
+      if (!String(input).endsWith("/graphql")) return new Response('{"node_id":"PR_x"}', { headers: { "content-type": "application/json" } });
+      mutations += 1;
+      return new Response(JSON.stringify({ data: { markPullRequestReadyForReview: null }, errors: [{ type: "RATE_LIMITED", message: "zz-rate-limit" }] }), { headers });
+    }) as typeof globalThis.fetch;
+    const host = new GitHubCodeHost(createGitHubClient({ token: TOKEN, fetch, onWarn: () => {} }));
+    expect(await failure(host.markChangeReady(parseChangeRef("o/r#7")))).toBe("GitHub did not mark o/r#7 ready: zz-rate-limit");
+    expect(mutations).toBe(1);
+  });
+
+  it.each<[string, () => Promise<Response>, string]>([
+    ["is refused", reply(403, { message: "zz-forbidden" }), "zz-forbidden"],
+    ["gives no id", reply(200, { number: 7 }), "GitHub gave no id for o/r#7"],
+    ["is cut short", reply(200, '{"node_id":"PR'), "GitHub gave no id for o/r#7"],
+  ])("sends no mutation when the read of the node id %s", async (_, answer, text) => {
+    const w = await draft();
+    // The first read of the PR gives its body, the second one its id.
+    w.answer((r) => (isPullRead(r) && w.sent.filter(isPullRead).length === 2 ? answer() : undefined));
+    const message = await unwritten(w, ["ready"]);
+    expect(message).toContain(text);
+    expect(message).not.toContain("may have worked");
+  });
+});
+
+describe("what klyro change edit and klyro change ready refuse before any request", () => {
+  /** Refused with the token set: no request and no program run. */
+  const early = async (options: Options, attempt: (w: World) => Promise<unknown>, message: string | RegExp) => {
+    const w = await own({ isDraft: true, body: BODY }, options);
+    const text = await failure(attempt(w));
+    if (typeof message === "string") expect(text).toContain(message);
+    else expect(text).toMatch(message);
+    expect(w.requests()).toBe(0);
+    expect(w.calls).toEqual([]);
+    return text;
+  };
+
+  describe.each(WRITES)("%s", (name, args) => {
+    it.each<[string, Options, string]>([
+      ["a manager", { env: { KLYRO_ROLE: "manager" } }, `\`klyro change ${name}\` runs only inside a Klyro worker session`],
+      ["a session with no record", { record: null }, "no worktree on record for klyro-worker-a"],
+      ["a record with an empty branch", { branch: "" }, "no branch on record for klyro-worker-a"],
+      ["another ticket in KLYRO_REF", { env: { KLYRO_REF: "o/r#3" } }, "KLYRO_REF (o/r#3) is not this session's ticket (o/r#2)"],
+      ["another folder", { cwd: () => tempDir() }, `klyro change ${name} runs from this worker's worktree, in its top folder`],
+    ])("%s", async (_, options, message) => {
+      await early(options, (w) => w.klyro(...args), message);
+    });
+
+    it("an extra argument", async () => {
+      await early({}, (w) => w.klyro(...args, "o/r#3"), /too many arguments/);
+    });
+
+    it("a manager with no token, without starting a program", async () => {
+      await refusedEarly({ env: { KLYRO_ROLE: "manager" } }, (w) => w.klyro(...args), "runs only inside a Klyro worker session");
+    });
+  });
+
+  it.each([
+    [["edit"], "pass --title '<text>', --body-file <file> or both"],
+    [["edit", "--title", ""], "the title is empty"],
+    [["edit", "--title", "fixes #9", "--body-file", "none-closing.md"], "the title closes o/r#9"],
+    [["edit", "--body-file", "none-closing.md"], "no line that holds only"],
+    [["edit", "--body-file", ""], "is not a file in this worker's worktree"],
+  ])("%j", async (args, message) => {
+    await early(
+      {},
+      async (w) => {
+        await w.write("Adds y.\n", "none-closing.md");
+        return w.klyro(...args);
+      },
+      message,
+    );
+  });
+
+  it("a body file that is a symlink out of the worktree", async () => {
+    await early(
+      {},
+      async (w) => {
+        const file = join(await tempDir(), "b.md");
+        await writeFile(file, BODY);
+        await symlink(file, join(w.worktree, "link.md"));
+        return w.klyro("edit", "--body-file", "link.md");
+      },
+      "is not a file in this worker's worktree",
+    );
+  });
+
+  it("a body that looks like it holds a token, without quoting it", async () => {
+    const text = await early({}, async (w) => w.klyro("edit", "--body-file", await w.write(`${BODY}${["gh", "p_"].join("")}MARKER\n`)), "token or key");
+    expect(text).not.toContain("MARKER");
   });
 });
 

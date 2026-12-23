@@ -1,5 +1,5 @@
 /**
- * `./zuke webcheck`: opens every view the header links to, `/design` and
+ * `./zuke webcheck`: opens every view the header links to, `/design`, `/more` and
  * the sign-in screen (`/signin`, a name only this check knows) of the built web app in the installed Google Chrome, in both themes at 360,
  * 768 and 1280px, and fails on a page that scrolls sideways, an element that
  * escapes the page or is clipped, interactive elements that overlap, an axe
@@ -7,7 +7,8 @@
  * It also fails when the header of /board takes a second line at 1280px
  * (`header-wrap`), and on what the look sets that only a browser can tell
  * (`lookProblems`): the font, control heights, the gap between flags, the
- * underline of a link in a text, and the layout in the fallback font.
+ * underline of a link in a text, how a list and its open item share the
+ * screen, and the layout in the fallback font.
  *
  * No port is bound: every http://localhost request is answered in-process
  * through `context.route`, with dist/ui's files under the server's own
@@ -38,6 +39,8 @@ import {
   fontMissing,
   headerWraps,
   healthLinkUnderline,
+  type ListDetailState,
+  listDetailState,
   overlap,
   pageScroll,
   type Problem,
@@ -379,6 +382,129 @@ async function readPage<T>(browser: Browser, path: string, theme: Theme, width: 
   }
 }
 
+/** What `list-detail` wants of a demo at one step; a key left out may be anything, but each step opens or closes an item. */
+type Wanted = Partial<ListDetailState> & Pick<ListDetailState, "open">;
+
+/** The words `list-detail` uses for each part of a demo that is not as wanted. */
+export function listDetailMismatch(state: ListDetailState, wanted: Partial<ListDetailState>): string[] {
+  const out: string[] = [];
+  if (wanted.open !== undefined && state.open !== wanted.open) out.push(wanted.open ? "no item is open" : "the item is still open");
+  if (wanted.listShown !== undefined && state.listShown !== wanted.listShown) out.push(wanted.listShown ? "the list is hidden" : "the list still shows");
+  if (wanted.beside !== undefined && state.beside !== wanted.beside) out.push(wanted.beside ? "the item is not beside the list" : "the item is beside the list");
+  if (wanted.backShown !== undefined && state.backShown !== wanted.backShown) out.push(wanted.backShown ? "Back does not show" : "Back shows");
+  if (wanted.closeShown !== undefined && state.closeShown !== wanted.closeShown) out.push(wanted.closeShown ? "Close does not show" : "Close shows");
+  if (wanted.focus !== undefined && state.focus !== wanted.focus) out.push(`the focus is not on ${wanted.focus} but on ${state.focus}`);
+  if (wanted.chosen !== undefined && state.chosen !== wanted.chosen) out.push(`design-item in the address is ${state.chosen ?? "missing"}, not ${wanted.chosen ?? "missing"}`);
+  return out;
+}
+
+/** How long one step of `list-detail` may take: going back in the history ends some time after the click. */
+const STEP_MS = 5_000;
+
+/** One demo of ListDetail on the page, driven as the owner would; every problem goes to `out`. */
+function listDetailDemo(page: Page, caption: string, out: Problem[]) {
+  const selector = `ListDetail "${caption}"`;
+  const demo = page
+    .locator(".design-component", { has: page.locator("h3", { hasText: /^ListDetail$/ }) })
+    .locator(".design-demo", { has: page.getByText(caption, { exact: true }) });
+  const read = () => page.evaluate(listDetailState, caption);
+  return {
+    read,
+    /**
+     * Waits until the item is open or closed, as wanted, then compares the rest; answers false, with a problem per
+     * difference. Back is on the page exactly while an item is open, and React moves the focus in the same step.
+     */
+    async expect(step: string, wanted: Wanted): Promise<boolean> {
+      try {
+        await demo.locator(".k-list-detail-back").waitFor({ state: wanted.open ? "attached" : "detached", timeout: STEP_MS });
+      } catch {
+        // Too late: the comparison below says so in the demo's own words.
+      }
+      const state = await read();
+      const wrong = state === null ? ["the demo is missing"] : listDetailMismatch(state, wanted);
+      out.push(...wrong.map((detail) => ({ selector, detail: `${step}: ${detail}` })));
+      return wrong.length === 0;
+    },
+    /** Clicks a row, by its number from 1, or a button of the component. */
+    async click(target: number | "Back" | "Close"): Promise<boolean> {
+      const what = typeof target === "number" ? demo.locator(".k-row").nth(target - 1) : demo.locator(target === "Back" ? ".k-list-detail-back" : ".k-side-panel-close");
+      try {
+        await what.click({ timeout: STEP_MS });
+        return true;
+      } catch {
+        out.push({ selector, detail: `cannot click ${typeof target === "number" ? `row ${target}` : target}` });
+        return false;
+      }
+    },
+  };
+}
+
+/**
+ * `list-detail`: how a list and its open item share the screen, where the focus goes, and what the
+ * browser's Back does, on /design's own demos of ListDetail. `path` is the page's address, which the
+ * linked item needs. A demo's steps stop at the first that fails, since the next ones build on it.
+ */
+async function listDetailProblems(page: Page, path: string, width: number): Promise<Problem[]> {
+  const out: Problem[] = [];
+  const phone = width <= 720;
+
+  // The side panel first: the address steps below leave the page.
+  const panel = listDetailDemo(page, "panel closed", out);
+  const before = await panel.read();
+  if (before === null) {
+    out.push({ selector: 'ListDetail "panel closed"', detail: "the demo is missing" });
+  } else if (await panel.click(1)) {
+    if (phone) {
+      await panel.expect("after a click", { open: true, backShown: true, closeShown: false });
+    } else {
+      await panel.expect("after a click", { open: true, backShown: false, closeShown: true });
+      const opened = await panel.read();
+      if (opened !== null && opened.listWidth >= before.listWidth) out.push({ selector: 'ListDetail "panel closed"', detail: "after a click: the list is not narrower" });
+      await page.keyboard.press("Escape");
+      if ((await panel.expect("after Escape", { open: false, focus: "row 1" })) && (await panel.click(1)) && (await panel.expect("opened again", { open: true })) && (await panel.click("Close"))) {
+        await panel.expect("after Close", { open: false, focus: "row 1" });
+      }
+    }
+  }
+
+  const demo = listDetailDemo(page, "nothing chosen", out);
+  if ((await demo.read()) === null) {
+    out.push({ selector: 'ListDetail "nothing chosen"', detail: "the demo is missing" });
+    return out;
+  }
+  if (!(await demo.click(2))) return out;
+  if (phone) {
+    if (!(await demo.expect("after a click", { open: true, listShown: false, backShown: true, focus: "Back" }))) return out;
+    if (!(await demo.click("Back")) || !(await demo.expect("after Back", { open: false, listShown: true, focus: "row 2", chosen: null }))) return out;
+    if (!(await demo.click(3)) || !(await demo.expect("after the third row", { open: true, listShown: false }))) return out;
+    await page.goBack();
+    await demo.expect("after the browser's Back", { open: false, listShown: true, focus: "row 3", chosen: null });
+    return out;
+  }
+  if (!(await demo.expect("after a click", { open: true, listShown: true, beside: true, backShown: false, focus: "row 2" }))) return out;
+  const id = (await demo.read())?.chosen ?? null;
+  if (id === null) {
+    out.push({ selector: 'ListDetail "nothing chosen"', detail: "after a click: the address has no design-item" });
+    return out;
+  }
+  // The same item, opened by a link. From a blank page: going to the address the page already has would keep the hook's mark.
+  await page.goto("about:blank");
+  await page.goto(`${ORIGIN}${path}?design-item=${encodeURIComponent(id)}`, { waitUntil: "networkidle" });
+  await settle(page);
+  if (!(await demo.expect("opened by a link", { open: true, focus: "body", chosen: id }))) return out;
+  if (!(await demo.click(3)) || !(await demo.expect("after the third row", { open: true, focus: "row 3" }))) return out;
+  await page.goBack();
+  await demo.expect("after the browser's Back", { open: false, chosen: null });
+  return out;
+}
+
+/** What `list-detail` must say about the self-test page's two demos, at either width. */
+const LIST_DETAIL_EXPECTS = [
+  'ListDetail "nothing chosen" after a click: the list still shows',
+  'ListDetail "nothing chosen" after a click: the focus is not on Back but on row 2',
+  'ListDetail "panel closed" after Escape: the item is still open',
+] as const;
+
 /** One check of the look: its name, where it runs, and what it finds. */
 interface LookCheck {
   readonly name: string;
@@ -394,7 +520,7 @@ const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "s
 /**
  * The look docs/design.md sets, where only a browser can tell: the font loads under each page
  * policy, controls have their heights, neighbouring flags stand apart, a link in a text is
- * underlined, and the page holds together in the fallback font. Not in CHECKS, so
+ * underlined, a list and its open item share the screen, and the page holds together in the fallback font. Not in CHECKS, so
  * known-issues.json cannot allowlist one.
  */
 async function lookProblems(browser: Browser): Promise<string[]> {
@@ -416,6 +542,7 @@ async function lookProblems(browser: Browser): Promise<string[]> {
   }
   add("flag-gap", "/board", "light", 360, (page) => page.evaluate(flagGaps));
   for (const theme of THEMES) add("link-underline", "/board", theme, 1280, (page) => page.evaluate(healthLinkUnderline));
+  for (const width of [360, 1280]) add("list-detail", "/design", "light", width, (page) => listDetailProblems(page, "/design", width));
   for (const width of WIDTHS) {
     add(
       "fallback-font",
@@ -476,6 +603,13 @@ async function selfTest(browser: Browser): Promise<string[]> {
     "link-underline": await page.evaluate(healthLinkUnderline),
   }));
   for (const [name, found] of Object.entries(look)) if (found.length === 0) missed.push(`webcheck self-test: ${name} did not fire`);
+  const lists: string[] = [];
+  for (const width of [360, 1280]) {
+    const found = await readPage(browser, "/__webcheck/broken", "light", width, (page) => listDetailProblems(page, "/__webcheck/broken", width));
+    lists.push(...found.map((p) => `${p.selector} ${p.detail}`));
+  }
+  for (const wanted of LIST_DETAIL_EXPECTS) if (!lists.includes(wanted)) missed.push(`webcheck self-test: list-detail did not report: ${wanted}`);
+  for (const l of lists) if (l.endsWith("the demo is missing")) missed.push(`webcheck self-test: list-detail found no demo: ${l}`);
   return missed;
 }
 
@@ -543,8 +677,8 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the header does not link to: `/design`, and the sign-in screen, which has no address of its own (`viewAddress`). */
-export const UNLISTED_VIEWS = ["/design", "/signin"] as const;
+/** Views the header does not link to: `/design`, `/more`, and the sign-in screen, which has no address of its own (`viewAddress`). */
+export const UNLISTED_VIEWS = ["/design", "/more", "/signin"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {

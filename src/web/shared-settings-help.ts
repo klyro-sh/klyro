@@ -348,8 +348,8 @@ const CONFIG_HELP: SettingsHelp = {
   },
   runtimes: {
     title: "Runtimes",
-    what: "The AI runtimes Klyro may run, by id, such as { \"claude-code\": { \"kind\": \"claude-code\", \"command\": \"/opt/claude\" } }. Each has a kind (claude-code, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. The id claude-code exists without an entry, with Claude Code's defaults.",
-    when: "Add an entry to change how Claude Code runs, to configure a second install under another id, or to add a local model.",
+    what: "The AI runtimes Klyro may run, by id, such as { \"claude-code\": { \"kind\": \"claude-code\", \"command\": \"/opt/claude\" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes only command, and answers only the blind pick. The id claude-code exists without an entry, with Claude Code's defaults.",
+    when: "Add an entry to change how Claude Code runs, to configure a second install under another id, to add Codex for the blind pick, or to add a local model.",
     default: "{}: only claude-code, with its defaults.",
     risk: "high",
     confirm: { text: "This changes which program every session on these runtimes runs and with what permissions, and it can turn Klyro's guard off. Change the runtimes?" },
@@ -644,7 +644,7 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Remote access ----
   "remote.enabled": {
     title: "Remote access",
-    what: "Serves Decisions and Sessions to your other devices over Tailscale, through tailscale serve. klyro remote setup turns it on.",
+    what: "Serves Decisions, Sessions and More to your other devices over Tailscale, through tailscale serve. klyro remote setup turns it on.",
     when: "Turn it on to answer decisions from your phone.",
     default: "false: Klyro is served only on this machine.",
     options: onOff("Served over Tailscale to your own login.", "Served only on localhost."),
@@ -693,10 +693,10 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "remote.full": {
     title: "Full portal over Tailscale",
-    what: "Serves the whole portal over Tailscale, not only Decisions and Sessions: every localhost route, the owner actions and the web terminal, to your login on an untagged device. Passkey registration and enrollment stay on the localhost page.",
+    what: "Serves the whole portal over Tailscale, not only Decisions, Sessions and More: every localhost route, the owner actions and the web terminal, to your login on an untagged device. Passkey registration and enrollment stay on the localhost page.",
     when: "Turn it on to run Klyro from another laptop on your tailnet without an SSH tunnel.",
-    default: "false: only Decisions and Sessions are served remotely.",
-    options: onOff("Every page, action and the terminal over Tailscale.", "Only Decisions and Sessions over Tailscale."),
+    default: "false: only Decisions, Sessions and More are served remotely.",
+    options: onOff("Every page, action and the terminal over Tailscale.", "Only Decisions, Sessions and More over Tailscale."),
     risk: "high",
     confirm: { value: true, text: "Anyone holding an unlocked device signed in to your Tailscale login will control Klyro, the web terminal included. Turn the full portal on?" },
     takesEffect: "now",

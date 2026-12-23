@@ -36,6 +36,14 @@ describe("changelog entries", () => {
     expect(() => parseChange(source)).toThrow(ChangeEntryError);
   });
 
+  it("refuses a crafted header line at once, however many spaces it holds", () => {
+    // A lone \r is no line break, so a pattern that skips spaces around the value tries every split of them: about half a minute at this length, against under a millisecond. The limit is far from both, so a busy machine does not trip it.
+    const crafted = `---\na:${" ".repeat(6000)}x\rx\n---\ntext\n`;
+    const start = performance.now();
+    expect(() => parseChange(crafted)).toThrow(ChangeEntryError);
+    expect(performance.now() - start).toBeLessThan(5000);
+  });
+
   it("reads the PR number from a merge or a squash commit", () => {
     expect(prNumber("Merge pull request #15 from o/branch")).toBe(15);
     expect(prNumber("fix(web): keep a draft (#18)")).toBe(18);
@@ -305,7 +313,7 @@ describe("update status", () => {
 
 describe("helpers", () => {
   it("runs a detached command on Linux as its own unit, with only the environment it needs", () => {
-    const args = systemdRunArgs(["/n", "bin.js", "update"], { PATH: "/usr/bin", HOME: "/h", KLYRO_STATE_DIR: "/s", KLYRO_API_TOKEN: "t", SECRET: "x" }, 5);
+    const args = systemdRunArgs(["/n", "bin.js", "update"], { PATH: "/usr/bin", HOME: "/h", KLYRO_STATE_DIR: "/s", CODEX_HOME: "/c", KLYRO_API_TOKEN: "t", SECRET: "x" }, 5);
     expect(args).toEqual([
       "--user",
       "--collect",
@@ -314,6 +322,7 @@ describe("helpers", () => {
       "--setenv=PATH=/usr/bin",
       "--setenv=HOME=/h",
       "--setenv=KLYRO_STATE_DIR=/s",
+      "--setenv=CODEX_HOME=/c",
       "--",
       "/n",
       "bin.js",

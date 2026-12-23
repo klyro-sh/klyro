@@ -1,4 +1,4 @@
-import type { BranchProtection, ChangeChecks, ChangeRead, CiRun, CodeHost, DefaultBranchCiRun, DraftChange, FindingThreadsRead, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeChecks, ChangeEdit, ChangeRead, CiRun, CodeHost, DefaultBranchCiRun, DraftChange, FindingThreadsRead, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
 import type { PullFile } from "../pipeline/dependencies.js";
@@ -7,11 +7,13 @@ import { latestCiRun, latestDefaultBranchRun, rerunFailedJobs, runJobs } from ".
 import { createGitHubClient, fetchTokenAccess, fetchViewer, type GitHubClient, type GitHubClientOptions, type TokenAccess, type ViewerInfo } from "./client.js";
 import { readBranchProtection } from "./protection.js";
 import {
+  editPull,
   fetchFindingThreads,
   fetchLinkedChanges,
   fetchLinkedPulls,
   fetchPullFiles,
   listOpenPullsFrom,
+  markPullReady,
   openDraftPull,
   postPullComment,
   readChangeChecks,
@@ -93,6 +95,14 @@ export class GitHubCodeHost implements CodeHost {
 
   writeChangeBody(change: ChangeRef, body: string): Promise<void> {
     return setPullBody(this.client, change, body);
+  }
+
+  editChange(change: ChangeRef, edit: ChangeEdit): Promise<void> {
+    return editPull(this.client, change, edit);
+  }
+
+  markChangeReady(change: ChangeRef): Promise<void> {
+    return markPullReady(this.client, change);
   }
 
   findingThreads(change: ChangeRef): Promise<FindingThreadsRead> {

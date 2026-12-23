@@ -72,6 +72,11 @@ export class Inbox {
     return this.deps.store;
   }
 
+  /** The devices' passkeys, when remote signing is wired. */
+  get remoteKeys(): RemoteKeyStore | undefined {
+    return this.deps.remoteKeys;
+  }
+
   /** The local passkey's record; the Tailscale page reads it so a remote key never takes its id. */
   get passkeys(): PasskeyStore {
     return this.deps.passkeys;

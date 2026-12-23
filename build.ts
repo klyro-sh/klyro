@@ -783,8 +783,12 @@ class KlyroBuild extends Build {
 
   openaiKey = parameter("OpenAI API key, the AI review's fallback").secret().env("OPENAI_API_KEY");
 
-  /** A runaway guard shared by both reviewers, far above what a normal review spends. */
-  aiBudget = budget((b) => b.maxTokens(500_000));
+  /**
+   * A runaway guard shared by both reviewers. Reviews of a diff near 60,000
+   * tokens have spent up to 537,000; most spend far less. The costliest review
+   * of a diff at the `maxDiffTokens` below may still reach it.
+   */
+  aiBudget = budget((b) => b.maxTokens(800_000));
 
   /**
    * The klyro-worker-bee GitHub App the reviews post as. Absent locally and on a
@@ -834,7 +838,7 @@ class KlyroBuild extends Build {
         .withholdEnv(this.botAppId, this.botAppKey)
         // A run in CI sets ZUKE_REVIEW_PR and reviews that PR instead.
         .diff((d) => d.base(EnvTasks.get("ZUKE_REVIEW_BASE") ?? `origin/${reviewBaseBranch()}`))
-        .maxDiffTokens(60_000)
+        .maxDiffTokens(90_000)
         // Read from the diff base, so a PR cannot rewrite the rules it is judged by.
         .conventionsFile("AGENTS.md")
         .fileContext()

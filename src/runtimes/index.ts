@@ -1,5 +1,6 @@
 import { type KlyroConfig, type RuntimeEntry, runtimeEntries } from "../config.js";
 import { CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeRuntime, claudeCodeRuntime } from "./claude-code/index.js";
+import { CODEX_INHERITED_ENV_PREFIXES, type CodexRuntime, codexRuntime } from "./codex/index.js";
 import { inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
 import { type LocalPiDeps, type LocalPiRuntime, localPiRuntime } from "./local-pi/index.js";
 import type { Env } from "../paths.js";
@@ -35,7 +36,7 @@ export type { HookAdapter, HookEvent, HookReply, NotificationNeed, ToolCall } fr
 export type { DenyRule, RuntimeSecurity, SandboxPolicy, SecurityPolicy } from "./types.js";
 
 /** A runtime of any kind Klyro has. Each kind's own fields stay on its type. */
-export type KnownRuntime = ClaudeCodeRuntime | LocalPiRuntime;
+export type KnownRuntime = ClaudeCodeRuntime | CodexRuntime | LocalPiRuntime;
 
 /** What a caller may pass every constructor; a kind takes what it needs. */
 export type RuntimeDeps = LocalPiDeps;
@@ -45,12 +46,14 @@ export const RUNTIMES: {
   readonly [K in RuntimeKind]: (id: string, settings: Omit<Extract<RuntimeEntry, { kind: K }>, "kind">, deps?: RuntimeDeps) => Extract<KnownRuntime, { kind: K }>;
 } = {
   "claude-code": claudeCodeRuntime,
+  codex: codexRuntime,
   "local-pi": localPiRuntime,
 };
 
 /** Each runtime kind's variable-name prefixes a session must not inherit, keyed as `RUNTIMES` is. */
 const INHERITED_ENV_BY_KIND: Readonly<Record<RuntimeKind, readonly string[]>> = {
   "claude-code": CLAUDE_CODE_INHERITED_ENV_PREFIXES,
+  codex: CODEX_INHERITED_ENV_PREFIXES,
   "local-pi": [],
 };
 
@@ -68,6 +71,8 @@ export function resolveRuntime(config: KlyroConfig, id: string, deps: RuntimeDep
   if (entry === undefined) throw new Error(`unknown runtime "${id}"`);
   switch (entry.kind) {
     case "claude-code":
+      return RUNTIMES[entry.kind](id, entry, deps);
+    case "codex":
       return RUNTIMES[entry.kind](id, entry, deps);
     case "local-pi":
       return RUNTIMES[entry.kind](id, entry, deps);

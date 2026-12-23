@@ -225,6 +225,23 @@ describe("the runtime of each session start", () => {
 });
 
 describe("SessionService", () => {
+  it("refuses Codex restore even with sandbox settings disabled", async () => {
+    const { svc } = await service({
+      runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" }, sandbox: { enabled: false } },
+    });
+    await expect(svc.launchCurrent({
+      name: W, role: "worker", ref: "Octo/App#12", cwd: "/wt/App/12", startedAt: new Date(0).toISOString(),
+    })).rejects.toThrow("worker cannot run on runtime cx: it lacks pre-tool-hook");
+  });
+
+  it("refuses Codex worker launch before creating a worktree without full policy enforcement", async () => {
+    const { svc, workspaces } = await service({
+      runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } },
+    });
+    await expect(svc.startWorker(ticket)).rejects.toThrow("worker cannot run on runtime cx: it lacks file-deny-rules, pre-tool-hook, os-sandbox");
+    expect(workspaces.ensured).toEqual([]);
+  });
+
   it("reads a session's screen for the stall watchdog without listing sessions, and is undefined when tmux fails", async () => {
     const stateDir = await tempDir();
     const tmux = new FakeTmux();

@@ -1,10 +1,10 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
-import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
+import { ownerKeyFile, PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { signInConfig } from "../src/context.js";
 import { IdentityStore } from "../src/identity/store.js";
@@ -13,6 +13,7 @@ import { EventBus } from "../src/events/bus.js";
 import { FindingStore, findingsFile } from "../src/findings.js";
 import { FrictionLog } from "../src/friction.js";
 import { MemoryStore, memoryFile } from "../src/memory.js";
+import { remoteOwnerKeysFile } from "../src/paths.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
@@ -30,6 +31,7 @@ import { configCommand } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir } from "./helpers.js";
+import { rulingRequests, runCli, savedMemory } from "./ruling-helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const HOST = "mac.tail1234.ts.net";
@@ -62,8 +64,8 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
   const registry = new TrackRegistry(join(dir, "tracks.json"));
   await registry.add(parseTicketRef("o/r#1"), new Date(0));
   const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
-  const passkeys = new PasskeyStore(join(dir, "passkey.json"));
-  const remoteKeys = new RemoteKeyStore(join(dir, "remote-keys.json"), clock);
+  const passkeys = new PasskeyStore(join(dir, "passkey.json"), ownerKeyFile(dir));
+  const remoteKeys = new RemoteKeyStore(join(dir, "remote-keys.json"), clock, remoteOwnerKeysFile(dir));
   const enrollment = new EnrollmentStore(join(dir, "remote-enroll.json"), clock);
   const inbox = new Inbox({
     store: new DecisionStore({ dir: join(dir, "decisions"), clock }),
@@ -105,6 +107,8 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     setTicketStatus: (issue: string, status: string) => answer("setTicketStatus", [issue, status], actionCommand({ kind: "ticket-status", issue, status })),
   } as unknown as PortalActions;
   const adminCalls: string[] = [];
+  // The real owner rulings, on the test state's memory.
+  const rulings = new AdminService({ clock, stateDir: dir, memory: new MemoryStore({ stateDir: dir, clock }) } as unknown as AdminDeps);
   /** What the fake `klyro uninstall` answers; a test sets it to refused. */
   const uninstall = { ok: true };
   const admin = {
@@ -135,6 +139,10 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
       } as unknown as AdminDeps).improve(),
     // The real Memory view, read from the test state.
     memory: (query: MemoryQuery) => new AdminService({ stateDir: dir, memory: new MemoryStore({ stateDir: dir, clock }) } as unknown as AdminDeps).memory(query),
+    forgetFact: (...args: Parameters<AdminService["forgetFact"]>) => rulings.forgetFact(...args),
+    forgetChallenge: (...args: Parameters<AdminService["forgetChallenge"]>) => rulings.forgetChallenge(...args),
+    rulingChallenge: (...args: Parameters<AdminService["rulingChallenge"]>) => rulings.rulingChallenge(...args),
+    rule: (...args: Parameters<AdminService["rule"]>) => rulings.rule(...args),
     config: async (passkey: boolean) => {
       const { config, raw } = await loadConfig(configFile);
       return { configFile, stateDir: dir, fields: configFields(config, raw), passkey };
@@ -167,7 +175,9 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     },
   } as unknown as AdminService;
   const roles = { view: async () => ({ roles: [], maxAdditions: 4000, passkey: false }) };
-  const local = await startInboxServer({ inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity: new IdentityStore(dir, clock), identityCodes: new EnrollmentStore(join(dir, "identity", "enroll.json"), clock), signInConfig: signInConfig({ paths: { configFile }, clock }) });
+  const localLog: string[] = [];
+  const startLocal = () => startInboxServer({ log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity: new IdentityStore(dir, clock), identityCodes: new EnrollmentStore(join(dir, "identity", "enroll.json"), clock), signInConfig: signInConfig({ paths: { configFile }, clock }) });
+  const local = await startLocal();
   servers.push(local);
   const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
   const started: string[] = [];
@@ -259,7 +269,7 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
   const logged = async () => (await settings.recent()).reverse().map(({ by, command }) => ({ by, command }));
   const config = async () => JSON.parse(await readFile(configFile, "utf8")) as Record<string, any>;
   const log = async () => (await settings.recent())[0];
-  return { dir, local, server, admin, call, inbox, seen, started, adminCalls, registerLocal, registerPhone, challenge, state, logged, restart, remoteLog, uninstall, clock, remoteKeys, passkeys, config, log, configFile, enrollment };
+  return { dir, local, server, admin, call, inbox, seen, started, adminCalls, localLog, startLocal, registerLocal, registerPhone, challenge, state, logged, restart, remoteLog, uninstall, clock, remoteKeys, passkeys, config, log, configFile, enrollment };
 }
 
 /** A request each route accepts far enough to show whether the listener served it. */
@@ -276,7 +286,7 @@ describe("remote.full off", () => {
       const answer = await r.call(c.path, { method: c.method, body: c.body });
       expect([answer.status, answer.json().error], route.id).toEqual([403, NOT_SERVED]);
     }
-    for (const path of ["/now", "/board", "/health", "/system", "/updates", "/improve", "/shipped", "/design"]) {
+    for (const path of ["/now", "/board", "/health", "/system", "/updates", "/improve", "/shipped", "/memory", "/settings", "/design"]) {
       const page = await r.call(path);
       expect([page.status, page.location], path).toEqual([404, undefined]);
     }
@@ -364,9 +374,9 @@ describe("the page's full-mode signal", () => {
 });
 
 describe("old addresses over Tailscale", () => {
-  it("lead only to Decisions with remote.full off, which serves Decisions and Sessions alone", async () => {
+  it("lead only to Decisions with remote.full off, which serves Decisions, Sessions and More alone", async () => {
     const r = await serve();
-    for (const path of ["/inbox", "/sessions"]) expect((await r.call(path)).body, path).toBe("<!doctype html>app");
+    for (const path of ["/inbox", "/sessions", "/more"]) expect((await r.call(path)).body, path).toBe("<!doctype html>app");
     for (const [from, to] of [["/", "/inbox"], ["/decisions?id=x", "/inbox?id=x"]] as const) {
       const page = await r.call(from);
       expect([page.status, page.location], from).toEqual([302, to]);
@@ -402,6 +412,8 @@ describe("old addresses over Tailscale", () => {
       const page = await r.call("/inbox", { headers });
       expect([403, 421]).toContain(old.status);
       expect([old.status, old.body, old.location]).toEqual([page.status, page.body, undefined]);
+      const more = await r.call("/more", { headers });
+      expect([more.status, more.body]).toEqual([page.status, page.body]);
     }
   });
 });
@@ -409,9 +421,18 @@ describe("old addresses over Tailscale", () => {
 describe("remote.full on", () => {
   it("serves the app's pages, the design tokens page among them", async () => {
     const r = await serve({ full: true });
-    for (const path of ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design"]) {
+    for (const path of ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design", "/more"]) {
       const page = await r.call(path);
       expect([path, page.status, page.body]).toEqual([path, 200, "<!doctype html>app"]);
+    }
+  });
+
+  it("answers a shipped item's details as it does with remote.full off", async () => {
+    for (const full of [false, true]) {
+      const r = await serve({ full });
+      // No merge is in the event log, so it is the views' own 404 and not the listener's 403.
+      const answer = await r.call("/api/v1/shipped/details?pr=o/r%2310");
+      expect([answer.status, answer.json().error]).toEqual([404, "no registered track merged this pull request"]);
     }
   });
 
@@ -998,28 +1019,144 @@ describe("what stays on the Mac", () => {
       }
     }
   });
+});
 
-  it("refuses an owner ruling, its retirement and both their challenges", async () => {
+describe("owner rulings over Tailscale", () => {
+  const MEMORY = "/api/v1/memory";
+  /** Signs a ruling with `key` on the page `port` serves, or on the Tailscale page. */
+  async function add(r: Awaited<ReturnType<typeof serve>>, key: SoftAuthenticator, text: string, port?: number) {
+    const at = port !== undefined ? { port } : {};
+    const issued = await r.call(`${MEMORY}/ruling/challenge`, { body: { repo: "o/r", text }, ...at });
+    expect(issued.status, issued.body).toBe(200);
+    const { options, ruling } = issued.json();
+    const stored = await r.call(`${MEMORY}/ruling`, { body: { ...ruling, assertion: key.sign(options) }, ...at });
+    expect(stored.status, stored.body).toBe(200);
+    return String(ruling.id);
+  }
+  /** What `klyro recall` prints for the test state. */
+  const recall = async (dir: string) =>
+    (await runCli({ configDir: dir, configFile: join(dir, "config.json"), stateDir: dir, logsDir: join(dir, "logs"), cacheDir: join(dir, "cache") }, new FakeClock(), ["recall", "o/r"])).out;
+
+  it("adds a ruling, makes a fact one and retires one with the phone's passkey, and klyro recall prints them so", async () => {
     const r = await signingRig();
-    const id = "M-abcdef";
-    const at = "2026-12-10T12:00:00.000Z";
-    const assertion = r.phone.sign({ challenge: "abc" });
-    const refusals: unknown[] = [];
-    const admin = (name: string) => async (...args: unknown[]) => {
-      // The signer is always the last argument: none over Tailscale.
-      refusals.push([name, args.at(-1)]);
-      throw new Refusal("an owner ruling is signed only on the localhost page");
-    };
-    Object.assign(r.admin, { rule: admin("rule"), rulingChallenge: admin("rulingChallenge"), forgetChallenge: admin("forgetChallenge"), forgetFact: admin("forgetFact") });
-    for (const [path, body] of [
-      ["/memory/ruling/challenge", { repo: "o/r", text: "x" }],
-      ["/memory/ruling", { repo: "o/r", id, text: "x", at, assertion }],
-      ["/memory/forget/challenge", { repo: "o/r", id, reason: "x" }],
-      ["/memory/forget", { repo: "o/r", id, reason: "x", at, assertion }],
+    const { fact } = await new MemoryStore({ stateDir: r.dir, clock: r.clock }).remember("o/r", "Docs live in docs/", "w1");
+    const added = await add(r, r.phone, "Run ./zuke, never npm scripts");
+    expect(await add(r, r.phone, fact.text)).toBe(fact.id);
+    const gone = await add(r, r.phone, "Gone soon");
+    const issued = await r.call(`${MEMORY}/forget/challenge`, { body: { repo: "o/r", id: gone, reason: "stale" } });
+    const { options, retire } = issued.json();
+    const assertion = r.phone.sign(options);
+    expect((await r.call(`${MEMORY}/forget`, { body: { ...retire, assertion } })).status).toBe(200);
+    const lines = (await recall(r.dir)).split("\n");
+    for (const id of [added, fact.id]) expect(lines.some((l) => l.startsWith(`ruling  ${id}  `)), id).toBe(true);
+    expect(lines.join()).not.toContain(gone);
+    // Used up: the same assertion retires nothing else.
+    const again = await r.call(`${MEMORY}/forget`, { body: { ...retire, id: added, assertion } });
+    expect([again.status, again.json().error]).toEqual([409, expect.stringContaining("already used")]);
+  });
+
+  it("lets each page retire the other's ruling, and takes no assertion over the other's challenge", async () => {
+    const r = await signingRig();
+    const port = r.local.port;
+    const ids = { phone: await add(r, r.phone, "By the phone"), mac: await add(r, r.mac, "By the Mac", port) };
+    for (const [id, key, at, elsewhere] of [
+      [ids.phone, r.mac, { port }, {}],
+      [ids.mac, r.phone, {}, { port }],
     ] as const) {
-      expect((await r.call(`/api/v1${path}`, { body })).status, path).toBe(409);
+      const other = await r.call(`${MEMORY}/forget/challenge`, { body: { repo: "o/r", id, reason: "stale" }, ...elsewhere });
+      const refused = await r.call(`${MEMORY}/forget`, { body: { ...other.json().retire, assertion: key.sign(other.json().options) }, ...at });
+      expect([refused.status, refused.json().error]).toEqual([409, expect.stringContaining("not issued here")]);
+      const issued = await r.call(`${MEMORY}/forget/challenge`, { body: { repo: "o/r", id, reason: "stale" }, ...at });
+      const done = await r.call(`${MEMORY}/forget`, { body: { ...issued.json().retire, assertion: key.sign(issued.json().options) }, ...at });
+      expect(done.status, done.body).toBe(200);
     }
-    expect(refusals).toEqual([["rulingChallenge", undefined], ["rule", undefined], ["forgetChallenge", undefined], ["forgetFact", undefined]]);
+    expect(await recall(r.dir)).not.toContain("By the");
+  });
+
+  it("answers 409 to all four with how to get a passkey, on the Mac and on this page, and writes nothing", async () => {
+    const enrolled = await signingRig();
+    const id = await add(enrolled, enrolled.phone, "By the phone");
+    await enrolled.passkeys.remove();
+    const bare = await serve({ full: true });
+    const mac = await bare.registerLocal();
+    const local = await add(bare, mac, "By the Mac", bare.local.port);
+    for (const [r, ruling, text] of [
+      [enrolled, id, "needs a passkey on the Mac too; register one there first"],
+      [bare, local, ENROLL],
+    ] as const) {
+      const before = await savedMemory(r.dir);
+      for (const { path, body } of rulingRequests(ruling, mac.sign({ challenge: "abc" }))) {
+        const refused = await r.call(path, { body });
+        expect([refused.status, refused.json().error], path).toEqual([409, expect.stringContaining(text)]);
+      }
+      expect(await savedMemory(r.dir)).toBe(before);
+    }
+    // Signed while the Mac had a passkey: it still counts.
+    expect(await recall(enrolled.dir)).toContain(`ruling  ${id}  `);
+  });
+
+  it("answers 409 to both challenges and a ruling while passkey.json is broken, and retires an ordinary fact with no passkey", async () => {
+    const r = await signingRig();
+    const id = await add(r, r.phone, "By the phone");
+    await writeFile(join(r.dir, "passkey.json"), "{");
+    const before = await savedMemory(r.dir);
+    for (const { path, body } of rulingRequests(id, r.phone.sign({ challenge: "abc" }))) {
+      const refused = await r.call(path, { body });
+      expect([refused.status, refused.json().error], path).toEqual([409, expect.stringContaining("the Mac's passkey cannot be read")]);
+    }
+    expect(await savedMemory(r.dir)).toBe(before);
+    const none = await serve({ full: true });
+    const { fact } = await new MemoryStore({ stateDir: none.dir, clock: none.clock }).remember("o/r", "plain", "w1");
+    expect((await none.call(`${MEMORY}/forget`, { body: { repo: "o/r", id: fact.id, reason: "stale" } })).status).toBe(200);
+  });
+
+  it("serves none of the four with remote.full off", async () => {
+    const r = await serve();
+    for (const { path, body } of rulingRequests("M-00000a", { id: "x" })) {
+      const refused = await r.call(path, { body });
+      expect([refused.status, refused.json().error], path).toEqual([403, NOT_SERVED]);
+    }
+  });
+
+  it("removes a device's key with a 200 when its public copy can be neither rewritten nor deleted, and says which file to delete, on both pages", async () => {
+    const r = await signingRig();
+    const copy = remoteOwnerKeysFile(r.dir);
+    // A folder that is not empty: no file is renamed over it, and it is not removed as one.
+    await rm(copy);
+    await mkdir(join(copy, "x"), { recursive: true });
+    const phoneAction = { kind: "admin", action: { id: "remote-key-remove", key: r.tablet.id } };
+    const near = r.phone.sign(await r.issue(phoneAction));
+    const overTailscale = await r.call("/api/v1/admin/action", { body: { action: phoneAction.action, assertion: near } });
+    const macAction = { id: "remote-key-remove", key: r.phone.id };
+    const options = await r.call("/api/v1/admin/sign", { body: { action: { kind: "admin", action: macAction } }, port: r.local.port });
+    const here = await r.call("/api/v1/admin/action", { body: { action: macAction, assertion: r.mac.sign(options.json()) }, port: r.local.port });
+    for (const answer of [overTailscale, here]) {
+      expect(answer.status, answer.body).toBe(200);
+      expect(answer.json().lines).toEqual([expect.stringMatching(/^Removed /), expect.stringContaining("Delete memory/remote-owner-keys.json from Klyro's state folder")]);
+      expect(answer.json().lines.join()).not.toContain(r.dir);
+    }
+    expect(await r.remoteKeys.list()).toEqual([]);
+    expect(await r.logged()).toEqual([{ by: "remote", command: `klyro remote keys remove ${r.tablet.id}` }]);
+  });
+
+  it("brings the public copy in line when the inbox server starts, logging one line for each change", async () => {
+    const r = await signingRig();
+    const copy = remoteOwnerKeysFile(r.dir);
+    const good = await readFile(copy, "utf8");
+    const start = async () => {
+      r.localLog.length = 0;
+      servers.push(await r.startLocal());
+      return [...r.localLog];
+    };
+    expect(await start()).toEqual([]);
+    await rm(copy);
+    expect(await start()).toEqual([expect.stringMatching(/^Rewrote .*remote-owner-keys\.json/)]);
+    await writeFile(copy, JSON.stringify({ version: 1, keys: [] }));
+    expect(await start()).toEqual([expect.stringMatching(/^Rewrote .*remote-owner-keys\.json/)]);
+    expect(await readFile(copy, "utf8")).toBe(good);
+    await rm(join(r.dir, "remote-keys.json"));
+    expect(await start()).toEqual([expect.stringMatching(/^Removed .*remote-owner-keys\.json/)]);
+    await expect(readFile(copy, "utf8")).rejects.toThrow("ENOENT");
   });
 });
 

@@ -194,6 +194,30 @@ export interface TrackNamesView {
   }>;
 }
 
+/** One merge's details, asked for when the owner opens it. Every field but the first three is left out when it cannot be read. */
+export interface ShippedDetails {
+  readonly pr: string;
+  readonly track: string;
+  readonly mergedAt: string;
+  readonly ticket?: string;
+  /** The PR's changelog entry, or with no `type` the ticket's title, else the PR's. */
+  readonly change?: { readonly type?: ChangeType; readonly text: string };
+  /** From the ticket's first claim to the merge. */
+  readonly builtMs?: number;
+  /** The AI reviewer's last standing verdict, and how many times it reviewed. */
+  readonly review?: { readonly verdict: "approved" | "changes-requested"; readonly rounds: number };
+  /** The checks on the merged head; absent also when it had none. */
+  readonly checks?: "success" | "failure" | "pending";
+  readonly size?: { readonly files: number; readonly added: number; readonly removed: number };
+  /** The owner's answer to the clerk's merge question. Absent when Klyro knows of none, which does not say who merged it. */
+  readonly owner?: { readonly approvedAt: string };
+  /** Open tickets this one was blocking; `more` counts those GitHub has beyond the ones it returned. */
+  readonly next?: { readonly items: ReadonlyArray<{ readonly ref: string; readonly title: string }>; readonly more: number };
+  readonly related?: readonly RelatedLink[];
+  /** GitHub is rate limited, and fields are missing for that reason. */
+  readonly limited?: true;
+}
+
 export interface SwitchValues {
   readonly autoMerge: boolean;
   readonly requireSignature: boolean;

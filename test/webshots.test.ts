@@ -257,11 +257,11 @@ describe("shot names and where shots run", () => {
     expect(shots.shotName("/board", "dark", 768)).toBe("board-dark-768");
     expect(shots.shotName("/system?tab=health", "dark", 360)).toBe("system-health-dark-360");
     expect(shots.expectedShots(["/board"])).toEqual(["board-dark-1280", "board-dark-360", "board-dark-768", "board-light-1280", "board-light-360", "board-light-768"]);
-    expect(shots.SHOT_PATHS).toEqual(["/board", "/inbox", "/sessions", "/shipped", "/settings", "/system?tab=updates", "/system?tab=health", "/system?tab=improve", "/memory", "/design", "/signin"]);
+    expect(shots.SHOT_PATHS).toEqual(["/board", "/inbox", "/sessions", "/shipped", "/settings", "/system?tab=updates", "/system?tab=health", "/system?tab=improve", "/memory", "/design", "/more", "/signin"]);
     const all = shots.expectedShots(shots.SHOT_PATHS);
     // A name is a file name: a view with a query that shotName does not turn into dashes fails here.
     for (const name of all) expect(name).toMatch(/^[a-z0-9-]+$/);
-    expect(all).toHaveLength(66);
+    expect(all).toHaveLength(72);
     expect(all).toContain("design-dark-1280");
     expect(all).toContain("settings-light-360");
     expect(all).toContain("signin-light-360");
@@ -631,6 +631,6 @@ describe("the committed baselines", () => {
       else expect(decoded.height, file).toBe(height);
     }
     expect(total).toBeLessThanOrEqual(shots.MAX_BASELINES_BYTES);
-    // Decoding 66 PNGs passes vitest's default 5 s on a busy machine.
+    // Decoding 72 PNGs passes vitest's default 5 s on a busy machine.
   }, 60_000);
 });

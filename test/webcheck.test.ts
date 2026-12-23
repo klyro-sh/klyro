@@ -21,6 +21,16 @@ interface KnownIssue {
   selector: string;
   reason: string;
 }
+interface ListDetailState {
+  readonly listShown: boolean;
+  readonly listWidth: number;
+  readonly open: boolean;
+  readonly beside: boolean;
+  readonly backShown: boolean;
+  readonly closeShown: boolean;
+  readonly focus: string;
+  readonly chosen: string | null;
+}
 interface CheckModule {
   matchKnownIssues(failures: readonly Failure[], known: readonly KnownIssue[]): { fresh: Failure[]; allowed: number; matched: Set<KnownIssue> };
   staleKnownIssues(known: readonly KnownIssue[], matched: ReadonlySet<KnownIssue>): string[];
@@ -28,6 +38,7 @@ interface CheckModule {
   readonly UNLISTED_VIEWS: readonly string[];
   viewAddress(view: string): string;
   apiAnswer(view: string, method: string, path: string): { status: number; body?: unknown; error?: string };
+  listDetailMismatch(state: ListDetailState, wanted: Partial<ListDetailState>): string[];
   sizeProblems(controls: ReadonlyArray<{ kind: string; selector: string; height: number }>, token: string): Array<{ selector: string; detail: string }>;
 }
 
@@ -85,13 +96,13 @@ describe("webcheck's known issues", () => {
 });
 
 describe("webcheck's paths", () => {
-  it("checks /design and /signin, which the header does not link to", () => {
-    expect(check.UNLISTED_VIEWS).toEqual(["/design", "/signin"]);
+  it("checks /design, /more and /signin, which the header does not link to", () => {
+    expect(check.UNLISTED_VIEWS).toEqual(["/design", "/more", "/signin"]);
   });
 
   it("adds each unlisted view after the header's views, once", () => {
-    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/design", "/signin"]);
-    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/signin"]);
+    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/design", "/more", "/signin"]);
+    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/more", "/signin"]);
   });
 
   it("opens /board for /signin, and every other view at its own name", () => {
@@ -159,5 +170,35 @@ describe("webcheck's control heights", () => {
     expect(check.sizeProblems(kept, "46px")).toEqual([]);
     const grown = kept.map((c) => ({ ...c, height: 46 }));
     expect(check.sizeProblems(grown, "46px")).toHaveLength(kept.length);
+  });
+});
+
+describe("webcheck's list-detail", () => {
+  const state: ListDetailState = { listShown: true, listWidth: 300, open: true, beside: true, backShown: false, closeShown: true, focus: "row 2", chosen: "a" };
+
+  it("says nothing about a demo that is as wanted, or about what a step leaves open", () => {
+    expect(check.listDetailMismatch(state, state)).toEqual([]);
+    expect(check.listDetailMismatch(state, {})).toEqual([]);
+  });
+
+  it("names each difference, either way", () => {
+    expect(check.listDetailMismatch(state, { open: false, listShown: false, beside: false, backShown: true, closeShown: false, focus: "Back", chosen: null })).toEqual([
+      "the item is still open",
+      "the list still shows",
+      "the item is beside the list",
+      "Back does not show",
+      "Close shows",
+      "the focus is not on Back but on row 2",
+      "design-item in the address is a, not missing",
+    ]);
+    const other: ListDetailState = { ...state, open: false, listShown: false, beside: false, backShown: true, closeShown: false, chosen: null };
+    expect(check.listDetailMismatch(other, { open: true, listShown: true, beside: true, backShown: false, closeShown: true, chosen: "a" })).toEqual([
+      "no item is open",
+      "the list is hidden",
+      "the item is not beside the list",
+      "Back shows",
+      "Close does not show",
+      "design-item in the address is missing, not a",
+    ]);
   });
 });

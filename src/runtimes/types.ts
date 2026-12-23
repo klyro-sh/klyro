@@ -8,13 +8,13 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
  */
 
 import type { Runner } from "../exec.js";
-import type { Env } from "../paths.js";
+import type { Env, KlyroPaths } from "../paths.js";
 import type { Role } from "../sessions/registry.js";
 import type { SandboxSupport } from "../sessions/os-sandbox.js";
 import type { RemoteControl } from "../web/shared.js";
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
-export const RUNTIME_KINDS = ["claude-code", "local-pi"] as const;
+export const RUNTIME_KINDS = ["claude-code", "codex", "local-pi"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 
 /** The id that always resolves, with or without a `runtimes` entry of its own, and the default runtime. */
@@ -441,6 +441,12 @@ export interface RuntimeProbe {
   readonly note?: string;
 }
 
+/** What `klyro doctor` shows for a runtime's one-shot isolation: `warn` when it holds but the setup leaves something open. */
+export interface AskIsolation {
+  readonly status: "ok" | "warn" | "fail";
+  readonly detail: string;
+}
+
 /** The probe members every runtime has (klyro-sh/klyro#263). */
 export interface RuntimeReadiness {
   /** Where to get it, for a runtime that is not installed. */
@@ -449,6 +455,12 @@ export interface RuntimeReadiness {
   readonly signInArgs: readonly string[] | null;
   /** Reads whether the CLI is installed, new enough and signed in. Never throws on what the CLI prints. */
   probe(run: ProbeRun): Promise<RuntimeProbe>;
+  /**
+   * Only on a runtime whose one-shot asks rely on an isolation of its own:
+   * whether it holds here, for `klyro doctor` while the runtime is in use.
+   * `env` is the environment doctor runs in. Never throws.
+   */
+  askIsolation?(run: Runner, env: Env, paths: KlyroPaths): Promise<AskIsolation>;
   /** Only on a runtime that is an MCP client: the argv that connects it to the MCP server `server` starts. */
   mcpAddArgv?(server: readonly string[]): readonly string[];
 }
