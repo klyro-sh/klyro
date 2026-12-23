@@ -487,7 +487,13 @@ const WRITE_CASES: readonly CodeHostCase[] = [
     name: "editChange: only what it is given",
     async run(world) {
       const scene = seedScene(world, { draft: true });
-      const edits: readonly ChangeEdit[] = [{ title: "feat: title alone" }, { body: "Body alone.\n\nCloses Zed/App#100, Zed/App#101" }, { title: "feat: both", body: NEW_BODY }];
+      // Every body closes both tickets: a host may read what a change closes from its body.
+      const closing = "Closes Zed/App#100\nCloses Zed/App#101";
+      const edits: readonly ChangeEdit[] = [
+        { title: "feat: title alone" },
+        { body: `Body alone.\n\n${closing}` },
+        { title: "feat: both", body: `Both.\n\n${closing}` },
+      ];
       for (const edit of edits) {
         const before = await look(world, scene);
         await world.host.editChange(scene.change, edit);
