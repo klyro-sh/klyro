@@ -20,10 +20,11 @@ function gateSource(gate: SkippedGate, source: GateSource): string {
   return source === "track" ? `the track's \`${gate}\` switch is ${value}.` : `\`${gate}\` is ${value}.`;
 }
 
-/** The one line a merge that skipped `gate` leaves as a comment on its PR. */
-export function mergeRecordLine(gate: SkippedGate, source: GateSource): string {
+/** The one line a merge that skipped `gate` leaves as a comment on its PR. `excepted` counts its sensitive files nobody was asked about; their names come from the PR, so they stay out. */
+export function mergeRecordLine(gate: SkippedGate, source: GateSource, excepted = 0): string {
   const what = gate === "autoMerge" ? "merged without owner approval" : "merged on an owner answer without a passkey signature";
-  return `${PREFIX}${what}: ${gateSource(gate, source)}`;
+  const files = gate === "autoMerge" && excepted > 0 ? ` It changes ${excepted} sensitive ${excepted === 1 ? "file" : "files"} that \`gates.sensitiveExcept\` lets merge without asking.` : "";
+  return `${PREFIX}${what}: ${gateSource(gate, source)}${files}`;
 }
 
 /** The `gate-skipped` event's detail for a merge record: the PR, then its line without the prefix. */

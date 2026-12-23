@@ -49,6 +49,7 @@ const signed = (key: string, type: ConfigField["type"], value: string, more: Par
 /** The Safety section's keys at their defaults, as GET /api/admin/config sends them. */
 export const SAFETY_FIELDS: readonly ConfigField[] = [
   signed("sensitivePaths", "list", "[]", { group: "general" }),
+  signed("gates.sensitiveExcept", "list", "[]"),
   signed("sessions.sandbox.enabled", "boolean", "true"),
   signed("sessions.sandbox.whenUnavailable", "enum", '"refuse"', { choices: ["refuse", "guard-only"] }),
   signed("sessions.sandbox.writable", "list", "[]"),

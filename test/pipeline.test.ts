@@ -206,8 +206,8 @@ async function world(
     url: "http://localhost:6767/inbox",
     now: () => clock.now(),
   });
-  /** The owner's config the clerk reads each run: `sensitivePaths`. */
-  const clerkConfig = { sensitivePaths: [] as string[] };
+  /** The owner's config the clerk reads each run: `sensitivePaths` and `gates.sensitiveExcept`. */
+  const clerkConfig = { sensitivePaths: [] as string[], sensitiveExcept: [] as string[] };
   /** Failures the clerk's own brief and PR body reads hit, so a test can break one without the runner's reads. */
   const clerkFail = { commentTicket: undefined as Error | "missing" | undefined, comment: undefined as Error | undefined, merge: undefined as Error | undefined, readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, close: undefined as Error | undefined, linked: undefined as Error | undefined };
   /** Each comment the clerk posted on a PR, as [pr, body]. */
@@ -282,8 +282,7 @@ async function world(
       },
       state,
       sensitivePaths: clerkConfig.sensitivePaths,
-      // Only when the test's gates name it, so a clerk without it is the one every other test runs.
-      ...(options.gates?.acceptResults !== undefined ? { gates: { acceptResults: gates.acceptResults } } : {}),
+      gates: { acceptResults: gates.acceptResults, sensitiveExcept: clerkConfig.sensitiveExcept },
       stateDir: dir,
       clock,
       dryRun,
@@ -2255,7 +2254,7 @@ describe("clerk", () => {
   describe("the sensitive-path gate", () => {
     const changed = (...names: string[]): PullFile[] => names.map((filename) => ({ filename, status: "modified", patch: "@@ -1 +1 @@\n+x" }));
     /** A green, approved PR on a track with auto_merge on and hold_new_dependencies off, run until it would merge. */
-    const gated = async (files: PullFile[] | null, options: { pr?: string; switches?: Record<string, string> } = {}) => {
+    const gated = async (files: PullFile[] | null, options: { pr?: string; switches?: Record<string, string>; except?: string[]; extra?: string[] } = {}) => {
       let reads = 0;
       const read = async (): Promise<PullFile[]> => {
         reads += 1;
@@ -2267,6 +2266,8 @@ describe("clerk", () => {
         { inbox: true, files: files === null ? null : read },
       );
       const pr = options.pr ?? "o/r#10";
+      w.clerkConfig.sensitiveExcept = options.except ?? [];
+      w.clerkConfig.sensitivePaths = options.extra ?? [];
       const pull = w.gh.addPull(pr, { closes: ["o/r#2"] });
       await w.clerk().run();
       w.clock.advance(SETTLE_MS);
@@ -2310,6 +2311,73 @@ describe("clerk", () => {
       const other = await gated(changed("src/plugin/hooks.ts"));
       expect(other.gh.merges).toHaveLength(1);
       expect(other.decision).toBeUndefined();
+    });
+
+    it("merges without a question when gates.sensitiveExcept covers every sensitive file, and its record says how many", async () => {
+      const w = await gated(changed("build.ts", ".github/workflows/ci.yml", "src/a.ts"), { except: ["o/r:build.ts", ".github/**"] });
+      expect(w.gh.merges).toHaveLength(1);
+      expect(w.decision).toBeUndefined();
+      await w.clerk().run();
+      const record = (await w.log()).find((e) => e.type === "gate-skipped");
+      expect(record?.detail).toBe("o/r#10: merged without owner approval: the track's `autoMerge` switch is on. It changes 2 sensitive files that `gates.sensitiveExcept` lets merge without asking.");
+    });
+
+    it.each([
+      ["another file is still sensitive", { except: ["build.ts"] }, "it changes 1 sensitive file"],
+      ["the entry names another repo", { except: ["o/other:**", "build.ts"] }, "it changes 1 sensitive file"],
+      ["the owner's own sensitivePaths name the file", { except: ["build.ts", "zuke"], extra: ["zuke"] }, "it changes 1 sensitive file"],
+      ["auto_merge is off", { except: ["build.ts", "zuke"], switches: { autoMerge: "false" } }, "auto_merge is off"],
+    ])("still asks when %s", async (_, options, why) => {
+      const w = await gated(changed("build.ts", "zuke"), options);
+      expect(w.gh.merges).toEqual([]);
+      expect(w.decision?.posted.why).toContain(why);
+    });
+
+    it("still asks with the ask-before-merge label, and when the file list reached the cap", async () => {
+      const capped = await gated(Array.from({ length: 3000 }, (_, i) => ({ filename: `src/gen/f${i}.ts`, status: "added" })), { except: ["**"] });
+      expect(capped.gh.merges).toEqual([]);
+      const w = await world({ "o/r#2": ["klyro:review", "klyro:ask-before-merge"] }, { autoMerge: "true", holdNewDependencies: "false", readyFloor: "0" }, { inbox: true, files: async () => changed("build.ts") });
+      w.clerkConfig.sensitiveExcept = ["build.ts"];
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      expect(await w.inbox.store.list({ pr: "o/r#10" })).toHaveLength(1);
+    });
+
+    it("still asks when the file is excepted in the PR's repo but not in its ticket's", async () => {
+      const one = await gated(changed("build.ts"), { pr: "o/other#10", except: ["o/other:build.ts"] });
+      expect(one.gh.merges).toEqual([]);
+      expect(one.decision?.posted.why).toContain("it changes 1 sensitive file");
+      const both = await gated(changed("build.ts"), { pr: "o/other#10", except: ["o/other:build.ts", "o/r:build.ts"] });
+      expect(both.gh.merges).toHaveLength(1);
+    });
+
+    it.each(["open", "answered Hold it"])("does not merge a PR whose question is %s when its files are excepted later", async (how) => {
+      const w = await gated(changed("build.ts"), { switches: { requireSignature: "false" } });
+      const id = w.decision?.posted.id ?? "";
+      if (how !== "open") await w.inbox.answer(id, { chosen: "hold", by: "cli" });
+      w.clerkConfig.sensitiveExcept = ["build.ts"];
+      for (let i = 0; i < 2; i++) {
+        w.clock.advance(SETTLE_MS);
+        await w.clerk().run();
+      }
+      expect(w.gh.merges).toEqual([]);
+      expect(w.labels("o/r#2")).toEqual(["klyro:held"]);
+      expect(await w.inbox.store.list({ pr: "o/r#10" })).toHaveLength(1);
+      if (how !== "open") return;
+      await w.inbox.answer(id, { chosen: "merge", by: "cli" });
+      await w.clerk().run();
+      expect(w.gh.merges).toHaveLength(1);
+    });
+
+    it("still asks about a changed dependency in an excepted file while hold_new_dependencies is on", async () => {
+      const files: PullFile[] = [{ filename: "package.json", status: "modified", patch: '@@ -1,3 +1,4 @@\n {\n   "dependencies": {\n+    "left-pad": "1.0.0",\n     "x": "1.0.0"' }];
+      const w = await gated(files, { except: ["package.json"], switches: { holdNewDependencies: "true" } });
+      expect(w.gh.merges).toEqual([]);
+      expect(w.decision?.posted.why).toContain("hold_new_dependencies is on");
+      expect(w.decision?.posted.why).not.toContain("sensitive");
     });
 
     it("asks about a PR that edits the list itself: the running build's list decides, not the PR's", async () => {
