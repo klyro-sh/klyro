@@ -213,6 +213,18 @@ describe("guard", () => {
     expect(guardBash("curl -X POST http://localhost:6767/api/v1/updates/check", "manager")).toBeUndefined();
   });
 
+  it("refuses the OAuth endpoints of this machine and of a ts.net name, for every role, and leaves other hosts alone", () => {
+    const refused = [
+      "curl http://localhost:6767/oauth/token", "curl -d a=b 'http://127.0.0.1:6767/oauth/token'", 'curl --url="http://[::1]:6767/oauth/register"', "curl HTTP://LOCALHOST/oauth/revoke", "curl http://localhost:$PORT/oauth/token",
+      "http POST :6767/oauth/token", "xh post mac.tail1234.ts.net/oauth/token", "wget -qO- https://mac.tail1234.ts.net:8443/oauth/authorize", "bash -c 'curl localhost:6767/oauth/token'", "curl http://localhost:6767/api/oauth/answer", "curl https://example.com/api/v1/oauth/request",
+    ];
+    for (const call of refused) for (const role of roles) expect(guardBash(call, role), `${role} ${call}`).toMatch(/^Only the owner answers decisions, changes settings.*passkey\.$/);
+    const allowed = [
+      "curl https://example.com/oauth/token", "curl 'https://example.com/oauth/authorize?redirect_uri=http://localhost:3000/oauth/callback'", "curl https://notlocalhost/oauth/token", "curl https://ts.net.example.com/oauth/token", "curl http://localhost:3000/app/oauth/token",
+    ];
+    for (const call of allowed) for (const role of roles) expect(guardBash(call, role), `${role} ${call}`).toBeUndefined();
+  });
+
   it("refuses the page's owner routes through every HTTP client and wrapper, for every role", () => {
     const routes = ["/api/v1/decisions/d1/answer", "/api/tickets/approve-merge", "/api/v1/settings", "/api/settings"];
     for (const client of ["curl", "wget", "http", "xh"]) {

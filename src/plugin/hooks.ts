@@ -731,7 +731,20 @@ const PAGE_CLIENT = new RegExp(String.raw`${NAME_START}(?:curl|wget|http|xh)(?![
 /** The same at the start of a part, with a looser end: `curl.x` counts here. */
 const PAGE_CLIENT_FIRST = new RegExp(`${START}(?:curl|wget|http|xh)\\b`);
 /** The page's owner routes: every POST route of src/web/api.ts but /updates/check (test/owner-only.test.ts reads that table). */
-const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/(?:answer|challenge|withdraw)|decision-batch\\/|passkey|sign\\/|sign(?:in|out)(?=[^A-Za-z0-9_.-]|$)|settings|updates\\/run|admin\\/|health\\/run|tracks\\/|sessions\\/(?:start|stop|send|choose|peek)(?=[^A-Za-z0-9_.-]|$)|tickets\\/|findings\\/|memory\\/(?:forget|ruling)|jobs\\/|away(?=[^A-Za-z0-9_.-]|$)|roles(?=[^A-Za-z0-9_.-]|$))`);
+const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/(?:answer|challenge|withdraw)|decision-batch\\/|passkey|sign\\/|sign(?:in|out)(?=[^A-Za-z0-9_.-]|$)|settings|updates\\/run|admin\\/|health\\/run|tracks\\/|sessions\\/(?:start|stop|send|choose|peek)(?=[^A-Za-z0-9_.-]|$)|tickets\\/|findings\\/|memory\\/(?:forget|ruling)|jobs\\/|oauth\\/|away(?=[^A-Za-z0-9_.-]|$)|roles(?=[^A-Za-z0-9_.-]|$))`);
+
+/**
+ * An address under `/oauth/` on this machine or a ts.net name: the OAuth
+ * endpoints of Klyro's own page (src/web/oauth.ts), and the same path of any
+ * other server there. It must start a word, or follow an option's `=`, so an
+ * address inside another host's URL does not count. Every repeat is bounded,
+ * which keeps a long part linear.
+ */
+const OWN_OAUTH = new RegExp(
+  String.raw`(?:^|[\s\u00b7"'(\x60])(?:-{1,2}[\w-]{1,40}=)?["']?(?:https?:\/\/)?(?:[^\s\u00b7\/?#@]{0,200}@)?` +
+    String.raw`(?:(?:localhost\.?|127(?:\.\d{1,3}){1,3}|\[(?:::|(?:0{1,4}:){7})0{0,3}1\]|\[::ffff:127(?:\.\d{1,3}){3}\]|(?:[\w-]{1,63}\.){1,6}ts\.net\.?)(?::[^\s\u00b7\/]{0,40})?|:\d{0,5})\/oauth\/`,
+  "i",
+);
 
 /**
  * True when a part calls one of the page's owner routes with an HTTP client.
@@ -742,7 +755,9 @@ const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/
 function callsOwnerRoute(part: string): boolean {
   return [PAGE_CLIENT, PAGE_CLIENT_FIRST].some((client) => {
     const found = client.exec(part);
-    return found !== null && OWNER_ROUTE.test(part.slice(found.index + found[0].length));
+    if (found === null) return false;
+    const after = part.slice(found.index + found[0].length);
+    return OWNER_ROUTE.test(after) || OWN_OAUTH.test(after);
   });
 }
 

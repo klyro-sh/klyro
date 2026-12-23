@@ -19,6 +19,7 @@ import { checkAdditions, RoleError } from "../roles.js";
 import type { RolesView, ShippedDetails } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, openApiText, type RouteHandler, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
+import { AuthorizationServer } from "./oauth.js";
 import { movedPage } from "./pages.js";
 import { withoutPaths } from "./paths-text.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
@@ -148,9 +149,10 @@ export interface RunningInboxServer {
 export async function startInboxServer(deps: InboxServerDeps): Promise<RunningInboxServer> {
   let port = deps.port;
   let signer: Signer | undefined;
+  let oauth: AuthorizationServer | undefined;
   const handler = (req: IncomingMessage, res: ServerResponse) => {
-    if (signer === undefined) return send(res, 503, { error: "starting" });
-    handle(req, res, { ...deps, port, signer }).catch((error: unknown) => {
+    if (signer === undefined || oauth === undefined) return send(res, 503, { error: "starting" });
+    handle(req, res, { ...deps, port, signer, oauth }).catch((error: unknown) => {
       if (!res.headersSent) send(res, 500, { error: (error as Error).message });
     });
   };
@@ -176,13 +178,15 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
     },
   );
   const local = new Signer({ passkeys: deps.passkeys, clock: deps.clock, origin: `http://localhost:${port}` });
+  const authorization = new AuthorizationServer(deps, local, localPage({ ...deps, port }));
   signer = local;
+  oauth = authorization;
   // Passkeys registered before owner rulings used them get their public copies here; a stale or orphan copy is fixed.
   await syncOwnerKeys(deps);
   return {
     port,
     url: `http://localhost:${port}/inbox`,
-    fullRemote: (remote) => fullRemoteHandlers({ ...deps, port, signer: local }, remote),
+    fullRemote: (remote) => fullRemoteHandlers({ ...deps, port, signer: local, oauth: authorization }, remote),
     listedConfig: async () => {
       if (deps.admin === undefined) throw new HttpError(404, "not found");
       return deps.admin.config(false);
@@ -234,6 +238,8 @@ async function syncOwnerKeys(deps: Pick<InboxServerDeps, "passkeys" | "inbox" | 
 
 export interface Handling extends InboxServerDeps {
   readonly signer: Signer;
+  /** This page's OAuth endpoints and routes. One for the server's life: it holds the codes. */
+  readonly oauth: AuthorizationServer;
 }
 
 /** Sign-in on the localhost page: its passkey is the local one, and its sessions are bound to no address. */
@@ -265,6 +271,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling)
   const url = new URL(req.url ?? "/", `http://${localhost}`);
   const method = req.method ?? "GET";
 
+  // Before the pages and the API: an OAuth client sends no X-Klyro and has no session.
+  if (await deps.oauth.handle(req, res, url.pathname)) return;
   if (method === "GET" && apiPath(url.pathname) === undefined) {
     const moved = movedPage(url.pathname, url.search);
     // Passkeys are bound to the name "localhost", never to an address.
@@ -588,6 +596,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       return { command: actionCommand({ kind: "away", on }), away: await deps.away.set(on) };
     },
     ...signInHandlers(deps, page),
+    ...deps.oauth.handlers(),
     postPasskeyOptions: async ({ req, body }) => {
       const { code } = body as z.infer<typeof passkeyOptionsBody>;
       if (!(await signInNeeded(deps))) {

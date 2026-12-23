@@ -1,11 +1,13 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { access, readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
-import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
+import { fileExists, hashToken, IDENTITY_LOCK, IdentityStoreError, newToken, OAuthClientStore, readStore, sameHash, TOKEN } from "./oauth.js";
+
+export { IdentityStoreError };
 
 /**
  * Sign-in state for the web app (SPEC "Identity"): the devices that signed in
@@ -15,6 +17,10 @@ import { withLock } from "../lock.js";
  * their own lock. A session token is shown once and stored only as its
  * SHA-256. `check` reads both files on every call, so a reset or a removed
  * passkey takes effect in every process at once.
+ *
+ * `clients` holds the OAuth clients and their tokens in a file and under a
+ * lock of its own (oauth.ts). A reset and a removed or replaced passkey reach
+ * it too.
  */
 export const SESSION_IDLE_MS = 12 * 60 * 60_000;
 export const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
@@ -22,9 +28,6 @@ export const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 export const MAX_SESSIONS = 20;
 /** `check` records `lastSeenAt` at most this often. */
 const TOUCH_EVERY_MS = 60_000;
-const LOCK = { waitMs: 10_000, retryMs: 50 } as const;
-/** 32 random bytes as base64url, without padding. */
-const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
 export const DEVICE_SCOPES = ["read", "answer", "act", "admin"] as const;
 
@@ -61,13 +64,6 @@ export type IdentitySession = IdentitySessionRecord & { readonly expiresAt: stri
 const devicesFile = z.strictObject({ version: z.literal(1), devices: z.array(deviceSchema) });
 const sessionsFile = z.strictObject({ version: z.literal(1), sessions: z.array(sessionSchema) });
 
-export class IdentityStoreError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "IdentityStoreError";
-  }
-}
-
 export interface IdentityStoreHooks {
   /** Tests: runs in `check` after its read and before it takes the lock to write `lastSeenAt`. */
   readonly beforeTouch?: () => Promise<void>;
@@ -84,6 +80,8 @@ export interface NewDevice {
 export class IdentityStore {
   readonly devicesFile: string;
   readonly sessionsFile: string;
+  /** The OAuth clients and their tokens (`oauth.json`). */
+  readonly clients: OAuthClientStore;
 
   constructor(
     stateDir: string,
@@ -92,6 +90,7 @@ export class IdentityStore {
   ) {
     this.devicesFile = join(stateDir, "identity", "devices.json");
     this.sessionsFile = join(stateDir, "identity", "sessions.json");
+    this.clients = new OAuthClientStore(join(stateDir, "identity", "oauth.json"), clock);
   }
 
   async devices(): Promise<Device[]> {
@@ -118,8 +117,19 @@ export class IdentityStore {
     return device;
   }
 
-  /** Deletes the devices the passkey `credentialId` enrolled, and their sessions. */
+  /**
+   * Deletes the devices the passkey `credentialId` enrolled and their sessions,
+   * and the OAuth clients it approved. Delete the passkey itself first: an
+   * approval looks for it under the clients' lock, which this takes afterwards.
+   */
   async removeForCredential(credentialId: string): Promise<void> {
+    await bothSides(
+      () => this.removeDevices(credentialId),
+      () => this.clients.removeForCredential(credentialId),
+    );
+  }
+
+  private async removeDevices(credentialId: string): Promise<void> {
     // Nothing was ever enrolled: no file, and no folder made for one.
     if ((await this.readDevices()) === undefined) return;
     await this.lockBoth(async () => {
@@ -136,8 +146,16 @@ export class IdentityStore {
    * Points the devices of passkey `oldId` at `newId`, after the passkey was
    * replaced. With the new passkey's `publicKey` (base64url COSE, as
    * `passkey.json` stores it), each moved device records the new key's algorithm.
+   * The OAuth clients the old passkey approved move too.
    */
   async moveCredential(oldId: string, newId: string, publicKey?: string): Promise<void> {
+    await bothSides(
+      () => this.moveDevices(oldId, newId, publicKey),
+      () => this.clients.moveCredential(oldId, newId),
+    );
+  }
+
+  private async moveDevices(oldId: string, newId: string, publicKey: string | undefined): Promise<void> {
     if ((await this.readDevices()) === undefined) return;
     const alg = publicKey === undefined ? undefined : coseAlgorithm(publicKey);
     await this.lockBoth(async () => {
@@ -158,7 +176,7 @@ export class IdentityStore {
     if (peer === "") throw new IdentityStoreError("a session's address cannot be empty");
     const devices = (await this.readDevices()) ?? [];
     if (!devices.some((d) => d.id === deviceId)) throw new IdentityStoreError("no such device");
-    const token = randomBytes(32).toString("base64url");
+    const token = newToken();
     const now = this.clock.now();
     const record: IdentitySessionRecord = { hash: hashToken(token), device: deviceId, origin, ...(peer !== undefined ? { peer } : {}), createdAt: this.iso(now), lastSeenAt: this.iso(now) };
     await this.lockSessions(async () => {
@@ -214,23 +232,29 @@ export class IdentityStore {
   }
 
   /**
-   * Forgets every device and session, after a passkey whose record could not be
-   * read was removed: with no credential id to match, every device goes. Like
-   * `reset`, it rewrites both files without reading them, so a file that does not
-   * parse cannot keep a device. Nothing was ever enrolled: it creates no file or folder.
+   * Forgets every device, session and OAuth client, after a passkey whose record
+   * could not be read was removed: with no credential id to match, all of them go.
+   * Like `reset`, it rewrites the files without reading them, so a file that does
+   * not parse cannot keep a device. Nothing was ever enrolled: it creates no file or folder.
    */
   async forgetAll(): Promise<void> {
-    try {
-      await access(this.devicesFile);
-    } catch (error) {
-      if (isNotFound(error)) return;
-      throw error;
-    }
-    await this.reset();
+    await bothSides(
+      async () => {
+        if (await fileExists(this.devicesFile)) await this.emptyDevices();
+      },
+      () => this.clients.clear(),
+    );
   }
 
-  /** Forgets every device and session, without reading the files: a torn or hand-edited store is replaced too. */
+  /** Forgets every device, session and OAuth client, without reading the files: a torn or hand-edited store is replaced too. */
   async reset(): Promise<void> {
+    await bothSides(
+      () => this.emptyDevices(),
+      () => this.clients.clear(),
+    );
+  }
+
+  private async emptyDevices(): Promise<void> {
     await this.lockBoth(async () => {
       await this.writeDevices([]);
       await this.writeSessions([]);
@@ -242,11 +266,11 @@ export class IdentityStore {
   }
 
   private lockDevices<T>(fn: () => Promise<T>): Promise<T> {
-    return withLock(`${this.devicesFile}.lock`, { clock: this.clock, ...LOCK }, fn);
+    return withLock(`${this.devicesFile}.lock`, { clock: this.clock, ...IDENTITY_LOCK }, fn);
   }
 
   private lockSessions<T>(fn: () => Promise<T>): Promise<T> {
-    return withLock(`${this.sessionsFile}.lock`, { clock: this.clock, ...LOCK }, fn);
+    return withLock(`${this.sessionsFile}.lock`, { clock: this.clock, ...IDENTITY_LOCK }, fn);
   }
 
   /** Devices first, then sessions: every method that holds both takes them in this order. */
@@ -273,35 +297,20 @@ export class IdentityStore {
   }
 }
 
-/** The file's contents, undefined when it is missing; IdentityStoreError when it does not parse. */
-async function readStore<T>(file: string, schema: z.ZodType<T>): Promise<T | undefined> {
-  let text: string;
+/** Runs the change to the devices and sessions, then the one to the OAuth clients, whatever the first did; the first failure is thrown as it came. */
+async function bothSides(devices: () => Promise<void>, clients: () => Promise<void>): Promise<void> {
+  const [first, second] = [await settled(devices), await settled(clients)];
+  const failed = first ?? second;
+  if (failed !== undefined) throw failed.error;
+}
+
+async function settled(run: () => Promise<void>): Promise<{ readonly error: unknown } | undefined> {
   try {
-    text = await readFile(file, "utf8");
+    await run();
+    return undefined;
   } catch (error) {
-    if (isNotFound(error)) return undefined;
-    throw error;
+    return { error };
   }
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    throw new IdentityStoreError(`${file} is not valid JSON; run \`klyro identity reset\` to start over`);
-  }
-  const parsed = schema.safeParse(json);
-  if (!parsed.success) throw new IdentityStoreError(`${file} does not match its schema; run \`klyro identity reset\` to start over`);
-  return parsed.data;
-}
-
-/** Compares two hex SHA-256 hashes in constant time, as the crypto policy asks for every token hash. */
-function sameHash(a: string, b: string): boolean {
-  const left = Buffer.from(a, "hex");
-  const right = Buffer.from(b, "hex");
-  return left.length === right.length && timingSafeEqual(left, right);
-}
-
-function hashToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
 }
 
 /** When a session ends: 12 hours after it was last seen, and never later than 7 days after it started. */
