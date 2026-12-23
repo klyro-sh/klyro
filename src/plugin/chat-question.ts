@@ -17,8 +17,8 @@ export function asksInChat(message: string): boolean {
   return /[^\s?][?？]+["'”’)*_\].,!]*(?=\s|$)/.test(prose);
 }
 
-/** A line that says its question is posted: a link to the inbox, "in your inbox", or a decision's id. */
-const POSTED = /^.*(?:\/(?:inbox|decisions)\b|\bin (?:your|the) (?:decision )?inbox\b|\bdecision `?[a-z0-9]+(?:-[a-z0-9]+)+).*$/gim;
+/** A line that says its question is posted: a link to the inbox page (not a file path such as `src/decisions/store.ts`), "in your inbox", or a decision's id. */
+const POSTED = /^.*(?:(?:https?:\/\/[^\s\/]+|\blocalhost:\d+)\/(?:inbox|decisions)\b|\bin (?:your|the) (?:decision )?inbox\b|\bdecision `?[a-z0-9]+(?:-[a-z0-9]+)+).*$/gim;
 
 /** Why a manager's turn goes on when its last message asks something: the owner answers in the inbox. */
 export const CHAT_QUESTION_REASON =
