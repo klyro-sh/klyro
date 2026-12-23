@@ -701,6 +701,21 @@ describe("klyro remote", () => {
     expect(JSON.parse(await readFile(join(w.paths.stateDir, "identity", "sessions.json"), "utf8")).sessions).toHaveLength(2);
   });
 
+  // Ids are random base64url, so one in 64 starts with a dash, as an option does.
+  it.each([
+    ["a dash", ["-1h_RLq9oAewyujTtrDwNQ"]],
+    ["a dash and the letter of an option", ["-hLq9oAewyujTtrDwNQ1_R"]],
+    ["two dashes", ["--h_RLq9oAewyujTtrDwNQ"]],
+    ["the letter of --version, after a --", ["--", "-VLq9oAewyujTtrDwNQ1_R"]],
+  ])("removes a key whose id starts with %s", async (_name, args) => {
+    const w = await keysWorld();
+    const [phone] = await w.keys.list();
+    const id = args.at(-1) ?? "";
+    await w.keys.add({ ...phone!, id, label: "laptop" });
+    expect(await w.run("remote", "keys", "remove", ...args)).toBe(`Removed laptop (${id.slice(0, 12)}).\n`);
+    expect((await w.keys.list()).map((k) => k.label)).toEqual(["phone", "tablet"]);
+  });
+
   it("removes the key, fails and names the way out when its device cannot be removed", async () => {
     const w = await keysWorld();
     await writeFile(w.devicesFile, "{");
