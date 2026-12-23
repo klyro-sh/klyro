@@ -509,8 +509,15 @@ class TrustWatch {
     }
     const repo = ticketRepoKey(ticket);
     const approval = await standingApproval(this.inbox(), repo, this.now);
-    const source = this.standingSource(record.name, repo, approval);
-    if (source === undefined) return undefined;
+    const listed = this.deps.gates?.folderTrust ?? [];
+    const source = standingSource(listed, repo, approval);
+    if (source === undefined) {
+      if (approval.state !== "none" && listed.includes(repo)) {
+        const state = approval.state === "revoked" ? `revoked (${safeText(approval.reason)})` : approval.state;
+        this.note(`${record.name}: ${FOLDER_TRUST_GATE} lists ${repo}, but its standing approval ${approval.id} is ${state}; asking you`);
+      }
+      return undefined;
+    }
     const key = `standing-${trustDecisionId(trust)}`;
     const entry = this.state.trust[key];
     // At most one standing press per session instance and folder.
@@ -518,22 +525,10 @@ class TrustWatch {
     return { record, folder: trust.folder, ticket, repo, source, key, entry };
   }
 
-  /** An active approval first, then the owner's list; undefined, with a note for a listed repository, when the owner's answer or an open question about it keeps the clerk asking. */
-  private standingSource(session: string, repo: string, approval: StandingApproval): StandingUse["source"] | undefined {
-    if (approval.state === "active") return { kind: "approval", approval };
-    const listed = this.deps.gates?.folderTrust ?? [];
-    if (folderTrustApplies(listed, repo, approval)) return { kind: "gate" };
-    if (approval.state !== "none" && listed.includes(repo)) {
-      const state = approval.state === "revoked" ? `revoked (${safeText(approval.reason)})` : approval.state;
-      this.note(`${session}: ${FOLDER_TRUST_GATE} lists ${repo}, but its standing approval ${approval.id} is ${state}; asking you`);
-    }
-    return undefined;
-  }
-
   /** Notes that the approval or the list does not cover the folder, and returns false so the owner is asked per folder. */
   private notCovered(use: StandingUse, reason: string): false {
-    const the = use.source.kind === "approval" ? "the " : "";
-    this.note(`${use.record.name}: ${the}${standingHow(use)} does not cover ${use.folder}: ${reason}; asking you`);
+    const source = use.source.kind === "approval" ? `the ${standingHow(use)}` : standingHow(use);
+    this.note(`${use.record.name}: ${source} does not cover ${use.folder}: ${reason}; asking you`);
     return false;
   }
 
@@ -654,6 +649,12 @@ interface StandingUse {
   /** The clerk.json trust key, `standing-<trust id>`. */
   readonly key: string;
   readonly entry: ClerkState["trust"][string] | undefined;
+}
+
+/** An active approval first, then the owner's list (`listed`); undefined when neither lets the clerk answer for `repo`. */
+function standingSource(listed: readonly string[], repo: string, approval: StandingApproval): StandingUse["source"] | undefined {
+  if (approval.state === "active") return { kind: "approval", approval };
+  return folderTrustApplies(listed, repo, approval) ? { kind: "gate" } : undefined;
 }
 
 /** How an action names what it pressed under. */
