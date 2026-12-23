@@ -19,7 +19,7 @@ Ask only what the evidence cannot decide: a trade-off between things the owner v
 
 ## The JSON
 
-Write it to a file in your folder, then `klyro decision post --file <file>`. It prints the id; keep it in `current-state.md`.
+Write it to a file in your folder, then run `klyro decision post --file <file>` on its own, as the whole command: the guard refuses it joined with another command, a pipe or a redirect, and a path with a space goes in single quotes. It prints the id; keep it in `current-state.md`. Where it prints `Not asked:` instead, there is no id (see `askFirst` below).
 
 ```json
 {
@@ -51,7 +51,7 @@ Write it to a file in your folder, then `klyro decision post --file <file>`. It 
 - `recommended` and `recommendedBecause`: your pick and the evidence that decides it.
 - `meanwhile`: what you do while waiting. Something must go on.
 - `important: true` for a decision that is hard to undo or that shapes much later work. A second agent that never sees your recommendation then picks too, and both picks are shown to the owner. If it disagrees with you, check its reason before you wait: you may have missed something.
-- `askFirst` for the risky actions in the rules (`production`, `delete-data`, `message-people`, `loosen-access`, `breaking-changes`). An answer to it counts only when the owner signed it with their passkey.
+- `askFirst` for the risky actions in the rules (`production`, `delete-data`, `message-people`, `loosen-access`, `breaking-changes`). An answer to it counts only when the owner signed it with their passkey. When the owner set `gates.messagePeople` or `gates.breakingChanges` to `decide`, `klyro decision post` may record a manager's decision on that item instead of asking. It then prints `Not asked:`, which is your go-ahead for your recommended option: there is no id to wait for or verify. When it prints an id, "After posting" applies as usual. `production`, `delete-data` and `loosen-access` always ask.
 
 ## After posting
 

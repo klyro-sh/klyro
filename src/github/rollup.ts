@@ -9,7 +9,7 @@ export const ROLLUP_CONTEXTS_PER_HEAD = 100;
 /** The rollup fields the clerk's read asks for, inside `statusCheckRollup { ... }`. */
 export const ROLLUP_CONTEXTS_FIELDS = `contexts(first: ${ROLLUP_CONTEXTS_PER_HEAD}) { pageInfo { hasNextPage } nodes { __typename
   ... on CheckRun { name status conclusion startedAt completedAt checkSuite { app { databaseId } workflowRun { event workflow { databaseId } } } }
-  ... on StatusContext { state } } }`;
+  ... on StatusContext { state createdAt } } }`;
 
 export interface GqlRollup {
   state: string;
@@ -33,6 +33,33 @@ export interface GqlRollupContext {
   } | null;
   // StatusContext
   state?: string | null;
+  createdAt?: string | null;
+}
+
+/**
+ * When the head's newest check run completed or commit status was set, in
+ * epoch milliseconds. Undefined unless every context was read and each has its
+ * time, so a check that was not seen can never make the head look older.
+ */
+export function newestCheckTime(rollup: GqlRollup | null | undefined): number | undefined {
+  const contexts = rollup?.contexts;
+  if (contexts?.pageInfo?.hasNextPage !== false) return undefined;
+  return newestEpoch(
+    (contexts.nodes ?? []).map((node) => {
+      if (node?.__typename === "StatusContext") return node.createdAt;
+      return node?.__typename === "CheckRun" && node.status === "COMPLETED" ? node.completedAt : undefined;
+    }),
+  );
+}
+
+/**
+ * The newest of `times` in epoch milliseconds; undefined when one is missing or
+ * not a time, and also when the list is empty. A caller for which an empty list
+ * means "nothing happened", not "not known", handles it before calling this.
+ */
+export function newestEpoch(times: ReadonlyArray<string | null | undefined>): number | undefined {
+  const ms = times.map((at) => Date.parse(at ?? ""));
+  return ms.length === 0 || ms.some(Number.isNaN) ? undefined : Math.max(...ms);
 }
 
 /** Check run conclusions GitHub's rollup counts as a failure. */

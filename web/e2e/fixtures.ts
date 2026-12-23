@@ -4,7 +4,8 @@
  * has at least two items, one title per list runs past 120 characters, and
  * refs and branch names include an unbroken 60-character token. A view that
  * starts a new GET on load needs a fixture here, or the run fails and names
- * its path. Each uses `satisfies` with the type the server sends, so a rename
+ * its path; a view may have a table of its own instead (SIGN_IN_FIXTURES).
+ * Each uses `satisfies` with the type the server sends, so a rename
  * in src/web/shared*.ts fails `./zuke typecheck`.
  */
 
@@ -20,6 +21,7 @@ import type {
   UpdatesView,
 } from "../../src/web/shared.ts";
 import type { ConfigView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
+import { SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING } from "../../src/web/shared-admin.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
@@ -59,6 +61,13 @@ const column = (n: number): readonly TicketCard[] => [
   card(LONG_REF, LONG_TITLE, LONG_URL),
   card(`klyro-sh/klyro#${n}`, "Add a short ticket", `https://github.com/klyro-sh/klyro/issues/${n}`),
 ];
+
+/** A card with two flags side by side (blocked, asks before merge), for webcheck's flag-gap. */
+const flagged: TicketCard = {
+  ...card("klyro-sh/klyro#207", "Wait for the owner", "https://github.com/klyro-sh/klyro/issues/207"),
+  blocked: true,
+  askBeforeMerge: true,
+};
 
 const sessions = [
   {
@@ -145,7 +154,7 @@ export const now = {
       requireSignature: true,
       fresh: true,
       fetchedAt: AT,
-      columns: { new: column(201), ready: column(202), working: column(203), review: column(204), held: column(205), done: column(206) },
+      columns: { new: [...column(201), flagged], ready: column(202), working: column(203), review: column(204), held: column(205), done: column(206) },
     },
     {
       ref: LONG_REF,
@@ -484,6 +493,30 @@ export const config = {
     { key: "qualityGate.semgrepConfig", group: "qualityGate", type: "string", nullable: false, value: '"p/default"', default: '"p/default"', set: false, signed: true },
     { key: "github.acceptedBypass", group: "github", type: "list", nullable: false, value: JSON.stringify([LONG_REPO]), default: "[]", set: true, signed: true },
     { key: "github.checksApp.id", group: "github", type: "integer", nullable: true, max: Number.MAX_SAFE_INTEGER, value: "null", default: "null", set: false, signed: true },
+    { key: "janitor.enabled", group: "janitor", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false },
+    { key: "janitor.intervalMinutes", group: "janitor", type: "integer", nullable: false, min: 10, max: 1440, value: "60", default: "60", set: false, signed: false },
+    { key: "janitor.docker", group: "janitor", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false },
+    { key: "janitor.disposableIgnored", group: "janitor", type: "list", nullable: false, value: JSON.stringify(["node_modules", TOKEN]), default: '["node_modules"]', set: true, signed: true },
+    { key: "janitor.reportKeptAfterDays", group: "janitor", type: "integer", nullable: false, min: 1, max: 365, value: "7", default: "7", set: false, signed: false },
+    { key: "janitor.warnGb", group: "janitor", type: "number", nullable: false, min: 1, max: 10000, value: "20", default: "20", set: false, signed: false },
+    { key: "memoryDigest.enabled", group: "memoryDigest", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false },
+    { key: "memoryDigest.at", group: "memoryDigest", type: "string", nullable: false, value: '"09:00"', default: '"09:00"', set: false, signed: false },
+    { key: "memoryDigest.minActivity", group: "memoryDigest", type: "integer", nullable: false, min: 1, max: 1000, value: "3", default: "3", set: false, signed: false },
+    { key: "snapshots.dir", group: "snapshots", type: "string", nullable: true, value: JSON.stringify(`/Users/me/${TOKEN}/${TOKEN}/snapshots`), default: "null", set: true, signed: false },
+    { key: "snapshots.keepDays", group: "snapshots", type: "integer", nullable: false, min: 1, max: 365, value: "14", default: "14", set: false, signed: false },
+    { key: "updates.auto", group: "updates", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true },
+    { key: "updates.intervalMinutes", group: "updates", type: "integer", nullable: false, min: 10, max: 1440, value: "30", default: "30", set: false, signed: false },
+    { key: "watchdog.autoFix", group: "watchdog", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false },
+    { key: "watchdog.thresholdMinutes", group: "watchdog", type: "integer", nullable: false, min: 5, max: 240, value: "15", default: "15", set: false, signed: false },
+    { key: "watchdog.capPerHour", group: "watchdog", type: "integer", nullable: false, min: 1, max: 6, value: "1", default: "1", set: false, signed: false },
+    { key: "watchdog.stopAfter", group: "watchdog", type: "integer", nullable: false, min: 1, max: 10, value: "2", default: "2", set: false, signed: false },
+    { key: "github.budgetGuardPercent", group: "github", type: "integer", nullable: false, min: 0, max: 50, value: "20", default: "20", set: false, signed: false },
+    { key: "github.searchSpacingMs", group: "github", type: "integer", nullable: false, min: 0, max: 60000, value: "2000", default: "2000", set: false, signed: false },
+    { key: "selfImprovement.enabled", group: "selfImprovement", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false },
+    { key: "selfImprovement.triageStopAfter", group: "selfImprovement", type: "integer", nullable: false, min: 0, max: 30, value: "3", default: "3", set: false, signed: false },
+    { key: "selfImprovement.fixes", group: "selfImprovement", type: "enum", nullable: false, choices: ["issues", "prs"], value: '"issues"', default: '"issues"', set: false, signed: true },
+    { key: "selfImprovement.repo", group: "selfImprovement", type: "string", nullable: false, value: '"klyro-sh/klyro"', default: '"klyro-sh/klyro"', set: false, signed: true },
+    { key: "selfImprovement.track", group: "selfImprovement", type: "string", nullable: true, value: "null", default: "null", set: false, signed: true },
     {
       key: "sessions.manager.model",
       group: "sessions",
@@ -535,4 +568,12 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/memory": memory,
   "/api/admin/config": config,
   "/api/admin/remote": remote,
+};
+
+/** Sign-in on, signed out and no passkey yet, with remote access on: the page shows the sign-in screen. */
+const signedOut = { signIn: true, passkey: false, signedIn: false, recovery: SIGN_IN_RECOVERY, warning: SIGN_IN_REMOTE_WARNING } satisfies IdentityView;
+
+/** All the sign-in screen (`/signin` in check.ts) may ask for while signed out. */
+export const SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
+  "/api/identity": signedOut,
 };

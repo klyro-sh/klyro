@@ -11,7 +11,8 @@ import { usePoll } from "../usePoll";
 import { AdminSections, useConfig, useRemote } from "./Admin";
 import { Appearance } from "./Appearance";
 import { Roles } from "./Roles";
-import { AREAS, areaOf, searchSettings, settingHref } from "./settings/areas";
+import { AREAS, areaOf, FEEDBACK_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, settingHref } from "./settings/areas";
+import { ConfigSection } from "./settings/ConfigSection";
 import { Safety } from "./settings/Safety";
 import { confirmed, DraftRow, firstControl, helpOf, invalid, optionText, SettingLinks, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
 import { invalidTime } from "./settings/validate";
@@ -182,6 +183,12 @@ export function Settings() {
                 <div hidden={section !== "safety"}>
                   <Safety config={config} />
                 </div>
+                <div hidden={section !== "housekeeping"}>
+                  <ConfigSection id="housekeeping" title="Housekeeping" groups={HOUSEKEEPING_GROUPS} config={config} />
+                </div>
+                <div hidden={section !== "feedback"}>
+                  <ConfigSection id="feedback" title="Feedback" groups={FEEDBACK_GROUPS} config={config} />
+                </div>
                 <AdminSections section={section} config={config} remote={remote} setRemote={setRemote} reload={reloadRemote} />
                 <div hidden={section !== "history"}>
                   <History log={view.log} />
@@ -301,7 +308,7 @@ function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHou
     }
   }
   const value = on ? JSON.stringify({ start, end }) : "null";
-  const error = invalid("awayHours", value);
+  const error = invalid("awayHours", value, { nullable: true });
   const change: SettingsChange = { kind: "config", key: "awayHours", value };
   const reset = () => {
     if (fallback === "null") return setOn(false);

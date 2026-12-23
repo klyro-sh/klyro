@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type GqlRollupContext, rollupChecks } from "../src/github/rollup.js";
+import { type GqlRollupContext, newestCheckTime, rollupChecks } from "../src/github/rollup.js";
 
 const run = (name: string, conclusion: string | null, startedAt: string, event = "pull_request", completedAt = startedAt, workflow = 1, app = 15368): GqlRollupContext => ({
   __typename: "CheckRun",
@@ -80,5 +80,24 @@ describe("rollupChecks", () => {
     const superseded = [run("AI review", "CANCELLED", "2026-12-13T10:00:00Z", "pull_request_target"), run("AI review", "SUCCESS", "2026-12-13T10:01:00Z", "pull_request_target")];
     expect(rollupChecks(rollup("FAILURE", [...superseded, { __typename: "StatusContext", state: "FAILURE" }]), [])).toBe("failure");
     expect(rollupChecks(rollup("FAILURE", [...superseded, { __typename: "Other" }]), [])).toBe("failure");
+  });
+});
+
+describe("newestCheckTime", () => {
+  const done = run("test", "SUCCESS", "2026-12-13T10:00:00Z", "pull_request", "2026-12-13T10:03:00Z");
+  const status: GqlRollupContext = { __typename: "StatusContext", state: "SUCCESS", createdAt: "2026-12-13T10:05:00Z" };
+
+  it("gives the newest completion or status time", () => {
+    expect(newestCheckTime(rollup("SUCCESS", [done, status]))).toBe(Date.parse("2026-12-13T10:05:00Z"));
+    expect(newestCheckTime(rollup("SUCCESS", [done]))).toBe(Date.parse("2026-12-13T10:03:00Z"));
+  });
+
+  it("gives nothing when a context was not read, still runs or is of an unknown kind", () => {
+    expect(newestCheckTime(null)).toBeUndefined();
+    expect(newestCheckTime(rollup("SUCCESS", []))).toBeUndefined();
+    expect(newestCheckTime(rollup("SUCCESS", [done], true))).toBeUndefined();
+    expect(newestCheckTime(rollup("PENDING", [done, run("late", null, "2026-12-13T10:00:00Z")]))).toBeUndefined();
+    expect(newestCheckTime(rollup("SUCCESS", [done, { ...status, __typename: "Other" }]))).toBeUndefined();
+    expect(newestCheckTime({ state: "SUCCESS", contexts: { pageInfo: { hasNextPage: false }, nodes: [done, null] } })).toBeUndefined();
   });
 });

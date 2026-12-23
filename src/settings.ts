@@ -193,6 +193,11 @@ export class SettingsService {
     return entries;
   }
 
+  /** Writes the log line of a change made outside this service, such as uninstalling the jobs from a phone. Call it after the change succeeded. */
+  record(by: ChangeSource, command: string): Promise<void> {
+    return this.log(by, command);
+  }
+
   private async log(by: ChangeSource, command: string, note?: string): Promise<void> {
     await ensurePrivateDir(dirname(this.deps.logFile));
     const entry: SettingsLogEntry = { at: new Date(this.deps.clock.now()).toISOString(), by, command, ...(note !== undefined ? { note } : {}) };

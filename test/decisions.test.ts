@@ -306,7 +306,7 @@ describe("trust-folder decisions", () => {
       store: w.store,
       passkeys: w.passkeys,
       registry: { list: async () => [] },
-      events: { append: async () => [] as never },
+      events: { append: async () => [] as never, read: async () => [] },
       blindPick: async () => ({ state: "failed", error: "off" }),
       url: "http://localhost/inbox",
       now: () => w.clock.now(),
@@ -326,7 +326,7 @@ describe("trust-folder decisions", () => {
       store: w.store,
       passkeys: w.passkeys,
       registry: { list: async () => { reads += 1; return []; } },
-      events: { append: async () => [] as never },
+      events: { append: async () => [] as never, read: async () => [] },
       blindPick: async () => ({ state: "failed", error: "off" }),
       url: "http://localhost/inbox",
       now: () => w.clock.now(),
@@ -345,7 +345,7 @@ describe("trust-folder decisions", () => {
       store: w.store,
       passkeys: w.passkeys,
       registry: { list: async () => [] },
-      events: { append: async () => [] as never },
+      events: { append: async () => [] as never, read: async () => [] },
       blindPick: async () => ({ state: "failed", error: "off" }),
       url: "http://localhost/inbox",
       now: () => w.clock.now(),
@@ -575,6 +575,7 @@ describe("batch answers to trust decisions", () => {
       passkeys,
       registry: { list: async () => [] },
       events: {
+        read: async () => [],
         append: async (track, events) => {
           for (const e of events) appended.push({ track: formatTicketRef(track), type: e.type, detail: e.detail ?? "" });
           return [] as never;
@@ -1067,7 +1068,7 @@ describe("a passkey response with no client data to read", () => {
       store: w.store,
       passkeys: w.passkeys,
       registry: { list: async () => [] },
-      events: { append: async () => [] as never },
+      events: { append: async () => [] as never, read: async () => [] },
       blindPick: async () => ({ state: "failed", error: "off" }),
       url: "http://localhost/inbox",
       now: () => w.clock.now(),

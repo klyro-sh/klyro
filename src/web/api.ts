@@ -102,7 +102,8 @@ export const API_PREFIX = `/api/v${API_VERSION}`;
  * - read: answered as it is;
  * - allowed: answered; a decision answer that needs a signature still needs one, from a passkey bound to the Tailscale page;
  * - signed: refused unless the body carries a remote passkey's assertion for exactly this action;
- * - local-only: refused over Tailscale unless `remote.full` is on;
+ * - local-only: refused over Tailscale unless `remote.full` is on; then what the local passkey guards on
+ *   the Mac needs the device's own passkey, and what stays on the Mac is refused (remoteMode in server.ts);
  * - local-always: refused over Tailscale, even with `remote.full` on (the local passkey, enrollment codes and localhost sign-in);
  * - remote-only: refused on the localhost page.
  */
@@ -124,6 +125,9 @@ export interface ApiRoute {
   readonly remoteNote?: string;
 }
 
+/** What Tailscale serves on the local-only routes whose changes the Mac's passkey guards (remoteMode in server.ts). */
+const PHONE_SIGNED = "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.";
+
 export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getNow", method: "GET", path: "/now", summary: "What needs the owner, the tracks' boards, sessions and health checks", query: { refresh: "1 reads GitHub and the setup checks again now" }, response: nowSchema, remote: "read" },
   { id: "getShipped", method: "GET", path: "/shipped", summary: "Tickets merged in the last 7 days, by day", response: shippedSchema, remote: "read" },
@@ -142,10 +146,10 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getRoles", method: "GET", path: "/roles", summary: "Each role's settings, shipped prompt and the owner's additions", response: rolesSchema, remote: "local-only" },
   { id: "postRoleSet", method: "POST", path: "/roles", summary: "Set a role's model, effort, auto-compact percentage or Remote Control", body: roleSetBody, response: roleSetResult, remote: "local-only" },
   { id: "postPromptChallenge", method: "POST", path: "/roles/prompt/challenge", summary: "Passkey options to sign one change of a role's prompt additions", body: promptChallengeBody, response: webauthnOptionsSchema, remote: "local-always" },
-  { id: "postPrompt", method: "POST", path: "/roles/prompt", summary: "Set a role's prompt additions; once a passkey is registered it must be signed", body: promptBody, response: promptResult, remote: "local-only" },
+  { id: "postPrompt", method: "POST", path: "/roles/prompt", summary: "Set a role's prompt additions; once a passkey is registered it must be signed", body: promptBody, response: promptResult, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "postUpdatesCheck", method: "POST", path: "/updates/check", summary: "Fetch the tracked branch now", body: emptyBody, response: updatesSchema, remote: "local-only" },
   { id: "postUpdatesRun", method: "POST", path: "/updates/run", summary: "Start `klyro update`; over Tailscale it must be signed", body: updateRunBody, response: updatesSchema, status: 202, remote: "signed" },
-  { id: "postSignChallenge", method: "POST", path: "/sign/challenge", summary: "Passkey options to sign a settings change or an update", body: signChallengeBody, response: webauthnOptionsSchema, remote: "remote-only" },
+  { id: "postSignChallenge", method: "POST", path: "/sign/challenge", summary: "Passkey options to sign one change over Tailscale: a settings change, away mode or an update; with `remote.full` on, also any config key, prompt or admin action a phone may sign", body: signChallengeBody, response: webauthnOptionsSchema, remote: "remote-only" },
   { id: "postPasskeyOptions", method: "POST", path: "/passkey/options", summary: "Options to register a passkey on this page; over Tailscale it needs a one-time code from the local Settings page, and on localhost while sign-in is on one from `klyro identity code`", body: passkeyOptionsBody, response: webauthnOptionsSchema, remote: "allowed" },
   { id: "postPasskeyRegister", method: "POST", path: "/passkey/register", summary: "Register the passkey the options were made for", body: registerBody, response: registeredSchema, remote: "allowed" },
   // Sign-in on the localhost page (SPEC "Identity"); the Tailscale page's comes with klyro-sh/klyro#206.
@@ -176,7 +180,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postAway", method: "POST", path: "/away", summary: "Turn away mode on or off (`klyro away on|off`); over Tailscale it must be signed", body: awayBody, response: awayResultSchema, remote: "signed" },
   // ---- admin: Health, Improve, Memory, and the All settings, Passkey and Remote access sections of Settings; local-only or local-always ----
   { id: "getHealth", method: "GET", path: "/health", summary: "Every setup check with its status, detail and fixes", query: { refresh: "1 runs the checks again now" }, response: healthSchema, remote: "local-only" },
-  { id: "postHealthAction", method: "POST", path: "/health/run", summary: "Run one maintenance action: the same code as its klyro command; uninstall is signed once a passkey is registered", body: healthActionBody, response: healthActionResultSchema, remote: "local-only" },
+  { id: "postHealthAction", method: "POST", path: "/health/run", summary: "Run one maintenance action: the same code as its klyro command; uninstall is signed once a passkey is registered", body: healthActionBody, response: healthActionResultSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "getHealthJobs", method: "GET", path: "/health/jobs", summary: "The last `klyro install` or `uninstall` the page started, and its output", response: jobsRunSchema, remote: "local-only" },
   { id: "getImprove", method: "GET", path: "/improve", summary: "The friction log, the triage's runs and cost, and the newest scorecard", response: improveSchema, remote: "local-only" },
   { id: "getMemoryDigest", method: "GET", path: "/improve/memory-digest", summary: "The newest daily memory digest, by repo", response: memoryDigestSchema, remote: "local-only" },
@@ -226,10 +230,10 @@ export const API_ROUTES: readonly ApiRoute[] = [
     remote: "local-only",
   },
   { id: "getConfig", method: "GET", path: "/admin/config", summary: "Every config key with its type, value and default, and where the config and state live", response: configViewSchema, remote: "local-only" },
-  { id: "postConfig", method: "POST", path: "/admin/config", summary: "Set one config key; signed once a passkey is registered, and a key that weakens a safety check needs one registered first", body: configSetBody, response: configSetResult, remote: "local-only" },
+  { id: "postConfig", method: "POST", path: "/admin/config", summary: "Set one config key; signed once a passkey is registered, and a key that weakens a safety check needs one registered first", body: configSetBody, response: configSetResult, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "getRemote", method: "GET", path: "/admin/remote", summary: "Remote access, its addresses, the remote passkeys and the local passkey", response: remoteViewSchema, remote: "local-only" },
   { id: "postAdminChallenge", method: "POST", path: "/admin/sign", summary: "Passkey options to sign one admin action, config key or track switch on this page", body: adminChallengeBody, response: webauthnOptionsSchema, remote: "local-always" },
-  { id: "postAdminAction", method: "POST", path: "/admin/action", summary: "Set up or turn off remote access, or remove a remote passkey; signed once a passkey is registered", body: adminActionBody, response: adminResultSchema, remote: "local-only" },
+  { id: "postAdminAction", method: "POST", path: "/admin/action", summary: "Set up or turn off remote access, or remove a remote passkey; signed once a passkey is registered", body: adminActionBody, response: adminResultSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "postPasskeyReplace", method: "POST", path: "/admin/passkey/replace", summary: "Options to register a new passkey in place of the current one, which signs this first", body: signedBody, response: passkeyReplaceResult, remote: "local-always" },
   { id: "postRemoteEnroll", method: "POST", path: "/admin/remote/enroll", summary: "A one-time code that lets one device register a passkey on the Tailscale page; signed with the passkey", body: signedBody, response: enrollResultSchema, remote: "local-always" },
 ];

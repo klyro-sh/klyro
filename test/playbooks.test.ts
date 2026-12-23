@@ -385,6 +385,7 @@ describe("brief lines", () => {
       expect(text).toContain("klyro worker report");
     }
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    expect(manager.split("\n").find((line) => line.startsWith("| `gate-skipped` |"))).toContain("`message-people` or `breaking-changes`");
     for (const type of ["result-needs-acceptance", "result-accepted", "result-blocked"]) {
       expect(manager.split("\n").some((line) => line.startsWith("|") && line.includes(`\`${type}\``))).toBe(true);
     }
@@ -403,6 +404,17 @@ describe("brief lines", () => {
     expect(await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8")).toContain("RESULT REPORTED:");
     const commands = await readFile(join(pluginDir(), "skills", "klyro", "SKILL.md"), "utf8");
     expect(commands.split("\n").some((line) => line.startsWith("|") && line.includes("klyro worker report"))).toBe(true);
+  });
+
+  it("says that a manager's decision may be recorded instead of asked, and which items always ask", async () => {
+    const skill = await readFile(join(pluginDir(), "skills", "decision-brief", "SKILL.md"), "utf8");
+    const line = skill.split("\n").find((l) => l.startsWith("- `askFirst`")) ?? "";
+    for (const text of ["`gates.messagePeople`", "`gates.breakingChanges`", "`Not asked:`", "`production`, `delete-data` and `loosen-access` always ask"]) expect(line).toContain(text);
+    const rules = await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8");
+    expect(rules.split("\n").find((l) => l.startsWith("- Act only on"))).toContain("`Not asked:` from `klyro decision post`");
+    const spec = await readFile(new URL("../SPEC.md", import.meta.url), "utf8");
+    const gates = spec.slice(spec.indexOf("### Gates"), spec.indexOf("## Components"));
+    for (const text of ["`gates.messagePeople`", "`gates.breakingChanges`", "a worker and a triage session still ask"]) expect(gates).toContain(text);
   });
 
   it("has the manager send a recorded unsigned-commit answer to each new worker when it is claimed", async () => {
@@ -2814,6 +2826,13 @@ describe("the playbooks on a PR that waits on review", () => {
     ]) {
       expect(review, phrase).toContain(phrase);
     }
+    const waits = review.split("\n").find((line) => line.startsWith("- After each push, and after each review request")) ?? "";
+    expect(waits).toContain("After a review request with nothing to push, add `--after-request`");
+    expect(waits).toContain("after a push, leave it out");
+    expect(review.split("\n").find((line) => line.includes("post `@klyro-worker-bee review`")) ?? "").toContain("wait with `--after-request`");
+    const spec = section(await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8"), "### Waiting for a review", "\n### ");
+    expect(spec).toContain("the worker adds `--after-request`");
+    expect(spec).toContain("An approval on the head ends it only when the head's checks are settled");
     expect(review).not.toContain("Push fixes only for findings where");
     // A held finding goes to the owner through the clerk, with a thread or without one.
     expect(review).toContain("Otherwise end your turn: Klyro's clerk asks the owner in the decision inbox whether to accept it or have you fix it");
@@ -2884,6 +2903,8 @@ describe("the playbooks on recording a wait (#350)", () => {
     const klyro = await readFile(join(pluginDir(), "skills", "klyro", "SKILL.md"), "utf8");
     const rows = klyro.split("\n").filter((line) => line.startsWith("| "));
     expect(rows.find((row) => row.includes("klyro worker waiting"))).toContain("`klyro worker waiting <ci|review|compact>`");
+    expect(rows.find((row) => row.includes("klyro worker waiting"))).toContain("`klyro worker waiting ticket <ref>`");
+    for (const skill of ["worker", "manager"]) expect(await readFile(join(pluginDir(), "skills", skill, "SKILL.md"), "utf8"), skill).toContain("run `klyro worker waiting ticket <owner/repo#n>`");
     const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
     expect(spec).toContain("wait.json");
     expect(spec).toContain("  - **Waits.**");

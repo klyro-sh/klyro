@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SWITCHES, WEB_CONFIG_KEYS } from "../../../../src/web/shared";
 import { configChangeSigned } from "../../../../src/web/shared-admin";
 import { type SettingHelp, SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help";
-import { AREAS, areaOf, searchSettings, settingHref } from "./areas";
+import { AREAS, areaOf, inConfigSection, searchSettings, settingHref } from "./areas";
 
 describe("settings areas", () => {
   const keys = AREAS.flatMap((area) => [...area.keys] as string[]);
@@ -17,7 +17,7 @@ describe("settings areas", () => {
     }
   });
 
-  it("holds exactly the twelve signed keys of Safety", () => {
+  it("holds exactly the thirteen signed keys of Safety", () => {
     const safety: readonly string[] = AREAS.find((area) => area.id === "safety")?.keys ?? [];
     expect(safety).toEqual([
       "sessions.sandbox.enabled",
@@ -31,16 +31,61 @@ describe("settings areas", () => {
       "qualityGate.semgrepConfig",
       "github.checksApp.id",
       "sensitivePaths",
+      "gates.sensitiveExcept",
       "github.acceptedBypass",
     ]);
     expect(safety.filter((key) => !configChangeSigned(key))).toEqual([]);
+  });
+
+  it("holds exactly the nineteen keys of Housekeeping and the five of Feedback, five of them signed", () => {
+    const keysOf = (id: string): readonly string[] => AREAS.find((area) => area.id === id)?.keys ?? [];
+    expect(keysOf("housekeeping")).toEqual([
+      "janitor.enabled",
+      "janitor.intervalMinutes",
+      "janitor.docker",
+      "janitor.disposableIgnored",
+      "janitor.reportKeptAfterDays",
+      "janitor.warnGb",
+      "memoryDigest.enabled",
+      "memoryDigest.at",
+      "memoryDigest.minActivity",
+      "snapshots.dir",
+      "snapshots.keepDays",
+      "updates.auto",
+      "updates.intervalMinutes",
+      "watchdog.autoFix",
+      "watchdog.thresholdMinutes",
+      "watchdog.capPerHour",
+      "watchdog.stopAfter",
+      "github.budgetGuardPercent",
+      "github.searchSpacingMs",
+    ]);
+    expect(keysOf("feedback")).toEqual(["selfImprovement.enabled", "selfImprovement.triageStopAfter", "selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"]);
+    expect([...keysOf("housekeeping"), ...keysOf("feedback")].filter(configChangeSigned)).toEqual([
+      "janitor.disposableIgnored",
+      "updates.auto",
+      "selfImprovement.fixes",
+      "selfImprovement.repo",
+      "selfImprovement.track",
+    ]);
+  });
+
+  it("puts no key in two areas", () => {
+    expect(keys.filter((key, i) => keys.indexOf(key) !== i)).toEqual([]);
+  });
+
+  it("knows the keys of the sections built on the config view, and no other", () => {
+    for (const key of ["sensitivePaths", "janitor.enabled", "selfImprovement.repo"]) expect(inConfigSection(key), key).toBe(true);
+    for (const key of ["maxWorkingSessions", "sessions.worker.model", "inbox.port", "nonsense"]) expect(inConfigSection(key), key).toBe(false);
   });
 
   it("names the area of a key, and none for a key no area shows", () => {
     expect(areaOf("track.autoMerge")).toBe("tracks");
     expect(areaOf("maxWorkingSessions")).toBe("general");
     expect(areaOf("sessions.agents")).toBe("roles");
-    expect(areaOf("janitor.enabled")).toBeUndefined();
+    expect(areaOf("janitor.enabled")).toBe("housekeeping");
+    expect(areaOf("selfImprovement.track")).toBe("feedback");
+    expect(areaOf("inbox.port")).toBeUndefined();
   });
 });
 
@@ -50,7 +95,8 @@ describe("settingHref", () => {
     expect(settingHref("sessions.network.allow")).toBe("/settings?setting=sessions.network.allow");
     expect(settingHref("runtimes.claude-code.plugin")).toBe("/settings?setting=runtimes.claude-code.plugin");
     expect(settingHref("maxWorkingSessions")).toBe("/settings?setting=maxWorkingSessions");
-    expect(settingHref("janitor.enabled")).toBe("/settings?section=advanced");
+    expect(settingHref("janitor.enabled")).toBe("/settings?setting=janitor.enabled");
+    expect(settingHref("inbox.port")).toBe("/settings?section=advanced");
   });
 });
 

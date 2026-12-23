@@ -644,7 +644,7 @@
       "post": {
         "operationId": "postPrompt",
         "summary": "Set a role's prompt additions; once a passkey is registered it must be signed",
-        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -763,7 +763,7 @@
     "/sign/challenge": {
       "post": {
         "operationId": "postSignChallenge",
-        "summary": "Passkey options to sign a settings change or an update",
+        "summary": "Passkey options to sign one change over Tailscale: a settings change, away mode or an update; with `remote.full` on, also any config key, prompt or admin action a phone may sign",
         "description": "Served only over Tailscale.",
         "x-klyro-remote": "remote-only",
         "requestBody": {
@@ -1859,7 +1859,7 @@
       "post": {
         "operationId": "postHealthAction",
         "summary": "Run one maintenance action: the same code as its klyro command; uninstall is signed once a passkey is registered",
-        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -2236,7 +2236,7 @@
       "post": {
         "operationId": "postConfig",
         "summary": "Set one config key; signed once a passkey is registered, and a key that weakens a safety check needs one registered first",
-        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -2346,7 +2346,7 @@
       "post": {
         "operationId": "postAdminAction",
         "summary": "Set up or turn off remote access, or remove a remote passkey; signed once a passkey is registered",
-        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -6468,7 +6468,7 @@
                     "const": "settings"
                   },
                   "change": {
-                    "$ref": "#/components/schemas/SettingsChange"
+                    "$ref": "#/components/schemas/SignableChange"
                   }
                 },
                 "required": [
@@ -6506,6 +6506,92 @@
                   "on"
                 ],
                 "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "admin"
+                  },
+                  "action": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "const": "remote-off"
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "const": "remote-key-remove"
+                          },
+                          "key": {
+                            "type": "string",
+                            "minLength": 6,
+                            "maxLength": 200
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "key"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "const": "uninstall"
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "action"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "prompt"
+                  },
+                  "role": {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 16000
+                  }
+                },
+                "required": [
+                  "kind",
+                  "role",
+                  "text"
+                ],
+                "additionalProperties": false
               }
             ]
           }
@@ -6530,6 +6616,71 @@
           "assertion"
         ],
         "additionalProperties": false
+      },
+      "SignableChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "config"
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "value": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "kind",
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "switch"
+              },
+              "track": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "name": {
+                "type": "string",
+                "enum": [
+                  "autoMerge",
+                  "requireSignature",
+                  "scenarioBeforeMerge",
+                  "requireBriefReview",
+                  "paused",
+                  "readyFloor",
+                  "qualityGate",
+                  "holdNewDependencies"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "maxLength": 20
+              }
+            },
+            "required": [
+              "kind",
+              "track",
+              "name",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "SignedIn": {
         "type": "object",

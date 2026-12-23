@@ -2,6 +2,7 @@ import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  ASK_FIRST_GATES,
   ConfigError,
   GATE_NAMES,
   gateLooser,
@@ -14,7 +15,8 @@ import {
   setConfigValue,
 } from "../src/config.js";
 import { buildProgram } from "../src/cli.js";
-import { configChangeSigned } from "../src/web/shared-admin.js";
+import { configFields } from "../src/web/admin.js";
+import { configChangeSigned, configStaysOnMac } from "../src/web/shared-admin.js";
 import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "../src/github/budget-guard.js";
@@ -214,6 +216,40 @@ describe("config", () => {
     expect(configChangeSigned("remote")).toBe(true);
   });
 
+  it("keeps on the Mac exactly the keys that open access, change sign-in, confine a session or choose a runtime", () => {
+    const listed = configFields(parseConfig({}), {}).map((f) => f.key);
+    expect(listed.filter(configStaysOnMac).sort()).toEqual(
+      [
+        "remote.enabled",
+        "remote.port",
+        "remote.login",
+        "remote.httpsPort",
+        "remote.full",
+        "identity.signIn",
+        "sessions.sandbox.enabled",
+        "sessions.sandbox.whenUnavailable",
+        "sessions.sandbox.writable",
+        "sessions.network.allow",
+        "runtimes",
+        "runtimes.claude-code.plugin",
+        "runtimes.claude-code.permissionMode",
+        "runtimes.claude-code.command",
+        "defaultRuntime",
+        "sessions.manager.runtime",
+        "sessions.worker.runtime",
+        "sessions.triage.runtime",
+        "inbox.blindPickRuntime",
+      ].sort(),
+    );
+    // A parent that holds one, and a key the list does not know yet.
+    for (const key of ["sessions", "sessions.worker", "sessions.sandbox", "sessions.network", "inbox", "remote", "identity", "runtimes.claude-code", "runtimes.second.plugin", "remote.new", "identity.new"]) {
+      expect(configStaysOnMac(key), key).toBe(true);
+    }
+    for (const key of ["gates", ...listed.filter((k) => k.startsWith("gates.")), "gates.madeUp", "sessions.worker.model", "sessions.sandboxX", "inbox.port", "remoteX"]) {
+      expect(configStaysOnMac(key), key).toBe(false);
+    }
+  });
+
   it("explains a setting or a switch with klyro config explain, and suggests keys for an unknown one", async () => {
     const paths = await tempPaths();
     let out = "";
@@ -351,7 +387,7 @@ describe("config", () => {
 describe("gates", () => {
   it("default to what the track switches default to", () => {
     const { gates } = parseConfig({});
-    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask" });
+    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", sensitiveExcept: [], messagePeople: "ask", breakingChanges: "ask" });
     expect(Object.keys(gates).sort()).toEqual([...GATE_NAMES, ...GLOBAL_GATE_NAMES].sort());
     for (const name of GATE_NAMES) {
       expect(gates[name], name).toBe(DEFAULT_SWITCHES[name]);
@@ -371,6 +407,26 @@ describe("gates", () => {
     expect(() => setConfigValue({}, "gates.acceptResults", "yes")).toThrow(ConfigError);
     expect(gateLooser("acceptResults", "auto")).toBe(true);
     expect(gateLooser("acceptResults", "ask")).toBe(false);
+  });
+
+  it("take relative globs as sensitive files that need no question, with a repo or without, and any entry is looser", () => {
+    expect(setConfigValue({}, "gates.sensitiveExcept", '["src/plugin/**","o/r:build.ts"]')).toEqual({ gates: { sensitiveExcept: ["src/plugin/**", "o/r:build.ts"] } });
+    for (const bad of ["/etc", "../x", "o/r:/etc", "o/r:"]) expect(() => setConfigValue({}, "gates.sensitiveExcept", JSON.stringify([bad])), bad).toThrow(ConfigError);
+    expect(gateLooser("sensitiveExcept", [])).toBe(false);
+    expect(gateLooser("sensitiveExcept", ["build.ts"])).toBe(true);
+  });
+
+  it("let a manager decide only messaging people and breaking changes, each as ask or decide", () => {
+    expect(ASK_FIRST_GATES).toEqual({ "message-people": "messagePeople", "breaking-changes": "breakingChanges" });
+    for (const name of ["messagePeople", "breakingChanges"] as const) {
+      expect(setConfigValue({}, `gates.${name}`, "decide")).toEqual({ gates: { [name]: "decide" } });
+      expect(() => setConfigValue({}, `gates.${name}`, "yes"), name).toThrow(ConfigError);
+      expect(gateLooser(name, "decide"), name).toBe(true);
+      expect(gateLooser(name, "ask"), name).toBe(false);
+    }
+    for (const name of ["production", "deleteData", "loosenAccess", "merge", "trustFolder"]) {
+      expect(() => setConfigValue({}, `gates.${name}`, "decide"), name).toThrow(ConfigError);
+    }
   });
 });
 

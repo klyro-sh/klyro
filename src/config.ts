@@ -1,8 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
+import { CLOCK_TIME, REPO_NAME, REPO_NUMBER } from "./patterns.js";
 import { PROVIDER_IDS, type ProviderId } from "./refs.js";
 import { catalogProblem, configRuntimeOf, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
@@ -12,7 +14,7 @@ import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED } from "./web/shared-
 
 const clockTime = z
   .string()
-  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "must be a 24-hour time such as 23:00");
+  .regex(CLOCK_TIME, "must be a 24-hour time such as 23:00");
 
 const timeZone = z.string().refine(isValidTimeZone, "must be an IANA time zone such as Europe/Sofia");
 
@@ -100,7 +102,7 @@ export const configSchema = z.strictObject({
   /**
    * Globs of files, relative to a repo's top folder, whose change the clerk
    * always asks you about before it merges, in every repo. They add to the
-   * built-in list (src/pipeline/sensitive-paths.ts) and never remove from it.
+   * built-in list (src/pipeline/sensitive-paths.ts) and never remove from it; `gates.sensitiveExcept` does.
    */
   sensitivePaths: z
     .array(
@@ -120,7 +122,7 @@ export const configSchema = z.strictObject({
     .strictObject({
       /** Merge green and approved PRs without asking; on is looser. */
       autoMerge: z.boolean().default(false),
-      /** Name the dependencies a PR adds or changes when asking about it; the sensitive-path gate asks about dependency files either way. */
+      /** Name the dependencies a PR adds or changes when asking about it; the sensitive-path gate asks about dependency files either way, but for those `sensitiveExcept` names. */
       holdNewDependencies: z.boolean().default(true),
       /** An "ask me first" answer needs the owner's passkey signature; off is looser. */
       requireSignature: z.boolean().default(true),
@@ -130,6 +132,34 @@ export const configSchema = z.strictObject({
        * looser. It has no track switch.
        */
       acceptResults: z.enum(["ask", "auto"]).default("ask"),
+      /**
+       * Globs of files on the built-in sensitive list whose change needs no
+       * question (src/pipeline/sensitive-paths.ts); any entry is looser. One
+       * that starts with `owner/repo:` holds for that repo only. The owner's
+       * own `sensitivePaths` win over it. It has no track switch.
+       */
+      sensitiveExcept: z
+        .array(
+          z
+            .string()
+            .max(200)
+            // The page checks an entry the same way (web/src/views/settings/validate.ts).
+            .refine((entry) => !/^(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+:)?(?:\.{0,2}\/|$)/.test(entry), "must be a glob relative to the repo's top folder, with no leading /, ./ or ../, and may start with owner/repo: to hold for that repo only"),
+        )
+        .max(200)
+        .default([]),
+      /**
+       * `decide`: a track's manager decides whether to message someone other
+       * than the owner and Klyro's sessions without asking the owner; looser.
+       * Each use is recorded, and workers and triage still ask. It has no track switch.
+       */
+      messagePeople: z.enum(["ask", "decide"]).default("ask"),
+      /**
+       * `decide`: a track's manager decides whether to change a public contract
+       * in a way that breaks existing users without asking the owner; looser.
+       * Each use is recorded, and workers and triage still ask. It has no track switch.
+       */
+      breakingChanges: z.enum(["ask", "decide"]).default("ask"),
     })
     .prefault({}),
   sessions: z
@@ -188,7 +218,8 @@ export const configSchema = z.strictObject({
   snapshots: z
     .strictObject({
       /** Where daily snapshots go: an absolute path outside Klyro's own folders. Unset: ~/klyro-snapshots. */
-      dir: z.string().refine((p) => p.startsWith("/"), "must be an absolute path").nullable().default(null),
+      // A pattern, not a refine: zod's JSON schema of a refined nullable string is one the settings page's field list cannot read.
+      dir: z.string().regex(/^\//, "must be an absolute path").nullable().default(null),
       /** How many days of snapshots to keep. */
       keepDays: z.number().int().min(1).max(365).default(14),
     })
@@ -198,7 +229,7 @@ export const configSchema = z.strictObject({
       /** Run the daily friction triage and the weekly scorecard. */
       enabled: z.boolean().default(true),
       /** The Klyro repository the triage sends fixes to, as owner/repo; usually your own fork or clone's origin. */
-      repo: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "must be owner/repo").default("klyro-sh/klyro"),
+      repo: z.string().regex(REPO_NAME, "must be owner/repo").default("klyro-sh/klyro"),
       /**
        * The triage's stop rule: after this many runs in a row that fixed nothing
        * and opened no PR or issue, it stops starting sessions until
@@ -218,7 +249,7 @@ export const configSchema = z.strictObject({
        */
       track: z
         .string()
-        .regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9][0-9]*$/, "must be owner/repo#number")
+        .regex(REPO_NUMBER, "must be owner/repo#number")
         .nullable()
         .default(null),
     })
@@ -248,8 +279,9 @@ export const configSchema = z.strictObject({
        * every localhost route, the actions and the web terminal, to the same
        * login on an untagged device. Registering or replacing the local passkey,
        * enrollment codes and the local passkey challenges stay on the localhost
-       * page, and an action that needs the local passkey is refused remotely
-       * once one is registered.
+       * page. Once a local passkey is registered, what it guards there is signed
+       * over Tailscale with the device's own passkey, except what stays on the
+       * Mac (configStaysOnMac in src/web/shared-admin.ts, and remote setup).
        */
       full: z.boolean().default(false),
     })
@@ -291,7 +323,7 @@ export const configSchema = z.strictObject({
        * the owner chose so: `klyro doctor` names the bypass without a warning.
        * Every other gap in the branch's rules still warns.
        */
-      acceptedBypass: z.array(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "must be owner/repo")).default([]),
+      acceptedBypass: z.array(z.string().regex(REPO_NAME, "must be owner/repo")).default([]),
       /**
        * The owner's own Klyro GitHub App. With its numeric App id set, the clerk
        * also counts that App's newest check run on a PR's head for each quality
@@ -398,14 +430,18 @@ export const GATE_NAMES = ["autoMerge", "holdNewDependencies", "requireSignature
 export type GateName = (typeof GATE_NAMES)[number];
 
 /** The gates of the `gates` section with no track switch: they hold for every track. */
-export const GLOBAL_GATE_NAMES = ["acceptResults"] as const;
+export const GLOBAL_GATE_NAMES = ["acceptResults", "sensitiveExcept", "messagePeople", "breakingChanges"] as const;
 export type GlobalGateName = (typeof GLOBAL_GATE_NAMES)[number];
+
+/** The `askFirst` items a manager may decide itself, each with the gate that lets it. Every other item always asks. */
+export const ASK_FIRST_GATES = { "message-people": "messagePeople", "breaking-changes": "breakingChanges" } as const;
+export type DecidableAskFirst = keyof typeof ASK_FIRST_GATES;
 
 const DEFAULT_GATES: Readonly<KlyroConfig["gates"]> = configSchema.shape.gates.parse(undefined);
 
 /** Whether a gate set to `value` lets more go ahead than its default does. */
 export function gateLooser<N extends GateName | GlobalGateName>(name: N, value: KlyroConfig["gates"][N]): boolean {
-  return value !== DEFAULT_GATES[name];
+  return !isDeepStrictEqual(value, DEFAULT_GATES[name]);
 }
 
 /**

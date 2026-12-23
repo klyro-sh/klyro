@@ -45,7 +45,8 @@ export function openChecked(run: Runner, stateDir: string, clock: Clock, owner: 
   const env: NodeJS.ProcessEnv = { ...ownerGitEnv(), GIT_DIR: dir, GIT_NO_LAZY_FETCH: "1", GIT_ATTR_SOURCE: EMPTY_TREE };
   // Files are written as stored, whatever line-end setting the owner's own config has.
   const exact = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"];
-  const git: WorktreeGit = (args, timeoutMs = 60_000) => run("git", [...SAFE_GIT_CONFIG, ...exact, ...args], { cwd: folder, env, timeoutMs });
+  const git: WorktreeGit = (args, timeoutMs = 60_000, maxOutputBytes) =>
+    run("git", [...SAFE_GIT_CONFIG, ...exact, ...args], { cwd: folder, env, timeoutMs, ...(maxOutputBytes !== undefined ? { maxOutputBytes } : {}) });
 
   const ensure = async () => {
     await ensurePrivateDir(root);

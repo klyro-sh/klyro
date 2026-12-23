@@ -369,14 +369,48 @@ export const SIGNED_CONFIG_PREFIXES = [
   "sensitivePaths",
 ] as const;
 
-/** A key is signed when it is a signed key, lies under one, or holds one (setting `sessions` whole replaces `sessions.sandbox`). */
-export function configChangeSigned(key: string): boolean {
-  // Opening the full portal over Tailscale is not signed for now (SPEC "Remote access"); the owner hardens it in a follow-up.
-  if (key === "remote.full") return false;
-  return SIGNED_CONFIG_PREFIXES.some((p) => {
+/** Whether `key` is one of `prefixes`, lies under one, or holds one (setting `sessions` whole replaces `sessions.sandbox`). */
+function touches(prefixes: readonly string[], key: string): boolean {
+  return prefixes.some((p) => {
     const base = p.endsWith(".") ? p.slice(0, -1) : p;
     return key === base || key.startsWith(`${base}.`) || base.startsWith(`${key}.`);
   });
+}
+
+/**
+ * Whether changing `key` weakens a safety check, so that it needs a passkey to
+ * exist first. The localhost page signs every config change once one does;
+ * over Tailscale a phone signs it with its own passkey, unless the key stays
+ * on the Mac (configStaysOnMac).
+ */
+export function configChangeSigned(key: string): boolean {
+  // Opening the full portal needs no passkey to exist first; once one is registered the localhost page signs it, as every config change.
+  if (key === "remote.full") return false;
+  return touches(SIGNED_CONFIG_PREFIXES, key);
+}
+
+/**
+ * Config keys a phone never changes once the Mac has a passkey (SPEC "Remote
+ * signing"): what opens remote access, sign-in on the localhost page, what
+ * confines a session, and what chooses a runtime, since a runtime brings its
+ * own guard, permission mode and command.
+ */
+const MAC_ONLY_CONFIG_PREFIXES = [
+  "remote.",
+  "identity.",
+  "sessions.sandbox.",
+  "sessions.network.",
+  "runtimes.",
+  "defaultRuntime",
+  "sessions.manager.runtime",
+  "sessions.worker.runtime",
+  "sessions.triage.runtime",
+  "inbox.blindPickRuntime",
+] as const;
+
+/** Whether a change of `key` is made only on the Mac: the key itself, one under it, or a parent that holds one. The server and the pages share this list. */
+export function configStaysOnMac(key: string): boolean {
+  return touches(MAC_ONLY_CONFIG_PREFIXES, key);
 }
 
 /** Track switches whose change to this value weakens a safety check: signed once a passkey is registered. */
@@ -433,7 +467,7 @@ export interface RemoteView {
   readonly full: boolean;
 }
 
-/** An admin action the passkey signs on the local page. */
+/** An admin action a passkey signs: all of them on the localhost page, and over Tailscale only `remote-off`, `remote-key-remove` and `uninstall`. */
 export type AdminAction =
   | { readonly id: "passkey-replace" }
   | { readonly id: "remote-setup"; readonly httpsPort?: number | undefined }

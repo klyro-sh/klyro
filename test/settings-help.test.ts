@@ -208,6 +208,22 @@ describe("settings help catalogue", () => {
     expect(entry("selfImprovement.fixes").confirm?.text).toMatch(/\bprs\b.*\bissues\b/);
   });
 
+  it("asks about the triage's track and the disposable files with a text that is true for every value", () => {
+    const track = entry("selfImprovement.track").confirm?.text;
+    for (const word of [/\bprs\b/, /\bissues\b/, /tickets/, /\bPRs\b/, /\bno track\b/]) expect(track).toMatch(word);
+    const files = entry("janitor.disposableIgnored").confirm?.text;
+    for (const word of [/whole list/, /on GitHub/]) expect(files).toMatch(word);
+  });
+
+  it("names everything the watchdog does, not only its messages", () => {
+    for (const key of ["watchdog.autoFix", "watchdog.capPerHour", "watchdog.stopAfter"]) {
+      expect(entry(key).what, key).toMatch(/message/);
+      expect(entry(key).what, key).toMatch(/restart/);
+    }
+    for (const key of ["watchdog.autoFix", "watchdog.capPerHour"]) expect(entry(key).what, key).toMatch(/compaction/);
+    for (const key of ["watchdog.capPerHour", "watchdog.stopAfter"]) expect(entry(key).units, key).not.toBe("messages");
+  });
+
   it("matches each field's range and default, and each switch's default, with readyFloor from 0 to 50", () => {
     expect(badRangesAndDefaults(SETTINGS_HELP)).toEqual([]);
     expect(entry("track.readyFloor").range).toEqual({ min: 0, max: 50 });
@@ -245,5 +261,14 @@ describe("settings help catalogue", () => {
     expect(SETTINGS_HELP["gates.acceptResults"]?.confirm).toEqual({
       text: "With auto, Klyro closes a ships: none ticket when its result marks every acceptance item PASS, without asking you. The result is posted under your login (a worker's report posts there too), and Klyro does not read it against the brief. Change it?",
     });
+  });
+
+  it.each([
+    ["gates.messagePeople", "gates.breakingChanges"],
+    ["gates.breakingChanges", "gates.messagePeople"],
+  ])("says what %s gives up before it is changed", (key, other) => {
+    expect(SETTINGS_HELP[key]).toMatchObject({ risk: "high", takesEffect: "now", related: [other, "gates.requireSignature"] });
+    const text = SETTINGS_HELP[key]?.confirm?.text ?? "";
+    for (const part of ["a manager goes ahead", "without asking you and without your passkey", "Klyro records the decision, but does not check what the manager then does"]) expect(text).toContain(part);
   });
 });

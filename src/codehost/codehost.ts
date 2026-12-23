@@ -122,6 +122,16 @@ export interface LinkedPull {
   readonly lastChangesReview?: { readonly id: string; readonly at: string };
   /** The PR's review threads whose id passes `SAFE_ID`; undefined means none. */
   readonly reviewThreads?: readonly ReviewThread[];
+  /**
+   * When what makes the pull request ready last changed, by the host's own
+   * clock, in epoch milliseconds: the newest of its head's checks and
+   * statuses, its writers' approvals and change requests, and it leaving
+   * draft, being reopened, force-pushed or given another base branch, or
+   * having a review dismissed. Undefined when any of these times was not read.
+   * Other changes, such as a resolved thread, have no time here. The App that
+   * reports a check run may set its completion time itself.
+   */
+  readonly changedAt?: number;
 }
 
 /** A review thread, by id only. Only `findingThreads` reads review thread text, for held findings (src/pipeline/held-findings.ts). */
@@ -185,6 +195,8 @@ export interface SeenReview {
   readonly author: string;
   /** The commit the review is on. */
   readonly commit: string;
+  /** When the review was submitted; left out when the host gives no valid time. */
+  readonly submittedAt?: string;
 }
 
 /** What one read of the PR returns. */
@@ -197,6 +209,8 @@ export interface ReviewSnapshot {
   readonly checks: HeadChecks;
   /** Reviews on the PR by anyone but its author, oldest first. */
   readonly reviews: readonly SeenReview[];
+  /** When the PR's author last commented on it; left out when no comment read is the author's. */
+  readonly authorCommentedAt?: string;
 }
 
 /** One check on a change's head: a check run or a commit status. url is an https link to its details, or empty. */

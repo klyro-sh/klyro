@@ -1,11 +1,13 @@
 /**
- * `./zuke webcheck`: opens every view the header links to, and `/design`, of
- * the built web app in the installed Google Chrome, in both themes at 360,
+ * `./zuke webcheck`: opens every view the header links to, `/design` and
+ * the sign-in screen (`/signin`, a name only this check knows) of the built web app in the installed Google Chrome, in both themes at 360,
  * 768 and 1280px, and fails on a page that scrolls sideways, an element that
  * escapes the page or is clipped, interactive elements that overlap, an axe
  * WCAG A/AA violation (colour contrast included), or an error the page logs.
  * It also fails when the header of /now takes a second line at 1280px
- * (`header-wrap`).
+ * (`header-wrap`), and on what the look sets that only a browser can tell
+ * (`lookProblems`): the font, control heights, the gap between flags, the
+ * underline of a link in a text, and the layout in the fallback font.
  *
  * No port is bound: every http://localhost request is answered in-process
  * through `context.route`, with dist/ui's files under the server's own
@@ -24,8 +26,22 @@ import { fileURLToPath } from "node:url";
 import axeCore from "axe-core";
 import { type Browser, type BrowserContext, chromium, type Page, type Route } from "playwright-core";
 import { z } from "zod";
-import { CLOCK, FIXTURES } from "./fixtures.ts";
-import { axeCheck, clipped, escapes, headerWraps, overlap, pageScroll, type Problem } from "./page-checks.ts";
+import { CLOCK, FIXTURES, SIGN_IN_FIXTURES } from "./fixtures.ts";
+import {
+  axeCheck,
+  clipped,
+  type ControlHeight,
+  controlHeights,
+  controlHeightToken,
+  escapes,
+  flagGaps,
+  fontMissing,
+  headerWraps,
+  healthLinkUnderline,
+  overlap,
+  pageScroll,
+  type Problem,
+} from "./page-checks.ts";
 import {
   appendSummary,
   baselineError,
@@ -162,25 +178,47 @@ async function fulfilFile(route: Route, file: string, type: string, headers: Rec
   }
 }
 
-/** Answers one request as the local server would, from dist/ui, the self-test files and the fixtures. */
-async function answer(route: Route, page: string): Promise<void> {
+/** The address a view opens, where the view's name is not an address of the app. */
+const VIEW_ADDRESSES: Readonly<Record<string, string>> = { "/signin": "/now" };
+
+/** The address `view` opens: its own name, unless VIEW_ADDRESSES has another. */
+export function viewAddress(view: string): string {
+  return Object.hasOwn(VIEW_ADDRESSES, view) ? (VIEW_ADDRESSES[view] ?? view) : view;
+}
+
+/** The views with fixtures of their own, which replace the shared ones: any other API request there fails the run. */
+const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = { "/signin": SIGN_IN_FIXTURES };
+
+/** How the check answers one API request: `body` is absent on a 204, and `error` is a problem of the run. */
+export interface ApiAnswer {
+  readonly status: number;
+  readonly body?: unknown;
+  readonly error?: string;
+}
+
+/** Answers an API request of `view` from its own fixtures, or from the shared ones, where the event stream is a 204. */
+export function apiAnswer(view: string, method: string, path: string): ApiAnswer {
+  const own = Object.hasOwn(VIEW_FIXTURES, view) ? VIEW_FIXTURES[view] : undefined;
+  if (own === undefined && path === "/api/events") return { status: 204 };
+  if (method !== "GET") return { status: 405, body: { error: "webcheck sends no fixture for this" }, error: `unexpected ${method} ${path}` };
+  const fixtures = own ?? FIXTURES;
+  if (Object.hasOwn(fixtures, path)) return { status: 200, body: fixtures[path] };
+  const hint = own === undefined ? "add one to web/e2e/fixtures.ts" : `${view} may ask only for ${Object.keys(own).join(", ")}`;
+  return { status: 404, body: { error: "no fixture" }, error: `no fixture for GET ${path}; ${hint}` };
+}
+
+/** Answers one request of `view` as the local server would, from dist/ui, the self-test files and the fixtures; `page` names the page in an error. */
+async function answer(route: Route, view: string, page: string): Promise<void> {
   const request = route.request();
   const url = new URL(request.url());
   const path = url.pathname;
   const json = (status: number, body: unknown) =>
     route.fulfill({ status, headers: { ...server.SECURITY_HEADERS, "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(body) });
 
-  if (path === "/api/events") return route.fulfill({ status: 204, headers: server.SECURITY_HEADERS });
   if (path.startsWith("/api/")) {
-    if (request.method() !== "GET") {
-      runErrors.push(`webcheck: unexpected ${request.method()} ${path} (on ${page})`);
-      return json(405, { error: "webcheck sends no fixture for this" });
-    }
-    if (!Object.hasOwn(FIXTURES, path)) {
-      runErrors.push(`webcheck: no fixture for GET ${path} (on ${page}); add one to web/e2e/fixtures.ts`);
-      return json(404, { error: "no fixture" });
-    }
-    return json(200, FIXTURES[path]);
+    const { status, body, error } = apiAnswer(view, request.method(), path);
+    if (error !== undefined) runErrors.push(`webcheck: ${error} (on ${page})`);
+    return body === undefined ? route.fulfill({ status, headers: server.SECURITY_HEADERS }) : json(status, body);
   }
   const selfTest = SELF_TEST[path];
   if (selfTest !== undefined) {
@@ -235,7 +273,7 @@ async function settle(page: Page): Promise<void> {
   });
 }
 
-/** Loads `path`, waits for it to settle, runs `afterSettle` (the screenshot) before anything reads the page, and runs every check. */
+/** Loads the address of the view `path`, waits for it to settle, runs `afterSettle` (the screenshot) before anything reads the page, and runs every check. */
 async function checkPage(
   browser: Browser,
   path: string,
@@ -246,8 +284,8 @@ async function checkPage(
   const { context, page, errors } = await open(browser, theme, width);
   try {
     const label = `${path} ${theme} ${width}`;
-    await context.route(`${ORIGIN}/**`, (route) => answer(route, label));
-    await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, path, label));
+    await page.goto(`${ORIGIN}${viewAddress(path)}`, { waitUntil: "networkidle" });
     await settle(page);
     if (afterSettle !== undefined) await afterSettle(page);
     const found: Array<[CheckName, Problem[]]> = [
@@ -269,8 +307,8 @@ async function checkPage(
 async function headerProblems(browser: Browser, path: string, theme: Theme, width: number): Promise<Problem[]> {
   const { context, page } = await open(browser, theme, width);
   try {
-    await context.route(`${ORIGIN}/**`, (route) => answer(route, `${path} ${theme} ${width} (header)`));
-    await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, path, `${path} ${theme} ${width} (header)`));
+    await page.goto(`${ORIGIN}${viewAddress(path)}`, { waitUntil: "networkidle" });
     await settle(page);
     return await page.evaluate(headerWraps);
   } finally {
@@ -289,6 +327,118 @@ async function headerFits(browser: Browser): Promise<Array<{ theme: Theme; lines
     out.push({ theme, lines: problems.map((p) => `/now ${theme} 1280 header-wrap ${p.selector} ${p.detail}`) });
   }
   return out;
+}
+
+/**
+ * Each kind of control's height before klyro-sh/klyro#448 raised buttons and fields, as this
+ * check measured it on main in CI: the same on /design and /settings, at 360 and 1280px.
+ * They are measured, not worked out from the tokens, so that a token change that resizes a small
+ * control fails here. To update one after a change that is meant (a new Chrome, a new size), take
+ * the height the failed control-size line of CI's Web checks job prints for that kind.
+ */
+const HEIGHT_BEFORE = {
+  "small-button": 25.25,
+  "icon-button": 24.5,
+  "icon-button-sm": 18.75,
+  toggle: 20.25,
+  checkbox: 13,
+  radio: 13,
+} as const;
+/** How far a control that keeps its height may be off it, in px. */
+const HEIGHT_SLACK = 2;
+
+/**
+ * What is wrong with the heights of a page's controls: a button or field under `token`, the page's
+ * own --control-height, or another control off its height. test/design.test.ts pins the token.
+ */
+export function sizeProblems(controls: readonly ControlHeight[], token: string): Problem[] {
+  const least = Number(/^(\d+(?:\.\d+)?)px$/.exec(token)?.[1] ?? Number.NaN);
+  if (!(least > 0)) return [{ selector: ":root", detail: `--control-height is "${token}", not a height in px` }];
+  const out: Problem[] = [];
+  for (const { kind, selector, height } of controls) {
+    if (kind === "button" || kind === "field") {
+      if (height < least) out.push({ selector, detail: `${kind} is ${height}px high, under ${least}px` });
+    } else if (Math.abs(height - HEIGHT_BEFORE[kind]) > HEIGHT_SLACK) {
+      out.push({ selector, detail: `${kind} is ${height}px high, more than ${HEIGHT_SLACK}px off ${HEIGHT_BEFORE[kind]}px` });
+    }
+  }
+  return out;
+}
+
+/** Loads `path`, waits for it to settle and answers what `read` finds; `prepare` runs before the page loads. */
+async function readPage<T>(browser: Browser, path: string, theme: Theme, width: number, read: (page: Page) => Promise<T>, prepare?: (context: BrowserContext) => Promise<unknown>): Promise<T> {
+  const { context, page } = await open(browser, theme, width);
+  try {
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, path, `${path} ${theme} ${width} (look)`));
+    await prepare?.(context);
+    await page.goto(`${ORIGIN}${viewAddress(path)}`, { waitUntil: "networkidle" });
+    await settle(page);
+    return await read(page);
+  } finally {
+    await context.close();
+  }
+}
+
+/** One check of the look: its name, where it runs, and what it finds. */
+interface LookCheck {
+  readonly name: string;
+  readonly path: string;
+  readonly theme: Theme;
+  readonly width: number;
+  readonly problems: () => Promise<Problem[]>;
+}
+
+/** The kinds of control the size check must have seen on some page, so that it never passes on an empty one. */
+const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "small-button", "icon-button", "icon-button-sm", "toggle", "checkbox", "radio"];
+
+/**
+ * The look docs/design.md sets, where only a browser can tell: the font loads under each page
+ * policy, controls have their heights, neighbouring flags stand apart, a link in a text is
+ * underlined, and the page holds together in the fallback font. Not in CHECKS, so
+ * known-issues.json cannot allowlist one.
+ */
+async function lookProblems(browser: Browser): Promise<string[]> {
+  const seen = new Set<ControlHeight["kind"]>();
+  const checks: LookCheck[] = [];
+  const add = (name: string, path: string, theme: Theme, width: number, read: (page: Page) => Promise<Problem[]>, prepare?: (context: BrowserContext) => Promise<unknown>) =>
+    checks.push({ name, path, theme, width, problems: () => readPage(browser, path, theme, width, read, prepare) });
+
+  // One page per Content-Security-Policy.
+  for (const path of ["/now", "/sessions"]) add("font", path, "light", 1280, (page) => page.evaluate(fontMissing));
+  for (const path of ["/design", "/settings"]) {
+    for (const width of [360, 1280]) {
+      add("control-size", path, "light", width, async (page) => {
+        const controls = await page.evaluate(controlHeights);
+        for (const c of controls) seen.add(c.kind);
+        return sizeProblems(controls, await page.evaluate(controlHeightToken));
+      });
+    }
+  }
+  add("flag-gap", "/now", "light", 360, (page) => page.evaluate(flagGaps));
+  for (const theme of THEMES) add("link-underline", "/now", theme, 1280, (page) => page.evaluate(healthLinkUnderline));
+  for (const width of WIDTHS) {
+    add(
+      "fallback-font",
+      "/now",
+      "light",
+      width,
+      async (page) => {
+        // The page must really be in the fallback font, or this proves nothing.
+        if ((await page.evaluate(fontMissing)).length === 0) return [{ selector: "body", detail: "Archivo loaded although its request was blocked" }];
+        return [...(await page.evaluate(pageScroll)), ...(await page.evaluate(escapes)), ...(await page.evaluate(clipped)), ...(await page.evaluate(overlap))];
+      },
+      (context) => context.route("**/*.woff2", (route) => route.abort()),
+    );
+  }
+
+  const lines: string[] = [];
+  for (const c of checks) {
+    const problems = await c.problems();
+    for (const p of problems) lines.push(`${c.path} ${c.theme} ${c.width} ${c.name} ${p.selector} ${p.detail}`);
+    console.log(`${c.name} ${c.path} ${c.theme} ${c.width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  for (const kind of SIZED_KINDS) if (!seen.has(kind)) lines.push(`webcheck: control-size found no ${kind} on /design or /settings`);
+  return lines;
 }
 
 function line(f: Failure): string {
@@ -319,6 +469,13 @@ async function selfTest(browser: Browser): Promise<string[]> {
     header.some((p) => (p.selector === "#header-wrap-nav" || p.selector.startsWith('a "')) && p.detail.startsWith("text wraps")) &&
     header.some((p) => p.selector === "#header-row-b" && p.detail.startsWith("on a second row"));
   if (!fired) missed.push("webcheck self-test: header-wrap did not fire");
+  // The self-test page has no Archivo, no flags and no Health link, so each of these must report it.
+  const look = await readPage(browser, "/__webcheck/broken", "light", 360, async (page) => ({
+    font: await page.evaluate(fontMissing),
+    "flag-gap": await page.evaluate(flagGaps),
+    "link-underline": await page.evaluate(healthLinkUnderline),
+  }));
+  for (const [name, found] of Object.entries(look)) if (found.length === 0) missed.push(`webcheck self-test: ${name} did not fire`);
   return missed;
 }
 
@@ -386,8 +543,8 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the address reaches that the header does not link to. */
-export const UNLISTED_VIEWS = ["/design"] as const;
+/** Views the header does not link to: `/design`, and the sign-in screen, which has no address of its own (`viewAddress`). */
+export const UNLISTED_VIEWS = ["/design", "/signin"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {
@@ -398,7 +555,7 @@ export function checkedPaths(nav: readonly string[]): string[] {
 async function views(browser: Browser): Promise<string[]> {
   const { context, page } = await open(browser, "light", 1280);
   try {
-    await context.route(`${ORIGIN}/**`, (route) => answer(route, "/now (reading the views)"));
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, "/now", "/now (reading the views)"));
     await page.goto(`${ORIGIN}/now`, { waitUntil: "networkidle" });
     const hrefs = await page.locator('nav[aria-label="Views"] a').evaluateAll((links) => links.map((a) => a.getAttribute("href") ?? ""));
     return hrefs.filter((h) => h.startsWith("/"));
@@ -474,6 +631,11 @@ async function main(): Promise<number> {
         console.error(l);
       }
       console.log(`header /now ${theme} 1280: ${lines.length === 0 ? "ok" : `${lines.length} failed`}`);
+    }
+
+    for (const l of await lookProblems(browser)) {
+      problems.push(l);
+      console.error(l);
     }
 
     if (compared) {

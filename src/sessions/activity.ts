@@ -113,8 +113,10 @@ export interface SessionActivity {
   readonly since: number;
   /** The prompt's text or the question, when there is one. */
   readonly detail?: string;
+  /** For `waiting-manager`: when the turn that asked ended, as epoch milliseconds. Unset while it may still run. */
+  readonly turnEndedAt?: number;
   /**
-   * For `idle`: background shells the session started that have not ended.
+   * For `idle` and `waiting-manager`: background shells the session started that have not ended.
    * The runtime resumes the turn when each ends, so the session is waiting, not idle.
    */
   readonly background?: number;
@@ -345,8 +347,11 @@ export function deriveActivity(input: DeriveInput): SessionActivity {
       }
       case "ask":
         return { state: "waiting-input", since: recordAt, ...detail };
-      case "worker-ask":
-        return { state: "waiting-manager", since: Date.parse(record.askedAt ?? record.at), ...detail };
+      case "worker-ask": {
+        const askedAt = Date.parse(record.askedAt ?? record.at);
+        // The question is recorded in the middle of a turn; the Stop hook then writes the record again with its own time.
+        return { state: "waiting-manager", since: askedAt, ...detail, ...(recordAt > askedAt ? { turnEndedAt: recordAt } : {}) };
+      }
       case "stop":
       case "session-end":
         return { state: "idle", since: recordAt };

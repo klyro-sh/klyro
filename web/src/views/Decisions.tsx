@@ -3,9 +3,11 @@ import type { DecisionsResponse, DecisionViewJson } from "../../../src/web/share
 import { useActions } from "../action-dialog";
 import { api } from "../api";
 import { Badge, Button, Checkbox, EmptyState, ErrorState, LoadingState, TextField } from "../components";
-import { createPasskey, signWithPasskey } from "../passkey";
+import { useIdentity } from "../identity";
+import { registerPasskey, signWithPasskey } from "../passkey";
 import { RelatedBar } from "../related";
 import { usePoll } from "../usePoll";
+import { PasskeyNotice } from "./PasskeyNotice";
 import "./decisions.css";
 
 interface Status {
@@ -26,6 +28,7 @@ function decisions(n: number): string {
 }
 
 export function Decisions() {
+  const signIn = useIdentity().view?.signIn === true;
   const [all, setAll] = useState(false);
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
@@ -129,11 +132,10 @@ export function Decisions() {
     }
   };
 
-  const registerPasskey = async () => {
+  const register = async () => {
     try {
       // Over Tailscale a passkey is registered with a one-time code from the local Settings page.
-      const options = await api("/api/passkey/options", data?.remote === true ? { code } : {});
-      await api("/api/passkey/register", { response: await createPasskey(options) });
+      await registerPasskey(data?.remote === true ? { code } : {});
       setStatus({ text: "Passkey registered.", error: false });
       await polled.reload();
     } catch (e) {
@@ -186,17 +188,22 @@ export function Decisions() {
       <p className={status?.error ? "status error" : "status"} role="status" aria-live="polite">
         {status?.text ?? ""}
       </p>
-      {data !== undefined && !data.passkey && data.remote !== true && (
-        <div className="notice">
-          No passkey yet. Answers to risky decisions need one.{" "}
-          <Button onClick={() => void registerPasskey()}>Register a passkey</Button>
-        </div>
-      )}
+      {data !== undefined &&
+        !data.passkey &&
+        data.remote !== true &&
+        (signIn ? (
+          <PasskeyNotice linkToAccess />
+        ) : (
+          <div className="notice">
+            No passkey yet. Answers to risky decisions need one.{" "}
+            <Button onClick={() => void register()}>Register a passkey</Button>
+          </div>
+        ))}
       {data !== undefined && !data.passkey && data.remote === true && (
         <div className="notice decision-enroll">
           <p>To sign answers from this device, generate a code on Klyro's local Settings page and enter it here.</p>
           <TextField label="Enrollment code" placeholder="ABCDE-FGHJK" value={code} onChange={(e) => setCode(e.target.value)} />
-          <Button disabled={code.trim() === ""} onClick={() => void registerPasskey()}>
+          <Button disabled={code.trim() === ""} onClick={() => void register()}>
             Register a passkey
           </Button>
         </div>

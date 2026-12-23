@@ -2,7 +2,7 @@ import { z } from "zod";
 import { type ChangeRef, formatChangeRef, formatTicketRef, type TicketRef } from "../refs.js";
 import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
-import { type GqlRollup, ROLLUP_CONTEXTS_FIELDS, rollupChecks } from "./rollup.js";
+import { type GqlRollup, ROLLUP_CONTEXTS_FIELDS, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
 import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeMaybeMadeError } from "../codehost/codehost.js";
@@ -41,8 +41,12 @@ query KlyroPullDetails($owner: String!, $repo: String!, $number: Int!, $withChec
           nodes { app { databaseId } checkRuns(first: ${CHECK_RUNS_PER_SUITE}, filterBy: {checkType: LATEST}) { totalCount nodes { databaseId name status conclusion } } }
         } } } }
       closingIssuesReferences(first: 1) { totalCount }
-      latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { id submittedAt state author { __typename login } commit { oid } } }
+      latestOpinionatedReviews(first: 100, writersOnly: true) { pageInfo { hasNextPage } nodes { id submittedAt state author { __typename login } commit { oid } } }
       reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { author { __typename login } } } } }
+      timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT, REVIEW_DISMISSED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, REOPENED_EVENT]) { nodes {
+        ... on ReadyForReviewEvent { createdAt } ... on ReviewDismissedEvent { createdAt } ... on HeadRefForcePushedEvent { createdAt }
+        ... on BaseRefChangedEvent { createdAt } ... on AutomaticBaseChangeSucceededEvent { createdAt } ... on ReopenedEvent { createdAt }
+      } }
     }
   }
 }`;
@@ -73,6 +77,7 @@ interface GqlPull {
   };
   closingIssuesReferences: { totalCount: number } | null;
   latestOpinionatedReviews: {
+    pageInfo?: { hasNextPage?: boolean | null } | null;
     nodes: Array<{
       id?: string | null;
       submittedAt?: string | null;
@@ -88,6 +93,8 @@ interface GqlPull {
       comments: { nodes: Array<{ author: { __typename?: string; login: string } | null } | null> | null } | null;
     } | null> | null;
   } | null;
+  /** The newest event that can make a pull request ready while its checks and reviews stay as old as they were. */
+  timelineItems?: { nodes: Array<{ createdAt?: string | null } | null> | null } | null;
 }
 
 interface GqlCheckSuite {
@@ -205,6 +212,7 @@ function toPull(node: GqlPull): LinkedPull {
   // Checks on another commit than the head say nothing about the head.
   // A cancelled run another run took over does not fail the head (src/github/rollup.ts).
   const rollup = head?.oid === node.headRefOid ? head.statusCheckRollup : undefined;
+  const changedAt = head?.oid === node.headRefOid ? lastChange(node, rollup, reviews) : undefined;
   const checks = head?.oid === node.headRefOid ? rollupChecks(rollup, botReviewTimesAt(reviews, node.headRefOid)) : "pending";
   return {
     ...toListed(node),
@@ -232,7 +240,23 @@ function toPull(node: GqlPull): LinkedPull {
     checkRunsTruncated: head?.oid === node.headRefOid && truncated(head.checkSuites),
     ...(lastChangesReview !== undefined ? { lastChangesReview } : {}),
     ...(reviewThreads.length > 0 ? { reviewThreads } : {}),
+    ...(changedAt !== undefined ? { changedAt } : {}),
   };
+}
+
+/** `LinkedPull.changedAt`: undefined when any of the times it rests on was not read. */
+function lastChange(node: GqlPull, rollup: GqlRollup | null | undefined, reviews: readonly GqlReview[]): number | undefined {
+  if (node.latestOpinionatedReviews?.pageInfo?.hasNextPage !== false) return undefined;
+  const events = node.timelineItems?.nodes;
+  if (events === undefined || events === null) return undefined;
+  const checked = newestCheckTime(rollup);
+  // No review leaves the time not known: a PR ready to merge has an approval.
+  const reviewed = newestEpoch(reviews.map((r) => r?.submittedAt));
+  if (checked === undefined || reviewed === undefined) return undefined;
+  // No event is an answer: most PRs never had one of these.
+  if (events.length === 0) return Math.max(checked, reviewed);
+  const event = newestEpoch(events.map((e) => e?.createdAt));
+  return event === undefined ? undefined : Math.max(checked, reviewed, event);
 }
 
 /** Whether GitHub counts more suites, or more runs in a suite read, than it returned. */
@@ -552,7 +576,8 @@ query KlyroWaitReview($owner: String!, $repo: String!, $number: Int!) {
       state headRefOid reviewDecision
       author { login }
       commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
-      reviews(last: 50) { nodes { id state author { login } commit { oid } } }
+      reviews(last: 50) { nodes { id state submittedAt author { login } commit { oid } } }
+      comments(last: 50) { nodes { createdAt author { login } } }
     }
   }
 }`;
@@ -565,18 +590,23 @@ interface GqlWait {
       reviewDecision: string | null;
       author: { login: string } | null;
       commits: { nodes: Array<{ commit: { oid: string; statusCheckRollup: { state: string } | null } } | null> | null };
-      reviews: { nodes: Array<{ id: string; state: string; author: { login: string } | null; commit: { oid: string } | null } | null> | null };
+      reviews: { nodes: Array<{ id: string; state: string; submittedAt?: string | null; author: { login: string } | null; commit: { oid: string } | null } | null> | null };
+      comments: { nodes: Array<{ createdAt: string; author: { login: string } | null } | null> | null };
     } | null;
   } | null;
 }
 
-/** One read of the PR: its head, decision, head checks and reviews by anyone but its author. */
+/** One read of the PR: its head, decision, head checks, reviews by anyone but its author, and when its author last commented. */
 export async function readReviewSnapshot(client: GitHubClient, pr: ChangeRef): Promise<ReviewSnapshot> {
   const data = await client.graphql<GqlWait>(REVIEW_QUERY, { ...githubParts(pr) });
   const pull = data.repository?.pullRequest;
   if (pull === null || pull === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pr)}`);
   const author = (pull.author?.login ?? "").toLowerCase();
   const head = pull.commits.nodes?.at(-1)?.commit;
+  // A PR or a comment without an author matches nobody.
+  const authorCommentedAt = newestTime(
+    (pull.comments.nodes ?? []).filter((c) => author !== "" && c?.author?.login.toLowerCase() === author).map((c) => c?.createdAt),
+  );
   return {
     state: pull.state === "MERGED" ? "merged" : pull.state === "CLOSED" ? "closed" : "open",
     headSha: pull.headRefOid,
@@ -585,8 +615,22 @@ export async function readReviewSnapshot(client: GitHubClient, pr: ChangeRef): P
     checks: head?.oid === pull.headRefOid ? headChecks(head.statusCheckRollup?.state) : "pending",
     reviews: (pull.reviews.nodes ?? [])
       .filter((r): r is NonNullable<typeof r> => r !== null && r.author !== null && r.author.login.toLowerCase() !== author)
-      .map((r) => ({ id: r.id, state: r.state, author: r.author?.login ?? "", commit: r.commit?.oid ?? "" })),
+      .map((r) => {
+        const submittedAt = newestTime([r.submittedAt]);
+        return { id: r.id, state: r.state, author: r.author?.login ?? "", commit: r.commit?.oid ?? "", ...(submittedAt !== undefined ? { submittedAt } : {}) };
+      }),
+    ...(authorCommentedAt !== undefined ? { authorCommentedAt } : {}),
   };
+}
+
+/** The newest of these times; one that is missing or does not parse is ignored. */
+function newestTime(times: ReadonlyArray<string | null | undefined>): string | undefined {
+  let newest: string | undefined;
+  for (const time of times) {
+    if (typeof time !== "string" || Number.isNaN(Date.parse(time))) continue;
+    if (newest === undefined || Date.parse(time) > Date.parse(newest)) newest = time;
+  }
+  return newest;
 }
 
 function headChecks(state: string | undefined): HeadChecks {

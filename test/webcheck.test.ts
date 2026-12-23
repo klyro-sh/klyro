@@ -5,6 +5,7 @@
  * The browser checks themselves are proven by the run's own self-test.
  */
 import { describe, expect, it } from "vitest";
+import { SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING } from "../src/web/shared-admin.js";
 
 interface Failure {
   readonly path: string;
@@ -25,11 +26,15 @@ interface CheckModule {
   staleKnownIssues(known: readonly KnownIssue[], matched: ReadonlySet<KnownIssue>): string[];
   checkedPaths(nav: readonly string[]): string[];
   readonly UNLISTED_VIEWS: readonly string[];
+  viewAddress(view: string): string;
+  apiAnswer(view: string, method: string, path: string): { status: number; body?: unknown; error?: string };
+  sizeProblems(controls: ReadonlyArray<{ kind: string; selector: string; height: number }>, token: string): Array<{ selector: string; detail: string }>;
 }
 
 // check.ts imports its siblings with .ts suffixes for Node's type stripping, which
 // the root tsconfig does not allow, so it is loaded the way build.ts loads its helpers.
 const check = (await import("../web/e2e/check" + ".ts")) as CheckModule;
+const { FIXTURES } = (await import("../web/e2e/fixtures" + ".ts")) as { FIXTURES: Readonly<Record<string, unknown>> };
 
 const failure = (over: Partial<Failure> = {}): Failure => ({
   path: "/now",
@@ -80,12 +85,74 @@ describe("webcheck's known issues", () => {
 });
 
 describe("webcheck's paths", () => {
-  it("checks /design, which the header does not link to", () => {
-    expect(check.UNLISTED_VIEWS).toEqual(["/design"]);
+  it("checks /design and /signin, which the header does not link to", () => {
+    expect(check.UNLISTED_VIEWS).toEqual(["/design", "/signin"]);
   });
 
   it("adds each unlisted view after the header's views, once", () => {
-    expect(check.checkedPaths(["/now", "/decisions"])).toEqual(["/now", "/decisions", "/design"]);
-    expect(check.checkedPaths(["/now", "/design"])).toEqual(["/now", "/design"]);
+    expect(check.checkedPaths(["/now", "/decisions"])).toEqual(["/now", "/decisions", "/design", "/signin"]);
+    expect(check.checkedPaths(["/now", "/design"])).toEqual(["/now", "/design", "/signin"]);
+  });
+
+  it("opens /now for /signin, and every other view at its own name", () => {
+    expect(check.viewAddress("/signin")).toBe("/now");
+    for (const view of ["/now", "/decisions", "/sessions", "/settings", "/design", "/__webcheck/broken", "/constructor"]) expect(check.viewAddress(view)).toBe(view);
+  });
+});
+
+describe("webcheck's API answers", () => {
+  it("answers every shared fixture on a view with no fixtures of its own", () => {
+    for (const view of ["/now", "/design"]) {
+      for (const [path, body] of Object.entries(FIXTURES)) expect(check.apiAnswer(view, "GET", path), path).toEqual({ status: 200, body });
+    }
+    expect(FIXTURES["/api/identity"]).toMatchObject({ signIn: false });
+  });
+
+  it("answers only /api/identity on /signin: signed out, no passkey, with the server's own texts", () => {
+    expect(check.apiAnswer("/signin", "GET", "/api/identity")).toEqual({
+      status: 200,
+      body: { signIn: true, signedIn: false, passkey: false, recovery: SIGN_IN_RECOVERY, warning: SIGN_IN_REMOTE_WARNING },
+    });
+    for (const path of Object.keys(FIXTURES).filter((p) => p !== "/api/identity")) {
+      const { status, error } = check.apiAnswer("/signin", "GET", path);
+      expect(status, path).toBe(404);
+      expect(error, path).toContain(`no fixture for GET ${path}`);
+    }
+  });
+
+  it("answers the event stream with 204, but fails the run for it on /signin", () => {
+    expect(check.apiAnswer("/now", "GET", "/api/events")).toEqual({ status: 204 });
+    expect(check.apiAnswer("/design", "GET", "/api/events")).toEqual({ status: 204 });
+    expect(check.apiAnswer("/signin", "GET", "/api/events")).toMatchObject({ status: 404, error: expect.stringContaining("no fixture for GET /api/events") });
+  });
+
+  it("fails the run for a path no table has, and for any request that is not a GET", () => {
+    for (const view of ["/now", "/signin"]) {
+      expect(check.apiAnswer(view, "GET", "/api/nope")).toMatchObject({ status: 404, error: expect.stringContaining("no fixture for GET /api/nope") });
+      expect(check.apiAnswer(view, "POST", "/api/identity")).toMatchObject({ status: 405, error: "unexpected POST /api/identity" });
+    }
+  });
+});
+
+describe("webcheck's control heights", () => {
+  const control = (kind: string, height: number) => ({ kind, selector: `.${kind}`, height });
+
+  it("wants buttons and fields as high as the page's --control-height", () => {
+    const controls = [control("button", 40), control("field", 46), control("field", 39.9)];
+    expect(check.sizeProblems(controls, "40px")).toEqual([{ selector: ".field", detail: "field is 39.9px high, under 40px" }]);
+    expect(check.sizeProblems(controls, "46px").map((p) => p.detail)).toEqual(["button is 40px high, under 46px", "field is 39.9px high, under 46px"]);
+  });
+
+  it("fails a page whose --control-height is missing or no height in px", () => {
+    for (const token of ["", "0px", "2.5rem", "40"]) {
+      expect(check.sizeProblems([control("button", 40)], token)).toEqual([{ selector: ":root", detail: `--control-height is "${token}", not a height in px` }]);
+    }
+  });
+
+  it("keeps every other control within 2px of its height before", () => {
+    const kept = [control("small-button", 27.25), control("icon-button", 22.5), control("icon-button-sm", 18.75), control("toggle", 19.58), control("checkbox", 13), control("radio", 13)];
+    expect(check.sizeProblems(kept, "46px")).toEqual([]);
+    const grown = kept.map((c) => ({ ...c, height: 46 }));
+    expect(check.sizeProblems(grown, "46px")).toHaveLength(kept.length);
   });
 });

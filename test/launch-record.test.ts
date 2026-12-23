@@ -115,6 +115,28 @@ describe("launch.json", () => {
     expect((await readRecord(stateDir, M1)).sandbox).toBe(false);
   });
 
+  it("gives a manager, and no other role, the config and state folders, and a restore accepts that", async () => {
+    const configDir = await tempDir();
+    const { svc, tmux, stateDir } = await service({}, { roles: { configDir, bin: "/opt/klyro/dist/bin.js" } });
+    const manager = await svc.startManager(track);
+    await svc.startWorker(ticket, { prompt: "go", track });
+    await svc.startTriage("triage now");
+    const folders = { KLYRO_CONFIG_DIR: configDir, KLYRO_STATE_DIR: stateDir };
+    const record = await readRecord(stateDir, M1);
+    expect(record.env).toMatchObject(folders);
+    expect(tmux.sessions.get(M1)?.options.env).toEqual(record.env);
+    expect(checkLaunchRecord(record, manager.record, await svc.launchCurrent(manager.record))).toEqual({ ok: true });
+    for (const name of [W, TRIAGE_SESSION]) {
+      for (const env of [(await readRecord(stateDir, name)).env, tmux.sessions.get(name)?.options.env]) {
+        for (const key of Object.keys(folders)) expect(env, name).not.toHaveProperty(key);
+      }
+    }
+    // Without the owner's config folder a manager gets neither.
+    const plain = await service();
+    await plain.svc.startManager(track);
+    for (const key of Object.keys(folders)) expect((await readRecord(plain.stateDir, M1)).env).not.toHaveProperty(key);
+  });
+
   it("records the command before the keep-awake wrapper", async () => {
     const { svc, tmux, stateDir } = await service({}, { keepAwake: (argv) => ["/usr/bin/caffeinate", "-i", ...argv] });
     await svc.startWorker(ticket, { prompt: "go" });
@@ -302,6 +324,7 @@ describe("checkLaunchRecord on real starts", () => {
 
 describe("checkLaunchRecord", () => {
   const stateDir = "/nonexistent/klyro-state";
+  const configDir = "/nonexistent/klyro-config";
   /** The role's runtime now, which reads the record's argv. */
   const parser = resolveRuntime(parseConfig({}), "claude-code");
   const settingsSha = "a".repeat(64);
@@ -344,6 +367,7 @@ describe("checkLaunchRecord", () => {
       effort: "high",
       appendSystemPrompt: "-- the owner's additions",
       stateDir,
+      configDir,
     };
     return { record, registryRecord, current };
   }
@@ -361,7 +385,7 @@ describe("checkLaunchRecord", () => {
     };
     const current: Mutable<LaunchCurrent> = {
       runtime: "claude-code", parser, command: "claude", options: { permissionMode: null }, sandbox: false, settingsSha256: settingsSha, settingsFileSha256: settingsSha,
-      shippedPluginDir: null, pluginDir: null, node: null, model: null, effort: null, appendSystemPrompt: null, stateDir,
+      shippedPluginDir: null, pluginDir: null, node: null, model: null, effort: null, appendSystemPrompt: null, stateDir, configDir,
     };
     return { record, registryRecord, current };
   }
@@ -379,6 +403,26 @@ describe("checkLaunchRecord", () => {
   it("accepts the records the fixtures describe", () => {
     expect(run(worker())).toEqual({ ok: true });
     expect(run(manager())).toEqual({ ok: true });
+  });
+
+  it("accepts a manager's record with both current folders or with neither, and no other set of them", () => {
+    const withFolders = (c: Case, folders: Record<string, string>) => {
+      Object.assign(c.record.env, folders);
+      return run(c);
+    };
+    const both = { KLYRO_CONFIG_DIR: configDir, KLYRO_STATE_DIR: stateDir };
+    expect(withFolders(manager(), both)).toEqual({ ok: true });
+    expect(withFolders(manager(), {})).toEqual({ ok: true });
+    for (const folders of [{ KLYRO_CONFIG_DIR: configDir }, { KLYRO_STATE_DIR: stateDir }, { ...both, KLYRO_CONFIG_DIR: "/tmp/other" }, { ...both, KLYRO_STATE_DIR: "/tmp/other" }]) {
+      expect(withFolders(manager(), folders), JSON.stringify(folders)).toEqual(refusal(LAUNCH_MISMATCH));
+    }
+    for (const folders of [both, { KLYRO_CONFIG_DIR: configDir }, { KLYRO_STATE_DIR: stateDir }]) {
+      expect(withFolders(worker(), folders), JSON.stringify(folders)).toEqual(refusal(LAUNCH_MISMATCH));
+    }
+    // A service that passes no folders accepts none.
+    const none = manager();
+    none.current.configDir = null;
+    expect(withFolders(none, both)).toEqual(refusal(LAUNCH_MISMATCH));
   });
 
   it("reads a record without a runtime as claude-code", () => {

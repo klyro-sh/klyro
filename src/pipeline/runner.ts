@@ -3,7 +3,8 @@ import type { Clock } from "../clock.js";
 import { configSchema } from "../config.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { LockTimeoutError, withLock } from "../lock.js";
-import type { SessionService, SessionState } from "../sessions/service.js";
+import type { SessionService } from "../sessions/service.js";
+import { asleepClause, liveWorkers, workerSlots } from "../sessions/slots.js";
 import { createHash } from "node:crypto";
 import { BriefError, parseBrief } from "../tickets/brief.js";
 import { isStartable, type Ticket, whyNotStartable } from "../tickets/model.js";
@@ -19,9 +20,6 @@ import { safeText } from "../text.js";
 import { isUrgent, urgentFirst } from "../tracker/marks.js";
 import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce } from "../github/budget-guard.js";
-
-/** States in which a worker holds a working slot (as SessionService counts them). */
-const LIVE: ReadonlySet<SessionState> = new Set(["running", "needs-trust", "needs-attention"]);
 
 export interface RunnerDeps {
   readonly tracks: Pick<TrackService, "read" | "setStatus" | "readBrief">;
@@ -55,7 +53,10 @@ interface ReadTicket {
 export interface Peek {
   readonly candidates: Candidate[];
   readonly notes: string[];
+  /** The working slots taken, without the sleeping workers. */
   readonly working: number;
+  /** Sleeping workers, which take no slot, when there are any. */
+  readonly asleep?: number;
   readonly unreviewed: Unreviewed[];
   readonly held: Held[];
 }
@@ -196,7 +197,7 @@ function stalledWorker(other: TicketRef, stalls: readonly StallEntry[], now: num
 export type RunnerOutcome =
   | { readonly kind: "busy" }
   /** `notes` only when the waits check, which runs with every slot full too, failed. */
-  | { readonly kind: "full"; readonly working: number; readonly limit: number; readonly notes?: readonly string[] }
+  | { readonly kind: "full"; readonly working: number; readonly limit: number; /** Sleeping workers, not counted in `working`. */ readonly asleep?: number; readonly notes?: readonly string[] }
   | { readonly kind: "nothing"; readonly notes: readonly string[] }
   | { readonly kind: "ran"; readonly claimed: readonly TicketRef[]; readonly failed: readonly string[]; readonly notes: readonly string[] }
   /** The owner's GitHub budget is below the guard's share until `reset` (epoch seconds): the run read nothing. */
@@ -216,12 +217,17 @@ export class PipelineRunner {
    * claimed from a cached copy.
    */
   async peek(options: { overlaps: boolean }): Promise<Peek> {
-    const { candidates, notes, working, unreviewed, held } = await this.peekWith(await this.liveWorkers(), options);
-    return { candidates, notes, working, unreviewed, held };
+    const { candidates, notes, working, asleep, unreviewed, held } = await this.peekWith(await this.liveWorkers(), options);
+    return { candidates, notes, working, ...(asleep !== undefined ? { asleep } : {}), unreviewed, held };
   }
 
   private async liveWorkers() {
-    return (await this.deps.sessions.list()).filter((v) => v.record.role === "worker" && LIVE.has(v.state));
+    return liveWorkers(await this.deps.sessions.list());
+  }
+
+  /** The working slots taken, as `SessionService` counts them when it starts a worker. */
+  private slots(live: Awaited<ReturnType<PipelineRunner["liveWorkers"]>>) {
+    return workerSlots(live, this.deps.config.maxWorkingSessions, this.deps.clock.now());
   }
 
   /**
@@ -341,7 +347,8 @@ export class PipelineRunner {
     }
     // Working slots go to urgent tickets first, also when a track's own urgent ticket is held and it offers another.
     candidates.sort((a, b) => Number(isUrgent(b.ticket)) - Number(isUrgent(a.ticket)));
-    return { candidates, notes: allNotes.flat(), working: live.length, unreviewed, held, tickets: read };
+    const slots = this.slots(live);
+    return { candidates, notes: allNotes.flat(), working: slots.taken, ...(slots.asleep > 0 ? { asleep: slots.asleep } : {}), unreviewed, held, tickets: read };
   }
 
   /**
@@ -378,10 +385,11 @@ export class PipelineRunner {
 
   private async claimTicketLocked(ref: TicketRef): Promise<{ track: TicketRef; ticket: TicketRef; session: string; notes: string[] }> {
     const name = formatTicketRef(ref);
-    const live = (await this.deps.sessions.list()).filter((v) => v.record.role === "worker" && LIVE.has(v.state));
+    const live = await this.liveWorkers();
     if (live.some((v) => sameTicket(parseTicketRef(v.record.ref), ref))) throw new Refusal(`${name} already has a running worker`);
     const limit = this.deps.config.maxWorkingSessions;
-    if (live.length >= limit) throw new Refusal(`${live.length} workers are running, the limit (${limit}); stop one or raise the limit`);
+    const { taken, asleep } = this.slots(live);
+    if (taken >= limit) throw new Refusal(`${taken} workers are running, the limit (${limit})${asleepClause(asleep)}; stop one or raise the limit`);
     // Another track that cannot be read does not keep this ticket from starting.
     const unread: string[] = [];
     for (const entry of await this.deps.registry.list()) {
@@ -452,18 +460,24 @@ export class PipelineRunner {
     }
     const limit = this.deps.config.maxWorkingSessions;
     const live = await this.liveWorkers();
-    const overlaps = live.length < limit;
-    const { candidates, notes, working, unreviewed, held, tickets } = await this.peekWith(live, { overlaps });
+    const { taken, asleep } = this.slots(live);
+    const overlaps = taken < limit;
+    const { candidates, notes, unreviewed, held, tickets } = await this.peekWith(live, { overlaps });
     await this.tellUnreviewed(unreviewed);
     const holds = held.filter((h) => h.kind === "flight");
     await this.tellOverlaps(holds);
     const waitNotes = await this.checkWaits(holds, overlaps, tickets);
     notes.push(...waitNotes);
-    if (working >= limit) return { kind: "full", working, limit, ...(waitNotes.length > 0 ? { notes: waitNotes } : {}) };
+    if (taken >= limit) return { kind: "full", working: taken, limit, ...(asleep > 0 ? { asleep } : {}), ...(waitNotes.length > 0 ? { notes: waitNotes } : {}) };
     if (candidates.length === 0) return { kind: "nothing", notes };
     const claimed: TicketRef[] = [];
     const failed: string[] = [];
-    for (const candidate of candidates.slice(0, limit - working)) {
+    for (const candidate of candidates.slice(0, limit - taken)) {
+      // A sleeping worker that woke takes its slot again: stop before a claim that starting the worker would refuse.
+      if (this.slots(await this.liveWorkers()).taken >= limit) {
+        notes.push("the working slots filled up during this run; the next run claims the rest");
+        break;
+      }
       const result = await this.claim(candidate, notes);
       if ("session" in result) claimed.push(candidate.ticket.ref);
       else failed.push(`${formatTicketRef(candidate.ticket.ref)}: ${result.failed}`);

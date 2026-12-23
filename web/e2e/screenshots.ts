@@ -18,9 +18,9 @@ export type Theme = (typeof THEMES)[number];
 
 /**
  * The views shot and compared: every view webcheck checks, the header's in nav
- * order and then /design. check.ts fails a run in which a checked view is not here.
+ * order and then /design and /signin. check.ts fails a run in which a checked view is not here.
  */
-export const SHOT_PATHS = ["/now", "/decisions", "/sessions", "/shipped", "/settings", "/updates", "/health", "/improve", "/memory", "/design"] as const;
+export const SHOT_PATHS = ["/now", "/decisions", "/sessions", "/shipped", "/settings", "/updates", "/health", "/improve", "/memory", "/design", "/signin"] as const;
 
 /** The viewport height of every webcheck page, and the height of every shot not in FULL_PAGE_SHOTS. */
 export const VIEWPORT_HEIGHT = 900;

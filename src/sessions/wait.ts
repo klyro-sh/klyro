@@ -8,13 +8,13 @@ import { sessionDir } from "./activity.js";
 
 /**
  * What a worker waits on when it ends its turn, as `klyro worker waiting`
- * records it: its PR's checks, its review, or a compaction. Klyro then types
- * one fixed line into the session when that thing happens (the clerk for ci
- * and review, `klyro session resume-wait` for compact). Hooks keep the file:
+ * records it: its PR's checks, its review, a compaction, or another ticket. Klyro then
+ * types one fixed line into the session when that thing happens (the clerk for
+ * ci, review and ticket, `klyro session resume-wait` for compact). Hooks keep the file:
  * the Stop hook marks the turn end that it covers, and a typed prompt other
  * than `/compact` deletes it, so a wait is answered once.
  */
-export const WAIT_KINDS = ["ci", "review", "compact"] as const;
+export const WAIT_KINDS = ["ci", "review", "compact", "ticket"] as const;
 export type WaitKind = (typeof WAIT_KINDS)[number];
 
 const waitSchema = z.strictObject({
@@ -24,6 +24,8 @@ const waitSchema = z.strictObject({
   at: z.number(),
   /** For ci and review: the worktree's commit when it was recorded. */
   head: z.string().regex(/^[0-9a-f]{40}$/).optional(),
+  /** For ticket: the ticket whose end it waits for, as `owner/repo#n`. */
+  ticket: z.string().min(1).max(200).optional(),
   /** The first turn end after it was recorded. */
   stoppedAt: z.number().optional(),
   /** A `/compact` prompt began the turn the next Stop ends; that Stop keeps the wait. */
@@ -32,7 +34,7 @@ const waitSchema = z.strictObject({
   compactedAt: z.number().optional(),
   /** When Klyro sent the carry-on line; it is sent once. */
   sentAt: z.number().optional(),
-});
+}).refine((wait) => (wait.on === "ticket") === (wait.ticket !== undefined), "only a ticket wait names a ticket, and always does");
 export type Wait = z.infer<typeof waitSchema>;
 
 /** How long a hook or the clerk waits for another holder of the lock: short, since the prompt hook runs on every prompt. */
@@ -94,7 +96,7 @@ export async function updateWait(stateDir: string, session: string, change: (wai
 }
 
 /** Records a new wait, replacing any earlier one. */
-export async function recordWait(stateDir: string, session: string, wait: { on: WaitKind; at: number; head?: string }, lock: LockOptions = waitLock()): Promise<Wait> {
+export async function recordWait(stateDir: string, session: string, wait: { on: WaitKind; at: number; head?: string; ticket?: string }, lock: LockOptions = waitLock()): Promise<Wait> {
   const file = waitFile(stateDir, session);
   const record = waitSchema.parse({ version: 1, ...wait });
   await withLock(`${file}.lock`, lock, () => writeFileAtomic(file, `${JSON.stringify(record)}\n`));
@@ -109,7 +111,7 @@ export async function deleteWait(stateDir: string, session: string, lock: LockOp
 
 /**
  * The Stop hook's rule. A wait covers the first turn end after it is
- * recorded: it gets `stoppedAt`. A ci or review wait already stopped is from
+ * recorded: it gets `stoppedAt`. A ci, review or ticket wait already stopped is from
  * an earlier turn and is deleted, unless a `/compact` prompt began this turn.
  * A stopped compact wait stays until its line is sent, since a compaction may
  * run hooks of its own.
@@ -142,11 +144,21 @@ export function reviewLine(pr: string): string {
   return `Klyro: ${pr} has a review that asks for changes. Carry on with your ticket's next step.`;
 }
 
+/** The line the clerk types once the ticket a ticket wait names is done or closed. */
+export function ticketDoneLine(ticket: string): string {
+  return `Klyro: ${ticket}, which you waited for, is done or closed. Carry on with your ticket's next step.`;
+}
+
+/** What a ticket wait still waits for, or undefined for any other wait. It counts from when it is recorded, so two workers never wait on each other. */
+export function waitedTicket(wait: Wait | undefined): string | undefined {
+  return wait?.on === "ticket" && wait.sentAt === undefined ? wait.ticket : undefined;
+}
+
 /** The nudge the clerk types into a worker idle with no recorded wait. */
 export function nudgeLine(minutes: number, ticket: string, status: string): string {
   return (
     `Klyro: you have been idle for ${minutes} minutes while ${ticket} is ${status}. Carry on with your ticket's next step. ` +
-    "If you wait on something, record it with `klyro worker waiting ci|review|compact` before you end your turn; if you are stuck, ask with `klyro worker ask`."
+    "If you wait on something, record it with `klyro worker waiting ci|review|compact|ticket <ref>` before you end your turn; if you are stuck, ask with `klyro worker ask`."
   );
 }
 

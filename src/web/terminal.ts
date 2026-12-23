@@ -10,7 +10,7 @@ import { ControlAttachment, type ControlSpawn, spawnControl } from "../sessions/
 import { sessionEnv, TMUX_SOCKET } from "../sessions/tmux.js";
 import { apiPath, matchRoute } from "./api.js";
 import { terminalSizeMessage } from "./schemas-terminal.js";
-import { HttpError, refuseUpgrade } from "./server.js";
+import { HttpError, refuseUpgrade, surviveReset } from "./server.js";
 import { type SessionScreen, TERMINAL_CLOSE } from "./shared.js";
 
 /** A binary message (keys typed in the browser) larger than this closes the socket; the page sends at most 64 KiB at once. */
@@ -251,13 +251,6 @@ export class SessionTerminals {
     });
     if (first !== undefined) start(first);
   }
-}
-
-function ignoreError(): void {}
-
-/** Keeps a connection reset from ending the process while an upgrade waits, until the WebSocket takes the socket over. Called again, it still leaves one listener. */
-function surviveReset(socket: Duplex): void {
-  socket.off("error", ignoreError).on("error", ignoreError);
 }
 
 function toBuffer(data: RawData): Buffer {
