@@ -170,11 +170,11 @@ export class LinearTracker implements Tracker {
     return issueUpdate.issue;
   }
 
-  /** The id of the team label `name`, created when the team has none. */
-  private async label(name: string): Promise<string> {
+  /** The id of the team label `matches` accepts, `name` itself by default, created as `name` when the team has none. */
+  private async label(name: string, matches = (label: string): boolean => label === name): Promise<string> {
     const teamId = this.mapping().team;
     const { team } = await this.api(operations.labels, { id: teamId });
-    const found = team.labels.nodes.find((label) => label.name === name);
+    const found = team.labels.nodes.find((label) => matches(label.name));
     if (found) return found.id;
     if (team.labels.pageInfo.hasNextPage) {
       throw new Error(`The Linear team has more than ${TEAM_LABELS_PAGE} labels and ${name} is not among those read; add it to the issue in Linear`);
@@ -192,6 +192,17 @@ export class LinearTracker implements Tracker {
     const issue = await this.detail(ref);
     const label = issue.labels.nodes.find((label) => label.name === marks.track);
     if (label) await this.update(issue, { removedLabelIds: [label.id] });
+  }
+
+  async setUrgent(ref: TicketRef, on: boolean): Promise<void> {
+    const matches = (label: string): boolean => label.toLowerCase() === marks.urgent;
+    const issue = await this.detail(ref);
+    if (on) {
+      await this.update(issue, { addedLabelIds: [await this.label(marks.urgent, matches)] });
+      return;
+    }
+    const removedLabelIds = issue.labels.nodes.filter((label) => matches(label.name)).map((label) => label.id);
+    if (removedLabelIds.length > 0) await this.update(issue, { removedLabelIds });
   }
 
   async setStatus(ref: TicketRef, status: TicketStatus, options: SetStatusOptions = {}): Promise<void> {

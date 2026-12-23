@@ -43,6 +43,7 @@ export type ActionRequest =
   | { readonly kind: "session-peek"; readonly session: string; readonly lines: number }
   | { readonly kind: "ticket-status"; readonly issue: string; readonly status: string }
   | { readonly kind: "approve-merge"; readonly issue: string }
+  | { readonly kind: "ticket-priority"; readonly issue: string; readonly on: boolean }
   | { readonly kind: "decision-withdraw"; readonly id: string; readonly reason: string }
   | { readonly kind: "runner"; readonly peek: boolean }
   | { readonly kind: "clerk"; readonly dryRun: boolean }
@@ -77,6 +78,21 @@ export interface AwayView {
 export interface AwayResult {
   readonly command: string;
   readonly away: AwayView;
+}
+
+/** Why a prioritized ticket does not start yet, naming its open blockers and counting those Klyro cannot read; undefined when it has none. */
+export function blockersText(open: readonly string[], unread: number): string | undefined {
+  if (open.length === 0) return unread > 0 ? `It cannot start: it has ${unread} blocker(s) Klyro cannot read.` : undefined;
+  const more = unread > 0 ? ` It also has ${unread} blocker(s) Klyro cannot read.` : "";
+  return `It cannot start before ${open.join(", ")} close.${more}`;
+}
+
+/** What `klyro ticket priority` and the page say after a ticket's priority was set. */
+export function priorityText(issue: string, on: boolean, result: { readonly changed: boolean; readonly openBlockers: readonly string[]; readonly blockersUnread: number }): string {
+  if (!on) return result.changed ? `${issue} is no longer prioritized.` : `${issue} was not prioritized.`;
+  const said = result.changed ? `${issue} is prioritized.` : `${issue} was already prioritized.`;
+  const waits = blockersText(result.openBlockers, result.blockersUnread);
+  return waits === undefined ? said : `${said} ${waits}`;
 }
 
 /** The Sessions page's terminal for one session. */
@@ -118,6 +134,8 @@ export function actionCommand(request: ActionRequest): string {
         return ["ticket", "status", request.issue, request.status];
       case "approve-merge":
         return ["ticket", "approve-merge", request.issue];
+      case "ticket-priority":
+        return ["ticket", "priority", request.issue, request.on ? "on" : "off"];
       case "decision-withdraw":
         return ["decision", "withdraw", request.id, "--reason", request.reason];
       case "runner":

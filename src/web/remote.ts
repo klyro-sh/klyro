@@ -7,6 +7,7 @@ import { isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { assertionOf, type SignedAction, SignatureError, Signer } from "../decisions/passkey.js";
 import { EnrollmentError, type EnrollmentStore, type RemoteKeyStore } from "../decisions/remote-keys.js";
 import { serveOrigin } from "../remote/serve.js";
+import { formatTicketRef, parseTicketRef } from "../refs.js";
 import { checkAdditions } from "../roles.js";
 import { isTailnetAddress, type Peer } from "../remote/tailscale.js";
 import type { SettingsService } from "../settings.js";
@@ -18,8 +19,8 @@ import { addBrowser, liveToken, openRoute, recordRegisteredBrowser, type SignInP
 import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
 import { movedPage } from "./pages.js";
 import type { SessionTerminals } from "./terminal.js";
-import type { awayBody, withdrawBody } from "./schemas-actions.js";
-import type { AwayControl } from "./actions.js";
+import type { awayBody, ticketPriorityBody, withdrawBody } from "./schemas-actions.js";
+import type { AwayControl, TicketPriority } from "./actions.js";
 import { adminCommand, type ConfigView, REMOTE_SIGN_IN_RECOVERY } from "./shared-admin.js";
 import { actionCommand } from "./shared-actions.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
@@ -34,6 +35,8 @@ function signedWhat(action: SignedAction): string {
       return "an update";
     case "away":
       return "turning away mode on or off";
+    case "ticket-priority":
+      return "changing a ticket's priority";
     case "prompt":
       return "changing a role's prompt";
     case "admin":
@@ -78,6 +81,8 @@ export interface RemoteServerDeps {
   readonly listedConfig?: () => Promise<Pick<ConfigView, "fields">>;
   /** Away mode; absent, its routes answer 404. */
   readonly away?: AwayControl;
+  /** Sets a ticket's priority, the one ticket action served here without `full`; absent, its route answers 404. */
+  readonly priority?: TicketPriority;
   readonly clock: Clock;
   /** The loopback port tailscale serve proxies to (`remote.port`); 0 picks one (tests). */
   readonly port: number;
@@ -410,6 +415,14 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       await signer.verifyAction({ kind: "away", on }, requireAssertion({ assertion }, "turning away mode on or off"));
       return { command: actionCommand({ kind: "away", on }), away: await deps.away.set(on) };
     },
+    postTicketPriority: async ({ body }) => {
+      if (deps.priority === undefined) throw new HttpError(404, "not found");
+      const { issue, on, assertion } = body as z.infer<typeof ticketPriorityBody>;
+      const ref = parseTicketRef(issue);
+      // Before the tracker or the registry is read.
+      await signer.verifyAction({ kind: "ticket-priority", issue: formatTicketRef(ref), on }, requireAssertion({ assertion }, "changing a ticket's priority"));
+      return deps.priority(ref, on);
+    },
     postSignChallenge: async ({ body }) => {
       let { action } = body as z.infer<typeof signChallengeBody>;
       if (opened === undefined) {
@@ -423,6 +436,8 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       }
       // The text /roles/prompt checks the signature against: line ends changed and trimmed.
       if (action.kind === "prompt") action = { ...action, text: checkAdditions(action.text) };
+      // The ref /tickets/priority checks the signature against, also when the issue came as a URL.
+      if (action.kind === "ticket-priority") action = { ...action, issue: formatTicketRef(parseTicketRef(action.issue)) };
       await phoneMaySign(signer, action, signedWhat(action));
       return signer.actionOptions(action);
     },

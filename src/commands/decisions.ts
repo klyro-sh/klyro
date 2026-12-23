@@ -16,7 +16,7 @@ import { launchRecordSchema } from "../sessions/launch-record.js";
 import { launchRecordFile } from "../sessions/service.js";
 import { isClerkCloseQuestion, isClerkFindingQuestion, isTrustDecision, optionLabel } from "../decisions/model.js";
 import { startInboxServer, TRUST_ONLY_CLERK, withdraw } from "../web/server.js";
-import { awayControl, portalActions } from "../web/actions.js";
+import { awayControl, portalActions, ticketPriority } from "../web/actions.js";
 import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
@@ -213,13 +213,14 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const signIn = signInConfig(deps);
       const terminal = sessionTerminals(deps, { signInOn: () => signIn.signInOn(), log: print });
       const away = awayControl(deps);
+      const priority = ticketPriority(deps, views);
       const admin = createAdminService(deps, views, passkeys);
       const onAnswered = clerkAfterMergeAnswer(() => clerkOnce(deps, { dryRun: false }), print);
       const identity = identityStore(deps);
       const codes = identityCodes(deps);
       // Read before the server answers: a config.json deleted after this start cannot turn sign-in off.
       await signIn.signInOn();
-      const running = await startInboxServer({ inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, terminal, admin, identity, identityCodes: codes, signInConfig: signIn, log: print, onAnswered });
+      const running = await startInboxServer({ inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, admin, identity, identityCodes: codes, signInConfig: signIn, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
       // The remote settings and the serve record are read again on every tick, so
       // `klyro remote setup` and `klyro remote off` take effect within REBIND_EVERY_MS, with no restart.
@@ -245,6 +246,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
             feed,
             terminal,
             away,
+            priority,
             clock,
             port: Number(new URL(record.backend).port),
             host: record.host,

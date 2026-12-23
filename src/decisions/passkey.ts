@@ -331,11 +331,13 @@ export function needsEnrolledPasskey(what: string): string {
   return `${what} needs a passkey of this page, and none is registered; get a code from Settings > Access on the Mac, or with \`klyro remote enroll\` in a terminal there, and register one here`;
 }
 
-/** An action other than a decision answer that a device signs: a settings change, starting an update, away mode on or off, an admin action or, over Tailscale, a role's prompt. */
+/** An action other than a decision answer that a device signs: a settings change, starting an update, away mode on or off, a ticket's priority, an admin action or, over Tailscale, a role's prompt. */
 export type SignedAction =
   | { readonly kind: "settings"; readonly change: Readonly<Record<string, unknown>> }
   | { readonly kind: "update" }
   | { readonly kind: "away"; readonly on: boolean }
+  /** A ticket put ahead of the others or not; `issue` as `formatTicketRef` writes it. */
+  | { readonly kind: "ticket-priority"; readonly issue: string; readonly on: boolean }
   /** An admin action, such as replacing the passkey or turning remote access off (src/web/shared-admin.ts); a phone signs only some. */
   | { readonly kind: "admin"; readonly action: AdminAction }
   /** A role's prompt additions, as `checkAdditions` returns them, signed over Tailscale; the localhost page has promptOptions. */

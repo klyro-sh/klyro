@@ -21,6 +21,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import type { ReadCache } from "../tracker/tracker.js";
+import { isUrgent } from "../tracker/marks.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
 import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameChange, sameTicket, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
 import { DEFAULT_SWITCHES, looserGates, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
@@ -421,6 +422,11 @@ export class WebViews {
     }
     this.boards.set(key, { at: now, value: board });
     return board;
+  }
+
+  /** Forgets a track's kept board, so the next view reads it again: a write just changed one of its tickets. */
+  dropBoard(track: TicketRef): void {
+    this.boards.delete(formatTicketRef(track).toLowerCase());
   }
 
   async sessionRows(): Promise<{ rows: SessionRow[]; error?: string }> {
@@ -1127,12 +1133,16 @@ function toBoard(entry: TrackEntry, view: TrackView): TrackBoard {
 
 function toCard(ticket: Ticket): TicketCard {
   const why = ticket.status === "ready" ? whyNotStartable(ticket) : undefined;
+  const open = ticket.blockedBy.filter((b) => !b.closed).map((b) => formatTicketRef(b.ref));
   return {
     ref: formatTicketRef(ticket.ref),
     title: ticket.title,
     url: ticket.url,
     askBeforeMerge: ticket.askBeforeMerge,
     blocked: why !== undefined,
+    urgent: !ticket.closed && isUrgent(ticket),
+    ...(ticket.closed ? { closed: true as const } : {}),
+    ...(!ticket.closed && (open.length > 0 || ticket.blockersUnread > 0) ? { blockers: { open, unread: ticket.blockersUnread } } : {}),
     ...(ticket.statusProblem !== undefined ? { problem: ticket.statusProblem } : {}),
   };
 }

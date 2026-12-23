@@ -834,7 +834,7 @@
     "/sign/challenge": {
       "post": {
         "operationId": "postSignChallenge",
-        "summary": "Passkey options to sign one change over Tailscale: a settings change, away mode or an update; with `remote.full` on, also any config key, prompt or admin action a phone may sign",
+        "summary": "Passkey options to sign one change over Tailscale: a settings change, away mode, a ticket's priority or an update; with `remote.full` on, also any config key, prompt or admin action a phone may sign",
         "description": "Served only over Tailscale.",
         "x-klyro-remote": "remote-only",
         "requestBody": {
@@ -1618,6 +1618,46 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/TicketIssueRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tickets/priority": {
+      "post": {
+        "operationId": "postTicketPriority",
+        "summary": "Put a ticket ahead of the others, or take that back (`klyro ticket priority <issue> on|off`); over Tailscale it must be signed",
+        "description": "Over Tailscale, refused unless `assertion` signs exactly this action (see postSignChallenge).",
+        "x-klyro-remote": "signed",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketPriorityRequest"
               }
             }
           }
@@ -6835,6 +6875,29 @@
                 "properties": {
                   "kind": {
                     "type": "string",
+                    "const": "ticket-priority"
+                  },
+                  "issue": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "on": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "issue",
+                  "on"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
                     "const": "admin"
                   },
                   "action": {
@@ -7218,6 +7281,34 @@
           "blocked": {
             "type": "boolean"
           },
+          "urgent": {
+            "type": "boolean"
+          },
+          "closed": {
+            "type": "boolean",
+            "const": true
+          },
+          "blockers": {
+            "type": "object",
+            "properties": {
+              "open": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "unread": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "open",
+              "unread"
+            ],
+            "additionalProperties": false
+          },
           "activity": {
             "$ref": "#/components/schemas/Activity"
           },
@@ -7236,7 +7327,8 @@
           "title",
           "url",
           "askBeforeMerge",
-          "blocked"
+          "blocked",
+          "urgent"
         ],
         "additionalProperties": false
       },
@@ -7251,6 +7343,32 @@
         },
         "required": [
           "issue"
+        ],
+        "additionalProperties": false
+      },
+      "TicketPriorityRequest": {
+        "type": "object",
+        "properties": {
+          "issue": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "assertion": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {},
+            "description": "A WebAuthn assertion, as JSON"
+          }
+        },
+        "required": [
+          "issue",
+          "on"
         ],
         "additionalProperties": false
       },

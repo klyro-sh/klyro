@@ -21,6 +21,7 @@ import {
   listOpenIssuesBy,
   markTrack,
   setTicketStatus,
+  setUrgentLabel,
   unmarkTrack,
   updateIssueBody,
 } from "./issues.js";
@@ -85,6 +86,10 @@ export class GitHubTracker implements Tracker {
 
   setStatus(ref: TicketRef, status: TicketStatus, options?: SetStatusOptions): Promise<void> {
     return setTicketStatus(this.client, ref, status, options);
+  }
+
+  setUrgent(ref: TicketRef, on: boolean): Promise<void> {
+    return setUrgentLabel(this.client, ref, on);
   }
 
   comment(ref: TicketRef, body: string): Promise<{ id: number; url: string }> {

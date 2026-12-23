@@ -2,7 +2,7 @@ import { RESULT_MARKER } from "../tickets/brief.js";
 import type { Blocker, Ticket, Track } from "../tickets/model.js";
 import { formatTicketRef, type TicketRef } from "../refs.js";
 import { STATUSES, type TicketStatus } from "../tickets/status.js";
-import { ASK_BEFORE_MERGE_LABEL, KLYRO_LABELS, readStatus, statusLabel, TRACK_LABEL } from "./labels.js";
+import { ASK_BEFORE_MERGE_LABEL, KLYRO_LABELS, type LabelSpec, readStatus, statusLabel, TRACK_LABEL, URGENT_LABEL, URGENT_SPEC } from "./labels.js";
 import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
 import { githubParts, refFromNameWithOwner, ticketFromParts } from "./refs.js";
@@ -191,15 +191,21 @@ export async function ensureKlyroLabels(client: GitHubClient, owner: string, rep
   const created: string[] = [];
   for (const spec of KLYRO_LABELS) {
     if (have.has(spec.name)) continue;
-    try {
-      await client.rest.issues.createLabel({ owner, repo, ...spec });
-      created.push(spec.name);
-    } catch (error) {
-      if (!isAlreadyExists(error)) throw error;
-    }
+    if (await createLabel(client, owner, repo, spec)) created.push(spec.name);
   }
   ensured.add(key);
   return created;
+}
+
+/** Creates one label; false when another run created it meanwhile. */
+async function createLabel(client: GitHubClient, owner: string, repo: string, spec: LabelSpec): Promise<boolean> {
+  try {
+    await client.rest.issues.createLabel({ owner, repo, ...spec });
+    return true;
+  } catch (error) {
+    if (!isAlreadyExists(error)) throw error;
+    return false;
+  }
 }
 
 /** A 422 from createLabel because another run created the label meanwhile. */
@@ -249,6 +255,29 @@ export async function setTicketStatus(
   for (const name of names) {
     if (others.includes(name.toLowerCase())) await removeLabel(client, ref, name);
   }
+}
+
+/**
+ * Adds or removes the urgent label, and no other. The repo's label, or the
+ * issue's, is found ignoring case and used as it is written, so no second one
+ * is created.
+ */
+export async function setUrgentLabel(client: GitHubClient, ref: TicketRef, on: boolean): Promise<void> {
+  const isUrgentName = (name: string): boolean => name.toLowerCase() === URGENT_LABEL;
+  if (!on) {
+    const { data: issue } = await client.rest.issues.get({ ...issueParams(ref) });
+    const names = issue.labels.map((label) => (typeof label === "string" ? label : (label.name ?? "")));
+    for (const name of names.filter(isUrgentName)) await removeLabel(client, ref, name);
+    return;
+  }
+  const { owner, repo } = githubParts(ref);
+  const existing = await client.paginate(client.rest.issues.listLabelsForRepo, { owner, repo, per_page: 100 });
+  let name = existing.map((label) => label.name).find(isUrgentName);
+  if (name === undefined) {
+    await createLabel(client, owner, repo, URGENT_SPEC);
+    name = URGENT_LABEL;
+  }
+  await client.rest.issues.addLabels({ ...issueParams(ref), labels: [name] });
 }
 
 export async function markTrack(client: GitHubClient, ref: TicketRef): Promise<void> {

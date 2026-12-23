@@ -43,6 +43,7 @@ import { screenSchema, terminalSocketText } from "./schemas-terminal.js";
 import {
   actionResultSchema,
   awayBody,
+  ticketPriorityBody,
   awayResultSchema,
   awaySchema,
   clerkBody,
@@ -156,7 +157,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postPrompt", method: "POST", path: "/roles/prompt", summary: "Set a role's prompt additions; once a passkey is registered it must be signed", body: promptBody, response: promptResult, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "postUpdatesCheck", method: "POST", path: "/updates/check", summary: "Fetch the tracked branch now", body: emptyBody, response: updatesSchema, remote: "local-only" },
   { id: "postUpdatesRun", method: "POST", path: "/updates/run", summary: "Start `klyro update`; over Tailscale it must be signed", body: updateRunBody, response: updatesSchema, status: 202, remote: "signed" },
-  { id: "postSignChallenge", method: "POST", path: "/sign/challenge", summary: "Passkey options to sign one change over Tailscale: a settings change, away mode or an update; with `remote.full` on, also any config key, prompt or admin action a phone may sign", body: signChallengeBody, response: webauthnOptionsSchema, remote: "remote-only" },
+  { id: "postSignChallenge", method: "POST", path: "/sign/challenge", summary: "Passkey options to sign one change over Tailscale: a settings change, away mode, a ticket's priority or an update; with `remote.full` on, also any config key, prompt or admin action a phone may sign", body: signChallengeBody, response: webauthnOptionsSchema, remote: "remote-only" },
   { id: "postPasskeyOptions", method: "POST", path: "/passkey/options", summary: "Options to register a passkey on this page; over Tailscale it needs a one-time code from the local Settings page or `klyro remote enroll`, and on localhost while sign-in is on one from `klyro identity code`", body: passkeyOptionsBody, response: webauthnOptionsSchema, remote: "allowed" },
   { id: "postPasskeyRegister", method: "POST", path: "/passkey/register", summary: "Register the passkey the options were made for; while sign-in is on, one registered with a code is signed in at once", body: registerBody, response: registeredSchema, remote: "allowed", remoteNote: "Served over Tailscale without a token, only for options issued for a code. It records the device for sign-in, and while `identity.signIn` is on answers a session token too." },
   // Sign-in on both pages, each with its own passkeys and sessions (SPEC "Identity").
@@ -179,6 +180,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postTicketStatus", method: "POST", path: "/tickets/status", summary: "Set a ticket's status (`klyro ticket status`)", body: ticketStatusBody, response: actionResultSchema, remote: "local-only" },
   { id: "postTicketClaim", method: "POST", path: "/tickets/claim", summary: "Claim one ready ticket through the runner's checks and start its worker (`klyro runner --ticket`)", body: ticketIssueBody, response: actionResultSchema, remote: "local-only" },
   { id: "postTicketApproveMerge", method: "POST", path: "/tickets/approve-merge", summary: "Let the clerk merge a ticket's PR on a track without signatures (`klyro ticket approve-merge`)", body: ticketIssueBody, response: actionResultSchema, remote: "local-only" },
+  { id: "postTicketPriority", method: "POST", path: "/tickets/priority", summary: "Put a ticket ahead of the others, or take that back (`klyro ticket priority <issue> on|off`); over Tailscale it must be signed", body: ticketPriorityBody, response: actionResultSchema, remote: "signed" },
   { id: "postFindingPromote", method: "POST", path: "/findings/promote", summary: `Turn a finding into a ${marksFor("github").status("new")} ticket on a track of its repo (\`klyro finding promote\`)`, body: findingPromoteBody, response: actionResultSchema, remote: "local-only" },
   { id: "postFindingDismiss", method: "POST", path: "/findings/dismiss", summary: "Close a finding that needs no work (`klyro finding dismiss`)", body: findingDismissBody, response: actionResultSchema, remote: "local-only" },
   { id: "postDecisionWithdraw", method: "POST", path: "/decisions/{id}/withdraw", summary: "Take back an open decision (`klyro decision withdraw`)", body: withdrawBody, response: actionResultSchema, remote: "allowed", remoteNote: "Served over Tailscale for a decision whose answer needs no signature; one that needs a signed answer is withdrawn only on the localhost page. A trust-folder decision is withdrawn by no route: only Klyro's clerk closes it." },

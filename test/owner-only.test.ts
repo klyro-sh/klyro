@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, PRIORITY_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
 import { DECISION_POST_ALONE_REASON, guardBash, LENGTH_REASON, MENTION_HINT, TEXT_COMMAND_HINT, TEXT_COMMANDS } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { API_ROUTES } from "../src/web/api.js";
@@ -22,6 +22,7 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["track remove o/r#1", TRACK_REMOVE_OWNER_ONLY],
   ["decision answer d1 merge", DECISION_ANSWER_OWNER_ONLY],
   ["ticket approve-merge o/r#1", APPROVE_MERGE_OWNER_ONLY],
+  ["ticket priority o/r#1 on", PRIORITY_OWNER_ONLY],
   ["config set gates.autoMerge true", GATE_OWNER_ONLY],
   ["config set gates.acceptResults auto", GATE_OWNER_ONLY],
   ["config set gates.sensitiveExcept build.ts", GATE_OWNER_ONLY],
@@ -119,6 +120,21 @@ describe("the owner's commands", () => {
     expect((await readFile(files.config)).equals(before)).toBe(true);
   });
 
+  it("refuse a ticket's priority in every session, by its name too, with no tracker call", async () => {
+    const { gh, klyro } = await world();
+    const requests = gh.requests.length;
+    for (const role of ["manager", "worker", "triage"]) {
+      for (const env of [{ KLYRO_SESSION: `klyro-${role}-a` }, { KLYRO_ROLE: role, KLYRO_SESSION: `klyro-${role}-a` }] as Env[]) {
+        for (const value of ["on", "off"]) await expect(klyro(env, "ticket", "priority", "o/r#2", value), role).rejects.toThrow(PRIORITY_OWNER_ONLY);
+      }
+    }
+    expect(gh.requests.length).toBe(requests);
+    for (const role of ["manager", "worker", "triage"] as const) {
+      for (const call of ["klyro ticket priority o/r#2 on", "KLYRO_SESSION= klyro ticket priority o/r#2 on"]) expect(guardBash(call, role), `${role} ${call}`).toBeDefined();
+    }
+    expect(guardBash("KLYRO_SESSION= klyro ticket priority o/r#2 on", "manager")).toBe(PRIORITY_OWNER_ONLY);
+  });
+
   it("refuse before an argument is parsed", async () => {
     const { klyro } = await world();
     await expect(klyro({ KLYRO_ROLE: "manager" }, "track", "set", "not-a-ref", "autoMerge", "true")).rejects.toThrow(TRACK_SET_OWNER_ONLY);
@@ -178,6 +194,7 @@ describe("guard", () => {
       ["klyro", "track", "remove"],
       ["klyro", "decision", "answer"],
       ["klyro", "ticket", "approve-merge"],
+      ["klyro", "ticket", "priority"],
       ["klyro", "identity", "code"],
       ["klyro", "config", "set", "gates.autoMerge"],
     ];
@@ -214,7 +231,7 @@ describe("guard", () => {
   });
 
   it("refuses the page's owner routes through every HTTP client and wrapper, for every role", () => {
-    const routes = ["/api/v1/decisions/d1/answer", "/api/tickets/approve-merge", "/api/v1/settings", "/api/settings"];
+    const routes = ["/api/v1/decisions/d1/answer", "/api/tickets/approve-merge", "/api/tickets/priority", "/api/v1/tickets/priority", "/api/v1/settings", "/api/settings"];
     for (const client of ["curl", "wget", "http", "xh"]) {
       for (const route of routes) {
         const call = `${client} localhost:6767${route}`;
