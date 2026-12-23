@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// @vitest-environment-options {"url": "http://localhost:6767/now"}
+// @vitest-environment-options {"url": "http://localhost:6767/inbox"}
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IdentityView } from "../../src/web/shared-admin";
@@ -30,7 +30,7 @@ beforeEach(() => {
     () => calls,
   );
   signals = recordSignals();
-  at("/now");
+  at("/board");
 });
 
 afterEach(() => {

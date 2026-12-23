@@ -15,6 +15,7 @@ import { apiPath, assertHandlers, type Handlers, openApiText, STREAMED } from ".
 import type { LiveFeed } from "./feed.js";
 import { type answerBody, type batchAnswerBody, type batchChallengeBody, type challengeBody, type passkeyOptionsBody, type registerBody, type settingsBody, settingsChange, type signChallengeBody, type updateRunBody } from "./schemas.js";
 import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
+import { movedPage } from "./pages.js";
 import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, withdrawBody } from "./schemas-actions.js";
 import type { AwayControl } from "./actions.js";
@@ -40,7 +41,7 @@ function signedWhat(action: SignedAction): string {
 }
 
 /** The only pages of the React app served over Tailscale. */
-export const REMOTE_ROUTES: ReadonlySet<string> = new Set(["/decisions", "/sessions"]);
+export const REMOTE_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/sessions"]);
 const ALLOW_TTL_MS = 30_000;
 const REFUSED = "this device is not let in: only the owner's Tailscale login, on an untagged device";
 const MAX_WHOIS = 4;
@@ -90,7 +91,7 @@ export interface RunningRemoteServer {
   readonly port: number;
   /** The address it listens on: always 127.0.0.1, behind tailscale serve. */
   readonly address: string;
-  /** The page as a phone opens it: https://<machine>.ts.net[:port]/decisions. */
+  /** The page as a phone opens it: https://<machine>.ts.net[:port]/inbox. */
   readonly url: string;
   close(): Promise<void>;
 }
@@ -197,7 +198,7 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
   return {
     port,
     address,
-    url: `${origin}/decisions`,
+    url: `${origin}/inbox`,
     close: async () => {
       closed = true;
       for (const socket of terminals) socket.destroy();
@@ -255,9 +256,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
   const method = req.method ?? "GET";
 
   if (method === "GET" && apiPath(url.pathname) === undefined) {
-    if (url.pathname === "/" || url.pathname === "/inbox") return redirect(res, "/decisions");
+    const full = h.side === "remote-full";
+    const moved = movedPage(url.pathname, url.search);
+    // An old address leads only to a page this listener serves; any other is not found.
+    if (moved !== undefined && (full || REMOTE_ROUTES.has(moved.split("?", 1)[0] ?? ""))) return redirect(res, moved);
     // With remote.full on, the whole app, and the Sessions page's terminal policy as on the localhost page.
-    if (h.side === "remote-full") return serveApp(res, url.pathname, h.deps.uiDir ?? DEFAULT_UI_DIR, APP_ROUTES, url.pathname === "/sessions" ? LOCAL_PAGE_CSP : undefined);
+    if (full) return serveApp(res, url.pathname, h.deps.uiDir ?? DEFAULT_UI_DIR, APP_ROUTES, url.pathname === "/sessions" ? LOCAL_PAGE_CSP : undefined);
     return serveApp(res, url.pathname, h.deps.uiDir ?? DEFAULT_UI_DIR, REMOTE_ROUTES);
   }
   if (req.headers["x-klyro"] !== "1") return send(res, 403, { error: "missing X-Klyro header" });

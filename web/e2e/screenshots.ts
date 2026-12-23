@@ -20,7 +20,7 @@ export type Theme = (typeof THEMES)[number];
  * The views shot and compared: every view webcheck checks, the header's in nav
  * order and then /design and /signin. check.ts fails a run in which a checked view is not here.
  */
-export const SHOT_PATHS = ["/now", "/decisions", "/sessions", "/shipped", "/settings", "/updates", "/health", "/improve", "/memory", "/design", "/signin"] as const;
+export const SHOT_PATHS = ["/board", "/inbox", "/sessions", "/shipped", "/settings", "/system?tab=updates", "/system?tab=health", "/system?tab=improve", "/memory", "/design", "/signin"] as const;
 
 /** The viewport height of every webcheck page, and the height of every shot not in FULL_PAGE_SHOTS. */
 export const VIEWPORT_HEIGHT = 900;
@@ -30,7 +30,7 @@ export const VIEWPORT_HEIGHT = 900;
  * screen, VIEWPORT_HEIGHT tall: the owner's choice to keep baselines small
  * (decision screenshot-baselines-repo-size).
  */
-export const FULL_PAGE_SHOTS = ["/now"] as const;
+export const FULL_PAGE_SHOTS = ["/board"] as const;
 
 /** Whether the view at `path` is shot full page. */
 export function fullPageShot(path: string): boolean {
@@ -65,9 +65,9 @@ export const MAX_BASELINES_BYTES = 20 * 1024 * 1024;
  */
 export const SHOT_MASK = [".live"] as const;
 
-/** `/now`, `dark`, 768 gives `now-dark-768`. */
+/** `/board`, `dark`, 768 gives `board-dark-768`; `/system?tab=health` gives `system-health-dark-768`. */
 export function shotName(path: string, theme: Theme, width: number): string {
-  return `${path.replace(/^\//, "")}-${theme}-${width}`;
+  return `${path.replace(/^\//, "").replace("?tab=", "-")}-${theme}-${width}`;
 }
 
 /** Every shot name for `paths` in each theme and width, sorted. */
@@ -159,7 +159,7 @@ export function baselineError(rel: string, bytes: Uint8Array): string | undefine
   }
 }
 
-/** The width a shot name ends in, such as 768 for `now-dark-768`. */
+/** The width a shot name ends in, such as 768 for `board-dark-768`. */
 function nameWidth(name: string): number {
   return Number(/-(\d+)$/.exec(name)?.[1] ?? Number.NaN);
 }

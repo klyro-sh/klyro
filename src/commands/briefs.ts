@@ -10,6 +10,7 @@ import { clearFailures } from "../sessions/failures.js";
 import { awayMode, type ContextDeps, createTrackService, sessionRegistry } from "../context.js";
 import { sessionStartContext } from "../plugin/hooks.js";
 import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
+import { prepareShell } from "../runtimes/claude-code/shell.js";
 import type { HookEvent } from "../runtimes/types.js";
 import { GUARD_HOOKS, runGuardHook } from "../plugin/guard-hook.js";
 import { formatTicketRef, parseTicketRef, ticketPathSegments } from "../refs.js";
@@ -241,6 +242,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .action(async () => {
       const input = hookEvent("session-start", "start", await io.stdin());
       if (input === undefined) return;
+      if (deps.env.KLYRO_SESSION) await prepareShell(deps.env);
       await note(input, "start", input.source !== undefined ? { source: input.source } : {});
       // Started or cleared, the session no longer has the work its run of API errors was about.
       if ((input.source === "startup" || input.source === "clear") && deps.env.KLYRO_SESSION) {

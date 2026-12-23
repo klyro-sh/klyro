@@ -152,7 +152,7 @@ export class WebViews {
 
     const needsYou: NeedItem[] = [];
     for (const d of open) {
-      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions", related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, runs, d.posted.pr), decisionLink(d.posted.id)] });
+      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/inbox", related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, runs, d.posted.pr), decisionLink(d.posted.id)] });
     }
     // Ready tickets the runner holds behind a stalled worker are not items of their own: the
     // manager has an `overlap` event for each, and the stall clears or escalates by itself.
@@ -231,10 +231,10 @@ export class WebViews {
     for (const h of health) {
       if (h.name === "stalls") {
         // Each stalled session has its own item above; the check stands in only when they could not be read.
-        if (stalls === undefined && h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health", related: [] });
+        if (stalls === undefined && h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/system?tab=health", related: [] });
         continue;
       }
-      if (h.status === "fail" || (h.name === GITHUB_BUDGET_CHECK && h.status !== "ok")) needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health", related: [] });
+      if (h.status === "fail" || (h.name === GITHUB_BUDGET_CHECK && h.status !== "ok")) needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/system?tab=health", related: [] });
     }
     for (const { entry, check: h } of managerChecks) {
       if (h.status === "ok") continue;
@@ -885,7 +885,7 @@ function refLink(kind: "track" | "ticket", text: string, fallback: string): Rela
 
 /** A decision's place on the Decisions page, the id encoded so it cannot change the route. */
 function decisionHref(id: string): string {
-  return `/decisions?id=${encodeURIComponent(id)}`;
+  return `/inbox?id=${encodeURIComponent(id)}`;
 }
 
 /** A decision entry: its place on the Decisions page, the id encoded so it cannot change the route. */
@@ -909,7 +909,7 @@ export function withDecisionRelated<T extends { readonly decision: { readonly po
 
 /** A finding entry: its row on the Improve page, the id encoded so it cannot change the route. */
 export function findingLink(id: string): RelatedLink {
-  return link("finding", id, `/improve?finding=${encodeURIComponent(id)}`);
+  return link("finding", id, `/system?tab=improve&finding=${encodeURIComponent(id)}`);
 }
 
 /** A finding's links: its row, and an unfinished promotion's track and issue, or why each is missing; built from the finding alone. */

@@ -2,17 +2,21 @@ import { type ReactNode, useState } from "react";
 import * as components from "../components";
 import {
   Badge,
+  Banner,
   Button,
   Card,
   Checkbox,
   Dialog,
   EmptyState,
   ErrorState,
+  FactList,
   IconButton,
+  LinkRow,
   ListField,
   type ListFieldProps,
   LoadingState,
   Menu,
+  SaveBar,
   Select,
   Table,
   type TableColumn,
@@ -26,12 +30,15 @@ import {
 /**
  * One state of a component on /design. `force` wraps the example in .k-demo-hover
  * or .k-demo-focus, whose twin selectors in components.css show that state without
- * a pointer or focus.
+ * a pointer or focus. `wide` gives the example the gallery's whole row.
  */
-export type Demo = { state: string; force?: "hover" | "focus" | undefined; Example: () => ReactNode };
+export type Demo = { state: string; wide?: boolean | undefined; force?: "hover" | "focus" | undefined; Example: () => ReactNode };
 
 /** Helpers and hooks shown by another export's demo, by the export that shows them. */
 export const SHOWN_WITH: Readonly<Record<string, string>> = { placePopover: "Menu", useToast: "ToastHost" };
+
+/** An unbroken ref of 60 characters, so each new part shows that long text wraps. */
+export const LONG_REF = "klyro/a-branch-name-with-no-space-to-wrap-at-that-never-ends";
 
 const THEMES = [
   { value: "system", label: "System" },
@@ -141,12 +148,19 @@ function ToastDemo() {
   );
 }
 
+function SaveBarDemo({ change, command, busy }: { change: string; command: string; busy?: boolean }) {
+  const toast = useToast();
+  return <SaveBar change={change} command={command} busy={busy} onUndo={() => toast.show("Undo chosen")} onSave={() => toast.show("Save chosen")} />;
+}
+
 /** Every component export's states, by export name. design-components.test.tsx checks each key against the index. */
 export const DEMOS: Readonly<Record<string, readonly Demo[]>> = {
   Button: [
     { state: "default", Example: () => <Button>Save</Button> },
     { state: "secondary", Example: () => <Button variant="secondary">Edit</Button> },
     { state: "danger", Example: () => <Button variant="danger">Delete</Button> },
+    { state: "text", Example: () => <Button variant="text">Show the brief</Button> },
+    { state: "text danger", Example: () => <Button variant="text-danger">Stop the worker</Button> },
     { state: "small", Example: () => <Button size="sm">Save</Button> },
     { state: "hover", force: "hover", Example: () => <Button variant="secondary">Edit</Button> },
     { state: "focus", force: "focus", Example: () => <Button>Save</Button> },
@@ -272,6 +286,56 @@ export const DEMOS: Readonly<Record<string, readonly Demo[]>> = {
     { state: "error", Example: () => <RetryDemo /> },
     { state: "no retry", Example: () => <ErrorState message="The track could not be read." /> },
   ],
+  FactList: [
+    {
+      state: "default",
+      wide: true,
+      Example: () => (
+        <FactList
+          facts={[
+            { label: "Track", value: "Portal redesign" },
+            { label: "Branch", value: LONG_REF },
+            { label: LONG_REF, value: "A long label" },
+          ]}
+        />
+      ),
+    },
+  ],
+  Banner: [
+    {
+      state: "default",
+      wide: true,
+      Example: () => (
+        <Banner title={`One check fails on ${LONG_REF}`} level={3} action={<Button variant="secondary">Open Health</Button>}>
+          {`The runner could not read ${LONG_REF}.`}
+        </Banner>
+      ),
+    },
+    {
+      state: "no action",
+      wide: true,
+      Example: () => (
+        <Banner title="The runner stopped" level={3}>
+          It starts again on its own within 15 minutes.
+        </Banner>
+      ),
+    },
+  ],
+  SaveBar: [
+    {
+      state: "default",
+      wide: true,
+      Example: () => <SaveBarDemo change={`Base branch: main to ${LONG_REF}`} command={`klyro config set base ${LONG_REF}`} />,
+    },
+    { state: "loading", wide: true, Example: () => <SaveBarDemo change="Workers at once: 8 to 9" command="klyro config set runner.maxWorkers 9" busy /> },
+  ],
+  LinkRow: [
+    { state: "app", Example: () => <LinkRow label={LONG_REF} value={LONG_REF} to="/board" /> },
+    { state: "new tab", Example: () => <LinkRow label="Pull request" value="#12" to="https://example.com/pull/12" /> },
+    { state: "hover", force: "hover", Example: () => <LinkRow label="Health" value="All good" to="/system?tab=health" /> },
+    { state: "focus", force: "focus", Example: () => <LinkRow label="Sessions" value="3 running" to="/sessions" /> },
+    { state: "unsafe", Example: () => <LinkRow label="Pull request" value="#12" to="javascript:alert(1)" /> },
+  ],
   Dialog: [{ state: "default", Example: () => <DialogDemo /> }],
   Menu: [
     { state: "default", Example: () => <MenuDemo label="Actions" /> },
@@ -313,8 +377,8 @@ export function ComponentGallery() {
           <section key={name} className="design-component">
             <h3>{name}</h3>
             <div className="design-demos">
-              {demos.map(({ state, force, Example }) => (
-                <figure key={state} className="design-demo">
+              {demos.map(({ state, wide, force, Example }) => (
+                <figure key={state} className={wide === true ? "design-demo design-demo-wide" : "design-demo"}>
                   <figcaption>{state}</figcaption>
                   <Forced force={force}>
                     <Example />

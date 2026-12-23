@@ -4,7 +4,7 @@
  * 768 and 1280px, and fails on a page that scrolls sideways, an element that
  * escapes the page or is clipped, interactive elements that overlap, an axe
  * WCAG A/AA violation (colour contrast included), or an error the page logs.
- * It also fails when the header of /now takes a second line at 1280px
+ * It also fails when the header of /board takes a second line at 1280px
  * (`header-wrap`), and on what the look sets that only a browser can tell
  * (`lookProblems`): the font, control heights, the gap between flags, the
  * underline of a link in a text, and the layout in the fallback font.
@@ -179,7 +179,7 @@ async function fulfilFile(route: Route, file: string, type: string, headers: Rec
 }
 
 /** The address a view opens, where the view's name is not an address of the app. */
-const VIEW_ADDRESSES: Readonly<Record<string, string>> = { "/signin": "/now" };
+const VIEW_ADDRESSES: Readonly<Record<string, string>> = { "/signin": "/board" };
 
 /** The address `view` opens: its own name, unless VIEW_ADDRESSES has another. */
 export function viewAddress(view: string): string {
@@ -323,8 +323,8 @@ async function headerProblems(browser: Browser, path: string, theme: Theme, widt
 async function headerFits(browser: Browser): Promise<Array<{ theme: Theme; lines: string[] }>> {
   const out: Array<{ theme: Theme; lines: string[] }> = [];
   for (const theme of THEMES) {
-    const problems = await headerProblems(browser, "/now", theme, 1280);
-    out.push({ theme, lines: problems.map((p) => `/now ${theme} 1280 header-wrap ${p.selector} ${p.detail}`) });
+    const problems = await headerProblems(browser, "/board", theme, 1280);
+    out.push({ theme, lines: problems.map((p) => `/board ${theme} 1280 header-wrap ${p.selector} ${p.detail}`) });
   }
   return out;
 }
@@ -348,7 +348,7 @@ const HEIGHT_BEFORE = {
 const HEIGHT_SLACK = 2;
 
 /**
- * What is wrong with the heights of a page's controls: a button or field under `token`, the page's
+ * What is wrong with the heights of a page's controls: a button, field or link row under `token`, the page's
  * own --control-height, or another control off its height. test/design.test.ts pins the token.
  */
 export function sizeProblems(controls: readonly ControlHeight[], token: string): Problem[] {
@@ -356,7 +356,7 @@ export function sizeProblems(controls: readonly ControlHeight[], token: string):
   if (!(least > 0)) return [{ selector: ":root", detail: `--control-height is "${token}", not a height in px` }];
   const out: Problem[] = [];
   for (const { kind, selector, height } of controls) {
-    if (kind === "button" || kind === "field") {
+    if (kind === "button" || kind === "field" || kind === "link-row") {
       if (height < least) out.push({ selector, detail: `${kind} is ${height}px high, under ${least}px` });
     } else if (Math.abs(height - HEIGHT_BEFORE[kind]) > HEIGHT_SLACK) {
       out.push({ selector, detail: `${kind} is ${height}px high, more than ${HEIGHT_SLACK}px off ${HEIGHT_BEFORE[kind]}px` });
@@ -389,7 +389,7 @@ interface LookCheck {
 }
 
 /** The kinds of control the size check must have seen on some page, so that it never passes on an empty one. */
-const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "small-button", "icon-button", "icon-button-sm", "toggle", "checkbox", "radio"];
+const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "small-button", "icon-button", "icon-button-sm", "toggle", "checkbox", "radio", "link-row"];
 
 /**
  * The look docs/design.md sets, where only a browser can tell: the font loads under each page
@@ -404,7 +404,7 @@ async function lookProblems(browser: Browser): Promise<string[]> {
     checks.push({ name, path, theme, width, problems: () => readPage(browser, path, theme, width, read, prepare) });
 
   // One page per Content-Security-Policy.
-  for (const path of ["/now", "/sessions"]) add("font", path, "light", 1280, (page) => page.evaluate(fontMissing));
+  for (const path of ["/board", "/sessions"]) add("font", path, "light", 1280, (page) => page.evaluate(fontMissing));
   for (const path of ["/design", "/settings"]) {
     for (const width of [360, 1280]) {
       add("control-size", path, "light", width, async (page) => {
@@ -414,12 +414,12 @@ async function lookProblems(browser: Browser): Promise<string[]> {
       });
     }
   }
-  add("flag-gap", "/now", "light", 360, (page) => page.evaluate(flagGaps));
-  for (const theme of THEMES) add("link-underline", "/now", theme, 1280, (page) => page.evaluate(healthLinkUnderline));
+  add("flag-gap", "/board", "light", 360, (page) => page.evaluate(flagGaps));
+  for (const theme of THEMES) add("link-underline", "/board", theme, 1280, (page) => page.evaluate(healthLinkUnderline));
   for (const width of WIDTHS) {
     add(
       "fallback-font",
-      "/now",
+      "/board",
       "light",
       width,
       async (page) => {
@@ -555,8 +555,8 @@ export function checkedPaths(nav: readonly string[]): string[] {
 async function views(browser: Browser): Promise<string[]> {
   const { context, page } = await open(browser, "light", 1280);
   try {
-    await context.route(`${ORIGIN}/**`, (route) => answer(route, "/now", "/now (reading the views)"));
-    await page.goto(`${ORIGIN}/now`, { waitUntil: "networkidle" });
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, "/board", "/board (reading the views)"));
+    await page.goto(`${ORIGIN}/board`, { waitUntil: "networkidle" });
     const hrefs = await page.locator('nav[aria-label="Views"] a').evaluateAll((links) => links.map((a) => a.getAttribute("href") ?? ""));
     return hrefs.filter((h) => h.startsWith("/"));
   } finally {
@@ -630,7 +630,7 @@ async function main(): Promise<number> {
         problems.push(l);
         console.error(l);
       }
-      console.log(`header /now ${theme} 1280: ${lines.length === 0 ? "ok" : `${lines.length} failed`}`);
+      console.log(`header /board ${theme} 1280: ${lines.length === 0 ? "ok" : `${lines.length} failed`}`);
     }
 
     for (const l of await lookProblems(browser)) {

@@ -541,7 +541,7 @@ describe("web terminal socket", () => {
     expect(page.status).toBe(200);
     // Only the localhost Sessions page allows the inline styles xterm.js writes; other pages and the API stay strict.
     expect(page.headers.get("content-security-policy")).toBe(LOCAL_PAGE_CSP);
-    for (const other of ["/now", "/decisions", "/settings", "/inbox"]) {
+    for (const other of ["/inbox", "/board", "/system", "/settings"]) {
       const strict = await fetch(`${origin}${other}`);
       expect(strict.status).toBe(200);
       expect(strict.headers.get("content-security-policy")).toBe(SECURITY_HEADERS["Content-Security-Policy"]);
@@ -1170,8 +1170,8 @@ describe("web terminal over Tailscale", () => {
 
   it("with remote.full, serves the whole app, and the Sessions page with the terminal's policy", async () => {
     const { server, headers, get } = await remote({ full: true });
-    expect((await get("/now")).body).toBe("<!doctype html>app");
-    expect((await get("/health")).body).toBe("<!doctype html>app");
+    expect((await get("/board")).body).toBe("<!doctype html>app");
+    expect((await get("/system?tab=health")).body).toBe("<!doctype html>app");
     const cspOf = (path: string) =>
       new Promise<string | undefined>((resolve, reject) => {
         const req = request({ host: "127.0.0.1", port: server.port, path, headers }, (res) => {
@@ -1183,7 +1183,7 @@ describe("web terminal over Tailscale", () => {
       });
     expect(await cspOf("/sessions")).toBe(LOCAL_PAGE_CSP);
     // Only the Sessions page gets the terminal's looser policy; every other page keeps the strict one.
-    const health = await cspOf("/health");
+    const health = await cspOf("/system?tab=health");
     expect(health).toBe(SECURITY_HEADERS["Content-Security-Policy"]);
     expect(health).not.toBe(LOCAL_PAGE_CSP);
   });

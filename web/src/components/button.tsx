@@ -2,13 +2,13 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { classes } from "./classes";
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "danger" | undefined;
+  variant?: "primary" | "secondary" | "danger" | "text" | "text-danger" | undefined;
   size?: "md" | "sm" | undefined;
   /** Disables the button and sets aria-busy while an action runs; the label stays. */
   busy?: boolean | undefined;
 };
 
-/** A native button in one of three variants. */
+/** A native button in one of five variants. */
 export function Button({ variant = "primary", size = "md", busy = false, type = "button", disabled, className, children, ...rest }: ButtonProps) {
   return (
     <button

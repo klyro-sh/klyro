@@ -54,7 +54,7 @@ const rolesView: RolesView = {
 const remoteView = (registered: boolean): RemoteView => ({
   enabled: true,
   login: "owner@example.com",
-  localUrl: "http://localhost:6767/now",
+  localUrl: "http://localhost:6767/inbox",
   httpsPort: 8443,
   keys: [],
   passkey: { registered },

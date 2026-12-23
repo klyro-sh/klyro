@@ -43,6 +43,19 @@ describe("controlHeights", () => {
     );
     expect(found[1]).toEqual({ kind: "button", selector: 'button.k-button "b"', height: 20 });
   });
+
+  it("finds a link row as its own kind, and a small text button as a button", () => {
+    const box = 'data-box="0,0,50,20"';
+    layOut(
+      [
+        `<a class="k-link-row" href="/board" ${box}>Now</a><a href="/board" ${box}>a plain link</a><div class="k-link-unsafe" ${box}>PR</div>`,
+        `<button class="k-button k-button-text k-button-sm" ${box}>b</button><button class="k-button k-button-text-danger k-button-sm" ${box}>c</button>`,
+      ].join(""),
+    );
+    const found = controlHeights();
+    expect(found.map((c) => c.kind)).toEqual(["link-row", "button", "button"]);
+    expect(found[0]).toEqual({ kind: "link-row", selector: 'a.k-link-row "Now"', height: 20 });
+  });
 });
 
 describe("controlHeightToken", () => {
@@ -93,7 +106,7 @@ describe("fontMissing", () => {
 });
 
 describe("healthLinkUnderline", () => {
-  const page = (style: string) => `<section aria-labelledby="health-summary"><p><a href="/health" style="${style}">Every check</a></p></section>`;
+  const page = (style: string) => `<section aria-labelledby="health-summary"><p><a href="/system?tab=health" style="${style}">Every check</a></p></section>`;
 
   it("passes an underlined link and names one without, or a missing one", () => {
     layOut(page("text-decoration-line: underline"));

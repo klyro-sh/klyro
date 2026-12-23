@@ -506,7 +506,7 @@ export function serveRecordStore(deps: Pick<ContextDeps, "paths">): ServeRecordS
 }
 
 export function inboxUrl(config: KlyroConfig): string {
-  return `http://localhost:${config.inbox.port}/decisions`;
+  return `http://localhost:${config.inbox.port}/inbox`;
 }
 
 export function decisionStore(deps: Pick<ContextDeps, "paths" | "clock">): DecisionStore {
