@@ -376,8 +376,14 @@ describe("setup wizard", () => {
       const { klyroInteractive, run } = h.deps;
       const deps: WizardDeps = {
         ...h.deps,
-        klyroInteractive: (args) => (order.push(`klyro ${args.join(" ")}`), klyroInteractive(args)),
-        run: (program, args, options) => (program === "open" ? order.push("open") : 0, run(program, args, options)),
+        klyroInteractive: (args) => {
+          order.push(`klyro ${args.join(" ")}`);
+          return klyroInteractive(args);
+        },
+        run: (program, args, options) => {
+          if (program === "open") order.push("open");
+          return run(program, args, options);
+        },
       };
       const results = await runWizard(deps);
       expect(h.said.join("\n")).toContain("asks for a one-time code");
