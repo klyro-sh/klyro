@@ -128,7 +128,7 @@ export function screenOf(remote: boolean, { settled, view, leaving }: Pick<Ident
 }
 
 /** Reads whether the Tailscale page has every view, each time the views come to show, a sign-in included. */
-function useFull(remote: boolean, { settled, view, leaving, ask, idle }: Identity): { full: Full; retry: () => void } {
+function useFull(remote: boolean, { settled, view, leaving, reread }: Identity): { full: Full; retry: () => void } {
   const wanted = remote && settled && !needsSignIn(view) && leaving === undefined;
   const [full, setFull] = useState<Full>("reading");
   const [was, setWas] = useState(wanted);
@@ -146,7 +146,7 @@ function useFull(remote: boolean, { settled, view, leaving, ask, idle }: Identit
   const askIdentityFirst = (then: Full) => {
     setFull("asking");
     // Unless the sign-in screen came meanwhile.
-    void idle().then(() => mounted.current && setFull((now) => (now === "asking" ? then : now)));
+    void reread().then(() => mounted.current && setFull((now) => (now === "asking" ? then : now)));
   };
   useEffect(() => {
     if (!wanted || full !== "reading") return;
@@ -162,7 +162,6 @@ function useFull(remote: boolean, { settled, view, leaving, ask, idle }: Identit
         },
         (e: unknown) => {
           if (!live) return;
-          // The refused request has asked for `/api/identity` already.
           if (e instanceof ApiError && e.status === 401) askIdentityFirst("refused");
           else setFull({ error: e instanceof ApiError && e.fromKlyro ? e.message : NO_ANSWER });
         },
@@ -174,7 +173,6 @@ function useFull(remote: boolean, { settled, view, leaving, ask, idle }: Identit
 
   const retry = () => {
     if (full !== "refused") return setFull("reading");
-    ask();
     askIdentityFirst("reading");
   };
   return { full, retry };

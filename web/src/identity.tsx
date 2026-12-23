@@ -21,8 +21,8 @@ export interface IdentityState {
 export interface Identity extends IdentityState {
   /** Reads `/api/identity`, or once more after the read that is open. */
   ask(): void;
-  /** Resolves when no read of `/api/identity` is open or due. */
-  idle(): Promise<void>;
+  /** Reads `/api/identity`, unless a read is open or due already, and waits until none is. */
+  reread(): Promise<void>;
   /** Starts a sign-in attempt; nothing is read until it ends. False while one runs. */
   begin(): boolean;
   /** Ends the attempt and reads once; `stored` when it stored a token. Resolves when that read has ended. */
@@ -44,7 +44,7 @@ interface Store {
   readonly state: () => IdentityState;
   readonly subscribe: (fn: () => void) => () => void;
   readonly start: () => () => void;
-  readonly actions: Pick<Identity, "ask" | "idle" | "begin" | "finish" | "signOut">;
+  readonly actions: Pick<Identity, "ask" | "reread" | "begin" | "finish" | "signOut">;
 }
 
 /** The reads of `/api/identity`, one at a time, and what they answered. */
@@ -150,7 +150,10 @@ function createStore(): Store {
     },
     actions: {
       ask,
-      idle: () => (open === undefined && !again ? Promise.resolve() : new Promise((done) => idlers.push(done))),
+      reread: () => {
+        if (open === undefined && !again) ask();
+        return open === undefined && !again ? Promise.resolve() : new Promise((done) => idlers.push(done));
+      },
       begin: () => {
         if (attempting) return false;
         attempting = true;
@@ -185,7 +188,7 @@ const IdentityContext = createContext<Identity>({
   leaving: undefined,
   unopened: undefined,
   ask: () => {},
-  idle: async () => {},
+  reread: async () => {},
   begin: () => false,
   finish: async () => {},
   signOut: () => {},

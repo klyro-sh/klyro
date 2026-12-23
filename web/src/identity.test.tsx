@@ -315,18 +315,37 @@ describe("while the screen shows", () => {
   });
 });
 
-describe("idle", () => {
+describe("reread", () => {
+  let identity: Identity | undefined;
+  const Probe = () => {
+    identity = useIdentity();
+    return null;
+  };
+  const provider = () => render(<IdentityProvider><Probe /></IdentityProvider>);
+
+  it("starts a read when none is open, joins one that is, and waits for its answer", async () => {
+    const answers = held();
+    provider();
+    await flush();
+    await act(async () => answers[0]?.(OFF));
+    const released = vi.fn();
+    void identity?.reread().then(released);
+    void identity?.reread().then(released);
+    await flush();
+    expect(reads()).toHaveLength(2);
+    expect(released).not.toHaveBeenCalled();
+    await act(async () => answers[1]?.(OFF));
+    await flush();
+    expect(released).toHaveBeenCalledTimes(2);
+    expect(reads()).toHaveLength(2);
+  });
+
   it("releases who waits when the provider goes away with a read open", async () => {
     held();
-    let identity: Identity | undefined;
-    const Probe = () => {
-      identity = useIdentity();
-      return null;
-    };
-    const { unmount } = render(<IdentityProvider><Probe /></IdentityProvider>);
+    const { unmount } = provider();
     await flush();
     const released = vi.fn();
-    void identity?.idle().then(released);
+    void identity?.reread().then(released);
     await flush();
     expect(released).not.toHaveBeenCalled();
     unmount();
