@@ -1,6 +1,7 @@
 /**
- * The sensitive-path gate's list: files whose change the clerk always asks the
- * owner about before it merges, whatever the track's switches say.
+ * The sensitive-path gate's list: files whose change the clerk asks the owner
+ * about before it merges, whatever the track's switches say, unless the
+ * owner's `gates.sensitiveExcept` takes them off it.
  *
  * The list comes from the running Klyro build and the owner's config, never
  * from the PR it judges, so a PR that edits this file is judged by the old
@@ -135,6 +136,25 @@ export function sensitiveGlobs(repo: string, extra: readonly string[]): string[]
 /** Whether one path is sensitive in `repo`, given the owner's extra globs. Case is ignored, so a name that differs only in case counts. */
 export function isSensitive(repo: string, path: string, extra: readonly string[]): boolean {
   return isDependencyFile(path, true) || sensitiveGlobs(repo, extra).some((glob) => matches(path, glob));
+}
+
+/** An entry of `gates.sensitiveExcept` that names its repo: `owner/repo:glob`. */
+const REPO_ENTRY = /^([A-Za-z0-9-]+\/[A-Za-z0-9._-]+):(.+)$/s;
+
+/**
+ * Whether the owner's `gates.sensitiveExcept` takes `path` off the list in
+ * `repo`. It loosens the gate, so it is read narrowly, as Node reads a glob:
+ * a plain `*` or `**` matches no name that starts with a dot. (Node ignores
+ * case in a wildcard name on macOS and Windows.) A file one of the
+ * owner's own `sensitivePaths` globs names stays on the list.
+ */
+export function isExcepted(repo: string, path: string, extra: readonly string[], except: readonly string[]): boolean {
+  if (extra.some((glob) => matches(path, glob))) return false;
+  return except.some((entry) => {
+    const own = REPO_ENTRY.exec(entry);
+    if (own === null) return posix.matchesGlob(path, entry);
+    return own[1]?.toLowerCase() === repo.toLowerCase() && posix.matchesGlob(path, own[2] ?? "");
+  });
 }
 
 /**

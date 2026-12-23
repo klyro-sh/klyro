@@ -351,7 +351,7 @@ describe("config", () => {
 describe("gates", () => {
   it("default to what the track switches default to", () => {
     const { gates } = parseConfig({});
-    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask" });
+    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", sensitiveExcept: [] });
     expect(Object.keys(gates).sort()).toEqual([...GATE_NAMES, ...GLOBAL_GATE_NAMES].sort());
     for (const name of GATE_NAMES) {
       expect(gates[name], name).toBe(DEFAULT_SWITCHES[name]);
@@ -371,6 +371,13 @@ describe("gates", () => {
     expect(() => setConfigValue({}, "gates.acceptResults", "yes")).toThrow(ConfigError);
     expect(gateLooser("acceptResults", "auto")).toBe(true);
     expect(gateLooser("acceptResults", "ask")).toBe(false);
+  });
+
+  it("take relative globs as sensitive files that need no question, with a repo or without, and any entry is looser", () => {
+    expect(setConfigValue({}, "gates.sensitiveExcept", '["src/plugin/**","o/r:build.ts"]')).toEqual({ gates: { sensitiveExcept: ["src/plugin/**", "o/r:build.ts"] } });
+    for (const bad of ["/etc", "../x", "o/r:/etc", "o/r:"]) expect(() => setConfigValue({}, "gates.sensitiveExcept", JSON.stringify([bad])), bad).toThrow(ConfigError);
+    expect(gateLooser("sensitiveExcept", [])).toBe(false);
+    expect(gateLooser("sensitiveExcept", ["build.ts"])).toBe(true);
   });
 });
 
