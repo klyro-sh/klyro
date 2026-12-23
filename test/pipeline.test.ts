@@ -4114,6 +4114,22 @@ describe("clerk", () => {
         expect(await w.ids()).toEqual([FIRST]);
       });
 
+      it("holds again on an answer changed to Hold it after a conflict, though autoMerge was turned on since", async () => {
+        const w = await stale();
+        await w.answer(FIRST, "merge");
+        conflict(w);
+        await w.run();
+        await expectEnded(w);
+        await w.answer(FIRST, "hold");
+        await w.registry.setSwitch(parseTicketRef(TRACK), "autoMerge", "true");
+        clean(w);
+        await w.run();
+        await w.run();
+        await w.run();
+        expect(w.gh.merges).toEqual([]);
+        await expectHeld(w);
+      });
+
       it("stays for the run in which the owner answers between the read and the withdrawal", async () => {
         const w = await stale();
         conflict(w);

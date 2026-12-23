@@ -223,8 +223,9 @@ export function clerkLines(report: ClerkReport, janitor: JanitorReport | undefin
  * already, so the clerk does not end it.
  */
 export async function setTicketStatus(deps: ContextDeps, ref: TicketRef, status: string): Promise<void> {
-  if (status === "held") return (await createClerk(deps)).holdByHand(ref);
-  await (await createTrackService(deps)).setStatusChecked(ref, status);
+  const tracks = await createTrackService(deps);
+  const set = () => tracks.setStatusChecked(ref, status);
+  await (status === "held" ? (await createClerk(deps)).holdByHand(ref, set) : set());
 }
 
 /**
