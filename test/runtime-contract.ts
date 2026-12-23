@@ -31,6 +31,7 @@ import {
   type DenyRule,
   type HookEvent,
   type LaunchInput,
+  type McpAddress,
   NAMED_KEYS,
   type ProbeRun,
   RUNTIME_CAPABILITIES,
@@ -40,7 +41,7 @@ import {
   type SecurityPolicy,
 } from "../src/runtimes/types.js";
 import { CREDENTIAL_PATHS } from "../src/sessions/protected-paths.js";
-import { buildSecurityPolicy } from "../src/sessions/sandbox.js";
+import { buildSecurityPolicy, ownMcpAddresses } from "../src/sessions/sandbox.js";
 
 /** What a program run gives back. */
 export interface CliOutput {
@@ -59,8 +60,7 @@ export interface SandboxReadBack {
 
 /**
  * A runtime and what only its own test file knows: its formats. `promptOf`,
- * `hooks.denied`, `security.denies` and `security.sandbox` never throw,
- * whatever a broken runtime hands them, so it fails with an AssertionError.
+ * `hooks.denied` and the readers in `security` never throw, whatever a broken runtime hands them, so it fails with an AssertionError.
  */
 export interface RuntimeWorld {
   readonly runtime: AgentRuntime;
@@ -104,6 +104,12 @@ export interface RuntimeWorld {
     denies(settings: Record<string, unknown>, rule: DenyRule): boolean;
     /** Null when the settings hold no sandbox, or one that a command may leave or that allows other hosts. */
     sandbox(settings: Record<string, unknown>): SandboxReadBack | null;
+    /**
+     * The addresses whose MCP servers the settings keep a session from
+     * loading; empty when they name none. A runtime that renders session
+     * settings needs it: "security policy" fails without it.
+     */
+    ownMcpAddresses?(settings: Record<string, unknown>): readonly McpAddress[];
   };
   readonly transcripts?: {
     /** Writes one session transcript with one model reply under `home`. The case makes and removes `home`. */
@@ -203,6 +209,7 @@ function policyFor(role: SecurityPolicy["role"], sandbox: boolean, failIfUnavail
     writable: ["/klyro-contract/writable"],
     autoCompactPercent: null,
     remoteControl: "owner",
+    ownMcpAddresses: ownMcpAddresses(7171),
   });
 }
 
@@ -383,11 +390,15 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
     async run({ runtime, security }) {
       const guardOnly = policyFor("worker", false, false);
       const sandboxed = policyFor("worker", true, true);
+      const mcpAddresses = security.ownMcpAddresses ?? expect.fail("the world has no reader for the MCP addresses a session does not load");
       const policies = [policyFor("manager", false, false), policyFor("triage", false, false), guardOnly, sandboxed, policyFor("worker", true, false)];
       for (const policy of policies) {
         const label = `${policy.role}, sandbox ${JSON.stringify(policy.sandbox?.failIfUnavailable ?? null)}`;
         const settings = runtime.security.render(policy);
         expect(JSON.stringify(runtime.security.render(policy)), label).toBe(JSON.stringify(settings));
+        expect(mcpAddresses(settings), `${label}: Klyro's own MCP addresses`).toEqual(policy.ownMcpAddresses);
+        const withoutRules = runtime.security.render({ ...policy, rules: null, sandbox: null });
+        expect(mcpAddresses(withoutRules), `${label}, no rules: Klyro's own MCP addresses`).toEqual(policy.ownMcpAddresses);
         if (has(runtime, "file-deny-rules")) {
           const missing = (policy.rules ?? []).filter((rule) => !security.denies(settings, rule));
           expect(missing, `${label}: rules the settings do not deny`).toEqual([]);

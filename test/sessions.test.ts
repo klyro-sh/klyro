@@ -124,6 +124,9 @@ describe("Tmux", () => {
   });
 });
 
+/** Klyro's own MCP addresses in every session's settings, with the default `inbox.port`. */
+const DENIED_MCP = [{ serverUrl: "*://localhost:6767/*" }, { serverUrl: "*://*.ts.net/mcp" }];
+
 /** A fake tmux server in memory. */
 class FakeTmux implements TmuxHost {
   readonly sessions = new Map<string, TmuxSession & { options: NewSessionOptions }>();
@@ -404,17 +407,59 @@ describe("SessionService", () => {
     expect(settings.permissions.deny).toContain("Read(~/.ssh/**)");
   });
 
+  describe("Klyro's own MCP addresses", () => {
+    const supported = { configDir: "/cfg", support: async () => ({ ok: true, detail: "ok" }) };
+    const unsupported = { configDir: "/cfg", support: async () => ({ ok: false, detail: "bubblewrap missing" }) };
+    const cases: ReadonlyArray<readonly [what: string, sandbox: Record<string, unknown>, host: Pick<SessionServiceDeps, "sandbox">]> = [
+      ["the sandbox on", {}, { sandbox: supported }],
+      ["the sandbox off", { enabled: false }, { sandbox: supported }],
+      ["a guard-only worker", { whenUnavailable: "guard-only" }, { sandbox: unsupported }],
+      ["no sandbox host", {}, {}],
+    ];
+
+    /** The settings file of one session of each role, as text. */
+    async function startedFiles({ svc, stateDir }: Awaited<ReturnType<typeof service>>): Promise<string[]> {
+      await svc.startManager(parseTicketRef("o/r#1"));
+      await svc.startWorker(ticket);
+      await svc.startTriage("go");
+      return Promise.all([M1, W, TRIAGE_SESSION].map((name) => readFile(join(stateDir, "sessions", name, "settings.json"), "utf8")));
+    }
+
+    for (const [what, sandbox, host] of cases) {
+      it(`are blocked for every role on the configured port, with ${what}`, async () => {
+        for (const [inbox, port] of [[{}, 6767], [{ port: 7171 }, 7171]] as const) {
+          for (const text of await startedFiles(await service({ inbox, sessions: { sandbox } }, host))) {
+            expect(JSON.parse(text).deniedMcpServers).toEqual([{ serverUrl: `*://localhost:${port}/*` }, { serverUrl: "*://*.ts.net/mcp" }]);
+          }
+        }
+      });
+    }
+
+    it("stay the same bytes whatever remote access recorded, so a restore accepts the session", async () => {
+      const w = await service({}, { sandbox: supported });
+      const record = join(w.stateDir, "remote-serve.json");
+      const seen: string[][] = [];
+      for (const host of [undefined, "mac.example.ts.net", "other.example.ts.net"]) {
+        if (host !== undefined) await writeFile(record, JSON.stringify({ host, port: 8443, backend: "http://127.0.0.1:6768", adopted: false, addedAt: "2026-12-10T12:00:00.000Z" }));
+        seen.push(await startedFiles(w));
+        for (const name of [M1, W, TRIAGE_SESSION]) await w.svc.stop(name);
+      }
+      expect(seen[1]).toEqual(seen[0]);
+      expect(seen[2]).toEqual(seen[0]);
+    });
+  });
+
   it("writes only the base settings when sessions.sandbox.enabled is off", async () => {
     const sandbox = { configDir: "/cfg", support: async () => ({ ok: true, detail: "ok" }) };
     const off = await service({ sessions: { sandbox: { enabled: false } } }, { sandbox });
     await off.svc.startWorker(ticket, { prompt: "go" });
     const file = join(off.stateDir, "sessions", W, "settings.json");
     expect(off.tmux.sessions.get(W)?.options.command.slice(-4)).toEqual(["--settings", file, "--", "go"]);
-    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ disableAgentView: true, promptSuggestionEnabled: false, env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" }, remoteControlAtStartup: false });
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ disableAgentView: true, promptSuggestionEnabled: false, deniedMcpServers: DENIED_MCP, env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" }, remoteControlAtStartup: false });
 
     const least = await service({ sessions: { sandbox: { enabled: false }, worker: { autoCompactPercent: null, remoteControl: "owner" } } }, { sandbox });
     await least.svc.startWorker(ticket, { prompt: "go" });
-    expect(JSON.parse(await readFile(join(least.stateDir, "sessions", W, "settings.json"), "utf8"))).toEqual({ disableAgentView: true, promptSuggestionEnabled: false, env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" } });
+    expect(JSON.parse(await readFile(join(least.stateDir, "sessions", W, "settings.json"), "utf8"))).toEqual({ disableAgentView: true, promptSuggestionEnabled: false, deniedMcpServers: DENIED_MCP, env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" } });
   });
 
   describe("role settings", () => {

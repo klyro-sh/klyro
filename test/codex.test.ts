@@ -21,7 +21,7 @@ it("refuses every session member with one clear sentence", () => {
   expect(() => runtime.launchArgs(launch)).toThrow(refusal);
   expect(() => runtime.promptArgs("hi")).toThrow(refusal);
   expect(() => runtime.hooks.event("guard-bash", "{}")).toThrow(refusal);
-  expect(() => runtime.security.render({ role: "worker", autoCompactPercent: null, remoteControl: "owner", sandbox: null, rules: [] })).toThrow(refusal);
+  expect(() => runtime.security.render({ role: "worker", autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: [], sandbox: null, rules: [] })).toThrow(refusal);
   expect(runtime.parseLaunchArgs(["codex"])).toBeUndefined();
   expect(runtime.resumeArgs).toBeUndefined();
   expect(runtime.transcripts).toBeUndefined();

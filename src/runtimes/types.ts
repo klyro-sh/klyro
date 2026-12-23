@@ -145,6 +145,12 @@ export interface SandboxPolicy {
   readonly failIfUnavailable: boolean;
 }
 
+/**
+ * An address Klyro's own MCP endpoint may have: every path on `localhost` at
+ * `port`, or `path` on any host under `domain`, at any port.
+ */
+export type McpAddress = { readonly kind: "localhost"; readonly port: number } | { readonly kind: "domain"; readonly domain: string; readonly path: string };
+
 /** Klyro's security policy for one session (src/sessions/sandbox.ts builds it); each runtime renders it in its own settings. */
 export interface SecurityPolicy {
   readonly role: Role;
@@ -152,6 +158,12 @@ export interface SecurityPolicy {
   readonly autoCompactPercent: number | null;
   /** `sessions.<role>.remoteControl`; "owner" leaves the owner's own setting. */
   readonly remoteControl: RemoteControl;
+  /**
+   * Klyro's own MCP addresses. No session loads an MCP server at one, with or
+   * without `rules`: a session uses the `klyro` command, so what it writes
+   * carries its own name. The endpoint itself comes with klyro-sh/klyro#178.
+   */
+  readonly ownMcpAddresses: readonly McpAddress[];
   /** Null when `sessions.sandbox.enabled` is off or there is no sandbox host; otherwise every deny rule, in order. */
   readonly rules: readonly DenyRule[] | null;
   /** Null unless the worker's OS sandbox is on; never set while `rules` is null (a renderer refuses that). */

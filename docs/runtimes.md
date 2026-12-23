@@ -123,7 +123,7 @@ Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude
 | `hook replies` | A refusal carries its reason unchanged; no reply prints nothing. |
 | `screen` | Typed text, an empty box, menus, a running session and the trust prompt are told apart; suggested text stays out of a peek; an empty screen never throws. |
 | `trust prompt` | The reader accepts the prompt for the right folder and cursor only, and names keys Klyro can press. |
-| `security policy` | The settings hold each deny rule and the sandbox exactly, the same every time; a sandbox without deny rules throws. |
+| `security policy` | The settings hold each deny rule and the sandbox exactly, the same every time, and keep a session from loading an MCP server at any of Klyro's own addresses (`ownMcpAddresses`), with deny rules and without; a sandbox without deny rules throws. |
 | `credential files` | Every session's deny list holds each file in `credentialPaths`. |
 | `probe` | Ready, signed out, not installed and unreadable output are told apart, and none of the CLI's own text comes back. |
 | `ask isolation` | `askIsolation`, where the runtime has it, fails when its CLI fails or does not start. |
