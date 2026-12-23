@@ -32,11 +32,11 @@ export const LOAD_WAIT_MS = 10 * 60_000;
 export const LOAD_PER_CORE = 1.2;
 const LOCK_MAX_BYTES = 1024;
 
-/** Calls `fn` every `ms` without keeping the process alive, and returns a cancel; tests pass their own instead. */
-export type Every = (ms: number, fn: () => void) => () => void;
+/** Calls `fn` every `ms` without keeping the process alive, and returns a cancel; tests pass their own instead, and await what `fn` does. */
+export type Every = (ms: number, fn: () => Promise<void>) => () => void;
 
 const realEvery: Every = (ms, fn) => {
-  const timer = setInterval(fn, ms);
+  const timer = setInterval(() => void fn(), ms);
   timer.unref();
   return () => clearInterval(timer);
 };
@@ -152,10 +152,12 @@ function holdLock(file: string, handle: FileHandle, token: string, queue: ProveQ
     }
   };
   const cancel = queue.every(HEARTBEAT_MS, () => {
-    if (stopped || beating !== undefined) return;
-    beating = beat().finally(() => {
-      beating = undefined;
-    });
+    if (!stopped) {
+      beating ??= beat().finally(() => {
+        beating = undefined;
+      });
+    }
+    return beating ?? Promise.resolve();
   });
   const stop = () => {
     stopped = true;
@@ -190,13 +192,17 @@ export async function removeStale(file: string, seen: { readonly token: string; 
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
-  const moved = await readLock(aside);
-  if (moved.kind !== "lock" || moved.token !== seen.token || moved.mtimeMs !== seen.mtimeMs) {
-    await link(aside, file).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "EEXIST") throw error;
-    });
+  try {
+    const moved = await readLock(aside);
+    if (moved.kind !== "lock" || moved.token !== seen.token || moved.mtimeMs !== seen.mtimeMs) {
+      await link(aside, file).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "EEXIST") throw error;
+      });
+    }
+  } finally {
+    // Also when the check or the link failed: nothing else ever removes it.
+    await unlink(aside).catch(() => undefined);
   }
-  await unlink(aside);
 }
 
 /**

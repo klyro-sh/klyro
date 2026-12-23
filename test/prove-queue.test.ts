@@ -18,6 +18,17 @@ vi.mock("node:os", async (importOriginal) => {
   return { ...os, loadavg: () => (machine.load === undefined ? os.loadavg() : [machine.load, machine.load, machine.load]) };
 });
 
+/** The error the next link back fails with, or undefined for the real link. */
+const broken = vi.hoisted(() => ({ link: undefined as string | undefined }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  const link: typeof fs.link = async (from, to) => {
+    if (broken.link !== undefined) throw Object.assign(new Error(`${broken.link}: link refused`), { code: broken.link });
+    await fs.link(from, to);
+  };
+  return { ...fs, link };
+});
+
 // The suite itself may run inside a proof, which sets this for its test command.
 const { [TURN_ENV]: _held, ...cleanEnv } = process.env;
 const env: NodeJS.ProcessEnv = { ...cleanEnv, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
@@ -113,9 +124,9 @@ interface Setup {
   readonly lock: string;
   readonly lines: string[];
   readonly queue: ProveQueue;
-  /** Fires the running heartbeats. */
-  readonly beat: () => void;
-  readonly beats: Set<() => void>;
+  /** Fires the running heartbeats, and waits until they are done. */
+  readonly beat: () => Promise<void>;
+  readonly beats: Set<() => Promise<void>>;
   readonly deps: ProveDeps;
   readonly out: string;
   readonly runs: () => Promise<{ a: string; turn?: string; lock: boolean; at: number }[]>;
@@ -128,7 +139,7 @@ function setup(over: { queue?: Partial<ProveQueue>; deps?: Partial<ProveDeps>; e
   const lock = join(folder, TURN_FILE);
   const log = join(root, `log-${n}`);
   const lines: string[] = [];
-  const beats = new Set<() => void>();
+  const beats = new Set<() => Promise<void>>();
   const queue: ProveQueue = {
     folder,
     load: () => 0,
@@ -155,7 +166,7 @@ function setup(over: { queue?: Partial<ProveQueue>; deps?: Partial<ProveDeps>; e
     const text = await readFile(log, "utf8").catch(() => "");
     return text.split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as { a: string; turn?: string; lock: boolean; at: number });
   };
-  return { folder, lock, lines, queue, beat: () => beats.forEach((fn) => fn()), beats, deps, out: join(root, `out-${n}.json`), runs };
+  return { folder, lock, lines, queue, beat: async () => void (await Promise.all([...beats].map((fn) => fn()))), beats, deps, out: join(root, `out-${n}.json`), runs };
 }
 
 const run = (s: Setup, over: Partial<ProveDeps> = {}) => prove({ dir: repo, base: "origin/main", out: s.out }, { ...s.deps, ...over });
@@ -208,7 +219,7 @@ const queue = {
   ...real,
   folder,
   load: () => 0,
-  every: (ms: number, fn: () => void) => {
+  every: (ms: number, fn: () => Promise<void>) => {
     holding = true;
     return real.every(ms, fn);
   },
@@ -362,6 +373,18 @@ process.disconnect();
     await removeStale(s.lock, seen);
   });
 
+  it("leaves no moved lock behind when it cannot be put back", async () => {
+    const s = setup();
+    await holdBy(s, "another waiter");
+    try {
+      broken.link = "EACCES";
+      await expect(removeStale(s.lock, { token: "stale", mtimeMs: 5_000_000 })).rejects.toThrow("EACCES: link refused");
+    } finally {
+      broken.link = undefined;
+    }
+    expect(await readdir(s.folder)).toEqual([]);
+  });
+
   it("never takes over a lock whose modification time keeps changing, and goes on after 60 minutes", async () => {
     let at = 1_000;
     const clock: SteppedClock = new SteppedClock(async (poll) => {
@@ -382,17 +405,16 @@ process.disconnect();
     const clock = new FakeClock();
     const s = setup({ clock });
     const turn = await takeTurn(s.queue, io(s));
-    // Beats run in the background: each is done once the time it writes shows, or once the timer is gone.
     clock.advance(HEARTBEAT_MS);
-    s.beat();
-    await expect.poll(async () => (await stat(s.lock)).mtimeMs).toBe(clock.now());
+    await s.beat();
+    expect((await stat(s.lock)).mtimeMs).toBe(clock.now());
 
     await unlink(s.lock);
     await writeFile(s.lock, "the new holder");
     await utimes(s.lock, 5_000, 5_000);
     clock.advance(HEARTBEAT_MS);
-    s.beat();
-    await expect.poll(() => s.beats.size).toBe(0);
+    await s.beat();
+    expect(s.beats.size).toBe(0);
     await turn?.release();
     expect(await readFile(s.lock, "utf8")).toBe("the new holder");
     expect((await stat(s.lock)).mtimeMs).toBe(5_000_000);
