@@ -2837,6 +2837,8 @@ describe("the playbooks on recording a wait (#350)", () => {
     const klyro = await readFile(join(pluginDir(), "skills", "klyro", "SKILL.md"), "utf8");
     const rows = klyro.split("\n").filter((line) => line.startsWith("| "));
     expect(rows.find((row) => row.includes("klyro worker waiting"))).toContain("`klyro worker waiting <ci|review|compact>`");
+    expect(rows.find((row) => row.includes("klyro worker waiting"))).toContain("`klyro worker waiting ticket <ref>`");
+    for (const skill of ["worker", "manager"]) expect(await readFile(join(pluginDir(), "skills", skill, "SKILL.md"), "utf8"), skill).toContain("run `klyro worker waiting ticket <owner/repo#n>`");
     const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
     expect(spec).toContain("wait.json");
     expect(spec).toContain("  - **Waits.**");

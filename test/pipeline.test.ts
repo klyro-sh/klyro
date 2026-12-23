@@ -27,6 +27,8 @@ import { readWait, recordWait, updateWait, type Wait, waitFile } from "../src/se
 import { LOGIN_RESUME_MS, workGoesOn } from "../src/pipeline/login-resume.js";
 import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
+import { TICKET_SLEEP_MS } from "../src/pipeline/ticket-wait.js";
+import { ASLEEP_AFTER_MS } from "../src/sessions/slots.js";
 import { outcomeLines } from "../src/pipeline/actions.js";
 import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
@@ -345,12 +347,14 @@ async function world(
     },
   };
   /** Runs once the runner sets a ticket to working, before it starts the worker: an edit between scan and claim. */
-  const claimHooks = { onClaim: undefined as (() => void) | undefined, failBriefRead: false };
+  const claimHooks = { onClaim: undefined as (() => void) | undefined, onBriefRead: undefined as (() => void) | undefined, failBriefRead: false };
   const runnerTracks = {
     read: (ref: TicketRef) => tracks.read(ref),
     readBrief: async (ref: TicketRef) => {
       if (claimHooks.failBriefRead) throw new Error("GitHub is down");
-      return tracks.readBrief(ref);
+      const brief = await tracks.readBrief(ref);
+      claimHooks.onBriefRead?.();
+      return brief;
     },
     setStatus: async (...args: Parameters<TrackService["setStatus"]>) => {
       const result = await tracks.setStatus(...args);
@@ -481,6 +485,55 @@ describe("runner", () => {
     full.sessions.push({ record: { name: "x", role: "worker", ref: "o/r#7", cwd: "/", startedAt: new Date().toISOString() }, state: "needs-trust" });
     expect(await full.runner(1).run()).toEqual({ kind: "full", working: 1, limit: 1 });
     expect(full.labels("o/r#2")).toEqual(["klyro:ready"]);
+  });
+
+  /** A worker of o/r#n whose activity began `ago` before now. */
+  const workerOn = (w: Awaited<ReturnType<typeof world>>, n: number, activity: Omit<NonNullable<SessionView["activity"]>, "since"> = { state: "idle" }, ago = ASLEEP_AFTER_MS): SessionView => ({
+    record: { name: `h-${n}`, role: "worker", ref: `o/r#${n}`, cwd: "/", startedAt: new Date(0).toISOString() },
+    state: "running",
+    activity: { ...activity, since: w.clock.now() - ago },
+  });
+
+  it("gives a sleeping worker's slot to the next ticket, up to twice the limit", async () => {
+    const w = await world({ "o/r#2": ["klyro:held"], "o/r#3": ["klyro:working"], "o/r#4": ["klyro:ready"], "o/r#5": ["klyro:ready"] });
+    // Working, waiting on its own shell or a prompt, stalled, quiet, or only just done with its turn: each takes the slot.
+    for (const activity of [{ state: "working" }, { state: "idle", background: 1 }, { state: "waiting-permission" }, { state: "stalled" }, { state: "quiet" }] as const) {
+      w.sessions[0] = workerOn(w, 2, activity);
+      expect(await w.runner(1).run()).toEqual({ kind: "full", working: 1, limit: 1 });
+    }
+    w.sessions[0] = workerOn(w, 2, { state: "idle" }, ASLEEP_AFTER_MS - 1);
+    expect(await w.runner(1).run()).toEqual({ kind: "full", working: 1, limit: 1 });
+    // It asked its manager and still works, ended that turn just now, or left a shell running.
+    const now = w.clock.now();
+    for (const activity of [{ state: "waiting-manager" }, { state: "waiting-manager", turnEndedAt: now - 1 }, { state: "waiting-manager", turnEndedAt: now - ASLEEP_AFTER_MS, background: 1 }] as const) {
+      w.sessions[0] = workerOn(w, 2, activity, 60 * ASLEEP_AFTER_MS);
+      expect(await w.runner(1).run()).toEqual({ kind: "full", working: 1, limit: 1 });
+    }
+    // Asleep: the turn that asked its manager ended, or its turn ended.
+    w.sessions[0] = workerOn(w, 2, { state: "waiting-manager", turnEndedAt: now - ASLEEP_AFTER_MS });
+    expect(await w.runner(1).peek({ overlaps: false })).toMatchObject({ working: 0, asleep: 1 });
+    w.sessions[0] = workerOn(w, 2);
+    w.sessions[1] = workerOn(w, 3);
+    expect(await w.runner(1).run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#4")] });
+    // The new worker takes the one slot.
+    const full = await w.runner(1).run();
+    expect(full).toEqual({ kind: "full", working: 1, limit: 1, asleep: 2 });
+    expect(outcomeLines(full)).toEqual(["1 workers running, the limit (1), besides 2 asleep; nothing claimed."]);
+    await expect(w.runner(1).claimTicket(parseTicketRef("o/r#5"))).rejects.toThrow(/1 workers are running, the limit \(1\), besides 2 asleep/);
+    // A third sleeper is past the two left out.
+    w.sessions[2] = workerOn(w, 4);
+    expect(await w.runner(1).run()).toEqual({ kind: "full", working: 1, limit: 1, asleep: 2 });
+  });
+
+  it("claims nothing more once a sleeping worker wakes during the run", async () => {
+    const w = await world({ "o/r#2": ["klyro:held"], "o/r#4": ["klyro:ready"] });
+    w.sessions.push(workerOn(w, 2));
+    // The owner answers while the run reads the brief.
+    w.claimHooks.onBriefRead = () => {
+      w.sessions[0] = workerOn(w, 2, { state: "working" });
+    };
+    expect(await w.runner(1).run()).toMatchObject({ kind: "ran", claimed: [], failed: [], notes: [expect.stringContaining("filled up during this run")] });
+    expect(w.labels("o/r#4")).toEqual(["klyro:ready"]);
   });
 
   it("claims nothing from a cached copy while GitHub is rate limited", async () => {
@@ -5985,7 +6038,7 @@ describe("events CLI", () => {
 describe("clerk: carry-on lines and the nudge", () => {
   const W = "w-2";
   const NUDGE = (m: number, ticket = "o/r#2", status = "working") =>
-    `Klyro: you have been idle for ${m} minutes while ${ticket} is ${status}. Carry on with your ticket's next step. If you wait on something, record it with \`klyro worker waiting ci|review|compact\` before you end your turn; if you are stuck, ask with \`klyro worker ask\`.`;
+    `Klyro: you have been idle for ${m} minutes while ${ticket} is ${status}. Carry on with your ticket's next step. If you wait on something, record it with \`klyro worker waiting ci|review|compact|ticket <ref>\` before you end your turn; if you are stuck, ask with \`klyro worker ask\`.`;
   const CHECKS = "Klyro: the checks on o/r#10 finished. Carry on with your ticket's next step.";
   const REVIEW = "Klyro: o/r#10 has a review that asks for changes. Carry on with your ticket's next step.";
   const worker = (name: string, ref: string, since: number): SessionView => ({
@@ -5999,7 +6052,7 @@ describe("clerk: carry-on lines and the nudge", () => {
   /** A wait as the hooks leave it after the worker's turn ended: recorded by `klyro worker waiting`, then stopped (and any other fields set) through the same validated, locked update the stop hook uses. */
   const stoppedWait = async (w: Awaited<ReturnType<typeof world>>, name: string, wait: Partial<Wait> & Pick<Wait, "on">) => {
     const at = wait.at ?? w.clock.now();
-    await recordWait(w.dir, name, { on: wait.on, at, ...(wait.on !== "compact" ? { head: wait.head ?? HEAD } : {}) });
+    await recordWait(w.dir, name, { on: wait.on, at, ...(wait.on === "ci" || wait.on === "review" ? { head: wait.head ?? HEAD } : {}), ...(wait.ticket !== undefined ? { ticket: wait.ticket } : {}) });
     await updateWait(w.dir, name, (recorded) => ({ ...recorded, stoppedAt: at, ...wait }));
   };
 
@@ -6011,6 +6064,59 @@ describe("clerk: carry-on lines and the nudge", () => {
     w.sessions.push(manager, worker(W, "o/r#2", w.clock.now() - REPORT_AFTER_MS));
     return { ...w, pull };
   };
+
+  describe("a wait on another ticket", () => {
+    const DONE = "Klyro: o/r#3, which you waited for, is done or closed. Carry on with your ticket's next step.";
+    const asleep = async (other: string) => {
+      const w = await world({ "o/r#2": ["klyro:working"], "o/r#3": [other] }, { readyFloor: "0" });
+      w.typing.screen = EMPTY_SCREEN;
+      w.sessions.push(manager, worker(W, "o/r#2", w.clock.now() - REPORT_AFTER_MS));
+      await stoppedWait(w, W, { on: "ticket", ticket: "o/r#3" });
+      return w;
+    };
+
+    it("lets the worker sleep unreported, reports it after 4 hours, and wakes it once when that ticket is done", async () => {
+      const w = await asleep("klyro:held");
+      await w.clerk().run();
+      w.clock.advance(TICKET_SLEEP_MS - 1);
+      await w.clerk().run();
+      expect(w.typing.sent).toEqual([]);
+      expect(await idleEvents(w)).toEqual([]);
+      expect(Object.keys((await saved(w)).escalated).filter((k) => k.includes(W))).toEqual([]);
+      expect(Object.keys((await saved(w)).watchdog).filter((k) => k.includes(W))).toEqual([]);
+      w.clock.advance(1);
+      await w.clerk().run();
+      expect(await idleEvents(w)).toHaveLength(1);
+      expect(w.typing.sent).toEqual([]);
+      const issue = w.gh.issue("o/r#3");
+      issue.state = "CLOSED";
+      issue.labels = ["klyro:done"];
+      await w.clerk().run();
+      await w.clerk().run();
+      expect(w.typing.sent).toEqual([[W, DONE]]);
+    });
+
+    it("sends the line on the next run when a send failed", async () => {
+      const w = await asleep("klyro:done");
+      w.typing.sendError = new Error("tmux is gone");
+      await w.clerk().run();
+      expect((await readWait(w.dir, W))?.sentAt).toBeUndefined();
+      w.typing.sendError = undefined;
+      await w.clerk().run();
+      expect(w.typing.sent.at(-1)).toEqual([W, DONE]);
+    });
+
+    it("reports the worker again when that ticket goes back to the queue or is not known", async () => {
+      const back = await asleep("klyro:ready");
+      await back.clerk().run();
+      expect(await idleEvents(back)).toHaveLength(1);
+      const unknown = await asleep("klyro:working");
+      await stoppedWait(unknown, W, { on: "ticket", ticket: "o/r#99" });
+      await unknown.clerk().run();
+      expect(await idleEvents(unknown)).toHaveLength(1);
+      expect(unknown.typing.sent).toEqual([]);
+    });
+  });
 
   it("tells an idle worker whose ci wait's head is done once, with no worker-idle event that run", async () => {
     const w = await ciWorld();
