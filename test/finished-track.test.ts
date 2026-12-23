@@ -262,10 +262,10 @@ describe("a finished track", () => {
     expect((await w.questions()).map((d) => d.status).sort()).toEqual(["answered", "open"]);
   });
 
-  it("is not asked about again when the owner withdrew the question", async () => {
+  it("is not asked about again when the owner withdrew the question, whatever reason they give", async () => {
     const w = await world();
     await w.run();
-    await w.store.withdraw((await w.questions())[0]?.posted.id ?? "", "not now");
+    await w.store.withdraw((await w.questions())[0]?.posted.id ?? "", "the track's tickets changed since it was asked");
     await w.run();
     expect((await w.questions()).map((d) => d.status)).toEqual(["withdrawn"]);
   });
@@ -278,6 +278,7 @@ describe("a finished track", () => {
     await w.run();
     expect(w.order).toEqual([]);
     expect((await w.questions()).map((d) => d.status)).toEqual(["withdrawn"]);
+    expect((await w.questions())[0]?.withdrawn?.by).toBe("clerk");
     w.gh.issue("o/r#3").state = "CLOSED";
     await w.run();
     expect((await w.questions()).map((d) => d.status).sort()).toEqual(["open", "withdrawn"]);

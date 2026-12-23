@@ -618,11 +618,9 @@ export async function withdraw(inbox: Pick<Inbox, "store">, id: string, reason: 
   // The store checks under its lock that the owner did not answer "ask-each-time", so a late answer cannot slip past.
   const decision = await inbox.store.withdraw(id, reason, { keepDeclined: true });
   // The CLI refuses to withdraw these two, so the page names no command line for them.
-  const command = isClerkFindingQuestion(decision)
-    ? "the Decisions page withdraw (no CLI command: klyro refuses to withdraw a held-finding question)"
-    : isClerkCloseQuestion(decision)
-    ? "the Decisions page withdraw (no CLI command: klyro refuses to withdraw the question to close a finished track)"
-    : actionCommand({ kind: "decision-withdraw", id, reason });
+  let command = actionCommand({ kind: "decision-withdraw", id, reason });
+  if (isClerkFindingQuestion(decision)) command = "the Decisions page withdraw (no CLI command: klyro refuses to withdraw a held-finding question)";
+  if (isClerkCloseQuestion(decision)) command = "the Decisions page withdraw (no CLI command: klyro refuses to withdraw the question to close a finished track)";
   return { command, text: `Withdrew ${id}.` };
 }
 

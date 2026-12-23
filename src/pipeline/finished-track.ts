@@ -35,11 +35,10 @@ export interface FinishedTrackRun {
   note(line: string): void;
 }
 
-/** Withdrawn for one of these, a question may be asked again; withdrawn for anything else, the owner took it back, which counts as "keep". */
+// Why the clerk takes a question back. The text is only shown: `withdrawn.by` says that the clerk did it.
 const TICKETS_CHANGED = "the track's tickets changed since it was asked";
 const GATE_CHANGED = "the track got a setting of its own since it was asked";
 const TRACK_GONE = "the track is no longer on this machine's list";
-const ASK_AGAIN: ReadonlySet<string> = new Set([TICKETS_CHANGED, GATE_CHANGED, TRACK_GONE]);
 
 const REOPEN = "it stays a track here, but its issue is closed; reopen the issue and check its manager runs to go on with it";
 
@@ -90,7 +89,8 @@ export class FinishedTracks {
     const waiting = here.find((d) => d.status === "open" && !isClerkCloseQuestion(d));
     const busy = run.busy ?? (waiting !== undefined ? `${waiting.posted.id} waits for your answer` : undefined);
     const latest = questions.filter((d) => isUnder(d.posted.id, id)).sort((a, b) => askNumber(b, id) - askNumber(a, id))[0];
-    const again = latest?.status === "withdrawn" && ASK_AGAIN.has(latest.withdrawn?.reason ?? "");
+    // One the clerk took back is asked again. One the owner took back counts as "keep".
+    const again = latest?.withdrawn?.by === "clerk";
     if (latest !== undefined && !again) {
       if (latest.status === "withdrawn") return NOTHING;
       const chosen = latest.status === "answered" ? latest.answer?.chosen : undefined;
@@ -184,7 +184,7 @@ export class FinishedTracks {
     run.act(`withdraw ${d.posted.id}: ${reason}`);
     if (this.deps.dryRun === true) return;
     try {
-      await this.deps.inbox.store.withdraw(d.posted.id, reason, { answerAt: d.answer?.at });
+      await this.deps.inbox.store.withdraw(d.posted.id, reason, { answerAt: d.answer?.at, by: "clerk" });
     } catch (error) {
       run.note(`${d.posted.id} could not be withdrawn (${errorReason(error)}); tried again next run`);
     }

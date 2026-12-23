@@ -288,7 +288,7 @@ const decision = z
       .optional(),
     answer: z.looseObject({ chosen: z.string(), note: z.string(), at: iso, by: z.string() }).optional(),
     acted: z.strictObject({ chosen: z.string(), at: iso }).optional(),
-    withdrawn: z.strictObject({ reason: z.string(), at: iso }).optional(),
+    withdrawn: z.strictObject({ reason: z.string(), at: iso, by: z.literal("clerk").optional() }).optional(),
   })
   .meta({ id: "Decision" });
 export const decisionViewSchema = z
