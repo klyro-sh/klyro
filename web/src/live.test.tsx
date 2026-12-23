@@ -73,8 +73,6 @@ async function send(data: Record<string, unknown>): Promise<void> {
 }
 
 const loads = (path: string) => calls.filter((c) => c === path).length;
-/** How many read a path that the navigation counts from, on the page whose view reads it too. */
-const COUNTED = 2;
 
 async function show(view: string, remote = false): Promise<void> {
   history.replaceState(null, "", view);
@@ -104,12 +102,11 @@ describe("every view is live without a click", () => {
     it(`${c.view} reloads ${c.path} on a ${String(c.event.what ?? c.event.type)} event, and not on another`, async () => {
       await show(c.view);
       const before = loads(c.path);
-      const readers = c.path === "/api/decisions" ? COUNTED : 1;
-      expect(before).toBe(readers);
+      expect(before).toBe(1);
       await send(c.other);
       expect(loads(c.path)).toBe(before);
       await send(c.event);
-      expect(loads(c.path)).toBe(before + readers);
+      expect(loads(c.path)).toBe(before + 1);
     });
   }
 
@@ -125,33 +122,31 @@ describe("every view is live without a click", () => {
   it("Sessions reloads on a worker's event and on sessions.json", async () => {
     await show("/sessions", true);
     await send({ type: "session" });
-    expect(loads("/api/sessions")).toBe(2 * COUNTED);
+    expect(loads("/api/sessions")).toBe(2);
     await send(changed("sessions"));
-    expect(loads("/api/sessions")).toBe(3 * COUNTED);
+    expect(loads("/api/sessions")).toBe(3);
     await send({ type: "decision" });
-    expect(loads("/api/sessions")).toBe(3 * COUNTED);
+    expect(loads("/api/sessions")).toBe(3);
   });
 
-  const polled: ReadonlyArray<{ view: string; path: string; every: number; remote?: boolean; counted?: boolean }> = [
+  const polled: ReadonlyArray<{ view: string; path: string; every: number; remote?: boolean }> = [
     { view: "/board", path: "/api/now", every: 30_000 },
-    { view: "/system?tab=health", path: "/api/health", every: 60_000, counted: true },
-    { view: "/sessions", path: "/api/sessions", every: 15_000, remote: true, counted: true },
+    { view: "/system?tab=health", path: "/api/health", every: 60_000 },
+    { view: "/sessions", path: "/api/sessions", every: 15_000, remote: true },
     { view: "/inbox", path: "/api/away", every: 60_000 },
   ];
   for (const p of polled) {
     it(`${p.view} reads ${p.path} every ${p.every / 1000} s while the stream is open, pauses while the tab is hidden, and catches up as it shows`, async () => {
       await show(p.view, p.remote);
-      // The navigation's own read comes with the page and as the tab shows; its timer is slower than the view's.
-      const own = p.counted === true ? 1 : 0;
       await tick(p.every);
-      expect(loads(p.path)).toBe(2 + own);
+      expect(loads(p.path)).toBe(2);
       hidden = true;
       await tick(p.every * 3);
-      expect(loads(p.path)).toBe(2 + own);
+      expect(loads(p.path)).toBe(2);
       hidden = false;
       await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
       await flush();
-      expect(loads(p.path)).toBe(3 + 2 * own);
+      expect(loads(p.path)).toBe(3);
     });
   }
 
@@ -169,11 +164,11 @@ describe("every view is live without a click", () => {
     await show("/inbox");
     hidden = true;
     await send({ type: "decision" });
-    expect(loads("/api/decisions")).toBe(COUNTED);
+    expect(loads("/api/decisions")).toBe(1);
     hidden = false;
     await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
     await flush();
-    expect(loads("/api/decisions")).toBe(2 * COUNTED);
+    expect(loads("/api/decisions")).toBe(2);
   });
 });
 
@@ -205,11 +200,11 @@ describe("what the owner is doing is never clobbered", () => {
     dialog.setAttribute("open", "");
     document.body.append(dialog);
     await send({ type: "decision" });
-    expect(loads("/api/decisions")).toBe(COUNTED);
+    expect(loads("/api/decisions")).toBe(1);
     dialog.remove();
     await act(async () => released());
     await flush();
-    expect(loads("/api/decisions")).toBe(2 * COUNTED);
+    expect(loads("/api/decisions")).toBe(2);
   });
 
   it("reloads once any dialog closes, not only the action dialog", async () => {
@@ -218,13 +213,13 @@ describe("what the owner is doing is never clobbered", () => {
     dialog.setAttribute("open", "");
     document.body.append(dialog);
     await send({ type: "decision" });
-    expect(loads("/api/decisions")).toBe(COUNTED);
+    expect(loads("/api/decisions")).toBe(1);
     dialog.removeAttribute("open");
     await act(async () => {
       dialog.dispatchEvent(new Event("close"));
     });
     await flush();
-    expect(loads("/api/decisions")).toBe(2 * COUNTED);
+    expect(loads("/api/decisions")).toBe(2);
     dialog.remove();
   });
 });

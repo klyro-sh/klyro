@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useContext } from "react";
 import type { DecisionsResponse, SessionsResponse } from "../../src/web/shared";
 import type { HealthView } from "../../src/web/shared-admin";
-import { api } from "./api";
+import { read } from "./api";
 import { groupOf } from "./decision-groups";
 import { type Polled, usePoll } from "./usePoll";
 
@@ -37,11 +37,11 @@ export function useHealthLine(): string | undefined {
  * which views the server serves, and nothing is read before; `health` is whether it serves the setup checks.
  */
 export function CountsProvider({ known, health, children }: { known: boolean; health: boolean; children: ReactNode }) {
-  const decisions = usePoll(() => api<DecisionsResponse>("/api/decisions"), COUNT_MS, { on: ["decision"], off: !known });
+  const decisions = usePoll(() => read<DecisionsResponse>("/api/decisions"), COUNT_MS, { on: ["decision"], off: !known });
   // A worker can end without an event: keep polling.
-  const sessions = usePoll(() => api<SessionsResponse>("/api/sessions"), COUNT_MS, { on: ["session", "sessions"], always: true, off: !known });
+  const sessions = usePoll(() => read<SessionsResponse>("/api/sessions"), COUNT_MS, { on: ["session", "sessions"], always: true, off: !known });
   // A read the server's five-minute cache does not answer runs every check, a git fetch and calls to GitHub included: read it seldom.
-  const checks = usePoll(() => api<HealthView>("/api/health"), HEALTH_MS, { on: [], always: true, off: !known || !health });
+  const checks = usePoll(() => read<HealthView>("/api/health"), HEALTH_MS, { on: [], always: true, off: !known || !health });
   const failed = fresh(checks, (view) => view.checks.filter((c) => c.status === "fail").length);
   const counts: Counts = {
     inbox: shown(fresh(decisions, (data) => data.decisions.filter((v) => groupOf(v) === "open").length)),

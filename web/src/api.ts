@@ -30,6 +30,22 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
   return data as T;
 }
 
+const asked = new Map<string, Promise<unknown>>();
+
+/**
+ * Reads `path` for a poll. Polls that ask in the same turn share one request: a view and the navigation's count both
+ * load as the page opens, on an event and as the tab shows. A later read never joins one already sent, which may be
+ * older than the change it asks about.
+ */
+export function read<T>(path: string): Promise<T> {
+  const sent = asked.get(path);
+  if (sent !== undefined) return sent as Promise<T>;
+  const request = api<T>(path);
+  asked.set(path, request);
+  queueMicrotask(() => asked.delete(path));
+  return request;
+}
+
 /** "3 minutes ago", for times shown beside live data. */
 export function ago(iso: string, now = Date.now()): string {
   const seconds = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));

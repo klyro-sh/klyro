@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DecisionViewJson, NowView, SessionRow } from "../../src/web/shared";
 import type { HealthCheck, HealthView, IdentityView } from "../../src/web/shared-admin";
 import { App } from "./App";
+import { read } from "./api";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
 import { stubOs } from "./test-media";
 import { flush, stubStorage } from "./test-passkey";
@@ -185,6 +186,16 @@ describe("the counts", () => {
     await show("/shipped");
     await tick(60_000);
     expect(loads("/api/decisions")).toBe(2);
+  });
+
+  it("shares one request between the reads of one turn, and never joins one already sent", async () => {
+    const [first, second] = await Promise.all([read("/api/health"), read("/api/health")]);
+    expect(second).toBe(first);
+    expect(loads("/api/health")).toBe(1);
+    const sent = read("/api/health");
+    await Promise.resolve();
+    await Promise.all([sent, read("/api/health")]);
+    expect(loads("/api/health")).toBe(3);
   });
 
   it("reads /api/now on the Board only", async () => {
