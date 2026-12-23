@@ -4,6 +4,7 @@ import type { HookEvent } from "../runtimes/types.js";
 import { type ActivityInput, recordActivity } from "../sessions/activity.js";
 import { clearFailures } from "../sessions/failures.js";
 import type { Clock } from "../clock.js";
+import { asksInChat, CHAT_QUESTION_REASON } from "./chat-question.js";
 import { onStop, updateWait, waitLock } from "../sessions/wait.js";
 
 /**
@@ -28,17 +29,23 @@ export function hookActivity(event: HookEvent): ActivityInput | undefined {
 }
 
 /**
- * Records one activity hook for the Klyro session in `env`. Never fails and
- * prints nothing: a hook must not break the session.
+ * Records one activity hook for the Klyro session in `env`, and returns what
+ * the hook prints: "" but for a manager's turn that ends on a question in
+ * chat, which goes on once so the question reaches the inbox. Never fails: a
+ * hook must not break the session.
  */
-export async function runActivityHook(hook: string, env: Env, stdin: string, stateDir: string, clock: Clock): Promise<void> {
+export async function runActivityHook(hook: string, env: Env, stdin: string, stateDir: string, clock: Clock): Promise<string> {
   const now = clock.now();
   const session = env.KLYRO_SESSION;
-  if (session === undefined || session === "") return;
+  if (session === undefined || session === "") return "";
   // Unreadable input still records the event.
   const event = ACTIVITY_HOOKS.has(hook) ? CLAUDE_CODE_HOOKS.event(hook, stdin) : undefined;
   const activity = event !== undefined ? hookActivity(event) : undefined;
-  if (activity === undefined) return;
+  if (activity === undefined) return "";
+  // Not recorded as a turn's end, since the turn goes on; at most once a turn, so it always ends.
+  if (event?.kind === "stop" && env.KLYRO_ROLE === "manager" && event.continued !== true && asksInChat(event.lastMessage ?? "")) {
+    return CLAUDE_CODE_HOOKS.reply("stop", { kind: "go-on", reason: CHAT_QUESTION_REASON });
+  }
   try {
     await recordActivity(stateDir, session, activity, now);
     // A turn that ended normally ends a run of API errors.
@@ -47,11 +54,12 @@ export async function runActivityHook(hook: string, env: Env, stdin: string, sta
     // The portal then shows the transcript's age alone.
   }
   // Only a worker records a wait.
-  if (hook !== "stop" || env.KLYRO_ROLE !== "worker") return;
+  if (hook !== "stop" || env.KLYRO_ROLE !== "worker") return "";
   try {
     // The first turn end after `klyro worker waiting` is the one the wait covers.
     await updateWait(stateDir, session, (wait) => onStop(wait, now), waitLock(clock));
   } catch {
     // A wait that cannot be read or written is left as it is: the nudge or the worker-idle event follows.
   }
+  return "";
 }

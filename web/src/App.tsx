@@ -227,7 +227,7 @@ function AwayChip() {
             text: keep
               ? "It is on now because of your away hours. This keeps it on after they end, until you type in a session or turn it off."
               : on
-                ? "Sessions stop asking in chat and post to the decision inbox instead, until you type in a session or turn it off."
+                ? "Sessions are told you are away, decide what they can and leave the rest in the decision inbox, until you type in a session or turn it off."
                 : "Inside your away hours it still turns on after 30 minutes without a prompt from you.",
             build: () => ({ kind: "away", on }),
             runLabel: label,

@@ -185,7 +185,14 @@ export type HookEvent =
   | { kind: "start"; source?: "startup" | "resume" | "clear" | "compact"; transcriptPath?: string }
   | { kind: "prompt"; text: string; transcriptPath?: string }
   | { kind: "notification"; need: NotificationNeed; message?: string; transcriptPath?: string }
-  | { kind: "stop"; transcriptPath?: string }
+  | {
+      kind: "stop";
+      /** The message the turn ended on. */
+      lastMessage?: string;
+      /** The turn already went on once because a stop hook asked for it. */
+      continued?: boolean;
+      transcriptPath?: string;
+    }
   | { kind: "stop-failure"; error: ApiErrorWord; fromHelper: boolean; transcriptPath?: string }
   | { kind: "session-end"; byOwner: boolean; reason?: string; transcriptPath?: string }
   | ToolCall;
@@ -208,8 +215,8 @@ export type ToolCall = { kind: "tool-call"; cwd?: string; transcriptPath?: strin
   | { tool: "ask-user"; question: string }
 );
 
-/** What a hook answers: nothing, a refusal of the tool call, or context for the model. */
-export type HookReply = { kind: "none" } | { kind: "deny"; reason: string } | { kind: "context"; text: string };
+/** What a hook answers: nothing, a refusal of the tool call, context for the model, or, at a turn's end, why the turn goes on. */
+export type HookReply = { kind: "none" } | { kind: "deny"; reason: string } | { kind: "context"; text: string } | { kind: "go-on"; reason: string };
 
 /** Turns a runtime's hook input into a HookEvent and a HookReply into its hook output. */
 export interface HookAdapter {

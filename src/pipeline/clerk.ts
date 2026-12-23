@@ -981,9 +981,9 @@ export class TrackRun {
     ) {
       return this.finishMerged(ticket, merged);
     }
-    // Closed by hand, not by a merge: the owner's call, so leave its labels.
+    // Closed by hand, not by a merge: the owner's call, or its manager's for a problem already gone, so leave its labels.
     if (ticket.closed) {
-      // Closed by hand while a question waited: the close is the owner's call, so a later answer must not move it.
+      // Closed by hand while a question waited: the close stands, so a later answer must not move it.
       await this.accepts.withdraw(ticket, undefined, `${t} was closed`, true);
       // A ships: none ticket closed after its result was accepted, by the owner or under gates.acceptResults, with its status not yet written.
       if (linked.length === 0 && !isFinished(ticket) && (this.accepts.autoAccepted(ticket) || (await this.accepts.hasAcceptAnswer(ticket)))) await this.accepts.check(ticket, linked, true);

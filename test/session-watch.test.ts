@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { EventBus } from "../src/events/bus.js";
+import { asksInChat } from "../src/plugin/chat-question.js";
+import { runFastHook } from "../src/plugin/fast-hooks.js";
 import { ACTIVITY_HOOKS, runActivityHook } from "../src/plugin/activity-hook.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import {
@@ -579,10 +581,46 @@ describe("activity hooks", () => {
     expect(denied.hookSpecificOutput.permissionDecisionReason).toContain("klyro worker ask");
   });
 
-  it("lets a manager ask while the owner is here, and records the question as a wait", async () => {
-    const k = await cli({ KLYRO_SESSION: "klyro-manager-a", KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1" });
-    expect(await k.run(["hook", "ask"], JSON.stringify({ transcript_path: "/p/m.jsonl", tool_input: { questions: [{ question: "Which cache?" }] } }))).toBe("");
-    expect(await readActivity(k.paths.stateDir, "klyro-manager-a")).toMatchObject({ event: "ask", message: "Which cache?", transcriptPath: "/p/m.jsonl" });
+  it("refuses every other session's AskUserQuestion while the owner is here, pointing it at the inbox", async () => {
+    for (const role of ["manager", "triage"]) {
+      const k = await cli({ KLYRO_SESSION: `klyro-${role}-a`, KLYRO_ROLE: role, KLYRO_REF: "o/r#1" });
+      const denied = JSON.parse(await k.run(["hook", "ask"], JSON.stringify({ tool_input: { questions: [{ question: "Which cache?" }] } })));
+      expect(denied.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
+      expect(denied.hookSpecificOutput.permissionDecisionReason).toContain("klyro decision post");
+      // Refused, so nothing waits on the screen.
+      expect(await readActivity(k.paths.stateDir, `klyro-${role}-a`)).toBeUndefined();
+    }
+  });
+
+  it("sends a manager's turn that ends on a question back once, to the inbox", async () => {
+    const env = { KLYRO_SESSION: "klyro-manager-a", KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1" };
+    const question = { last_assistant_message: "PR 7 merged.\n\nMay I close #59 as already fixed?" };
+    const k = await cli(env);
+    const answer = JSON.parse(await k.run(["hook", "stop"], JSON.stringify(question)));
+    expect(answer).toEqual({ decision: "block", reason: expect.stringContaining("klyro decision post") });
+    // The turn goes on, so no turn end is recorded.
+    expect(await readActivity(k.paths.stateDir, "klyro-manager-a")).toBeUndefined();
+    // The next end of the same turn always ends it, even on a question.
+    expect(await k.run(["hook", "stop"], JSON.stringify({ ...question, stop_hook_active: true }))).toBe("");
+    expect(await readActivity(k.paths.stateDir, "klyro-manager-a")).toMatchObject({ event: "stop" });
+    // The path bin.ts takes prints the same answer.
+    const printed: string[] = [];
+    const deps = { env, stdin: async () => JSON.stringify(question), paths: k.paths, clock: new FakeClock(T0), print: (output: string) => void printed.push(output) };
+    expect(await runFastHook("stop", deps)).toBe(true);
+    expect(printed.map((p) => JSON.parse(p))).toEqual([answer]);
+  });
+
+  it("lets a turn end that asks nothing, or that is not a manager's", async () => {
+    const manager = await cli({ KLYRO_SESSION: "klyro-manager-a", KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1" });
+    for (const input of ["not json", "{}", JSON.stringify({ last_assistant_message: "PR 7 merged." })]) expect(await manager.run(["hook", "stop"], input)).toBe("");
+    const other = await cli(worker);
+    expect(await other.run(["hook", "stop"], JSON.stringify({ last_assistant_message: "Which cache?" }))).toBe("");
+    expect(await readActivity(other.paths.stateDir, "klyro-worker-a")).toMatchObject({ event: "stop" });
+  });
+
+  it("tells a question from a question mark in code, a quote or a link", () => {
+    for (const asks of ["May I?", "**May I close it?**", "Two things:\n- May I close #59?\n- Then I go on.", "Should I call it \"done\"?", "```\nx\n```\nShall I?", "Наистина ли?", "Close `#59`?", "May I close https://github.com/o/r/issues/59?", "Done (may I close it?).", "May I close it?!", "May I close #59, or should it go to the inbox?"]) expect(asksInChat(asks), asks).toBe(true);
+    for (const plain of ["", "Done.", "Run `a ? b : c?` first.", "```ts\nconst a = b ?\n// why?\n```\nDone.", "~~~\nwhy?\n~~~", "```\nleft open?", "> Which cache?\n\nAnswered.", "See https://x.test/a?b=1 too.", "Posted as decision d-12-close: may I close it?", "One question waits in your inbox: may I go on?", "The „Още?\" button works, and \"Why?\" too.", "**In your [decision inbox](http://localhost:6767/inbox): may I go on?**", "x?.y is safe", "a ?? b"]) expect(asksInChat(plain), plain).toBe(false);
   });
 });
 
