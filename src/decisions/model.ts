@@ -273,6 +273,11 @@ export function isClerkFindingQuestion(decision: Pick<Decision, "posted">): bool
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.toLowerCase().startsWith("finding-");
 }
 
+/** Whether the clerk asked this decision: may a finished track be closed (src/pipeline/finished-track.ts)? `Inbox.post` keeps the prefix for the clerk. */
+export function isClerkCloseQuestion(decision: Pick<Decision, "posted">): boolean {
+  return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.toLowerCase().startsWith("close-track-");
+}
+
 /** A decision that asks the owner to trust a folder: only Klyro's clerk posts, acts on or withdraws it. */
 export function isTrustDecision(decision: Pick<Decision, "posted">): boolean {
   return decision.posted.askFirst === "trust-folder";

@@ -542,6 +542,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
   return new Clerk({
     tracks: trackServiceFor(deps, client),
     registry: trackRegistry(deps.paths),
+    removeTrack: (ref) => trackServiceFor(deps, client).remove(ref),
     sessions: await createSessionService(deps),
     restorer: await createRestore(deps),
     events: eventBus(deps),

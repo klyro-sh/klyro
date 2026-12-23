@@ -599,6 +599,18 @@ describe("trust-folder decisions from the terminal", () => {
     expect(after.status).toBe("answered");
   });
 
+  it("refuses to mark the question to close a finished track acted on or withdraw it", async () => {
+    const { klyro, store } = await cli();
+    await store.post(sampleDecision({ id: "close-track-1-x", session: "clerk", kind: "approval" }));
+    const chosen = (await store.get("close-track-1-x")).posted.options[0]?.id ?? "";
+    await store.answer("close-track-1-x", { chosen, by: "page" });
+    await expect(klyro("decision", "acted", "close-track-1-x", chosen)).rejects.toThrow("only Klyro's clerk acts on it");
+    await expect(klyro("decision", "withdraw", "close-track-1-x", "--reason", "x")).rejects.toThrow("only the owner on the Decisions page, or Klyro's clerk, withdraws it");
+    const after = await store.get("close-track-1-x");
+    expect(after.acted).toBeUndefined();
+    expect(after.status).toBe("answered");
+  });
+
   it("refuses an answer from the terminal, even on a track that turned signatures off", async () => {
     const { klyro, store, paths } = await cli();
     const tracks = trackRegistry(paths);
