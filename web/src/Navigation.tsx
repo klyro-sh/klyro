@@ -1,6 +1,7 @@
 import { type MouseEvent, type ReactNode, useSyncExternalStore } from "react";
 import { AwayLine } from "./away";
 import { type Counts, useCounts } from "./counts";
+import { isSignedIn, useIdentity } from "./identity";
 import { liveState, onLiveState } from "./live";
 import { MORE_PATHS, PLACES, type PlacePath, REMOTE_PLACES } from "./places";
 
@@ -8,16 +9,19 @@ type Go = (event: MouseEvent<HTMLAnchorElement>, to: PlacePath) => void;
 
 /**
  * The page's header: a sidebar on a wide screen, a bar at the bottom on a phone (styles.css). Each link is in it once;
- * CSS hides what a width does not show. `place` is the place that is open, or undefined for a page that is none of them.
+ * CSS hides what a width does not show. Signed in where Settings is not served, More holds Sign out, so its link shows at
+ * every width. `place` is the place that is open, or undefined for a page that is none of them.
  */
 export function Navigation({ brand, place, all, go }: { brand: ReactNode; place: PlacePath | undefined; all: boolean; go: Go }) {
   const counts = useCounts();
+  const { view } = useIdentity();
+  const moreEverywhere = !all && isSignedIn(view);
   return (
     <header className="side">
       {brand}
       <nav aria-label="Views">
         {(all ? PLACES : REMOTE_PLACES).map(({ path, label, ...where }) => (
-          <a key={path} href={path} className={linkClass(where)} aria-current={currentMark(path, place)} onClick={(e) => go(e, path)}>
+          <a key={path} href={path} className={linkClass(moreEverywhere && path === "/more" ? { on: "both" } : where)} aria-current={currentMark(path, place)} onClick={(e) => go(e, path)}>
             <span>{label}</span>
             <Count path={path} counts={counts} />
           </a>

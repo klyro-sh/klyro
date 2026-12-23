@@ -273,7 +273,6 @@ function remotePage(deps: Pick<RemoteServerDeps, "remoteKeys">, origin: string):
       return key === undefined ? undefined : { publicKey: key.publicKey, label: key.label };
     },
     recovery: REMOTE_SIGN_IN_RECOVERY,
-    warning: async () => undefined,
   };
 }
 

@@ -352,6 +352,11 @@ const BROKEN: readonly Broken[] = [
     }),
   },
   {
+    fails: "confined helper",
+    broken: "helper-confinement is declared without its isolation check",
+    make: (r) => ({ ...r, capabilities: new Set([...r.capabilities, "helper-confinement"]) }),
+  },
+  {
     fails: "transcripts",
     broken: "usageLines finds no line",
     make: (r) => ({

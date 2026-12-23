@@ -93,6 +93,7 @@ export const CRYPTO_INVENTORY = [
       "src/memory.ts",
       "src/quality/prove-queue.ts",
       "src/runtimes/claude-code/plugin.ts",
+      "src/runtimes/codex/sandbox.ts",
       "src/sessions/tmux.ts",
     ],
   },

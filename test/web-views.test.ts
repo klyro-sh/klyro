@@ -795,6 +795,11 @@ describe("Settings view: runtimes", () => {
     expect(runtimes).toMatchObject({ ids: ["claude-code", "desk"], sessionIds: ["claude-code"] });
   });
 
+  it("offers a codex runtime to no session role, also while a helper is bound to it", async () => {
+    const w = await world({ config: { runtimes: { cx: { kind: "codex" } }, sessions: { agentRuntimes: { "klyro-code-reviewer": "cx" } } } });
+    expect((await w.views.settings()).settings.runtimes).toMatchObject({ ids: ["claude-code", "cx"], sessionIds: ["claude-code"] });
+  });
+
   it("keeps a role's own runtime apart from the effective one in its choices", async () => {
     const w = await world({ config: { runtimes: { second: { kind: "claude-code" } }, sessions: { worker: { runtime: "second" } } } });
     const view = (await w.views.settings()).settings;

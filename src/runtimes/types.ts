@@ -20,7 +20,11 @@ export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 /** The id that always resolves, with or without a `runtimes` entry of its own, and the default runtime. */
 export const DEFAULT_RUNTIME_ID = "claude-code";
 
-/** What a runtime can do, as SPEC "AI runtime" lists it; a missing one changes what Klyro lets a role do on it. */
+/**
+ * What a runtime can do, as SPEC "AI runtime" lists it; a missing one changes
+ * what Klyro lets a role do on it. `helper-confinement` is the one Claude Code
+ * lacks: its helpers are held by deny rules and a hook instead.
+ */
 export const RUNTIME_CAPABILITIES = [
   "file-deny-rules",
   "pre-tool-hook",
@@ -31,6 +35,7 @@ export const RUNTIME_CAPABILITIES = [
   "auto-compact",
   "remote-control",
   "tool-limits",
+  "helper-confinement",
 ] as const;
 export type RuntimeCapability = (typeof RUNTIME_CAPABILITIES)[number];
 
@@ -335,7 +340,7 @@ export interface HelperInput {
   /** Passed on standard input, never on the command line. */
   readonly prompt: string;
   readonly model: string | null;
-  /** The only tools the helper gets. */
+  /** The only tools the helper gets. A runtime with `helper-confinement` may give it its own way to read instead, and ignores this, `settingsFile` and `pluginDir`. */
   readonly tools: readonly string[];
   /** The calling session's settings file: its deny rules. */
   readonly settingsFile: string;
@@ -360,7 +365,7 @@ export interface RuntimeCommandLines {
   resumeArgs?(argv: readonly string[], conversationId: string): string[];
   /** Runs one prompt to a reply. Its error names the command, the exit code and stderr's last line, never an env value. */
   ask(run: Runner, input: AskInput): Promise<AskResult>;
-  /** Only on a runtime that can run a helper agent as its own process. Its error names what `ask`'s does, never an env value. */
+  /** Only on a runtime that can run a helper agent as its own process, and always with `helper-confinement`. Its error names what `ask`'s does, never an env value. */
   runHelper?(run: Runner, input: HelperInput): Promise<AskResult>;
   /** The runtime's own settings its argv carries, as `parseLaunchArgs` returns them in `options`. */
   launchOptions(): Readonly<Record<string, string | null>>;
@@ -443,7 +448,7 @@ export interface RuntimeProbe {
   readonly note?: string;
 }
 
-/** What `klyro doctor` shows for a runtime's one-shot isolation: `warn` when it holds but the setup leaves something open. */
+/** What `klyro doctor` shows for the isolation of a runtime's one-shot asks or helpers: `warn` when it holds but the setup leaves something open. */
 export interface AskIsolation {
   readonly status: "ok" | "warn" | "fail";
   readonly detail: string;
@@ -463,6 +468,12 @@ export interface RuntimeReadiness {
    * `env` is the environment doctor runs in. Never throws.
    */
   askIsolation?(run: Runner, env: Env, paths: KlyroPaths): Promise<AskIsolation>;
+  /**
+   * Only on a runtime with `helper-confinement`: whether the check `runHelper`
+   * makes before each run passes here, for `klyro doctor` while a helper is
+   * bound to the runtime. `env` is the environment doctor runs in. Never throws.
+   */
+  helperIsolation?(run: Runner, env: Env, paths: KlyroPaths): Promise<AskIsolation>;
   /** Only on a runtime that is an MCP client: the argv that connects it to the MCP server `server` starts. */
   mcpAddArgv?(server: readonly string[]): readonly string[];
 }

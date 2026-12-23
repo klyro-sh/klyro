@@ -8,7 +8,7 @@ import { enrollmentStore, identityCodes, remoteKeyStore, signInConfig } from "..
 import { loadConfig, parseConfig } from "../src/config.js";
 import type { SignInConfig } from "../src/web/server.js";
 import { API_ROUTES } from "../src/web/api.js";
-import { SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING } from "../src/web/shared-admin.js";
+import { SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { WebSocket } from "ws";
 import { SoftAuthenticator } from "./soft-authenticator.js";
@@ -141,16 +141,18 @@ describe("sign-in on the localhost page: the gate", () => {
     expect(await s.now(s.bearer(second))).toBe(401);
   });
 
-  it("warns that remote access is a way around sign-in only while both are on", async () => {
+  it("answers GET /identity alike with remote access on and off", async () => {
     const s = await gated();
-    const warning = async (signIn: boolean, enabled: boolean) => {
-      await s.setConfig({ identity: { signIn }, remote: { enabled } });
-      s.clock.advance(5_000);
-      return (await s.api("/api/v1/identity")).body.warning;
-    };
-    expect(await warning(true, true)).toBe(SIGN_IN_REMOTE_WARNING);
-    expect(await warning(true, false)).toBeUndefined();
-    expect(await warning(false, true)).toBeUndefined();
+    for (const signIn of [true, false]) {
+      const answers = [];
+      for (const enabled of [true, false]) {
+        await s.setConfig({ identity: { signIn }, remote: { enabled } });
+        s.clock.advance(5_000);
+        answers.push((await s.api("/api/v1/identity")).body);
+      }
+      expect(answers[0]).toEqual({ signIn, passkey: true, signedIn: false, recovery: SIGN_IN_RECOVERY });
+      expect(answers[1]).toEqual(answers[0]);
+    }
   });
 });
 
@@ -352,7 +354,7 @@ describe("sign-in on the localhost page: reading identity.signIn", () => {
       return { config: parseConfig({ identity: { signIn } }), raw: {}, exists: true };
     });
     let asked = 0;
-    const s = await gated({ signInConfig: { signInOn: () => (asked++, reader.signInOn()), remoteOn: reader.remoteOn } });
+    const s = await gated({ signInConfig: { signInOn: () => (asked++, reader.signInOn()) } });
     expect(await s.now()).toBe(200);
     expect(reads).toBe(1);
     signIn = true;
@@ -378,7 +380,7 @@ describe("sign-in on the localhost page: reading identity.signIn", () => {
     deleted.clock.advance(5_000);
     expect(await deleted.now()).toBe(401);
     expect(await (await gated({ config: "{" })).now()).toBe(401);
-    const rejects: SignInConfig = { signInOn: async () => Promise.reject(new Error("no")), remoteOn: async () => Promise.reject(new Error("no")) };
+    const rejects: SignInConfig = { signInOn: async () => Promise.reject(new Error("no")) };
     expect(await (await gated({ signInConfig: rejects })).now()).toBe(401);
     expect(await (await gated({ config: null })).now()).toBe(200);
   });

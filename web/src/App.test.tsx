@@ -118,7 +118,7 @@ describe("over Tailscale", () => {
     routes["GET /api/sessions"] = { sessions: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] };
     at("/inbox");
     render(<App remote />);
-    const nav = screen.getByRole("navigation", { name: "Views" });
+    const nav = await screen.findByRole("navigation", { name: "Views" });
     expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Inbox", "Sessions", "More"]);
     const deploy = await screen.findByRole("article", { name: "Question deploy?" });
     expect(within(deploy).getByText("This answer needs your passkey. Register one for this page (above), or give it on the localhost page of the machine Klyro runs on.")).toBeTruthy();
@@ -192,8 +192,8 @@ describe("over Tailscale with remote.full", () => {
     routes["GET /api/decisions"] = () => new Promise((resolve) => (answer = resolve));
     routes["GET /api/health"] = health;
     render(<App remote />);
-    const main = screen.getByRole("main");
     await waitFor(() => expect(calls.some((c) => c.path === "/api/decisions")).toBe(true));
+    const main = screen.getByRole("main");
     expect(main.children).toHaveLength(0);
     expect(navLinks()).toEqual(["Inbox", "Sessions", "More"]);
     await act(async () => answer({ decisions: [], passkey: false, remote: true, full: true }));
