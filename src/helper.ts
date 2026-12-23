@@ -8,7 +8,7 @@ import { isInside, isReallyInside } from "./paths-inside.js";
 import { Refusal } from "./refusal.js";
 import { additionsBlock, agentOverrides, type AgentFile, readAgents } from "./roles.js";
 import { DEFAULT_TEMP_ROOTS, safeCommand, safePath, sessionWritableRoots } from "./runtime-command.js";
-import { HELPER_CAPABILITIES, helperRuntime } from "./runtimes/catalog.js";
+import { boundRuntime, helperRuntime, missingHelperCapabilities } from "./runtimes/catalog.js";
 import { buildHelperPlugin, HELPER_PLUGIN_PREFIX, rolePluginRoot } from "./runtimes/claude-code/plugin.js";
 import { type AskResult, INHERITED_ENV_PREFIXES, type KnownRuntime, resolveRuntime } from "./runtimes/index.js";
 import { SAFE_NAME } from "./sessions/activity.js";
@@ -138,9 +138,12 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
     throw refuse(`the runtime ${request.runtime} is not configured (${(error as Error).message})`);
   }
   // A worker's helper is held to the worker's level, whatever sessions.sandbox says.
-  const needs = [...HELPER_CAPABILITIES, ...(record.role === "worker" ? (["os-sandbox"] as const) : [])];
-  const missing = [...(runtime.runHelper === undefined ? ["runHelper"] : []), ...needs.filter((c) => !runtime.capabilities.has(c))];
+  const missing = [...(runtime.runHelper === undefined ? ["runHelper"] : []), ...missingHelperCapabilities(runtime.capabilities, record.role)];
   if (runtime.runHelper === undefined || missing.length > 0) throw refuse(`the runtime ${request.runtime} lacks ${missing.join(", ")}`);
+  // Such a runtime may be there for the blind pick alone, so it reads code only where the owner bound the helper to it.
+  if (runtime.capabilities.has("helper-confinement") && boundRuntime(deps.config.sessions, name) !== request.runtime) {
+    throw refuse(`the runtime ${request.runtime} runs only a helper that is bound to it; the owner can set sessions.agentRuntimes.${name}`);
+  }
   for (const [what, path] of [["Klyro's CLI", deps.bin], ["Node", deps.node]] as const) {
     if (!(await isFile(path))) throw refuse(`${what} is not at ${path}, so its read guard could not start`);
   }

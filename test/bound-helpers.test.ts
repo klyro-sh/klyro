@@ -5,7 +5,7 @@ import { parseConfig } from "../src/config.js";
 import { runProcess } from "../src/exec.js";
 import { guardBash, pluginDir } from "../src/plugin/hooks.js";
 import { readAgents, rolesView, routedHelpersBlock, sessionSystemText } from "../src/roles.js";
-import { HELPER_CAPABILITIES, helperRuntime, READ_ONLY_HELPERS, routedHelpers, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS } from "../src/runtimes/catalog.js";
+import { helperRuntime, READ_ONLY_HELPERS, routedHelpers, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS } from "../src/runtimes/catalog.js";
 import type { RuntimeCapability, RuntimeCatalog } from "../src/runtimes/types.js";
 import { SettingsService } from "../src/settings.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
@@ -18,7 +18,7 @@ const catalogs = RUNTIME_CATALOGS as Record<string, RuntimeCatalog>;
 const capabilities = RUNTIME_CAPABILITY_SETS as Record<string, ReadonlySet<RuntimeCapability>>;
 beforeAll(() => {
   catalogs.fake = { models: ["m1"], acceptsOtherModels: false, effortLevels: [] };
-  capabilities.fake = new Set(HELPER_CAPABILITIES);
+  capabilities.fake = new Set(["tool-limits", "file-deny-rules", "pre-tool-hook"]);
 });
 afterAll(() => {
   delete catalogs.fake;

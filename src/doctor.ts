@@ -3,7 +3,8 @@ import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises
 import { join } from "node:path";
 import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries } from "./config.js";
 import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
-import { type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
+import { boundHelperRuntimes } from "./runtimes/catalog.js";
+import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import { capabilityRefusal, missingCapabilities } from "./runtimes/capabilities.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
@@ -750,9 +751,15 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
         .map((role) => ({ role, missing: missingCapabilities(role, runtime, config) }))
         .flatMap(({ role, missing }) => (missing.length > 0 ? [capabilityRefusal(role, runtime, missing)] : []));
       if (refusals.length > 0) return { status: "fail", detail: [result.detail, ...refusals].join(". ") };
-      if (runtime.askIsolation === undefined || result.status !== "ok") return result;
-      const isolation = await runtime.askIsolation(deps.run, deps.env, deps.paths);
-      return { status: isolation.status, detail: `${result.detail}. ${isolation.detail}` };
+      if (result.status !== "ok") return result;
+      // Each check only for what uses the runtime: the blind pick's asks, a bound helper's runs.
+      const checks = [
+        ...(blindPickRuntime(config) === id ? [runtime.askIsolation?.(deps.run, deps.env, deps.paths)] : []),
+        ...(boundHelperRuntimes(config).includes(id) ? [runtime.helperIsolation?.(deps.run, deps.env, deps.paths)] : []),
+      ];
+      const isolations = (await Promise.all(checks)).filter((isolation) => isolation !== undefined);
+      const status = (["fail", "warn"] as const).find((worse) => isolations.some((isolation) => isolation.status === worse)) ?? "ok";
+      return { status, detail: [result.detail, ...isolations.map((isolation) => isolation.detail)].join(". ") };
     }),
   );
 }

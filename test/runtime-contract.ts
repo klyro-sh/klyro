@@ -92,6 +92,8 @@ export interface RuntimeWorld {
   };
   /** What the CLI returns for a one-shot ask with this reply. */
   answer(reply: string): CliOutput;
+  /** What the CLI returns for each call of a helper run with this reply, its isolation check included; only for a runtime with `helper-confinement`. */
+  helperAnswer?(args: readonly string[], reply: string): CliOutput;
   readonly probe: {
     /** Installed, new enough and signed in. */
     readonly ready: ProbeRun;
@@ -227,6 +229,9 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
     name: "capabilities match members",
     async run({ runtime, hooks, transcripts }) {
       expect(typeof runtime.resumeArgs, "resumeArgs").toBe(has(runtime, "resume") ? "function" : "undefined");
+      if (has(runtime, "helper-confinement")) {
+        for (const member of ["runHelper", "helperIsolation"] as const) expect(typeof runtime[member], member).toBe("function");
+      }
       if (has(runtime, "transcripts-with-usage")) {
         expect(typeof runtime.transcripts, "transcripts").toBe("function");
         expect(transcripts, "the world's transcripts").toBeDefined();
@@ -457,6 +462,50 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
     },
   },
   {
+    name: "confined helper",
+    async run({ runtime, helperAnswer }) {
+      if (!has(runtime, "helper-confinement")) return;
+      const { runHelper, helperIsolation } = runtime;
+      if (runHelper === undefined || helperIsolation === undefined) return expect.fail("helper-confinement is declared and runHelper or helperIsolation is missing");
+      const answerOf = helperAnswer ?? expect.fail("helper-confinement is declared and the world has no helperAnswer");
+      const failing: Runner = async () => ({ code: 1, stdout: "", stderr: "klyro contract: it broke\n" });
+      const throwing: Runner = async () => {
+        throw new Error("the CLI did not start");
+      };
+      // The state folder is outside the home `isolate` watches, and must be as it was afterwards.
+      await inTempDir(async (stateDir) => {
+        const secret = "klyro-env-value-one";
+        const env = { HOME: homedir(), KLYRO_STATE_DIR: stateDir, KLYRO_CONTRACT_A: secret };
+        const { signal } = new AbortController();
+        const input = { command: "/klyro-contract/cli", system: "klyro contract system", prompt: "klyro contract prompt", model: null, tools: ["Read"], settingsFile: "/s.json", pluginDir: "/p", cwd: "/klyro-contract/session", env, timeoutMs: 12_345, signal };
+        const calls: Parameters<Runner>[] = [];
+        const run: Runner = async (...call) => {
+          calls.push(call);
+          return answerOf(call[1], "klyro contract reply");
+        };
+        expect(await resolved("runHelper", () => runHelper(run, input))).toEqual({ ok: true, reply: "klyro contract reply" });
+        for (const [program, args, options] of calls) {
+          expect(program).toBe(input.command);
+          expect(args.join("\n")).not.toContain(input.prompt);
+          expect(options?.signal).toBe(signal);
+        }
+        expect(calls.at(-1)?.[2]).toMatchObject({ cwd: input.cwd, timeoutMs: input.timeoutMs, input: input.prompt });
+        const paths = resolvePaths(env, homedir());
+        expect((await resolved("helperIsolation", () => helperIsolation(run, env, paths))).status).toBe("ok");
+        const failed = await resolved("runHelper", () => runHelper(failing, input));
+        if (failed.ok) return expect.fail("runHelper took a failing CLI for a reply");
+        expect(failed.error).toContain(input.command);
+        expect(failed.error).not.toContain(secret);
+        for (const broken of [failing, throwing]) {
+          const isolation = await resolved("helperIsolation", () => helperIsolation(broken, env, paths));
+          expect(isolation.status).toBe("fail");
+          expect(isolation.detail.trim()).not.toBe("");
+        }
+        expect(await readdir(stateDir), "the state folder afterwards").toEqual([]);
+      });
+    },
+  },
+  {
     name: "delivery",
     async run({ runtime: { delivery } }) {
       const additions = "klyro contract addition 5f1c";
@@ -572,9 +621,9 @@ export function isolateEach(): void {
 }
 
 /** The cases a runtime that answers one-shot asks only still owes; the others need a session member it refuses. */
-export const ONE_SHOT_CASES: readonly RuntimeCase[] = RUNTIME_CASES.filter((c) => ["identity", "capabilities match members", "credential files", "probe", "ask isolation"].includes(c.name));
+export const ONE_SHOT_CASES: readonly RuntimeCase[] = RUNTIME_CASES.filter((c) => ["identity", "capabilities match members", "credential files", "probe", "ask isolation", "confined helper"].includes(c.name));
 // A renamed case must not leave the list unseen.
-if (ONE_SHOT_CASES.length !== 5) throw new Error(`ONE_SHOT_CASES names 5 cases, but only ${ONE_SHOT_CASES.length} exist`);
+if (ONE_SHOT_CASES.length !== 6) throw new Error(`ONE_SHOT_CASES names 6 cases, but only ${ONE_SHOT_CASES.length} exist`);
 
 /** One describe per runtime, one test per case, each on a fresh world and isolated. */
 export function runtimeContract(label: string, make: () => RuntimeWorld | Promise<RuntimeWorld>, cases: readonly RuntimeCase[] = RUNTIME_CASES): void {

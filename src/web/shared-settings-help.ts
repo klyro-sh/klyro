@@ -164,7 +164,7 @@ function helperRuntimeEntry(name: string, who: string): Record<string, SettingHe
     [`sessions.agentRuntimes.${name}`]: {
       title: `${who} runtime`,
       what: `The AI runtime the helper agent ${name} runs on: an id from runtimes, or claude-code, which always exists. On another runtime than the session that calls it, it runs as its own process with klyro helper, and never falls back to another runtime.`,
-      when: "Set it for a second opinion from another configured runtime, such as a second Claude Code install.",
+      when: "Set it for a second opinion from another configured runtime, such as Codex or a second Claude Code install. On Codex it reads with shell commands that Codex's sandbox keeps to the session's folder, without writes or network, and what it reads goes to your Codex provider.",
       default: "null: the helper runs in the session that calls it.",
       risk: "high",
       confirm: { text: `${name} will run on this runtime's program and settings, and the code and briefs it reads go to that runtime. Change it?` },
@@ -378,8 +378,8 @@ const CONFIG_HELP: SettingsHelp = {
   },
   runtimes: {
     title: "Runtimes",
-    what: "The AI runtimes Klyro may run, by id, such as { \"claude-code\": { \"kind\": \"claude-code\", \"command\": \"/opt/claude\" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes only command, and answers only the blind pick. The id claude-code exists without an entry, with Claude Code's defaults.",
-    when: "Add an entry to change how Claude Code runs, to configure a second install under another id, to add Codex for the blind pick, or to add a local model.",
+    what: "The AI runtimes Klyro may run, by id, such as { \"claude-code\": { \"kind\": \"claude-code\", \"command\": \"/opt/claude\" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes only command, answers the blind pick and runs a read-only helper bound to it. The id claude-code exists without an entry, with Claude Code's defaults.",
+    when: "Add an entry to change how Claude Code runs, to configure a second install under another id, to add Codex for the blind pick or a reviewer, or to add a local model.",
     default: "{}: only claude-code, with its defaults.",
     risk: "high",
     confirm: { text: "This changes which program every session on these runtimes runs and with what permissions, and it can turn Klyro's guard off. Change the runtimes?" },
