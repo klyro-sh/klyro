@@ -36,12 +36,25 @@ export interface CatalogRole {
   readonly remoteControl: string;
 }
 
+/**
+ * The helper agents whose file (`plugin/agents/<name>.md`) lists only `Read`,
+ * `Grep` and `Glob`, in name order: the ones `sessions.agentRuntimes` can bind
+ * to a runtime, since `klyro helper` runs no other.
+ */
+export const READ_ONLY_HELPERS = ["klyro-brief-reviewer", "klyro-code-reviewer", "klyro-premise-checker", "klyro-security-reviewer"] as const;
+export type ReadOnlyHelperName = (typeof READ_ONLY_HELPERS)[number];
+
+/** What a runtime needs to keep a helper that runs as its own process to its tools and its folder. A worker's also needs `os-sandbox`, checked at the run (src/helper.ts). */
+export const HELPER_CAPABILITIES: readonly RuntimeCapability[] = ["tool-limits", "file-deny-rules", "pre-tool-hook"];
+
 /** The parsed config's `sessions`, as far as the catalog checks read it. */
 export interface CatalogSessions {
   readonly manager: CatalogRole;
   readonly worker: CatalogRole & { readonly small: { readonly model: string | null; readonly effort: string | null } };
   readonly triage: CatalogRole;
   readonly agents: Readonly<Record<string, string>>;
+  /** The runtime id each read-only helper is bound to; null runs it in its session. */
+  readonly agentRuntimes: Readonly<Record<ReadOnlyHelperName, string | null>>;
 }
 
 /** The parsed config's `inbox`, as far as the catalog checks read it. */
@@ -68,6 +81,38 @@ export function sessionRoleRuntime(config: { readonly defaultRuntime: string; re
   return sessions[role].runtime ?? config.defaultRuntime;
 }
 
+/** The runtime id `sessions.agentRuntimes` binds the helper `name` to; null for one not bound, or that cannot be. */
+function boundRuntime(sessions: Pick<CatalogSessions, "agentRuntimes">, name: string): string | null {
+  const helper = READ_ONLY_HELPERS.find((known) => known === name);
+  return helper === undefined ? null : sessions.agentRuntimes[helper];
+}
+
+/** A config as far as a helper's binding needs it. */
+interface HelperBindings {
+  readonly defaultRuntime: string;
+  readonly sessions: Pick<CatalogSessions, CatalogSessionRole | "agentRuntimes">;
+}
+
+/** The runtime id the helper `name` runs on when a session of `role` calls it: its binding, else the role's runtime. */
+export function helperRuntime(config: HelperBindings, name: string, role: CatalogSessionRole): string {
+  return boundRuntime(config.sessions, name) ?? sessionRoleRuntime(config, role);
+}
+
+/**
+ * The helpers, in name order, bound to another runtime than `role`'s: a
+ * session of that role runs them through `klyro helper`. One bound to the
+ * role's own runtime stays an agent of the session.
+ */
+export function routedHelpers(config: HelperBindings, role: CatalogSessionRole): ReadOnlyHelperName[] {
+  const own = sessionRoleRuntime(config, role);
+  return READ_ONLY_HELPERS.filter((name) => helperRuntime(config, name, role) !== own);
+}
+
+/** The runtime ids helpers are bound to, in helper name order; one may come twice. */
+export function boundHelperRuntimes(config: { readonly sessions: Pick<CatalogSessions, "agentRuntimes"> }): string[] {
+  return READ_ONLY_HELPERS.map((name) => config.sessions.agentRuntimes[name]).filter((id) => id !== null);
+}
+
 /** The runtime id of the decision inbox's blind pick: `inbox.blindPickRuntime`, else `defaultRuntime`. */
 export function inboxBlindPickRuntime(config: { readonly defaultRuntime: string; readonly inbox: Pick<CatalogInbox, "blindPickRuntime"> }): string {
   return config.inbox.blindPickRuntime ?? config.defaultRuntime;
@@ -88,25 +133,30 @@ function helperRuntimeIds(input: Omit<CatalogInput, "inbox">): string[] {
 }
 
 /**
- * The models a helper agent may be set to: those every session role's
- * runtime that runs helper agents lists, in the first one's order. With none
- * that runs them, the default runtime's, which saving still refuses.
+ * The models the helper agent `name` may be set to: its own runtime's when it
+ * is bound to one, else those every session role's runtime that runs helper
+ * agents lists, in the first one's order. With none that runs them, the
+ * default runtime's, which saving still refuses.
  */
-export function helperAgentModels(input: Omit<CatalogInput, "inbox">): readonly string[] {
-  return helperAgentChoices(input).models;
+export function helperAgentModels(input: Omit<CatalogInput, "inbox">, name: string): readonly string[] {
+  return helperAgentChoices(input, name).models;
 }
 
 /**
- * What the pages offer a helper agent: the models `helperAgentModels`
+ * What the pages offer the helper agent `name`: the models `helperAgentModels`
  * names, and nothing else, since a helper's model must be one of them. Its
- * runtime is the first, by id, of those that run helpers (else the default).
+ * runtime is the one it is bound to, else the first, by id, of those that run
+ * helpers (else the default).
  * A helper has no effort, auto-compact or Remote Control setting.
  */
-export function helperAgentChoices(input: Omit<CatalogInput, "inbox">): RoleChoices {
+export function helperAgentChoices(input: Omit<CatalogInput, "inbox">, name: string): RoleChoices {
+  const only = { acceptsOtherModels: false, effortLevels: [], autoCompact: false, remoteControl: false } as const;
+  const bound = boundRuntime(input.sessions, name);
+  if (bound !== null) return { runtime: bound, models: input.runtimeOf(bound).catalog.models, ...only };
   const ids = helperRuntimeIds(input);
   const [first, ...rest] = ids.map((id) => input.runtimeOf(id).catalog.models);
   const models = first === undefined ? input.runtimeOf(input.defaultRuntime).catalog.models : first.filter((model) => rest.every((other) => other.includes(model)));
-  return { runtime: ids[0] ?? input.defaultRuntime, models, acceptsOtherModels: false, effortLevels: [], autoCompact: false, remoteControl: false };
+  return { runtime: ids[0] ?? input.defaultRuntime, models, ...only };
 }
 
 /** A value and the key that holds it, after a role's fallbacks. */
@@ -143,7 +193,7 @@ function held(...pairs: Held[]): Held {
  * The first setting the runtime it runs on cannot honour, as a message, or
  * undefined. Each value is the one the role runs with after its fallbacks,
  * named by the key that holds it. Order: manager, worker, `worker.small`,
- * triage, blind pick, helper agents; within a role model, effort,
+ * triage, blind pick, helper agents' runtimes, helper agents' models; within a role model, effort,
  * `autoCompactPercent`, `remoteControl`.
  */
 export function catalogProblem(input: CatalogInput): string | undefined {
@@ -170,16 +220,29 @@ export function catalogProblem(input: CatalogInput): string | undefined {
     smallProblem() ??
     role("triage", held(own("triage", "model"), own("manager", "model")), held(own("triage", "effort"), own("manager", "effort"))) ??
     blindPickProblem() ??
+    agentRuntimesProblem(input) ??
     agentsProblem(input)
   );
 }
 
+/** The first helper bound to a runtime that could not hold it to its tools and its folder. */
+function agentRuntimesProblem(input: CatalogInput): string | undefined {
+  for (const name of READ_ONLY_HELPERS) {
+    const id = input.sessions.agentRuntimes[name];
+    if (id === null) continue;
+    const { capabilities } = input.runtimeOf(id);
+    const missing = HELPER_CAPABILITIES.filter((capability) => !capabilities.has(capability));
+    if (missing.length > 0) return `sessions.agentRuntimes.${name}: runtime ${id} cannot run a helper agent: it lacks ${missing.join(", ")}`;
+  }
+  return undefined;
+}
+
+/** A bound helper's model is checked against its own runtime only, any other's against every session role's runtime that runs helpers. */
 function agentsProblem(input: CatalogInput): string | undefined {
-  const names = Object.keys(input.sessions.agents);
-  if (names.length === 0) return undefined;
-  const ids = helperRuntimeIds(input);
-  for (const name of names) {
-    const value = input.sessions.agents[name] as string;
+  const shared = helperRuntimeIds(input);
+  for (const [name, value] of Object.entries(input.sessions.agents)) {
+    const bound = boundRuntime(input.sessions, name);
+    const ids = bound === null ? shared : [bound];
     if (ids.length === 0) return `sessions.agents.${name}: no session role's runtime runs helper agents`;
     for (const id of ids) {
       const { models } = input.runtimeOf(id).catalog;

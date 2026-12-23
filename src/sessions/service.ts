@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
-import { additionsBlock, agentOverrides, checkAdditions, readAdditions, readAgents, RoleError, sessionParams } from "../roles.js";
+import { agentOverrides, checkAdditions, readAdditions, readAgents, RoleError, sessionParams, sessionSystemText } from "../roles.js";
+import { routedHelpers } from "../runtimes/catalog.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketPathSegments } from "../refs.js";
@@ -668,7 +669,7 @@ export class SessionService {
     const settings = runtime.security.render(policy);
     const file = await readFile(settingsFile(stateDir, registryRecord.name)).catch(() => undefined);
     const shipped = deps.pluginDir;
-    const plugin = shipped === undefined ? null : (await runtime.delivery.plan(() => this.deliveryInput(shipped))).pluginDir;
+    const plugin = shipped === undefined ? null : (await runtime.delivery.plan(() => this.deliveryInput(shipped, role))).pluginDir;
     const additions = deps.roles === undefined ? "" : checkAdditions(await readAdditions(deps.roles.configDir, role));
     const params = sessionParams(config, role);
     // A worker may have started small; a restore accepts either pair the owner set.
@@ -687,7 +688,7 @@ export class SessionService {
       model: params.model,
       effort: params.effort,
       ...(small !== undefined ? { small } : {}),
-      appendSystemPrompt: additions !== "" ? additionsBlock(role, additions) : null,
+      appendSystemPrompt: this.systemText(role, additions, plugin),
       stateDir,
       configDir: deps.roles?.configDir ?? null,
     };
@@ -825,25 +826,35 @@ export class SessionService {
 
   /**
    * What a runtime's delivery reads, for the launch and the launch-record check
-   * alike: the shipped helper agents and the owner's change to each. It is read
-   * only when the delivery calls for it. With no
-   * `roles` (no config folder) there is no helper-agent change, so the
-   * delivery keeps the shipped plugin and nothing is read.
+   * alike: the shipped helper agents, the owner's change to each, and those a
+   * session of `role` does not get. It is read only when the delivery calls
+   * for it. With no `roles` (no config folder) there is no helper-agent
+   * change, so the delivery keeps the shipped plugin and nothing is read.
    */
-  private async deliveryInput(pluginDir: string): Promise<DeliveryInput> {
+  private async deliveryInput(pluginDir: string, role: Role): Promise<DeliveryInput> {
     const { roles, stateDir, config } = this.deps;
-    if (roles === undefined) return { pluginDir, stateDir, bin: "", agents: [], overrides: new Map() };
+    if (roles === undefined) return { pluginDir, stateDir, bin: "", agents: [], overrides: new Map(), leaveOut: [] };
     const agents = await readAgents(pluginDir);
-    return { pluginDir, stateDir, bin: roles.bin, agents, overrides: await agentOverrides(config, roles.configDir, agents) };
+    return { pluginDir, stateDir, bin: roles.bin, agents, overrides: await agentOverrides(config, roles.configDir, agents), leaveOut: this.leftOut(role) };
+  }
+
+  /** The helper agents a session of `role` runs through `klyro helper`; none with no `roles`, whose sessions load the shipped plugin. */
+  private leftOut(role: Role): readonly string[] {
+    return this.deps.roles === undefined ? [] : routedHelpers(this.deps.config, role);
+  }
+
+  /** `sessionSystemText` of a session that loads `plugin`: one that loads none has no helper agents to be told of. */
+  private systemText(role: Role, additions: string, plugin: string | null): string | null {
+    return sessionSystemText(role, additions, plugin === null ? [] : this.leftOut(role));
   }
 
   /** The plugin folder to load, as the runtime's delivery builds it: for Claude Code, the shipped one or a generated copy with the owner's agent settings. */
-  private async plugin(runtime: KnownRuntime): Promise<string | null> {
+  private async plugin(runtime: KnownRuntime, role: Role): Promise<string | null> {
     const { pluginDir } = this.deps;
     if (pluginDir === undefined) return null;
     const inUse = (await this.deps.registry.list()).flatMap((r) => (r.plugin !== undefined ? [r.plugin] : []));
     try {
-      return (await runtime.delivery.prepare(() => this.deliveryInput(pluginDir), { inUse, now: this.deps.clock.now() })).pluginDir;
+      return (await runtime.delivery.prepare(() => this.deliveryInput(pluginDir, role), { inUse, now: this.deps.clock.now() })).pluginDir;
     } catch (error) {
       if (error instanceof RoleError) throw new SessionError(error.message);
       throw error;
@@ -877,14 +888,14 @@ export class SessionService {
     const role = sessionParams(this.deps.config, input.role, input.size);
     const settings = input.settings ?? await writeSessionSettings(this.deps, input.name, input.role, runtime);
     const additions = await this.additions(input.role);
-    const plugin = await this.plugin(runtime);
+    const plugin = await this.plugin(runtime, input.role);
     const launchArgv = runtime.launchArgs({
       name: input.name,
       model: role.model,
       effort: role.effort,
       settingsFile: settings.file,
       pluginDir: plugin,
-      appendSystemPrompt: additions !== "" ? additionsBlock(input.role, additions) : null,
+      appendSystemPrompt: this.systemText(input.role, additions, plugin),
     });
     // The runtime ends the options first, so a prompt that starts with `-` stays a prompt.
     const argv = [...launchArgv, ...runtime.promptArgs(input.prompt)];

@@ -890,7 +890,7 @@ describe("what stays on the Mac", () => {
   it("answers 400 for a parent key on both routes, and writes nothing", async () => {
     const r = await signingRig();
     const before = await r.state();
-    for (const key of ["remote", "identity", "gates", "sessions", "sessions.sandbox", "sessions.network", "sessions.agents", "runtimes.claude-code", "runtimes.second.plugin"]) {
+    for (const key of ["remote", "identity", "gates", "sessions", "sessions.sandbox", "sessions.network", "sessions.agents", "sessions.agentRuntimes", "runtimes.claude-code", "runtimes.second.plugin"]) {
       const asked = await r.challenge({ kind: "settings", change: { kind: "config", key, value: "{}" } });
       expect(asked.status, `${key}: ${asked.body}`).toBe(400);
       const refused = await r.call("/api/v1/admin/config", { body: { key, value: "{}", assertion: r.phone.sign({ challenge: "abc" }) } });

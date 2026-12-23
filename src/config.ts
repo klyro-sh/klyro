@@ -6,7 +6,7 @@ import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
 import { CLOCK_TIME, REPO_NAME, REPO_NUMBER } from "./patterns.js";
 import { PROVIDER_IDS, type ProviderId } from "./refs.js";
-import { catalogProblem, configRuntimeOf, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
+import { catalogProblem, configRuntimeOf, READ_ONLY_HELPERS, type ReadOnlyHelperName, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
 import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeKind } from "./runtimes/types.js";
 import { REMOTE_CONTROL, type RemoteControl, RUNNER_TICK_MINUTES } from "./web/shared.js";
@@ -31,7 +31,7 @@ export const AGENT_MODELS = CLAUDE_CODE_CATALOG.models;
  */
 const catalogName = () => z.string().regex(/^[A-Za-z0-9._-]+$/, "must be letters, digits, ., _ or - only");
 
-/** A runtime id a role or the blind pick names; parseConfig checks that it resolves. */
+/** A runtime id a role, a helper agent or the blind pick names; parseConfig checks that it resolves. */
 const runtimeIdSetting = () => z.string().min(1).nullable().default(null);
 const modelSetting = () => z.string().min(1).nullable().default(null);
 const effortSetting = () => catalogName().nullable().default(null);
@@ -61,6 +61,11 @@ const workerSettings = z
     ...roleShape(ROLE_CAPABILITY_DEFAULTS.worker),
     small: z.strictObject({ model: modelSetting(), effort: effortSetting() }).prefault({}),
   })
+  .prefault({});
+
+/** One runtime id per read-only helper agent, each a named key, so another helper's name is not a setting. */
+const agentRuntimes = z
+  .strictObject(Object.fromEntries(READ_ONLY_HELPERS.map((name) => [name, runtimeIdSetting()])) as Record<ReadOnlyHelperName, ReturnType<typeof runtimeIdSetting>>)
   .prefault({});
 
 /** A runtime id, as `runtimes` keys one. */
@@ -179,6 +184,12 @@ export const configSchema = z.strictObject({
        * frontmatter's; an agent left out keeps the shipped one (src/roles.ts).
        */
       agents: z.record(z.string().regex(/^klyro-[a-z0-9-]+$/, "must be a Klyro helper agent such as klyro-lookup"), catalogName()).default({}),
+      /**
+       * The runtime id a read-only helper agent runs on; null runs it in the
+       * session that calls it. Bound to another runtime than its session's, it
+       * runs as its own process, `klyro helper` (src/helper.ts).
+       */
+      agentRuntimes,
       sandbox: z
         .strictObject({
           /**
@@ -570,6 +581,7 @@ function unknownRuntime(config: KlyroConfig): string | undefined {
     ["sessions.worker.runtime", config.sessions.worker.runtime],
     ["sessions.triage.runtime", config.sessions.triage.runtime],
     ["inbox.blindPickRuntime", config.inbox.blindPickRuntime],
+    ...READ_ONLY_HELPERS.map((name): [string, string | null] => [`sessions.agentRuntimes.${name}`, config.sessions.agentRuntimes[name]]),
   ];
   for (const [key, id] of named) {
     if (id !== null && !ids.includes(id)) return `${key}: unknown runtime ${JSON.stringify(id)}; configured runtimes: ${ids.join(", ")}`;

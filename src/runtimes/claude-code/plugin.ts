@@ -12,8 +12,9 @@ import { CLAUDE_CODE_RULES_APPENDIX } from "./rules.js";
  * How a Claude Code session gets the role's rules, skill, the owner's
  * additions and the helper agents: Klyro's Claude Code plugin, loaded with
  * `--plugin-dir`. The shipped plugin is loaded as it is unless a helper
- * agent has a model or additions of the owner's; then a generated copy in
- * the state directory carries them (buildRolePlugin). This module imports
+ * agent has a model or additions of the owner's, or runs on another runtime;
+ * then a generated copy in the state directory carries the first and leaves
+ * out the second (buildRolePlugin). This module imports
  * nothing of the config, the roles service or the runtime registry, so
  * src/runtimes/claude-code/index.ts can load it without an import cycle.
  */
@@ -27,41 +28,47 @@ export function rolePluginRoot(stateDir: string): string {
 export interface RolePluginTarget {
   /** The shipped folder, or `<state>/role-plugin/<hash>`. */
   readonly dir: string;
-  /** Set for a generated copy: the full hash and each agent's change. */
+  /** Set for a generated copy: the full hash, each agent's change and the agents left out. */
   readonly generated?: {
     readonly digest: string;
     readonly agents: readonly DeliveryAgent[];
     readonly overrides: ReadonlyMap<string, DeliveryOverride>;
+    readonly leaveOut: readonly string[];
   };
 }
 
 /**
  * The plugin folder a new session would load, without building it: the
- * shipped one when no helper agent has a model or additions of the owner's,
- * otherwise `<state>/role-plugin/<hash>`. It reads the shipped files, and
- * writes and prunes nothing. The folder does not depend on the session's role.
+ * shipped one when no helper agent has a model or additions of the owner's
+ * and none is left out, otherwise `<state>/role-plugin/<hash>`. It reads the
+ * shipped files, and writes and prunes nothing. The folder depends on the
+ * session's role only through `leaveOut`: a helper on the runtime of one role
+ * may be on another runtime than the next role's.
  */
 export async function rolePluginTarget(input: DeliveryInput): Promise<RolePluginTarget> {
-  const { agents, overrides } = input;
-  if (overrides.size === 0) return { dir: input.pluginDir };
+  const { agents, overrides, leaveOut } = input;
+  if (overrides.size === 0 && leaveOut.length === 0) return { dir: input.pluginDir };
 
   const files = await listFiles(input.pluginDir);
   const hash = createHash("sha256");
   hash.update(`klyro-role-plugin\0${input.bin}\0`);
   hash.update(JSON.stringify([...overrides].sort(([a], [b]) => a.localeCompare(b))));
+  // Only when there is one, so a copy with nothing left out keeps the name it had before helpers could be.
+  if (leaveOut.length > 0) hash.update(`\0leave-out\0${JSON.stringify([...leaveOut].sort())}`);
   for (const file of files) {
     hash.update(`\0${file}\0`);
     hash.update(await readFile(join(input.pluginDir, file)));
   }
   const digest = hash.digest("hex");
-  return { dir: join(rolePluginRoot(input.stateDir), digest.slice(0, 20)), generated: { digest, agents, overrides } };
+  return { dir: join(rolePluginRoot(input.stateDir), digest.slice(0, 20)), generated: { digest, agents, overrides, leaveOut } };
 }
 
 /**
  * Returns the plugin folder a new session loads (`rolePluginTarget`), and
  * builds a generated copy when one is needed: those agents' frontmatter model
- * replaced and the additions appended. The hash covers every shipped file and
- * every override, so an update or a change makes a new copy and an unchanged
+ * replaced and the additions appended, and the file of each agent in
+ * `leaveOut` gone. The hash covers every shipped file, every override and the
+ * agents left out, so an update or a change makes a new copy and an unchanged
  * setup reuses the last one. The copy is built under a temporary name and
  * renamed into place, so a session never loads a half-written one. Copies no
  * running session uses are removed.
@@ -69,7 +76,7 @@ export async function rolePluginTarget(input: DeliveryInput): Promise<RolePlugin
 export async function buildRolePlugin(input: DeliveryInput & { readonly inUse?: readonly string[]; readonly now?: number }): Promise<string> {
   const planned = await rolePluginTarget(input);
   if (planned.generated === undefined) return planned.dir;
-  const { digest, agents, overrides } = planned.generated;
+  const { digest, agents, overrides, leaveOut } = planned.generated;
   const root = rolePluginRoot(input.stateDir);
   const target = planned.dir;
   await ensurePrivateDir(root);
@@ -78,6 +85,10 @@ export async function buildRolePlugin(input: DeliveryInput & { readonly inUse?: 
       await cp(input.pluginDir, tmp, { recursive: true });
       await rewriteForCopy(tmp, input.bin);
       for (const agent of agents) {
+        if (leaveOut.includes(agent.name)) {
+          await rm(join(tmp, "agents", agent.file));
+          continue;
+        }
         const override = overrides.get(agent.name);
         if (override !== undefined) await rewriteAgent(join(tmp, "agents", agent.file), agent.name, override);
       }

@@ -9,7 +9,7 @@ import type { InstallDeps } from "../install.js";
 import { isInside } from "../plugin/helper-guard.js";
 import { pluginDir } from "../plugin/hooks.js";
 import { Refusal } from "../refusal.js";
-import { roleRuntime } from "../runtimes/index.js";
+import { helperRuntime } from "../runtimes/catalog.js";
 import { protectedReadPathsFor, readNamedFile } from "../sessions/protected-paths.js";
 import { safeText } from "../text.js";
 
@@ -83,7 +83,7 @@ export function registerHelperCommand(program: Command, deps: HelperCommandDeps)
   program
     .command("helper <name>")
     .description("Run a read-only helper agent as its own process, from inside a Klyro session, and print its reply")
-    .option("--runtime <id>", "the runtime to run it on; without it, the calling session's")
+    .option("--runtime <id>", "the runtime to run it on; without it, the one sessions.agentRuntimes.<name> binds the helper to, else the calling session's. A worker's helper runs on no other")
     .option("--file <path>", "a file in the session's folder with the prompt; without it, the prompt is read from standard input. A worker always names a file in its worktree, and runs klyro helper <name> --file <path> as its own command, with no pipe or redirect")
     .action(async (name: string, options: { runtime?: string; file?: string }) => {
       const stop = new AbortController();
@@ -117,7 +117,7 @@ async function runCommand(deps: HelperCommandDeps, name: string, options: { runt
   const session = await callingSession(deps, name);
   const prompt = options.file !== undefined ? await promptFile(deps, session, options.file) : await promptInput(deps);
   const config = await deps.config();
-  return runHelperAgent({ ...deps, config, signal }, { helper, session, runtime: options.runtime ?? roleRuntime(config, session.record.role), prompt });
+  return runHelperAgent({ ...deps, config, signal }, { helper, session, runtime: options.runtime ?? helperRuntime(config, name, session.record.role), prompt });
 }
 
 /** `--file`: only inside the session's recorded folder, since its text goes to a model provider. */

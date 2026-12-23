@@ -41,7 +41,7 @@ export interface WizardState {
   portFree(port: number): Promise<boolean>;
   /** The Tailscale CLI, on PATH or inside the Mac app; undefined when there is none. */
   tailscale(): Promise<string | undefined>;
-  /** The AI runtimes the roles use (`runtimesInUse`), from the config, or the defaults when there is none or it cannot be read. */
+  /** The AI runtimes in use (`runtimesInUse`), from the config, or the defaults when there is none or it cannot be read. */
   runtimes(): Promise<KnownRuntime[]>;
 }
 

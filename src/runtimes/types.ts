@@ -382,7 +382,7 @@ export interface DeliveryOverride {
   readonly additions?: string;
 }
 
-/** What a delivery reads: the shipped plugin, where generated copies go, the CLI they run, and each helper agent's change. */
+/** What a delivery reads: the shipped plugin, where generated copies go, the CLI they run, each helper agent's change, and the ones left out. */
 export interface DeliveryInput {
   /** The shipped plugin in the clone. */
   readonly pluginDir: string;
@@ -393,6 +393,8 @@ export interface DeliveryInput {
   readonly agents: readonly DeliveryAgent[];
   /** Each helper agent's model and additions (`agentOverrides`), by name. */
   readonly overrides: ReadonlyMap<string, DeliveryOverride>;
+  /** The helper agents, by name, the session does not get: they run on another runtime, through `klyro helper` (`routedHelpers`). */
+  readonly leaveOut: readonly string[];
 }
 
 /** How a runtime delivers a role's rules and helpers to a session (SPEC "AI runtime": deliver the role's rules). */

@@ -8,8 +8,9 @@ import { isInside } from "./plugin/helper-guard.js";
 import { Refusal } from "./refusal.js";
 import { additionsBlock, agentOverrides, type AgentFile, readAgents } from "./roles.js";
 import { DEFAULT_TEMP_ROOTS, safeCommand, safePath, sessionWritableRoots } from "./runtime-command.js";
+import { HELPER_CAPABILITIES, helperRuntime } from "./runtimes/catalog.js";
 import { buildHelperPlugin, HELPER_PLUGIN_PREFIX, rolePluginRoot } from "./runtimes/claude-code/plugin.js";
-import { type AskResult, INHERITED_ENV_PREFIXES, type KnownRuntime, resolveRuntime, roleRuntime, type RuntimeCapability } from "./runtimes/index.js";
+import { type AskResult, INHERITED_ENV_PREFIXES, type KnownRuntime, resolveRuntime } from "./runtimes/index.js";
 import { SAFE_NAME } from "./sessions/activity.js";
 import type { SessionRecord } from "./sessions/registry.js";
 import { settingsFile } from "./sessions/sandbox.js";
@@ -26,8 +27,6 @@ export const MAX_HELPER_PROMPT_BYTES = 100_000;
 const HELPER_TIMEOUT_MS = 30 * 60_000;
 /** The tools of a read-only helper; one that names any other stays in its session. */
 const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(["Read", "Grep", "Glob"]);
-/** What a runtime needs to keep a helper to its tools and its folder. */
-const HELPER_CAPABILITIES: readonly RuntimeCapability[] = ["tool-limits", "file-deny-rules", "pre-tool-hook"];
 
 export interface HelperDeps {
   readonly run: Runner;
@@ -131,9 +130,9 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
   const { prompt, helper: { agent, tools }, session: { record, settingsFile: settings } } = request;
   const name = agent.name;
   const refuse = (reason: string) => new Refusal(`${name} did not run: ${reason}`);
-  // Until klyro-sh/klyro#408 binds helpers to runtimes: a worker cannot send its folder's text to a provider the owner did not choose for it.
-  const own = roleRuntime(deps.config, record.role);
-  if (record.role === "worker" && request.runtime !== own) throw refuse(`a worker's helper runs only on its role's runtime, ${own}`);
+  // A worker cannot send its folder's text to a provider the owner did not choose for this helper.
+  const own = helperRuntime(deps.config, name, record.role);
+  if (record.role === "worker" && request.runtime !== own) throw refuse(`a worker's helper runs only on ${own}`);
   let runtime: KnownRuntime;
   try {
     runtime = (deps.resolve ?? resolveRuntime)(deps.config, request.runtime);
@@ -151,6 +150,8 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
   if (Buffer.byteLength(prompt, "utf8") > MAX_HELPER_PROMPT_BYTES) throw refuse(`the prompt is over ${MAX_HELPER_PROMPT_BYTES} bytes`);
 
   const override = (await agentOverrides(deps.config, deps.configDir, [agent])).get(name);
+  // The owner's model always; the shipped file's only where the runtime lists it, since that name may mean nothing there.
+  const shipped = agent.model !== undefined && runtime.catalog.models.includes(agent.model) ? agent.model : null;
   const text = withoutFrontmatter(agent.text).trim();
   const start = await commandToStart(deps, record, runtime, refuse);
   const helperPluginDir = await helperPlugin(deps, refuse);
@@ -160,7 +161,7 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
     command: start.file,
     system: override?.additions !== undefined ? `${text}\n\n${additionsBlock(name, override.additions)}` : text,
     prompt,
-    model: override?.model ?? agent.model ?? null,
+    model: override?.model ?? shipped,
     tools,
     settingsFile: settings,
     pluginDir: helperPluginDir,

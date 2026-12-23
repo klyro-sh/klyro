@@ -158,6 +158,23 @@ function roleEntries(role: "manager" | "worker" | "triage", who: string, compact
   };
 }
 
+/** The runtime of one read-only helper agent; `who` names the helper in the text. */
+function helperRuntimeEntry(name: string, who: string): Record<string, SettingHelp> {
+  return {
+    [`sessions.agentRuntimes.${name}`]: {
+      title: `${who} runtime`,
+      what: `The AI runtime the helper agent ${name} runs on: an id from runtimes, or claude-code, which always exists. On another runtime than the session that calls it, it runs as its own process with klyro helper, and never falls back to another runtime.`,
+      when: "Set it for a second opinion from another configured runtime, such as a second Claude Code install.",
+      default: "null: the helper runs in the session that calls it.",
+      risk: "high",
+      confirm: { text: `${name} will run on this runtime's program and settings, and the code and briefs it reads go to that runtime. Change it?` },
+      takesEffect: "next-session",
+      source: "src/runtimes/catalog.ts",
+      related: ["runtimes", "sessions.agents"],
+    },
+  };
+}
+
 const PERMISSION_OPTIONS: readonly SettingOption[] = [
   { value: "acceptEdits", text: "File edits are accepted without asking; other actions still ask." },
   { value: "auto", text: "Claude Code's automatic mode: an automated check reviews each action." },
@@ -435,6 +452,10 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/roles.ts",
     related: ["sessions.worker.model", "sessions.manager.model"],
   },
+  ...helperRuntimeEntry("klyro-brief-reviewer", "Brief reviewer"),
+  ...helperRuntimeEntry("klyro-code-reviewer", "Code reviewer"),
+  ...helperRuntimeEntry("klyro-premise-checker", "Premise checker"),
+  ...helperRuntimeEntry("klyro-security-reviewer", "Security reviewer"),
   "sessions.sandbox.enabled": {
     title: "Session sandbox",
     what: "Starts every session with Klyro's own Claude Code settings: deny rules for credentials and Klyro's secrets, and for workers the Bash sandbox with a network allowlist.",

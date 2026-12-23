@@ -16,6 +16,7 @@ import {
 } from "../src/config.js";
 import { buildProgram } from "../src/cli.js";
 import { configFields } from "../src/web/admin.js";
+import { READ_ONLY_HELPERS } from "../src/runtimes/catalog.js";
 import { configChangeSigned, configStaysOnMac } from "../src/web/shared-admin.js";
 import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
@@ -238,14 +239,15 @@ describe("config", () => {
         "sessions.manager.runtime",
         "sessions.worker.runtime",
         "sessions.triage.runtime",
+        ...READ_ONLY_HELPERS.map((name) => `sessions.agentRuntimes.${name}`),
         "inbox.blindPickRuntime",
       ].sort(),
     );
     // A parent that holds one, and a key the list does not know yet.
-    for (const key of ["sessions", "sessions.worker", "sessions.sandbox", "sessions.network", "inbox", "remote", "identity", "runtimes.claude-code", "runtimes.second.plugin", "remote.new", "identity.new"]) {
+    for (const key of ["sessions", "sessions.agentRuntimes", "sessions.worker", "sessions.sandbox", "sessions.network", "inbox", "remote", "identity", "runtimes.claude-code", "runtimes.second.plugin", "remote.new", "identity.new"]) {
       expect(configStaysOnMac(key), key).toBe(true);
     }
-    for (const key of ["gates", ...listed.filter((k) => k.startsWith("gates.")), "gates.madeUp", "sessions.worker.model", "sessions.sandboxX", "inbox.port", "remoteX"]) {
+    for (const key of ["gates", ...listed.filter((k) => k.startsWith("gates.")), "gates.madeUp", "sessions.worker.model", "sessions.agents", "sessions.sandboxX", "inbox.port", "remoteX"]) {
       expect(configStaysOnMac(key), key).toBe(false);
     }
   });
@@ -442,6 +444,20 @@ describe("config against the runtime catalog", () => {
     expect(load({ manager: { model: "claude-opus-5-5" } }).sessions.manager.model).toBe("claude-opus-5-5");
     expect(load({ triage: { effort: null }, manager: { effort: "max" } }).sessions.manager.effort).toBe("max");
     expect(load({ worker: { effort: "xhigh", small: { effort: "low" } }, agents: { "klyro-lookup": "fable" } }).sessions.agents).toEqual({ "klyro-lookup": "fable" });
+  });
+
+  it("binds a read-only helper to a configured runtime, clears it with null, and refuses an unknown runtime or another helper", () => {
+    const raw = { runtimes: { cc2: { kind: "claude-code" } } };
+    const key = "sessions.agentRuntimes.klyro-code-reviewer";
+    expect(parseConfig({}).sessions.agentRuntimes).toEqual({ "klyro-brief-reviewer": null, "klyro-code-reviewer": null, "klyro-premise-checker": null, "klyro-security-reviewer": null });
+    const bound = setConfigValue(raw, key, "cc2");
+    expect(bound).toEqual({ ...raw, sessions: { agentRuntimes: { "klyro-code-reviewer": "cc2" } } });
+    expect(parseConfig(setConfigValue(bound, key, "null")).sessions.agentRuntimes["klyro-code-reviewer"]).toBeNull();
+    for (const name of READ_ONLY_HELPERS) {
+      expect(() => setConfigValue(raw, `sessions.agentRuntimes.${name}`, "cc9")).toThrow(`sessions.agentRuntimes.${name}: unknown runtime "cc9"; configured runtimes: claude-code, cc2`);
+    }
+    expect(() => setConfigValue(raw, "sessions.agentRuntimes.klyro-editor", "cc2")).toThrow('"sessions.agentRuntimes.klyro-editor" is not a setting');
+    expect(() => parseConfig({ ...raw, sessions: { agentRuntimes: { "klyro-editor": "cc2" } } })).toThrow("klyro-editor");
   });
 
   it("refuses in the schema a model or effort that could add frontmatter keys", () => {

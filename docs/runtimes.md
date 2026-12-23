@@ -13,7 +13,7 @@ Klyro runs every session, helper agent and one-shot model call through one inter
 | Screen | `screen`: reads a session's state, input box, menus and folder-trust prompt off its terminal | `src/runtimes/claude-code/screen.ts` and `src/runtimes/claude-code/trust-prompt.ts` | No |
 | Transcripts | `transcripts`: finds the session records and reads their token use | `src/runtimes/claude-code/transcripts.ts` | Yes; required with `transcripts-with-usage` |
 | Security | `security`: names the credential files, renders the security policy and says whether the sandbox can run | `src/runtimes/claude-code/settings.ts`, `src/runtimes/claude-code/sandbox.ts` and `src/runtimes/claude-code/credentials.ts` | No |
-| Delivery | `delivery`: gives a session the rules, skills, owner's additions and helper agents | `src/runtimes/claude-code/plugin.ts` and `src/runtimes/claude-code/rules.ts` | No |
+| Delivery | `delivery`: gives a session the rules, skills, owner's additions and helper agents, without the agents its input's `leaveOut` names (they run on another runtime, through `klyro helper`) | `src/runtimes/claude-code/plugin.ts` and `src/runtimes/claude-code/rules.ts` | No |
 | Catalog | `catalog`: the models and effort levels | `src/runtimes/claude-code/index.ts` | No |
 | Probe | `probe`, `installHint`, `signInArgs`, `mcpAddArgv`: whether the CLI is installed, new enough and signed in, and how to connect it to an MCP server | `src/runtimes/claude-code/probe.ts`; `mcpAddArgv` is in `src/runtimes/claude-code/index.ts` | Only `mcpAddArgv` |
 
