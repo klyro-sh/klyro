@@ -1,10 +1,10 @@
 import { BranchNotFoundError, type ChangeChecks, type ChangeEdit, ChangeWriteUnconfirmedError, type ChangeRead, type CodeHost, type HeadRun, type OpenChange } from "../codehost/codehost.js";
 import { closingReferences, hasClosingLine } from "../github/closing.js";
+import { CI_RUN_RERUNS } from "../pipeline/ci-reruns.js";
 import { errorReason } from "../pipeline/errors.js";
-import { CI_RUN_RERUNS } from "../pipeline/macos-rerun.js";
 import { cutQualitySection } from "../quality/pr-body.js";
 import { checkMarkers, qualityMarkerIn } from "../quality/report.js";
-import { type ChangeRef, changeShortId, changeUrl, formatChangeRef, formatTicketRef, sameTicket, ticketClosingLine, type TicketRef, ticketShortId } from "../refs.js";
+import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, sameTicket, ticketClosingLine, type TicketRef, ticketShortId } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { SECRET_PATTERNS } from "../secrets.js";
 import { hasUnsafeChar } from "../text.js";
@@ -450,9 +450,8 @@ export async function commentOwnChange(deps: OwnChangeDeps<CommentOwnHost>, inpu
   } catch (error) {
     if (!(error instanceof ChangeWriteUnconfirmedError)) throw error;
     // Never a plain "run it again": that could post the comment twice.
-    const look = `gh pr view ${changeShortId(ref)} --comments`;
     throw new Error(
-      `${error.message}. The comment may be on ${name} (${changeUrl(ref)}): read its newest comments first with ${look}, and run this command again only when the comment is not there`,
+      `${error.message}. The comment may be on ${name} (${changeUrl(ref)}): read its newest comments first, and run this command again only when the comment is not there`,
       { cause: error },
     );
   }

@@ -1,5 +1,6 @@
 import type { CiJob, DefaultBranchCiRun } from "../codehost/codehost.js";
 import { type TicketRef, ticketRepo, ticketRepoKey } from "../refs.js";
+import { CI_RUN_RERUNS } from "./ci-reruns.js";
 import { errorReason } from "./errors.js";
 
 /**
@@ -8,15 +9,6 @@ import { errorReason } from "./errors.js";
  * the macOS check is a matrix entry or its own job (klyro-sh/klyro#354).
  */
 export const MACOS_JOB = "Full check (macos-latest)";
-
-/**
- * How many times a CI run of a PR is re-run: Klyro's rules allow re-running a
- * CI failure up to three times. Two uses share it: the clerk's re-run of a
- * macOS job that got no runner (MACOS_RERUNS, counted per head), and a worker's
- * `klyro change rerun` (src/sessions/own-change.ts, counted per run by the
- * attempt GitHub gives).
- */
-export const CI_RUN_RERUNS = 3;
 
 /**
  * How many times the clerk re-runs a macOS job that got no runner, per head;

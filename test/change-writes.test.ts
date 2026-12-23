@@ -1163,7 +1163,7 @@ describe("klyro change comment", () => {
     const w = await own();
     w.answer((r) => (isComment(r) ? answer() : undefined));
     const message = await failure(comment(w, "Hi."));
-    for (const text of ["may be on o/r#7", "https://github.com/o/r/pull/7", "gh pr view 7 --comments", "only when the comment is not there"]) expect(message).toContain(text);
+    for (const text of ["may be on o/r#7", "https://github.com/o/r/pull/7", "read its newest comments first", "only when the comment is not there"]) expect(message).toContain(text);
     expect(message).not.toContain(MAYBE);
     expect(w.sent.filter(isComment)).toHaveLength(1);
   });
