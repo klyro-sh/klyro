@@ -587,6 +587,17 @@ describe("klyro helper refuses, with nothing started", () => {
     await refused(args, asks, { from: "w1" });
   });
 
+  it("a --file in a .klyro-helper/ that is a link, whatever .gitignore is where it leads", async () => {
+    const { cwd } = records.w1;
+    await mkdir(join(cwd, "notes"));
+    await writeFile(join(cwd, "notes", "p.md"), PROMPT);
+    await symlink("notes", join(cwd, ".klyro-helper"));
+    const args = [HELPER, "--file", ".klyro-helper/p.md"];
+    await refused(args, /\.klyro-helper is a link/, { from: "w1" });
+    await writeFile(join(cwd, "notes", ".gitignore"), "*\n");
+    await refused(args, /\.klyro-helper is a link/, { from: "w1" });
+  });
+
   it("a --file that is a protected path, a FIFO or missing", async () => {
     const { cwd } = records.s1;
     await symlink(settingsFile(stateDir, "w1"), join(cwd, "settings.md"));

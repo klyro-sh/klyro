@@ -136,7 +136,8 @@ async function promptFile(deps: HelperCommandDeps, session: CallingSession, file
       refuse: (real) => (isInside(folder, real) ? undefined : new Refusal(`${from} is outside the session's folder ${session.record.cwd}; klyro helper reads only a file inside it`)),
     });
   const files = join(folder, HELPER_FILES_DIR);
-  if (isInside(files, await realpath(path).catch(() => path))) await requireIgnored(join(files, ".gitignore"), read);
+  const real = (of: string) => realpath(of).catch(() => of);
+  if (isInside(await real(files), await real(path))) await requireIgnored(files, read);
   return read(path);
 }
 
@@ -144,11 +145,14 @@ async function promptFile(deps: HelperCommandDeps, session: CallingSession, file
  * Refuses while the folder of the helpers' files has no `.gitignore` of `*`:
  * git would add the prompts and briefs in it to the session's PR. Git follows
  * no linked `.gitignore`, and a space or tab before the `*` is part of the
- * pattern, so neither counts.
+ * pattern, so neither counts. The folder may be no link either: git would add
+ * the link, and the files where it leads.
  */
-async function requireIgnored(ignore: string, read: (path: string) => Promise<string>): Promise<void> {
-  const linked = await lstat(ignore).then((s) => s.isSymbolicLink(), () => false);
-  const why = linked ? `${ignore} is a link` : await read(ignore).then((text) => (/^\*(\r?\n)*$/.test(text) ? undefined : `${ignore} holds something else`), (error: unknown) => (error as Error).message);
+async function requireIgnored(files: string, read: (path: string) => Promise<string>): Promise<void> {
+  const ignore = join(files, ".gitignore");
+  const isLink = (path: string) => lstat(path).then((s) => s.isSymbolicLink(), () => false);
+  const linked = (await isLink(files)) ? files : (await isLink(ignore)) ? ignore : undefined;
+  const why = linked !== undefined ? `${linked} is a link` : await read(ignore).then((text) => (/^\*(\r?\n)*$/.test(text) ? undefined : `${ignore} holds something else`), (error: unknown) => (error as Error).message);
   if (why !== undefined) throw new Refusal(`write a .gitignore that holds only * in ${HELPER_FILES_DIR}/ first, so git never adds the files there (${why})`);
 }
 
