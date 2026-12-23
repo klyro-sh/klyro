@@ -1,6 +1,6 @@
 /**
- * `./zuke webcheck`: opens every view the header links to, and `/design`, of
- * the built web app in the installed Google Chrome, in both themes at 360,
+ * `./zuke webcheck`: opens every view the header links to, `/design` and
+ * the sign-in screen (`/signin`, a name only this check knows) of the built web app in the installed Google Chrome, in both themes at 360,
  * 768 and 1280px, and fails on a page that scrolls sideways, an element that
  * escapes the page or is clipped, interactive elements that overlap, an axe
  * WCAG A/AA violation (colour contrast included), or an error the page logs.
@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import axeCore from "axe-core";
 import { type Browser, type BrowserContext, chromium, type Page, type Route } from "playwright-core";
 import { z } from "zod";
-import { CLOCK, FIXTURES } from "./fixtures.ts";
+import { CLOCK, FIXTURES, SIGN_IN_FIXTURES } from "./fixtures.ts";
 import {
   axeCheck,
   clipped,
@@ -178,25 +178,47 @@ async function fulfilFile(route: Route, file: string, type: string, headers: Rec
   }
 }
 
-/** Answers one request as the local server would, from dist/ui, the self-test files and the fixtures. */
-async function answer(route: Route, page: string): Promise<void> {
+/** The address a view opens, where the view's name is not an address of the app. */
+const VIEW_ADDRESSES: Readonly<Record<string, string>> = { "/signin": "/now" };
+
+/** The address `view` opens: its own name, unless VIEW_ADDRESSES has another. */
+export function viewAddress(view: string): string {
+  return Object.hasOwn(VIEW_ADDRESSES, view) ? (VIEW_ADDRESSES[view] ?? view) : view;
+}
+
+/** The views with fixtures of their own, which replace the shared ones: any other API request there fails the run. */
+const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = { "/signin": SIGN_IN_FIXTURES };
+
+/** How the check answers one API request: `body` is absent on a 204, and `error` is a problem of the run. */
+export interface ApiAnswer {
+  readonly status: number;
+  readonly body?: unknown;
+  readonly error?: string;
+}
+
+/** Answers an API request of `view` from its own fixtures, or from the shared ones, where the event stream is a 204. */
+export function apiAnswer(view: string, method: string, path: string): ApiAnswer {
+  const own = Object.hasOwn(VIEW_FIXTURES, view) ? VIEW_FIXTURES[view] : undefined;
+  if (own === undefined && path === "/api/events") return { status: 204 };
+  if (method !== "GET") return { status: 405, body: { error: "webcheck sends no fixture for this" }, error: `unexpected ${method} ${path}` };
+  const fixtures = own ?? FIXTURES;
+  if (Object.hasOwn(fixtures, path)) return { status: 200, body: fixtures[path] };
+  const hint = own === undefined ? "add one to web/e2e/fixtures.ts" : `${view} may ask only for ${Object.keys(own).join(", ")}`;
+  return { status: 404, body: { error: "no fixture" }, error: `no fixture for GET ${path}; ${hint}` };
+}
+
+/** Answers one request of `view` as the local server would, from dist/ui, the self-test files and the fixtures; `page` names the page in an error. */
+async function answer(route: Route, view: string, page: string): Promise<void> {
   const request = route.request();
   const url = new URL(request.url());
   const path = url.pathname;
   const json = (status: number, body: unknown) =>
     route.fulfill({ status, headers: { ...server.SECURITY_HEADERS, "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(body) });
 
-  if (path === "/api/events") return route.fulfill({ status: 204, headers: server.SECURITY_HEADERS });
   if (path.startsWith("/api/")) {
-    if (request.method() !== "GET") {
-      runErrors.push(`webcheck: unexpected ${request.method()} ${path} (on ${page})`);
-      return json(405, { error: "webcheck sends no fixture for this" });
-    }
-    if (!Object.hasOwn(FIXTURES, path)) {
-      runErrors.push(`webcheck: no fixture for GET ${path} (on ${page}); add one to web/e2e/fixtures.ts`);
-      return json(404, { error: "no fixture" });
-    }
-    return json(200, FIXTURES[path]);
+    const { status, body, error } = apiAnswer(view, request.method(), path);
+    if (error !== undefined) runErrors.push(`webcheck: ${error} (on ${page})`);
+    return body === undefined ? route.fulfill({ status, headers: server.SECURITY_HEADERS }) : json(status, body);
   }
   const selfTest = SELF_TEST[path];
   if (selfTest !== undefined) {
@@ -251,7 +273,7 @@ async function settle(page: Page): Promise<void> {
   });
 }
 
-/** Loads `path`, waits for it to settle, runs `afterSettle` (the screenshot) before anything reads the page, and runs every check. */
+/** Loads the address of the view `path`, waits for it to settle, runs `afterSettle` (the screenshot) before anything reads the page, and runs every check. */
 async function checkPage(
   browser: Browser,
   path: string,
@@ -262,8 +284,8 @@ async function checkPage(
   const { context, page, errors } = await open(browser, theme, width);
   try {
     const label = `${path} ${theme} ${width}`;
-    await context.route(`${ORIGIN}/**`, (route) => answer(route, label));
-    await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, path, label));
+    await page.goto(`${ORIGIN}${viewAddress(path)}`, { waitUntil: "networkidle" });
     await settle(page);
     if (afterSettle !== undefined) await afterSettle(page);
     const found: Array<[CheckName, Problem[]]> = [
@@ -285,7 +307,7 @@ async function checkPage(
 async function headerProblems(browser: Browser, path: string, theme: Theme, width: number): Promise<Problem[]> {
   const { context, page } = await open(browser, theme, width);
   try {
-    await context.route(`${ORIGIN}/**`, (route) => answer(route, `${path} ${theme} ${width} (header)`));
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, path, `${path} ${theme} ${width} (header)`));
     await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
     await settle(page);
     return await page.evaluate(headerWraps);
@@ -347,7 +369,7 @@ export function sizeProblems(controls: readonly ControlHeight[], token: string):
 async function readPage<T>(browser: Browser, path: string, theme: Theme, width: number, read: (page: Page) => Promise<T>, prepare?: (context: BrowserContext) => Promise<unknown>): Promise<T> {
   const { context, page } = await open(browser, theme, width);
   try {
-    await context.route(`${ORIGIN}/**`, (route) => answer(route, `${path} ${theme} ${width} (look)`));
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, path, `${path} ${theme} ${width} (look)`));
     await prepare?.(context);
     await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
     await settle(page);
@@ -521,8 +543,8 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the address reaches that the header does not link to. */
-export const UNLISTED_VIEWS = ["/design"] as const;
+/** Views the header does not link to: `/design`, and the sign-in screen, which has no address of its own (`viewAddress`). */
+export const UNLISTED_VIEWS = ["/design", "/signin"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {
@@ -533,7 +555,7 @@ export function checkedPaths(nav: readonly string[]): string[] {
 async function views(browser: Browser): Promise<string[]> {
   const { context, page } = await open(browser, "light", 1280);
   try {
-    await context.route(`${ORIGIN}/**`, (route) => answer(route, "/now (reading the views)"));
+    await context.route(`${ORIGIN}/**`, (route) => answer(route, "/now", "/now (reading the views)"));
     await page.goto(`${ORIGIN}/now`, { waitUntil: "networkidle" });
     const hrefs = await page.locator('nav[aria-label="Views"] a').evaluateAll((links) => links.map((a) => a.getAttribute("href") ?? ""));
     return hrefs.filter((h) => h.startsWith("/"));

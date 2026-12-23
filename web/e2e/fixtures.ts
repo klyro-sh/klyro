@@ -4,7 +4,8 @@
  * has at least two items, one title per list runs past 120 characters, and
  * refs and branch names include an unbroken 60-character token. A view that
  * starts a new GET on load needs a fixture here, or the run fails and names
- * its path. Each uses `satisfies` with the type the server sends, so a rename
+ * its path; a view may have a table of its own instead (SIGN_IN_FIXTURES).
+ * Each uses `satisfies` with the type the server sends, so a rename
  * in src/web/shared*.ts fails `./zuke typecheck`.
  */
 
@@ -20,6 +21,7 @@ import type {
   UpdatesView,
 } from "../../src/web/shared.ts";
 import type { ConfigView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
+import { SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING } from "../../src/web/shared-admin.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
@@ -566,4 +568,12 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/memory": memory,
   "/api/admin/config": config,
   "/api/admin/remote": remote,
+};
+
+/** Sign-in on, signed out and no passkey yet, with remote access on: the page shows the sign-in screen. */
+const signedOut = { signIn: true, passkey: false, signedIn: false, recovery: SIGN_IN_RECOVERY, warning: SIGN_IN_REMOTE_WARNING } satisfies IdentityView;
+
+/** All the sign-in screen (`/signin` in check.ts) may ask for while signed out. */
+export const SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
+  "/api/identity": signedOut,
 };

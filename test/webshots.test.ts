@@ -256,11 +256,12 @@ describe("shot names and where shots run", () => {
   it("names each shot by view, theme and width", () => {
     expect(shots.shotName("/now", "dark", 768)).toBe("now-dark-768");
     expect(shots.expectedShots(["/now"])).toEqual(["now-dark-1280", "now-dark-360", "now-dark-768", "now-light-1280", "now-light-360", "now-light-768"]);
-    expect(shots.SHOT_PATHS).toEqual(["/now", "/decisions", "/sessions", "/shipped", "/settings", "/updates", "/health", "/improve", "/memory", "/design"]);
+    expect(shots.SHOT_PATHS).toEqual(["/now", "/decisions", "/sessions", "/shipped", "/settings", "/updates", "/health", "/improve", "/memory", "/design", "/signin"]);
     const all = shots.expectedShots(shots.SHOT_PATHS);
-    expect(all).toHaveLength(60);
+    expect(all).toHaveLength(66);
     expect(all).toContain("design-dark-1280");
     expect(all).toContain("settings-light-360");
+    expect(all).toContain("signin-light-360");
   });
 
   it("shoots /now full page and every other view as its first screen", () => {
@@ -627,6 +628,6 @@ describe("the committed baselines", () => {
       else expect(decoded.height, file).toBe(height);
     }
     expect(total).toBeLessThanOrEqual(shots.MAX_BASELINES_BYTES);
-    // Decoding 60 PNGs passes vitest's default 5 s on a busy machine.
+    // Decoding 66 PNGs passes vitest's default 5 s on a busy machine.
   }, 60_000);
 });

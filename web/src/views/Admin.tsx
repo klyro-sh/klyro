@@ -4,9 +4,11 @@ import { adminCommand, configCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
 import { Badge } from "../components";
 import { ago, api } from "../api";
-import { createPasskey } from "../passkey";
+import { useIdentity } from "../identity";
+import { createPasskey, registerPasskey } from "../passkey";
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
+import { PasskeyNotice } from "./PasskeyNotice";
 import { type SectionId, useDraft } from "./Settings";
 import { inConfigSection } from "./settings/areas";
 import { SignOut } from "./settings/SignOut";
@@ -263,10 +265,11 @@ function Field({ field, save }: { field: ConfigField; save: (field: ConfigField,
 function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; reload: () => Promise<void> }) {
   const [result, setResult] = useState<Result>();
   const status = remote?.passkey;
+  const signIn = useIdentity().view?.signIn === true;
 
   const register = async () => {
     try {
-      await api("/api/passkey/register", { response: await createPasskey(await api("/api/passkey/options", {})) });
+      await registerPasskey();
       setResult({ text: "Passkey registered.", error: false });
     } catch (e) {
       setResult({ text: `The passkey was not registered: ${(e as Error).message}`, error: true });
@@ -308,6 +311,8 @@ function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; re
               Lost the passkey? Remove it in a terminal with <code>klyro passkey remove</code>, then register a new one here.
             </p>
           </>
+        ) : signIn ? (
+          <PasskeyNotice />
         ) : (
           <>
             <p>No passkey yet. Answers to risky decisions, and changes that weaken a safety check, need one.</p>
