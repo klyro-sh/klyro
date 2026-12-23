@@ -8,14 +8,14 @@ import { configRuntimeOf, inboxBlindPickRuntime, type RuntimeOf, sessionRoleRunt
 import { DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.js";
-import { type IdentityStore, removeRemotePasskey } from "../identity/store.js";
+import type { IdentityStore } from "../identity/store.js";
 import type { FindingStore, LoggedFinding } from "../findings.js";
 import type { FrictionEntry } from "../friction.js";
 import { safeText } from "../text.js";
 import { formatTicketRef, parseTicketRef, ticketRepoKey } from "../refs.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
-import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState } from "../remote/admin.js";
+import { type RemoteAdminDeps, removeRemotePasskey, remoteOff, remoteSetup, remoteState } from "../remote/admin.js";
 import type { ChangeSource } from "../settings.js";
 import { latestDigest, parseDigest } from "../memory-digest.js";
 import { cleanFact, cleanShort, type Fact, lastSeen, liveRepeat, type MemoryStore, memoryRepos, newFactId, pickFacts, type RulingChecks, rulingChecks, rulingStanding, rulingsFirst, searchTerms } from "../memory.js";
