@@ -32,7 +32,7 @@ import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { handoffDir } from "./handoff.js";
 import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
 import { credentialFiles, recordCredentialFiles } from "./credential-files.js";
-import { buildSecurityPolicy, type SandboxSupport, settingsFile } from "./sandbox.js";
+import { buildSecurityPolicy, ownMcpAddresses, type SandboxSupport, settingsFile } from "./sandbox.js";
 import { plainScreen } from "./screen-redact.js";
 import { asleepClause, liveWorkers, workerSlots } from "./slots.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
@@ -984,9 +984,9 @@ function runtimeFrom(deps: SessionServiceDeps, id: string): KnownRuntime {
 
 /**
  * The security policy a session of this role gets. With the sandbox off (or
- * no sandbox host), no rules: only the role's own settings. A worker where
- * the sandbox cannot run is refused, unless `sessions.sandbox.whenUnavailable`
- * is "guard-only".
+ * no sandbox host), no rules: only the role's own settings and Klyro's own
+ * MCP addresses, which every session gets. A worker where the sandbox cannot
+ * run is refused, unless `sessions.sandbox.whenUnavailable` is "guard-only".
  *
  * @param runtime The runtime the session is launched on. One that lacks a
  *   capability the role needs is refused before any other work.
@@ -997,7 +997,8 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Role
   if (missing.length > 0) throw new SessionError(capabilityRefusal(role, runtime, missing));
   const options = config.sessions.sandbox;
   const { autoCompactPercent, remoteControl } = capabilitySettings(config.sessions[role], runtime.capabilities);
-  if (host === undefined || !options.enabled) return { role, autoCompactPercent, remoteControl, rules: null, sandbox: null };
+  const base = { autoCompactPercent, remoteControl, ownMcpAddresses: ownMcpAddresses(config.inbox.port) };
+  if (host === undefined || !options.enabled) return { role, ...base, rules: null, sandbox: null };
   let sandbox = false;
   let failIfUnavailable = false;
   // Without `os-sandbox` (let through by "guard-only") the machine's support says nothing: this runtime has no sandbox.
@@ -1027,8 +1028,7 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Role
     failIfUnavailable,
     allowDomains: config.sessions.network.allow,
     writable: options.writable,
-    autoCompactPercent,
-    remoteControl,
+    ...base,
   });
 }
 
