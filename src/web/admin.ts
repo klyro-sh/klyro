@@ -15,6 +15,7 @@ import { formatTicketRef, parseTicketRef, ticketRepoKey } from "../refs.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState } from "../remote/admin.js";
+import type { ChangeSource } from "../settings.js";
 import { latestDigest, parseDigest } from "../memory-digest.js";
 import { cleanFact, cleanShort, type Fact, lastSeen, liveRepeat, type MemoryStore, memoryRepos, newFactId, pickFacts, type RulingChecks, rulingChecks, rulingStanding, rulingsFirst, searchTerms } from "../memory.js";
 import { RULING_LOCAL_ONLY, type Signer } from "../decisions/passkey.js";
@@ -484,8 +485,8 @@ export class AdminService {
     return remoteSetup(this.deps.remote, httpsPort !== undefined ? { httpsPort } : {}, "page");
   }
 
-  remoteOff(): Promise<string[]> {
-    return remoteOff(this.deps.remote, "page");
+  remoteOff(by: ChangeSource): Promise<string[]> {
+    return remoteOff(this.deps.remote, by);
   }
 
   /** A one-time code for one device's passkey; shown once, only its hash is kept. */

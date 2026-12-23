@@ -277,8 +277,9 @@ export const configSchema = z.strictObject({
        * every localhost route, the actions and the web terminal, to the same
        * login on an untagged device. Registering or replacing the local passkey,
        * enrollment codes and the local passkey challenges stay on the localhost
-       * page, and an action that needs the local passkey is refused remotely
-       * once one is registered.
+       * page. Once a local passkey is registered, what it guards there is signed
+       * over Tailscale with the device's own passkey, except what stays on the
+       * Mac (configStaysOnMac in src/web/shared-admin.ts, and remote setup).
        */
       full: z.boolean().default(false),
     })

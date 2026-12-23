@@ -204,3 +204,89 @@ export function headerWraps(): Problem[] {
   }
   return out;
 }
+
+/** A visible control `controlHeights` measured: which kind of control it is, the element, and its height in px. */
+export interface ControlHeight {
+  readonly kind: "button" | "field" | "small-button" | "icon-button" | "icon-button-sm" | "toggle" | "checkbox" | "radio";
+  readonly selector: string;
+  readonly height: number;
+}
+
+/**
+ * `control-size`: every visible button, one-line field, small button, icon button, toggle, checkbox
+ * and radio, with its height. Tabs, menu items and textareas are left out: no height is set for them.
+ */
+export function controlHeights(): ControlHeight[] {
+  const name = (el: Element): string => {
+    if (el.id !== "") return `#${el.id}`;
+    const classes = [...el.classList].map((c) => `.${c}`).join("");
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return `${el.tagName.toLowerCase()}${classes}${text === "" ? "" : ` "${text}"`}`;
+  };
+  const kindOf = (el: Element): ControlHeight["kind"] | undefined => {
+    if (el.matches(".k-tab, .k-menu-item")) return undefined;
+    if (el.matches(".k-toggle")) return "toggle";
+    if (el.matches('input[type="checkbox"]')) return "checkbox";
+    if (el.matches('input[type="radio"]')) return "radio";
+    if (el.matches(".k-icon-button-sm")) return "icon-button-sm";
+    if (el.matches(".k-icon-button")) return "icon-button";
+    if (el.matches(".k-button-sm, .small-button")) return "small-button";
+    if (el.matches("button")) return "button";
+    if (el.matches("select")) return "field";
+    // The one-line text types; another input, such as a range or a file, is no text field and is not measured.
+    return el instanceof HTMLInputElement && ["text", "search", "email", "password", "tel", "url", "number", "date", "time"].includes(el.type) ? "field" : undefined;
+  };
+  const out: ControlHeight[] = [];
+  for (const el of document.querySelectorAll("button, input, select")) {
+    const kind = kindOf(el);
+    const r = el.getBoundingClientRect();
+    if (kind === undefined || r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === "hidden") continue;
+    out.push({ kind, selector: name(el), height: Math.round(r.height * 100) / 100 });
+  }
+  return out;
+}
+
+/** `control-size`: --control-height as the page has it at its width, such as "40px"; "" when no stylesheet sets it. */
+export function controlHeightToken(): string {
+  return getComputedStyle(document.documentElement).getPropertyValue("--control-height").trim();
+}
+
+/** `font`: the page's text is not set in Archivo, or no Archivo face has loaded. */
+export function fontMissing(): Problem[] {
+  const out: Problem[] = [];
+  const family = getComputedStyle(document.body).fontFamily;
+  if (!/^["']?Archivo["']?\s*(,|$)/.test(family)) out.push({ selector: "body", detail: `font-family is ${family}` });
+  const faces = [...document.fonts].filter((f) => f.family.replace(/["']/g, "") === "Archivo");
+  if (!faces.some((f) => f.status === "loaded")) out.push({ selector: "document.fonts", detail: `Archivo is ${faces[0]?.status ?? "not declared"}` });
+  return out;
+}
+
+/**
+ * `flag-gap`: two neighbouring flags of one ticket card less than 8px apart, side by side or one
+ * above the other. A page with no two flags side by side fails too: it would prove nothing.
+ */
+export function flagGaps(): Problem[] {
+  const out: Problem[] = [];
+  let sideBySide = 0;
+  for (const row of document.querySelectorAll(".now-ticket-flags")) {
+    const flags = [...row.children].map((el) => ({ text: (el.textContent ?? "").trim(), r: el.getBoundingClientRect() }));
+    for (const [i, b] of flags.entries()) {
+      const a = flags[i - 1];
+      if (a === undefined) continue;
+      const sameLine = b.r.top < a.r.bottom;
+      if (sameLine) sideBySide++;
+      const gap = sameLine ? b.r.left - a.r.right : b.r.top - a.r.bottom;
+      if (gap < 7.99) out.push({ selector: ".now-ticket-flags", detail: `"${a.text}" and "${b.text}" are ${gap.toFixed(1)}px apart` });
+    }
+  }
+  if (sideBySide === 0) out.push({ selector: ".now-ticket-flags", detail: "no two flags side by side" });
+  return out;
+}
+
+/** `link-underline`: the Health link in the paragraph under Now's Health summary has no underline, or is not there. */
+export function healthLinkUnderline(): Problem[] {
+  const link = document.querySelector('section[aria-labelledby="health-summary"] p a[href="/health"]');
+  if (link === null) return [{ selector: 'a[href="/health"]', detail: "not under the Health summary" }];
+  const line = getComputedStyle(link).textDecorationLine;
+  return line.includes("underline") ? [] : [{ selector: 'a[href="/health"]', detail: `text-decoration-line is ${line}` }];
+}

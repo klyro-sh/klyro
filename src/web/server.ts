@@ -7,7 +7,7 @@ import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { isClerkFindingQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
-import { PASSKEY_REGISTERED, type PasskeyStore, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
+import { assertionOf, PASSKEY_REGISTERED, type PasskeyStore, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import type { IdentityStore } from "../identity/store.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
@@ -58,7 +58,7 @@ import type {
   memoryRulingChallengeBody,
   signedBody,
 } from "./schemas-admin.js";
-import { adminCommand, configChangeSigned, type ImproveView, switchChangeSigned } from "./shared-admin.js";
+import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, type ImproveView, switchChangeSigned } from "./shared-admin.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
 import { addBrowser, NEEDS_CODE, needLocalhost, openRoute, type SignInConfig, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 
@@ -83,7 +83,7 @@ export const MAX_BODY = 256 * 1024;
 
 export const SECURITY_HEADERS: Record<string, string> = {
   "Content-Security-Policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "X-Frame-Options": "DENY",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
@@ -131,8 +131,10 @@ export interface InboxServerDeps {
 export interface RunningInboxServer {
   readonly port: number;
   readonly url: string;
-  /** The handlers of the local-only routes for the Tailscale listener while `remote.full` is on (fullRemoteHandlers). */
-  readonly fullRemote: Handlers;
+  /** Makes the handlers of the local-only routes for a Tailscale listener while `remote.full` is on (fullRemoteHandlers), with that listener's own signer. */
+  readonly fullRemote: (remote: Signer) => Handlers;
+  /** The config keys `POST /admin/config` takes, for the Tailscale listener's challenges. */
+  readonly listedConfig: () => Promise<Pick<ConfigView, "fields">>;
   close(): Promise<void>;
 }
 
@@ -171,13 +173,18 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
       throw new Error(`cannot serve on [::1]:${port}: ${error.message}`);
     },
   );
-  signer = new Signer({ passkeys: deps.passkeys, clock: deps.clock, origin: `http://localhost:${port}` });
+  const local = new Signer({ passkeys: deps.passkeys, clock: deps.clock, origin: `http://localhost:${port}` });
+  signer = local;
   // A passkey registered before owner rulings existed gets its public copy here; a stale or orphan copy is fixed.
   await syncOwnerKey(deps);
   return {
     port,
     url: `http://localhost:${port}/now`,
-    fullRemote: fullRemoteHandlers({ ...deps, port, signer }),
+    fullRemote: (remote) => fullRemoteHandlers({ ...deps, port, signer: local }, remote),
+    listedConfig: async () => {
+      if (deps.admin === undefined) throw new HttpError(404, "not found");
+      return deps.admin.config(false);
+    },
     close: async () => {
       deps.terminal?.close();
       await close(v4);
@@ -297,6 +304,9 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
   }
 }
 
+/** A WebAuthn assertion as the request bodies' schemas give it. */
+type Assertion = Readonly<Record<string, unknown>>;
+
 /**
  * How the localhost handlers check and record a change: on the localhost
  * page (localMode), or over Tailscale with `remote.full` on (remoteMode).
@@ -307,7 +317,7 @@ interface HandlerMode {
   /** Checks, once a passkey is registered, that an assertion signs exactly the action. */
   readonly signed: SignedCheck;
   /** The same for a change of a role's prompt additions. */
-  readonly promptSigned: (role: string, text: string, assertion: unknown) => Promise<void>;
+  readonly promptSigned: (role: string, text: string, assertion: Assertion | undefined) => Promise<void>;
 }
 
 /** The localhost page: signed with the local passkey once one is registered. */
@@ -317,29 +327,54 @@ function localMode(deps: Handling): HandlerMode {
     signed: async (action, assertion, what) => {
       if (!(await deps.signer.registered())) return;
       if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
-      await deps.signer.verifyAction(action, assertion as never);
+      await deps.signer.verifyAction(action, assertionOf(assertion));
     },
     promptSigned: async (role, text, assertion) => {
       if (!(await deps.signer.registered())) return;
       if (assertion === undefined) throw new SignatureError("changing a role's prompt needs your passkey");
-      await deps.signer.verifyPrompt(role, text, assertion as never);
+      await deps.signer.verifyPrompt(role, text, assertionOf(assertion));
     },
   };
 }
 
+/** Whether an action is made only on the localhost page once the Mac has a passkey, whatever signs it (SPEC "Remote signing"). */
+function staysOnMac(action: SignedAction): boolean {
+  if (action.kind === "admin") return action.action.id !== "remote-off" && action.action.id !== "remote-key-remove" && action.action.id !== "uninstall";
+  return action.kind === "settings" && action.change.kind === "config" && configStaysOnMac(String(action.change.key));
+}
+
 /**
- * Over Tailscale with `remote.full` on: the local passkey signs only on the
- * localhost page, so what it guards is refused here once one is registered;
- * with none registered, nothing is needed, as on the localhost page.
+ * What a phone's change and its challenge both need: that it may be made from
+ * a phone, and that the page has a passkey of its own to sign it with.
  */
-function remoteMode(deps: Handling): HandlerMode {
-  const refuse = async (what: string): Promise<void> => {
-    if (await deps.signer.registered()) throw new SignatureError(`${what} needs your passkey, which signs only on the localhost page on Klyro's machine`);
+export async function phoneMaySign(remote: Signer, action: SignedAction, what: string): Promise<void> {
+  if (staysOnMac(action)) throw new SignatureError(`${what} is done only on the localhost page on Klyro's machine`);
+  if (!(await remote.registered())) {
+    throw new SignatureError(
+      `${what} needs a passkey of this page, and none is registered; get a code from Settings > Access on the Mac, or with \`klyro remote enroll\` in a terminal there, and register one here`,
+    );
+  }
+}
+
+/**
+ * Over Tailscale with `remote.full` on (SPEC "Remote signing"): with no
+ * passkey on the Mac nothing is needed, as on the localhost page. Once it has
+ * one, what it guards there is signed here with a passkey of the Tailscale
+ * page, checked by that listener's own signer (`remote`); the local signer
+ * only says whether the Mac has a passkey. A change that stays on the Mac is
+ * refused before the assertion is read, so it uses up no challenge.
+ */
+function remoteMode(deps: Handling, remote: Signer): HandlerMode {
+  const signed: SignedCheck = async (action, assertion, what) => {
+    if (!(await deps.signer.registered())) return;
+    await phoneMaySign(remote, action, what);
+    if (assertion === undefined) throw new SignatureError(`over Tailscale, ${what} needs your passkey's signature`);
+    await remote.verifyAction(action, assertionOf(assertion));
   };
   return {
     by: "remote",
-    signed: async (_action, _assertion, what) => refuse(what),
-    promptSigned: async () => refuse("changing a role's prompt"),
+    signed,
+    promptSigned: (role, text, assertion) => signed({ kind: "prompt", role, text }, assertion, "changing a role's prompt"),
   };
 }
 
@@ -349,11 +384,12 @@ const FULL_REMOTE_IDS: readonly string[] = API_ROUTES.filter((r) => r.remote ===
 /**
  * The handlers of exactly the local-only routes, built for the Tailscale
  * listener with `remote.full` on: changes are recorded `by: "remote"`, and
- * an action that needs the local passkey is refused once one is registered.
- * Every other route keeps the Tailscale listener's own handler.
+ * once the Mac has a passkey, what it guards needs one signed with `remote`,
+ * that listener's signer, or stays on the Mac (remoteMode). Every other route
+ * keeps the Tailscale listener's own handler.
  */
-export function fullRemoteHandlers(deps: Handling): Handlers {
-  const all = localHandlers(deps, remoteMode(deps));
+export function fullRemoteHandlers(deps: Handling, remote: Signer): Handlers {
+  const all = localHandlers(deps, remoteMode(deps, remote));
   return Object.fromEntries(FULL_REMOTE_IDS.map((id) => [id, all[id]]));
 }
 
@@ -586,13 +622,21 @@ export async function withdraw(inbox: Pick<Inbox, "store">, id: string, reason: 
   return { command, text: `Withdrew ${id}.` };
 }
 
+/** Refuses (400) a config key the All settings list does not have, a parent such as `sessions` included, or shows read-only. */
+export function needListedKey(view: Pick<ConfigView, "fields">, key: string): void {
+  const field = view.fields.find((f) => f.key === key);
+  if (field === undefined) throw new HttpError(400, `${key} is not a setting this page changes; pick one from the list`);
+  if (field.readOnly !== undefined) throw new HttpError(400, `${key}: ${field.readOnly}`);
+}
+
 /** Checks, once a passkey is registered, that `assertion` signs exactly `action`; with none registered, nothing is needed. */
-type SignedCheck = (action: SignedAction, assertion: unknown, what: string) => Promise<void>;
+type SignedCheck = (action: SignedAction, assertion: Assertion | undefined, what: string) => Promise<void>;
 
 /**
  * The admin routes: Health, Improve, and the All settings, Passkey and
- * Remote access sections of Settings. All are local-only. Each change that
- * weakens a safety check is signed with the passkey once one is registered.
+ * Remote access sections of Settings. All are local-only or local-always.
+ * Each change that weakens a safety check is signed once a passkey is
+ * registered: with it on the localhost page, with the device's own over Tailscale.
  */
 function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
   const signed = mode.signed;
@@ -628,6 +672,8 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       // Uninstalling stops every job and this page: once a passkey exists, a local process cannot do it unasked.
       if (action === "uninstall") await signed({ kind: "admin", action: { id: "uninstall" } }, assertion, "klyro uninstall");
       const result = await admin.run(action);
+      // Which changes came from a phone is the owner's to see; the localhost page logs none for this.
+      if (action === "uninstall" && result.ok && mode.by === "remote") await deps.settings.record(mode.by, result.command);
       // Over Tailscale no local path leaves the machine, as for Improve.
       return mode.by === "remote" ? { ...result, lines: result.lines.map(withoutPaths) } : result;
     },
@@ -697,9 +743,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     postConfig: async ({ body }) => {
       const { key, value, assertion } = body as z.infer<typeof configSetBody>;
       // Only a key the page lists: a parent such as `sessions` would replace signed keys under it in one write.
-      const field = (await admin.config(false)).fields.find((f) => f.key === key);
-      if (field === undefined) throw new HttpError(400, `${key} is not a setting this page changes; pick one from the list`);
-      if (field.readOnly !== undefined) throw new HttpError(400, `${key}: ${field.readOnly}`);
+      needListedKey(await admin.config(false), key);
       // Every write is signed once a passkey exists; a key that weakens a safety check also needs one to exist.
       await (configChangeSigned(key) ? signedAdmin : signed)({ kind: "settings", change: { kind: "config", key, value } }, assertion, `changing ${key}`);
       const result = await deps.settings.setConfig(key, value, mode.by);
@@ -719,8 +763,11 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       await (action.id === "remote-setup" ? signedAdmin : signed)({ kind: "admin", action }, assertion, command);
       let lines: string[];
       if (action.id === "remote-setup") lines = await refused(() => admin.remoteSetup(action.httpsPort));
-      else if (action.id === "remote-off") lines = await refused(() => admin.remoteOff());
-      else lines = await refused(() => admin.removeRemoteKey(action.key));
+      else if (action.id === "remote-off") lines = await refused(() => admin.remoteOff(mode.by));
+      else {
+        lines = await refused(() => admin.removeRemoteKey(action.key));
+        if (mode.by === "remote") await deps.settings.record(mode.by, command);
+      }
       return { command, lines, remote: await admin.remote(localUrl) };
     },
     // Sign with the current passkey, then register the new one with the options this returns.
@@ -775,7 +822,7 @@ export async function readJson(req: IncomingMessage): Promise<unknown> {
  * origin. Every other page and answer, and the Tailscale page, keep SECURITY_HEADERS.
  */
 export const LOCAL_PAGE_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 export function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { ...SECURITY_HEADERS, "Content-Type": "application/json; charset=utf-8" });

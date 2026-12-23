@@ -4,14 +4,14 @@
 .session-group h3 { margin-top: var(--space-5); }
 .session-pane { min-width: 0; position: sticky; top: 1rem; }
 .pane-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-6); margin-bottom: var(--space-4); }
-.pane-bar .pane-name { font-weight: 600; }
+.pane-bar .pane-name { font-weight: var(--weight-strong); }
 .pane-bar .pane-state { color: var(--muted); }
 .pane-bar .k-button { margin-left: auto; }
 .terminal { display: flex; flex-direction: column; gap: var(--space-3); }
 .terminal-screen { height: 70vh; min-height: 260px; font-family: var(--font-mono); font-size: var(--text-sm); background: var(--term-bg); border-radius: var(--radius); padding: var(--space-3); overflow: hidden; }
 .terminal-plain { margin: 0; color: var(--term-fg); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.2; overflow: auto; white-space: pre; }
 .terminal-status { margin: 0; font-size: var(--text-sm); color: var(--muted); }
-.terminal-status.typing { color: var(--warn); font-weight: 600; }
+.terminal-status.typing { color: var(--warn); font-weight: var(--weight-strong); }
 .terminal-find { display: flex; gap: var(--space-3); }
 .terminal-find input { flex: 1; font: inherit; padding: var(--space-2) var(--space-4); border: 1px solid var(--control-edge); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); }
 

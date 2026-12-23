@@ -60,6 +60,13 @@ const column = (n: number): readonly TicketCard[] => [
   card(`klyro-sh/klyro#${n}`, "Add a short ticket", `https://github.com/klyro-sh/klyro/issues/${n}`),
 ];
 
+/** A card with two flags side by side (blocked, asks before merge), for webcheck's flag-gap. */
+const flagged: TicketCard = {
+  ...card("klyro-sh/klyro#207", "Wait for the owner", "https://github.com/klyro-sh/klyro/issues/207"),
+  blocked: true,
+  askBeforeMerge: true,
+};
+
 const sessions = [
   {
     name: `klyro-worker-${TOKEN}`,
@@ -145,7 +152,7 @@ export const now = {
       requireSignature: true,
       fresh: true,
       fetchedAt: AT,
-      columns: { new: column(201), ready: column(202), working: column(203), review: column(204), held: column(205), done: column(206) },
+      columns: { new: [...column(201), flagged], ready: column(202), working: column(203), review: column(204), held: column(205), done: column(206) },
     },
     {
       ref: LONG_REF,
