@@ -4,7 +4,7 @@ import { type IncomingMessage, request } from "node:http";
 import type { Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import WebSocket from "ws";
 import { identityCodes, sessionTerminals } from "../src/context.js";
 import { Inbox } from "../src/decisions/inbox.js";
@@ -583,11 +583,10 @@ function nextServerSocket(port: number): Promise<Socket> {
   return new Promise((resolve) => {
     const onSocket = (message: unknown) => {
       const { socket } = message as { socket: Socket };
-      if (socket.localPort !== port) return;
-      unsubscribe("net.server.socket", onSocket);
-      resolve(socket);
+      if (socket.localPort === port) resolve(socket);
     };
     subscribe("net.server.socket", onSocket);
+    onTestFinished(() => void unsubscribe("net.server.socket", onSocket));
   });
 }
 
