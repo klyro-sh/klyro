@@ -1,6 +1,6 @@
 # Klyro: context for agents and reviewers
 
-Klyro is an AI software factory on the owner's own machine: it runs Claude Code sessions and takes tickets from a brief to a merged change, today GitHub issues to GitHub pull requests. [README.md](README.md) says how to install and use it. [SPEC.md](SPEC.md) is the source of truth for scope: a change that goes beyond it updates SPEC.md first.
+Klyro is an AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers. Today it runs Claude Code sessions and takes GitHub issues from a brief to a merged pull request. [README.md](README.md) says how to install and use it. [SPEC.md](SPEC.md) is the source of truth for scope: a change that goes beyond it updates SPEC.md first.
 
 - Build and test only through Zuke: `./zuke` runs the full check CI runs. There are no npm scripts.
 - Every dependency is pinned to an exact version; pin a new one to a version published more than about 7 days ago. On CI, the build checks registry signatures (`npm audit signatures` in the `audit` target; a local run skips it, since a worker's sandbox cannot reach sigstore), and `test/dependency-policy.test.ts` checks exact pins, licences, that the lockfile resolves only from the npm registry, and that the launchers install with `--ignore-scripts`. Dependabot (`.github/dependabot.yml`) proposes updates weekly after a 7-day cooldown.
@@ -9,8 +9,8 @@ Klyro is an AI software factory on the owner's own machine: it runs Claude Code 
 ## What Klyro is
 
 - One person, their repos on GitHub, and their own Mac or Linux box. Nothing is hosted and no other service calls Klyro, except the owner's own devices over Tailscale when remote access is on.
-- GitHub Issues is the only tracker implementation, behind the tracker provider SPEC.md's "Providers" describes, and GitHub the only code host. A **track** is a parent issue labelled `klyro:track`; its sub-issues are **tickets**, keyed `owner/repo#number`, and a ticket's status is one `klyro:*` label. A ticket's **brief** is the `<!-- klyro:brief -->` section of its issue body. One ticket becomes one PR.
-- One fixed pipeline with per-track switches, not a flow engine. SPEC.md's "Non-goals for v1" lists what is left out on purpose: deploys, release and QA sessions, a tracker or code host other than GitHub, Projects v2, several Claude organizations.
+- GitHub Issues is the only tracker implementation, behind the tracker provider SPEC.md's "Providers" describes, and GitHub the only code host. Claude Code is the only AI runtime implementation, behind the interface SPEC.md's "AI runtime" describes. A **track** is a parent issue labelled `klyro:track`; its sub-issues are **tickets**, keyed `owner/repo#number`, and a ticket's status is one `klyro:*` label. A ticket's **brief** is the `<!-- klyro:brief -->` section of its issue body. One ticket becomes one PR.
+- One fixed pipeline with per-track switches, not a flow engine. SPEC.md's "Non-goals for v1" lists what is left out on purpose: deploys, release and QA sessions, a tracker or code host other than GitHub, an AI runtime other than Claude Code, Projects v2, several Claude organizations.
 - Written in TypeScript only. No Python, anywhere.
 
 ## Architecture
