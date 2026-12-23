@@ -99,7 +99,7 @@ export function Roles({ settings, defaults, apply }: { settings: WebSettings; de
                     setting={`sessions.${name}.runtime`}
                     configured={sessionValues[name].runtime}
                     fallbackText={name === "triage" ? `The manager's (${settings.manager.choices.runtime})` : `Default (${runtimes.default})`}
-                    ids={runtimes.ids}
+                    ids={runtimes.sessionIds}
                     save={(key, value) => saveRuntime(key, value, view.passkey)}
                   />
                 )}

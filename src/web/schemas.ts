@@ -180,7 +180,7 @@ export const settingsSchema = z
       manager: role,
       worker: workerRole,
       triage: role,
-      runtimes: z.strictObject({ ids: z.array(z.string()).readonly(), default: z.string(), blindPick: z.string().nullable() }).meta({ id: "RuntimeValues" }),
+      runtimes: z.strictObject({ ids: z.array(z.string()).readonly(), sessionIds: z.array(z.string()).readonly(), default: z.string(), blindPick: z.string().nullable() }).meta({ id: "RuntimeValues" }),
     }),
     tracks: z.array(z.strictObject({ ref: z.string(), switches, looser: z.array(z.strictObject({ name: z.enum(GATE_NAMES), from: z.enum(["track", "gates"]) })) })),
     log: z.array(z.strictObject({ at: iso, by: z.enum(["page", "cli", "remote"]), command: z.string(), note: z.string().optional() })),

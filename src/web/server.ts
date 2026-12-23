@@ -60,9 +60,9 @@ import type {
   memoryRulingChallengeBody,
   signedBody,
 } from "./schemas-admin.js";
-import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, type ImproveView, switchChangeSigned } from "./shared-admin.js";
+import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, type ImproveView, SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING, switchChangeSigned } from "./shared-admin.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
-import { addBrowser, NEEDS_CODE, needLocalhost, openRoute, type SignInConfig, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
+import { addBrowser, NEEDS_CODE, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 
 export { HttpError, type SignInConfig };
 
@@ -231,6 +231,24 @@ export interface Handling extends InboxServerDeps {
   readonly signer: Signer;
 }
 
+/** Sign-in on the localhost page: its passkey is the local one, and its sessions are bound to no address. */
+function localPage(deps: Pick<Handling, "port" | "passkeys" | "signInConfig">): SignInPage {
+  const host = `localhost:${deps.port}`;
+  return {
+    origin: `http://${host}`,
+    // Passkeys, and so sessions, belong to the name "localhost": a request to 127.0.0.1 or [::1] is never signed in.
+    onHost: (req) => (req.headers.host ?? "").toLowerCase() === host,
+    peer: () => undefined,
+    kind: "local-browser",
+    passkey: async (credentialId) => {
+      const record = await deps.passkeys.read();
+      return record?.id === credentialId ? { publicKey: record.publicKey, label: "localhost browser" } : undefined;
+    },
+    recovery: SIGN_IN_RECOVERY,
+    warning: async () => ((await deps.signInConfig.remoteOn().catch(() => false)) ? SIGN_IN_REMOTE_WARNING : undefined),
+  };
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling): Promise<void> {
   const { port } = deps;
   // A page on another site that resolves its own name to 127.0.0.1 (DNS rebinding) sends its own Host: refused.
@@ -255,7 +273,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling)
   if (req.headers["x-klyro"] !== "1") return send(res, 403, { error: "missing X-Klyro header" });
   const origin = req.headers.origin;
   if (origin !== undefined && origin !== `http://${localhost}`) return send(res, 403, { error: "requests from other pages are refused" });
-  if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps))) return send(res, 401, { error: "sign in first" });
+  if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps, localPage(deps)))) return send(res, 401, { error: "sign in first" });
   try {
     return await dispatch(req, res, url, localHandlers(deps, localMode(deps)));
   } catch (error) {
@@ -397,6 +415,7 @@ export function fullRemoteHandlers(deps: Handling, remote: Signer): Handlers {
 }
 
 function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
+  const page = localPage(deps);
   const updates = deps.updates;
   const roles = deps.roles;
   const none: RouteHandler = async () => {
@@ -531,14 +550,14 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       const { on } = body as z.infer<typeof awayBody>;
       return { command: actionCommand({ kind: "away", on }), away: await deps.away.set(on) };
     },
-    ...signInHandlers(deps),
+    ...signInHandlers(deps, page),
     postPasskeyOptions: async ({ req, body }) => {
       const { code } = body as z.infer<typeof passkeyOptionsBody>;
       if (!(await signInNeeded(deps))) {
         if (code !== undefined) throw new HttpError(400, "the localhost page registers its passkey without a code while sign-in is off");
         return deps.signer.registrationOptions();
       }
-      needLocalhost(req, deps.port);
+      needPageHost(req, page);
       // Before the code is taken: a passkey that exists, or a file that cannot be read, must not cost the owner the code.
       if (await deps.signer.registered()) throw new SignatureError(PASSKEY_REGISTERED);
       if (code === undefined) throw new HttpError(403, NEEDS_CODE);
@@ -547,10 +566,10 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
     },
     postPasskeyRegister: async ({ req, body }) => {
       const gated = await signInNeeded(deps);
-      if (gated) needLocalhost(req, deps.port);
+      if (gated) needPageHost(req, page);
       // Options issued while sign-in was off took no code, so they register nothing now.
       const result = await deps.signer.register((body as z.infer<typeof registerBody>).response as never, gated ? { only: ["code", "replacement"] } : {});
-      if (gated && result.codeTaken) return { registered: true, ...(await startBrowserSession(deps, await addBrowser(deps, result.id))) };
+      if (gated && result.codeTaken) return { registered: true, ...(await startBrowserSession(deps, page, req, await addBrowser(deps, page, result.id))) };
       if (result.replaced !== undefined) {
         // The devices the old passkey signed in follow the new one; the replacement stands if this fails.
         try {
