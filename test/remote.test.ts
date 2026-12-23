@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import { checkSignedAnswer, PasskeyStore, Signer } from "../src/decisions/passke
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
+import { IdentityStore } from "../src/identity/store.js";
 import { RemoteAccess, type RemoteSettings } from "../src/remote/access.js";
 import type { ServeRecord } from "../src/remote/serve.js";
 import { isTailnetAddress, type Peer, Tailscale } from "../src/remote/tailscale.js";
@@ -555,8 +556,10 @@ describe("klyro remote", () => {
       return undefined;
     });
     let out = "";
+    let failed = false;
     const run = async (...args: string[]) => {
       out = "";
+      failed = false;
       await buildProgram({
         env: options.env ?? {},
         isTerminal: () => options.terminal ?? true,
@@ -566,14 +569,16 @@ describe("klyro remote", () => {
         out: (t) => {
           out += t;
         },
-        fail: () => {},
+        fail: () => {
+          failed = true;
+        },
         interactive: async () => 0,
         stdin: async () => "",
       }).parseAsync(["node", "klyro", ...args]);
       return out;
     };
     const changes = () => runner.calls.filter((c) => c.args[0] === "serve" && c.args[1] !== "status").map((c) => c.args.join(" "));
-    return { run, paths, changes };
+    return { run, paths, changes, failed: () => failed };
   }
 
   const owners = { TCP: { "443": { HTTPS: true } }, Web: { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } };
@@ -637,6 +642,67 @@ describe("klyro remote", () => {
     await mkdir(owner.paths.stateDir, { recursive: true });
     await writeFile(join(owner.paths.stateDir, "remote-serve.json"), await readFile(join(setup.paths.stateDir, "remote-serve.json"), "utf8"));
     expect(await owner.run("remote", "enroll")).toMatch(/Code: [A-Z2-9]{5}-[A-Z2-9]{5}/);
+  });
+
+  it.each([{ KLYRO_ROLE: "" }, { KLYRO_SESSION: "" }, { KLYRO_ROLE: "manager" }])("makes no enrollment code with %o set, though remote access is on", async (env: Record<string, string>) => {
+    const k = await cli(() => withKlyro({ TCP: {}, Web: {} }), { env });
+    await k.run("remote", "setup", "--https-port", "8443");
+    await expect(k.run("remote", "enroll")).rejects.toThrow("run `klyro remote enroll` yourself, in a terminal");
+    await expect(stat(join(k.paths.stateDir, "remote-enroll.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  /** Two remote keys; with `identity`, each has a sign-in device and its session, as has the localhost page. */
+  async function keysWorld(options: { identity?: boolean } = {}) {
+    const k = await cli(() => ({}));
+    const clock = new FakeClock();
+    const origin = `https://${HOST}:8443`;
+    const passkeys = new PasskeyStore(join(k.paths.stateDir, "passkey.json"));
+    const signer = new Signer({ passkeys, clock, origin: "http://localhost:6767" });
+    await signer.register(new SoftAuthenticator("http://localhost:6767").register(await signer.registrationOptions()) as never);
+    const local = await passkeys.read();
+    if (local === undefined) throw new Error("no passkey");
+    const keys = new RemoteKeyStore(join(k.paths.stateDir, "remote-keys.json"), clock);
+    for (const label of ["phone", "tablet"]) {
+      await keys.add({ kind: "webauthn", id: `${label}-key-123456`, publicKey: local.publicKey, counter: 0, rpId: HOST, origin, label, registeredAt: new Date(0).toISOString() });
+    }
+    const identity = new IdentityStore(k.paths.stateDir, clock);
+    const signIn = async (kind: "local-browser" | "remote-browser", credentialId: string) =>
+      (await identity.startSession((await identity.addDevice({ kind, label: credentialId, credentialId, publicKey: local.publicKey })).id, origin)).token;
+    const tokens =
+      options.identity === false
+        ? undefined
+        : { phone: await signIn("remote-browser", "phone-key-123456"), tablet: await signIn("remote-browser", "tablet-key-123456"), page: await signIn("local-browser", local.id) };
+    return { ...k, keys, identity, origin, tokens, localId: local.id, devicesFile: join(k.paths.stateDir, "identity", "devices.json") };
+  }
+
+  it("removes a key's sign-in device and session with it, and leaves every other device's", async () => {
+    const w = await keysWorld();
+    expect(await w.run("remote", "keys", "remove", "phone-")).toBe("Removed phone (phone-key-12).\n");
+    expect(w.failed()).toBe(false);
+    expect((await w.keys.list()).map((k) => k.label)).toEqual(["tablet"]);
+    expect((await w.identity.devices()).map((d) => d.credentialId)).toEqual(["tablet-key-123456", w.localId]);
+    expect(await w.identity.check(w.tokens?.phone ?? "", w.origin)).toBeUndefined();
+    expect(await w.identity.check(w.tokens?.tablet ?? "", w.origin)).toBeDefined();
+    expect(await w.identity.check(w.tokens?.page ?? "", w.origin)).toBeDefined();
+    expect(JSON.parse(await readFile(join(w.paths.stateDir, "identity", "sessions.json"), "utf8")).sessions).toHaveLength(2);
+  });
+
+  it("removes the key, fails and names the way out when its device cannot be removed", async () => {
+    const w = await keysWorld();
+    await writeFile(w.devicesFile, "{");
+    const out = await w.run("remote", "keys", "remove", "phone-key-123456");
+    expect(out).toMatch(/^Removed phone \(phone-key-12\)\.\n.*sign-in may remain.*`klyro identity reset`/);
+    expect(out).not.toContain(w.paths.stateDir);
+    expect(w.failed()).toBe(true);
+    expect((await w.keys.list()).map((k) => k.label)).toEqual(["tablet"]);
+    expect(await readFile(w.devicesFile, "utf8")).toBe("{");
+  });
+
+  it("makes no identity folder where none was", async () => {
+    const w = await keysWorld({ identity: false });
+    expect(await w.run("remote", "keys", "remove", "phone-key-123456")).toBe("Removed phone (phone-key-12).\n");
+    expect(w.failed()).toBe(false);
+    await expect(stat(join(w.paths.stateDir, "identity"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 

@@ -28,9 +28,12 @@ const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
 export const DEVICE_SCOPES = ["read", "answer", "act", "admin"] as const;
 
+/** Where a device signed in: the localhost page or the Tailscale page. Only klyro-sh/klyro#206 records a `remote-browser`. */
+const DEVICE_KINDS = ["local-browser", "remote-browser"] as const;
+
 const deviceSchema = z.strictObject({
   id: z.string().min(1),
-  kind: z.literal("local-browser"),
+  kind: z.enum(DEVICE_KINDS),
   label: z.string().max(80),
   credentialId: z.string().min(1),
   /** The COSE algorithm of the passkey that enrolled the device. */
@@ -46,6 +49,8 @@ const sessionSchema = z.strictObject({
   hash: z.string().regex(/^[0-9a-f]{64}$/),
   device: z.string().min(1),
   origin: z.string().min(1),
+  /** The tailnet address the session was issued to; absent, it is bound to none. Only klyro-sh/klyro#206 sets it. */
+  peer: z.string().min(1).optional(),
   createdAt: z.iso.datetime(),
   lastSeenAt: z.iso.datetime(),
 });
@@ -70,7 +75,7 @@ export interface IdentityStoreHooks {
 
 /** What `addDevice` takes: `publicKey` is the passkey's COSE key, base64url, as `passkey.json` stores it. */
 export interface NewDevice {
-  readonly kind: "local-browser";
+  readonly kind: Device["kind"];
   readonly label: string;
   readonly credentialId: string;
   readonly publicKey: string;
@@ -144,13 +149,18 @@ export class IdentityStore {
     });
   }
 
-  /** Starts a session for a device on one origin. The token is returned once and stored only as its hash. */
-  async startSession(deviceId: string, origin: string): Promise<{ token: string; expiresAt: string }> {
+  /**
+   * Starts a session for a device on one origin and, with `peer`, for one
+   * tailnet address. The token is returned once and stored only as its hash.
+   */
+  async startSession(deviceId: string, origin: string, peer?: string): Promise<{ token: string; expiresAt: string }> {
+    // Refused before it is written: a row with an empty address would make the whole file unreadable.
+    if (peer === "") throw new IdentityStoreError("a session's address cannot be empty");
     const devices = (await this.readDevices()) ?? [];
     if (!devices.some((d) => d.id === deviceId)) throw new IdentityStoreError("no such device");
     const token = randomBytes(32).toString("base64url");
     const now = this.clock.now();
-    const record: IdentitySessionRecord = { hash: hashToken(token), device: deviceId, origin, createdAt: this.iso(now), lastSeenAt: this.iso(now) };
+    const record: IdentitySessionRecord = { hash: hashToken(token), device: deviceId, origin, ...(peer !== undefined ? { peer } : {}), createdAt: this.iso(now), lastSeenAt: this.iso(now) };
     await this.lockSessions(async () => {
       const sessions = (await this.readSessions()) ?? [];
       await this.writeSessions([...sessions, record].slice(-MAX_SESSIONS));
@@ -160,17 +170,19 @@ export class IdentityStore {
 
   /**
    * The session `token` opens on `origin`, or undefined. Reads both files on
-   * every call and never throws: a malformed token, another origin, a removed
-   * device, an expired session or a file that does not parse all answer undefined.
+   * every call and never throws: a malformed token, another origin, another
+   * address, a removed device, an expired session or a file that does not parse
+   * all answer undefined. A session bound to an address needs that `peer`, and
+   * one bound to none needs a call without one.
    */
-  async check(token: string, origin: string): Promise<IdentitySession | undefined> {
+  async check(token: string, origin: string, peer?: string): Promise<IdentitySession | undefined> {
     try {
       if (!TOKEN.test(token)) return undefined;
       const hash = hashToken(token);
       const sessions = (await this.readSessions()) ?? [];
       const devices = (await this.readDevices()) ?? [];
       const found = sessions.find((s) => sameHash(s.hash, hash));
-      if (found === undefined || found.origin !== origin) return undefined;
+      if (found === undefined || found.origin !== origin || found.peer !== peer) return undefined;
       if (!devices.some((d) => d.id === found.device)) return undefined;
       const now = this.clock.now();
       if (now >= expiresAt(found)) return undefined;
