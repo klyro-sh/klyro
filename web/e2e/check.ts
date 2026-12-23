@@ -8,9 +8,11 @@
  * (`header-wrap`), and on what the look sets that only a browser can tell
  * (`lookProblems`): the font, control heights, the gap between flags, the
  * underline of a link in a text, how a list and its open item share the
- * screen, and the layout in the fallback font. Last, it opens three sections
- * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
- * when one scrolls sideways.
+ * screen, and the layout in the fallback font. Then it opens a helper agent's
+ * runtime at its own address (`helperRuntimeProblems`), and fails when its
+ * select does not show or the page fails a check above. Last, it opens three
+ * sections of Settings as a phone over Tailscale does (`tailscaleProblems`),
+ * and fails when one scrolls sideways.
  *
  * No port is bound: every http://localhost request is answered in-process
  * through `context.route` (the Tailscale pages at an https origin of their own), with dist/ui's files under the server's own
@@ -582,6 +584,32 @@ async function lookProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/** The address of a helper agent's runtime row; fixtures.ts binds that helper to a second runtime. */
+const HELPER_RUNTIME_VIEW = "/settings?setting=sessions.agentRuntimes.klyro-code-reviewer";
+
+async function helperRuntimeAt(browser: Browser, view: string, width: number): Promise<string[]> {
+  let shown = false;
+  const failures = await checkPage(browser, view, "light", width, async (page) => {
+    shown = await page.locator('[data-setting="sessions.agentRuntimes.klyro-code-reviewer"] select').isVisible();
+  });
+  return [...(shown ? [] : [`${view} light ${width} helper-runtime select the code reviewer's runtime select does not show`]), ...failures.map(line)];
+}
+
+/**
+ * `helper-runtime`: HELPER_RUNTIME_VIEW opens the helper's card with its runtime
+ * select in view, and that page passes every check of checkPage. No screenshot,
+ * and known-issues.json cannot allowlist it.
+ */
+async function helperRuntimeProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const width of [360, 1280]) {
+    const found = await helperRuntimeAt(browser, HELPER_RUNTIME_VIEW, width);
+    lines.push(...found);
+    console.log(`helper-runtime ${HELPER_RUNTIME_VIEW} light ${width}: ${found.length === 0 ? "ok" : `${found.length} failed`}`);
+  }
+  return lines;
+}
+
 /**
  * `tailscale`: each of TAILSCALE_VIEWS at 360px must not scroll sideways with every <details> of its section
  * open. Not in CHECKS, so known-issues.json cannot allowlist it.
@@ -647,6 +675,8 @@ async function selfTest(browser: Browser): Promise<string[]> {
     "link-underline": await page.evaluate(healthLinkUnderline),
   }));
   for (const [name, found] of Object.entries(look)) if (found.length === 0) missed.push(`webcheck self-test: ${name} did not fire`);
+  // Nor has it the code reviewer's runtime select.
+  if (!(await helperRuntimeAt(browser, "/__webcheck/broken", 360)).some((l) => l.includes(" helper-runtime "))) missed.push("webcheck self-test: helper-runtime did not fire");
   const lists: string[] = [];
   for (const width of [360, 1280]) {
     const found = await readPage(browser, "/__webcheck/broken", "light", width, (page) => listDetailProblems(page, "/__webcheck/broken", width));
@@ -812,6 +842,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await lookProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await helperRuntimeProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

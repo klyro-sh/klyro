@@ -952,6 +952,7 @@ describe("what stays on the Mac", () => {
     ["sessions.manager.runtime", "claude-code"],
     ["sessions.worker.runtime", "claude-code"],
     ["sessions.triage.runtime", "claude-code"],
+    ["sessions.agentRuntimes.klyro-code-reviewer", "claude-code"],
     ["inbox.blindPickRuntime", "claude-code"],
   ] as const;
 

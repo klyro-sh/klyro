@@ -5696,6 +5696,12 @@
               "owner"
             ]
           },
+          "runtime": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "shippedModel": {
             "type": "string"
           },
@@ -5774,6 +5780,13 @@
               "type": "string"
             }
           },
+          "helperIds": {
+            "readOnly": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "default": {
             "type": "string"
           },
@@ -5787,6 +5800,7 @@
         "required": [
           "ids",
           "sessionIds",
+          "helperIds",
           "default",
           "blindPick"
         ],

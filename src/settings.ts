@@ -6,7 +6,7 @@ import { ensurePrivateDir, isNotFound } from "./fsutil.js";
 import { withLock } from "./lock.js";
 import { formatTicketRef, parseTicketRef } from "./refs.js";
 import { changeSize, checkAdditions, checkRole, isSessionRole, readAdditions, RoleError, SMALL_WORKER, writeAdditions } from "./roles.js";
-import { configRuntimeOf, helperAgentModels, sessionRoleRuntime } from "./runtimes/catalog.js";
+import { configRuntimeOf, helperAgentChoices, sessionRoleRuntime } from "./runtimes/catalog.js";
 import type { TrackRegistry, TrackSwitches } from "./tracks/registry.js";
 import { actionCommand } from "./web/shared-actions.js";
 import { changeCommand, REMOTE_CONTROL, type RemoteControl, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
@@ -88,8 +88,8 @@ export class SettingsService {
         changed = setConfigValue(raw, `sessions.${role}.${key}`, unset ? "null" : value);
       } else {
         if (key !== "model") throw new RoleError("a helper agent's effort is not a setting; only its model is");
-        const models = helperAgentModels({ ...config, runtimeOf: configRuntimeOf(config) }, role);
-        if (!unset && !models.includes(value)) throw new RoleError(`a helper agent's model is one of ${models.join(", ")} or default`);
+        const { models, acceptsOtherModels } = helperAgentChoices({ ...config, runtimeOf: configRuntimeOf(config) }, role);
+        if (!unset && !acceptsOtherModels && !models.includes(value)) throw new RoleError(`a helper agent's model is one of ${models.join(", ")} or default`);
         changed = structuredClone(raw);
         const sessions = (isRecord(changed.sessions) ? changed.sessions : (changed.sessions = {})) as RawConfig;
         const agents = (isRecord(sessions.agents) ? sessions.agents : (sessions.agents = {})) as RawConfig;

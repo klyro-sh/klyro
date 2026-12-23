@@ -737,13 +737,30 @@ describe("Settings view: runtimes", () => {
   it("gives each role its configured runtime, null by default, and the configured ids", async () => {
     const view = (await (await world()).views.settings()).settings;
     expect([view.manager.runtime, view.worker.runtime, view.triage.runtime]).toEqual([null, null, null]);
-    expect(view.runtimes).toEqual({ ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null });
+    expect(view.runtimes).toEqual({ ids: ["claude-code"], sessionIds: ["claude-code"], helperIds: ["claude-code"], default: "claude-code", blindPick: null });
   });
 
   it("offers a one-shot runtime to the blind pick and to no session role", async () => {
     const w = await world({ config: { runtimes: { desk: { kind: "local-pi", local: { server: "rec", model: "flint" } } } } });
     const { runtimes } = (await w.views.settings()).settings;
     expect(runtimes).toMatchObject({ ids: ["claude-code", "desk"], sessionIds: ["claude-code"] });
+  });
+
+  it("offers a read-only helper exactly the configured runtimes a config that binds it loads with", async () => {
+    const runtimesConfig = { second: { kind: "claude-code" }, desk: { kind: "local-pi", local: { server: "rec", model: "flint" } }, cx: { kind: "codex" } };
+    const { ids, helperIds } = (await (await world({ config: { runtimes: runtimesConfig } })).views.settings()).settings.runtimes;
+    expect(ids).toEqual(["claude-code", "second", "desk", "cx"]);
+    const loads = (id: string) => {
+      try {
+        parseConfig({ runtimes: runtimesConfig, sessions: { agentRuntimes: { "klyro-code-reviewer": id } } });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(helperIds).toEqual(ids.filter(loads));
+    expect(helperIds).toEqual(expect.arrayContaining(["claude-code", "second"]));
+    expect(helperIds).not.toContain("desk");
   });
 
   it("keeps a role's own runtime apart from the effective one in its choices", async () => {

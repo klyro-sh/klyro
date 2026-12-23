@@ -53,6 +53,11 @@ export type ReadOnlyHelperName = (typeof READ_ONLY_HELPERS)[number];
 /** What a runtime needs to keep a helper that runs as its own process to its tools and its folder. A worker's also needs `os-sandbox`, checked at the run (src/helper.ts). */
 export const HELPER_CAPABILITIES: readonly RuntimeCapability[] = ["tool-limits", "file-deny-rules", "pre-tool-hook"];
 
+/** What a runtime with these capabilities lacks to run a helper bound to it; empty when a helper can be bound. The config check and the ids the Roles page offers both use it. */
+export function missingHelperCapabilities(capabilities: ReadonlySet<RuntimeCapability>): RuntimeCapability[] {
+  return HELPER_CAPABILITIES.filter((capability) => !capabilities.has(capability));
+}
+
 /** The parsed config's `sessions`, as far as the catalog checks read it. */
 export interface CatalogSessions {
   readonly manager: CatalogRole;
@@ -237,7 +242,7 @@ function agentRuntimesProblem(input: CatalogInput): string | undefined {
     const id = input.sessions.agentRuntimes[name];
     if (id === null) continue;
     const { capabilities } = input.runtimeOf(id);
-    const missing = HELPER_CAPABILITIES.filter((capability) => !capabilities.has(capability));
+    const missing = missingHelperCapabilities(capabilities);
     if (missing.length > 0) return `sessions.agentRuntimes.${name}: runtime ${id} cannot run a helper agent: it lacks ${missing.join(", ")}`;
   }
   return undefined;

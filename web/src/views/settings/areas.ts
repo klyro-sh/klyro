@@ -47,6 +47,7 @@ export const AREAS = [
       "sessions.agents",
       ...(["manager", "worker", "triage"] as const).map((role) => `sessions.${role}.runtime`),
       "inbox.blindPickRuntime",
+      ...Object.keys(SETTINGS_HELP).filter((key) => key.startsWith("sessions.agentRuntimes.")),
     ],
   },
   { id: "tracks", label: "Tracks", keys: SWITCHES.map((name) => `track.${name}`) },

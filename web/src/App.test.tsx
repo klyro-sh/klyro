@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DecisionViewJson, NowView, RolesView, SettingsView, UpdatesView } from "../../src/web/shared";
+import type { DecisionViewJson, NowView, RolesView, RoleView, SettingsView, UpdatesView } from "../../src/web/shared";
 import type { ConfigView, HealthView, RemoteView } from "../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../src/web/shared-settings-help";
 import { ActionHost } from "./action-dialog";
@@ -1022,7 +1022,7 @@ const settingsView: SettingsView = {
     manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
     worker: { runtime: null, model: null, effort: "high", autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
     triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
-    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null },
+    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], helperIds: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [{ ref: "o/r#1", switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true }, looser: [] }],
   log: [],
@@ -1315,7 +1315,7 @@ describe("Settings roles", () => {
 });
 
 describe("Settings roles: runtimes", () => {
-  const twoRuntimes: SettingsView = { ...settingsView, settings: { ...settingsView.settings, runtimes: { ids: ["claude-code", "second"], sessionIds: ["claude-code", "second"], default: "claude-code", blindPick: null } } };
+  const twoRuntimes: SettingsView = { ...settingsView, settings: { ...settingsView.settings, runtimes: { ids: ["claude-code", "second"], sessionIds: ["claude-code", "second"], helperIds: ["claude-code", "second"], default: "claude-code", blindPick: null } } };
   const texts = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.textContent);
   const adminCalls = () => calls.filter((c) => c.path.startsWith("/api/admin/") && c.body !== undefined);
   const saveRow = async (select: HTMLElement) => {
@@ -1453,6 +1453,144 @@ describe("Settings roles: runtimes", () => {
     await saveRow(blind);
     expect(await screen.findByText("Ran: klyro config set inbox.blindPickRuntime second")).toBeTruthy();
     expect(adminCalls().at(-1)?.body).toMatchObject({ key: "inbox.blindPickRuntime", value: "second" });
+  });
+
+  describe("of a read-only helper", () => {
+    const KEY = "sessions.agentRuntimes.klyro-code-reviewer";
+    const reviewer = (over: Partial<RoleView> = {}, choices: Partial<RoleView["choices"]> = {}): RoleView => ({
+      name: "klyro-code-reviewer",
+      kind: "agent",
+      model: null,
+      runtime: null,
+      shippedModel: "opus",
+      tools: "Read, Grep, Glob",
+      choices: { ...CHOICES, acceptsOtherModels: false, effortLevels: [], autoCompact: false, remoteControl: false, ...choices },
+      shipped: "You review one diff.",
+      additions: "",
+      ...over,
+    });
+    const serve = (role: RoleView, passkey = true) => (routes["GET /api/roles"] = { ...rolesView, roles: [...rolesView.roles, role], passkey });
+    const cardOf = (control: HTMLElement) => control.closest(".setting-role") as HTMLElement;
+    const says = (control: HTMLElement) => cardOf(control).querySelector("summary .muted")?.textContent;
+    const runtimeSelect = async () => (await screen.findByLabelText("Code reviewer runtime")) as HTMLSelectElement;
+    const model = () => screen.getByLabelText("klyro-code-reviewer Model") as HTMLInputElement | HTMLSelectElement;
+
+    beforeEach(() => {
+      vi.stubGlobal("confirm", vi.fn(() => true));
+      serve(reviewer());
+    });
+
+    it("lists the ids a helper can be bound to after the fallback, on no card of another helper", async () => {
+      routes["GET /api/settings"] = { ...twoRuntimes, settings: { ...twoRuntimes.settings, runtimes: { ...twoRuntimes.settings.runtimes, ids: ["claude-code", "second", "desk"] } } };
+      render(<App />);
+      const select = await runtimeSelect();
+      expect(texts(select)).toEqual(["In the session that calls it", "claude-code", "second"]);
+      expect(select.value).toBe("");
+      expect(says(select)).toBe("opus");
+      const lookup = cardOf(screen.getByLabelText("klyro-lookup Model"));
+      expect(lookup.querySelector('[data-setting^="sessions.agentRuntimes."]')).toBeNull();
+    });
+
+    it("asks the setting's question, signs the change and sends it", async () => {
+      routes["POST /api/admin/config"] = { command: `klyro config set ${KEY} second`, config: {} };
+      render(<App />);
+      const select = await runtimeSelect();
+      fireEvent.change(select, { target: { value: "second" } });
+      await saveRow(select);
+      expect(await screen.findByText(`Ran: klyro config set ${KEY} second`)).toBeTruthy();
+      expect(window.confirm).toHaveBeenCalledWith(SETTINGS_HELP[KEY]?.confirm?.text);
+      expect(adminCalls().map((c) => [c.path, c.body])).toEqual([
+        ["/api/admin/sign", { action: { kind: "config", key: KEY, value: "second" } }],
+        ["/api/admin/config", { key: KEY, value: "second", assertion: { id: "cred" } }],
+      ]);
+    });
+
+    it("sends the fallback as null", async () => {
+      serve(reviewer({ runtime: "second" }));
+      routes["POST /api/admin/config"] = { command: `klyro config set ${KEY} null`, config: {} };
+      render(<App />);
+      const select = await runtimeSelect();
+      expect([select.value, says(select)]).toEqual(["second", "second, opus"]);
+      fireEvent.change(select, { target: { value: "" } });
+      await saveRow(select);
+      expect(adminCalls().map((c) => c.body)).toEqual([{ action: { kind: "config", key: KEY, value: "null" } }, { key: KEY, value: "null", assertion: { id: "cred" } }]);
+    });
+
+    it("sends nothing before a passkey exists, and says why", async () => {
+      serve(reviewer(), false);
+      render(<App />);
+      const select = await runtimeSelect();
+      fireEvent.change(select, { target: { value: "second" } });
+      await saveRow(select);
+      expect(await screen.findByText(/^Not changed: sessions\.agentRuntimes\.klyro-code-reviewer needs your passkey/)).toBeTruthy();
+      expect(adminCalls()).toEqual([]);
+    });
+
+    it("shows the server's refusal, keeps the draft, and still names the saved runtime on the closed card", async () => {
+      serve(reviewer({ runtime: "claude-code" }));
+      routes["POST /api/admin/config"] = fail(400, "second does not have this helper's model");
+      render(<App />);
+      const select = await runtimeSelect();
+      fireEvent.change(select, { target: { value: "second" } });
+      await saveRow(select);
+      expect(await screen.findByText("Not changed: second does not have this helper's model")).toBeTruthy();
+      expect(select.value).toBe("second");
+      expect(says(select)).toBe("claude-code, opus");
+    });
+
+    it("opens the helper's card at the setting's address", async () => {
+      at(`/settings?setting=${KEY}`);
+      render(<App />);
+      const select = await runtimeSelect();
+      await waitFor(() => expect((select.closest("details") as HTMLDetailsElement).open).toBe(true));
+      expect(document.activeElement).toBe(select);
+    });
+
+    it("offers a model as a select when its runtime takes no other", async () => {
+      render(<App />);
+      await runtimeSelect();
+      expect(texts(model())).toEqual(["As shipped (opus)", "haiku", "sonnet", "opus", "fable"]);
+    });
+
+    it("takes any model as text when its runtime does, and an emptied field is the default", async () => {
+      const other = { acceptsOtherModels: true };
+      serve(reviewer({ runtime: "second" }, other));
+      routes["POST /api/roles"] = (body: unknown) => {
+        const { value } = body as { value: string };
+        const role = reviewer({ runtime: "second", model: value === "default" ? null : value }, other);
+        return { command: `klyro role set klyro-code-reviewer model ${value}`, roles: { ...rolesView, roles: [...rolesView.roles, role], passkey: true } };
+      };
+      render(<App />);
+      await runtimeSelect();
+      expect([model().tagName, model().value, (model() as HTMLInputElement).placeholder]).toEqual(["INPUT", "", "As shipped (opus)"]);
+      fireEvent.change(model(), { target: { value: "vendor-model-5" } });
+      await saveRow(model());
+      expect(await screen.findByText("Ran: klyro role set klyro-code-reviewer model vendor-model-5")).toBeTruthy();
+      expect(says(model())).toBe("second, vendor-model-5");
+
+      const row = within(model().closest("[data-setting]") as HTMLElement);
+      fireEvent.click(row.getByRole("button", { name: /^Reset / }));
+      expect(model().value).toBe("");
+      expect(row.getByText("klyro role set klyro-code-reviewer model default")).toBeTruthy();
+      await saveRow(model());
+      expect(calls.filter((c) => c.path === "/api/roles" && c.body !== undefined).map((c) => c.body)).toEqual(
+        ["vendor-model-5", "default"].map((value) => ({ kind: "set", role: "klyro-code-reviewer", key: "model", value })),
+      );
+      expect([model().value, says(model())]).toEqual(["", "second, opus"]);
+    });
+
+    it("names the runtime's default where the runtime does not list the shipped model, until the owner sets one", async () => {
+      const m1 = { runtime: "second", models: ["m1"] };
+      serve(reviewer({ runtime: "second" }, m1));
+      const { unmount } = render(<App />);
+      await runtimeSelect();
+      expect([says(model()), texts(model())]).toEqual(["second, runtime's default", ["Runtime's default", "m1"]]);
+      unmount();
+      serve(reviewer({ runtime: "second", model: "m1" }, m1));
+      render(<App />);
+      await runtimeSelect();
+      expect([says(model()), texts(model())[0]]).toEqual(["second, m1", "Runtime's default"]);
+    });
   });
 });
 

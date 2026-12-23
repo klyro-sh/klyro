@@ -12,7 +12,7 @@ import { at, type Call, fail, stubFetch } from "./test-fetch";
 import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
 import { AREAS, inConfigSection } from "./views/settings/areas";
 import { settingLabel } from "./views/settings/SettingRow";
-import { CHOICES, configView, SETTINGS_VIEW } from "./views/settings/test-defaults";
+import { CHOICES, configView, helperRoles, SETTINGS_VIEW } from "./views/settings/test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -36,6 +36,7 @@ const rolesView = (passkey: boolean): RolesView => ({
   roles: [
     { name: "manager", kind: "session", model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES, shipped: "The manager.", additions: "" },
     { name: "klyro-lookup", kind: "agent", model: null, shippedModel: "haiku", tools: "Read", choices: CHOICES, shipped: "Looks up.", additions: "" },
+    ...helperRoles(),
   ],
   maxAdditions: 4000,
   passkey,
@@ -222,6 +223,10 @@ describe("what stays on the Mac", () => {
       "sessions.worker.runtime",
       "sessions.triage.runtime",
       "inbox.blindPickRuntime",
+      "sessions.agentRuntimes.klyro-brief-reviewer",
+      "sessions.agentRuntimes.klyro-code-reviewer",
+      "sessions.agentRuntimes.klyro-premise-checker",
+      "sessions.agentRuntimes.klyro-security-reviewer",
       "sessions.sandbox.enabled",
       "sessions.sandbox.whenUnavailable",
       "sessions.sandbox.writable",
@@ -253,6 +258,7 @@ describe("what stays on the Mac", () => {
     expect([...(value("sessions.network.allow")?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual(["a.example", "b.example"]);
     expect(value("runtimes.claude-code.permissionMode")?.textContent).toBe("Not set");
     expect(value("sessions.worker.runtime")?.textContent).toBe("Default (claude-code)");
+    expect(value("sessions.agentRuntimes.klyro-code-reviewer")?.textContent).toBe("In the session that calls it");
     expect(value("sessions.triage.runtime")?.textContent).toBe("The manager's (claude-code)");
 
     const all = card("All settings");
